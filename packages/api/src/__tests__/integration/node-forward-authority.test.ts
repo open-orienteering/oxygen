@@ -255,9 +255,10 @@ describe("the box checks its own caller before lending its authority upstream", 
       expect(upstreamSeen.at(-1)?.eventId).toBe(free.nameId);
       expect(upstreamSeen.at(-1)?.caps?.split(",").sort()).toEqual(["courses.edit", "courses.review", "courses.view", "event.view"]);
       upstreamSeen.pop();
-      // No event named: a signed-in user is enough; an admin carries every capability, others none.
+      // No event named: a signed-in user is enough; an admin carries every capability except
+      // the course ones (the box cannot tell whether courses are released), others none.
       expect((await post(admin.email, null)).statusCode).toBe(200);
-      expect(upstreamSeen.at(-1)?.caps?.split(",").length).toBeGreaterThan(5);
+      expect(upstreamSeen.at(-1)?.caps?.split(",").sort()).toEqual(["event.manage", "event.view", "race.operate", "results.view"]);
       expect((await post(setter.email, null)).statusCode).toBe(200);
       expect(upstreamSeen.at(-1)?.caps).toBe("none");
       // A batch gets one refusal per call.

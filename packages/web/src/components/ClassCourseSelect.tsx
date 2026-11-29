@@ -6,7 +6,7 @@ import { SearchableSelect, type SelectOption } from "./SearchableSelect";
 /** The picker of a class's one course (WEB-09): course seq or null for none. */
 export function ClassCourseSelect({ value, onChange, testId }: { value: number | null; onChange: (courseId: number | null) => void; testId: string }) {
   const { t } = useTranslation("classes");
-  const courses = trpc.course.list.useQuery();
+  const courses = trpc.course.summaries.useQuery();
   const options = useMemo<SelectOption[]>(
     () => [
       { value: 0, label: t("noCourse") },

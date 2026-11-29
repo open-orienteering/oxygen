@@ -1,6 +1,7 @@
 import { useState, useMemo, Fragment } from "react";
 import { useTranslation } from "react-i18next";
 import { trpc } from "../lib/trpc";
+import { useCoursesHidden } from "../context/CapabilitiesContext";
 import { MapSlot } from "../components/MapSlot";
 import { SortHeader } from "../components/SortHeader";
 import { useSort } from "../hooks/useSort";
@@ -33,8 +34,12 @@ export function TracksPage() {
   // by MapPanel itself (`staleTime: Infinity`), so this query is free
   // after first load; we use it here to know whether ExpandedDetail
   // should render the inline map fallback.
+  // Map and waypoints are course layout: hidden until the day after the race
+  // without an explicit course grant (docs/system/authentication.md "Course release").
+  const coursesHidden = useCoursesHidden();
   const mapMetadata = trpc.course.mapMetadata.useQuery(undefined, {
     staleTime: Number.POSITIVE_INFINITY,
+    enabled: !coursesHidden,
   });
   const hasOcdMap = mapMetadata.data != null;
 
@@ -43,7 +48,7 @@ export function TracksPage() {
   // (H11)") and the user's choice of it hold from runner to runner. Collapsing drops it.
   const expandedPreview = trpc.tracks.getRoutePreview.useQuery(
     { routeId: expandedId ?? 0 },
-    { enabled: !!expandedId, staleTime: 60_000, placeholderData: (previous) => (expandedId ? previous : undefined) },
+    { enabled: !!expandedId && !coursesHidden, staleTime: 60_000, placeholderData: (previous) => (expandedId ? previous : undefined) },
   );
 
   // Single-track GPS overlay for the persistent pane. Red is the

@@ -5,12 +5,15 @@ import { trpc } from "../lib/trpc";
 import { MapSlot } from "../components/MapSlot";
 import { SearchableSelect, type SelectOption } from "../components/SearchableSelect";
 import { entriesToday, daysToGo, buildSeries } from "../lib/registration-trends";
+import { useCoursesHidden } from "../context/CapabilitiesContext";
 
 function CompetitionProgressBar({ courseId }: { courseId?: number }) {
   const { t } = useTranslation("dashboard");
+  const coursesHidden = useCoursesHidden();
   const completion = trpc.course.controlCompletionStatus.useQuery(
     courseId ? { courseId } : undefined,
     {
+      enabled: !coursesHidden,
       refetchInterval: 15_000,
     }
   );

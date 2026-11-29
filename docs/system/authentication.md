@@ -190,11 +190,12 @@ With login on at the box (`AUTH_MODE` `proxy` or `dev`), `venueForwarder`
 resolves the local caller before lending the box's authority: anonymous is
 `UNAUTHORIZED` (401); on a forward that names an event (`x-event-id` /
 `x-competition-id`) the caller's capabilities on the box's copy of it are
-computed (an instance admin: all) and an empty set is `FORBIDDEN` (403); a
+computed (with the same rules as on the cloud, so an instance admin gets no
+course capability before the [course release](#course-release)) and an empty set is `FORBIDDEN` (403); a
 forward naming no event needs a signed-in user only. Refusals are tRPC-shaped,
 per call in a batch, and nothing is forwarded. The set travels in
 `x-oxygen-forwarded-caps` (comma list; an event-less forward carries all of them
-for an admin and `none` for anyone else; an empty value is never sent), and on
+except the `courses.*` ones for an admin — the box cannot tell whether courses are released — and `none` for anyone else; an empty value is never sent), and on
 the cloud a `nodeForward` call holds the lease-holder rule **intersected with**
 that set (unknown names are ignored). The cloud fails closed: an absent header
 is no capability at all. The box sends exactly one event header, `x-event-id`,
@@ -258,7 +259,8 @@ Race crew registers runners (`runner.create` needs `race.operate`, like a
 station's queued `runner.registered`); editing a runner (`runner.update`,
 `bulkUpdate`) and deleting one stay Event admin.
 
-Instance admins receive every capability on every event. `AUTH_MODE=off`
+Instance admins receive every capability on every event, **except the course
+capabilities before the [course release](#course-release)**. `AUTH_MODE=off`
 bypasses checks (all capabilities).
 
 **`courses.review`** (the controller's capability, slice D decision 4):
@@ -268,12 +270,74 @@ a custom role with `courses.view` + `courses.review` — it can check off
 controls and leave notes but not move them. The migration
 `20261031120000_course_structure` added it to the two seeded roles above.
 
-**Post-race rule:** if `event.date` is before today (local `YYYY-MM-DD`) **or**
-the event has at least one finished-status runner, every invited user also
-gains `event.view`, `results.view`, and `courses.view`. Mutating capabilities
+**Post-race rule:** if `event.date` is before today at the venue (the event's
+`time_zone`) **or** the event has at least one finished-status runner, every
+invited user also gains `event.view` and `results.view`. Mutating capabilities
 (`event.manage`, `courses.edit`, `courses.review`, `race.operate`) are never added this way.
-Course/map data stays secret before the race unless the user is granted a
-role that includes `courses.view`.
+
+### Course release
+
+Course layout is embargoed until **midnight after the event date, in the
+event's own time zone** (`coursesReleased` in `packages/api/src/permissions.ts`;
+`courseReleaseDate` names that day). Until then `courses.view`, `courses.edit`
+and `courses.review` come **only from an explicit grant**: an
+`event_permissions` row whose role holds them, directly or through a club
+group. That covers the creator's automatic Event admin grant and any Event
+admin or Course setter grant. It does **not** cover:
+
+- instance admins: they keep every other capability (they can manage the event,
+  see entries, start lists and results) but get no course capability;
+- the post-race rule: a first finisher opens results, not courses;
+- the venue box's vouching for its caller (`venueForwarder`).
+
+From the release day on, every signed-in user also gains `courses.view` and
+instance admins hold everything again. Instance admins also hold the course
+capabilities without a grant (`adminCoursesOpen`):
+
+- on a Test Lab event (`is_test_event`, synthetic data). It is not opened to
+  every user before its date, so it stays out of their event list.
+  `setTestEvent` refuses to turn the mark on for a caller without
+  `courses.view` once the event has courses or controls;
+- on a venue box (`NODE_ROLE=venue`) with login on. The box is the organiser's
+  machine at the arena, and the event's grants do not travel with a checkout,
+  so without this nobody on the box could print or show a course map on race day.
+
+`AUTH_MODE=off` (a venue box with login off) is unchanged: everything. This is
+the hook for a later "published to Livelox" release. `setTimeSettings`
+refuses a time-zone change that would open the embargo at once, unless the
+caller holds `courses.view`.
+
+The kiosk key is treated as an explicit grant by the event's organiser
+(Marcus, 2026-11-29): a matching key still opens the course list, the course
+map and the graphics before release. **Anyone holding the kiosk link sees every
+course**, so before the race keep `?k=` URLs off public screens and QR codes
+that runners who have not started can reach, and rotate the key
+(`competition.regenerateKioskKey`) if one leaks. Because the key opens the
+courses, `getKioskKey` and `regenerateKioskKey` need `courses.view` as well as
+`event.manage`: an instance admin cannot hand the courses out through a kiosk
+link before release without first granting themselves a course role.
+
+What counts as course layout: everything behind `courses.view` (courses,
+controls and their coordinates, course maps and print jobs, descriptions PDF,
+course export, overprint cuts, course objects, graphics, map patches, the
+event's map document and its import jobs), plus three paths that used other
+gates and now also need `courses.view`: `course.downloadMap` and
+`/api/map-sources/:hash` (the OCAD source can carry the course setting),
+`/api/backup/*` (the dump holds courses and controls), and the GPS waypoint
+reads `tracks.getRoutePreview`, `getClassRoutes` and `routeByRunner` (a route
+traces the controls). Not layout, and unchanged: course names, lengths, climb
+and control counts (`course.summaries`, on `event.view`), which class runs which
+course (`class.list`), each course's sequence of control codes (`competition.dashboard`'s
+expected positions, the same codes split results show), entries, start lists, results with splits by control
+code, and the Eventor and LiveResults uploads.
+
+In the web client a user without `courses.view` sees the Courses tab with
+`CoursesEmbargoPane`: the release date, the course summaries, and for an event
+manager a **Give myself the Course setter role** button
+(`permission.grantSelfCourseSetter`, recorded with `grantedBy` in the grant
+list). Map panels show a "hidden until the day after the race" notice instead
+of querying. `permission.courseRelease` answers `{ released, releaseDate,
+canViewCourses, canSelfGrant }`.
 
 Creating an event (`competition.create` / `eventor.importEvent`) auto-grants
 **Event admin** to the creator. `competition.list` only returns events where
@@ -322,7 +386,8 @@ auth off, where none of this applies. Pinned by a test in
 `permissions.test.ts`.
 
 The key covers everything the kiosk renders after a readout, including the
-course map: the read-only course/map procedures (`course.list`,
+course map, also before the [course release](#course-release) (the key is the
+organiser's explicit grant; anyone with the link sees the courses): the read-only course/map procedures (`course.list`,
 `mapMetadata`, `mapFileInfo`, `controlCoordinates`,
 `controlCompletionStatus`, `getOverprintCuts`, `class.list`) sit on
 `kioskOr*` procedures, and the map document fetch sends `x-kiosk-key`
@@ -350,16 +415,16 @@ them; for anyone else a refused lookup leaves manual entry.
 
 | Route | Required |
 |-------|----------|
-| `/api/backup/*` | `event.manage`; **instance admin** if the event's current map was copied from the club library (the dump contains the OCAD blob) |
+| `/api/backup/*` | `event.manage` and `courses.view` (the dump holds the courses: before the [course release](#course-release) only an explicit grant); **instance admin** if the event's current map was copied from the club library (the dump contains the OCAD blob) |
 | `/api/export/course-data` | `courses.view` |
-| `/api/map-sources/:hash` | `event.manage` on an event whose map is that source (`?event=` / `x-event-id`), **instance admin** if it was copied from the club library; or the uploader of a club map version with that source, or an instance admin. Never the kiosk key. See [map-storage.md](../map-storage.md) §4.4 |
+| `/api/map-sources/:hash` | `event.manage` and `courses.view` on an event whose map is that source (`?event=` / `x-event-id`), **instance admin** if it was copied from the club library; or the uploader of a club map version with that source, or an instance admin. Never the kiosk key. See [map-storage.md](../map-storage.md) §4.4 |
 | `/api/maps/:nameId/graphics/:id[/print.png\|/thumb.png]` | `courses.view`, or the event's kiosk key (J2). All three answer `Content-Security-Policy: default-src 'none'; style-src 'unsafe-inline'; sandbox` and `X-Content-Type-Options: nosniff`; the raw route also `Content-Disposition: attachment` for an SVG (CRS-003) |
 | `/health`, `/ready`, `/api/version`, `/api/club-logo/*` | open |
 
 Every API response carries `X-Content-Type-Options: nosniff` (a global
 `onSend` hook). There is no application-wide CSP yet.
 
-`course.downloadMap` requires `event.manage`, and instance admin when
+`course.downloadMap` requires `event.manage` and `courses.view`, and instance admin when
 `map_files.from_club_library` is set. `clubMap.download` matches delete:
 uploader or instance admin. Tiles and previews are rendered views and stay
 on the existing capability / invited-user gates — they are not the source

@@ -27,7 +27,7 @@ import {
 } from "./auth.js";
 import type { Capability } from "@oxygen/shared";
 import { ALL_CAPABILITIES, isCapability } from "@oxygen/shared";
-import { resolveEventCapabilities } from "./permissions.js";
+import { NEVER_RELEASED_DATE, resolveEventCapabilities, EVENT_RELEASE_SELECT, type EventReleaseRef } from "./permissions.js";
 import { timingSafeEqual } from "node:crypto";
 import { EventorTimeoutError } from "./eventor.js";
 
@@ -329,15 +329,26 @@ export function kioskKeyMatches(
   return timingSafeEqual(a, b);
 }
 
-async function eventDateFor(
-  ctx: EventContext,
-): Promise<Date> {
-  if (ctx.event.date) return ctx.event.date;
-  const row = await ctx.db.event.findUnique({
-    where: { id: ctx.event.id },
-    select: { date: true },
+/**
+ * The event row fields the capability rules read (date, zone, Test Lab flag),
+ * from the resolved `EventRef` when it carries them, else from the row.
+ */
+export async function loadEventReleaseRef(
+  event: Pick<EventRef, "id" | "date" | "timeZone" | "isTestEvent">,
+  db: PrismaClient = prisma(),
+): Promise<EventReleaseRef> {
+  if (event.date && event.timeZone !== undefined && event.isTestEvent !== undefined) {
+    return { date: event.date, timeZone: event.timeZone, isTestEvent: event.isTestEvent };
+  }
+  const row = await db.event.findUnique({
+    where: { id: event.id },
+    select: EVENT_RELEASE_SELECT,
   });
-  return row?.date ?? new Date(0);
+  return row ?? { date: NEVER_RELEASED_DATE, timeZone: event.timeZone ?? null, isTestEvent: false };
+}
+
+function eventReleaseRefFor(ctx: EventContext): Promise<EventReleaseRef> {
+  return loadEventReleaseRef(ctx.event, ctx.db);
 }
 
 /**
@@ -364,7 +375,7 @@ export function assertNotNodeForward(ctx: Pick<Context, "user" | "nodeForward">)
  */
 export async function capabilitiesForEventRow(
   ctx: Pick<Context, "user" | "authEnabled" | "nodeForward"> & { forwardedCaps?: Set<Capability> | null },
-  event: { id: bigint; date: Date },
+  event: { id: bigint } & EventReleaseRef,
   db: PrismaClient = prisma(),
 ): Promise<Set<Capability>> {
   if (!ctx.authEnabled) return new Set(ALL_CAPABILITIES);
@@ -379,7 +390,7 @@ export async function capabilitiesForEventRow(
   return resolveEventCapabilities({
     db,
     eventId: event.id,
-    eventDate: event.date,
+    event,
     user: ctx.user,
     authEnabled: ctx.authEnabled,
   });
@@ -388,8 +399,8 @@ export async function capabilitiesForEventRow(
 export async function capabilitiesForContext(
   ctx: EventContext,
 ): Promise<Set<Capability>> {
-  const date = await eventDateFor(ctx);
-  return capabilitiesForEventRow(ctx, { id: ctx.event.id, date }, ctx.db);
+  const ref = await eventReleaseRefFor(ctx);
+  return capabilitiesForEventRow(ctx, { id: ctx.event.id, ...ref }, ctx.db);
 }
 
 function requireCapability(cap: Capability) {
@@ -419,6 +430,9 @@ export function kioskOrCapProcedure(cap: Capability) {
       });
     }
     const stored = ectx.event.kioskKey ?? null;
+    // The kiosk key is an explicit grant by the event's organiser, so it
+    // opens course data even before the course release (Marcus, 2026-11-29).
+    // Anyone holding the kiosk link sees the courses: keep it off public screens.
     if (kioskKeyMatches(ectx.kioskKey, stored)) {
       return next({
         ctx: { ...ectx, capabilities: new Set([cap]) },

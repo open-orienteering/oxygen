@@ -8,7 +8,7 @@
 
 import { z } from "zod";
 import { TRPCError } from "@trpc/server";
-import { router, viewProcedure, manageProcedure } from "../trpc.js";
+import { router, viewProcedure, manageProcedure, coursesViewProcedure } from "../trpc.js";
 
 export const tracksRouter = router({
   listRoutes: viewProcedure.query(async ({ ctx }) => {
@@ -86,7 +86,7 @@ export const tracksRouter = router({
    * Fetch the GPS waypoints for a single route so the TracksPage
    * "expanded row" can overlay one runner on the map.
    */
-  getRoutePreview: viewProcedure
+  getRoutePreview: coursesViewProcedure
     .input(z.object({ routeId: z.number().int() }))
     .query(async ({ ctx, input }) => {
       const route = await ctx.db.route.findUnique({
@@ -118,7 +118,7 @@ export const tracksRouter = router({
     }),
 
   /** Bulk fetch of route GPS data for a whole class. */
-  getClassRoutes: viewProcedure
+  getClassRoutes: coursesViewProcedure
     .input(z.object({ classId: z.number().int().optional() }))
     .query(async ({ ctx, input }) => {
       const where: Record<string, unknown> = { eventId: ctx.event.id };
@@ -150,7 +150,7 @@ export const tracksRouter = router({
     }),
 
   /** Route by runner seq. */
-  routeByRunner: viewProcedure
+  routeByRunner: coursesViewProcedure
     .input(z.object({ runnerId: z.number().int() }))
     .query(async ({ ctx, input }) => {
       const runner = await ctx.db.runner.findFirst({

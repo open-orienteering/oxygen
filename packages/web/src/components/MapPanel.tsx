@@ -18,6 +18,8 @@ import { ToolbarButton } from "./ToolbarButton";
 import { ClubMapPicker } from "./ClubMapPicker";
 import { useMapReplace } from "./useMapReplace";
 import { MapImportState } from "./MapImportState";
+import { CoursesHiddenNotice } from "./CoursesEmbargoPane";
+import { useCoursesHidden } from "../context/CapabilitiesContext";
 import { TOP_BAR_TIER1_HIDE } from "./top-bar-collapse";
 
 /**
@@ -760,4 +762,19 @@ function MapPanelImpl({
  * `CompetitionDashboard` is the only current caller in that boat, and is
  * updated alongside this change.
  */
-export const MapPanel = memo(MapPanelImpl);
+function MapPanelGate(props: MapPanelPublicProps) {
+  // Before the course release a user without an explicit course grant gets
+  // no course layout at all (docs/system/authentication.md "Course release"):
+  // show a notice instead of firing queries that would be refused.
+  const hidden = useCoursesHidden();
+  if (hidden) {
+    return (
+      <div className={props.className ?? ""}>
+        <CoursesHiddenNotice style={props.fillContainer ? undefined : { height: props.height ?? "600px" }} />
+      </div>
+    );
+  }
+  return <MapPanelImpl {...props} />;
+}
+
+export const MapPanel = memo(MapPanelGate);

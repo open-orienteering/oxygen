@@ -40,3 +40,16 @@ export function useCapabilities(): CapabilitiesValue {
   }
   return ctx;
 }
+
+/**
+ * True when the signed-in user is known to lack `courses.view` on this event
+ * — before the course release (the day after the race) that is everyone
+ * without an explicit course grant, instance admins included. False outside
+ * a `CapabilitiesProvider` (kiosk, start screen) and while nothing is known:
+ * the server decides there.
+ */
+export function useCoursesHidden(): boolean {
+  const ctx = useContext(CapabilitiesContext);
+  if (!ctx?.capabilities) return false;
+  return !ctx.capabilities.has("courses.view");
+}

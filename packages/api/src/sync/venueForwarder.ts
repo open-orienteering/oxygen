@@ -39,7 +39,8 @@ import {
   syncSharedSecret,
 } from "./nodeIdentity.js";
 import { makeSyncHeaders } from "./googleIdToken.js";
-import { createContext, capabilitiesForEventRow } from "../trpc.js";
+import { createContext, capabilitiesForEventRow, loadEventReleaseRef } from "../trpc.js";
+import { isCourseCapability } from "../permissions.js";
 import { ALL_CAPABILITIES, type Capability } from "@oxygen/shared";
 import { authMode } from "../auth.js";
 import { prisma } from "../db.js";
@@ -269,12 +270,16 @@ export async function localForwardGate(
   if (named && !ctx.event) return { refusal: { code: "BAD_REQUEST", message: "Unknown event" } };
   const list = (caps: Iterable<Capability>) => [...caps].join(",") || "none";
   if (ctx.event) {
-    const date = ctx.event.date ?? new Date(0);
-    const caps = ctx.user.isAdmin ? new Set<Capability>(ALL_CAPABILITIES) : await capabilitiesForEventRow(ctx, { id: ctx.event.id, date });
+    // Admins too go through the rule: before the course release they hold no
+    // course capability without an explicit grant (permissions.ts `coursesReleased`).
+    const ref = await loadEventReleaseRef(ctx.event);
+    const caps = await capabilitiesForEventRow(ctx, { id: ctx.event.id, ...ref });
     if (caps.size === 0) return { refusal: { code: "FORBIDDEN", message: "You have no access to this event" } };
     return { caps: list(caps), eventName: ctx.event.nameId };
   }
-  return { caps: ctx.user.isAdmin ? list(ALL_CAPABILITIES) : "none", eventName: null };
+  // No event named: the box cannot tell whether courses are released, so an
+  // admin's course capabilities are not vouched for here.
+  return { caps: ctx.user.isAdmin ? list(ALL_CAPABILITIES.filter((c) => !isCourseCapability(c))) : "none", eventName: null };
 }
 
 /** `allowDefaultNodeId` is a test seam only: a process that plays both the box and its stub cloud shares one NODE_ID. */

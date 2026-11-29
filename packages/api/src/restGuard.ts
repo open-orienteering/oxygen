@@ -9,7 +9,7 @@ import {
   type AuthUser,
 } from "./auth.js";
 import { prisma, resolveEvent, type EventRef } from "./db.js";
-import { resolveEventCapabilities } from "./permissions.js";
+import { NEVER_RELEASED_DATE, resolveEventCapabilities } from "./permissions.js";
 import { kioskKeyMatches, KIOSK_KEY_HEADER } from "./trpc.js";
 
 async function identityFromRequest(req: FastifyRequest): Promise<{
@@ -82,6 +82,9 @@ export async function assertRestAccess(
   }
   if (!authEnabled) return event;
 
+  const ref = { date: event.date ?? NEVER_RELEASED_DATE, timeZone: event.timeZone ?? null, isTestEvent: event.isTestEvent ?? false };
+  // The kiosk key is the organiser's explicit grant: it opens course routes
+  // even before the course release (see `coursesReleased`).
   if (args.allowKiosk && kioskKeyMatches(kioskKey, event.kioskKey ?? null)) {
     return event;
   }
@@ -94,7 +97,7 @@ export async function assertRestAccess(
   const caps = await resolveEventCapabilities({
     db: prisma(),
     eventId: event.id,
-    eventDate: event.date ?? new Date(0),
+    event: ref,
     user,
     authEnabled: true,
   });

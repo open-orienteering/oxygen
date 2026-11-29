@@ -26,6 +26,10 @@ If the reader cannot read a card completely (the card was pulled out too early, 
 
 A standalone kiosk keeps working without the server. A card read is saved on the device, the result is shown from the data the kiosk already holds, and a small amber badge counts the reads waiting to be sent. They are sent by themselves when the connection is back. If a read could not be saved at all, a red notice asks you to insert the card again. A kiosk opened with a kiosk key only (no one signed in, login required) keeps the reads on the device until an operator signs in there; the badge says so.
 
+The kiosk key shows the course map after readout even on race day, before courses open to everyone else (the day after the race). Anyone with the kiosk link can open every course, so do not put the kiosk URL where runners who have not started can reach it. Only someone with a course role on the event (Event admin or Course setter) can see or create the kiosk link before then.
+
+On race day the operator's readout view shows the course map only to people with a course role. Race crew and members see results and splits, and the map opens to them the day after the race. A venue box's own admins keep the maps (the box is the organiser's machine).
+
 ## Registration desk
 
 An unknown card opens the **Register runner** dialog (a card notification, the Recent Cards panel, or **Add Runner** on the Runners page). Each card read starts a fresh form: the rental-card and receipt ticks and the payment method of the previous runner are not carried over, and the name filled from a card's owner data is only ever that card's owner. The payment method starts on the first method in the Registration settings.

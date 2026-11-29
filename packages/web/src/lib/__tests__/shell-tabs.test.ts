@@ -140,8 +140,10 @@ describe("computeTabLayout", () => {
   it("hides tabs the user lacks capability for", () => {
     const member = new Set<Capability>(["event.view", "results.view"]);
     const { primary, overflow } = computeTabLayout(empty, member);
-    expect(ids(primary)).toEqual(["dashboard", "classes"]);
-    expect(ids(overflow)).not.toContain("courses");
+    // Courses needs only event.view: without courses.view the page shows the
+    // course names and the embargo until the day after the race.
+    expect(ids(primary)).toEqual(["dashboard", "classes", "courses"]);
+    expect(ids(overflow)).not.toContain("controls");
     expect(ids(overflow)).not.toContain("course-editor");
     expect(ids(overflow)).not.toContain("start-station");
   });

@@ -100,6 +100,7 @@ Notes whose code no longer exists (mostly the raster tile pipeline, deleted in s
 
 | Note | Added |
 | --- | --- |
+| [Courses opened to every user on the first finish, and to instance admins before the race](course-embargo-until-day-after.md) | 2026-11-29 |
 | [Proxy-mode authorisation gaps (runner directory, map sources, venue forwarding) and stored XSS through SVG graphics](proxy-auth-and-svg-xss.md) (follow-ups: [proxy-auth-followups.md](proxy-auth-followups.md)) | 2026-11-27 |
 | [Test Lab could wipe a live event; unchecked statuses and times; dead endpoints](test-lab-live-event-guard.md) | 2026-11-27 |
 | [Test Lab guard: follow-ups left out of package 19](test-lab-followups.md) | 2026-11-27 |

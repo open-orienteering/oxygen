@@ -8,9 +8,9 @@
 
 import { z } from "zod";
 import { TRPCError } from "@trpc/server";
-import { router, publicProcedure, authedProcedure, adminProcedure, coursesViewProcedure } from "../trpc.js";
+import { router, publicProcedure, authedProcedure, adminProcedure, coursesViewProcedure, loadEventReleaseRef } from "../trpc.js";
 import { prisma } from "../db.js";
-import { resolveEventCapabilities } from "../permissions.js";
+import { NEVER_RELEASED_DATE, resolveEventCapabilities, EVENT_RELEASE_SELECT } from "../permissions.js";
 import { getImportJob, kickImportJobs, needsKick, latestImportJobForEvent, type ImportJobRow } from "../map-store/jobs.js";
 import { DecisionInputError, MAX_REVIEW_DECISIONS, reviewDecisionSchema } from "../map-store/decisions.js";
 import { exportDocumentCrt, importDocumentCrt, MAX_CRT_BYTES } from "../map-store/crt.js";
@@ -35,8 +35,8 @@ async function requireEventCapability(ctx: Context, cap: "courses.edit"): Promis
   if (!ctx.event) throw new TRPCError({ code: "BAD_REQUEST", message: "No event selected (missing or unresolved x-event-id header)" });
   if (ctx.authEnabled) {
     const db = prisma();
-    const date = ctx.event.date ?? (await db.event.findUnique({ where: { id: ctx.event.id }, select: { date: true } }))?.date ?? new Date(0);
-    const caps = await resolveEventCapabilities({ db, eventId: ctx.event.id, eventDate: date, user: ctx.user, authEnabled: true });
+    const event = await loadEventReleaseRef(ctx.event, db);
+    const caps = await resolveEventCapabilities({ db, eventId: ctx.event.id, event, user: ctx.user, authEnabled: true });
     if (!caps.has(cap)) throw new TRPCError({ code: "FORBIDDEN", message: `Missing capability ${cap}` });
   }
   return ctx.event.id;
@@ -96,11 +96,11 @@ export const mapImportRouter = router({
       const row = await getImportJob(db, input.jobId);
       if (!row) throw new TRPCError({ code: "NOT_FOUND", message: "Import job not found" });
       if (row.eventId !== null && ctx.authEnabled) {
-        const event = await db.event.findUnique({ where: { id: row.eventId }, select: { date: true } });
+        const event = await db.event.findUnique({ where: { id: row.eventId }, select: EVENT_RELEASE_SELECT });
         const caps = await resolveEventCapabilities({
           db,
           eventId: row.eventId,
-          eventDate: event?.date ?? new Date(0),
+          event: event ?? { date: NEVER_RELEASED_DATE },
           user: ctx.user,
           authEnabled: true,
         });

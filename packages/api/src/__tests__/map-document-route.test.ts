@@ -39,7 +39,7 @@ describe("negotiateEncoding", () => {
 describe("authoriseDocumentAccess", () => {
   const hash = "a".repeat(64);
   const user: AuthUser = { id: "u1", email: "u@x", displayName: "U", isAdmin: false, active: true };
-  const pin = { eventId: 7n, eventDate: new Date("2026-06-01"), kioskKey: "secret" };
+  const pin = { eventId: 7n, event: { date: new Date("2026-06-01") }, kioskKey: "secret" };
   const queries = (over: Partial<DocumentAccessQueries> = {}): DocumentAccessQueries => ({
     eventPinsDocument: async (ev, h) => (ev === "itest" && h === hash ? pin : null),
     userHasCapability: async () => false,

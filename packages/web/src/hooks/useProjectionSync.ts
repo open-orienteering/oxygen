@@ -3,6 +3,7 @@ import { useLiveQuery } from "dexie-react-hooks";
 import { trpc } from "../lib/trpc";
 import { offlineDb, type OxygenEvent } from "../lib/offline/db";
 import { hydrateRunners, hydrateReference } from "../lib/offline/projection";
+import { useCoursesHidden } from "../context/CapabilitiesContext";
 
 /**
  * Keep the Dexie snapshot cache for `competitionId` in sync as
@@ -19,7 +20,8 @@ export function useProjectionSync(competitionId: string, enabled: boolean): void
   const { data: dashboard } = trpc.competition.dashboard.useQuery(undefined, {
     enabled,
   });
-  const { data: controls } = trpc.control.list.useQuery(undefined, { enabled });
+  const coursesHidden = useCoursesHidden();
+  const { data: controls } = trpc.control.list.useQuery(undefined, { enabled: enabled && !coursesHidden });
 
   const pending = useLiveQuery(
     () =>

@@ -131,6 +131,9 @@ describe("GET /api/map-sources/:hash", () => {
 
   it("keeps a club-library copy in an event to instance admins", async () => {
     expect((await get(clubCopySrc, as(manager, { "x-event-id": other.nameId }))).statusCode).toBe(403);
+    // Before the course release an instance admin needs an explicit course grant too.
+    expect((await get(clubCopySrc, as(admin, { "x-event-id": other.nameId }))).statusCode).toBe(403);
+    await grantSystemGroup(ctx.db, { eventId: other.eventId, userId: admin.id, groupId: SYSTEM_GROUP_IDS.courseSetter, grantedBy: admin.id });
     const res = await get(clubCopySrc, as(admin, { "x-event-id": other.nameId }));
     expect(res.statusCode).toBe(200);
     expect(res.headers["content-disposition"]).toContain(`filename="adopted.ocd"`);

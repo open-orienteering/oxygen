@@ -1,9 +1,9 @@
 import { z } from "zod";
 import { TRPCError } from "@trpc/server";
-import { router, authedProcedure, adminProcedure, eventProcedure, manageProcedure, capabilitiesForContext } from "../trpc.js";
+import { router, authedProcedure, adminProcedure, eventProcedure, viewProcedure, manageProcedure, capabilitiesForContext, loadEventReleaseRef } from "../trpc.js";
 import { prisma } from "../db.js";
-import { grantSystemGroup, parseCapabilities } from "../permissions.js";
-import type { Capability } from "@oxygen/shared";
+import { grantSystemGroup, parseCapabilities, coursesReleased, courseReleaseDate } from "../permissions.js";
+import { SYSTEM_GROUP_IDS, type Capability } from "@oxygen/shared";
 
 export const permissionRouter = router({
   /** Capability roles (system permission groups). UI label: "Role". */
@@ -229,6 +229,42 @@ export const permissionRouter = router({
       }
       return { ok: true as const };
     }),
+
+  /**
+   * The course embargo as this user meets it (docs/system/authentication.md,
+   * "Course release"): whether the courses are released, the first day they
+   * are (the day after the event date, in the event's time zone), whether
+   * this user can see them, and whether they may grant themselves Course
+   * setter (they hold `event.manage`).
+   */
+  courseRelease: viewProcedure.query(async ({ ctx }) => {
+    const ref = await loadEventReleaseRef(ctx.event, ctx.db);
+    const caps = await capabilitiesForContext(ctx);
+    return {
+      released: coursesReleased(ref),
+      releaseDate: courseReleaseDate(ref),
+      canViewCourses: caps.has("courses.view"),
+      canSelfGrant: Boolean(ctx.user) && caps.has("event.manage") && !caps.has("courses.view"),
+    };
+  }),
+
+  /**
+   * Give yourself the Course setter role on this event: the explicit grant
+   * that opens the courses before release (an instance admin has
+   * `event.manage` but no course access until then). Recorded like any grant.
+   */
+  grantSelfCourseSetter: manageProcedure.mutation(async ({ ctx }) => {
+    if (!ctx.user) {
+      throw new TRPCError({ code: "BAD_REQUEST", message: "Sign in to grant yourself a role" });
+    }
+    await grantSystemGroup(ctx.db, {
+      eventId: ctx.event.id,
+      userId: ctx.user.id,
+      groupId: SYSTEM_GROUP_IDS.courseSetter,
+      grantedBy: ctx.user.id,
+    });
+    return { ok: true as const };
+  }),
 
   myCapabilities: eventProcedure.query(async ({ ctx }): Promise<Capability[]> => {
     const caps = await capabilitiesForContext(ctx);

@@ -15,7 +15,7 @@ import type { Capability } from "@oxygen/shared";
 import type { AuthUser } from "../auth.js";
 import { prisma, resolveEvent } from "../db.js";
 import { canDownloadClubLibraryMap, canDownloadEventMap } from "../ocad-export.js";
-import { resolveEventCapabilities } from "../permissions.js";
+import { NEVER_RELEASED_DATE, resolveEventCapabilities, type EventReleaseRef } from "../permissions.js";
 import { getBlob, type BlobRange, type BlobTable } from "./blob-store.js";
 import { identity, type DocumentAccessInput } from "./routes.js";
 import type { PrismaClient } from "../generated/prisma/client.js";
@@ -46,8 +46,8 @@ export function contentDisposition(fileName: string): string {
 
 export interface SourceAccessQueries {
   /** The event's map row carrying this source, if any. */
-  eventPinsSource: (eventNameId: string, hash: string) => Promise<{ eventId: bigint; eventDate: Date; fileName: string; fromClubLibrary: boolean } | null>;
-  userHasCapability: (eventId: bigint, eventDate: Date, user: AuthUser, cap: Capability) => Promise<boolean>;
+  eventPinsSource: (eventNameId: string, hash: string) => Promise<{ eventId: bigint; event: EventReleaseRef; fileName: string; fromClubLibrary: boolean } | null>;
+  userHasCapability: (eventId: bigint, event: EventReleaseRef, user: AuthUser, cap: Capability) => Promise<boolean>;
   /** `uploaded_by` of every club map version with this `source_hash` (empty when none). */
   clubVersionUploaders: (hash: string) => Promise<Array<string | null>>;
 }
@@ -69,7 +69,9 @@ export async function authoriseSourceAccess(input: DocumentAccessInput, q: Sourc
     const pin = await q.eventPinsSource(input.eventNameId, input.hash);
     if (
       pin &&
-      (await q.userHasCapability(pin.eventId, pin.eventDate, user, MANAGE_CAP)) &&
+      (await q.userHasCapability(pin.eventId, pin.event, user, MANAGE_CAP)) &&
+      // The source file can carry the course setting: embargoed like the courses.
+      (await q.userHasCapability(pin.eventId, pin.event, user, "courses.view")) &&
       canDownloadEventMap({ authEnabled: true, isAdmin: user.isAdmin, fromClubLibrary: pin.fromClubLibrary })
     ) {
       return { ok: true, fileName: pin.fileName };
@@ -91,10 +93,10 @@ const prismaQueries: SourceAccessQueries = {
       orderBy: { uploadedAt: "desc" },
       select: { fileName: true, fromClubLibrary: true },
     });
-    return row ? { eventId: event.id, eventDate: event.date ?? new Date(0), fileName: row.fileName, fromClubLibrary: row.fromClubLibrary } : null;
+    return row ? { eventId: event.id, event: { date: event.date ?? NEVER_RELEASED_DATE, timeZone: event.timeZone ?? null, isTestEvent: event.isTestEvent ?? false }, fileName: row.fileName, fromClubLibrary: row.fromClubLibrary } : null;
   },
-  async userHasCapability(eventId, eventDate, user, cap) {
-    const caps = await resolveEventCapabilities({ db: prisma(), eventId, eventDate, user, authEnabled: true });
+  async userHasCapability(eventId, event, user, cap) {
+    const caps = await resolveEventCapabilities({ db: prisma(), eventId, event, user, authEnabled: true });
     return caps.has(cap);
   },
   async clubVersionUploaders(hash) {

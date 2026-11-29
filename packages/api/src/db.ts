@@ -55,6 +55,8 @@ export interface EventRef {
   date?: Date;
   /** Kiosk/start-screen token; null until generated. */
   kioskKey?: string | null;
+  /** Test Lab throwaway — present when resolved via `resolveEvent`. */
+  isTestEvent?: boolean;
 }
 
 /**
@@ -64,7 +66,7 @@ export interface EventRef {
 export async function resolveEvent(nameId: string): Promise<EventRef | null> {
   const row = await prisma().event.findUnique({
     where: { nameId },
-    select: { id: true, nameId: true, zeroTime: true, timeZone: true, removed: true, date: true, kioskKey: true },
+    select: { id: true, nameId: true, zeroTime: true, timeZone: true, removed: true, date: true, kioskKey: true, isTestEvent: true },
   });
   if (!row || row.removed) return null;
   return {
@@ -74,6 +76,7 @@ export async function resolveEvent(nameId: string): Promise<EventRef | null> {
     timeZone: row.timeZone,
     date: row.date,
     kioskKey: row.kioskKey,
+    isTestEvent: row.isTestEvent,
   };
 }
 
