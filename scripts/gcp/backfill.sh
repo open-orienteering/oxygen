@@ -87,13 +87,14 @@ gcloud run jobs deploy "$JOB" \
 
 echo "── Executing…"
 set +e
-gcloud run jobs execute "$JOB" --project="$PROJECT_ID" --region="$REGION" --wait
+EXEC="$(gcloud run jobs execute "$JOB" --project="$PROJECT_ID" --region="$REGION" --wait --format='value(metadata.name)')"
 STATUS=$?
 set -e
 
-echo "── Job log (last 200 lines):"
+# This execution's lines only: the job name is reused by every run.
+echo "── Job log of ${EXEC} (last 200 lines):"
 gcloud logging read \
-  "resource.type=cloud_run_job AND resource.labels.job_name=${JOB}" \
+  "resource.type=cloud_run_job AND resource.labels.job_name=${JOB} AND labels.\"run.googleapis.com/execution_name\"=${EXEC}" \
   --project="$PROJECT_ID" --limit=200 --order=asc \
   --format='value(textPayload)' --freshness=2h | sed '/^$/d' | tail -200
 
