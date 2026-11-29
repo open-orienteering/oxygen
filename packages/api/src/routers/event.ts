@@ -10,7 +10,7 @@ import {
   parseCapabilities,
   effectiveCapabilities,
   isEventCompleted,
-  eventDateString,
+  coursesReleased,
 } from "../permissions.js";
 import {
   EVENT_KINDS,
@@ -190,10 +190,8 @@ export const eventRouter = router({
         const caps = effectiveCapabilities({
           user: ctx.user,
           grants: grantsByEvent.get(row.id) ?? [],
-          eventCompleted: isEventCompleted(
-            eventDateString(row.date),
-            finishedByEvent.get(row.id) ?? 0,
-          ),
+          eventCompleted: isEventCompleted(row, finishedByEvent.get(row.id) ?? 0),
+          coursesReleased: coursesReleased(row),
           authEnabled: true,
         });
         if (caps.size > 0) {
@@ -263,7 +261,7 @@ export const eventRouter = router({
         const caps = await resolveEventCapabilities({
           db: prisma(),
           eventId: event.id,
-          eventDate: event.date,
+          event,
           user: ctx.user,
           authEnabled: true,
         });
@@ -391,8 +389,18 @@ export const eventRouter = router({
         await lockEventLeaseAndSync(tx, eventId);
         const row = await tx.event.findUniqueOrThrow({
           where: { id: eventId },
-          select: { zeroTime: true, timeZone: true },
+          select: { zeroTime: true, timeZone: true, date: true, isTestEvent: true },
         });
+        // A zone change must not release the courses early (the release is
+        // midnight after the event date at the venue): without course access,
+        // refuse a change that would flip the embargo open.
+        if (
+          input.timeZone !== row.timeZone &&
+          !coursesReleased(row) &&
+          coursesReleased({ ...row, timeZone: input.timeZone })
+        ) {
+          assertCourseAccess(ctx.capabilities, "That time zone would release the courses now");
+        }
         const oldZero = row.zeroTime;
         const newZero = input.zeroTime;
         // The time zone shifts no data, but during a lease it belongs to the
@@ -483,6 +491,13 @@ export const eventRouter = router({
     .input(z.object({ enabled: z.boolean() }))
     .mutation(async ({ ctx, input }) => {
       const eventId = ctx.event.id;
+      // A test event releases its courses at once: turning the mark on must
+      // not be a way round the course embargo (permissions.ts `coursesReleased`).
+      if (input.enabled && !ctx.capabilities?.has("courses.view")) {
+        const layout = await ctx.db.course.count({ where: { eventId, removed: false } })
+          + await ctx.db.control.count({ where: { eventId, removed: false } });
+        if (layout > 0) assertCourseAccess(ctx.capabilities, "Marking a test event opens its courses to instance admins");
+      }
       if (!input.enabled) {
         await ctx.db.event.update({ where: { id: eventId }, data: { isTestEvent: false } });
         stopSimulationFor(eventId);
@@ -1231,6 +1246,7 @@ export const eventRouter = router({
     }),
 
   getKioskKey: manageProcedure.query(async ({ ctx }) => {
+    assertCourseAccess(ctx.capabilities, "The kiosk key opens the courses");
     const row = await ctx.db.event.findUnique({
       where: { id: ctx.event.id },
       select: { kioskKey: true },
@@ -1239,6 +1255,7 @@ export const eventRouter = router({
   }),
 
   regenerateKioskKey: manageRaceProcedure.mutation(async ({ ctx }) => {
+    assertCourseAccess(ctx.capabilities, "The kiosk key opens the courses");
     const kioskKey = randomBytes(24).toString("base64url");
     await ctx.db.event.update({
       where: { id: ctx.event.id },
@@ -1249,6 +1266,13 @@ export const eventRouter = router({
 });
 
 // ─── Helpers ──────────────────────────────────────────────
+
+/** Refuse unless the caller holds `courses.view` (the course embargo, docs/system/authentication.md "Course release"). */
+function assertCourseAccess(caps: ReadonlySet<string> | undefined, why: string): void {
+  if (!caps?.has("courses.view")) {
+    throw new TRPCError({ code: "FORBIDDEN", message: `${why}: missing capability courses.view` });
+  }
+}
 
 function toEventInfo(
   row: {

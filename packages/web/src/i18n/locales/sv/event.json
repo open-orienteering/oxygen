@@ -364,5 +364,14 @@
   "testEventEnableConfirm": "Markera tävlingen som testtävling? Testlabbet kan då skapa och radera löpare här.",
   "testEventDisableConfirm": "Ta bort testmarkeringen? En pågående simulering stoppas och Testlabbet döljs.",
   "testEventFailed": "Kunde inte ändra testmarkeringen: {{message}}",
-  "newEventTestEvent": "Testtävling (för Testlabbet, med syntetiska data)"
+  "newEventTestEvent": "Testtävling (för Testlabbet, med syntetiska data)",
+  "coursesHiddenTitle": "Banorna är dolda till efter tävlingen",
+  "coursesHiddenBody": "Kontroller, banor och kartor öppnas {{date}}, dagen efter tävlingen. Till dess ser bara de som har en uttrycklig banroll i tävlingen dem, även instansadministratörer behöver en.",
+  "coursesGrantMyself": "Ge mig rollen Banläggare",
+  "coursesGrantMyselfHint": "Tilldelningen syns i tävlingens behörighetslista.",
+  "coursesHiddenName": "Bana",
+  "coursesHiddenLength": "Längd",
+  "coursesHiddenControls": "Kontroller",
+  "coursesHiddenMap": "Bankartan är dold till dagen efter tävlingen.",
+  "kioskKeyNeedsCourses": "Kiosklänken visar alla banor och kartor. Fram till dagen efter tävlingen kan bara den som har en banroll i tävlingen se eller skapa den."
 }

@@ -364,5 +364,14 @@
   "testEventEnableConfirm": "Mark this event as a test event? The Test Lab can then create and delete runners here.",
   "testEventDisableConfirm": "Take the test event mark off? A running simulation stops and the Test Lab is hidden.",
   "testEventFailed": "Could not change the test event mark: {{message}}",
-  "newEventTestEvent": "Test event (for the Test Lab, with synthetic data)"
+  "newEventTestEvent": "Test event (for the Test Lab, with synthetic data)",
+  "coursesHiddenTitle": "Courses are hidden until after the race",
+  "coursesHiddenBody": "Controls, courses and maps open on {{date}}, the day after the race. Until then only people with an explicit course role on this event can see them, instance admins included.",
+  "coursesGrantMyself": "Give myself the Course setter role",
+  "coursesGrantMyselfHint": "The grant is recorded in the event's access list.",
+  "coursesHiddenName": "Course",
+  "coursesHiddenLength": "Length",
+  "coursesHiddenControls": "Controls",
+  "coursesHiddenMap": "The course map is hidden until the day after the race.",
+  "kioskKeyNeedsCourses": "The kiosk link shows every course and map. Until the day after the race only someone with a course role on this event can see or create it."
 }

@@ -56,7 +56,7 @@ export function ClassesPage() {
   );
 
   const classes = trpc.class.list.useQuery();
-  const courses = trpc.course.list.useQuery();
+  const courses = trpc.course.summaries.useQuery();
   const presets = trpc.classPreset.list.useQuery();
   const createFromPresets = trpc.class.createFromPresets.useMutation({
     onSuccess: (result) => {

@@ -1,6 +1,7 @@
 import { useMemo } from "react";
 import { trpc } from "../lib/trpc";
 import { MapSlot } from "./MapSlot";
+import { useCoursesHidden } from "../context/CapabilitiesContext";
 
 interface Props {
   /**
@@ -34,9 +35,10 @@ export function RunnerMapPreview({ runnerId, defaultCourseNames }: Props) {
     { runnerId: runnerId ?? 0 },
     { enabled: !!runnerId, staleTime: 5_000 },
   );
+  const coursesHidden = useCoursesHidden();
   const route = trpc.tracks.routeByRunner.useQuery(
     { runnerId: runnerId ?? 0 },
-    { enabled: !!runnerId, staleTime: 60_000 },
+    { enabled: !!runnerId && !coursesHidden, staleTime: 60_000 },
   );
 
   const readoutCourseName = readout.data?.course?.name ?? undefined;

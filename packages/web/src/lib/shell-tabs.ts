@@ -42,7 +42,8 @@ export const ALL_TABS: TabDef[] = [
   { id: "startlist", path: "startlist", countKey: "startlist", relevantWhen: "whenRunners", requiredCapability: "event.view" },
   { id: "results", path: "results", countKey: "results", relevantWhen: "whenResults", requiredCapability: "results.view" },
   { id: "classes", path: "classes", countKey: "classes", relevantWhen: "always", requiredCapability: "event.view" },
-  { id: "courses", path: "courses", countKey: "courses", relevantWhen: "always", requiredCapability: "courses.view" },
+  // event.view: before the course release the page shows the course names and the embargo (CoursesEmbargoPane).
+  { id: "courses", path: "courses", countKey: "courses", relevantWhen: "always", requiredCapability: "event.view" },
   { id: "controls", path: "controls", countKey: "controls", relevantWhen: "always", requiredCapability: "courses.view" },
   // Card readout data (cardReadout.cardList etc.) is race.operate on the API.
   { id: "cards", path: "cards", countKey: "cards", relevantWhen: "whenRunners", requiredCapability: "race.operate" },

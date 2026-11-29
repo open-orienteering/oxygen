@@ -6,6 +6,7 @@ import {
   isCapability,
 } from "@oxygen/shared";
 import type { PrismaClient, Prisma } from "./generated/prisma/client.js";
+import { DEFAULT_EVENT_TIME_ZONE, dateInZone } from "@oxygen/shared";
 
 export { ALL_CAPABILITIES, SYSTEM_GROUP_IDS };
 
@@ -17,68 +18,165 @@ export function parseCapabilities(json: unknown): Capability[] {
 }
 
 /**
- * `event.date` is a calendar date; compare as YYYY-MM-DD in local time.
- * Past dates are completed. Race day (today) is not, unless results exist.
+ * What the release rules need to know about an event row: its calendar date
+ * (`@db.Date`, stored as UTC midnight), the venue's IANA zone, and whether it
+ * is a Test Lab throwaway.
+ */
+export interface EventReleaseRef {
+  date: Date;
+  timeZone?: string | null;
+  isTestEvent?: boolean | null;
+}
+
+/** `events.date` as a YYYYMMDD integer. A `@db.Date` is UTC midnight, so read it with the UTC getters. */
+export function eventDayKey(date: Date): number {
+  return date.getUTCFullYear() * 10000 + (date.getUTCMonth() + 1) * 100 + date.getUTCDate();
+}
+
+/** Today at the venue (the event's own time zone), as a YYYYMMDD integer. */
+export function todayAtEvent(event: Pick<EventReleaseRef, "timeZone">, nowMs: number = Date.now()): number {
+  try {
+    return dateInZone(nowMs, event.timeZone || DEFAULT_EVENT_TIME_ZONE);
+  } catch {
+    // A legacy row with a zone this runtime does not know: the default zone.
+    return dateInZone(nowMs, DEFAULT_EVENT_TIME_ZONE);
+  }
+}
+
+/** Stands in for a missing event row: never past, so nothing is released. */
+export const NEVER_RELEASED_DATE = new Date(Date.UTC(9999, 11, 31));
+
+/**
+ * Whether the event's date has passed at the venue: from midnight after the
+ * event date, in the event's time zone.
+ */
+export function eventDatePassed(event: EventReleaseRef, nowMs: number = Date.now()): boolean {
+  return todayAtEvent(event, nowMs) > eventDayKey(event.date);
+}
+
+/**
+ * Completed for the "post-race" view rule: the date has passed at the venue,
+ * or a runner has finished. Opens `COMPLETION_CAPABILITIES` (results and
+ * event view) — never course data, see `coursesReleased`.
  */
 export function isEventCompleted(
-  eventDate: string,
+  event: EventReleaseRef,
   finishedCount: number,
+  nowMs: number = Date.now(),
 ): boolean {
-  const today = localDateString(new Date());
-  const day = eventDate.slice(0, 10);
-  return day < today || finishedCount > 0;
+  return eventDatePassed(event, nowMs) || finishedCount > 0;
 }
 
-export function localDateString(d: Date): string {
-  const y = d.getFullYear();
-  const m = String(d.getMonth() + 1).padStart(2, "0");
-  const day = String(d.getDate()).padStart(2, "0");
-  return `${y}-${m}-${day}`;
+/**
+ * The course embargo. Course layout (controls, courses, course maps, the
+ * event's map) is released from midnight after the event date in the event's
+ * time zone: from then every signed-in user gets `courses.view`. Before that
+ * only an explicit per-event grant gives `courses.*` — not a finisher, not an
+ * instance admin. Later this is where "published to Livelox" will release.
+ */
+export function coursesReleased(event: EventReleaseRef, nowMs: number = Date.now()): boolean {
+  return eventDatePassed(event, nowMs);
 }
 
+/**
+ * Whether an instance admin holds the course capabilities without a grant:
+ * once released, at once on a Test Lab event (synthetic data — but it is not
+ * opened to every user before its date), and on a venue box
+ * (`NODE_ROLE=venue`: the box is the organiser's machine at the arena, and
+ * the event's grants do not travel with a checkout).
+ */
+export function adminCoursesOpen(event: EventReleaseRef, nowMs: number = Date.now()): boolean {
+  return Boolean(event.isTestEvent) || process.env.NODE_ROLE === "venue" || coursesReleased(event, nowMs);
+}
+
+/** The first day courses are open (the day after the event date), YYYY-MM-DD. */
+export function courseReleaseDate(event: Pick<EventReleaseRef, "date">): string {
+  const d = new Date(Date.UTC(event.date.getUTCFullYear(), event.date.getUTCMonth(), event.date.getUTCDate() + 1));
+  return d.toISOString().slice(0, 10);
+}
+
+/** `events.date` as YYYY-MM-DD (UTC getters: the column is UTC midnight). */
 export function eventDateString(d: Date): string {
-  return localDateString(d);
+  return d.toISOString().slice(0, 10);
 }
 
+/** The capabilities that reveal course layout; embargoed until `coursesReleased`. */
+export const COURSE_CAPABILITIES = [
+  "courses.view",
+  "courses.edit",
+  "courses.review",
+] as const satisfies readonly Capability[];
+
+const COURSE_CAPABILITY_SET: ReadonlySet<Capability> = new Set(COURSE_CAPABILITIES);
+
+export function isCourseCapability(cap: Capability): boolean {
+  return COURSE_CAPABILITY_SET.has(cap);
+}
+
+/**
+ * A request's capabilities on one event.
+ *
+ * - AUTH_MODE=off: everything (trusted LAN, unchanged).
+ * - Explicit grants (event_permissions rows, direct or through a club group)
+ *   always count, course capabilities included.
+ * - Implicit access — instance admin (everything) and the post-race rule
+ *   (`COMPLETION_CAPABILITIES` once completed, `courses.view` once released) —
+ *   never includes a course capability before `coursesReleased`.
+ */
 export function effectiveCapabilities(args: {
   user: AuthUser | null;
   grants: Capability[][];
   eventCompleted: boolean;
+  coursesReleased: boolean;
+  /** `adminCoursesOpen`; defaults to `coursesReleased`. */
+  adminCoursesOpen?: boolean;
   authEnabled: boolean;
 }): Set<Capability> {
   if (!args.authEnabled) return new Set(ALL_CAPABILITIES);
   if (!args.user) return new Set();
-  if (args.user.isAdmin) return new Set(ALL_CAPABILITIES);
 
   const caps = new Set<Capability>();
-  for (const group of args.grants) {
-    for (const c of group) caps.add(c);
+  if (args.user.isAdmin) {
+    const open = args.adminCoursesOpen ?? args.coursesReleased;
+    for (const c of ALL_CAPABILITIES) {
+      if (open || !isCourseCapability(c)) caps.add(c);
+    }
   }
   if (args.eventCompleted) {
     for (const c of COMPLETION_CAPABILITIES) caps.add(c);
   }
+  if (args.coursesReleased) caps.add("courses.view");
+  for (const group of args.grants) {
+    for (const c of group) caps.add(c);
+  }
   return caps;
 }
 
-/** What a completed event grants every signed-in user. */
+/**
+ * What a completed event grants every signed-in user. Course view is not
+ * here: it waits for `coursesReleased` (the day after the race), so a first
+ * finisher does not open the courses to everyone mid-race.
+ */
 export const COMPLETION_CAPABILITIES = [
   "event.view",
   "results.view",
-  "courses.view",
 ] as const satisfies readonly Capability[];
 
 /**
  * Whether `countFinishedRunners` can affect the capability set at all.
  * It only feeds `isEventCompleted`, which only adds
  * `COMPLETION_CAPABILITIES` — so when the date already completes the
- * event, or the grants already carry all three, the count is a wasted
- * query on every authenticated request.
+ * event, the user is an instance admin, or the grants already carry both,
+ * the count is a wasted query on every authenticated request.
  */
 export function finishedCountMatters(
   grants: Capability[][],
-  eventDate: string,
+  event: EventReleaseRef,
+  isAdmin = false,
+  nowMs: number = Date.now(),
 ): boolean {
-  if (isEventCompleted(eventDate, 0)) return false;
+  if (isAdmin) return false;
+  if (isEventCompleted(event, 0, nowMs)) return false;
   const granted = new Set<Capability>();
   for (const group of grants) for (const c of group) granted.add(c);
   return !COMPLETION_CAPABILITIES.every((c) => granted.has(c));
@@ -128,28 +226,38 @@ export async function loadGrantCapabilities(
   return rows.map((row) => parseCapabilities(row.group.capabilities));
 }
 
+/** The event columns `resolveEventCapabilities` needs; select these when loading a row for it. */
+export const EVENT_RELEASE_SELECT = { date: true, timeZone: true, isTestEvent: true } as const;
+
 export async function resolveEventCapabilities(args: {
   db: PrismaClient | Prisma.TransactionClient;
   eventId: bigint;
-  eventDate: Date;
+  event: EventReleaseRef;
   user: AuthUser | null;
   authEnabled: boolean;
 }): Promise<Set<Capability>> {
   if (!args.authEnabled) return new Set(ALL_CAPABILITIES);
   if (!args.user) return new Set();
-  if (args.user.isAdmin) return new Set(ALL_CAPABILITIES);
+
+  const nowMs = Date.now();
+  const released = coursesReleased(args.event, nowMs);
+  const adminOpen = adminCoursesOpen(args.event, nowMs);
+  // Admins skip the grant lookup only once the courses are open to them:
+  // before that, only an explicit grant gives them the course capabilities.
+  if (args.user.isAdmin && adminOpen) return new Set(ALL_CAPABILITIES);
 
   const grants = await loadGrantCapabilities(args.db, args.eventId, args.user.id);
-  const day = eventDateString(args.eventDate);
   // Only count finished runners when the answer can still swing the
   // capability set; on most requests it cannot (see finishedCountMatters).
-  const finishedCount = finishedCountMatters(grants, day)
+  const finishedCount = finishedCountMatters(grants, args.event, args.user.isAdmin, nowMs)
     ? await countFinishedRunners(args.db, args.eventId)
     : 0;
   return effectiveCapabilities({
     user: args.user,
     grants,
-    eventCompleted: isEventCompleted(day, finishedCount),
+    eventCompleted: isEventCompleted(args.event, finishedCount, nowMs),
+    coursesReleased: released,
+    adminCoursesOpen: adminOpen,
     authEnabled: true,
   });
 }

@@ -16,7 +16,7 @@
 
 import type { FastifyInstance, FastifyReply } from "fastify";
 import { prisma, resolveEvent } from "../db.js";
-import { resolveEventCapabilities } from "../permissions.js";
+import { NEVER_RELEASED_DATE, resolveEventCapabilities, EVENT_RELEASE_SELECT, type EventReleaseRef } from "../permissions.js";
 import { identity, type RequestIdentity } from "./routes.js";
 import {
   assembleChunks,
@@ -32,7 +32,7 @@ import {
 
 const UUID = /^[0-9a-f]{8}-[0-9a-f]{4}-[0-9a-f]{4}-[0-9a-f]{4}-[0-9a-f]{12}$/i;
 
-type UploadScope = { eventId: bigint; eventDate: Date } | null;
+type UploadScope = { eventId: bigint; event: EventReleaseRef } | null;
 type Access = { ok: true } | { ok: false; status: 401 | 403 | 404; error: string };
 
 /**
@@ -43,7 +43,7 @@ async function authoriseUploadScope(who: RequestIdentity, scope: UploadScope): P
   if (!who.authEnabled) return { ok: true };
   if (!who.user) return { ok: false, status: 401, error: "Not authenticated" };
   if (scope) {
-    const caps = await resolveEventCapabilities({ db: prisma(), eventId: scope.eventId, eventDate: scope.eventDate, user: who.user, authEnabled: true });
+    const caps = await resolveEventCapabilities({ db: prisma(), eventId: scope.eventId, event: scope.event, user: who.user, authEnabled: true });
     if (!caps.has("courses.edit")) return { ok: false, status: 403, error: "Forbidden" };
   }
   return { ok: true };
@@ -53,13 +53,13 @@ async function scopeFromHeader(who: RequestIdentity): Promise<UploadScope | { er
   if (!who.eventNameId) return null;
   const event = await resolveEvent(who.eventNameId);
   if (!event) return { error: 404 };
-  return { eventId: event.id, eventDate: event.date ?? new Date(0) };
+  return { eventId: event.id, event: { date: event.date ?? NEVER_RELEASED_DATE, timeZone: event.timeZone ?? null, isTestEvent: event.isTestEvent ?? false } };
 }
 
 async function scopeFromUpload(eventId: bigint | null): Promise<UploadScope> {
   if (eventId === null) return null;
-  const event = await prisma().event.findUnique({ where: { id: eventId }, select: { date: true } });
-  return { eventId, eventDate: event?.date ?? new Date(0) };
+  const event = await prisma().event.findUnique({ where: { id: eventId }, select: EVENT_RELEASE_SELECT });
+  return { eventId, event: event ?? { date: NEVER_RELEASED_DATE } };
 }
 
 function fail(reply: FastifyReply, status: number, error: string, extra: Record<string, unknown> = {}): FastifyReply {

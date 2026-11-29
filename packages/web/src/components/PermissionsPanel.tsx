@@ -7,13 +7,16 @@ export function PermissionsPanel() {
   const { t } = useTranslation("event");
   const { has, loaded } = useCapabilities();
   const canManage = loaded && has("event.manage");
+  // The kiosk key opens the courses, so handing it out needs course access
+  // (an instance admin before the course release needs an explicit grant).
+  const canKiosk = canManage && has("courses.view");
   const utils = trpc.useUtils();
   const groups = trpc.permission.groups.useQuery();
   const grants = trpc.permission.listGrants.useQuery(undefined, {
     enabled: canManage,
   });
   const keyQ = trpc.competition.getKioskKey.useQuery(undefined, {
-    enabled: canManage,
+    enabled: canKiosk,
   });
   const clubGroups = trpc.permission.clubGroups.useQuery(undefined, {
     enabled: canManage,
@@ -200,8 +203,8 @@ export function PermissionsPanel() {
         {t("kioskKeyHeading")}
       </h2>
       <div className="bg-white rounded-xl border border-slate-200 p-5 space-y-3">
-        <p className="text-sm text-slate-600">{t("kioskKeyHelp")}</p>
-        {kioskUrl && (
+        <p className="text-sm text-slate-600">{t(canKiosk ? "kioskKeyHelp" : "kioskKeyNeedsCourses")}</p>
+        {canKiosk && kioskUrl && (
           <code
             data-testid="kiosk-url"
             className="block text-xs break-all bg-slate-50 p-2 rounded"
@@ -209,7 +212,7 @@ export function PermissionsPanel() {
             {kioskUrl}
           </code>
         )}
-        <div className="flex gap-2">
+        {canKiosk && <div className="flex gap-2">
           <button
             type="button"
             data-testid="regenerate-kiosk-key"
@@ -227,7 +230,7 @@ export function PermissionsPanel() {
               {t("kioskKeyCopy")}
             </button>
           )}
-        </div>
+        </div>}
       </div>
     </div>
   );

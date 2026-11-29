@@ -52,10 +52,18 @@ seen, and active. Per-event **roles** (Event admin, Course setter, Race crew,
 Member) hide tabs and block APIs the user is not granted; a role can be
 given to a single user or to a **club group** — a named set of users
 defined on the Settings page's Groups tab, whose membership changes apply
-to every granted event immediately. After a race is completed, every
-invited user can view courses, maps, and results. Kiosk and start screen
+to every granted event immediately. After a race is completed (the
+date has passed, or the first runner has finished), every invited user can view
+results. Courses, controls and maps stay hidden until the **day after the race**
+(in the event's time zone) from everyone without an explicit Event admin or
+Course setter role on the event, instance admins included. An instance admin
+can give themselves Course setter from the Courses tab. From the day after the
+race, every invited user can view them too. Kiosk and start screen
 stay reachable without an invite when the URL includes a kiosk key
-(`?k=`); see [system/authentication.md](../system/authentication.md). Club OCAD source
+(`?k=`); see [system/authentication.md](../system/authentication.md). The kiosk key
+also shows the course list and course map before the release, so anyone with
+the kiosk link can see every course: keep it off screens and QR codes that
+runners who have not started can reach. Club OCAD source
 files stay behind admin (or the library uploader); see
 [system/club-library.md](../system/club-library.md#ocad-source-files).
 

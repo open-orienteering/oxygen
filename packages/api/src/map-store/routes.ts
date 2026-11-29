@@ -22,7 +22,7 @@ import type { FastifyInstance, FastifyReply, FastifyRequest } from "fastify";
 import type { Capability } from "@oxygen/shared";
 import { authDevEmail, authHeaderName, authMode, parseIdentityEmail, resolveUser, type AuthUser } from "../auth.js";
 import { prisma, resolveEvent } from "../db.js";
-import { resolveEventCapabilities } from "../permissions.js";
+import { NEVER_RELEASED_DATE, resolveEventCapabilities, type EventReleaseRef } from "../permissions.js";
 import { kioskKeyMatches, KIOSK_KEY_HEADER } from "../trpc.js";
 import { assertRestAccess } from "../restGuard.js";
 import { getBlob, getBlobSize } from "./blob-store.js";
@@ -107,8 +107,8 @@ export interface DocumentAccessInput {
 }
 
 export interface DocumentAccessQueries {
-  eventPinsDocument: (eventNameId: string, hash: string) => Promise<{ eventId: bigint; eventDate: Date; kioskKey: string | null } | null>;
-  userHasCapability: (eventId: bigint, eventDate: Date, user: AuthUser, cap: Capability) => Promise<boolean>;
+  eventPinsDocument: (eventNameId: string, hash: string) => Promise<{ eventId: bigint; event: EventReleaseRef; kioskKey: string | null } | null>;
+  userHasCapability: (eventId: bigint, event: EventReleaseRef, user: AuthUser, cap: Capability) => Promise<boolean>;
   clubVersionHasDocument: (hash: string) => Promise<boolean>;
   /** A non-failed `map_import_jobs` row with this `document_hash` was started by the user. */
   userStartedJobForDocument: (user: AuthUser, hash: string) => Promise<boolean>;
@@ -138,7 +138,7 @@ export async function authoriseDocumentAccess(input: DocumentAccessInput, q: Doc
     const pin = await q.eventPinsDocument(input.eventNameId, input.hash);
     if (pin) {
       if (mode.kiosk && kioskKeyMatches(input.kioskKey, pin.kioskKey)) return { ok: true };
-      if (input.user && (await q.userHasCapability(pin.eventId, pin.eventDate, input.user, mode.cap))) return { ok: true };
+      if (input.user && (await q.userHasCapability(pin.eventId, pin.event, input.user, mode.cap))) return { ok: true };
     }
   }
   if (input.user && (await q.clubVersionHasDocument(input.hash))) return { ok: true };
@@ -151,10 +151,10 @@ const prismaQueries: DocumentAccessQueries = {
     const event = await resolveEvent(eventNameId);
     if (!event) return null;
     const pinned = await prisma().mapFile.findFirst({ where: { eventId: event.id, documentHash: hash }, select: { id: true } });
-    return pinned ? { eventId: event.id, eventDate: event.date ?? new Date(0), kioskKey: event.kioskKey ?? null } : null;
+    return pinned ? { eventId: event.id, event: { date: event.date ?? NEVER_RELEASED_DATE, timeZone: event.timeZone ?? null, isTestEvent: event.isTestEvent ?? false }, kioskKey: event.kioskKey ?? null } : null;
   },
-  async userHasCapability(eventId, eventDate, user, cap) {
-    const caps = await resolveEventCapabilities({ db: prisma(), eventId, eventDate, user, authEnabled: true });
+  async userHasCapability(eventId, event, user, cap) {
+    const caps = await resolveEventCapabilities({ db: prisma(), eventId, event, user, authEnabled: true });
     return caps.has(cap);
   },
   async clubVersionHasDocument(hash) {

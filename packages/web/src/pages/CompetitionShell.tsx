@@ -26,6 +26,7 @@ import { LanguageSelector } from "../components/LanguageSelector";
 import { UserChip } from "../components/UserChip";
 import { ForbiddenPane } from "../components/ForbiddenPane";
 import { CapabilitiesProvider, useCapabilities } from "../context/CapabilitiesContext";
+import { CoursesEmbargoPane } from "../components/CoursesEmbargoPane";
 import type { Capability } from "@oxygen/shared";
 import { useDeviceManager } from "../context/DeviceManager";
 import { usePrinter } from "../context/PrinterContext";
@@ -1110,7 +1111,12 @@ function Guarded({
   children: ReactNode;
 }) {
   const { has, loaded } = useCapabilities();
-  if (loaded && !has(cap)) return <ForbiddenPane />;
+  if (loaded && !has(cap)) {
+    // Course pages: before the release only an explicit grant opens them
+    // (docs/system/authentication.md "Course release"); say so, list the
+    // course names and offer a manager the grant.
+    return cap.startsWith("courses.") ? <CoursesEmbargoPane /> : <ForbiddenPane />;
+  }
   return children;
 }
 

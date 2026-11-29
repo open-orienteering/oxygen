@@ -1,7 +1,7 @@
 import { z } from "zod";
 import { TRPCError } from "@trpc/server";
 import { assertMayConsumeSource } from "../map-store/source-possession.js";
-import { router, coursesViewProcedure, kioskOrCoursesViewProcedure, coursesEditProcedure, coursesEditRaceProcedure, manageProcedure } from "../trpc.js";
+import { router, viewProcedure, coursesViewProcedure, kioskOrCoursesViewProcedure, coursesEditProcedure, coursesEditRaceProcedure, manageProcedure } from "../trpc.js";
 import type { PrismaClient } from "../generated/prisma/client.js";
 import { Prisma as PrismaNs } from "../generated/prisma/client.js";
 import {
@@ -563,6 +563,27 @@ async function prepareCourseImport<I extends { xmlContent?: string; ocdBase64?: 
 }
 
 export const courseRouter = router({
+  /**
+   * The course list without layout: name, length, climb and control count.
+   * `event.view` is enough, so classes can be given courses and the course
+   * names shown while the layout is embargoed (permissions.ts `coursesReleased`).
+   */
+  summaries: viewProcedure.query(async ({ ctx }) => {
+    const courses = await ctx.db.course.findMany({
+      where: { eventId: ctx.event.id, removed: false },
+      orderBy: { name: "asc" },
+      select: { id: true, seq: true, name: true, lengthM: true, climbM: true, numberOfMaps: true, _count: { select: { courseControls: true } } },
+    });
+    return courses.map((c) => ({
+      id: c.seq,
+      name: c.name,
+      length: c.lengthM,
+      climb: c.climbM,
+      numberOfMaps: c.numberOfMaps,
+      controlCount: c._count.courseControls,
+    }));
+  }),
+
   list: kioskOrCoursesViewProcedure.query(async ({ ctx }): Promise<CourseSummary[]> => {
     const eventId = ctx.event.id;
     const courses = await ctx.db.course.findMany({
@@ -1397,6 +1418,11 @@ export const courseRouter = router({
    * stays club property — only an instance admin may export it.
    */
   downloadMap: manageProcedure.query(async ({ ctx }) => {
+    // The OCAD source can carry the course setting: embargoed like the courses
+    // until the day after the race (permissions.ts `coursesReleased`).
+    if (!ctx.capabilities?.has("courses.view")) {
+      throw new TRPCError({ code: "FORBIDDEN", message: "Missing capability courses.view" });
+    }
     const f = await ctx.db.mapFile.findFirst({
       where: { eventId: ctx.event.id },
       orderBy: { uploadedAt: "desc" },

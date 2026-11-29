@@ -68,7 +68,7 @@ test.describe("event permissions", () => {
     await page.close();
   });
 
-  test("member pre-race cannot open courses; classes stay available", async ({
+  test("member pre-race sees the course embargo, not the courses; classes stay available", async ({
     browser,
   }) => {
     const ctx = await browser.newContext({
@@ -81,12 +81,16 @@ test.describe("event permissions", () => {
     });
     const tabNav = page.locator("nav[aria-label='Tabs']");
     await expect(tabNav.getByRole("link", { name: "Classes" })).toBeVisible();
-    await expect(tabNav.getByRole("link", { name: "Courses" })).toHaveCount(0);
+    // The Courses tab stays: it lists the course names and says when the
+    // layout opens (the day after the race). Layout tabs stay hidden.
     await expect(tabNav.getByRole("link", { name: "Course Editor" })).toHaveCount(0);
     await expect(tabNav.getByRole("link", { name: "Controls" })).toHaveCount(0);
 
     await page.goto(`/${nameId}/courses`);
-    await expect(page.getByTestId("forbidden-pane")).toBeVisible({ timeout: 15000 });
+    await expect(page.getByTestId("courses-embargo-pane")).toBeVisible({ timeout: 15000 });
+    await expect(page.getByTestId("courses-embargo-date")).toContainText("day after the race");
+    // A member does not manage the event, so no self-grant.
+    await expect(page.getByTestId("courses-self-grant")).toHaveCount(0);
     await ctx.close();
   });
 

@@ -504,6 +504,11 @@ async function authorizeEventBackup(
   ) {
     return false;
   }
+  // The dump holds controls, courses and course maps: before the course
+  // release only an explicit course grant may take it (permissions.ts `coursesReleased`).
+  if (!(await assertRestAccess(req, reply, { nameId: name, cap: "courses.view" }))) {
+    return false;
+  }
   const event = await prisma().event.findUnique({
     where: { nameId: name },
     select: { id: true },

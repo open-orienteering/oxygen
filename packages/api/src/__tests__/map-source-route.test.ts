@@ -26,7 +26,7 @@ describe("authoriseSourceAccess", () => {
   const hash = "b".repeat(64);
   const user: AuthUser = { id: "u1", email: "u@x", displayName: "U", isAdmin: false, active: true };
   const admin: AuthUser = { ...user, id: "a1", isAdmin: true };
-  const pin = { eventId: 7n, eventDate: new Date("2026-06-01"), fileName: "event.ocd", fromClubLibrary: false };
+  const pin = { eventId: 7n, event: { date: new Date("2026-06-01") }, fileName: "event.ocd", fromClubLibrary: false };
   const queries = (over: Partial<SourceAccessQueries> = {}): SourceAccessQueries => ({
     eventPinsSource: async (ev, h) => (ev === "itest" && h === hash ? pin : null),
     userHasCapability: async () => false,
@@ -35,7 +35,7 @@ describe("authoriseSourceAccess", () => {
   });
   const base = { hash, authEnabled: true, user: null, kioskKey: null, eventNameId: null };
   const manager = (over: Partial<SourceAccessQueries> = {}) =>
-    queries({ userHasCapability: async (id, _d, u, cap) => id === 7n && cap === "event.manage" && (u.id === "u1" || u.isAdmin), ...over });
+    queries({ userHasCapability: async (id, _d, u, cap) => id === 7n && (cap === "event.manage" || cap === "courses.view") && (u.id === "u1" || u.isAdmin), ...over });
 
   it("lets everything through when auth is off", async () => {
     expect(await authoriseSourceAccess({ ...base, authEnabled: false }, queries())).toEqual({ ok: true, fileName: null });
@@ -45,6 +45,8 @@ describe("authoriseSourceAccess", () => {
     expect(await authoriseSourceAccess({ ...base, user, eventNameId: "other" }, manager())).toEqual({ ok: false, status: 403 });
     // courses.view (or any capability short of event.manage) is not enough.
     expect(await authoriseSourceAccess({ ...base, user, eventNameId: "itest" }, queries({ userHasCapability: async (_i, _d, _u, cap) => cap === "courses.view" }))).toEqual({ ok: false, status: 403 });
+    // Nor is event.manage alone: the source can carry the courses, embargoed until the day after the race.
+    expect(await authoriseSourceAccess({ ...base, user, eventNameId: "itest" }, queries({ userHasCapability: async (_i, _d, _u, cap) => cap === "event.manage" }))).toEqual({ ok: false, status: 403 });
   });
   it("keeps a map copied from the club library to instance admins", async () => {
     const fromClub = manager({ eventPinsSource: async () => ({ ...pin, fromClubLibrary: true }) });

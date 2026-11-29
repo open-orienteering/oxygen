@@ -498,6 +498,11 @@ describe("events.push: capabilities, competition, secret", () => {
     expect(res.synced).toEqual([noClasses.id]);
     expect(await a.db.journalEntry.count({ where: { id: withClasses.id } })).toBe(0);
 
+    // Before the course release an instance admin holds no courses.edit
+    // without an explicit grant (permissions.ts `coursesReleased`).
+    const unreleased = await asCaller(admin).events.push({ events: [withClasses] });
+    expect(unreleased.failed).toEqual([{ id: withClasses.id, error: "FORBIDDEN", capability: "courses.edit" }]);
+    await grantSystemGroup(a.db, { eventId: a.eventId, userId: admin.id, groupId: SYSTEM_GROUP_IDS.courseSetter, grantedBy: admin.id });
     const adminRes = await asCaller(admin).events.push({ events: [withClasses] });
     expect(adminRes.synced).toEqual([withClasses.id]);
   });
