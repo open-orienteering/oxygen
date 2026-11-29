@@ -202,3 +202,4 @@ Every release follows the shared steps in [runbook.md](runbook.md). Each vector-
 | [slice-f.md](slice-f.md) | F: editor phase 2 | v0.7.0 |
 | [slice-g.md](slice-g.md) | G and H: map corrections, GPS tracks, terrain | v0.8.0 |
 | [slice-i.md](slice-i.md) | I and J: colour layers, course graphics | v0.9.0 |
+| [v0.10.0.md](v0.10.0.md) | Course climb (PR #254) and the full-review fixes | v0.10.0 |
