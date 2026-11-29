@@ -106,19 +106,27 @@ export const ROUTE_WINDOW_GROWTH = [1, 3, 9] as const;
 
 /**
  * The window a leg is searched in and its cell size; a corridor leg's is the corridor's, so its cells are finer.
- * `grow` widens the pad (`ROUTE_WINDOW_GROWTH`); the cells coarsen as the window passes `ROUTE_MAX_CELLS`.
+ * `grow` widens the pad (`ROUTE_WINDOW_GROWTH`) but never the cells: a grown window keeps the cell size of the
+ * leg's own window, and its pad stops where the window would pass `ROUTE_MAX_CELLS` at that size. Coarser cells
+ * would let a path beside thin water open it, and reach a control across a barrier.
  */
-export function legWindow(req: Pick<LegRouteRequest, "from" | "to" | "via" | "corridor">, grow = 1): { bounds: { minX: number; minY: number; maxX: number; maxY: number }; cellMm: number } {
+export function legWindow(req: Pick<LegRouteRequest, "from" | "to" | "via" | "corridor">, grow = 1): { bounds: { minX: number; minY: number; maxX: number; maxY: number }; cellMm: number; pad: number } {
   const pts = [req.from, ...(req.via ?? []), req.to, ...(req.corridor?.line ?? [])];
-  const pad = req.corridor
+  const minX = Math.min(...pts.map((p) => p.x)), minY = Math.min(...pts.map((p) => p.y));
+  const maxX = Math.max(...pts.map((p) => p.x)), maxY = Math.max(...pts.map((p) => p.y));
+  const w = maxX - minX, h = maxY - minY;
+  const basePad = req.corridor
     ? req.corridor.halfMm + ROUTE_CORRIDOR_PAD_MM
-    : Math.max(ROUTE_MIN_PAD_MM, Math.hypot(req.to.x - req.from.x, req.to.y - req.from.y) * ROUTE_PAD_SHARE) * grow;
-  const bounds = {
-    minX: Math.min(...pts.map((p) => p.x)) - pad, minY: Math.min(...pts.map((p) => p.y)) - pad,
-    maxX: Math.max(...pts.map((p) => p.x)) + pad, maxY: Math.max(...pts.map((p) => p.y)) + pad,
-  };
-  const area = (bounds.maxX - bounds.minX) * (bounds.maxY - bounds.minY);
-  return { bounds, cellMm: Math.max(ROUTE_CELL_MM, Math.sqrt(area / ROUTE_MAX_CELLS)) };
+    : Math.max(ROUTE_MIN_PAD_MM, Math.hypot(req.to.x - req.from.x, req.to.y - req.from.y) * ROUTE_PAD_SHARE);
+  const cellMm = Math.max(ROUTE_CELL_MM, Math.sqrt(((w + 2 * basePad) * (h + 2 * basePad)) / ROUTE_MAX_CELLS));
+  let pad = basePad;
+  if (grow > 1 && !req.corridor) {
+    // The widest pad whose window holds at most ROUTE_MAX_CELLS cells of `cellMm`: (w + 2p)(h + 2p) = A.
+    const A = ROUTE_MAX_CELLS * cellMm * cellMm;
+    const most = (-(w + h) + Math.sqrt((w - h) ** 2 + 4 * A)) / 4;
+    pad = Math.max(basePad, Math.min(basePad * grow, most));
+  }
+  return { bounds: { minX: minX - pad, minY: minY - pad, maxX: maxX + pad, maxY: maxY + pad }, cellMm, pad };
 }
 
 /**
@@ -146,8 +154,18 @@ export function legGridCovering(
 const legGrid = (features: readonly BoxedRouteFeature[], heightAt: ((p: RoutePoint) => number | null) | null, req: LegRouteRequest, grow = 1) =>
   legGridCovering(features, heightAt, req, undefined, grow);
 
-/** The window growths a leg is searched with, in order, until one finds a way. */
-const growthsOf = (req: Pick<LegRouteRequest, "corridor">): readonly number[] => (req.corridor ? [1] : ROUTE_WINDOW_GROWTH);
+/** The window growths a leg is searched with, in order, until one finds a way; a growth the cell limit stops adds nothing. */
+function growthsOf(req: Pick<LegRouteRequest, "from" | "to" | "via" | "corridor">): number[] {
+  if (req.corridor) return [1];
+  const out: number[] = [];
+  let last = -Infinity;
+  for (const grow of ROUTE_WINDOW_GROWTH) {
+    const { pad } = legWindow(req, grow);
+    if (pad > last + 1e-9) out.push(grow);
+    last = pad;
+  }
+  return out;
+}
 
 /**
  * The shortest legal route of a leg (docs/course-elevation.md §7.5): its
@@ -171,6 +189,8 @@ export function shortestLegRoute(features: readonly BoxedRouteFeature[], req: Om
   for (const grow of growthsOf(req)) {
     const routes = findRoutes(grow === 1 ? grid : legGrid(features, null, req, grow), req.from, req.to, { model: SHORTEST_COST_MODEL, alternatives: 0, via: req.via });
     route = routes.find((r) => r.shortest) ?? routes[0];
+    // The straight line was found illegal on the leg's own window: a wider one cannot make it legal.
+    if (route && grow !== 1 && route.points.length <= 2) route = undefined;
     if (route) break;
   }
   if (!route) return null;

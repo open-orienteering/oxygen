@@ -26,8 +26,11 @@ by the line.
 
 A search that finds no way is run again with the pad 3 and then 9 times
 as wide (`ROUTE_WINDOW_GROWTH`), in `shortestLegRoute` and
-`findLegRoutes`. The cells coarsen once the window passes
-`ROUTE_MAX_CELLS`, as before. A corridor leg's window does not grow,
+`findLegRoutes`. A grown window keeps the cell size of the leg's own
+window, and its pad stops at `ROUTE_MAX_CELLS` cells of that size. A
+first version let the cells coarsen instead, and review found that
+coarse cells let a path beside a thin channel open it, and let a
+control be reached across a fence. A corridor leg's window does not grow,
 because its routes stay inside the corridor. `AUTO_ROUTE_VERSION` is 2,
 so every stored automatic route is searched once more, the empty ones
 included.

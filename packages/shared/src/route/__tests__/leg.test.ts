@@ -92,11 +92,24 @@ describe("a way round outside the leg's window (docs/course-elevation.md §7.6)"
     expect(findLegRoutes([ring], null, { from, to, groundMPerMm: 15 }, DEFAULT_COST_MODEL).routes).toEqual([]);
   });
 
-  it("a wider window: the pad grows, the cells coarsen past the cell limit", () => {
+  it("a wider window: the pad grows, the cells stay the leg's own; past the cell limit the pad stops growing", () => {
     expect(legWindow({ from, to }, 3).bounds).toEqual({ minX: -20, minY: -10, maxX: 56, maxY: 50 });
-    const far = legWindow({ from: { x: 0, y: 0 }, to: { x: 400, y: 0 } }, 9);
-    expect(far.cellMm).toBeGreaterThan(ROUTE_CELL_MM);
+    expect(legWindow({ from, to }, 3).cellMm).toBe(legWindow({ from, to }).cellMm);
+    const leg = { from: { x: 0, y: 0 }, to: { x: 150, y: 0 } };
+    const base = legWindow(leg), far = legWindow(leg, 9);
+    expect(far.cellMm).toBe(base.cellMm);
+    expect(far.pad).toBeGreaterThan(base.pad);
+    expect(far.pad).toBeLessThan(base.pad * 9);
     expect(((far.bounds.maxX - far.bounds.minX) / far.cellMm) * ((far.bounds.maxY - far.bounds.minY) / far.cellMm)).toBeLessThanOrEqual(ROUTE_MAX_CELLS * 1.001);
+  });
+
+  it("a long leg whose control is ringed by thin water: no way, though a path runs beside the water", () => {
+    const leg = { from: { x: 0, y: 0 }, to: { x: 150, y: 0 } };
+    // A 0.3 mm channel round the finish, a small path 0.4 mm outside it: fine cells keep them apart.
+    const channel = boxedFeature(BLOCKED_SOFT, "area", [rect(146, -4, 154, 4), rect(146.3, -3.7, 153.7, 3.7)]);
+    const path = boxedFeature(CLASS_INDEX.smallPath, "line", [[145.6, -4.4, 154.4, -4.4, 154.4, 4.4, 145.6, 4.4, 145.6, -4.4]]);
+    expect(shortestLegRoute([channel, path], { ...leg, groundMPerMm: 15 })).toBeNull();
+    expect(findLegRoutes([channel, path], null, { ...leg, groundMPerMm: 15 }, DEFAULT_COST_MODEL).routes).toEqual([]);
   });
 });
 
