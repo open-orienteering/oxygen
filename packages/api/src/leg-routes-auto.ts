@@ -27,7 +27,7 @@ import { mayRunBackgroundJob } from "./background-lease.js";
 import { workerBootstrap } from "./worker-bootstrap.js";
 
 /** Bumped when the search changes what it finds: every automatic route is searched again. */
-export const AUTO_ROUTE_VERSION = 1;
+export const AUTO_ROUTE_VERSION = 2;
 export const AUTO_ROUTE_MODEL = "shortest";
 /** The pairs searched by one worker; its routes are written before the next is started. */
 export const AUTO_ROUTE_CHUNK = 20;
