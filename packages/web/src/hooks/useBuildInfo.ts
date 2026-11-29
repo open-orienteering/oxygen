@@ -19,6 +19,10 @@ export function useBuildInfo(): BuildInfo | null {
     const controller = new AbortController();
     void fetch(`${API_BASE}/api/version`, {
       cache: "no-store",
+      // An expired IAP session answers with a redirect to Google sign-in;
+      // following it only fails on CORS. Unfollowed, it is an opaque
+      // response that is not `ok`: nothing to show, nothing logged.
+      redirect: "manual",
       signal: controller.signal,
     })
       .then((response) => response.ok ? response.json() as Promise<BuildInfo> : null)

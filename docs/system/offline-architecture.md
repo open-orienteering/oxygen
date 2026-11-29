@@ -687,6 +687,17 @@ Stations are clients, not replicas. When a station loses its node
 "Wi-Fi up, node unreachable": `navigator.onLine` stays true, so nothing
 may wait for an `offline` event.
 
+- **The saved event list** (`lib/offline/event-list-cache.ts`). The
+  persisted query cache is dropped after 24 h and is per event, so the
+  selector keeps its own copy of the last `competition.list` answer in
+  localStorage, with no age limit and tagged with the identity that fetched
+  it. The selector shows it at once and refreshes it in the background, with
+  a note while a saved list is checked or why it could not be
+  (`eventListStatus`). See `docs/bugfixes/pwa-iap-reload-loop.md`.
+- **Sign-in navigations bypass the worker.** `navigateFallbackDenylist`
+  (`lib/sw-navigation.ts`) also matches `?oxygen-signin=`: the one navigation
+  that must reach Cloud IAP to renew an expired session. Every other
+  navigation, a reload included, is answered from the precache.
 - **The service worker does not cache tRPC** (SYNC-16). It used to answer
   `/trpc/*` GETs NetworkFirst with a 3 s timeout from a 24 h cache, as an
   ordinary 200: a readout after the race could get the pre-start answer.

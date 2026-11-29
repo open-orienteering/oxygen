@@ -27,7 +27,7 @@
   "backToCompetitionList": "Back to events",
   "loadingCompetition": "Loading event...",
   "reconnectingSession": "Reconnecting…",
-  "reloadToSignIn": "Reload",
+  "reloadToSignIn": "Sign in again",
   "serverUnreachable": "Cannot reach the server",
   "serverUnreachableHint": "Oxygen keeps trying. The event opens as soon as the server answers.",
   "cachedMode": "Offline: showing saved data",

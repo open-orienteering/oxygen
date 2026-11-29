@@ -4,6 +4,7 @@ import tailwindcss from "@tailwindcss/vite";
 import { VitePWA } from "vite-plugin-pwa";
 import path from "path";
 import { readFileSync } from "node:fs";
+import { NAVIGATE_FALLBACK_DENYLIST } from "./src/lib/sw-navigation.ts";
 
 // Build version: timestamp at build time, used for cache busting
 const BUILD_VERSION = new Date().toISOString();
@@ -55,8 +56,12 @@ export default defineConfig({
         // Never serve the SPA shell for API calls. Without this denylist a
         // navigation (or a Workbox fallback) to /trpc/... returns
         // index.html and the tRPC client JSON.parse()s "<html><head>…".
+        // A navigation carrying `?oxygen-signin=` also goes to the network,
+        // so it can reach Cloud IAP and renew an expired session (a plain
+        // reload is answered from the precache and never does;
+        // docs/bugfixes/pwa-iap-reload-loop.md).
         navigateFallback: "index.html",
-        navigateFallbackDenylist: [/^\/trpc/, /^\/api/, /^\/health/, /^\/ready/],
+        navigateFallbackDenylist: NAVIGATE_FALLBACK_DENYLIST,
         // Runtime caching. No route for /trpc or /api/version: a cached
         // tRPC answer looked like a fresh 200, so a station read pre-start
         // data after the race (SYNC-16). Offline reads come from the

@@ -75,3 +75,42 @@ export function filterEvents(
     return kind === "all" || event.kind === kind;
   });
 }
+
+/**
+ * What the selector says above a list it already shows
+ * (docs/guide/platform.md "Event list offline"): nothing when the list is
+ * current, a quiet "refreshing" while the saved list is being checked, and
+ * why it is a saved list when the check failed. Without any list the page
+ * shows its spinner or error panel instead ("none").
+ */
+const RECENT_MS = 60_000;
+
+export type EventListStatus = "none" | "fresh" | "refreshing" | "offline" | "expired";
+
+export function eventListStatus({
+  hasData,
+  isFetching,
+  isError,
+  confirmed,
+  ageMs = Infinity,
+  sessionState,
+}: {
+  hasData: boolean;
+  isFetching: boolean;
+  isError: boolean;
+  /** The list shown is a server answer from since the page opened. */
+  confirmed: boolean;
+  /** How old the list shown is. A list from the last minute is not worth a note while it is checked. */
+  ageMs?: number;
+  sessionState: "ok" | "expired" | "unreachable";
+}): EventListStatus {
+  if (!hasData) return "none";
+  if (sessionState === "expired") return "expired";
+  // A failed check stays "offline" while it is retried (the query keeps
+  // its error status until an answer arrives), so the strip does not flicker.
+  if (isError || sessionState === "unreachable") return "offline";
+  if (confirmed || ageMs < RECENT_MS) return "fresh";
+  // A saved list being checked; one that is not being checked and has no
+  // error has not been answered either (the server is silent).
+  return isFetching ? "refreshing" : "offline";
+}

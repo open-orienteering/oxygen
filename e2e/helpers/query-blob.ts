@@ -42,3 +42,43 @@ export function blobHasQuery(page: Page, nameId: string, path: string): Promise<
     { nameId, path },
   );
 }
+
+/**
+ * Make every persisted query-cache blob look `ageMs` old, as after a long
+ * time away: on the next load the provider's `maxAge` (24 h) drops them,
+ * and only what is kept elsewhere (the saved event list, the last
+ * identity in localStorage) is left.
+ */
+export function agePersistedQueryCache(page: Page, ageMs: number): Promise<number> {
+  return page.evaluate(async (ageMs) => {
+    const db = await new Promise<IDBDatabase>((res, rej) => {
+      const r = indexedDB.open("keyval-store");
+      r.onsuccess = () => res(r.result);
+      r.onerror = () => rej(r.error);
+    });
+    try {
+      const store = db.transaction("keyval", "readwrite").objectStore("keyval");
+      const keys = await new Promise<IDBValidKey[]>((res) => {
+        const q = store.getAllKeys();
+        q.onsuccess = () => res(q.result);
+      });
+      let aged = 0;
+      for (const key of keys) {
+        if (!String(key).startsWith("oxygen-query-cache:") || String(key).endsWith("last-owner")) continue;
+        const blob = await new Promise<{ timestamp?: number } | undefined>((res) => {
+          const q = store.get(key);
+          q.onsuccess = () => res(q.result as { timestamp?: number } | undefined);
+        });
+        if (!blob || typeof blob.timestamp !== "number") continue;
+        await new Promise<void>((res) => {
+          const q = store.put({ ...blob, timestamp: Date.now() - ageMs }, key);
+          q.onsuccess = () => res();
+        });
+        aged++;
+      }
+      return aged;
+    } finally {
+      db.close();
+    }
+  }, ageMs);
+}

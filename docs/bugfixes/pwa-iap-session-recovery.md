@@ -6,6 +6,9 @@
 > expired session from an unreachable server; only a page with nothing open
 > reloads by itself, a page in use shows a banner. See
 > [station-outage-resilience.md](station-outage-resilience.md).
+> **And again (2026-11-29):** a reload never renewed the session while the
+> service worker was in control; recovery is now a sign-in navigation. See
+> [pwa-iap-reload-loop.md](pwa-iap-reload-loop.md).
 
 ## Symptoms
 

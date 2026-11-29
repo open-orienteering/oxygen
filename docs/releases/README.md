@@ -83,6 +83,11 @@ Oxygen v0.7.0-3-gabc1234 · Connected to PostgreSQL
 Build: 2026-11-14 09:02 · Image: edge · Commit: abc1234
 ```
 
+The version links to GitHub (`versionUrl` in `lib/app-update.ts`): a
+release (`0.7.0`, `0.7.0-rc.1`) to its release page
+`…/releases/tag/v0.7.0`, a build past a tag (`0.7.0-3-gabc1234`) to that
+commit, and a local `-dev` build to nothing.
+
 The Sync Status panel's build line follows the same `Image:` rule.
 
 ## Make the GHCR package public (one-time)

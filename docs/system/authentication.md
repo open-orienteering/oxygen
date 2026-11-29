@@ -122,10 +122,16 @@ redirected to the Google sign-in and fail as CORS "Failed to fetch", which
 looks like no network. The web client tells the two apart with a probe of
 `/trpc/users.me` that does not follow redirects (`lib/session-probe.ts`): an
 opaque redirect, an HTML answer or a non-JSON 401/403 is "expired", no
-answer or a 502/503/504 is "unreachable". Expired over a page in use shows a
-"Your sign-in has expired" banner with Reload (not on the public kiosk and
-start screen); a device with nothing saved to show reloads by itself (at
-most twice per five minutes). Unreachable never reloads. See
+answer or a 502/503/504 is "unreachable". Only a top-level navigation that
+reaches IAP renews the cookie, and a plain reload does not: the service
+worker answers it from the precache. So recovery navigates to the page's own
+URL with `?oxygen-signin=`, which the worker leaves to the network
+(`lib/sign-in-navigation.ts`); IAP sends it through Google and back.
+Expired over a page in use shows a "Your sign-in has expired" banner with
+Sign in again (not on the public kiosk and start screen); the event list, or
+a device with nothing saved to show, signs in by itself once per tab per
+30 minutes and never right after coming back from sign-in. Unreachable
+never navigates. See `docs/bugfixes/pwa-iap-reload-loop.md` and
 `docs/bugfixes/station-outage-resilience.md`.
 
 ## Provisioning

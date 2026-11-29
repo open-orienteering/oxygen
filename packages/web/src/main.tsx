@@ -10,6 +10,7 @@ import { queryCachePersister } from "./lib/offline/persister";
 import { isPersistableQuery } from "./lib/offline/cache-scope";
 import { startNodeDiscovery } from "./lib/node-discovery";
 import { dropLegacyCaches } from "./lib/legacy-caches";
+import { consumeSignInReturn } from "./lib/sign-in-navigation";
 import { CurrentUserProvider } from "./context/CurrentUserContext";
 import App from "./App";
 import { ErrorBoundary } from "./components/ErrorBoundary";
@@ -36,6 +37,10 @@ const persister = queryCachePersister;
 const API_URL = import.meta.env.VITE_API_URL
   ? `${import.meta.env.VITE_API_URL}/trpc`
   : "/trpc";
+
+// Back from a sign-in navigation (lib/sign-in-navigation.ts): drop its
+// marker from the address bar before the router reads it.
+consumeSignInReturn();
 
 // Venue-node discovery (pivot Step 5): with a pinned venue URL, API calls
 // route to the healthy venue box over LAN (Chrome LNA); otherwise
