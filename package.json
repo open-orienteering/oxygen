@@ -1,6 +1,6 @@
 {
   "name": "oxygen",
-  "version": "0.10.0",
+  "version": "0.10.1",
   "private": true,
   "description": "Oxygen - Lightweight orienteering management",
   "scripts": {
