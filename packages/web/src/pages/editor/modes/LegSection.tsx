@@ -53,6 +53,8 @@ export interface LegRoutesProps {
   busy: boolean;
   /** The pair's automatic route is the drawn line itself (§7.5). */
   lineIsShortest: boolean;
+  /** The search found no legal way for the pair (§7.5): the line is read, and says so. */
+  noLegalRoute?: boolean;
   onDraw: () => void;
   onDone: () => void;
   onCancel: () => void;
@@ -129,7 +131,7 @@ function LegRoutes({ r, readOnly }: { r: LegRoutesProps; readOnly: boolean }) {
             data-m={item.lengthM} data-climb={item.climbM ?? ""} className={`flex items-center gap-1.5 rounded px-1 ${item.chosen ? "bg-cyan-50" : ""}`}>
             <label className="flex flex-1 items-center gap-1.5 text-[11px] text-slate-600 cursor-pointer">
               <input type="radio" name="editor-leg-route" data-testid="editor-leg-route-choose" checked={item.chosen} disabled={locked} onChange={() => r.onChoose(item.id)} />
-              <span className="flex-1">{t(item.source === "line" ? (r.lineIsShortest ? "legRouteLineShortest" : "legRouteLine") : item.source === "auto" ? "legRouteAuto" : item.source === "computed" ? "legRouteComputed" : "legRouteDrawn")}</span>
+              <span data-no-way={item.source === "line" && r.noLegalRoute ? "true" : undefined} className={`flex-1 ${item.source === "line" && r.noLegalRoute ? "text-amber-700" : ""}`}>{t(item.source === "line" ? (r.noLegalRoute ? "legRouteLineNoWay" : r.lineIsShortest ? "legRouteLineShortest" : "legRouteLine") : item.source === "auto" ? "legRouteAuto" : item.source === "computed" ? "legRouteComputed" : "legRouteDrawn")}</span>
               <span className="font-mono text-slate-700">{item.lengthM} m{item.climbM !== null && <> · {item.approx ? "≈ " : ""}{t("legRouteClimb", { m: item.climbM })}</>}</span>
             </label>
             {item.id !== null && item.source !== "auto" && (

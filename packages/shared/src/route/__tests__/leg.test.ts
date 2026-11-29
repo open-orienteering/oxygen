@@ -100,6 +100,10 @@ describe("a way round outside the leg's window (docs/course-elevation.md §7.6)"
     expect(far.cellMm).toBe(base.cellMm);
     expect(far.pad).toBeGreaterThan(base.pad);
     expect(far.pad).toBeLessThan(base.pad * 9);
+    // In whole cells: the grown grid's cell centres are the leg's own.
+    expect(Math.abs(((far.pad - base.pad) / far.cellMm) % 1)).toBeLessThan(1e-6);
+    const odd = { from: { x: 0, y: 0 }, to: { x: 33.3, y: 7.1 } };
+    expect(Math.abs(((legWindow(odd, 3).pad - legWindow(odd).pad) / legWindow(odd).cellMm) % 1)).toBeLessThan(1e-6);
     expect(((far.bounds.maxX - far.bounds.minX) / far.cellMm) * ((far.bounds.maxY - far.bounds.minY) / far.cellMm)).toBeLessThanOrEqual(ROUTE_MAX_CELLS * 1.001);
   });
 

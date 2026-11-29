@@ -755,6 +755,7 @@
   "clipboardGraphicsUnknown": "Bildlistan kunde inte laddas: försök klistra in igen.",
   "legRouteAuto": "Kortaste tillåtna vägval (automatiskt)",
   "legRouteLineShortest": "Ritad linje (kortaste tillåtna vägval)",
+  "legRouteLineNoWay": "Ritad linje (inget tillåtet vägval hittat)",
   "legRouteTotals": "Banan längs sina vägval: {{m}} m.",
   "legRouteTotalsTime": "Banan längs sina vägval: {{m}} m, ungefär {{time}} för segraren i {{pace}} min/km.",
   "winnerPace": "Segrarfart",

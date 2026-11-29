@@ -39,5 +39,6 @@ Spec: `docs/course-elevation.md` §7.5, §7.6. Tests:
 `packages/shared/src/route/__tests__/leg.test.ts` "a way round outside
 the leg's window".
 
-Still open (Pending §7.5): a pair with truly no legal way looks the same
-in the editor as a legal straight line.
+A pair with truly no legal way is no longer shown as a legal straight
+line. Its automatic row is stored with `model` `none`, and the drawn
+line's row in the editor reads *Drawn line (no legal route found)*.

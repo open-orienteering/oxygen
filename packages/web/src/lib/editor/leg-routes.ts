@@ -38,9 +38,16 @@ export function chosenRouteMap(routes: readonly LegRouteRow[] | undefined): Map<
 export const pairRoutes = (routes: readonly LegRouteRow[] | undefined, from: number, to: number): LegRouteRow[] =>
   (routes ?? []).filter((r) => r.fromControlId === from && r.toControlId === to && !isLineRow(r));
 
-/** Whether the pair's automatic route is the drawn line itself (§7.5). */
+/** The model of an automatic row whose pair has no legal way (the server's `AUTO_ROUTE_NO_WAY_MODEL`). */
+export const NO_WAY_MODEL = "none";
+
+/** Whether the pair's automatic route is the drawn line itself (§7.5): its straight line crosses nothing uncrossable. */
 export const lineIsShortest = (routes: readonly LegRouteRow[] | undefined, from: number, to: number): boolean =>
-  (routes ?? []).some((r) => r.fromControlId === from && r.toControlId === to && isLineRow(r));
+  (routes ?? []).some((r) => r.fromControlId === from && r.toControlId === to && isLineRow(r) && r.model !== NO_WAY_MODEL);
+
+/** Whether the search found no legal way for the pair at all (§7.5): the leg is read along its line, which is not legal. */
+export const noLegalRoute = (routes: readonly LegRouteRow[] | undefined, from: number, to: number): boolean =>
+  (routes ?? []).some((r) => r.fromControlId === from && r.toControlId === to && isLineRow(r) && r.model === NO_WAY_MODEL);
 
 /** A polyline's numbers (§7.4): metres on the ground, and climb and descent on its own when a field is read. */
 export interface RouteNumbers {

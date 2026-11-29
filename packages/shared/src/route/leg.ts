@@ -124,7 +124,9 @@ export function legWindow(req: Pick<LegRouteRequest, "from" | "to" | "via" | "co
     // The widest pad whose window holds at most ROUTE_MAX_CELLS cells of `cellMm`: (w + 2p)(h + 2p) = A.
     const A = ROUTE_MAX_CELLS * cellMm * cellMm;
     const most = (-(w + h) + Math.sqrt((w - h) ** 2 + 4 * A)) / 4;
-    pad = Math.max(basePad, Math.min(basePad * grow, most));
+    // In whole cells: the grown grid is the leg's own plus a ring of cells, its centres where the leg's are,
+    // so inside the leg's window every cell is classed as it was and any way found must leave it.
+    pad = basePad + Math.max(0, Math.floor((Math.min(basePad * grow, most) - basePad) / cellMm + 1e-9)) * cellMm;
   }
   return { bounds: { minX: minX - pad, minY: minY - pad, maxX: maxX + pad, maxY: maxY + pad }, cellMm, pad };
 }
@@ -161,7 +163,7 @@ function growthsOf(req: Pick<LegRouteRequest, "from" | "to" | "via" | "corridor"
   let last = -Infinity;
   for (const grow of ROUTE_WINDOW_GROWTH) {
     const { pad } = legWindow(req, grow);
-    if (pad > last + 1e-9) out.push(grow);
+    if (pad > last + 1e-9) out.push(grow);  // a clamp that adds less than a cell adds nothing
     last = pad;
   }
   return out;
