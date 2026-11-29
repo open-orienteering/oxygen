@@ -12,10 +12,8 @@ import { useTranslation } from "react-i18next";
 import { useQueryClient } from "@tanstack/react-query";
 import { ensureEventCache } from "../lib/offline/persister";
 import { usePageVisible } from "../hooks/usePageVisible";
-import {
-  attemptSessionReload,
-  isNetworkClassError,
-} from "../lib/session-recovery";
+import { isNetworkClassError } from "../lib/session-recovery";
+import { canAutoSignIn, signInOrReload, startSignIn } from "../lib/sign-in-navigation";
 import { probeSession } from "../lib/session-probe";
 import { getActiveBaseUrl } from "../lib/node-discovery";
 import { retryDelayMs } from "../lib/backoff";
@@ -192,7 +190,9 @@ function CompetitionShellInner() {
             sessionProbed.current = true;
             void probeSession(fetch, getActiveBaseUrl()).then((result) => {
               if (result !== "expired" || nameIdRef.current !== id) return;
-              if (!cachedNameRef.current) attemptSessionReload();
+              if (!cachedNameRef.current && canAutoSignIn({ pathname: window.location.pathname, activeBaseUrl: getActiveBaseUrl() })) {
+                startSignIn();
+              }
             });
           }
         },
@@ -437,7 +437,7 @@ function CompetitionShellInner() {
             <button
               type="button"
               data-testid="session-reload"
-              onClick={() => attemptSessionReload()}
+              onClick={() => void signInOrReload(() => probeSession(fetch, getActiveBaseUrl()))}
               className="px-4 py-2 text-sm bg-white border border-slate-300 text-slate-700 rounded-lg hover:bg-slate-50 transition-colors cursor-pointer"
             >
               {t("reloadToSignIn")}

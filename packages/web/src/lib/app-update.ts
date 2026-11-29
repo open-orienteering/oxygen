@@ -118,3 +118,21 @@ export function displayVersion(
 ): string {
   return serverVersion || bakedVersion;
 }
+
+const REPO_URL = "https://github.com/open-orienteering/oxygen";
+
+/**
+ * Where the footer's version links (docs/releases/README.md): a release
+ * (`0.9.0`, `v0.10.0-rc.1`) to its GitHub release page; a build past a tag
+ * (`0.9.0-3-gabc1234`, `git describe`) to its commit; a local `-dev` build
+ * or anything else to nothing.
+ */
+export function versionUrl(version: string | null | undefined): string | null {
+  if (!version) return null;
+  const v = version.replace(/^v/, "");
+  const described = /^\d+\.\d+\.\d+(?:-[0-9A-Za-z.]+)?-\d+-g([0-9a-f]{7,40})$/.exec(v);
+  if (described) return `${REPO_URL}/commit/${described[1]}`;
+  if (/-dev$/.test(v)) return null;
+  if (/^\d+\.\d+\.\d+(?:-[0-9A-Za-z.]+)?$/.test(v)) return `${REPO_URL}/releases/tag/v${v}`;
+  return null;
+}

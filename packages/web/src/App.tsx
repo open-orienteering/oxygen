@@ -8,6 +8,7 @@ import { DeviceManagerProvider } from "./context/DeviceManager";
 import { PrinterProvider } from "./context/PrinterContext";
 import { useCurrentUser } from "./context/CurrentUserContext";
 import { ErrorBoundary } from "./components/ErrorBoundary";
+import { startSignIn } from "./lib/sign-in-navigation";
 import "./i18n/i18n";
 
 const CompetitionSelector = lazy(() => import("./pages/CompetitionSelector").then(m => ({ default: m.CompetitionSelector })));
@@ -65,15 +66,15 @@ export default function App() {
   if (authEnabled && !isPublicSurface) {
     if (isLoading) {
       gated = sessionState === "expired" ? (
-        // Expired and nothing known: the bounded auto reload may be spent.
+        // Expired and nothing known: the one automatic sign-in was already tried.
         <div className="min-h-screen bg-slate-50 flex flex-col items-center justify-center gap-4 p-4 text-center">
           <p className="text-slate-600 text-sm max-w-md">{t("sessionExpired")}</p>
           <button
             data-testid="session-expired-reload"
-            onClick={() => window.location.reload()}
+            onClick={() => startSignIn()}
             className="px-4 py-2 bg-blue-600 text-white rounded-lg hover:bg-blue-700 transition-colors cursor-pointer"
           >
-            {t("reload")}
+            {t("signInAgain")}
           </button>
         </div>
       ) : <PageSpinner />;
@@ -104,10 +105,10 @@ export default function App() {
           <span>{t("sessionExpired")}</span>
           <button
             data-testid="session-expired-reload"
-            onClick={() => window.location.reload()}
+            onClick={() => startSignIn()}
             className="bg-white text-amber-700 px-3 py-0.5 rounded font-medium hover:bg-amber-50 transition-colors cursor-pointer"
           >
-            {t("reload")}
+            {t("signInAgain")}
           </button>
         </div>
       )}

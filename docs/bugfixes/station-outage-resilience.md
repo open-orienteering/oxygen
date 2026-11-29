@@ -1,5 +1,9 @@
 # Bugfix: a station went down for the whole outage although its data was cached
 
+> **Updated 2026-11-29.** An expired session is no longer fixed by a
+> reload (the service worker answers it from the precache): see
+> [pwa-iap-reload-loop.md](pwa-iap-reload-loop.md).
+
 Review package 9 of the November 2026 full code review
 (findings WEB-03, WEB-04, SYNC-11, SYNC-16,
 WEB-02, WEB-15). Technical description: `docs/system/offline-architecture.md`

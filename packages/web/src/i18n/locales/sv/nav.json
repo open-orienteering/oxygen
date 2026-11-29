@@ -27,7 +27,7 @@
   "backToCompetitionList": "Tillbaka till tävlingar",
   "loadingCompetition": "Laddar tävling...",
   "reconnectingSession": "Återansluter…",
-  "reloadToSignIn": "Ladda om",
+  "reloadToSignIn": "Logga in igen",
   "serverUnreachable": "Servern går inte att nå",
   "serverUnreachableHint": "Oxygen försöker igen. Tävlingen öppnas så fort servern svarar.",
   "cachedMode": "Offline: visar sparade data",

@@ -26,7 +26,7 @@ export function useVersionCheck() {
 
     async function check() {
       try {
-        const resp = await fetch(`${API_BASE}/api/version`, { cache: "no-store" });
+        const resp = await fetch(`${API_BASE}/api/version`, { cache: "no-store", redirect: "manual" });
         if (!resp.ok) return;
         const data = await resp.json() as { startedAt: string; buildId?: string | null };
         if (!active) return;

@@ -1,21 +1,24 @@
-import { useState, useMemo } from "react";
+import { useState, useMemo, useEffect } from "react";
 import { useNavigate, Link } from "react-router-dom";
-import { useTranslation } from "react-i18next";
+import { Trans, useTranslation } from "react-i18next";
 import type { EventInfo, EventKind } from "@oxygen/shared";
 import { parseClockTime } from "@oxygen/shared";
 import { trpc } from "../lib/trpc";
-import { formatDate } from "../lib/format";
+import { formatDate, formatDateTime } from "../lib/format";
+import { loadEventList, saveEventList } from "../lib/offline/event-list-cache";
+import { startSignIn } from "../lib/sign-in-navigation";
 import { LanguageSelector } from "../components/LanguageSelector";
 import { UserChip } from "../components/UserChip";
 import { BuildInfoText } from "../components/BuildInfoLine";
 import { useBuildInfo } from "../hooks/useBuildInfo";
-import { displayVersion } from "../lib/app-update";
+import { displayVersion, versionUrl } from "../lib/app-update";
 import { LiveCompassLogo } from "../components/OxygenLogo";
 import { useCurrentUser } from "../context/CurrentUserContext";
 import {
   EVENT_KIND_OPTIONS,
   eventKindDisplayLabel,
   eventKindLabelKey,
+  eventListStatus,
   filterEvents,
   groupEvents,
   type EventKindFilter,
@@ -25,7 +28,46 @@ export function CompetitionSelector() {
   const navigate = useNavigate();
   const { t } = useTranslation("event");
   const buildInfo = useBuildInfo();
-  const competitions = trpc.competition.list.useQuery();
+  const appVersion = displayVersion(buildInfo?.version, __APP_VERSION__);
+  const appVersionUrl = versionUrl(appVersion);
+  // "My events" only means something when there is a signed-in user to
+  // own anything; with auth off every row reports ownedByMe=false.
+  const { user, authEnabled, identityEmail, sessionState, isLoading: identityLoading, degraded } = useCurrentUser();
+  // Cache-first (docs/system/offline-architecture.md "The saved event
+  // list"): the last list this identity saw shows at once, however old,
+  // and the server's answer replaces it in the background.
+  const utils = trpc.useUtils();
+  const saved = useMemo(() => loadEventList<EventInfo[]>(identityEmail), [identityEmail]);
+  const [mountedAt] = useState(() => Date.now());
+  const competitions = trpc.competition.list.useQuery(undefined, {
+    initialData: saved?.data,
+    initialDataUpdatedAt: saved?.savedAt,
+  });
+  // The page can mount before the identity is known (auth looks off while
+  // `users.me` loads), so the saved list may only be found later: seed it
+  // then, and ask the server again.
+  useEffect(() => {
+    if (!saved || competitions.data !== undefined) return;
+    utils.competition.list.setData(undefined, saved.data, { updatedAt: saved.savedAt });
+    void utils.competition.list.refetch();
+  }, [saved, competitions.data, utils]);
+  // The server answered since the page opened (a saved or restored list
+  // carries its older time).
+  const confirmed = competitions.isSuccess && competitions.dataUpdatedAt >= mountedAt;
+  // Saved only under an identity the server has confirmed: while `users.me`
+  // loads auth looks off (null), and a degraded identity is only remembered.
+  const identityConfirmed = !identityLoading && !degraded;
+  useEffect(() => {
+    if (confirmed && identityConfirmed && competitions.data) saveEventList(competitions.data, identityEmail);
+  }, [confirmed, identityConfirmed, competitions.data, competitions.dataUpdatedAt, identityEmail]);
+  const listStatus = eventListStatus({
+    hasData: competitions.data !== undefined,
+    isFetching: competitions.isFetching,
+    isError: competitions.isError,
+    confirmed,
+    ageMs: mountedAt - competitions.dataUpdatedAt,
+    sessionState,
+  });
   const selectMutation = trpc.competition.select.useMutation({
     onSuccess: (data) => {
       navigate(`/${data.nameId}`);
@@ -46,9 +88,6 @@ export function CompetitionSelector() {
   const [kind, setKind] = useState<EventKindFilter>("all");
   const [onlyMine, setOnlyMine] = useState(false);
 
-  // "My events" only means something when there is a signed-in user to
-  // own anything; with auth off every row reports ownedByMe=false.
-  const { user, authEnabled } = useCurrentUser();
   const canFilterMine = authEnabled && user !== null;
 
   const events = useMemo(() => competitions.data ?? [], [competitions.data]);
@@ -94,7 +133,47 @@ export function CompetitionSelector() {
             </div>
           )}
 
-          {competitions.isError && (
+          {(listStatus === "refreshing" || listStatus === "offline" || listStatus === "expired") && (
+            <div
+              data-testid="event-list-status"
+              data-state={listStatus}
+              className={`flex items-center justify-center gap-3 px-3 py-1.5 text-xs border-b ${
+                listStatus === "refreshing"
+                  ? "text-slate-400 border-slate-100"
+                  : "text-amber-800 bg-amber-50 border-amber-100"
+              }`}
+            >
+              <span>
+                {listStatus === "refreshing"
+                  ? t("eventListRefreshing")
+                  : t(listStatus === "expired" ? "eventListExpired" : "eventListOffline", {
+                      time: formatDateTime(competitions.dataUpdatedAt).slice(0, 16),
+                    })}
+              </span>
+              {listStatus === "offline" && (
+                <button
+                  type="button"
+                  data-testid="event-list-retry"
+                  onClick={() => void competitions.refetch()}
+                  className="font-medium underline cursor-pointer"
+                >
+                  {t("retry", { ns: "common" })}
+                </button>
+              )}
+              {listStatus === "expired" && (
+                <button
+                  type="button"
+                  data-testid="event-list-sign-in"
+                  onClick={() => startSignIn()}
+                  className="font-medium underline cursor-pointer"
+                >
+                  {t("signInAgain", { ns: "common" })}
+                </button>
+              )}
+            </div>
+          )}
+
+          {competitions.isError && !competitions.data && (
             <div className="p-8 text-center">
               <div className="text-red-500 text-lg font-medium mb-2">
                 {t("connectionError")}
@@ -329,7 +408,24 @@ export function CompetitionSelector() {
           </div>
           <div className="text-center space-y-1">
             <div data-testid="app-version">
-              {t("footer", { version: displayVersion(buildInfo?.version, __APP_VERSION__) })}
+              <Trans
+                t={t}
+                i18nKey="footer"
+                values={{ version: appVersion }}
+                components={{
+                  link: appVersionUrl ? (
+                    <a
+                      href={appVersionUrl}
+                      target="_blank"
+                      rel="noopener noreferrer"
+                      data-testid="app-version-link"
+                      className="underline decoration-dotted hover:text-slate-600"
+                    />
+                  ) : (
+                    <span />
+                  ),
+                }}
+              />
             </div>
             <BuildInfoText info={buildInfo} className="text-xs" />
           </div>

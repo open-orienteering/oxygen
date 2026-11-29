@@ -2,6 +2,7 @@ import { describe, it, expect } from "vitest";
 import type { EventInfo } from "@oxygen/shared";
 import {
   EVENT_KIND_LABEL_KEYS,
+  eventListStatus,
   eventKindDisplayLabel,
   filterEvents,
   groupEvents,
@@ -150,5 +151,28 @@ describe("filterEvents", () => {
       expect(filterEvents(mixed, { query: "", kind: "competition", onlyMine: true })).toEqual([]);
       expect(filterEvents(mixed, { query: "theirs", onlyMine: true })).toEqual([]);
     });
+  });
+});
+
+describe("eventListStatus", () => {
+  const base = { hasData: true, isFetching: false, isError: false, confirmed: true, sessionState: "ok" as const };
+  it("says nothing without a list or with a current one", () => {
+    expect(eventListStatus({ ...base, hasData: false, isFetching: true })).toBe("none");
+    expect(eventListStatus(base)).toBe("fresh");
+    // A background refetch of a list already confirmed this visit stays quiet.
+    expect(eventListStatus({ ...base, isFetching: true })).toBe("fresh");
+  });
+  it("marks a saved list while it is checked, and why the check failed", () => {
+    expect(eventListStatus({ ...base, confirmed: false })).toBe("offline");
+    // Just seen on another page: no note while it is checked again.
+    expect(eventListStatus({ ...base, confirmed: false, isFetching: true, ageMs: 5_000 })).toBe("fresh");
+    expect(eventListStatus({ ...base, confirmed: false, isFetching: true })).toBe("refreshing");
+    expect(eventListStatus({ ...base, confirmed: false, isError: true })).toBe("offline");
+    expect(eventListStatus({ ...base, confirmed: false, sessionState: "unreachable" })).toBe("offline");
+    // The list itself answered (Retry) before users.me did: it is current.
+    expect(eventListStatus({ ...base, sessionState: "unreachable" })).toBe("fresh");
+    // Retrying after a failure: still "offline", not back to "refreshing".
+    expect(eventListStatus({ ...base, confirmed: false, isError: true, isFetching: true })).toBe("offline");
+    expect(eventListStatus({ ...base, confirmed: false, isFetching: true, sessionState: "expired" })).toBe("expired");
   });
 });

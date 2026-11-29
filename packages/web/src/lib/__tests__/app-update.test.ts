@@ -7,6 +7,7 @@ import {
   displayVersion,
   createUpdateActivator,
   versionIdentity,
+  versionUrl,
 } from "../app-update";
 
 describe("versionIdentity", () => {
@@ -196,5 +197,24 @@ describe("displayVersion", () => {
     expect(displayVersion(null, "0.7.0-dev")).toBe("0.7.0-dev");
     expect(displayVersion(undefined, "0.7.0")).toBe("0.7.0");
     expect(displayVersion("", "0.7.0")).toBe("0.7.0");
+  });
+});
+
+describe("versionUrl", () => {
+  it("links a release to its GitHub release page", () => {
+    expect(versionUrl("0.9.0")).toBe("https://github.com/open-orienteering/oxygen/releases/tag/v0.9.0");
+    expect(versionUrl("v0.10.0")).toBe("https://github.com/open-orienteering/oxygen/releases/tag/v0.10.0");
+    expect(versionUrl("1.0.0-rc.1")).toBe("https://github.com/open-orienteering/oxygen/releases/tag/v1.0.0-rc.1");
+  });
+
+  it("links a build past a tag to its commit", () => {
+    expect(versionUrl("0.9.0-3-gabc1234")).toBe("https://github.com/open-orienteering/oxygen/commit/abc1234");
+  });
+
+  it("links nothing for a local or unknown build", () => {
+    expect(versionUrl("0.9.0-dev")).toBeNull();
+    expect(versionUrl("")).toBeNull();
+    expect(versionUrl(null)).toBeNull();
+    expect(versionUrl("edge")).toBeNull();
   });
 });

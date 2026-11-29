@@ -16,6 +16,11 @@ test.describe("Competition Selection", () => {
     await expect(page.getByTestId("app-version")).toHaveText(
       "Oxygen v0.7.0-3-ge81729b · Connected to PostgreSQL",
     );
+    // A build past a tag links to its commit.
+    await expect(page.getByTestId("app-version-link")).toHaveAttribute(
+      "href",
+      "https://github.com/open-orienteering/oxygen/commit/e81729b",
+    );
   });
 
   test("hides Image: when the deploy ref is the version's own tag", async ({ page }) => {
@@ -39,6 +44,11 @@ test.describe("Competition Selection", () => {
     await expect(page.getByTestId("app-version")).toHaveText(
       "Oxygen v0.7.0 · Connected to PostgreSQL",
     );
+    // A release links to its GitHub release page.
+    await expect(page.getByTestId("app-version-link")).toHaveAttribute(
+      "href",
+      "https://github.com/open-orienteering/oxygen/releases/tag/v0.7.0",
+    );
   });
 
   test("falls back to the bundle's own version when the server has none", async ({ page }) => {
@@ -55,6 +65,8 @@ test.describe("Competition Selection", () => {
       /^Oxygen v\d+\.\d+\.\d+-dev · Connected to PostgreSQL$/,
       { timeout: 10000 },
     );
+    // A local build has no release to link to.
+    await expect(page.getByTestId("app-version-link")).toHaveCount(0);
   });
 
   test("should list competitions from the database", async ({ page }) => {

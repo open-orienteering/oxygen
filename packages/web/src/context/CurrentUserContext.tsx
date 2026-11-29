@@ -1,12 +1,9 @@
 import { createContext, useContext, useEffect, useRef, useState, type ReactNode } from "react";
 import { trpc } from "../lib/trpc";
-import {
-  attemptSessionReload,
-  isNetworkClassError,
-} from "../lib/session-recovery";
+import { isNetworkClassError } from "../lib/session-recovery";
+import { canAutoSignIn, startSignIn } from "../lib/sign-in-navigation";
 import { probeSession, type ProbeResult } from "../lib/session-probe";
 import { getActiveBaseUrl } from "../lib/node-discovery";
-import { canReloadBounded } from "../lib/error-recovery";
 import {
   loadLastIdentity,
   resolveCurrentUser,
@@ -41,16 +38,6 @@ function hasTrpcCode(err: unknown): boolean {
   return typeof code === "string" && code.length > 0;
 }
 
-const AUTO_RELOAD_KEY = "oxygen.sessionRecovery.autoReloads";
-
-function sessionStore(): Pick<Storage, "getItem" | "setItem"> | null {
-  try {
-    return typeof sessionStorage === "undefined" ? null : sessionStorage;
-  } catch {
-    return null;
-  }
-}
-
 /** While `users.me` is failing it is retried this often (on top of online / focus refetches). */
 const ERROR_REFETCH_MS = 15_000;
 
@@ -66,6 +53,15 @@ export function CurrentUserProvider({ children }: { children: ReactNode }) {
   const [lastKnown, setLastKnown] = useState<Identity | null>(() => loadLastIdentity());
   const [sessionState, setSessionState] = useState<SessionState>("ok");
   const refetchedAfterOkProbe = useRef(false);
+  // Has the server answered `users.me` since this page loaded? Until then
+  // the event list has nothing typed into it yet (a restored cache is not
+  // an answer), so it may sign in by itself; after that a create form or an
+  // Eventor import dialog may be open, and it only gets the banner (WEB-04).
+  const [loadedAt] = useState(() => Date.now());
+  const answeredThisLoad = useRef(false);
+  useEffect(() => {
+    if (me.isSuccess && me.dataUpdatedAt >= loadedAt) answeredThisLoad.current = true;
+  }, [me.isSuccess, me.dataUpdatedAt, loadedAt]);
 
   useEffect(() => {
     if (!me.data) return;
@@ -114,13 +110,20 @@ export function CurrentUserProvider({ children }: { children: ReactNode }) {
         return;
       }
       setSessionState(result);
-      // Bounded (two per five minutes): a reload that does not fix the
-      // session must not turn into a reload every 15 s.
-      // The public kiosk / start screen is in use even while nothing is
-      // known: it never reloads by itself.
-      const publicSurface = /^\/[^/]+\/(kiosk|start-screen)(\/|$)/.test(window.location.pathname);
-      if (result === "expired" && nothingMountedRef.current && !publicSurface && canReloadBounded(AUTO_RELOAD_KEY, sessionStore())) {
-        attemptSessionReload();
+      // An expired session is renewed by a sign-in navigation that reaches
+      // IAP (a reload would be answered by the service worker and change
+      // nothing: docs/bugfixes/pwa-iap-reload-loop.md). By itself only
+      // where nothing can be lost: nothing mounted yet, or the event list
+      // before the server has answered in this page load.
+      // One attempt per tab per half hour, none right after a return from
+      // sign-in, never on the kiosk / start screen or with a venue node.
+      const pathname = window.location.pathname;
+      if (
+        result === "expired" &&
+        (nothingMountedRef.current || (pathname === "/" && !answeredThisLoad.current)) &&
+        canAutoSignIn({ pathname, activeBaseUrl: getActiveBaseUrl() })
+      ) {
+        startSignIn();
       }
     });
     return () => {
