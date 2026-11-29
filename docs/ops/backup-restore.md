@@ -163,7 +163,7 @@ always a deliberate `pull`.
 
 ## Security and access control
 
-The endpoint (`GET /api/backup/event?name=<NameId>`, with `GET /api/backup/competition` kept as a legacy alias for one transition release) needs the `event.manage` capability on the event. When the event's map came from the club map library, it also needs an admin: the dump carries the map's source file, which stays club property.
+The endpoint (`GET /api/backup/event?name=<NameId>`, with `GET /api/backup/competition` kept as a legacy alias for one transition release) needs the `event.manage` capability on the event and, before the [course release](../system/authentication.md#course-release), `courses.view` (the dump holds courses and controls). When the event's map came from the club map library, it also needs an admin: the dump carries the map's source file, which stays club property.
 
 The PostgreSQL password is passed to `psql` in the `PGPASSWORD` environment variable rather than on the command line, so it does not appear in process listings.
 

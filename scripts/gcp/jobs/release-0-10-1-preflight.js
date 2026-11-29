@@ -1,4 +1,4 @@
-// v0.10.1 preflight survey (docs/releases/v0.10.1.md §1): read-only.
+// v0.10.1 preflight survey (docs/releases/v0.10.1.md §2): read-only.
 // v0.10.1 has no migration; this checks that production is on v0.10.0's
 // schema and lists the events whose courses the course release (PR #283)
 // hides from instance admins who hold no explicit grant.
@@ -12,6 +12,7 @@ const q = async (label, sql) => {
 };
 (async () => {
   await c.connect();
+  await c.query("SET default_transaction_read_only = on");
   await q("server_version", "SHOW server_version");
   // Prisma keeps its table in the URL's schema (oxygen on the club's
   // instance; public when the URL names none).
@@ -29,10 +30,11 @@ const q = async (label, sql) => {
   // with their course count and the explicit grants that hold courses.view.
   await q("unreleased_events", `SELECT e.id::text, e.name, e.date::text, e.time_zone, e.is_test_event,
       (SELECT count(*)::int FROM oxygen.courses co WHERE co.event_id = e.id AND NOT co.removed) AS courses,
+      (SELECT count(*)::int FROM oxygen.controls ct WHERE ct.event_id = e.id AND NOT ct.removed) AS controls,
       (SELECT count(*)::int FROM oxygen.event_permissions p JOIN oxygen.permission_groups g ON g.id = p.group_id
         WHERE p.event_id = e.id AND g.capabilities ? 'courses.view') AS course_grants
     FROM oxygen.events e
-    WHERE e.date >= (now() AT TIME ZONE e.time_zone)::date
+    WHERE NOT e.removed AND e.date >= (now() AT TIME ZONE e.time_zone)::date
     ORDER BY e.date, e.id`);
   await c.end();
 })().catch((e) => { console.error(e); process.exit(1); });
