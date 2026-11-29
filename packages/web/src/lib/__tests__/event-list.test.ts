@@ -168,7 +168,9 @@ describe("eventListStatus", () => {
     expect(eventListStatus({ ...base, confirmed: false, isFetching: true, ageMs: 5_000 })).toBe("fresh");
     expect(eventListStatus({ ...base, confirmed: false, isFetching: true })).toBe("refreshing");
     expect(eventListStatus({ ...base, confirmed: false, isError: true })).toBe("offline");
-    expect(eventListStatus({ ...base, sessionState: "unreachable" })).toBe("offline");
+    expect(eventListStatus({ ...base, confirmed: false, sessionState: "unreachable" })).toBe("offline");
+    // The list itself answered (Retry) before users.me did: it is current.
+    expect(eventListStatus({ ...base, sessionState: "unreachable" })).toBe("fresh");
     // Retrying after a failure: still "offline", not back to "refreshing".
     expect(eventListStatus({ ...base, confirmed: false, isError: true, isFetching: true })).toBe("offline");
     expect(eventListStatus({ ...base, confirmed: false, isFetching: true, sessionState: "expired" })).toBe("expired");

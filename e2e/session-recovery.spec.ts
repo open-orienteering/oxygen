@@ -56,7 +56,7 @@ test.describe("event list offline", () => {
     await expect(page.getByText("Connection Error")).toHaveCount(0);
 
     down = false;
-    await page.getByTestId("event-list-status").getByRole("button").click();
-    await expect(page.getByTestId("event-list-status")).toHaveCount(0, { timeout: 20_000 });
+    await page.getByTestId("event-list-retry").click();
+    await expect(page.getByTestId("event-list-status")).toHaveCount(0, { timeout: 5_000 });
   });
 });

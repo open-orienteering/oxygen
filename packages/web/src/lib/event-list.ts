@@ -108,8 +108,9 @@ export function eventListStatus({
   if (sessionState === "expired") return "expired";
   // A failed check stays "offline" while it is retried (the query keeps
   // its error status until an answer arrives), so the strip does not flicker.
+  if (confirmed) return "fresh";
   if (isError || sessionState === "unreachable") return "offline";
-  if (confirmed || ageMs < RECENT_MS) return "fresh";
+  if (ageMs < RECENT_MS) return "fresh";
   // A saved list being checked; one that is not being checked and has no
   // error has not been answered either (the server is silent).
   return isFetching ? "refreshing" : "offline";

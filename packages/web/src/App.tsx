@@ -66,7 +66,7 @@ export default function App() {
   if (authEnabled && !isPublicSurface) {
     if (isLoading) {
       gated = sessionState === "expired" ? (
-        // Expired and nothing known: the bounded auto reload may be spent.
+        // Expired and nothing known: the one automatic sign-in was already tried.
         <div className="min-h-screen bg-slate-50 flex flex-col items-center justify-center gap-4 p-4 text-center">
           <p className="text-slate-600 text-sm max-w-md">{t("sessionExpired")}</p>
           <button

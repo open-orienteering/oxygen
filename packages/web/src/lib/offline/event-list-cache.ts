@@ -7,8 +7,8 @@
  * waited on the server (or on an expired sign-in). This keeps the last
  * answer of `competition.list` in localStorage with no age limit, tagged
  * with the identity that fetched it: the selector shows it at once and
- * refreshes in the background. Another account on the same browser never
- * sees it.
+ * refreshes in the background. It is saved only once the server has
+ * confirmed the identity, and not offered to another confirmed account.
  */
 
 const KEY = "oxygen.eventList";

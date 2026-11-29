@@ -50,7 +50,9 @@ meant to work offline.
    30 minutes and never right after a return from sign-in
    (`canAutoSignIn`, sessionStorage), so IAP still refusing ends on a
    "Sign in again" button instead of a loop. It runs only where nothing can
-   be lost: nothing mounted yet, or the event list. A page in use keeps the
+   be lost: nothing mounted yet, or the event list before the server has
+   answered in this page load (later a create form or the Eventor import may
+   be open). A page in use keeps the
    banner (WEB-04), the kiosk and start screen never navigate, and with a
    venue node active nothing happens (no IAP there; the probe already says
    "unreachable"). Every "Reload" for an expired session (gate, banner, shell)
@@ -58,7 +60,8 @@ meant to work offline.
    cause, probes first and only reloads when the server is merely silent.
 3. **The saved event list** (`lib/offline/event-list-cache.ts`). The last
    `competition.list` answer is kept in localStorage with no age limit,
-   tagged with the identity that fetched it (another account never sees it).
+   tagged with the identity the server confirmed when it was saved (it is
+   not offered to another confirmed account).
    The selector shows it at once and checks with the server in the
    background: a quiet "Checking for changes…" line while a saved list older
    than a minute is checked, an amber "Saved list from … The server cannot be
@@ -76,8 +79,8 @@ meant to work offline.
   `event-list-cache.test.ts`, `event-list.test.ts` (`eventListStatus`).
 - E2E, preview stack (service worker registered):
   `e2e/iap-session.preview.spec.ts` fakes IAP (API requests redirected to a
-  sign-in server on another origin). It shows that a plain reload produces no
-  network navigation, that a 30-day-old cache still shows the list and one
+  sign-in server on another origin). It shows that a plain reload is answered
+  by the service worker (`response.fromServiceWorker()`), that a 30-day-old cache still shows the list and one
   sign-in navigation renews the session, and that IAP still refusing gives
   exactly one attempt plus the button.
 - E2E, dev stack: `e2e/session-recovery.spec.ts` "event list offline".

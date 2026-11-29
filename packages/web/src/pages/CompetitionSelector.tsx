@@ -32,7 +32,7 @@ export function CompetitionSelector() {
   const appVersionUrl = versionUrl(appVersion);
   // "My events" only means something when there is a signed-in user to
   // own anything; with auth off every row reports ownedByMe=false.
-  const { user, authEnabled, identityEmail, sessionState } = useCurrentUser();
+  const { user, authEnabled, identityEmail, sessionState, isLoading: identityLoading, degraded } = useCurrentUser();
   // Cache-first (docs/system/offline-architecture.md "The saved event
   // list"): the last list this identity saw shows at once, however old,
   // and the server's answer replaces it in the background.
@@ -54,15 +54,18 @@ export function CompetitionSelector() {
   // The server answered since the page opened (a saved or restored list
   // carries its older time).
   const confirmed = competitions.isSuccess && competitions.dataUpdatedAt >= mountedAt;
+  // Saved only under an identity the server has confirmed: while `users.me`
+  // loads auth looks off (null), and a degraded identity is only remembered.
+  const identityConfirmed = !identityLoading && !degraded;
   useEffect(() => {
-    if (confirmed && competitions.data) saveEventList(competitions.data, identityEmail);
-  }, [confirmed, competitions.data, competitions.dataUpdatedAt, identityEmail]);
+    if (confirmed && identityConfirmed && competitions.data) saveEventList(competitions.data, identityEmail);
+  }, [confirmed, identityConfirmed, competitions.data, competitions.dataUpdatedAt, identityEmail]);
   const listStatus = eventListStatus({
     hasData: competitions.data !== undefined,
     isFetching: competitions.isFetching,
     isError: competitions.isError,
     confirmed,
-    ageMs: Date.now() - competitions.dataUpdatedAt,
+    ageMs: mountedAt - competitions.dataUpdatedAt,
     sessionState,
   });
   const selectMutation = trpc.competition.select.useMutation({
@@ -150,6 +153,7 @@ export function CompetitionSelector() {
               {listStatus === "offline" && (
                 <button
                   type="button"
+                  data-testid="event-list-retry"
                   onClick={() => void competitions.refetch()}
                   className="font-medium underline cursor-pointer"
                 >

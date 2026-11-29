@@ -53,6 +53,15 @@ export function CurrentUserProvider({ children }: { children: ReactNode }) {
   const [lastKnown, setLastKnown] = useState<Identity | null>(() => loadLastIdentity());
   const [sessionState, setSessionState] = useState<SessionState>("ok");
   const refetchedAfterOkProbe = useRef(false);
+  // Has the server answered `users.me` since this page loaded? Until then
+  // the event list has nothing typed into it yet (a restored cache is not
+  // an answer), so it may sign in by itself; after that a create form or an
+  // Eventor import dialog may be open, and it only gets the banner (WEB-04).
+  const [loadedAt] = useState(() => Date.now());
+  const answeredThisLoad = useRef(false);
+  useEffect(() => {
+    if (me.isSuccess && me.dataUpdatedAt >= loadedAt) answeredThisLoad.current = true;
+  }, [me.isSuccess, me.dataUpdatedAt, loadedAt]);
 
   useEffect(() => {
     if (!me.data) return;
@@ -104,13 +113,14 @@ export function CurrentUserProvider({ children }: { children: ReactNode }) {
       // An expired session is renewed by a sign-in navigation that reaches
       // IAP (a reload would be answered by the service worker and change
       // nothing: docs/bugfixes/pwa-iap-reload-loop.md). By itself only
-      // where nothing can be lost: nothing mounted yet, or the event list.
+      // where nothing can be lost: nothing mounted yet, or the event list
+      // before the server has answered in this page load.
       // One attempt per tab per half hour, none right after a return from
       // sign-in, never on the kiosk / start screen or with a venue node.
       const pathname = window.location.pathname;
       if (
         result === "expired" &&
-        (nothingMountedRef.current || pathname === "/") &&
+        (nothingMountedRef.current || (pathname === "/" && !answeredThisLoad.current)) &&
         canAutoSignIn({ pathname, activeBaseUrl: getActiveBaseUrl() })
       ) {
         startSignIn();

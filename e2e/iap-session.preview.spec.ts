@@ -26,8 +26,6 @@ interface FakeIap {
   /** Renew the session when a navigation passes through sign-in. */
   renewOnSignIn: boolean;
   signInNavigations: number;
-  /** Navigations to app pages that reached the network (not the worker's precache). */
-  networkNavigations: string[];
 }
 
 const closers: Array<() => Promise<void>> = [];
@@ -60,7 +58,7 @@ async function signInServer(iap: FakeIap): Promise<{ origin: string; close: () =
 }
 
 async function fakeIap(context: BrowserContext): Promise<FakeIap & { close: () => Promise<void> }> {
-  const iap: FakeIap = { expired: false, renewOnSignIn: true, signInNavigations: 0, networkNavigations: [] };
+  const iap: FakeIap = { expired: false, renewOnSignIn: true, signInNavigations: 0 };
   const signIn = await signInServer(iap);
   const toSignIn = (url: string) => `${signIn.origin}/o/oauth2/v2/auth?state=${encodeURIComponent(url)}`;
 
@@ -68,7 +66,6 @@ async function fakeIap(context: BrowserContext): Promise<FakeIap & { close: () =
     (url) => url.pathname.startsWith("/trpc/") || url.pathname.startsWith("/api/") || url.searchParams.has("oxygen-signin"),
     async (route) => {
       const req = route.request();
-      if (req.isNavigationRequest()) iap.networkNavigations.push(req.url());
       if (!iap.expired) return route.fallback();
       if (!req.isNavigationRequest() && req.headers()["x-requested-with"] === "XMLHttpRequest") {
         // IAP answers XHR-marked requests with 401 instead of a redirect.
@@ -95,9 +92,7 @@ async function controlledSelector(page: Page) {
 
 /** Weeks away: the persisted query cache is past its 24 h and is dropped on load. */
 async function awayForWeeks(page: Page) {
-  // Let the persister's throttled write land before aging what it wrote.
-  await page.waitForTimeout(1_500);
-  expect(await agePersistedQueryCache(page, 30 * 24 * 3600_000)).toBeGreaterThan(0);
+  await expect.poll(() => agePersistedQueryCache(page, 30 * 24 * 3600_000)).toBeGreaterThan(0);
 }
 
 test.describe("expired IAP session under the service worker", () => {
@@ -112,10 +107,9 @@ test.describe("expired IAP session under the service worker", () => {
     await controlledSelector(page);
 
     // Why reloading never helped: the worker answers it from the precache.
-    iap.networkNavigations = [];
-    await page.reload();
+    const reloaded = await page.reload();
+    expect(reloaded?.fromServiceWorker()).toBe(true);
     await expect(page.getByText(EVENT_NAME)).toBeVisible();
-    expect(iap.networkNavigations).toEqual([]);
 
     // Weeks later: the session has expired. The saved list shows at once,
     // and the app signs in again by itself, once, and comes back to "/".
