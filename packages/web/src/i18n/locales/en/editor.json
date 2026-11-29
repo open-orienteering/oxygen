@@ -755,6 +755,7 @@
   "clipboardGraphicsUnknown": "The graphics list could not be loaded: try the paste again.",
   "legRouteAuto": "Shortest legal route (automatic)",
   "legRouteLineShortest": "Drawn line (the shortest legal route)",
+  "legRouteLineNoWay": "Drawn line (no legal route found)",
   "legRouteTotals": "The course along its routes: {{m}} m.",
   "legRouteTotalsTime": "The course along its routes: {{m}} m, about {{time}} for the winner at {{pace}} min/km.",
   "winnerPace": "Winner pace",

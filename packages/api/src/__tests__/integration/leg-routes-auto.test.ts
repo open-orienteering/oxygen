@@ -161,6 +161,18 @@ describe("automatic leg routes (docs/course-elevation.md §7.5)", () => {
     expect((await pair(west, east))[0].points).toEqual(before.points);
   });
 
+  it("no legal way at all: a row without points, marked as no way (model none), and back once a way opens", async () => {
+    const [before] = await pair(west, east);
+    // The finish side's control walled in by an out-of-bounds area wider than the reach to a passable cell.
+    const o = await caller.courseObject.create({ kind: "oob_area", geometry: [{ x: 40, y: 24 }, { x: 52, y: 24 }, { x: 52, y: 36 }, { x: 40, y: 36 }], props: {}, scope: { all: true } });
+    let [now] = await pair(west, east);
+    expect(now.id).toBe(before.id);
+    expect(now).toMatchObject({ points: [], model: "none", auto: true });
+    await caller.courseObject.delete({ id: o.id });
+    [now] = await pair(west, east);
+    expect(now).toMatchObject({ points: before.points, model: "shortest" });
+  });
+
   it("a marked-route leg is not searched; a free-order course gets none", async () => {
     const a = (await caller.control.create({ codes: "53", xpos: 20, ypos: 44 })).id;
     const b = (await caller.control.create({ codes: "54", xpos: 40, ypos: 44 })).id;

@@ -93,7 +93,7 @@ import { useCourseChecks } from "./useCourseChecks";
 import { useCourseElevation } from "./useCourseElevation";
 import { IntervalBanner } from "./ContourInterval";
 import { legElevation, lineClimbStatus, sequenceLegClimbs } from "../../lib/editor/elevation";
-import { chosenRouteMap, pairRoutes, routeItems, routeNumbers, routeShapes, type RouteDraft, lineIsShortest } from "../../lib/editor/leg-routes";
+import { chosenRouteMap, pairRoutes, routeItems, routeNumbers, routeShapes, type RouteDraft, lineIsShortest, noLegalRoute } from "../../lib/editor/leg-routes";
 import { DEFAULT_PACE_S_PER_KM, alternativeColor, alternativeItems, alternativeLabelAnchors, alternativeLabelText, alternativeShapes, courseRouteTotals, flatPaceSPerKm, formatClock, oobFeatures, parsePace } from "../../lib/editor/leg-alternatives";
 import { createRouteFinder } from "../../lib/route/finder";
 import { DEFAULT_COST_MODEL, SHORTEST_COST_MODEL, type CostModelNote, type LegCorridor, type RouteAlternative } from "@oxygen/shared/src/route/index.js";
@@ -2992,6 +2992,7 @@ export function EditorPage() {
       routes={legRouteItems && legRoutes.data ? {
         items: legRouteItems, drawing: routeDraft ? { points: routeDraft.points.length } : null, busy: routeBusy,
         lineIsShortest: selectedLegFrom !== null && selectedLegTo !== null && lineIsShortest(legRoutes.data, selectedLegFrom, selectedLegTo),
+        noLegalRoute: selectedLegFrom !== null && selectedLegTo !== null && noLegalRoute(legRoutes.data, selectedLegFrom, selectedLegTo),
         onDraw: startRoute, onDone: finishRoute, onCancel: () => setRouteDraft(null), onChoose: chooseLegRoute, onDelete: deleteLegRoute,
         alternatives: alternativesKey ? {
           status: alternativesNow?.status ?? "idle", items: alternativeList,

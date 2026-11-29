@@ -2,7 +2,7 @@
 
 import { describe, it, expect } from "vitest";
 import type { TerrainSampler } from "@oxygen/shared/src/terrain/profile/index.js";
-import { chosenRouteMap, lineIsShortest, pairRoutes, routeItems, routeNumbers, routeShapes, type LegRouteRow } from "../leg-routes";
+import { chosenRouteMap, lineIsShortest, noLegalRoute, pairRoutes, routeItems, routeNumbers, routeShapes, type LegRouteRow } from "../leg-routes";
 
 const route = (id: string, from: number, to: number, chosen: boolean, points = [{ x: 5, y: 5 }]): LegRouteRow =>
   ({ id, fromControlId: from, toControlId: to, points, source: "drawn", model: null, chosen });
@@ -28,6 +28,12 @@ describe("leg routes in the editor (docs/course-elevation.md §7.4)", () => {
     expect(lineIsShortest([line], 1, 2)).toBe(true);
     expect(lineIsShortest([auto], 1, 2)).toBe(false);
     expect(lineIsShortest([line], 2, 1)).toBe(false);
+    // No legal way at all: read as the line too, but not the shortest legal route.
+    const none: LegRouteRow = { ...line, model: "none" };
+    expect(lineIsShortest([none], 1, 2)).toBe(false);
+    expect(noLegalRoute([none], 1, 2)).toBe(true);
+    expect(noLegalRoute([line], 1, 2)).toBe(false);
+    expect(pairRoutes([none], 1, 2)).toEqual([]);
     expect([...chosenRouteMap([line])]).toEqual([]);
     expect(routeShapes({ from: { x: 0, y: 0 }, to: { x: 10, y: 0 }, routes: [line], draft: null, hover: null })).toEqual([]);
   });

@@ -959,7 +959,8 @@ without any way the row has none either.
   controls' positions, the leg's crossing point, the out-of-bounds
   objects that apply (§0.25), the corridor when the pair is searched in
   one (below; a pair without one digests as before) and
-  `AUTO_ROUTE_VERSION`. A pair whose
+  `AUTO_ROUTE_VERSION` (2 since the window grows, §7.6: every pair is
+  searched once more). A pair whose
   stored basis is the current one is not searched. The others are
   searched by **one worker per refresh**: the document is decoded,
   patched and classified once, then one job at a time, each with its own
@@ -970,7 +971,12 @@ without any way the row has none either.
   restart tries it once more); the other pairs of its chunk are
   written. A search that cannot start at all fails its chunk and the
   others go on.
-- **The row.** `source = 'computed'`, `model = 'shortest'`,
+- **The row.** `source = 'computed'`, `model = 'shortest'` — `'none'`
+  where the pair has no legal way at all (`AUTO_ROUTE_NO_WAY_MODEL`; the
+  row has no points and the leg is read along its line, Marcus
+  2026-11-29: the editor says so, the drawn line's row reads *Drawn line
+  (no legal route found)*, `data-no-way`, instead of *the shortest legal
+  route*) —
   `auto_basis` the basis. A new row is **chosen unless a person chose
   a route for the pair**; a refresh rewrites points and basis and
   never `chosen` (§0.24). A chosen row whose vertices changed clears
@@ -1041,7 +1047,18 @@ The uncrossable set is the checks' `UNCROSSABLE_CODES` and `OOB_CODES`.
 map: the box of its ends (and its crossing point) grown by half the
 leg's length, at least 10 mm, in square cells of 0.25 mm of paper
 (2.5 m at 1:10 000) — coarser when the window would hold more than
-1.2 million cells. Each cell has one class and, with a height field,
+1.2 million cells. **A search that finds no way is run again** with
+the pad 3 and then 9 times as wide (`ROUTE_WINDOW_GROWTH`): the way
+round a lake can leave a short leg's window
+(`docs/bugfixes/route-window-too-small.md`). A grown window keeps the
+cell size of the leg's own and grows in whole cells, so it is the
+leg's own grid with a ring of cells round it (inside, every cell is
+classed as before); its pad stops where it would pass the cell limit
+at that size: coarser cells would let a path beside thin
+water open it, or reach a control across a barrier. A way found in a
+grown window that is the straight line is not taken (the line was
+illegal in the leg's own). Only no way after the widest window is no
+route; a corridor leg's window (step 5) does not grow. Each cell has one class and, with a height field,
 the height at its centre (the field §3 picks, the one the climb is
 read from):
 
@@ -1548,11 +1565,11 @@ only when a person presses the button.
 | `packages/web/src/lib/editor/__tests__/hover-dot.test.ts` | §5: the pointer's store |
 | `packages/shared/src/course/__tests__/leg-routes.test.ts` | §7.1, §7.3: a leg along its chosen route between its own ends, direction, a pair run twice, a marked route, the polyline's length, the stored points' bounds; a corridor leg's route inside or outside its corridor (§0.46) |
 | `packages/api/src/__tests__/integration/leg-routes.test.ts` | §7.2, §7.3: a saved route chosen and every course of the pair read along it, the length unchanged, direction, choose and unchoose, one chosen route per pair (and the index), new points, a typed climb and a marked route untouched, a control run to twice with one marked leg, a moved control, refusals, another event, a removed control, delete, the backup, the checkout snapshot |
-| `packages/web/src/lib/editor/__tests__/leg-routes.test.ts` | §7.4: the chosen routes by leg key, a pair's routes, a route's metres and climb, the list with the drawn line, the automatic route and the line as that route, the map's shapes, a draft's shapes |
+| `packages/web/src/lib/editor/__tests__/leg-routes.test.ts` | §7.4: the chosen routes by leg key, a pair's routes, a route's metres and climb, the list with the drawn line, the automatic route and the line as that route, no legal route (§7.5), the map's shapes, a draft's shapes |
 | `e2e/course-editor-routes.spec.ts` | §7.4 in the browser: a route drawn and saved, its numbers, the leg and the course read along it, the drawn line chosen back, removal; a draft's keys (Backspace, Enter, Escape). §7.5: the automatic route round an out-of-bounds area, chosen and not removable, unchosen once a person uses another. §7.8: alternatives found on selecting the leg, their lines and labels on the map (a press picks one), their times, the winner pace typed in the course popover and saved with the course, the course along its routes, **Use** on the picked route's label (the list row's **Use** is the same handler, not pressed here). §0.46: a bent corridor leg's alternatives and automatic route along the bend |
 | `packages/shared/src/route/__tests__/route.test.ts` | §7.7: the early stop at the target (same cost and path, farther cells unreached, the same routes from `findRoutes`). §7.6: codes to classes, the default model, slope; the grid's fill, holes, ranks, bridge, barrier, heights, `openDisc`, `nearestPassable`. §7.7: the cost field (distance, a gap, enclosed, slope and the reversed field); alternatives (straight, straightened, round a lake on both sides, a path against thick forest, a hill, the bounds, no way, a crossing point, a control on an obstacle, determinism); at the search's cell size: one route in open terrain, a control on a building or a cliff with a wall between, an uncrossable area thinner than a cell, a passage between two buildings, the marks after straightening, a control beside a fence, the cost of a run downhill, a bridge over drawn banks. §7.6 step 5: a corridor's outside closed, its obstacles and bend kept, a corridor narrower than a cell connected |
-| `packages/shared/src/route/__tests__/leg.test.ts` | §7.6: a document's features by match or source code, a patch-hidden object, the course's out-of-bounds area, a leg's window and cell size. §7.5: the shortest legal route (the line, round a lake, no way). §7.8: a leg's cost along a polyline. §0.46: a corridor's half width, the centre line as the route, round an obstacle inside, no way, alternatives inside though a faster way runs outside, the corridor's window |
-| `packages/api/src/__tests__/integration/leg-routes-auto.test.ts` | §7.5: the worker's search, a course's pairs after its edit (chosen, shortest, the line as a row without points, the climb), nothing searched while the basis holds, the basis, a moved control, not edited or deleted by hand, a person's choice over a refresh, an out-of-bounds area, a marked-route leg, a free-order course. §7.8: the winner pace stored, listed, cleared, its bounds; an object drawn with named courses (§0.25), a leg through its crossing point, two edits in a row, one pair that fails (the others of its chunk written, their climbs computed, the pair not searched again until its basis changes), a search that cannot run (its chunk lost, the pair tried again), one worker for two chunks, a course that gains the pair during the search, climbs computed after each chunk, a node that does not hold the lease (nothing searched or written; a lease taken mid-chunk), a route saved by hand while the search runs. §0.46: a corridor leg's centre line, the basis changed by its width, a pair run without the corridor searched as before, the corridor leg's climb read along its line |
+| `packages/shared/src/route/__tests__/leg.test.ts` | §7.6: a way round outside the leg's window found in a wider one, no way after every growth, the grown window at the leg's cell size, thin water beside a path on a long leg; a document's features by match or source code, a patch-hidden object, the course's out-of-bounds area, a leg's window and cell size. §7.5: the shortest legal route (the line, round a lake, no way). §7.8: a leg's cost along a polyline. §0.46: a corridor's half width, the centre line as the route, round an obstacle inside, no way, alternatives inside though a faster way runs outside, the corridor's window |
+| `packages/api/src/__tests__/integration/leg-routes-auto.test.ts` | §7.5: the worker's search, a course's pairs after its edit (chosen, shortest, the line as a row without points, the climb), nothing searched while the basis holds, the basis, a moved control, not edited or deleted by hand, a person's choice over a refresh, an out-of-bounds area, a marked-route leg, a free-order course. §7.8: the winner pace stored, listed, cleared, its bounds; an object drawn with named courses (§0.25), a leg through its crossing point, two edits in a row, one pair that fails (the others of its chunk written, their climbs computed, the pair not searched again until its basis changes), a search that cannot run (its chunk lost, the pair tried again), one worker for two chunks, a course that gains the pair during the search, climbs computed after each chunk, a node that does not hold the lease (nothing searched or written; a lease taken mid-chunk), a route saved by hand while the search runs. no legal way stored as `model` none and back once a way opens; §0.46: a corridor leg's centre line, the basis changed by its width, a pair run without the corridor searched as before, the corridor leg's climb read along its line |
 | `packages/shared/src/route/calibration/__tests__/calibration.test.ts` | §7.9 on made-up terrain and runners (`world.ts`): the record (shape, `kept`, paper positions, warnings, no CRS); legs (2, 5 and 10 s fixes, a clock offset, no punch times, a control passed twice, each reason a leg is left out, a stop taken out, one and two wild fixes, a slow leg kept, a track from before the start to after the finish, a near miss); attribution (equal to the route's cost, the covering grid, a track beside a path, across one and leaving one, uncrossable metres); the fit (the linear solve, factors recovered across paces and under ±20 % leg noise, a class three times slower, blown legs, a class that is most of every leg (settling, its interval, a fit cut short), control pairs that disagree, a class on one control pair, a wandered track, records sharing pairs, too little track, an anchor without forest, the slope, determinism); held-out legs, the finder check, a model of measured numbers only, the model as data, the report's strictness and that no input number is in it |
 | `packages/api/src/__tests__/calibrate-cost-model.test.ts` | §7.9: the command's arguments; a run on `e2e/test.ocd` with made-up runners from a directory of records, its report and its lines as they come; a file that is no map, a record that does not parse, a missing map or record and a record that is not JSON named by position only; under five runs on a map no report |
 | `packages/web/src/lib/route/__tests__/finder.test.ts` | §7.8: the worker's state (a search needs its document), the document sent once and again when it changes, a message the worker cannot take, the legs' costs, dispose; §7.9: the model a search ran under |
@@ -1607,6 +1624,9 @@ only when a person presses the button.
 - §7.8: the winner pace is the root course's; a variant or a copy of a
   course does not get it. Per-leg and per-course times are not stored or exported; the
   course's time is pace × length by definition (§0.32).
+- §7.6: a grown window may reach beyond the map's edge, where there are
+  no features: a lake or out-of-bounds area that runs to the edge can be
+  passed round off the paper.
 - §7.6 (§0.46): a corridor's mouths (the control symbols) are not part
   of it for the search; a pair whose courses have different corridors is
   searched without one, so the corridor legs read their lines; the editor

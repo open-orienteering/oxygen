@@ -27,8 +27,10 @@ import { mayRunBackgroundJob } from "./background-lease.js";
 import { workerBootstrap } from "./worker-bootstrap.js";
 
 /** Bumped when the search changes what it finds: every automatic route is searched again. */
-export const AUTO_ROUTE_VERSION = 1;
+export const AUTO_ROUTE_VERSION = 2;
 export const AUTO_ROUTE_MODEL = "shortest";
+/** The model of an automatic row whose pair has no legal way at all: no points, read as the line, but not a legal one (§7.5). */
+export const AUTO_ROUTE_NO_WAY_MODEL = "none";
 /** The pairs searched by one worker; its routes are written before the next is started. */
 export const AUTO_ROUTE_CHUNK = 20;
 /** One job may take this long before it is given up (a long leg is a few seconds). */
@@ -360,7 +362,7 @@ export async function refreshAutoRoutes(db: PrismaClient, eventId: bigint, opts:
             // The controls may be gone since the pairs were read.
             if ((await tx.control.count({ where: { eventId, id: { in: [p.fromId, p.toId] }, removed: false } })) !== 2) return null;
             const existing = await tx.legRoute.findFirst({ where: { ...pair, autoBasis: { not: null } }, select: { id: true, chosen: true, points: true } });
-            const data = { points, source: "computed", model: AUTO_ROUTE_MODEL, autoBasis: p.basis };
+            const data = { points, source: "computed", model: result.points === null ? AUTO_ROUTE_NO_WAY_MODEL : AUTO_ROUTE_MODEL, autoBasis: p.basis };
             let chosen = existing?.chosen ?? false;
             if (existing) await tx.legRoute.update({ where: { id: existing.id }, data });
             else {
