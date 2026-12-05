@@ -34,6 +34,7 @@ import { step as polygonStep } from "../tools/polygon";
 import { constrainDescription } from "../../../lib/map-layout-editor";
 import { useMediaQuery } from "../../../hooks/useMediaQuery";
 import { checkInbound, fetchIfIdle } from "../../../lib/editor/url";
+import { defaultSheetFor } from "../../../lib/editor/frame-fit";
 import type { EditorView } from "../../../lib/editor/state";
 import { LAYOUT_KEYS, layoutBinding, type LayoutChange, type LayoutGesture, type LayoutSelection, type LayoutTarget, type LayoutTool, type PlaceKind } from "../layout/bindings";
 import { LayoutInspector } from "../layout/LayoutInspector";
@@ -133,21 +134,8 @@ export function useLayoutMode(a: LayoutModeArgs): LayoutMode {
     const opened = target && "sheet" in target ? rows.find((r) => r.seq === target.sheet) : undefined;
     const stale = !!opened && opened.kind === "course" && (a.view === "all" || (!!a.course && opened.courseId !== a.course.id));
     if (target && !stale) return target;
-    if (a.view === "all") {
-      const all = rows.find((r) => r.kind === "all_controls" && r.templateId !== null);
-      return all ? { sheet: all.seq } : null;
-    }
-    if (!a.course) return null;
-    const byOrder = (x: { sortOrder: number; seq: number }, y: { sortOrder: number; seq: number }) => x.sortOrder - y.sortOrder || x.seq - y.seq;
-    // Class view: the class's own sheet (docs/course-layout.md §6); a class without one shows its course's.
-    const classSheet = a.view === "class" && a.classSeq !== null
-      ? rows.filter((r) => r.class?.seq === a.classSeq && r.templateId !== null).sort(byOrder)[0]
-      : undefined;
-    if (classSheet) return { sheet: classSheet.seq };
-    const first = rows
-      .filter((r) => r.kind === "course" && r.courseId === a.course!.id && r.class === null && r.templateId !== null)
-      .sort(byOrder)[0];
-    return first ? { sheet: first.seq } : null;
+    const seq = defaultSheetFor(rows, { view: a.view, courseId: a.course?.id ?? null, classSeq: a.classSeq });
+    return seq === null ? null : { sheet: seq };
   }, [target, sheets.data, a.view, a.course, a.classSeq]);
   // An opened target is resolved only once it is known to be the event's (F31: no request for a stale link's sheet).
   const input = resolvedTarget && targetKnown === true

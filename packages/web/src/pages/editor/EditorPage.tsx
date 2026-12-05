@@ -28,6 +28,8 @@ import { useParams, useSearchParams } from "react-router-dom";
 import { useTranslation } from "react-i18next";
 import { course as courseShared, type ControlDescription, type ControlKind, type course } from "@oxygen/shared";
 import { trpc, trpcClientForEvent } from "../../lib/trpc";
+import { defaultSheetFor, fitPatch } from "../../lib/editor/frame-fit";
+import { geometryOf, snapshotOf } from "./layout/model";
 import { MapPanel } from "../../components/MapPanel";
 import { ControlDescriptionEditor } from "../../components/ControlDescriptionEditor";
 import type { EditorDescriptionSuggestion, EditorToolBinding, MapLabel, MapViewerEditorProps, ToolPointer } from "../../components/MapViewer";
@@ -1185,6 +1187,13 @@ export function EditorPage() {
   const rawSelectedObject = state.selectedObjectId !== null ? objects.find((o) => o.id === state.selectedObjectId) ?? null : null;
   // J10: an attached object whose control is not drawn in the view is not selectable: it is dropped from the selection.
   const selectedObject = useMemo(() => (rawSelectedObject ? shownObject(rawSelectedObject, sitePos) : null), [rawSelectedObject, sitePos]);
+  // J23 (docs/course-editor.md §7 "Fit to the map frame"): the print window of the sheet Layout mode opens by default
+  // for this view, read while an image is selected in Course mode.
+  const fitWanted = state.mode === "course" && selectedObject?.kind === "image";
+  const fitSheets = trpc.courseMap.list.useQuery(undefined, { enabled: fitWanted });
+  const fitSeq = fitWanted ? defaultSheetFor(fitSheets.data ?? [], { view: state.view, courseId: selectedCourse?.id ?? null, classSeq: state.classSeq }) : null;
+  const fitSheet = trpc.courseMap.resolveSheet.useQuery({ seq: fitSeq ?? 1 }, { enabled: fitWanted && fitSeq !== null });
+  const fitWindow = useMemo(() => (fitSeq !== null && fitSheet.data ? geometryOf(fitSheet.data, snapshotOf(fitSheet.data)).window : null), [fitSeq, fitSheet.data]);
   const selectedHidden = rawSelectedObject !== null && selectedObject === null;
   useEffect(() => { if (selectedHidden) dispatch({ type: "select-object", id: null }); }, [selectedHidden]);
   // J16: the object multi-selection as drawn. A member not drawn in the view leaves it, as above, and so does one no
@@ -2978,6 +2987,7 @@ export function EditorPage() {
           setStyleReset((k) => k + 1);
         });
       }}
+      fitFrame={selectedObject.kind === "image" ? { window: fitWindow, fit: (o) => fitPatch(o, fitWindow!) } : undefined}
       aspectLock={state.aspectLock}
       onAspectLock={() => dispatch({ type: "toggle-aspect-lock" })}
       onScope={(scope) => updateObject(selectedObject, { scope })}

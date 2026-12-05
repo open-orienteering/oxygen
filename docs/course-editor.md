@@ -1502,7 +1502,7 @@ any other, with `source = 'layout'` that the wire does not carry.
   | out-of-bounds area | hatch: *Out of bounds (709, stripes)* / *Dangerous area (710, cross-hatched)* (`course-layer.md` §3.1; the name first — in ISOM 2017-2, 710 is the crossing point); border none / solid / dashed |
   | out-of-bounds line | 708 / 711 |
   | map text | text, size (paper mm); opacity (%), blend (Normal / Multiply), rotation (°, about the anchor, J4) |
-  | image (J7) | opacity (%), blend, rotation (°, about the centre), flip H / V, width and height (mm, about the centre; the aspect lock), crop (whole %: left, top, width, height, each side ≥ 1 %, kept inside the graphic), *Reset crop* and *Crop by its edges* (J11, crop mode; not on a coarse pointer), *Cut out graphics below* (J15, `editor-style-knockout`) |
+  | image (J7) | opacity (%), blend, rotation (°, about the centre), flip H / V, width and height (mm, about the centre; the aspect lock), crop (whole %: left, top, width, height, each side ≥ 1 %, kept inside the graphic), *Reset crop* and *Crop by its edges* (J11, crop mode; not on a coarse pointer), *Cut out graphics below* (J15, `editor-style-knockout`), *Fit to the map frame* (J23, `editor-object-fit-frame`) |
   | line or area other than the toner saver (J11) | *Turn by °*, *Turn 90°*, *Flip ↔*, *Flip ↕* (§7 "Transform handles") |
   | toner saver | margin; *Regenerate from the course* |
   | filter region | mode (hide / clip); symbols: all, **picked symbols** or **picked colours** (the document's colour rows, a CMYK swatch and the name); **invert** ("show only these inside"); **Keep clear of cut-outs** (J21, `editor-filter-except-cutouts`: the region does not act inside knockout images and follows them, `course-layer.md` §8.3; the hint advises clip mode); the **eyedropper** (§6.4). Picked symbols are listed **one entry per heading** (`lib/editor/symbol-groups.ts`, feedback 2026-11-06 item 5): a symbol's heading is the library code of its applied match (`isAppliedMatch`: automatic or reviewed — `601` for a match to `601.b`), else its source code's base (`101.1` → `101`; a non-numeric code such as `graphic` stays whole), so a heading's variants, minimum-size and tag-line versions and duplicates are one entry (`editor-filter-symbol-<heading>`, `data-members` the member indices) that toggles all its members: checked when all are picked, indeterminate when some are (an older region), and a toggle completes a partial group. Named from the library heading in the UI language when a member's match is applied, else by its first member's source name; a swatch (`editor-filter-swatch`): the library preview of the most used member's applied entry, else the server's preview of the most used member's own drawing (`/api/map-documents/:hash/symbols/:idx.png`, event-scoped). **Not listed**: hidden symbols (OCAD's hidden status, OMAP helpers), symbols no object uses, and symbols drawn through a proxy (`missing` ones, and those with neither a drawing nor an applied match — a region selects by the drawn symbol, never the proxy). Headings of the document's library come first in code order; headings outside it (club codes, frames, legends), `graphic` entries and rectangles fold under **Other** (`editor-filter-other`, collapsed). The search matches the heading, its library names in both languages and the members' source codes and names, and opens Other. Presentation only: the stored `symbols` stay document symbol indices (`course-layer.md` §8), nothing changes at import |
@@ -1519,7 +1519,25 @@ any other, with `source = 'layout'` that the wire does not carry.
   its box where there is none, course-layer.md §3.6 "Knockout images"), so hatches placed over a whole-map overlay show the
   map through their openings, and moving a hatch moves the hole. Its
   hint (`styleKnockoutHint`) says so. Duplicate, copy and paste carry the
-  flag with the rest of the props. A
+  flag with the rest of the props. **Fit to the map frame** (J23, user
+  2026-12-05; `editor-object-fit-frame`, below the image's style fields)
+  sets the image's box to the print window of the sheet Layout mode opens
+  by default for the view (`defaultSheetFor`, `course-layout.md` §2: view
+  All the all-controls sheet; Class view the class's first sheet, else
+  its course's; otherwise the course's first own sheet) and its rotation
+  to minus the window's (the meridian tilt), so a whole-sheet overlay
+  covers the frame exactly and stands upright on the page however far the
+  map is turned (`lib/editor/frame-fit.ts`, the inverse use of
+  `mapToPage`, `course-layout.md` §1 "Space"). The box takes the frame's
+  ratio (the aspect lock is not consulted); the rotation is stored
+  unrounded; crop, flips, opacity, blend, knockout and the hide flags stay.
+  One update (geometry and props) and one undo entry, through the style
+  fields' path; an image already fitted writes nothing. An attached image
+  stays attached (the write carries its `attach`, as every geometry
+  write). An image drawn in several courses has one box: it fits one
+  sheet's frame only. Without a sheet for the view the button is disabled
+  and its hint (`fitFrameNoSheet`) says to add one in Layout mode. A
+  sheet picker for a course with several sheets is pending. A
   size or crop edit writes geometry and props in one update. A **crop
   edit keeps the visible pixels' scale and place**: the box shrinks or
   grows by the crop and its centre moves with the crop's centre, through
@@ -3511,6 +3529,7 @@ whose poll ran meanwhile simply does not conflict (decision log, D10).
 | unit | `lib/editor/__tests__/clipboard.test.ts`, `lib/editor/__tests__/write-client.test.ts` (`createObjects`) | §7 "Duplicate, copy, cut, paste" |
 | unit / E2E | `lib/editor/__tests__/style-fields.test.ts`, `clipboard.test.ts`; `e2e/course-editor-tools.spec.ts` (the J7 test) | J15 "Cut out graphics below": on writes `knockout: true`, off removes the key; duplicate, copy, both pastes and storage keep it; in the browser the checkbox writes and clears `props.knockout` |
 | unit / E2E | `style-fields.test.ts`; `e2e/course-editor-tools.spec.ts` "J21: a filter region keeps clear of cut-outs", "J22: a white-out keeps clear of cut-outs" | J21: the filter region's checkbox writes and removes `exceptCutouts`; the path under a transparent knockout hatch shows inside it and is cut beside it; moved, the hole follows. J22: the white-out's checkbox writes and removes the key; the map shows through the hatch's hole |
+| unit / E2E | `lib/editor/__tests__/frame-fit.test.ts`; `e2e/course-editor-tools.spec.ts` "J23: fit an image to the map frame" | J23: the box is the window and the turned box the frame through `pageToMap` (untilted, −6.37°, +12°; a turn under 0.05° is none); crop, flips and the rest kept, a 0 rotation's key removed; fitted already writes nothing; `defaultSheetFor` (view All, a course, Class view, none). In the browser (view All, the test map untilted, so the tilted case is unit-only): one write, the frame's ratio, a second click writes nothing, Ctrl+Z restores the box |
 | unit | `lib/editor/__tests__/state.test.ts` (J16), `pages/editor/__tests__/bindings.test.ts` "object multi-selection (J16…)", `lib/editor/__tests__/write-client.test.ts` (`updateObjects`, `deleteObjects`), `lib/editor/__tests__/style-fields.test.ts` (`propsDiff`, J18) | §7 "Multi-selection" (J18) |
 | E2E | `e2e/course-editor-tools.spec.ts` "J16: object multi-selection" (`chromium`) | §7 "Multi-selection" |
 | E2E | `e2e/course-editor-tools.spec.ts` "J18: hide the attached control's circle and number" (`chromium`) | §7 "Attached objects" |
@@ -3583,6 +3602,10 @@ whose poll ran meanwhile simply does not conflict (decision log, D10).
 | E2E | `e2e/course-editor.spec.ts` "F7: variations and loops" (`chromium`), "F7 on a phone" (`mobile`) | §12 (F8, F15) |
 
 ## Pending in this chapter
+
+- **Fit to the map frame on a course with several sheets** (J23): the
+  action fits the view's default sheet (`defaultSheetFor`); a sheet picker
+  beside the button, or the sheet last opened in Layout mode, is not built.
 
 - **D6 edges** (§3 "Undo after another editor's change", package 24):
   a write that sends no token (`setControlLabelOffset`, `control.delete`,

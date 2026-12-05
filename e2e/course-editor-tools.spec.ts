@@ -1216,6 +1216,60 @@ test.describe("J22: a white-out keeps clear of cut-outs", () => {
   });
 });
 
+// docs/course-editor.md §7 "Fit to the map frame" (J23): an image takes the default sheet's print window.
+test.describe("J23: fit an image to the map frame", () => {
+  desktopOnly();
+
+  test("view All: the button fits the image to the all-controls sheet's window in one write; Ctrl+Z restores it", async ({ page }) => {
+    test.setTimeout(180_000);
+    const png = new PNG({ width: 8, height: 8 });
+    for (let i = 0; i < 64; i++) png.data.set([200, 40, 40, 255], i * 4);
+    const graphicId = (await trpcCall<{ id: number }>("graphics.upload", { name: `e2e-j23-${Date.now()}.png`, scope: "event", fileDataBase64: PNG.sync.write(png).toString("base64") })).id;
+    const existing = await trpcCall<{ kind: string }[]>("courseMap.list", undefined, false);
+    const sheet = existing.some((r) => r.kind === "all_controls") ? null : await allControlsSheet();
+    let objectId: number | undefined;
+    try {
+      await openEditor(page);
+      await page.getByTestId("editor-view-all").click();
+      const f = await toPaper(page, await emptyPoint(page, 80));
+      const made = await trpcCall<{ id: number }>("courseObject.create", { kind: "image", geometry: [{ x: f.x - 4, y: f.y - 4 }, { x: f.x + 4, y: f.y + 4 }], props: { graphicId }, scope: { all: true } });
+      objectId = made.id;
+      await page.reload();
+      await editorReady(page);
+      if (!(await page.getByTestId("editor-view-all").getAttribute("aria-pressed"))?.includes("true")) await page.getByTestId("editor-view-all").click();
+      const row = objectRow(page, objectId);
+      await expect(row).toBeAttached({ timeout: 15000 });
+      await clickMap(page, await toPage(page, f));
+      await expect(page.getByTestId("editor-object")).toHaveAttribute("data-object-id", String(objectId), { timeout: 10000 });
+      const fit = page.getByTestId("editor-object-fit-frame");
+      await expect(fit).toBeEnabled({ timeout: 15000 });
+      let updates = 0;
+      page.on("request", (r) => { if (r.url().includes("courseObject.update")) updates++; });
+      const written = waitForTrpc(page, "courseObject.update");
+      await fit.click();
+      await written;
+      // The test map has no meridian tilt: the box is the window, unturned (the tilted case: frame-fit.test.ts).
+      await expect.poll(async () => { const g = await geometryOf(row); return Math.abs(g[1].x - g[0].x); }, { timeout: 15000 }).toBeGreaterThan(50);
+      const g = await geometryOf(row);
+      const w = Math.abs(g[1].x - g[0].x), h = Math.abs(g[1].y - g[0].y);
+      // Our probe template frames 194 × 281 mm (an all-controls sheet seeded before keeps its own frame).
+      if (sheet) expect(w / h).toBeCloseTo(194 / 281, 2);
+      expect(JSON.parse((await row.getAttribute("data-props")) ?? "{}")).toEqual({ graphicId });
+      // Fitted already: a second click writes nothing.
+      await fit.click();
+      await page.waitForTimeout(500);
+      expect(updates).toBe(1);
+      // One undo entry: the 8 mm box is back.
+      await page.keyboard.press("Control+z");
+      await expect.poll(async () => { const b = await geometryOf(row); return Math.round(Math.abs(b[1].x - b[0].x) * 10) / 10; }, { timeout: 15000 }).toBe(8);
+    } finally {
+      if (objectId) await cleanup("courseObject.delete", { id: objectId });
+      await sheet?.drop();
+      await cleanup("graphics.delete", { id: graphicId });
+    }
+  });
+});
+
 // docs/course-editor.md §7 "Multi-selection" (J16): Shift/Ctrl-click several objects, then act on them together.
 test.describe("J16: object multi-selection", () => {
   desktopOnly();
