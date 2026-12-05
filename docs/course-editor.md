@@ -587,6 +587,8 @@ shared stage (04 §7; `map-rendering.md` §5.5), not SVG hit targets:
   number the label drag, a leg the leg click; anything else is empty map.
 - Off-course controls the Course view fades are not in the layer (the UI
   layer draws them); they hit as plain circles below every layer object.
+  With *hide other controls* on they are neither drawn nor hit: a click or
+  a placing tool's hover where one stands finds empty map.
   A control whose circle has gaps (stored or automatic) is drawn as open
   arcs, whose interior does not hit; it hits the same way, as a plain
   circle below the layer's objects (D5).
