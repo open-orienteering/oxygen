@@ -89,12 +89,24 @@ export function keepClearOfCutouts(path: RenderPath, cutouts: readonly Cutout[])
   if (rings.length === 0) return [path];
   const subject: Polygon = rings;
   const clip: Polygon[] = hit.map((c) => [integral(Array.from(c.path.coords))]).filter((p) => p[0].length >= 4);
+  // The sweep costs milliseconds per call with traced outlines; a layer rebuilt with the same shape and hatches
+  // (a control dragged, a leg edited) reuses the last results, as `corridorGeometry` does.
+  const key = JSON.stringify([subject, clip]);
+  const hitMemo = memo.get(key);
+  if (hitMemo) return hitMemo;
   const result: MultiPolygon = pc.difference(subject, ...clip);
-  return result.flatMap((poly) => {
+  const out = result.flatMap((poly) => {
     const p = polygonPath(poly);
     return p ? [p] : [];
   });
+  memo.set(key, out);
+  if (memo.size > MEMO_SIZE) memo.delete(memo.keys().next().value!);
+  return out;
 }
+
+/** The last results of `keepClearOfCutouts` (a region and a veil per layer, a few layers on screen). */
+const MEMO_SIZE = 8;
+const memo = new Map<string, RenderPath[]>();
 
 /** Several closed paths as one even-odd path (each ring after the first starts at a hole point), as `ringsPath` in `layer.ts`. */
 export function joinPaths(paths: readonly RenderPath[]): RenderPath {

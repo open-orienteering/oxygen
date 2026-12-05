@@ -2987,7 +2987,7 @@ export function EditorPage() {
           setStyleReset((k) => k + 1);
         });
       }}
-      fitFrame={selectedObject.kind === "image" ? { window: fitWindow, fit: (o) => fitPatch(o, fitWindow!) } : undefined}
+      fitFrame={selectedObject.kind === "image" ? { window: fitWindow, loading: fitSheets.isLoading || (fitSeq !== null && fitSheet.isLoading), fit: (o) => fitPatch(o, fitWindow!) } : undefined}
       aspectLock={state.aspectLock}
       onAspectLock={() => dispatch({ type: "toggle-aspect-lock" })}
       onScope={(scope) => updateObject(selectedObject, { scope })}

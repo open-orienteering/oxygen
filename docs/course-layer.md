@@ -529,9 +529,12 @@ images drawn in the same course layer:
   the footprints that meet its bounds is subtracted with `polygon-clipping`
   (`keepClearOfCutouts`). The shape is read non-zero there; a region and a
   white-out are single rings, so this only differs from even-odd for a ring
-  wound twice over itself. A shape no footprint meets is passed on as it
-  was, so an object without a hatch over it is byte-identical to an
-  unflagged one.
+  wound twice over itself. A shape whose bounds no footprint's bounds meet
+  is passed on as it was, so an object without a hatch near it is
+  byte-identical to an unflagged one (one whose bounds meet a hatch's
+  comes back rounded and, if curved, flattened). The last eight results
+  are kept by key (the integer rings), so a rebuild with the same shape
+  and hatches does not run the sweep again.
 - A **white-out** stays one render object (same symbol, opacity, blend and
   `ref`): its path is the remaining polygons, holes as hole rings, all
   rings even-odd. Wholly covered, it is not drawn. A whole-sheet white-out

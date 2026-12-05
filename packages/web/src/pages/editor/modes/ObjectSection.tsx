@@ -58,7 +58,7 @@ export interface ObjectSectionProps {
    * Fit to the map frame (J23, docs/course-editor.md §7): an image only; `window` is the default sheet's print
    * window, null when the view has no sheet (the button is disabled); `fit` the write it makes, null when fitted.
    */
-  fitFrame?: { window: MapWindow | null; fit: (o: { geometry: readonly { x: number; y: number }[]; props: ImageProps }) => { geometry: [{ x: number; y: number }, { x: number; y: number }]; props: ImageProps } | null };
+  fitFrame?: { window: MapWindow | null; loading?: boolean; fit: (o: { geometry: readonly { x: number; y: number }[]; props: ImageProps }) => { geometry: [{ x: number; y: number }, { x: number; y: number }]; props: ImageProps } | null };
   /** Crop mode on the selected image (J11): the button beside the crop fields; absent on a coarse pointer. */
   cropMode?: { on: boolean; onToggle: () => void };
   /** Turn and flip baked into the vertices of a line or area (J11); absent for the other kinds. */
@@ -123,7 +123,7 @@ export function ObjectSection(props: ObjectSectionProps) {
 function FitFrame({ f, o, onStyle }: { f: NonNullable<ObjectSectionProps["fitFrame"]>; o: Extract<Obj, { kind: "image" }>; onStyle: NonNullable<ObjectSectionProps["onStyle"]> }) {
   const { t } = useTranslation("editor");
   return (
-    <button type="button" data-testid="editor-object-fit-frame" disabled={!f.window} title={f.window ? t("fitFrameHint") : t("fitFrameNoSheet")}
+    <button type="button" data-testid="editor-object-fit-frame" disabled={!f.window} title={f.window || f.loading ? t("fitFrameHint") : t("fitFrameNoSheet")}
       onClick={() => {
         const next = f.window ? f.fit(o) : null;
         if (next) onStyle({ props: next.props as Props, geometry: next.geometry, shownProps: o.props });
