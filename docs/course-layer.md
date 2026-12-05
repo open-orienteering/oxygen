@@ -508,6 +508,38 @@ footprint (map-rendering.md §4.11 "Knockout footprints"). The rules (user
   `knockout` (`course-maps.md`); other kinds refuse the field (course
   objects) or ignore it.
 
+**Keeping clear of cut-outs (J21, J22; user 2026-12-05, the Lusseloppet
+advent map).** A knockout cuts images only, so a translucent white-out or a
+filter region over the whole sheet would also act inside the hatches. A
+`filter_region` or a `whiteout` course object with `exceptCutouts: true`
+("Keep clear of cut-outs") instead loses the footprints of the knockout
+images drawn in the same course layer:
+
+- `courseLayer` takes the footprints from the layer's own image render
+  objects (`knockoutCutouts` in `course/cutouts.ts`): the quad from the
+  four corners as `symbolise` builds it, then `knockoutFootprints` (the
+  traced outline cut to the crop, else the box inset 50 µm). They are the
+  regions `applyKnockouts` masks the overlay with, so the hole and the cut
+  coincide. Every drawn knockout image counts, whether or not anything lies
+  under it and whether or not its bytes load; an attached one where it is
+  drawn; one whose control is not drawn, a plain image and page images do
+  not.
+- The flagged shape is flattened (`REGION_FLATTEN_UM`, 10 µm, so a curved
+  white-out is cut as its polygon), rounded to integer µm, and the union of
+  the footprints that meet its bounds is subtracted with `polygon-clipping`
+  (`keepClearOfCutouts`). The shape is read non-zero there; a region and a
+  white-out are single rings, so this only differs from even-odd for a ring
+  wound twice over itself. A shape no footprint meets is passed on as it
+  was, so an object without a hatch over it is byte-identical to an
+  unflagged one.
+- A **white-out** stays one render object (same symbol, opacity, blend and
+  `ref`): its path is the remaining polygons, holes as hole rings, all
+  rings even-odd. Wholly covered, it is not drawn. A whole-sheet white-out
+  at 68 % under an overlay on Multiply gives the hand-made map's faint
+  "tracks in the snow" look outside the hatches; the veil also fades the
+  lower-purple course outside them (it is in upper white).
+- A **filter region**: §8.3.
+
 **Migration (F12).** `packages/api/prisma/migrations/20261109120000_map_anchored_objects_to_course_objects`
 (the runbook: `docs/migrations/2026-f12-map-anchored-objects.md`). Every
 map-anchored object of `map_templates.objects` and `course_maps.objects`
@@ -1410,12 +1442,12 @@ issue message starting `OBJECT_GEOMETRY`.
 |---|---|---|---|
 | `oob_area` | ≥ 3 vertices, closed | `border?: "none" \| "solid" \| "dashed"` (default none); `hatch?: "709" \| "710"` (default 709) | 709; 709.b with a solid boundary, 709.c dashed; with `hatch: "710"` the dangerous area's cross-hatch (§3.1) with the same boundaries |
 | `oob_line` | ≥ 2 | `symbol?: "708" \| "711"` (default 708) | 708 out-of-bounds boundary or 711 out-of-bounds route |
-| `whiteout` | ≥ 3, closed | `opacity?`, `blend?` (J4) | `course:whiteout` at upper white (§3.6), the opacity and blend on its render object |
+| `whiteout` | ≥ 3, closed | `opacity?`, `blend?` (J4), `exceptCutouts?` (J22: holes at the knockout images, §3.6 "Keeping clear of cut-outs") | `course:whiteout` at upper white (§3.6), the opacity and blend on its render object |
 | `toner_saver` | ≥ 3: the hull — D13's editor generates the smooth offset hull of the course's sites, so its segments carry `hIn` / `hOut` and the hole ring below has Bézier flags (the hull's own straight edges stay straight) | `marginMm?` (how D5 / D13 generated it, 25 mm by default since D13; the drawn shape is the stored hull), `holeRadiusMm?` (reserved; the editor does not set it and builds no control holes) | white-out *outside* the hull in the toner saver white, the map layer's top row (§3.6, P1): the `viewOptions.window` ring with the hull as an even-odd hole; without a window (the viewer) not drawn, warning `WINDOW_MISSING` |
 | `marked_route` | ≥ 2 | — | 707 |
 | `text` | 1: the anchor | `text`, `fontSizeMm`, `fontFamily?`, `color?` (hex), `align?`, `opacity?`, `blend?`, `rotationDeg?` (J4: clockwise as seen, about the anchor) | a text symbol: upper purple, or an own colour row for `color` (§1); `{placeholders}` expanded with `viewOptions.textValues`; `angleDeg = −rotationDeg` |
 | `image` | 2: opposite corners | `graphicId`, `crop?`, `opacity?`, `blend?`, `rotationDeg?` (about the box centre, after the flips), `flipH?`, `flipV?` (J4), `knockout?` (J15: cut out the images below, §3.6 "Knockout images"), `hideControlCircle?`, `hideControlNumber?` (J18: while attached, hide the control's circle / number, "Attachment" below) | one image pass in `course:graphics` (§3.6 "Images", J5), its graphic listed in `layer.images`; drawn by the page backends, on screen from J6 |
-| `filter_region` | ≥ 3 points, **no** Bézier handles (a polygon; one outer ring) | `{ mode: "clip" \| "hide", symbols: "all" \| idx[] \| { colours }, invert? }` — D3's region exactly | not an object: a `regions` entry (`map-rendering.md` §4.11) |
+| `filter_region` | ≥ 3 points, **no** Bézier handles (a polygon; one outer ring) | `{ mode: "clip" \| "hide", symbols: "all" \| idx[] \| { colours }, invert?, exceptCutouts? }` — D3's region, plus J21's `exceptCutouts` (keep clear of the knockout images, §8.3) | not an object: a `regions` entry (`map-rendering.md` §4.11); with `exceptCutouts`, possibly several or none |
 | `inset_frame` | ≥ 2 | — | reserved for micro insets: typed, refused on write (`PRECONDITION_FAILED`), never drawn |
 
 Sizes are **paper mm at the map's scale**, like the 7xx symbols: the
@@ -1509,6 +1541,27 @@ after the course in input order — the caller passes them in draw order —
 with `ref = { kind: "object", id: "course-object:<id>" }`. Every
 `filter_region` object becomes a region after the explicit `regions`
 input, so a stored region acts exactly like D3's (never on the course).
+
+**Keep clear of cut-outs (J21).** A region with `exceptCutouts`
+(`CourseFilterRegion.exceptCutouts`, so an explicit region may carry it
+too) has the footprints of the knockout images drawn in this layer taken
+out of it (§3.6 "Keeping clear of cut-outs") before it is handed on:
+each remaining polygon is one region with the original's `mode`,
+`symbols` and `invert`, in the original's place in the order; a hatch
+inside it is a hole ring, hatches across it split it, and a region wholly
+covered gives none (no `FILTER_EMPTY_REGION` warning; a flagged region
+with fewer than three points passes through so the warning still fires).
+`FilterRegion` itself is unchanged, so `symbolise`, the worker, the PDF
+and the reference raster need nothing new: they all read `layer.regions`.
+With the overlay on Multiply over a whole-sheet region "show only these"
+(inverted, clip), the map is filtered down to the tracks everywhere but in
+the hatches, and the hole follows a hatch when it moves. In **hide** mode
+an object that crosses what is left of the region is still dropped whole,
+so a hatch shows little there; the inspector hint says to use clip.
+
+An older API image that does not know the new key fails the strict
+props parse and skips the whole object (`storedObjectOf`), as for every
+strict prop added since F12.
 
 - **Print.** `maps.pdf` (vector path) loads the event's objects once per
   request; each sheet takes those in scope of its course, or the
@@ -2526,6 +2579,7 @@ label.
 | unit | `layer.test.ts` "a stored filter_region course object" | §8.3: the same region as the explicit one, after it; hides the document's 516 |
 | unit | `layer.test.ts` "course objects as F12 moved layout objects" | §3.6 (P1, J5) |
 | unit | `layer.test.ts` "knockout images (J15…)" | §3.6 "Knockout images" |
+| unit | `layer.test.ts` "keep clear of cut-outs (J21, J22…)": a hole, the footprints equal to `applyKnockouts`' masks, merged, notched and split regions, a covered region, unflagged and far regions unchanged, plain and undrawn attached images, hide mode, the strict prop, the white-out veil (holes, split, covered, curved); `scenes.test.ts` `course-knockout-veil`; `course-objects.test.ts` (integration) round-trip | §3.6 "Keeping clear of cut-outs", §8.1, §8.3 |
 | unit | `layer.test.ts` "knockout images (J15…)" (J19 case) | §3.6 with an outline: the overlay cut by the outline's triangle where the image is drawn (attached too); a plain image carries no outline |
 | unit | `layer.test.ts` "an attached image hides its control (J18…)" | §8.1 "Hiding the attached control" |
 | integration | `course-objects.test.ts` "J18 hides and J19 outlines" | §8.1: J18 hide flags, "Graphic outline (J19)" |
