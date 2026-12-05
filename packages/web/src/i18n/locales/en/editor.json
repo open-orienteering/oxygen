@@ -33,6 +33,7 @@
   "redoSkipped": "{{name}} was changed by {{who}} at {{time}}; redo skipped.",
   "redoSkippedUnknown": "{{name}} was changed elsewhere; redo skipped.",
   "structureMovedRetry": "The course changed while your last edit was saving. Do it again.",
+  "repeatRefused": "Not done: the control would come twice in a row, or twice in a free-order course.",
   "conflictRefreshItems": "Changed elsewhere — reloaded ({{items}}). Redo your edit.",
   "conflictMoved": "Moved elsewhere to x {{x}} mm, y {{y}} mm.",
   "keepMine": "Keep mine",

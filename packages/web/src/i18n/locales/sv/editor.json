@@ -33,6 +33,7 @@
   "redoSkipped": "{{name}} ändrades av {{who}} {{time}}; gör om hoppades över.",
   "redoSkippedUnknown": "{{name}} har ändrats på annat håll; gör om hoppades över.",
   "structureMovedRetry": "Banan ändrades medan din senaste ändring sparades. Gör om den.",
+  "repeatRefused": "Inte gjort: kontrollen skulle komma två gånger i rad, eller två gånger i en bana med fri ordning.",
   "conflictRefreshItems": "Ändrat på annat håll — laddat om ({{items}}). Gör om ändringen.",
   "conflictMoved": "Flyttad på annat håll till x {{x}} mm, y {{y}} mm.",
   "keepMine": "Behåll min",

@@ -37,6 +37,11 @@ describe("courseActions (the legacy popover's entries, docs/course-editor.md §4
     expect(ids({ selected: sel() })).toEqual(["radio", "description", "delete"]);
   });
 
+  it("no second visit where it would repeat the control (§4)", () => {
+    expect(ids({ selected: sel({ onCourse: true, canAppend: false }), course: "Lång" }))
+      .toEqual(["remove-from-course", "radio", "description", "delete"]);
+  });
+
   it("a start that is not the course's: use as start; no radio", () => {
     expect(ids({ selected: sel({ role: "start", otherRole: true }), course: "Lång" })).toEqual(["use-as-start", "description", "delete"]);
   });

@@ -67,7 +67,7 @@ import { WriteGate, queuedEditAction, serialQueue } from "../../lib/editor/write
 import { instructionsOnCourse, type Instructions } from "../../lib/editor/instructions";
 import { areaTool, editorReducer, escapeHasWork, initialEditorState, type EditorTool } from "../../lib/editor/state";
 import {
-  addAlternative, appendSite, canCreateGroup, createGroup, displayPath, insertSite, itemAtPath, moveToAlternative, moveVisit, removeAlternative, removeSite, removeVisit,
+  addAlternative, appendSite, canCreateGroup, createGroup, displayPath, insertSite, itemAtPath, moveToAlternative, moveVisit, removeAlternative, removeOneVisit, removeVisit,
   renameAlternative, setLegGaps, setLegProps, setLoop, setNumberHidden, setRole, DEFAULT_CORRIDOR, type GroupOrders, type KindOf, type LegPatch,
 } from "../../lib/editor/structure-edit";
 import { allVariationDraws, courseDrawOf, shownLegDraftOf, type HeldLegDraft } from "../../lib/editor/variation-view";
@@ -185,6 +185,12 @@ export function EditorPage() {
 
   const [pendingOps, setPendingOps] = useState(0);
   const [errorMsg, setErrorMsg] = useState<string | null>(null);
+  /**
+   * The sequence-list row the selected control was picked from (§4: *Remove from course* takes that visit), with
+   * the path it was picked on (`key`: course, structure version, view and shown alternatives). It counts only while
+   * the same control is selected on the same path; a map pick of the control drops it.
+   */
+  const [pickedRow, setPickedRow] = useState<{ id: number; seqIndex: number; key: string } | null>(null);
   const [notice, setNotice] = useState<Notice | null>(null);
   const [lastMovedId, setLastMovedId] = useState<number | null>(null);
   const [radioSwapOffer, setRadioSwapOffer] = useState<{ controlId: number; from: string; to: number; series: string } | null>(null);
@@ -308,6 +314,10 @@ export function EditorPage() {
     const variant = state.view === "variant" ? variants.find((v) => v.key === state.variantKey) : undefined;
     return variant ? variant.orders : courseViewOrders(structure, state.activeAlternatives);
   }, [structure, hasGroups, state.view, state.variantKey, state.activeAlternatives, variants]);
+  /** The displayed path's identity (§4 *Remove from course*): a row index means the same visit only on it. */
+  const structureVersion = structure && local && structure === local.structure ? local.version : (detail.data?.version ?? null);
+  const pathKey = `${state.selectedCourseId}|${structureVersion}|${state.view}|${JSON.stringify(orders ?? null)}`;
+  const pickedSeq = pickedRow && pickedRow.id === state.selectedControlId && pickedRow.key === pathKey ? pickedRow.seqIndex : null;
   /**
    * The variant Class view and Layout mode draw a root as (F8; course-editor.md §12, course-print.md §4.6):
    * the remembered key while the structure has it, else the first — a root prints only as its variants.
@@ -544,8 +554,10 @@ export function EditorPage() {
    * course selected since drops it). `positional`: the edit names rows or legs by their place (a row's index, a
    * leg's path), which only mean the same on the structure it was clicked on: when an edit of this client changed
    * it meanwhile, the edit is dropped with "Do it again" (`structureMovedRetry`) rather than applied to another row.
+   * An edit that leaves the structure as it was writes nothing; `refusal` is then shown (an add that would repeat a
+   * control, `repeatRefused`, docs/course-editor.md §4).
    */
-  const applyStructure = useCallback((edit: (s: Structure) => Structure, opts?: { positional?: boolean }): Promise<boolean> => {
+  const applyStructure = useCallback((edit: (s: Structure) => Structure, opts?: { positional?: boolean; refusal?: "repeatRefused" }): Promise<boolean> => {
     const courseId = latest.current.selectedCourse?.id ?? null;
     const clickedOn = currentVersioned()?.version ?? null;
     return queueStructure(async () => {
@@ -557,6 +569,10 @@ export function EditorPage() {
       if (action !== "apply" || !course || !cur || !base) return false;
       const prev = cur.structure;
       const next = edit(base);
+      if (next === base) {
+        if (opts?.refusal) setErrorMsg(t(opts.refusal));
+        return false;
+      }
       const first = () => writeStructure(course.id, next, cur.version);
       if ((await run(first, undefined, { gated: false })) === undefined) return false;
       record(() => writeStructure(course.id, prev), () => writeStructure(course.id, next), first);
@@ -744,7 +760,7 @@ export function EditorPage() {
     },
     onLoop: (groupId: string, loop: boolean) => editGroup((s) => setLoop(s, groupId, loop)),
     onMoveTo: (seqIndex: number, groupId: string, label: string) =>
-      void applyStructure((s) => moveToAlternative(s, seqIndex, groupId, label, latest.current.kindOf, latest.current.orders), { positional: true }),
+      void applyStructure((s) => moveToAlternative(s, seqIndex, groupId, label, latest.current.kindOf, latest.current.orders), { positional: true, refusal: "repeatRefused" }),
   }), [isMobile, applyStructure, editGroup]);
   /** The group the selection is in (a row, a leg into a group row, or the last activated): `1–9` picks its alternative. */
   const selectionGroup = useMemo(() => {
@@ -910,6 +926,7 @@ export function EditorPage() {
 
   const handleSelect = useCallback((idStr: string | null) => {
     setRadioSwapOffer(null);
+    setPickedRow(null);
     const id = idStr === null ? null : parseInt(idStr, 10);
     if (id === null || !Number.isNaN(id)) dispatch({ type: "select", id });
   }, []);
@@ -1541,7 +1558,7 @@ export function EditorPage() {
           // Reuse the site: into the course at the insertion point, no new site.
           if (chain.insertAt === null) { dispatch({ type: "select", id: targetId }); return; }
           const at = chain.insertAt;
-          if (!(await applyStructure((s) => insertSite(s, at, targetId, kindOfL, latest.current.orders), { positional: true }))) return;
+          if (!(await applyStructure((s) => insertSite(s, at, targetId, kindOfL, latest.current.orders), { positional: true, refusal: "repeatRefused" }))) return;
           id = targetId;
         } else {
           const at = chain.insertAt;
@@ -2216,6 +2233,8 @@ export function EditorPage() {
           id: coord.id,
           role,
           onCourse: memberIds.has(coord.id),
+          // Another visit is not offered where it would repeat the control (§4: free order never, ordered not twice in a row).
+          canAppend: !!explicit && appendSite(explicit, coord.id, kindOf) !== explicit,
           otherRole: role === "start" ? ends.start !== coord.id : role === "finish" ? ends.finish !== coord.id : false,
           hasLabelOffset: !!selectedCourse?.labelOffsets?.[String(coord.id)],
           radioOn: (controlRowsById.get(coord.id)?.config?.radioType ?? "normal") !== "normal",
@@ -2234,8 +2253,13 @@ export function EditorPage() {
         addFinish: () => { const p = state.phantom; if (p) void createRoleControl({ x: p.x, y: p.y }, "finish"); },
         addMapIssue: () => { const p = state.phantom; if (p) void createRoleControl({ x: p.x, y: p.y }, "map_issue"); },
         useAsRole: (r) => { if (sel !== null) void applyStructure((s) => setRole(s, r, sel, kindOf)); },
-        append: () => { if (sel !== null) void applyStructure((s) => appendSite(s, sel, kindOf)); },
-        removeFromCourse: () => { if (sel !== null) void applyStructure((s) => removeSite(s, sel)); },
+        append: () => { if (sel !== null) void applyStructure((s) => appendSite(s, sel, kindOf), { refusal: "repeatRefused" }); },
+        // One visit (§4): the row picked in the sequence list, else the control's last visit.
+        removeFromCourse: () => {
+          if (sel === null) return;
+          const row = pickedSeq;
+          void applyStructure((s) => removeOneVisit(s, sel, row, kindOf, latest.current.orders), { positional: row !== null });
+        },
         resetLabel,
         radio: handleRadio,
         confirmSwap,
@@ -2247,7 +2271,7 @@ export function EditorPage() {
     );
   }, [state.tool.kind, state.selectedControlId, state.phantom, coordsById, kindOf, sequenceIds, ends, selectedCourse, structure, controlRowsById,
     radioSwapOffer, controlList.data, pendingOps, createControl, createRoleControl, applyStructure, resetLabel, handleRadio,
-    confirmSwap, declineSwap, handleDelete, tc, isMark, memberIds]);
+    confirmSwap, declineSwap, handleDelete, tc, isMark, memberIds, explicit, pickedSeq]);
 
   const contextInfo = useMemo(() => {
     const sel = state.selectedControlId;
@@ -2826,7 +2850,8 @@ export function EditorPage() {
 
   const bulkAddToCourse = useCallback(() => {
     const ids = state.multi;
-    void applyStructure((s) => ids.reduce((acc, id) => (kindOf(id) === "control" ? appendSite(acc, id, kindOf) : acc), s));
+    // A control that would repeat (§4) is skipped; when none is added, the page says why.
+    void applyStructure((s) => ids.reduce((acc, id) => (kindOf(id) === "control" ? appendSite(acc, id, kindOf) : acc), s), { refusal: "repeatRefused" });
   }, [state.multi, applyStructure, kindOf]);
   const bulkRadio = useCallback(() => {
     const ids = state.multi.filter((id) => kindOf(id) === "control");
@@ -2887,10 +2912,11 @@ export function EditorPage() {
       onCreate={handleCreateCourse}
       onClone={handleClone}
       onOrderMode={(mode) => void applyStructure((s) => ({ ...s, orderMode: mode }))}
-      onMove={(from, to) => void applyStructure((s) => moveVisit(s, from, to, kindOf, latest.current.orders), { positional: true })}
+      onMove={(from, to) => void applyStructure((s) => moveVisit(s, from, to, kindOf, latest.current.orders), { positional: true, refusal: "repeatRefused" })}
       onRemove={(seqIndex) => void applyStructure((s) => removeVisit(s, seqIndex, kindOf, latest.current.orders), { positional: true })}
       onEditCode={handleEditCode}
-      onSelectRow={(id) => dispatch({ type: "select", id })}
+      onSelectRow={(id, seqIndex) => { setPickedRow(seqIndex !== undefined ? { id, seqIndex, key: pathKey } : null); dispatch({ type: "select", id }); }}
+      pickedSeq={pickedSeq}
       selectedControlId={state.selectedControlId}
       radioIds={radioIds}
       instructions={shownInstructions}

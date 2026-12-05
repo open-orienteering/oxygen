@@ -17,6 +17,8 @@ export interface ActionContext {
     role: "start" | "finish" | "control";
     /** On the selected course's control sequence. */
     onCourse: boolean;
+    /** Another visit may be appended (§4: not in a free-order course it is on, not right after itself in an ordered one). */
+    canAppend?: boolean;
     /** Not the course's effective start / finish (start / finish sites only). */
     otherRole: boolean;
     hasLabelOffset: boolean;
@@ -87,7 +89,7 @@ export function courseActions(ctx: ActionContext, on: ActionHandlers, label: Act
     });
   }
   if (ctx.course && !startFinish) {
-    out.push({ id: "append", label: label("editor.actionAppend", { name: ctx.course }), onClick: on.append });
+    if (s.canAppend !== false) out.push({ id: "append", label: label("editor.actionAppend", { name: ctx.course }), onClick: on.append });
     if (s.onCourse) {
       out.push({ id: "remove-from-course", label: label("editor.actionRemoveFromCourse", { name: ctx.course }), onClick: on.removeFromCourse });
       if (s.hasLabelOffset) out.push({ id: "reset-label", label: label("editor.actionResetLabel"), onClick: on.resetLabel });

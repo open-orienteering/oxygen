@@ -111,6 +111,70 @@ function edit(s: Structure, items: Item[]): Structure {
   return { ...s, items: withLegs(s.items, normalise(items)) };
 }
 
+/**
+ * Every leg (from, to) of every variant, as site ids: the top-level
+ * sequence, each plain alternative from the anchor through its controls to
+ * the next item (an empty one is the straight leg anchor → next), each
+ * loop petal from the anchor through its controls back to the anchor's
+ * repeated visit (only between two drawn petals, as `course.pathOfOrders`)
+ * or on to the next item (the anchor's return, §12).
+ */
+function legPairs(items: readonly Item[]): Array<[number, number]> {
+  const out: Array<[number, number]> = [];
+  let tails: number[] = [];
+  const chain = (from: readonly number[], to: number) => { for (const f of from) out.push([f, to]); };
+  for (const item of items) {
+    if (item.kind !== "variation") {
+      chain(tails, item.siteId);
+      tails = [item.siteId];
+      continue;
+    }
+    const anchor = tails;
+    const next: number[] = [];
+    const drawn = item.alternatives.filter((a) => a.items.length > 0).length;
+    for (const alt of item.alternatives) {
+      if (alt.items.length === 0) {
+        if (!item.loop) next.push(...anchor);
+        continue;
+      }
+      let prev = anchor;
+      for (const c of alt.items) {
+        chain(prev, c.siteId);
+        prev = [c.siteId];
+      }
+      if (item.loop && drawn > 1) for (const a of anchor) chain(prev, a);
+      next.push(...prev);
+    }
+    tails = next.length > 0 ? [...new Set(next)] : anchor;
+  }
+  return out;
+}
+
+/**
+ * How many visits the structure has that a course setter should never add
+ * (docs/course-editor.md §4): in a free-order course every visit of a
+ * control after its first; in an ordered course every leg from a control
+ * to itself. A non-consecutive repeat (a butterfly) is allowed.
+ */
+export function repeatCount(s: Structure): number {
+  if (s.orderMode === "free_order") {
+    const seen = new Set<number>();
+    let n = 0;
+    const visit = (c: Control) => { if (seen.has(c.siteId)) n += 1; else seen.add(c.siteId); };
+    for (const item of s.items) {
+      if (item.kind === "variation") item.alternatives.forEach((a) => a.items.forEach(visit));
+      else visit(item);
+    }
+    return n;
+  }
+  return legPairs(s.items).filter(([a, b]) => a === b).length;
+}
+
+/** `next`, or `s` unchanged when `next` repeats a control where `s` did not (`repeatCount`). */
+function noNewRepeat(s: Structure, next: Structure): Structure {
+  return repeatCount(next) > repeatCount(s) ? s : next;
+}
+
 /** A copy of `items` with group `index`'s alternative `label` replaced by `fn(items)`. */
 function withAlternative(items: readonly Item[], index: number, label: string, fn: (alt: Control[]) => Control[]): Item[] {
   return items.map((item, i) =>
@@ -184,7 +248,7 @@ function insertItem(s: Structure, at: number, item: Control, kindOf: KindOf, ord
 
 /** Insert a visit of `siteId` at control-sequence position `at` of the displayed path (clamped). */
 export function insertSite(s: Structure, at: number, siteId: number, kindOf: KindOf, orders?: GroupOrders): Structure {
-  return edit(s, insertItem(s, at, { siteId }, kindOf, orders));
+  return noNewRepeat(s, edit(s, insertItem(s, at, { siteId }, kindOf, orders)));
 }
 
 /** Append a visit after the last control at the top level (before an explicit finish). */
@@ -192,7 +256,7 @@ export function appendSite(s: Structure, siteId: number, kindOf: KindOf): Struct
   const [, end] = bounds(s.items, kindOf);
   const items = [...s.items];
   items.splice(end, 0, { siteId });
-  return edit(s, items);
+  return noNewRepeat(s, edit(s, items));
 }
 
 /** Remove every visit of `siteId` (membership, not the site), in every alternative too. */
@@ -222,6 +286,28 @@ export function removeVisit(s: Structure, at: number, kindOf: KindOf, orders?: G
   return out ? edit(s, out.items) : s;
 }
 
+/** The control-sequence positions of `siteId`'s removable visits on the displayed path (a loop's anchor visit is none). */
+export function visitPositions(s: Structure, siteId: number, kindOf: KindOf, orders?: GroupOrders): number[] {
+  const p = pathOf(s, kindOf, orders);
+  const out: number[] = [];
+  for (let t = p.first; t < p.end; t++) if (p.items[t].siteId === siteId && !p.paths[t].anchorVisit) out.push(t - p.first);
+  return out;
+}
+
+/**
+ * *Remove from course* on a selected control (docs/course-editor.md §4):
+ * one visit, never all. The visit at `at` when it is one of the control's
+ * (the row picked in the sequence list), else its last visit on the
+ * displayed path. A control visited only in alternatives not shown loses
+ * those visits, as `removeSite`.
+ */
+export function removeOneVisit(s: Structure, siteId: number, at: number | null, kindOf: KindOf, orders?: GroupOrders): Structure {
+  const visits = visitPositions(s, siteId, kindOf, orders);
+  if (visits.length === 0) return removeSite(s, siteId);
+  const pos = at !== null && visits.includes(at) ? at : visits[visits.length - 1];
+  return removeVisit(s, pos, kindOf, orders);
+}
+
 /** Move the visit at control-sequence position `from` to position `to` of the displayed path (clamped). */
 export function moveVisit(s: Structure, from: number, to: number, kindOf: KindOf, orders?: GroupOrders): Structure {
   const p = pathOf(s, kindOf, orders);
@@ -230,7 +316,7 @@ export function moveVisit(s: Structure, from: number, to: number, kindOf: KindOf
   const out = withoutRow(s, row);
   if (!out) return s;
   const reduced = { ...s, items: out.items };
-  return edit(s, insertItem(reduced, to, out.item, kindOf, orders, row.alt ? "group" : "top"));
+  return noNewRepeat(s, edit(s, insertItem(reduced, to, out.item, kindOf, orders, row.alt ? "group" : "top")));
 }
 
 /** Make `siteId` the course's explicit start or finish: replaces the one there, or adds it. */
@@ -421,5 +507,5 @@ export function moveToAlternative(s: Structure, from: number, groupId: string, l
   if (!out || gi < 0) return s;
   const target = out.items[gi] as Group;
   if (!target.alternatives.some((a) => a.label === label)) return s;
-  return edit(s, withAlternative(out.items, gi, label, (alt) => [...alt, out.item]));
+  return noNewRepeat(s, edit(s, withAlternative(out.items, gi, label, (alt) => [...alt, out.item])));
 }

@@ -38,8 +38,11 @@ export interface CourseSectionProps {
   onMove: (from: number, to: number) => void;
   onRemove: (seqIndex: number) => void;
   onEditCode: (id: number, current: string, next: string) => void;
-  onSelectRow: (id: number) => void;
+  /** `seqIndex`: the visit's row, for a control picked in the list (a control visited twice has two). */
+  onSelectRow: (id: number, seqIndex?: number) => void;
   selectedControlId: number | null;
+  /** The visit row the selection was picked from: only it is lit when the control is visited twice. */
+  pickedSeq?: number | null;
   radioIds: ReadonlySet<number>;
   /** The course's description instructions as the sheet prints them (specials anchored off the course left out). */
   instructions: Instructions;
@@ -105,7 +108,7 @@ export function CourseSection(p: CourseSectionProps) {
               const isControl = row.kind === "control";
               // §12: a loop's repeated anchor visit is no item — no drag, no ↑ / ↓, no ✕.
               const movable = isControl && !row.path.anchorVisit;
-              const selected = row.id === p.selectedControlId;
+              const selected = row.id === p.selectedControlId && (p.pickedSeq == null || row.seqIndex === p.pickedSeq);
               const part = parts.get(i);
               const blocks = p.variation ? (p.blocks ?? []).filter((b) => b.afterRow === i) : [];
               return [
@@ -136,7 +139,7 @@ export function CourseSection(p: CourseSectionProps) {
                   onDragEnd={() => setDragFrom(null)}
                   className={`group flex items-center gap-1.5 ${row.group ? "pl-6 pr-2.5 border-l-2 border-purple-200 ml-2.5" : "px-2.5"} py-0.5 ${selected ? "bg-purple-50" : "hover:bg-slate-50"}`}
                 >
-                  <button type="button" data-testid="editor-seq-select" onClick={() => p.onSelectRow(row.id)}
+                  <button type="button" data-testid="editor-seq-select" onClick={() => p.onSelectRow(row.id, row.kind === "control" ? row.seqIndex : undefined)}
                     className="w-5 text-right text-slate-400 tabular-nums cursor-pointer hover:text-purple-700">
                     {row.kind === "start" ? "▷" : row.kind === "finish" ? "◎" : ordered ? row.seqIndex + 1 : "·"}
                   </button>
