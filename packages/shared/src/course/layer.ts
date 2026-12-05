@@ -18,7 +18,8 @@ import { circleWithGaps } from "./arcs.js";
 import { corridorGeometry } from "./corridor.js";
 import { COURSE_GRAPHICS_ID, courseColourStack, withObjectColours, withTintColours } from "./colour-stack.js";
 import { deriveCourse, structuresOf } from "./derive.js";
-import { TONER_WHITE_ID, attachedHides, courseObjects, filterRegionOf, hasTonerSaver, objectColours, resolveAttached } from "./objects.js";
+import { joinPaths, keepClearOfCutouts, knockoutCutouts } from "./cutouts.js";
+import { TONER_WHITE_ID, courseObjectRefId, attachedHides, courseObjects, filterRegionOf, hasTonerSaver, objectColours, resolveAttached } from "./objects.js";
 import { CROSSING_BODY_MM, CROSSING_SECTION_MM, CROSSING_SECTION_OFFSET_MM, courseSymbols } from "./symbols.js";
 import type { CourseFilterRegion, CourseLayer, CourseLayerInput, CourseRenderObject, DerivedCourse } from "./types.js";
 import type { MapPoint } from "../course-maps/schema.js";
@@ -121,7 +122,18 @@ export function courseLayer(input: CourseLayerInput): CourseLayer {
   const tonerWhite = drawsToner ? colours.length - 1 : undefined;
   const graphicsRow = colours.findIndex((c) => c.id === COURSE_GRAPHICS_ID);
   const built = courseObjects(inputObjects, set, symbols, palette.indexOf, input.viewOptions, stack.index.get("purple-upper")!, tonerWhite, graphicsRow);
-  objects.push(...built.objects);
+  // J21, J22: the footprints of the knockout images drawn here, which flagged regions and white-outs keep clear of.
+  const cutouts = knockoutCutouts(built.objects);
+  const veiled = new Set(inputObjects.flatMap((o) => (o.kind === "whiteout" && o.props.exceptCutouts ? [courseObjectRefId(o.id)] : [])));
+  for (const o of built.objects) {
+    if (!(veiled.size && o.ref.kind === "object" && veiled.has(String(o.ref.id)))) {
+      objects.push(o);
+      continue;
+    }
+    const pieces = keepClearOfCutouts(o.path, cutouts);
+    if (pieces.length === 1) objects.push(pieces[0] === o.path ? o : { ...o, path: pieces[0] });
+    else if (pieces.length > 1) objects.push({ ...o, path: joinPaths(pieces) });
+  }
   if (edgeObjects.length) {
     const edgeIdx = symbols.push(set.edge) - 1;
     for (const o of edgeObjects) o.symbolIdx = edgeIdx;
@@ -129,7 +141,11 @@ export function courseLayer(input: CourseLayerInput): CourseLayer {
 
   // Stored filter regions (§8.3) follow the explicit ones.
   const stored = inputObjects.flatMap((o) => (o.kind === "filter_region" ? [filterRegionOf(o)] : []));
-  const regions = [...(input.regions ?? []), ...stored].map((r) => filterRegion(r, stack.remap));
+  const regions = [...(input.regions ?? []), ...stored].flatMap((r) => {
+    const region = filterRegion(r, stack.remap);
+    // J21: a split region becomes several (each keeps mode and symbols); a wholly covered one none.
+    return r.exceptCutouts ? keepClearOfCutouts(region.path, cutouts).map((path) => (path === region.path ? region : { ...region, path })) : [region];
+  });
   // §10.2: the corridors' white band cuts every map colour away; the course is never filtered. Below opacity 1
   // (J13) it is a translucent white fill in the upper-white row instead, at the minimum over the banded legs;
   // at 0 no band is drawn at all.

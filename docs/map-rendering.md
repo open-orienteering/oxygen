@@ -868,6 +868,23 @@ after the filter regions (which rebuild the masks):
 - **Attached objects** cut where they are drawn. One whose control is not
   drawn in a course is not in the stream and cuts nothing.
 
+#### Keeping clear of cut-outs (J21, J22)
+
+A course filter region or white-out flagged `exceptCutouts` keeps clear of
+the knockout footprints above (course-layer.md §3.6 "Keeping clear of
+cut-outs", §8.3). The subtraction is made in `courseLayer`, before the
+stream: the footprints are exactly `knockoutFootprints` of the layer's
+knockout images (`knockoutCutouts`, pinned equal to `applyKnockouts`' mask
+regions by a unit test), the flagged ring loses their union through
+`polygon-clipping` on integer µm, and each remaining polygon is one
+`FilterRegion` (holes as hole rings) or, for a white-out, one even-odd
+path. Nothing in this section's code changes: the regions reach the
+masks, the GL stencil, the PDF's `W*` clip and the reference SVG as any
+region does. A flagged self-overlapping ring is read non-zero by the
+subtraction where an unflagged one is even-odd. Scene
+`course-knockout-veil` (§6.3) holds the screen and the PDF to the
+reference raster.
+
 ## 5. Backends
 
 ### 5.1 Reference raster (api: tests and previews)
@@ -3864,6 +3881,9 @@ and the middle the map's green.
 `course-knockout` (J15) is held to the same tier. It probes lucka 31's
 middle for the map's green (the overlay cut), lucka 32's middle for the
 overlay's orange (not cut) and the overlay outside both.
+`course-knockout-veil` (J21, J22) likewise: lucka 31's middle shows the
+map's green at full strength (neither filtered nor veiled), lucka 32's
+the overlay's orange.
 
 Not in J3: pixel probes of the blended values (the whole-image budget
 holds them to 16 levels everywhere but the ≤ 0.5 % of edge pixels) and a
@@ -3999,6 +4019,7 @@ WebGL2 per-pass path against the golden, measured at introduction
 | `course-corridor-translucent` | `course-corridor`'s map and course with translucent bands: the narrow run at 0.6, the wide leg at 0.5 (J13, `course-layer.md` §10.2) | no region and no mask; one white-out fill (`white-upper`) at the minimum 50 %, its rings the opaque scene's clip region, above every map pass and lower purple, below upper purple; WebGL2 through the arena path (an alpha pass) held to the arena tier's 1.5 % (`e2e/map-gl-golden.spec.ts` "translucent corridor band"); `course-corridor` itself stays opaque (its wide leg's stored 0.5 is now 1, as the migration) and bit-identical |
 | `course-graphics` | ISOM 406, 505, 106; S → 31 → 32 → F with three `image` course objects (J5, J6): the 64 px lucka PNG (opaque red band, half-opaque gold band, transparent middle) framing 31, the striped 32 × 16 px RGB graphic cropped to its middle half, flipped and turned 20°, a lucka at 80 % Multiply framing 32; graphics `goldenSceneGraphics` | one image pass each in `course:graphics` after every map colour and lower purple, before upper purple: the circles and numbers over the luckas, the map's green through the middle, the stripes over the brown line and the lucka under them; drawn on the arena path only (§6.2 "Image tier") |
 | `course-knockout` | the `course-graphics` map and course; three `image` course objects (J15): the opaque striped graphic over the whole map (the overlay), a lucka marked `knockout` framing 31, a plain lucka framing 32; graphics `goldenSceneGraphics` | the overlay's pass alone is masked, by lucka 31's footprint (§4.11 "Knockout footprints"); the map's green and the lower-purple circle and legs show through lucka 31's middle, the overlay through lucka 32's; outside the luckas the opaque overlay hides the map and the lower-purple course, upper-purple numbers draw over it; arena path only (§6.2 "Image tier") |
+| `course-knockout-veil` | `course-knockout` with the overlay on Multiply, a whole-sheet `filter_region` "show only the 505" (clip, inverted) and a 68 % `whiteout`, both `exceptCutouts` (J21, J22) | one region with a hole at lucka 31's footprint, the veil the same shape; outside lucka 31 the overlay shows the faded 505 only, through its middle the whole map at full strength; lucka 32 cuts nothing, so its middle is filtered and veiled; arena path only (§6.2 "Image tier") |
 
 The **filter scenes** (D3, 04 §8 row "Filter regions", §4.11) draw one
 ISOM base map — a 407 area (0–60 × 0–40 mm), 101 contours (a straight

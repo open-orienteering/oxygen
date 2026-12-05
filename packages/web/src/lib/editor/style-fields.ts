@@ -20,6 +20,8 @@ export interface StyleValue {
   crop?: Crop;
   /** Cut out graphics below (J15, docs/course-editor.md §7): images only. */
   knockout?: boolean;
+  /** Keep clear of cut-outs (J22, docs/course-editor.md §7): white-outs only. */
+  exceptCutouts?: boolean;
   /** While attached, hide the control's circle / number (J18, docs/course-editor.md §7 "Attached objects"). */
   hideControlCircle?: boolean;
   hideControlNumber?: boolean;
@@ -29,7 +31,7 @@ export interface Crop { x: number; y: number; width: number; height: number }
 export const FULL_CROP: Crop = { x: 0, y: 0, width: 1, height: 1 };
 
 /** A field's edit as the next props: `patch` over `props`, a default value removing its key. */
-export function stylePatch<P extends StyleValue>(props: P, patch: { opacityPct?: number; blend?: "normal" | "multiply"; rotationDeg?: number; flipH?: boolean; flipV?: boolean; crop?: Crop | null; knockout?: boolean; hideControlCircle?: boolean; hideControlNumber?: boolean }): P {
+export function stylePatch<P extends StyleValue>(props: P, patch: { opacityPct?: number; blend?: "normal" | "multiply"; rotationDeg?: number; flipH?: boolean; flipV?: boolean; crop?: Crop | null; knockout?: boolean; exceptCutouts?: boolean; hideControlCircle?: boolean; hideControlNumber?: boolean }): P {
   const next = { ...props } as Record<string, unknown>;
   const set = (key: string, value: unknown, isDefault: boolean) => {
     if (isDefault) delete next[key];
@@ -47,6 +49,7 @@ export function stylePatch<P extends StyleValue>(props: P, patch: { opacityPct?:
   if (patch.flipH !== undefined) set("flipH", true, !patch.flipH);
   if (patch.flipV !== undefined) set("flipV", true, !patch.flipV);
   if (patch.knockout !== undefined) set("knockout", true, !patch.knockout);
+  if (patch.exceptCutouts !== undefined) set("exceptCutouts", true, !patch.exceptCutouts);
   if (patch.hideControlCircle !== undefined) set("hideControlCircle", true, !patch.hideControlCircle);
   if (patch.hideControlNumber !== undefined) set("hideControlNumber", true, !patch.hideControlNumber);
   if (patch.crop !== undefined) {

@@ -22,6 +22,9 @@ viewer's zoom never changes the print scale. Entering a sheet fits the
 paper and resets the user bearing, so the page stands upright (the
 paper view's rotation is `bearing − tilt`, the window's is `−tilt`);
 `F` fits the page again (`viewRequest.bounds`, `map-rendering.md` §5.5).
+Course mode's *Fit to the map frame* (J23, `frameFit` in
+`lib/editor/frame-fit.ts`) uses the window the other way: an image's box
+becomes the window and its rotation `−tilt`, so it fills the frame upright.
 
 `lib/editor/layout.ts` is the pure maths: `toView` / `toPage`,
 `sheetWindow` (`mapWindowForFrame` with the resolved window's rotation),
@@ -125,7 +128,10 @@ selections of Course mode.
 - *Sheet* (`courseMap.saveLayout`): the course's first own sheet (by
   `sortOrder`, `seq`; a class's sheets are not a course's, §6) unless one
   was opened; in Class view the class's first sheet, else the course's;
-  view *All controls* shows the all-controls sheet. Without a sheet
+  view *All controls* shows the all-controls sheet. The rule is
+  `defaultSheetFor` (`lib/editor/frame-fit.ts`, sheets with a template
+  only), shared with Course mode's *Fit to the map frame* (J23,
+  `course-editor.md` §7). Without a sheet
   (`editor-layout-no-sheet`) the inspector offers *Create sheet*
   (`editor-layout-create-sheet`, `layout.autoSheets { courseId }`, which
   also gives a template-less sheet its template, §6), and in view *All

@@ -64,7 +64,16 @@ export const courseObjectBodySchema = z.discriminatedUnion("kind", [
     props: z.strictObject({ symbol: z.enum(["708", "711"]).optional() }),
   }),
   /** Opacity and blend (J4); no rotation: a vertex path turns by its vertices. */
-  z.object({ kind: z.literal("whiteout"), geometry: vertices(3), props: z.strictObject({ opacity: objectOpacitySchema.optional(), blend: objectBlendSchema.optional() }) }),
+  z.object({
+    kind: z.literal("whiteout"),
+    geometry: vertices(3),
+    props: z.strictObject({
+      opacity: objectOpacitySchema.optional(),
+      blend: objectBlendSchema.optional(),
+      /** Keep clear of cut-outs (J22, docs/course-layer.md §3.6): drawn with holes at the knockout images' footprints. */
+      exceptCutouts: z.boolean().optional(),
+    }),
+  }),
   z.object({
     kind: z.literal("toner_saver"),
     /** The hull: white-out is drawn outside it, inside the map frame. */
@@ -119,6 +128,8 @@ export const courseObjectBodySchema = z.discriminatedUnion("kind", [
       mode: z.enum(["clip", "hide"]),
       symbols: z.union([z.literal("all"), indexList, z.strictObject({ colours: indexList })]),
       invert: z.boolean().optional(),
+      /** Keep clear of cut-outs (J21, docs/course-layer.md §8.1): the knockout images' footprints are taken out of the region. */
+      exceptCutouts: z.boolean().optional(),
     }),
   }),
   /** Reserved (micro insets, 08 §4.5): typed, refused on write, never drawn. */
@@ -544,6 +555,7 @@ export function filterRegionOf(o: Extract<CourseLayerObject, { kind: "filter_reg
     mode: o.props.mode,
     symbols: o.props.symbols,
     ...(o.props.invert ? { invert: true } : {}),
+    ...(o.props.exceptCutouts ? { exceptCutouts: true } : {}),
   };
 }
 

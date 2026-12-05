@@ -309,6 +309,19 @@ describe("J18 hides and J19 outlines (course-layer.md §8.1, map-rendering.md §
   });
 });
 
+describe("keep clear of cut-outs (J21, J22; course-layer.md §8.1)", () => {
+  it("exceptCutouts round-trips on a filter region and a white-out; an update without it removes it; other kinds refuse it", async () => {
+    const r = await caller.courseObject.create({ kind: "filter_region", geometry: SQUARE, props: { mode: "clip", symbols: [1], invert: true, exceptCutouts: true }, scope: { all: true } });
+    const w = await caller.courseObject.create({ kind: "whiteout", geometry: SQUARE, props: { opacity: 0.68, exceptCutouts: true }, scope: { all: true } });
+    const listed = await caller.courseObject.list();
+    expect(listed.find((x) => x.id === r.id)?.props).toEqual({ mode: "clip", symbols: [1], invert: true, exceptCutouts: true });
+    expect(listed.find((x) => x.id === w.id)?.props).toEqual({ opacity: 0.68, exceptCutouts: true });
+    await caller.courseObject.update({ id: r.id, props: { mode: "clip", symbols: [1], invert: true } });
+    expect((await caller.courseObject.list()).find((x) => x.id === r.id)?.props).toEqual({ mode: "clip", symbols: [1], invert: true });
+    await expect(caller.courseObject.create({ kind: "oob_area", geometry: SQUARE, props: { exceptCutouts: true }, scope: { all: true } } as never)).rejects.toMatchObject({ code: "BAD_REQUEST" });
+  });
+});
+
 describe("checkout snapshot (map-storage.md §7.2)", () => {
   it("carries the rows verbatim: UUIDs, seq, scope UUIDs, token", async () => {
     const before = await ctx.db.courseObject.findMany({ where: { eventId: ctx.eventId }, orderBy: { seq: "asc" } });

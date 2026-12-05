@@ -1102,6 +1102,174 @@ test.describe("J19: cut along the graphic's outline", () => {
   });
 });
 
+// docs/map-rendering.md §4.11 "Keeping clear of cut-outs" (J21): a flagged filter region does not act inside knockout
+// hatches, and the hole follows a hatch that moves.
+test.describe("J21: a filter region keeps clear of cut-outs", () => {
+  desktopOnly();
+
+  test("the region cuts the path everywhere but inside the hatch; the checkbox writes the flag; the hole follows the hatch", async ({ page }) => {
+    test.setTimeout(180_000);
+    const clear = new PNG({ width: 8, height: 8 });
+    const graphicId = (await trpcCall<{ id: number }>("graphics.upload", { name: `e2e-j21-${Date.now()}.png`, scope: "event", fileDataBase64: PNG.sync.write(clear).toString("base64") })).id;
+    // e2e/test.ocd: a 505 path runs along y ≈ −4 mm. A transparent knockout hatch over it at x −3…3 mm.
+    const hatch = await trpcCall<{ id: number; version: string }>("courseObject.create", { kind: "image", geometry: [{ x: -3, y: -7 }, { x: 3, y: -1 }], props: { graphicId, knockout: true }, scope: { all: true } });
+    let regionId: number | undefined;
+    const inHatch = { minX: -2, minY: -6, maxX: 2, maxY: -2 };
+    const beside = { minX: -10, minY: -6, maxX: -6, maxY: -2 };
+    const movedTo = { minX: 6, minY: -6, maxX: 10, maxY: -2 };
+    try {
+      await openEditor(page);
+      const sheetToggle = page.getByTestId("map-toggle-descriptions");
+      if (/hide/i.test((await sheetToggle.textContent()) ?? "")) await sheetToggle.click();
+      await expect.poll(() => inkIn(page, inHatch), { timeout: 30000 }).toBeGreaterThan(3);
+      // A region over the path, by the A / F chord; Cut away, all symbols.
+      await page.keyboard.press("a");
+      await page.keyboard.press("f");
+      for (const p of [{ x: -12, y: -9 }, { x: 12, y: -9 }, { x: 12, y: 1 }, { x: -12, y: 1 }]) {
+        const q = await toPage(page, p);
+        await page.mouse.click(q.x, q.y);
+      }
+      const created = waitForTrpc(page, "courseObject.create");
+      const first = await toPage(page, { x: -12, y: -9 });
+      await page.mouse.click(first.x, first.y);
+      await created;
+      await expect(page.getByTestId("editor-object")).toHaveAttribute("data-object-kind", "filter_region", { timeout: 15000 });
+      regionId = Number(await page.getByTestId("editor-object").getAttribute("data-object-id"));
+      const row = objectRow(page, regionId);
+      const clipped = waitForTrpc(page, "courseObject.update");
+      await page.getByTestId("editor-filter-mode").selectOption("clip");
+      await clipped;
+      await expect(row).toHaveAttribute("data-props", /"mode":"clip"/, { timeout: 15000 });
+      const all = waitForTrpc(page, "courseObject.update");
+      await page.getByTestId("editor-filter-by").selectOption("all");
+      await all;
+      await expect(row).toHaveAttribute("data-props", /"symbols":"all"/, { timeout: 15000 });
+      await expect.poll(() => inkIn(page, inHatch), { timeout: 30000 }).toBeLessThan(1);
+      // Keep clear of cut-outs: the path is back inside the hatch only.
+      const flagged = waitForTrpc(page, "courseObject.update");
+      await page.getByTestId("editor-filter-except-cutouts").check();
+      await flagged;
+      await expect.poll(async () => JSON.parse((await row.getAttribute("data-props")) ?? "{}").exceptCutouts, { timeout: 15000 }).toBe(true);
+      await expect.poll(() => inkIn(page, inHatch), { timeout: 30000 }).toBeGreaterThan(3);
+      expect(await inkIn(page, beside)).toBeLessThan(1);
+      // Unchecked, the key is removed and the region acts in the hatch again.
+      const unflagged = waitForTrpc(page, "courseObject.update");
+      await page.getByTestId("editor-filter-except-cutouts").uncheck();
+      await unflagged;
+      await expect.poll(async () => "exceptCutouts" in JSON.parse((await row.getAttribute("data-props")) ?? "{}"), { timeout: 15000 }).toBe(false);
+      await expect.poll(() => inkIn(page, inHatch), { timeout: 30000 }).toBeLessThan(1);
+      // Flagged again and the hatch moved 9 mm right: the hole goes with it.
+      const flaggedAgain = waitForTrpc(page, "courseObject.update");
+      await page.getByTestId("editor-filter-except-cutouts").check();
+      await flaggedAgain;
+      await trpcCall("courseObject.update", { id: hatch.id, geometry: [{ x: 6, y: -7 }, { x: 12, y: -1 }] });
+      await page.reload();
+      await editorReady(page);
+      if (/hide/i.test((await sheetToggle.textContent()) ?? "")) await sheetToggle.click();
+      await expect.poll(() => inkIn(page, movedTo), { timeout: 30000 }).toBeGreaterThan(3);
+      expect(await inkIn(page, inHatch)).toBeLessThan(1);
+    } finally {
+      if (regionId) await cleanup("courseObject.delete", { id: regionId });
+      await cleanup("courseObject.delete", { id: hatch.id });
+      await cleanup("graphics.delete", { id: graphicId });
+    }
+  });
+});
+
+// docs/course-layer.md §3.6 (J22): the same flag on a white-out, through its style fields.
+test.describe("J22: a white-out keeps clear of cut-outs", () => {
+  desktopOnly();
+
+  test("the white-out's checkbox writes exceptCutouts and removes it; the map shows through the hatch's hole", async ({ page }) => {
+    test.setTimeout(180_000);
+    const clear = new PNG({ width: 8, height: 8 });
+    const graphicId = (await trpcCall<{ id: number }>("graphics.upload", { name: `e2e-j22-${Date.now()}.png`, scope: "event", fileDataBase64: PNG.sync.write(clear).toString("base64") })).id;
+    // Opaque white over the 505 path along y ≈ −4 mm; a transparent knockout hatch at x −3…3 mm.
+    const outline = [{ x: -12, y: -9 }, { x: 12, y: -9 }, { x: 12, y: 1 }, { x: -12, y: 1 }];
+    const veil = await trpcCall<{ id: number }>("courseObject.create", { kind: "whiteout", geometry: outline, props: {}, scope: { all: true } });
+    const hatch = await trpcCall<{ id: number }>("courseObject.create", { kind: "image", geometry: [{ x: -3, y: -7 }, { x: 3, y: -1 }], props: { graphicId, knockout: true }, scope: { all: true } });
+    const inHatch = { minX: -2, minY: -6, maxX: 2, maxY: -2 };
+    try {
+      await openEditor(page);
+      const sheetToggle = page.getByTestId("map-toggle-descriptions");
+      if (/hide/i.test((await sheetToggle.textContent()) ?? "")) await sheetToggle.click();
+      await expect.poll(() => inkIn(page, inHatch), { timeout: 30000 }).toBeLessThan(1);
+      // An area is picked by its edge (course-editor.md §7).
+      await clickMap(page, await pressOnEdge(page, outline));
+      await expect(page.getByTestId("editor-object")).toHaveAttribute("data-object-kind", "whiteout", { timeout: 15000 });
+      const row = objectRow(page, veil.id);
+      const flagged = waitForTrpc(page, "courseObject.update");
+      await page.getByTestId("editor-style-except-cutouts").check();
+      await flagged;
+      await expect.poll(async () => JSON.parse((await row.getAttribute("data-props")) ?? "{}").exceptCutouts, { timeout: 15000 }).toBe(true);
+      await expect.poll(() => inkIn(page, inHatch), { timeout: 30000 }).toBeGreaterThan(3);
+      const unflagged = waitForTrpc(page, "courseObject.update");
+      await page.getByTestId("editor-style-except-cutouts").uncheck();
+      await unflagged;
+      await expect.poll(async () => "exceptCutouts" in JSON.parse((await row.getAttribute("data-props")) ?? "{}"), { timeout: 15000 }).toBe(false);
+      await expect.poll(() => inkIn(page, inHatch), { timeout: 30000 }).toBeLessThan(1);
+    } finally {
+      await cleanup("courseObject.delete", { id: veil.id });
+      await cleanup("courseObject.delete", { id: hatch.id });
+      await cleanup("graphics.delete", { id: graphicId });
+    }
+  });
+});
+
+// docs/course-editor.md §7 "Fit to the map frame" (J23): an image takes the default sheet's print window.
+test.describe("J23: fit an image to the map frame", () => {
+  desktopOnly();
+
+  test("view All: the button fits the image to the all-controls sheet's window in one write; Ctrl+Z restores it", async ({ page }) => {
+    test.setTimeout(180_000);
+    const png = new PNG({ width: 8, height: 8 });
+    for (let i = 0; i < 64; i++) png.data.set([200, 40, 40, 255], i * 4);
+    const graphicId = (await trpcCall<{ id: number }>("graphics.upload", { name: `e2e-j23-${Date.now()}.png`, scope: "event", fileDataBase64: PNG.sync.write(png).toString("base64") })).id;
+    const existing = await trpcCall<{ kind: string }[]>("courseMap.list", undefined, false);
+    const sheet = existing.some((r) => r.kind === "all_controls") ? null : await allControlsSheet();
+    let objectId: number | undefined;
+    try {
+      await openEditor(page);
+      await page.getByTestId("editor-view-all").click();
+      const f = await toPaper(page, await emptyPoint(page, 80));
+      const made = await trpcCall<{ id: number }>("courseObject.create", { kind: "image", geometry: [{ x: f.x - 4, y: f.y - 4 }, { x: f.x + 4, y: f.y + 4 }], props: { graphicId }, scope: { all: true } });
+      objectId = made.id;
+      await page.reload();
+      await editorReady(page);
+      if (!(await page.getByTestId("editor-view-all").getAttribute("aria-pressed"))?.includes("true")) await page.getByTestId("editor-view-all").click();
+      const row = objectRow(page, objectId);
+      await expect(row).toBeAttached({ timeout: 15000 });
+      await clickMap(page, await toPage(page, f));
+      await expect(page.getByTestId("editor-object")).toHaveAttribute("data-object-id", String(objectId), { timeout: 10000 });
+      const fit = page.getByTestId("editor-object-fit-frame");
+      await expect(fit).toBeEnabled({ timeout: 15000 });
+      let updates = 0;
+      page.on("request", (r) => { if (r.url().includes("courseObject.update")) updates++; });
+      const written = waitForTrpc(page, "courseObject.update");
+      await fit.click();
+      await written;
+      // The test map has no meridian tilt: the box is the window, unturned (the tilted case: frame-fit.test.ts).
+      await expect.poll(async () => { const g = await geometryOf(row); return Math.abs(g[1].x - g[0].x); }, { timeout: 15000 }).toBeGreaterThan(50);
+      const g = await geometryOf(row);
+      const w = Math.abs(g[1].x - g[0].x), h = Math.abs(g[1].y - g[0].y);
+      // Our probe template frames 194 × 281 mm (an all-controls sheet seeded before keeps its own frame).
+      if (sheet) expect(w / h).toBeCloseTo(194 / 281, 2);
+      expect(JSON.parse((await row.getAttribute("data-props")) ?? "{}")).toEqual({ graphicId });
+      // Fitted already: a second click writes nothing.
+      await fit.click();
+      await page.waitForTimeout(500);
+      expect(updates).toBe(1);
+      // One undo entry: the 8 mm box is back.
+      await page.keyboard.press("Control+z");
+      await expect.poll(async () => { const b = await geometryOf(row); return Math.round(Math.abs(b[1].x - b[0].x) * 10) / 10; }, { timeout: 15000 }).toBe(8);
+    } finally {
+      if (objectId) await cleanup("courseObject.delete", { id: objectId });
+      await sheet?.drop();
+      await cleanup("graphics.delete", { id: graphicId });
+    }
+  });
+});
+
 // docs/course-editor.md §7 "Multi-selection" (J16): Shift/Ctrl-click several objects, then act on them together.
 test.describe("J16: object multi-selection", () => {
   desktopOnly();

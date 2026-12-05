@@ -13,7 +13,7 @@ import { useEffect, useMemo, useState } from "react";
 import { useTranslation } from "react-i18next";
 import { vertexRule } from "../../../lib/editor/geometry-edit";
 import { TONER_MARGIN_MM } from "../tools/toner-saver";
-import { render, type course, type mapDocument } from "@oxygen/shared";
+import { render, type course, type mapDocument, type MapWindow } from "@oxygen/shared";
 import { filterGroups, groupState, toggleGroup, type SymbolGroup } from "../../../lib/editor/symbol-groups";
 import { StyleFields } from "../StyleFields";
 import { stylePatch } from "../../../lib/editor/style-fields";
@@ -55,6 +55,11 @@ export interface ObjectSectionProps {
     onCentre: () => void;
     onDetach: () => void;
   };
+  /**
+   * Fit to the map frame (J23, docs/course-editor.md §7): an image only; `window` is the default sheet's print
+   * window, null when the view has no sheet (the button is disabled); `fit` the write it makes, null when fitted.
+   */
+  fitFrame?: { window: MapWindow | null; loading?: boolean; fit: (o: { geometry: readonly { x: number; y: number }[]; props: ImageProps }) => { geometry: [{ x: number; y: number }, { x: number; y: number }]; props: ImageProps } | null };
   /** Crop mode on the selected image (J11): the button beside the crop fields; absent on a coarse pointer. */
   cropMode?: { on: boolean; onToggle: () => void };
   /** Turn and flip baked into the vertices of a line or area (J11); absent for the other kinds. */
@@ -103,11 +108,30 @@ export function ObjectSection(props: ObjectSectionProps) {
         if (props.onStyle) props.onStyle(next);
         else if (next.props) props.onProps(next.props);
       }} />
+      {p.fitFrame && o.kind === "image" && <FitFrame f={p.fitFrame} o={o} onStyle={(next) => {
+        if (next.props) setPending({ version: props.object.version, scope: live?.scope, props: next.props });
+        props.onStyle?.(next);
+      }} />}
       {p.onTransform && <TransformButtons testIdPrefix="editor-object-transform" onTransform={p.onTransform} />}
       {p.attach && <AttachBlock a={p.attach} hides={o.kind === "image" && p.attach.code ? { props: o.props, onProps: (next) => p.onProps(next as Props) } : undefined} />}
       {vertexRule(o.kind).curves && <p data-testid="editor-geometry-hint" className="text-[10px] text-slate-400">{t("geometryHint")}</p>}
       <ScopeEditor scope={o.scope} courses={p.courses} classes={p.classes} onScope={p.onScope} />
     </div>
+  );
+}
+
+/** J23: one write of the image's box and rotation to the default sheet's map frame; disabled without a sheet. */
+function FitFrame({ f, o, onStyle }: { f: NonNullable<ObjectSectionProps["fitFrame"]>; o: Extract<Obj, { kind: "image" }>; onStyle: NonNullable<ObjectSectionProps["onStyle"]> }) {
+  const { t } = useTranslation("editor");
+  return (
+    <button type="button" data-testid="editor-object-fit-frame" disabled={!f.window} title={f.window || f.loading ? t("fitFrameHint") : t("fitFrameNoSheet")}
+      onClick={() => {
+        const next = f.window ? f.fit(o) : null;
+        if (next) onStyle({ props: next.props as Props, geometry: next.geometry, shownProps: o.props });
+      }}
+      className="w-full px-2 py-1 rounded-md border border-slate-200 text-xs text-slate-700 hover:bg-slate-50 cursor-pointer disabled:opacity-40 disabled:cursor-default">
+      {t("fitFrame")}
+    </button>
   );
 }
 
@@ -146,7 +170,7 @@ function AttachBlock({ a, hides }: { a: NonNullable<ObjectSectionProps["attach"]
   );
 }
 
-/** Opacity on an image, a map text and a white-out; blend and rotation on the first two; flip, size, crop on an image (J7); knockout on an image (J15). */
+/** Opacity on an image, a map text and a white-out; blend and rotation on the first two; flip, size, crop on an image (J7); knockout on an image (J15); keep clear of cut-outs on a white-out (J22). */
 function Style(p: ObjectSectionProps & { onStyle: NonNullable<ObjectSectionProps["onStyle"]> }) {
   const o = p.object;
   if (o.kind !== "image" && o.kind !== "text" && o.kind !== "whiteout") return null;
@@ -155,7 +179,7 @@ function Style(p: ObjectSectionProps & { onStyle: NonNullable<ObjectSectionProps
     <StyleFields
       props={o.props}
       geometry={image ? o.geometry : undefined}
-      show={{ blend: o.kind !== "whiteout", rotation: o.kind !== "whiteout", flip: image, size: image, crop: image, knockout: image }}
+      show={{ blend: o.kind !== "whiteout", rotation: o.kind !== "whiteout", flip: image, size: image, crop: image, knockout: image, exceptCutouts: o.kind === "whiteout" }}
       aspectLock={p.aspectLock ?? true}
       onAspectLock={() => p.onAspectLock?.()}
       {...(image && p.cropMode ? { cropMode: p.cropMode } : {})}
@@ -298,6 +322,10 @@ function FilterProps({ props, document, filter, onProps }: { props: FilterProps;
         <input data-testid="editor-filter-invert" type="checkbox" checked={!!props.invert} onChange={(e) => set({ invert: e.target.checked || undefined })} />
         {t("filterInvert")}
       </label>
+      <label className="flex items-center gap-1.5 text-[11px] text-slate-600" title={t("filterExceptCutoutsHint")}>
+        <input data-testid="editor-filter-except-cutouts" type="checkbox" checked={!!props.exceptCutouts} onChange={(e) => set({ exceptCutouts: e.target.checked || undefined })} />
+        {t("filterExceptCutouts")}
+      </label>
       {filter && (
         <div>
           <button type="button" data-testid="editor-filter-pick" aria-pressed={filter.picking} onClick={filter.onPickToggle}
@@ -418,7 +446,7 @@ export function ObjectMultiSection({ objects, courses, classes, listsReady, onSt
       {styled && first && (
         <StyleFields
           props={first.props as never}
-          show={{ blend: kind !== "whiteout", rotation: kind !== "whiteout", flip: kind === "image", knockout: kind === "image" }}
+          show={{ blend: kind !== "whiteout", rotation: kind !== "whiteout", flip: kind === "image", knockout: kind === "image", exceptCutouts: kind === "whiteout" }}
           aspectLock
           onAspectLock={() => {}}
           testIdPrefix="editor-object-multi-style"

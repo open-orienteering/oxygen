@@ -58,6 +58,7 @@ describe("golden PNGs", () => {
       "course-legs-curved",
       "course-graphics",
       "course-knockout",
+      "course-knockout-veil",
       "filter-clip-brown",
       "filter-hide-505",
       "filter-moved",
