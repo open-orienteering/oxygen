@@ -29,6 +29,7 @@ Notes whose code no longer exists (mostly the raster tile pipeline, deleted in s
 
 | Note | Added |
 | --- | --- |
+| [Hide other controls left hidden controls clickable](editor-hidden-controls-hit.md) | 2026-12-05 |
 | [The course editor added a control twice, and Remove from course took both](course-editor-repeated-control.md) | 2026-12-05 |
 | [A short leg across a lake got the straight line as its route](route-window-too-small.md) | 2026-11-29 |
 | [Undo and quick edits reverted another editor's work; queued writes reached another event](editor-concurrent-undo-and-writes.md) | 2026-11-27 |

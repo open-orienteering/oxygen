@@ -156,6 +156,37 @@ test.describe("Course editor (new, GL canvas)", () => {
     await expect(page.locator('[data-testid="editor-seq-row"][data-kind="finish"]')).toHaveCount(1);
   });
 
+  test("H hides an other course's control completely: not drawn, not listed, not a click target", async ({ page }) => {
+    await openEditor(page);
+    const course = await page.getByTestId("editor-course-picker").locator("option").nth(2).getAttribute("value");
+    await page.goto(`/${nameIdOf(page)}/course-editor?course=${course}`);
+    await editorReady(page);
+    await expect(controlRows(page).first()).toBeVisible({ timeout: 15000 });
+    // A control of another course, clear of this course's legs and of other circles.
+    const onCourse = new Set(await page.getByTestId("course-site").evaluateAll((els) => els.map((e) => e.getAttribute("data-site-id") ?? "")));
+    const all = await sites(page);
+    const candidates = (await regularCodes(page, 40)).filter((code) => !onCourse.has(all.find((x) => x.code === code)!.id));
+    expect(candidates.length).toBeGreaterThan(0);
+    const code = candidates[0];
+    const at = await sitePoint(page, code);
+    // Shown faded first, and selectable.
+    await expect(page.getByTestId("control-faded")).not.toHaveCount(0);
+
+    await page.keyboard.press("h");
+    await expect(page.getByTestId("editor-hide-others")).toHaveAttribute("aria-pressed", "true");
+    await expect(page.getByTestId("control-faded")).toHaveCount(0);
+    await expect(page.locator(`[data-testid="editor-site"][data-control-code="${code}"]`)).toHaveCount(0);
+    // A click where it stood selects nothing: a hidden control is not a target (it was before the fix).
+    await clickMap(page, at);
+    await page.waitForTimeout(500);
+    await expect(selectedCode(page)).toHaveCount(0);
+
+    // Shown again, it is a target again.
+    await page.keyboard.press("h");
+    await expect(page.getByTestId("editor-hide-others")).toHaveAttribute("aria-pressed", "false");
+    await select(page, code);
+  });
+
   test("deep links, the Courses and Controls pages' edit icons, H hides other controls, Escape steps back", async ({ page }) => {
     await openEditor(page);
     const [code] = await regularCodes(page, 1);

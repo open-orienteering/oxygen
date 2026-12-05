@@ -1238,7 +1238,8 @@ export function MapViewer({
     const radiusMm = courseInfo?.metrics?.circleRadiusMm ?? 3;
     const uiSites = [
       ...(editor.fadeNonCourse
-        ? controls.filter((c) => c.type === "Control" && !editor.courseControlIds?.has(c.id) && (c.x !== 0 || c.y !== 0))
+        // A hidden control (Hide other controls, `visible: false`) is not drawn, so it is not a target either.
+        ? controls.filter((c) => c.type === "Control" && c.visible !== false && !editor.courseControlIds?.has(c.id) && (c.x !== 0 || c.y !== 0))
           .map((c) => ({ id: c.id, x: c.x, y: c.y, radiusMm }))
         : []),
       ...(courseInfo?.derivation?.sites ?? []).filter((d) => d.role === "control")
