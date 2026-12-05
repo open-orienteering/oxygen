@@ -1488,11 +1488,94 @@ mechanism is in §7.2 "Level" and "Caps", §7.4, §7.8 and
     cells or STAC pages) in the job's error, and the tab says so instead
     of only "the map is too large".
 
+### 7.0d Decided with the user (2026-12-05): Mapterhorn
+
+Issue #288 proposed [Mapterhorn](https://mapterhorn.com), a worldwide
+terrain tileset that merges open national lidar models over Copernicus
+GLO-30. A spike on the corpus (§7.7 "Mapterhorn") found that over Sweden
+it is Lantmäteriet's own 1 m Markhöjdmodell, re-tiled: the anchor
+accepted exactly the share it accepts from Lantmäteriet's 2 m overview
+on all five maps. The user chose to add it as a third provider (H14).
+Answer 13 is the user's pick on a decision card. Answers 14–22 are the
+plan's and the spec review's recommended answers to the questions the
+spec left open. They
+stand unless the user changes them before H14 merges.
+
+13. **A third provider, between the two, on by default** (the user's
+    choice on 2026-12-05, over "opt-in like the others"). The order is
+    Lantmäteriet (when on and an account exists), Mapterhorn, then GLO-30.
+    It needs no account. With nothing saved in Settings → Height data and
+    `MAP_DEM_PROVIDERS` empty or unset, Mapterhorn alone is on. This
+    amends answer 4 and §7.0b 6, where that case was "no provider". An
+    offline stack (`MAP_DEM_OFFLINE=1`, the E2E stack) keeps "no
+    provider" as its default. `MAP_DEM_PROVIDERS=none`, or every switch
+    off in the tab, is none anywhere. A deploy that names its providers
+    (`scripts/gcp/deploy.sh` with the Geotorget secret:
+    `lantmateriet,glo30`) gets Mapterhorn only once the tab or the list
+    adds it.
+14. **Anchor grade or nothing.** Mapterhorn is read at zoom 15 (about
+    1.2 m a pixel at 60° N, 2.4 m at the equator). A map where no zoom-15
+    tile exists over the extent ends `no-coverage`, and GLO-30 serves it
+    as before. Mapterhorn never serves a map in a coarse role.
+15. **Zoom 15 counts as anchor grade everywhere.** Only Sweden was
+    measured. §7.0 answer 2's misalignment gate is the guard for a
+    source that does not line up.
+16. **Over the cap, one zoom coarser.** As answer 12: a window over
+    §7.2's 64 M cells at zoom 15 reads zoom 14 (Mapterhorn rounds heights
+    to 12.5 cm there, 6.25 cm at zoom 15); over the cap there too is
+    `unavailable: over-cap`.
+17. **The tile address comes from the environment only.**
+    `MAP_DEM_MAPTERHORN_URL` (an https `{z}/{x}/{y}` template; default
+    `https://tiles.mapterhorn.com/{z}/{x}/{y}.webp`) lets an instance use
+    a self-hosted copy. The tab shows the host read-only. With auth off
+    every caller is an admin (answer 11), so an editable address would let
+    anyone point the server at any host. Plain http is refused, as for the
+    other providers.
+18. **Attribution.** "© Mapterhorn and its data sources" (licence: that
+    of each source dataset). A map whose extent touches Sweden adds
+    "© Lantmäteriet" and CC BY 4.0, keeping answer 16's correction even
+    though Mapterhorn lists Lantmäteriet as CC0.
+19. **No bulk re-queue.** A map already served by GLO-30 shows its
+    Mapterhorn DEM as pending until that job runs, like any newly
+    switched-on provider.
+20. **No tab check.** *Test connection* stays Lantmäteriet's. A laptop
+    script (`pnpm --filter @oxygen/api dem:mapterhorn-check`) measures
+    Mapterhorn against a map, as the spike did.
+21. **512-pixel Terrarium WebP tiles only.** A self-hosted copy must
+    serve the same, losslessly. Anything that is not WebP (by its RIFF
+    `WEBP` signature) is a `format` failure, before decoding.
+22. **A venue box fetches no height data.** `docker-compose.venue.yml`
+    sets `MAP_DEM_OFFLINE=1`, so its default stays "no provider", as
+    §7.1 promised before this chapter. Its maps come with their event
+    from the cloud instance. This was found in the spec review and is a
+    recommended answer, like 14–21.
+
 ### 7.1 Providers
 
-`packages/api/src/map-store/dem-providers.ts`. In this order; the first
-whose job does not end `no-coverage` serves the document
-(`docs/map-storage.md` §4.7 "The DEM").
+`packages/api/src/map-store/dem-providers.ts`. In this order —
+Lantmäteriet, Mapterhorn (§7.0d), GLO-30 — the first whose job does not
+end `no-coverage` serves the document (`docs/map-storage.md` §4.7 "The
+DEM").
+
+**Mapterhorn** (`mapterhorn-2m`, anchor grade, §7.0d) is read from XYZ
+tiles, not COGs (§7.2b):
+
+| | Mapterhorn |
+|---|---|
+| Id | `mapterhorn-2m` |
+| Locate | computed: the Web Mercator tiles over the extent's box at zoom 15, from `MAP_DEM_MAPTERHORN_URL` (default `https://tiles.mapterhorn.com/{z}/{x}/{y}.webp`) |
+| Tiles | 512-pixel lossless WebP, Terrarium (`R·256 + G + B/256 − 32768` m), EPSG:3857; about 1.2 m a pixel at 60° N; heights in 6.25 cm steps at zoom 15 (§7.7) |
+| Read at | zoom 15 onto the 2 m paper grid; zoom 14 (4 m) for a map over the cap (§7.0d answer 16); a map with no zoom-15 tile is `no-coverage` |
+| Auth | none; https only |
+| Vertical datum | each source's own: RH 2000 in Sweden (Lantmäteriet's model); `per source dataset` elsewhere |
+| Licence | each source dataset's (mapterhorn.com/attribution); in Sweden **CC BY 4.0** (Lantmäteriet) |
+| Attribution | **© Mapterhorn and its data sources**; in Sweden **© Lantmäteriet, © Mapterhorn and its data sources** |
+
+"In Sweden" is an extent that meets the box 10.9–24.2° E, 55.3–69.1° N
+(`MAPTERHORN.sweden`); it over-credits Lantmäteriet near the borders,
+which is harmless. The override travels as `DemMosaic.provider` into the
+stored header's `provider` block, so the viewer and the course editor
+show it unchanged.
 
 | | Lantmäteriet (anchor grade) | Copernicus GLO-30 (coarse) |
 |---|---|---|
@@ -1517,13 +1600,17 @@ map (`docs/map-rendering.md` §5.4 "3D mode" "Surface (H11)"). The course
 editor states the same attribution under a climb computed from such a
 field (`docs/course-elevation.md` §4.4).
 
-**Fetching is opt-in** (§7.0 answer 4, §7.0b 6). The providers are
-switched on in Settings → Height data (§7.8); unsaved, `MAP_DEM_PROVIDERS`
-is the deploy's default, a comma list of `lantmateriet`, `glo30`. Nothing
-saved and the variable empty or unset is none, so tests, the E2E stack
-(which also sets `MAP_DEM_OFFLINE`, §7.8) and a venue box reach no
-external host. Lantmäteriet on without a credential of the form
-`user:password` stays off with a warning.
+**Which providers are on** (§7.0 answer 4, §7.0b 6, §7.0d answer 13).
+The providers are switched on in Settings → Height data (§7.8); unsaved,
+`MAP_DEM_PROVIDERS` is the deploy's default, a comma list of
+`lantmateriet`, `mapterhorn`, `glo30` (or `none`). Nothing saved and the
+variable empty or unset is Mapterhorn alone, except with
+`MAP_DEM_OFFLINE=1` (the E2E stack, §7.8), where it is none. Unit and
+integration tests build their providers themselves and reach no external
+host, and neither does a venue box, whose compose file sets
+`MAP_DEM_OFFLINE=1` (§7.0d answer 22). Lantmäteriet on without a credential of the form `user:password`
+stays off with a warning; `MAP_DEM_MAPTERHORN_URL` that is not an https
+`{z}/{x}/{y}` template leaves Mapterhorn off with a warning.
 
 **The credential's reach.** It is sent as `Authorization: Basic` only
 over https to `lantmateriet.se` and its subdomains. Redirects are
@@ -1576,6 +1663,37 @@ fixture; no test opens a socket).
   10 STAC pages: each is `over-cap`. The cap hit travels with the failure
   (`DemFetchError.cap`: `tiles`, `window-cells`, `stac-pages`; H4's cap
   on the document itself is `field`) into the job's error (§7.8).
+
+### 7.2b Reading XYZ Terrarium tiles (Mapterhorn)
+
+`packages/api/src/map-store/dem-xyz.ts`. A provider that is not read as
+COGs builds its own mosaic (`DemProvider.readMosaic`; `fetchDemMosaic`
+hands over), so everything after the mosaic — the paper grid, the anchor,
+the ground field, the gate — is the COG path's.
+
+- **Box and zoom.** The extent's paper box in EPSG:3857 (`boxInCrs`),
+  as global pixel indices at zoom 15, with one pixel of margin on each
+  side for the bilinear sampler. Its cells are counted from tile maths
+  before any request. Over §7.2's 64 M cells, zoom 14 (§7.0d answer 16).
+  Over the cap there too, or with the step off, `over-cap`
+  (`window-cells`). The mosaic's `resolutionM` is 2 m, doubled per zoom
+  stepped, and the paper grid follows it.
+- **Tiles.** Every tile the span touches, four requests at a time, 30 s
+  each, `Accept: image/webp`, no credential. Redirects are followed by
+  hand, never to plain http (`guardedFetch`). A 404 or 204 is a missing
+  tile: its cells stay no data. When every tile is missing,
+  `no-coverage` (answer 14). Lower zooms never fill a gap, so one map
+  never mixes grades. 401/403 is `auth`, another status `http`.
+- **Decode.** Only a body with the RIFF `WEBP` signature is decoded
+  (else `format`), so a PNG or a lossy JPEG never turns into heights.
+  `sharp` reads it with its input limited to 512² pixels: only a
+  512 × 512 image with 3 or 4 channels is read (else `format`). A pixel
+  with alpha 0 is no data. The tiles are copied into one `CogWindow` in
+  EPSG:3857, origin at the span's north-west corner.
+- **Caps.** 400 tiles (`tiles`), 1 MiB a tile body (`format`; read as a
+  stream and cancelled past the cap, whatever `content-length` says), and
+  the cell cap above. The first failure stops the other three requests:
+  no further tile is fetched once the mosaic has failed.
 
 ### 7.3 The extent and the paper sampler
 
@@ -1715,6 +1833,33 @@ machine shared with other sessions:
   instance (`docs/map-storage.md` §4.7), so on the 4 GiB Cloud Run
   instance the DEM derive's ~1.0 GB does not stack with the contours'.
 
+**Mapterhorn** (§7.0d; 2026-12-05, `.local/mapterhorn-spike/`, not
+committed). The same five maps and T2's tiles. The Lantmäteriet run
+reproduced the 2 m rows above exactly. Mapterhorn's tiles were decoded
+and resampled bilinearly onto a SWEREF 99 TM 2 m window, masked to
+Lantmäteriet's coverage, and derived as anchor grade at 2 m:
+
+| Map | zoom | accepted / decided / DEM heights % (LM 2 m: same) | Mapterhorn − LM: bias / RMSE / p95 abs |
+|---|---|---|---|
+| crop-a | 14, 15, 16 | 99.9 / 100 / 99.9 | z14 −0.005 / 0.040 / 0.076 m; z15 −0.005 / 0.020 / 0.035 m; z16 −0.001 / 0.020 / 0.038 m |
+| crop-b | 15 | 99.9 / 97.6 / 99.9 | +0.001 / 0.024 / 0.035 m |
+| club-2026 | 15 | 95.1 / 97.4 / 95.1 | 0.000 / 0.016 / 0.032 m |
+| club-full | 14 | 96.7 / 97.2 / 96.7 | +0.006 / 0.055 / 0.074 m |
+| sprint | 15 | 90.5 / 94.3 / 90.5 | 0.000 / 0.014 / 0.026 m |
+
+- **Same source.** Mapterhorn's Swedish source is Lantmäteriet's 1 m
+  Markhöjdmodell (its `attribution.json`), RH 2000: no datum offset, no
+  seams or voids, row bias within ±3 cm, p99 abs at most 0.13 m.
+- **Zooms.** 10–16 exist near 59.3° N; 17 and 18 answer 404. The
+  TileJSON has no `maxzoom`. Heights come in 12.5 cm steps at zoom 14,
+  6.25 cm at 15 and 3.1 cm at 16, hence zoom 15 (answer 14).
+- **Bytes.** About 75–90 KB a tile, 316 tiles and 25.3 MB for all five
+  maps in 16 s, one at a time. club-2026 at zoom 15 is 130 tiles and
+  11 MB, against 32 MB of Lantmäteriet's COG.
+- **The cap.** Mapterhorn has no coverage gaps, so club-full's window
+  at zoom 15 is over 64 M cells, and it reads zoom 14 (answer 16). Only
+  the Swedish source was measured.
+
 ### 7.8 Settings → Height data (H12)
 
 §7.0b's tab. Store `packages/api/src/map-store/dem-settings.ts`, router
@@ -1726,7 +1871,7 @@ the precedent):
 
 | Key | Value | Absent |
 |---|---|---|
-| `map_dem.providers` | comma list of `lantmateriet`, `glo30`; `""` is explicitly none | `MAP_DEM_PROVIDERS` |
+| `map_dem.providers` | comma list of `lantmateriet`, `mapterhorn`, `glo30`; `""` is explicitly none | `MAP_DEM_PROVIDERS`, else Mapterhorn (§7.0d answer 13) |
 | `map_dem.lantmateriet_resolution_m` | `1` or `2` | `MAP_DEM_LANTMATERIET_RESOLUTION_M`, else 2 |
 | `map_dem.lantmateriet_account` | JSON `{ user, secret, savedAt, savedBy }`, `secret` the sealed password | `MAP_DEM_LANTMATERIET_AUTH` |
 | `map_dem.secret_key` | the sealing key: 32 random bytes, base64 | created on the first save of an account |
@@ -1736,7 +1881,10 @@ the precedent):
 the resolution, the account — is the saved row when there is one, else
 the environment, independently; the tab shows each one's origin
 (`saved`, `environment`, `default`) and a reset to the deploy's default
-(deleting the row). With neither, no provider is on. Lantmäteriet on
+(deleting the row). With neither, Mapterhorn alone is on, or no provider
+on an offline stack (§7.0d answer 13). The tab shows Mapterhorn's tile
+host read-only (`status.mapterhornHost`); its address is set only by
+`MAP_DEM_MAPTERHORN_URL` (answer 17). Lantmäteriet on
 without a usable account stays off with a warning, as in §7.1, and the
 tab says so. A saved account that cannot be opened (the key row lost)
 leaves Lantmäteriet off with a warning asking for the account again; it
@@ -1851,8 +1999,9 @@ E2E stack sets it, so the tab can be driven with a provider on and no
 network; a job there ends `failed: http`.
 
 **The panel.** The explanation of §7.0b 8 above the controls (en, sv;
-the attribution and licence strings of §7.1); the two provider switches
-with origin and reset; the account card — a password field never
+the attribution and licence strings of §7.1); the three provider switches
+(Lantmäteriet, Mapterhorn with its tile host shown read-only, GLO-30) with
+origin and reset; the account card — a password field never
 prefilled (`autoComplete="new-password"`), "saved" with the user name
 and when, change and clear; the resolution (2 m / 1 m) with origin and
 reset; *Test connection* with a map picker, the verdict's five checks,
@@ -1896,6 +2045,9 @@ the aggregates and the time; the state list with a retry per row.
 | `terrain/__tests__/derive-anchored.test.ts` | §5.5, §7.5 |
 | `packages/api/src/__tests__/map-dem-cog.test.ts` | §7.2, §7.0 |
 | `packages/api/src/__tests__/map-dem-providers.test.ts` | §7.1 |
+| `packages/api/src/__tests__/map-dem-xyz.test.ts` | §7.2b, §7.0d: Terrarium decode and round trip, WebP only, tile maths, the window against the cone, all-404 and partial 404, the stream cap, stopping after a failure, zoom 14 over the cap, the tile, byte and status failures, plain http refused, the Sweden credit, the derive against the Lantmäteriet tile's, the order |
+| `packages/api/src/__tests__/integration/map-dem.test.ts` | §7.0d: Mapterhorn serving a map with its attribution in the stored header; its `no-coverage` falling to GLO-30 |
+| `packages/api/scripts/dem-mapterhorn-check.ts` (operator) | §7.0d answer 20: one map against the live tiles, and against Lantmäteriet's 2 m with a credential |
 | `packages/api/src/__tests__/map-dem.test.ts` | §7.3, §7.0 |
 | `packages/api/src/__tests__/map-dem-worker.test.ts` | §7.4–7.5 |
 | `packages/api/src/__tests__/map-dem-live-check.test.ts` | §7.6 against the recorded fixture: the pass, a server without range support, the spread rule both ways, the credential's reach; no secret in the report; both measurements with the step off |
@@ -1903,10 +2055,17 @@ the aggregates and the time; the state list with a retry per row.
 | `packages/api/src/__tests__/map-dem-settings.test.ts` | §7.8 |
 | `packages/api/src/__tests__/integration/map-dem-settings.test.ts` | §7.8, §7.0 |
 | `e2e/settings-height-data.spec.ts` | §7.8, §7.0 |
-| `packages/api/src/__tests__/helpers/{synthetic-cog.ts,dem-fixture.ts}` | the recorded fixture: a COG writer (classic TIFF, DEFLATE, predictor 3, overviews) from analytic surfaces, a fake range server; a Lantmäteriet tile with a cone under the test hill, a GLO-30 piece, a fake STAC with switchable failures — no real DEM bytes, no socket |
+| `packages/api/src/__tests__/helpers/{synthetic-cog.ts,dem-fixture.ts}` | the recorded fixture: a COG writer (classic TIFF, DEFLATE, predictor 3, overviews) from analytic surfaces, a fake range server; a Lantmäteriet tile with a cone under the test hill, a GLO-30 piece, a fake STAC with switchable failures, and a fake Mapterhorn serving lossless Terrarium WebP tiles of the same cone with switchable missing zooms — no real DEM bytes, no socket |
+| `.local/mapterhorn-spike/spike.mts` (not committed) | §7.7 "Mapterhorn" |
 | `.local/h10/dem-mem.mts` (not committed) | §7.7: the job's path on the corpus with T2's tiles — window, bytes, requests, time, added peak, accepted share at 2 m and 1 m |
 
 ## Pending in this chapter
+
+- §7.0d: Mapterhorn was measured only over Sweden. Its other sources
+  (answer 15) and a map at a lidar border, where a zoom-15 tile may hold
+  upsampled GLO-30, are unmeasured. Zoom 14's 12.5 cm steps were measured
+  on two maps only. The bounding-box rule for the Lantmäteriet credit is
+  coarse. No row.
 
 - §2.3: the mask's box is the plain bounding box of the contour pieces, not a
   robust one that ignores outlier pieces (a robust box changes §2.3/2.4
@@ -1934,5 +2093,6 @@ the aggregates and the time; the state list with a retry per row.
   §7.7's offline evidence. Record its result in §7.6.
 - §7: a DEM for a rotation-corrected pin (a per-pin DEM, §7.0 answer 2)
   and for a document without contours (no field grid to resample onto);
-  other national 1 m models (answer 13); blending the two surfaces
+  blending the two surfaces (other national 1 m models, answer 13's old
+  item, are served by Mapterhorn since §7.0d)
   (10 §3, later); a geoid conversion for GLO-30's EGM2008 heights.

@@ -22,7 +22,8 @@ import {
   startDemLiveCheck,
 } from "../map-store/dem-settings-service.js";
 
-const providersInput = z.object({ lantmateriet: z.boolean(), glo30: z.boolean() });
+// `mapterhorn` may be left out (a caller from before §7.0d): it is then saved off
+const providersInput = z.object({ lantmateriet: z.boolean(), mapterhorn: z.boolean().default(false), glo30: z.boolean() });
 const resolutionInput = z.union([z.literal(1), z.literal(2)]);
 
 function rethrow(err: unknown): never {

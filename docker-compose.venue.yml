@@ -81,6 +81,9 @@ services:
       TZ: "${TZ:-Europe/Stockholm}"
       HOST: "0.0.0.0"
       NODE_OPTIONS: "--max-old-space-size=4096"
+      # A venue box fetches no height data (docs/map-terrain.md §7.0d answer 22):
+      # the maps' height fields come with the event from the cloud instance.
+      MAP_DEM_OFFLINE: "1"
       # ── Node identity + peering (see packages/api/src/sync/nodeIdentity.ts)
       NODE_ID: "${VENUE_NODE_ID:?set VENUE_NODE_ID}"
       NODE_ROLE: "venue"

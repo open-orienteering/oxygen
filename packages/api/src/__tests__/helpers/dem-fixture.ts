@@ -92,3 +92,62 @@ export function demFixture(): DemFixture {
     providers: () => [lantmaterietProvider({ fetch, credential: TEST_CREDENTIAL, stac: STAC }), glo30Provider({ fetch })],
   };
 }
+
+// ---- Mapterhorn (§7.2b): Terrarium WebP tiles of the same cone -----------------
+
+export const MAPTERHORN_TEMPLATE = "https://tiles.mapterhorn.com/{z}/{x}/{y}.webp";
+
+/** Terrarium RGB of a height (to 1/256 m). */
+export function terrariumRgb(h: number): [number, number, number] {
+  const v = Math.round((h + 32768) * 256);
+  return [Math.floor(v / 65536) & 255, Math.floor(v / 256) & 255, v & 255];
+}
+
+/** One 512² lossless Terrarium WebP tile of a surface given in EPSG:3006 (NaN pixels transparent). */
+export async function terrariumTile(z: number, x: number, y: number, surface: (e: number, n: number) => number = lmCone, size = 512): Promise<Uint8Array> {
+  const { default: sharp } = await import("sharp");
+  const half = 20_037_508.342789244, cell = (2 * half) / (size * 2 ** z);
+  const p = mapGeo.proj()("EPSG:3857", "EPSG:3006");
+  const px = Buffer.alloc(size * size * 4);
+  for (let r = 0; r < size; r++)
+    for (let c = 0; c < size; c++) {
+      const mx = (x * size + c + 0.5) * cell - half, my = half - (y * size + r + 0.5) * cell;
+      const [e, n] = p.forward([mx, my]);
+      const h = surface(e, n), k = (r * size + c) * 4;
+      if (Number.isNaN(h)) continue;
+      const [R, G, B] = terrariumRgb(h);
+      px[k] = R;
+      px[k + 1] = G;
+      px[k + 2] = B;
+      px[k + 3] = 255;
+    }
+  return new Uint8Array(await sharp(px, { raw: { width: size, height: size, channels: 4 } }).webp({ lossless: true }).toBuffer());
+}
+
+export interface MapterhornFixture {
+  fetch: RangeFetch;
+  requests: string[];
+  /** Zooms answered 404 (no tile at that zoom here). */
+  missing: Set<number>;
+  /** Single tiles answered 404, as `z/x/y`. */
+  missingTiles: Set<string>;
+}
+
+/** A fake Mapterhorn: tiles of `surface` (the Lantmäteriet cone by default), built on request and kept. */
+export function mapterhornFixture(surface: (e: number, n: number) => number = lmCone): MapterhornFixture {
+  const made = new Map<string, Promise<Uint8Array>>();
+  const requests: string[] = [];
+  const missing = new Set<number>();
+  const missingTiles = new Set<string>();
+  const fetch: RangeFetch = async (url) => {
+    requests.push(url);
+    const m = /^https:\/\/tiles\.mapterhorn\.com\/(\d+)\/(\d+)\/(\d+)\.webp$/.exec(url);
+    if (!m) return new Response("not found", { status: 404 });
+    const [z, x, y] = [Number(m[1]), Number(m[2]), Number(m[3])];
+    if (missing.has(z) || missingTiles.has(`${z}/${x}/${y}`)) return new Response(null, { status: 404 });
+    if (!made.has(url)) made.set(url, terrariumTile(z, x, y, surface));
+    const body = await made.get(url)!;
+    return new Response(body, { status: 200, headers: { "content-type": "image/webp", "content-length": String(body.byteLength) } });
+  };
+  return { fetch, requests, missing, missingTiles };
+}

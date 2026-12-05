@@ -409,13 +409,31 @@ container through the Cloud SQL socket of the `?host=` parameter in
 image ships `postgresql-client`. A dump that cannot reach the database
 answers an error instead of a file.
 
-## Height data (Lantmäteriet)
+## Height data (Lantmäteriet, Mapterhorn)
 
 The 3D terrain (docs/map-terrain.md §7) can anchor a map's contours to a
-digital elevation model fetched by the server. **Fetching is off by
-default.** Lantmäteriet's height model (CC BY 4.0, "© Lantmäteriet") needs
-**one Geotorget account for the instance** (the club's); Copernicus GLO-30
-(open, no account) serves where Lantmäteriet has no coverage.
+digital elevation model fetched by the server. **With nothing configured,
+Mapterhorn is on** (map-terrain §7.0d): open tiles from
+`tiles.mapterhorn.com`, no account, about 1 m where a country has
+published a lidar model (in Sweden it is Lantmäteriet's own model).
+Lantmäteriet's height model (CC BY 4.0, "© Lantmäteriet") needs **one
+Geotorget account for the instance** (the club's); Copernicus GLO-30
+(open, no account) serves where neither has coverage. The order is
+Lantmäteriet, Mapterhorn, GLO-30.
+
+**Mapterhorn on an existing deploy.** A deploy that names its providers
+(`deploy.sh` with the Geotorget secret sets
+`MAP_DEM_PROVIDERS=lantmateriet,glo30`) does not get Mapterhorn by
+itself: tick it in Settings → Height data, or set
+`MAP_DEM_PROVIDERS=lantmateriet,mapterhorn,glo30` in `env.sh`. To use a
+self-hosted copy of the tiles (PMTiles behind a tile server), set
+`MAP_DEM_MAPTERHORN_URL` to its https `{z}/{x}/{y}` template in
+`EXTRA_ENV`; it must serve 512-pixel lossless Terrarium WebP. To fetch
+nothing at all, `MAP_DEM_PROVIDERS=none`. On a machine that reaches the
+tile host, `pnpm --filter @oxygen/api dem:mapterhorn-check -- --map
+/path/to/club-map.ocd` measures one map against the live tiles (and
+against Lantmäteriet's 2 m with `MAP_DEM_LANTMATERIET_AUTH` set); it
+prints aggregates and writes nothing.
 
 **The normal way is the app: Settings → Height data** (`/settings?tab=terrain`,
 an admin tab, map-terrain §7.8). The page explains itself; in short:

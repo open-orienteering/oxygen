@@ -83,6 +83,10 @@ function Explanation() {
           <dd className="text-slate-600">{t("lmDesc")}</dd>
         </div>
         <div>
+          <dt className="font-medium">{t("mapterhornName")}</dt>
+          <dd className="text-slate-600">{t("mapterhornDesc")}</dd>
+        </div>
+        <div>
           <dt className="font-medium">{t("gloName")}</dt>
           <dd className="text-slate-600">{t("gloDesc")}</dd>
         </div>
@@ -139,7 +143,8 @@ function ProvidersCard({ view }: { view: View }) {
   // while a save is in flight the switches show what was asked for
   const pending = save.isPending ? save.variables?.providers : undefined;
   const p = pending ? { ...view.status.providers, ...pending } : view.status.providers;
-  const set = (next: { lantmateriet: boolean; glo30: boolean }) => save.mutate({ providers: next });
+  const set = (change: Partial<{ lantmateriet: boolean; mapterhorn: boolean; glo30: boolean }>) =>
+    save.mutate({ providers: { lantmateriet: p.lantmateriet, mapterhorn: p.mapterhorn, glo30: p.glo30, ...change } });
   const warnings = view.status.warnings.filter((w) => w !== "lantmateriet-no-account");
   return (
     <section data-testid="height-data-providers" className={card}>
@@ -149,7 +154,7 @@ function ProvidersCard({ view }: { view: View }) {
       </div>
       <div className="space-y-2">
         <label className="flex items-start gap-2 text-sm cursor-pointer">
-          <input type="checkbox" data-testid="height-data-provider-lantmateriet" checked={p.lantmateriet} disabled={save.isPending} onChange={(e) => set({ lantmateriet: e.target.checked, glo30: p.glo30 })} className="mt-0.5" />
+          <input type="checkbox" data-testid="height-data-provider-lantmateriet" checked={p.lantmateriet} disabled={save.isPending} onChange={(e) => set({ lantmateriet: e.target.checked })} className="mt-0.5" />
           <span>
             <span className="font-medium">{t("lmName")}</span>
             {p.lantmateriet && !view.status.active.lantmateriet && (
@@ -160,7 +165,16 @@ function ProvidersCard({ view }: { view: View }) {
           </span>
         </label>
         <label className="flex items-start gap-2 text-sm cursor-pointer">
-          <input type="checkbox" data-testid="height-data-provider-glo30" checked={p.glo30} disabled={save.isPending} onChange={(e) => set({ lantmateriet: p.lantmateriet, glo30: e.target.checked })} className="mt-0.5" />
+          <input type="checkbox" data-testid="height-data-provider-mapterhorn" checked={p.mapterhorn} disabled={save.isPending} onChange={(e) => set({ mapterhorn: e.target.checked })} className="mt-0.5" />
+          <span>
+            <span className="font-medium">{t("mapterhornName")}</span>
+            <span data-testid="height-data-mapterhorn-host" className="block text-xs text-slate-500">
+              {t("mapterhornHost", { host: view.status.mapterhornHost })}
+            </span>
+          </span>
+        </label>
+        <label className="flex items-start gap-2 text-sm cursor-pointer">
+          <input type="checkbox" data-testid="height-data-provider-glo30" checked={p.glo30} disabled={save.isPending} onChange={(e) => set({ glo30: e.target.checked })} className="mt-0.5" />
           <span className="font-medium">{t("gloName")}</span>
         </label>
       </div>

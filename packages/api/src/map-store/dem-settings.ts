@@ -2,9 +2,11 @@
  * The DEM settings (docs/map-terrain.md §7.0b, §7.8): Settings → Height
  * data's rows in `oxygen_settings`, each over its `MAP_DEM_*` variable.
  *
- * - The provider pair, the resolution and the account are each the saved
+ * - The providers, the resolution and the account are each the saved
  *   row when there is one, else the environment (§7.0b 6). Nothing saved
- *   and nothing in the environment is no provider.
+ *   and nothing in the environment is Mapterhorn alone (§7.0d answer 13),
+ *   except on an offline stack (`MAP_DEM_OFFLINE=1`), where it is none.
+ *   `MAP_DEM_PROVIDERS=none` is none anywhere.
  * - The account's password is sealed (`secret-box.ts`) with a key kept in
  *   a row beside it (§7.0b answer 10); it never leaves this module except
  *   as the `user:password` credential handed to the provider, which sends
@@ -16,6 +18,20 @@
  */
 
 import { newSecretKey, open, seal } from "../secret-box.js";
+
+/** Mapterhorn's default tile template (§7.0d answer 17); `dem-providers.ts` reads it too. */
+export const MAPTERHORN_TEMPLATE = "https://tiles.mapterhorn.com/{z}/{x}/{y}.webp";
+
+/** A valid tile template: https, with `{z}`, `{x}` and `{y}`, and no user info. */
+export function isTileTemplate(t: string): boolean {
+  if (!t.includes("{z}") || !t.includes("{x}") || !t.includes("{y}")) return false;
+  try {
+    const u = new URL(t.replace(/\{[zxy]\}/g, "0"));
+    return u.protocol === "https:" && u.username === "" && u.password === "";
+  } catch {
+    return false;
+  }
+}
 
 export const DEM_SETTING_KEYS = {
   providers: "map_dem.providers",
@@ -33,7 +49,8 @@ export type DemWarningCode =
   | "bad-resolution"
   | "lantmateriet-no-account"
   | "lantmateriet-bad-account"
-  | "account-unreadable";
+  | "account-unreadable"
+  | "bad-mapterhorn-url";
 
 export interface DemWarning {
   code: DemWarningCode;
@@ -70,6 +87,9 @@ export interface DemAccount {
 
 export interface DemConfig {
   lantmateriet: boolean;
+  mapterhorn: boolean;
+  /** Mapterhorn's tile template (`MAP_DEM_MAPTERHORN_URL`, §7.0d answer 17). */
+  mapterhornTemplate: string;
   glo30: boolean;
   providersOrigin: DemSettingOrigin;
   resolutionM: DemResolutionM;
@@ -85,10 +105,31 @@ const CREDENTIAL_FORM = /^[^:\s]+:\S.*$/s;
 /** A user name the credential's `user:password` form can carry. */
 export const DEM_ACCOUNT_USER = /^[^:\s]+$/;
 
-function parseProviders(list: string, warnings: DemWarning[], from: string): { lantmateriet: boolean; glo30: boolean } {
+export interface DemProviderSwitches {
+  lantmateriet: boolean;
+  mapterhorn: boolean;
+  glo30: boolean;
+}
+
+const KNOWN_PROVIDERS = new Set(["lantmateriet", "mapterhorn", "glo30", "none"]);
+
+function parseProviders(list: string, warnings: DemWarning[], from: string): DemProviderSwitches {
   const names = list.split(",").map((s) => s.trim().toLowerCase()).filter(Boolean);
-  for (const n of names) if (n !== "lantmateriet" && n !== "glo30") warnings.push({ code: "unknown-provider", message: `ignoring unknown DEM provider ${JSON.stringify(n)} in ${from}` });
-  return { lantmateriet: names.includes("lantmateriet"), glo30: names.includes("glo30") };
+  for (const n of names) if (!KNOWN_PROVIDERS.has(n)) warnings.push({ code: "unknown-provider", message: `ignoring unknown DEM provider ${JSON.stringify(n)} in ${from}` });
+  return { lantmateriet: names.includes("lantmateriet"), mapterhorn: names.includes("mapterhorn"), glo30: names.includes("glo30") };
+}
+
+/** With nothing saved and nothing in the environment (§7.0d answer 13): Mapterhorn, except on an offline stack. */
+function defaultProviders(env: NodeJS.ProcessEnv): string {
+  return env.MAP_DEM_OFFLINE === "1" ? "" : "mapterhorn";
+}
+
+/** The providers list in force before parsing: saved, else the environment, else the default. */
+function providerList(env: NodeJS.ProcessEnv, saved: SavedDemSettings): { list: string; origin: DemSettingOrigin } {
+  if (saved.providers !== null) return { list: saved.providers, origin: "saved" };
+  const e = (env.MAP_DEM_PROVIDERS ?? "").trim();
+  if (e !== "") return { list: e, origin: "environment" };
+  return { list: defaultProviders(env), origin: "default" };
 }
 
 function parseStoredAccount(raw: string): StoredAccount | null {
@@ -105,9 +146,19 @@ function parseStoredAccount(raw: string): StoredAccount | null {
 export function effectiveDemConfig(env: NodeJS.ProcessEnv, saved: SavedDemSettings): DemConfig {
   const warnings: DemWarning[] = [];
 
-  const fromEnvProviders = (env.MAP_DEM_PROVIDERS ?? "").trim();
-  const providersOrigin: DemSettingOrigin = saved.providers !== null ? "saved" : fromEnvProviders !== "" ? "environment" : "default";
-  const providers = parseProviders(saved.providers ?? fromEnvProviders, warnings, saved.providers !== null ? "the saved settings" : "MAP_DEM_PROVIDERS");
+  const { list, origin: providersOrigin } = providerList(env, saved);
+  const providers = parseProviders(list, warnings, providersOrigin === "saved" ? "the saved settings" : "MAP_DEM_PROVIDERS");
+
+  let mapterhornTemplate: string = MAPTERHORN_TEMPLATE;
+  let mapterhorn = providers.mapterhorn;
+  const url = (env.MAP_DEM_MAPTERHORN_URL ?? "").trim();
+  if (url !== "") {
+    if (isTileTemplate(url)) mapterhornTemplate = url;
+    else if (mapterhorn) {
+      mapterhorn = false;
+      warnings.push({ code: "bad-mapterhorn-url", message: "MAP_DEM_MAPTERHORN_URL must be an https URL with {z}, {x} and {y}; Mapterhorn is off" });
+    }
+  }
 
   let resolutionM: DemResolutionM = 2;
   let resolutionOrigin: DemSettingOrigin = "default";
@@ -155,17 +206,17 @@ export function effectiveDemConfig(env: NodeJS.ProcessEnv, saved: SavedDemSettin
     if (!accountUnreadable && !warnings.some((w) => w.code === "lantmateriet-bad-account"))
       warnings.push({ code: "lantmateriet-no-account", message: "Lantmäteriet is on but no account is saved and MAP_DEM_LANTMATERIET_AUTH is not set; it is off" });
   }
-  return { lantmateriet, glo30: providers.glo30, providersOrigin, resolutionM, resolutionOrigin, account, accountUnreadable, warnings };
+  return { lantmateriet, mapterhorn, mapterhornTemplate, glo30: providers.glo30, providersOrigin, resolutionM, resolutionOrigin, account, accountUnreadable, warnings };
 }
 
-/** Lantmäteriet as asked for, before the account check (the switch the tab shows). */
-export function requestedProviders(env: NodeJS.ProcessEnv, saved: SavedDemSettings): { lantmateriet: boolean; glo30: boolean } {
-  return parseProviders(saved.providers ?? (env.MAP_DEM_PROVIDERS ?? ""), [], "");
+/** The providers as asked for, before the account and URL checks (the switches the tab shows). */
+export function requestedProviders(env: NodeJS.ProcessEnv, saved: SavedDemSettings): DemProviderSwitches {
+  return parseProviders(providerList(env, saved).list, [], "");
 }
 
 /** What the providers are built from; equal fingerprints build equal providers. Holds the credential: never logged or returned. */
 export function demConfigFingerprint(c: DemConfig): string {
-  return JSON.stringify([c.lantmateriet, c.glo30, c.resolutionM, c.lantmateriet ? c.account?.credential ?? null : null]);
+  return JSON.stringify([c.lantmateriet, c.mapterhorn, c.mapterhorn ? c.mapterhornTemplate : null, c.glo30, c.resolutionM, c.lantmateriet ? c.account?.credential ?? null : null]);
 }
 
 // ---- the public shape ----------------------------------------------------------
@@ -179,9 +230,11 @@ export interface DemAccountStatus {
 }
 
 export interface DemSettingsStatus {
-  providers: { lantmateriet: boolean; glo30: boolean; origin: DemSettingOrigin };
-  /** Lantmäteriet asked for and actually on (it needs an account). */
-  active: { lantmateriet: boolean; glo30: boolean };
+  providers: DemProviderSwitches & { origin: DemSettingOrigin };
+  /** Asked for and actually on (Lantmäteriet needs an account, Mapterhorn a usable URL). */
+  active: DemProviderSwitches;
+  /** The host Mapterhorn's tiles come from (§7.0d answer 17), shown read-only. */
+  mapterhornHost: string;
   resolutionM: DemResolutionM;
   resolutionOrigin: DemSettingOrigin;
   account: DemAccountStatus | null;
@@ -197,7 +250,8 @@ export function demSettingsStatus(env: NodeJS.ProcessEnv, saved: SavedDemSetting
   const requested = requestedProviders(env, saved);
   return {
     providers: { ...requested, origin: c.providersOrigin },
-    active: { lantmateriet: c.lantmateriet, glo30: c.glo30 },
+    active: { lantmateriet: c.lantmateriet, mapterhorn: c.mapterhorn, glo30: c.glo30 },
+    mapterhornHost: new URL(c.mapterhornTemplate.replace(/\{[zxy]\}/g, "0")).host,
     resolutionM: c.resolutionM,
     resolutionOrigin: c.resolutionOrigin,
     account: c.account ? { saved: true, user: c.account.user, origin: c.account.origin, savedAt: c.account.savedAt, savedBy: c.account.savedBy } : null,
@@ -250,8 +304,9 @@ export function createDemSettingsStore(deps: DemSettingsDeps) {
   }
 
   /** null resets to the environment (deletes the row). */
-  async function saveProviders(p: { lantmateriet: boolean; glo30: boolean } | null): Promise<void> {
-    const value = p === null ? null : [p.lantmateriet ? "lantmateriet" : null, p.glo30 ? "glo30" : null].filter(Boolean).join(",");
+  async function saveProviders(p: DemProviderSwitches | null): Promise<void> {
+    // all off is the empty row: saved, so it is none and not the default
+    const value = p === null ? null : [p.lantmateriet ? "lantmateriet" : null, p.mapterhorn ? "mapterhorn" : null, p.glo30 ? "glo30" : null].filter(Boolean).join(",");
     await deps.setSetting(DEM_SETTING_KEYS.providers, value);
   }
 
