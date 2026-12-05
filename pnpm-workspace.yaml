@@ -15,6 +15,12 @@ onlyBuiltDependencies:
 # compromised or broken publish has time to be pulled. A security fix that
 # can't wait goes in minimumReleaseAgeExclude with a comment.
 minimumReleaseAge: 10080
+minimumReleaseAgeExclude:
+  # GHSA-ghv9-86vm-4v8m (critical), GHSA-m6qr-m48x-3xhh, GHSA-w3gc-668g-rf8f:
+  # Windows command/argument injection in cross-spawn <7.1.1, reached via
+  # prisma -> @prisma/dev -> foreground-child. Fixed in 7.1.1/7.1.2
+  # (2026-11-28/29), inside the 7-day hold on 2026-12-05. Drop after 2026-12-07.
+  - cross-spawn@7.1.2
 
 # ocad2geojson: a damaged OCAD file (a loop or bad pointer in an index block
 # chain) made the reader spin forever (MAP-3, docs/bugfixes/process-stability.md).
