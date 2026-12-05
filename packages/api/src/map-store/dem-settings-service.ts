@@ -20,7 +20,7 @@ import type { LiveCheckReport } from "./dem-live-check.js";
 import type { LiveCheckWorkerData, LiveCheckWorkerMessage } from "./dem-live-check-worker.js";
 import { refreshDemProviders } from "./dem-registry.js";
 import { DEM_RULES, documentDemExtent } from "./dem.js";
-import { demSettingsStatus, effectiveDemConfig, maskSecret, type DemResolutionM, type DemSettingsStatus, type DemSettingsStore } from "./dem-settings.js";
+import { demSettingsStatus, effectiveDemConfig, maskSecret, type DemProviderSwitches, type DemResolutionM, type DemSettingsStatus, type DemSettingsStore } from "./dem-settings.js";
 import { documentPaperFrame } from "./event-document.js";
 import { demDescriptor, isOverCap, serialisedDerive, type DemState } from "./heightfield.js";
 
@@ -111,7 +111,7 @@ export async function demSettingsView(store: DemSettingsStore, env: NodeJS.Proce
 }
 
 /** Saves the providers and / or the resolution (null resets to the environment), then re-reads the registry and kicks. */
-export async function saveDemSettings(db: Db, store: DemSettingsStore, input: { providers?: { lantmateriet: boolean; glo30: boolean } | null; resolutionM?: DemResolutionM | null }): Promise<void> {
+export async function saveDemSettings(db: Db, store: DemSettingsStore, input: { providers?: DemProviderSwitches | null; resolutionM?: DemResolutionM | null }): Promise<void> {
   if (input.providers !== undefined) await store.saveProviders(input.providers);
   if (input.resolutionM !== undefined) await store.saveResolution(input.resolutionM);
   await refreshDemProviders();

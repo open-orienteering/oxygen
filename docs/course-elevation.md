@@ -422,7 +422,9 @@ field is not ready (pending, over-cap), the course gets no computed climb
 until it exists, which is when the editor is opened (the field is derived
 on request).
 
-A coarse ground model (`glo30-30m`: a 30 m surface model) is never read
+Mapterhorn's ground (`mapterhorn-2m`, map-terrain §7.0d) is anchor grade
+and is read for climb like Lantmäteriet's; the editor shows its
+attribution. A coarse ground model (`glo30-30m`: a 30 m surface model) is never read
 for climb. Climb needs only height differences, so the relative
 `contours` field serves (§0, 4) — within one connected set of contours:
 sets no chain joins float independently (`map-terrain.md` §4.8), and a

@@ -3,6 +3,7 @@ import { demBaseFetch } from "../map-store/dem-providers.js";
 import { configureDemConfigSource, demProviders, refreshDemProviders, setDemProviders } from "../map-store/dem-registry.js";
 import {
   createDemSettingsStore,
+  demConfigFingerprint,
   DEM_SETTING_KEYS,
   demSettingsStatus,
   effectiveDemConfig,
@@ -120,15 +121,47 @@ describe("the DEM settings store (map-terrain.md §7.8 \"Sealing\")", () => {
   it("saves and resets the providers and the resolution", async () => {
     const { rows, deps } = memoryDeps();
     const store = createDemSettingsStore(deps);
-    await store.saveProviders({ lantmateriet: false, glo30: true });
+    await store.saveProviders({ lantmateriet: false, mapterhorn: false, glo30: true });
     await store.saveResolution(1);
     expect(rows.get(DEM_SETTING_KEYS.providers)).toBe("glo30");
     expect(rows.get(DEM_SETTING_KEYS.resolution)).toBe("1");
-    await store.saveProviders({ lantmateriet: false, glo30: false });
+    await store.saveProviders({ lantmateriet: true, mapterhorn: true, glo30: true });
+    expect(rows.get(DEM_SETTING_KEYS.providers)).toBe("lantmateriet,mapterhorn,glo30");
+    await store.saveProviders({ lantmateriet: false, mapterhorn: false, glo30: false });
     expect(rows.get(DEM_SETTING_KEYS.providers)).toBe("");
     await store.saveProviders(null);
     await store.saveResolution(null);
     expect(rows.size).toBe(0);
+  });
+});
+
+describe("Mapterhorn's settings (map-terrain.md §7.0d)", () => {
+  it("is on by default, off when saved off, offline or `none`", () => {
+    expect(effectiveDemConfig({}, NO_SAVED_DEM_SETTINGS)).toMatchObject({ mapterhorn: true, lantmateriet: false, glo30: false, providersOrigin: "default" });
+    expect(effectiveDemConfig({ MAP_DEM_OFFLINE: "1" }, NO_SAVED_DEM_SETTINGS).mapterhorn).toBe(false);
+    expect(effectiveDemConfig({ MAP_DEM_PROVIDERS: "none" }, NO_SAVED_DEM_SETTINGS)).toMatchObject({ mapterhorn: false, warnings: [] });
+    expect(effectiveDemConfig({ MAP_DEM_PROVIDERS: "glo30" }, NO_SAVED_DEM_SETTINGS).mapterhorn).toBe(false);
+    expect(effectiveDemConfig({}, { ...NO_SAVED_DEM_SETTINGS, providers: "" }).mapterhorn).toBe(false);
+    expect(effectiveDemConfig({ MAP_DEM_PROVIDERS: "glo30" }, { ...NO_SAVED_DEM_SETTINGS, providers: "mapterhorn" })).toMatchObject({ mapterhorn: true, glo30: false, providersOrigin: "saved" });
+  });
+
+  it("reads MAP_DEM_MAPTERHORN_URL as an https template, else warns and turns it off", () => {
+    expect(effectiveDemConfig({}, NO_SAVED_DEM_SETTINGS).mapterhornTemplate).toBe("https://tiles.mapterhorn.com/{z}/{x}/{y}.webp");
+    const own = effectiveDemConfig({ MAP_DEM_MAPTERHORN_URL: "https://dem.example.org/t/{z}/{x}/{y}.webp" }, NO_SAVED_DEM_SETTINGS);
+    expect(own).toMatchObject({ mapterhorn: true, mapterhornTemplate: "https://dem.example.org/t/{z}/{x}/{y}.webp" });
+    for (const bad of ["http://dem.example.org/{z}/{x}/{y}.webp", "https://dem.example.org/{z}/{x}.webp", "https://u:p@dem.example.org/{z}/{x}/{y}", "not a url {z}{x}{y}"]) {
+      const c = effectiveDemConfig({ MAP_DEM_MAPTERHORN_URL: bad }, NO_SAVED_DEM_SETTINGS);
+      expect(c.mapterhorn).toBe(false);
+      expect(c.warnings.map((w) => w.code)).toContain("bad-mapterhorn-url");
+    }
+  });
+
+  it("rebuilds the providers when the template changes, and shows its host", () => {
+    const a = effectiveDemConfig({}, NO_SAVED_DEM_SETTINGS);
+    const b = effectiveDemConfig({ MAP_DEM_MAPTERHORN_URL: "https://dem.example.org/{z}/{x}/{y}.webp" }, NO_SAVED_DEM_SETTINGS);
+    expect(demConfigFingerprint(a)).not.toBe(demConfigFingerprint(b));
+    expect(demSettingsStatus({}, NO_SAVED_DEM_SETTINGS)).toMatchObject({ providers: { mapterhorn: true, origin: "default" }, active: { mapterhorn: true }, mapterhornHost: "tiles.mapterhorn.com" });
+    expect(demSettingsStatus({ MAP_DEM_MAPTERHORN_URL: "https://dem.example.org/{z}/{x}/{y}.webp" }, NO_SAVED_DEM_SETTINGS).mapterhornHost).toBe("dem.example.org");
   });
 });
 
@@ -146,7 +179,7 @@ describe("nothing secret in a response (map-terrain.md §7.8 \"What leaves the s
       }
     const st = demSettingsStatus({}, { ...saved, providers: "lantmateriet" });
     expect(st.account).toEqual({ saved: true, user: "saved-user", origin: "saved", savedAt: "2026-11-15T10:00:00.000Z", savedBy: "admin@oxygen.test" });
-    expect(st.active).toEqual({ lantmateriet: true, glo30: false });
+    expect(st.active).toEqual({ lantmateriet: true, mapterhorn: false, glo30: false });
     expect(demSettingsStatus({ MAP_DEM_LANTMATERIET_AUTH: ENV_CRED }, NO_SAVED_DEM_SETTINGS).account).toMatchObject({ user: "env-user", origin: "environment" });
   });
 

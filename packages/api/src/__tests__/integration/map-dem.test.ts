@@ -21,7 +21,8 @@ import { mapDocument } from "@oxygen/shared";
 import { decodeHeightField, sampleHeight, TERRAIN_VERSION } from "@oxygen/shared/src/terrain/field/index.js";
 import { createTestEvent, type TestEventContext } from "../helpers/test-db.js";
 import { FLAT, HILL, encodeTerrainDoc, sweref99 } from "../helpers/terrain-doc.js";
-import { CONE_TOP, GLO_ORIGIN, LM_ORIGIN, TEST_CREDENTIAL, demFixture, type DemFixture } from "../helpers/dem-fixture.js";
+import { CONE_TOP, GLO_ORIGIN, LM_ORIGIN, TEST_CREDENTIAL, demFixture, mapterhornFixture, type DemFixture } from "../helpers/dem-fixture.js";
+import { mapterhornProvider } from "../../map-store/dem-providers.js";
 import { deriveDocumentArtifacts } from "../../map-store/jobs.js";
 import { configureDemEngine, DEM_JOB_RULES, demOverCapOf, enqueueDocumentDem, getDemJob, kickDemJobs, requeueAuthFailures, requeueOverCap } from "../../map-store/dem-jobs.js";
 import { deriveDemFields } from "../../map-store/dem-worker.js";
@@ -230,6 +231,31 @@ describe("states (map-storage.md §4.7 \"The DEM job\")", () => {
     await enqueueDocumentDem(ctx.db, hash);
     expect((await settle(hash)).map((r) => [r.provider, r.state])).toEqual([[GLO, "done"]]);
     expect(fx.requests.some((r) => r.url.includes("lantmateriet"))).toBe(false);
+  });
+
+  it("Mapterhorn serves a map with Lantmäteriet off, crediting Lantmäteriet in Sweden (map-terrain §7.0d)", async () => {
+    const mt = mapterhornFixture();
+    const [, glo] = fx.providers();
+    setDemProviders([mapterhornProvider({ fetch: mt.fetch }), glo]);
+    const hash = await insertDoc(HILL, "mapterhorn", sweref99(LM_ORIGIN.e, LM_ORIGIN.n));
+    await enqueueDocumentDem(ctx.db, hash);
+    expect((await settle(hash)).map((r) => [r.provider, r.state])).toEqual([["mapterhorn-2m", "done"]]);
+    const ground = (await readHeightfield(ctx.db, hash, TERRAIN_VERSION, "ground.mapterhorn-2m"))!;
+    expect(ground.header).toMatchObject({ provider: { id: "mapterhorn-2m", grade: "anchor", attribution: "© Lantmäteriet, © Mapterhorn and its data sources", verticalDatum: "RH 2000", resolutionM: 2 } });
+    expect((await terrainDescriptor(ctx.db, hash)).dem).toMatchObject({ state: "ready", provider: { id: "mapterhorn-2m" } });
+    expect(mt.requests.length).toBeGreaterThan(0);
+    expect(mt.requests.every((u) => u.startsWith("https://tiles.mapterhorn.com/15/"))).toBe(true);
+    expect(fx.requests).toHaveLength(0);
+  });
+
+  it("falls from Mapterhorn to GLO-30 where it has no zoom-15 tile", async () => {
+    const mt = mapterhornFixture();
+    mt.missing.add(15);
+    const [, glo] = fx.providers();
+    setDemProviders([mapterhornProvider({ fetch: mt.fetch }), glo]);
+    const hash = await insertDoc(HILL, "mapterhorn-gap", sweref99(GLO_ORIGIN.e, GLO_ORIGIN.n));
+    await enqueueDocumentDem(ctx.db, hash);
+    expect((await settle(hash)).map((r) => [r.provider, r.state, r.reason])).toEqual([["mapterhorn-2m", "unavailable", "no-coverage"], [GLO, "done", null]]);
   });
 
   it("ends unavailable without a georeference, without contours, over the cap, or misaligned — writing nothing", async () => {

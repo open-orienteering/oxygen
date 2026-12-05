@@ -18,11 +18,20 @@ Selecting several courses shows all of them at once, with each leg labeled inlin
 tab beside Eventor, configures the height model the 3D view uses. It
 explains on the page what the model is for (the real ground surface,
 absolute heights for the map's own terrain, GPS tracks on the ground),
-the two providers — Lantmäteriet (Sweden, 2 m or 1 m, free under CC BY
-4.0, needs a Geotorget account) and Copernicus GLO-30 (worldwide, 30 m,
-no account) — and how to get the account: create a user on Lantmäteriet's
+the three providers — Lantmäteriet (Sweden, 2 m or 1 m, free under CC BY
+4.0, needs a Geotorget account), Mapterhorn (worldwide tiles that merge
+open national height models, about 1 m where a country has published
+one — Sweden, Norway, Finland, Denmark, Switzerland and many more — no
+account) and Copernicus GLO-30 (worldwide, 30 m, no account) — and how to get the account: create a user on Lantmäteriet's
 Geotorget, order the free *Markhöjdmodell Nedladdning*, enter the user
-name and password here. The tab switches each provider on or off, saves
+name and password here. They are tried in that order: Mapterhorn serves a map
+Lantmäteriet does not (no account, or outside Sweden), and GLO-30 a map
+where Mapterhorn has no fine tiles. **Mapterhorn is on by default**: an
+instance where neither the deploy nor this tab names providers fetches
+from it with no setup (the tab shows the tile server it uses; fetching
+tells that server roughly where the map is). In Sweden its heights are
+Lantmäteriet's own model, so the map's credit then reads "© Lantmäteriet,
+© Mapterhorn and its data sources". The tab switches each provider on or off, saves
 the account (the password is stored encrypted, is never shown again —
 the tab shows only the user name and when it was saved — and is sent only
 to Lantmäteriet), sets the resolution, and runs **Test connection** on a

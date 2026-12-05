@@ -742,7 +742,8 @@ model fetched for the document on the server, in the background, and
 derived into two more `map_heightfields` rows per provider. Decided with
 the user 2026-11-14 (map-terrain §7.0): the document's own frame with a
 misalignment gate; provider and resolution in `source`; one job table;
-fetching opt-in.
+fetching opt-in (since §7.0d, Mapterhorn is on when nothing names the
+providers).
 
 | `source` | Content |
 |---|---|
@@ -750,8 +751,11 @@ fetching opt-in.
 | `contours.<provider>` | the contour field re-derived with the DEM's per-chain heights (map-terrain §4.9, §7.5), `datum: "absolute"`; `report` = the `TerrainReport` at the top level (so `share.decided` reads as for `contours`) plus `anchor` (the `AnchorReport`, map-terrain §6.9) and `heights` (§6.8's report) |
 
 `<provider>` is the provider and the resolution chosen: `lantmateriet-2m`
-(or `lantmateriet-1m`, `MAP_DEM_LANTMATERIET_RESOLUTION_M=1`) and
-`glo30-30m`. A map whose window at that resolution is over the 64 M cell
+(or `lantmateriet-1m`, `MAP_DEM_LANTMATERIET_RESOLUTION_M=1`),
+`mapterhorn-2m` (map-terrain §7.0d: zoom-15 Terrarium tiles; zoom 14,
+4 m, over the cap) and `glo30-30m`. Mapterhorn's rows carry the
+attribution of the sources the map's extent touches (in Sweden "©
+Lantmäteriet, © Mapterhorn and its data sources", CC BY 4.0, RH 2000). A map whose window at that resolution is over the 64 M cell
 cap is read one overview coarser under the same `source` (map-terrain
 §7.0c answer 12: 4 m in a `lantmateriet-2m` row, 2 m in a `-1m` one); the
 header's `provider.resolutionM` is the level read. Research 10 §4's key `(document hash, provider, resolution)`
@@ -770,7 +774,7 @@ row per `(document_hash, provider, version)`; `packages/api/src/map-store/dem-jo
 | `queued` | — | waiting for the engine |
 | `running` | — | claimed by `claimed_by`, heartbeat every 10 s; re-claimed after 60 s of silence |
 | `done` | — | both rows written |
-| `unavailable` | `no-georeference` (no CRS proj4 knows, no paper origin, no usable bounds), `no-coverage` (the provider has no tile there, or no contour chain is covered), `no-contours`, `over-cap` (H4's cap, or more than 16 tiles, or more than 10 STAC pages, or more than 64 M window cells at the chosen level and at the next coarser overview, map-terrain §7.0c answer 12; `error` names the cap: `field: …`, `tiles: …`, `stac-pages: …`, `window-cells: …`), `misaligned` (an anchor-grade DEM accepts under half of the contour length it covers, map-terrain §7.0 answer 2) | final; nothing written; `error` null except on `over-cap` |
+| `unavailable` | `no-georeference` (no CRS proj4 knows, no paper origin, no usable bounds), `no-coverage` (the provider has no tile there — for Mapterhorn, no zoom-15 tile — or no contour chain is covered), `no-contours`, `over-cap` (H4's cap, or more than 16 tiles (400 Mapterhorn tiles), or more than 10 STAC pages, or more than 64 M window cells at the chosen level and at the next coarser overview, map-terrain §7.0c answer 12; `error` names the cap: `field: …`, `tiles: …`, `stac-pages: …`, `window-cells: …`), `misaligned` (an anchor-grade DEM accepts under half of the contour length it covers, map-terrain §7.0 answer 2) | final; nothing written; `error` null except on `over-cap` |
 | `failed` | `auth` (401 / 403), `http` (another status, no range support, a refused redirect), `format` (a TIFF the reader does not read), `timeout` (30 s per request, 240 s per derive, 10 min per job), `derive` (anything else) | retried from `next_attempt_at`: 1 min, 10 min, 1 h, 6 h after attempts 1–4 (`auth` never under 1 h); after the fifth attempt `next_attempt_at` is null and it is final |
 
 **Recovery.** A job that failed for good is queued again from its first

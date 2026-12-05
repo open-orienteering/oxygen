@@ -117,10 +117,12 @@ test.describe("Settings → Height data", () => {
     await expect(explanation).toContainText("Markhöjdmodell Nedladdning");
     await expect(explanation).toContainText("© Lantmäteriet");
     await expect(explanation).toContainText("Copernicus GLO-30");
+    await expect(explanation).toContainText("Mapterhorn");
     await expect(page.getByTestId("height-data-geotorget-link")).toHaveAttribute("href", /^https:\/\/geotorget\.lantmateriet\.se\//);
 
-    // nothing saved, nothing in the stack's environment: off
+    // nothing saved, nothing in the stack's environment, and an offline stack (MAP_DEM_OFFLINE): off
     await expect(page.getByTestId("height-data-provider-lantmateriet")).not.toBeChecked();
+    await expect(page.getByTestId("height-data-provider-mapterhorn")).not.toBeChecked();
     await expect(page.getByTestId("height-data-provider-glo30")).not.toBeChecked();
     await expect(page.getByTestId("height-data-providers-origin")).toHaveText("Default");
     await expect(page.getByTestId("height-data-account-status")).toHaveText("No account");
@@ -195,13 +197,32 @@ test.describe("Settings → Height data", () => {
     await expect(page.getByTestId("height-data-lm-needs-account")).toHaveCount(0);
   });
 
+  test("Mapterhorn switches on with its tile host shown, and a map then waits for it (§7.0d)", async ({ page }) => {
+    test.setTimeout(120_000);
+    const id = await uploadClubMap(page);
+    await openTerrainTab(page);
+    await expect(page.getByTestId("height-data-mapterhorn-host")).toHaveText("Tiles from tiles.mapterhorn.com");
+    await page.getByTestId("height-data-provider-mapterhorn").click();
+    await expect(page.getByTestId("height-data-provider-mapterhorn")).toBeChecked();
+    await expect(page.getByTestId("height-data-providers-origin")).toHaveText("Saved here");
+    const row = page.getByTestId(`height-data-map-${id}`);
+    await expect(row).toHaveAttribute("data-state", "pending");
+    // offline, the fetch fails on the Mapterhorn job
+    await row.getByTestId("height-data-map-retry").click();
+    await expect(row).toHaveAttribute("data-state", "failed", { timeout: 30_000 });
+    await expect(row).toContainText("mapterhorn-2m");
+    await page.getByTestId("height-data-providers-reset").click();
+    await expect(page.getByTestId("height-data-provider-mapterhorn")).not.toBeChecked();
+    await expect(row).toHaveAttribute("data-state", "disabled");
+  });
+
   test("a map read one level coarser, and one over the cap naming the cap, in en and sv (§7.0c answer 12)", async ({ page }) => {
     test.setTimeout(120_000);
     const id = await uploadClubMap(page);
     extraClubMaps.push(id);
     // Lantmäteriet on with a (fake) account; offline, Fetch now ends failed: http and makes the job row
     await trpc("demSettings.setAccount", { user: USER, password: PASSWORD });
-    await trpc("demSettings.save", { providers: { lantmateriet: true, glo30: false } });
+    await trpc("demSettings.save", { providers: { lantmateriet: true, mapterhorn: false, glo30: false } });
     await openTerrainTab(page);
     const row = page.getByTestId(`height-data-map-${id}`);
     await row.getByTestId("height-data-map-retry").click();

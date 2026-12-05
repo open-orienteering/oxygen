@@ -291,7 +291,7 @@ async function run(db: Db, hash: string, provider: DemProvider, signal: { timedO
   const bytes = await getBlob(db, "map_documents", hash);
   if (!bytes || signal.timedOut) return null;
   // the provider block carries the level read (§7.0c answer 12): the paper grid, the anchor's stencil and both headers follow it; the id stays the chosen level
-  const read = { ...provider.info, resolutionM: mosaic.resolutionM };
+  const read = { ...provider.info, ...mosaic.provider, resolutionM: mosaic.resolutionM };
   const derived = await (engineOptions.derive ?? deriveDemInWorker)({ bytes: new Uint8Array(bytes.buffer, bytes.byteOffset, bytes.byteLength), frame, paper: extent.paper, windows: mosaic.windows, provider: read });
   if (derived.type === "unavailable") return { kind: "unavailable", reason: derived.reason };
   return { kind: "done", derived, tiles: mosaic.tiles, tilesRead: mosaic.tilesRead, resolutionM: mosaic.resolutionM };
