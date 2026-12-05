@@ -1,6 +1,6 @@
 import { describe, it, expect } from "vitest";
 import type { course } from "@oxygen/shared";
-import { addAlternative, appendSite, canCreateGroup, controlSequence, createGroup, insertSite, itemAtPath, moveToAlternative, moveVisit, removeAlternative, removeSite, removeVisit, renameAlternative, setLoop, setRole, setLegGaps, setLegProps, setNumberHidden } from "../structure-edit";
+import { addAlternative, appendSite, canCreateGroup, controlSequence, createGroup, insertSite, itemAtPath, moveToAlternative, moveVisit, removeAlternative, removeOneVisit, removeSite, removeVisit, renameAlternative, repeatCount, setLoop, setRole, setLegGaps, setLegProps, setNumberHidden } from "../structure-edit";
 
 type S = course.WireCourseStructure;
 const KIND: Record<number, "start" | "finish" | "control"> = { 1: "start", 2: "start", 9: "finish", 8: "finish" };
@@ -237,5 +237,77 @@ describe("variation groups (docs/course-editor.md §12, F7)", () => {
     expect(show(moveToAlternative(s, 2, "v1", "B", kindOf))).toBe("1 31 [41|32] 9");
     expect(show(moveToAlternative(s, 1, "v1", "B", kindOf))).toBe("1 31 [|41] 32 9");
     expect(moveToAlternative(s, 1, "v9", "B", kindOf)).toBe(s);
+  });
+});
+
+describe("no repeated control (docs/course-editor.md §4)", () => {
+  type Item = S["items"][number];
+  const g = (id: string, alts: number[][], loop = false): Item => ({
+    kind: "variation", id,
+    alternatives: alts.map((list, i) => ({ label: String.fromCharCode(65 + i), items: list.map((siteId) => ({ siteId })) })),
+    ...(loop ? { loop: true } : {}),
+  });
+  const mk = (orderMode: "ordered" | "free_order", ...items: (number | Item)[]): S =>
+    ({ version: 1, id: "c", orderMode, items: items.map((i) => (typeof i === "number" ? { siteId: i } : i)) });
+  const free = (...ids: number[]) => mk("free_order", ...ids);
+
+  it("an ordered course takes a control again, but never right after itself", () => {
+    const s = st(1, 31, 32, 9);
+    // Appending 32 after 32, or inserting 31 next to 31: refused, the structure comes back as it was.
+    expect(appendSite(s, 32, kindOf)).toBe(s);
+    expect(insertSite(s, 0, 31, kindOf)).toBe(s);
+    expect(insertSite(s, 1, 31, kindOf)).toBe(s);
+    expect(insertSite(s, 1, 32, kindOf)).toBe(s);
+    // A butterfly-style return is fine.
+    expect(ids(appendSite(s, 31, kindOf))).toEqual([1, 31, 32, 31, 9]);
+    expect(ids(insertSite(st(1, 31, 32, 33, 9), 3, 31, kindOf))).toEqual([1, 31, 32, 33, 31, 9]);
+  });
+
+  it("a free-order course takes each control once", () => {
+    const s = free(1, 31, 32, 9);
+    expect(appendSite(s, 31, kindOf)).toBe(s);
+    expect(appendSite(s, 32, kindOf)).toBe(s);
+    expect(insertSite(s, 0, 32, kindOf)).toBe(s);
+    expect(ids(appendSite(s, 33, kindOf))).toEqual([1, 31, 32, 33, 9]);
+  });
+
+  it("a move that would put a control right after itself is refused", () => {
+    const s = st(1, 31, 32, 31, 33, 9);
+    // 32 to the end: 31 31 33 32.
+    expect(moveVisit(s, 1, 3, kindOf)).toBe(s);
+    expect(ids(moveVisit(s, 3, 0, kindOf))).toEqual([1, 33, 31, 32, 31, 9]);
+  });
+
+  it("counts a leg into or out of a variation as a leg", () => {
+    // 31 [41 | –] 32: 41 → 41 inside A, 31 → 31 into A, 32 after A's 41 … and B's straight leg 31 → 32.
+    const s = mk("ordered", 1, 31, g("v", [[41], []]), 32, 9);
+    expect(repeatCount(s)).toBe(0);
+    expect(insertSite(s, 1, 41, kindOf)).toBe(s);
+    expect(insertSite(s, 1, 31, kindOf)).toBe(s);
+    // After the group: on A the leg 41 → 41.
+    expect(repeatCount(mk("ordered", 1, 31, g("v", [[41], []]), 41, 9))).toBe(1);
+    // An empty alternative is the straight leg anchor → next.
+    expect(repeatCount(mk("ordered", 1, 31, g("v", [[41], []]), 31, 9))).toBe(1);
+    // A loop returns to its anchor: no repeat, unless a petal ends on the anchor.
+    expect(repeatCount(mk("ordered", 1, 31, g("b", [[41], [42]], true), 31, 9))).toBe(0);
+    expect(repeatCount(mk("ordered", 1, 31, g("b", [[41, 31], [42]], true), 31, 9))).toBeGreaterThan(0);
+  });
+
+  it("a structure that already repeats a control still takes other edits", () => {
+    const s = free(1, 31, 31, 9);
+    expect(ids(appendSite(s, 40, kindOf))).toEqual([1, 31, 31, 40, 9]);
+    expect(appendSite(s, 31, kindOf)).toBe(s);
+  });
+
+  it("Remove from course takes one visit: the picked row's, else the last", () => {
+    const s = st(1, 31, 32, 31, 9);
+    expect(ids(removeOneVisit(s, 31, 0, kindOf))).toEqual([1, 32, 31, 9]);
+    expect(ids(removeOneVisit(s, 31, null, kindOf))).toEqual([1, 31, 32, 9]);
+    // A row of another control is no pick for this one.
+    expect(ids(removeOneVisit(s, 31, 1, kindOf))).toEqual([1, 31, 32, 9]);
+    expect(ids(removeOneVisit(s, 32, null, kindOf))).toEqual([1, 31, 31, 9]);
+    // Only in an alternative not shown: removed there.
+    const v = mk("ordered", 1, 31, g("v", [[], [41]]), 32, 9);
+    expect(removeOneVisit(v, 41, null, kindOf).items[2]).toEqual({ kind: "variation", id: "v", alternatives: [{ label: "A", items: [] }, { label: "B", items: [] }] });
   });
 });

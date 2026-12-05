@@ -327,6 +327,45 @@ test.describe("Course mode (§4)", () => {
       return Math.hypot(now.x - label.x, now.y - label.y);
     }, { timeout: 15000 }).toBeGreaterThan(1);
     await expect(page.getByTestId("editor-action-bar").getByTestId("editor-action-reset-label")).toBeVisible({ timeout: 10000 });
+    // A free-order course visits each control once: no second Add to ‹course› (§4).
+    await select(page, codes[1]);
+    await expect(page.getByTestId("editor-action-bar").getByTestId("editor-action-remove-from-course")).toBeVisible({ timeout: 10000 });
+    await expect(page.getByTestId("editor-action-bar").getByTestId("editor-action-append")).toHaveCount(0);
+  });
+
+  test("an ordered course: never the same control twice in a row; Remove from course takes the one visit picked", async ({ page }) => {
+    await openEditor(page);
+    await newCourse(page, "D10 repeat");
+    const bar = page.getByTestId("editor-action-bar");
+    const ids = async () => controlRows(page).evaluateAll((rows) => rows.map((r) => r.getAttribute("data-control-id")));
+    const a = await appendClear(page);
+    // A is the last control: appending it again would be A → A, so it is not offered.
+    await select(page, a);
+    await expect(bar.getByTestId("editor-action-remove-from-course")).toBeVisible({ timeout: 10000 });
+    await expect(bar.getByTestId("editor-action-append")).toHaveCount(0);
+    await dropSelection(page);
+    const b = await appendClear(page, [a]);
+    // After B, A may come back (a butterfly-style return): A B A.
+    await act(page, a, "append", "course.setStructure");
+    await expect.poll(ids, { timeout: 15000 }).toEqual([a, b, a]);
+    await expect(bar.getByTestId("editor-action-append")).toHaveCount(0);
+
+    // The first row picked in the list: Remove from course takes that visit only.
+    await dropSelection(page);
+    await controlRows(page).nth(0).getByTestId("editor-seq-select").click();
+    let saved = waitForTrpc(page, "course.setStructure");
+    await bar.getByTestId("editor-action-remove-from-course").click();
+    await saved;
+    await expect.poll(ids, { timeout: 15000 }).toEqual([b, a]);
+
+    // Picked on the map (no row): the last visit goes, the other stays.
+    await act(page, b, "append", "course.setStructure");
+    await expect.poll(ids, { timeout: 15000 }).toEqual([b, a, b]);
+    await select(page, b);
+    saved = waitForTrpc(page, "course.setStructure");
+    await bar.getByTestId("editor-action-remove-from-course").click();
+    await saved;
+    await expect.poll(ids, { timeout: 15000 }).toEqual([b, a]);
   });
 
   test("drag a control number: persisted, reset from the action bar, undo", async ({ page }) => {

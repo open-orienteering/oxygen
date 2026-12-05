@@ -448,7 +448,8 @@ leg or map-click callbacks, and their rails and keys are their own.
 Structure writes go through `course.setStructure` with the course's
 token; edits are pure functions over the wire form
 (`lib/editor/structure-edit.ts`: `insertSite`, `appendSite`,
-`removeSite` (every visit), `removeVisit` (one), `moveVisit`, `setRole`,
+`removeSite` (every visit), `removeVisit` (one), `removeOneVisit`,
+`moveVisit`, `setRole`,
 for a leg `setLegProps` — §6.7 — and the group edits of §12)
 in **control-sequence positions** — the items between an explicit leading
 start and trailing finish, of the **displayed path** when the course has
@@ -462,6 +463,26 @@ implicit one — become items (`course-layer.md` §6.2). The inspector's rows
 are `displaySequence` (start, controls, finish) with per-leg metres
 (`sequenceLegMeters`: paper mm × scale / 1000); a course with a map
 exchange lists its parts (§6.9).
+
+**No repeated control** (2026-12-05, Marcus). An edit never adds a visit
+that repeats a control: in a **free-order** course a control is visited
+once; in an **ordered** course a control never follows itself (a leg from
+a control to itself), while a later return (a butterfly-style A B A) stays
+allowed. `repeatCount` counts the repeats of a structure — free order:
+every visit after a control's first, in every alternative; ordered: every
+leg from a control to itself over every variant (into and out of each
+alternative, an empty plain alternative as the straight leg anchor →
+next, a loop petal back to its anchor). `insertSite`, `appendSite`,
+`moveVisit` and `moveToAlternative` return the structure unchanged when
+their result counts more repeats than their input, so a course that
+already holds one (made before this rule, or by removing the control in
+between) still takes every other edit. An edit that changes nothing writes
+nothing (`applyStructure`); for an add or a move the page says so
+(`editor-error`: *Not done: the control would come twice in a row, or
+twice in a free-order course*). The action bar leaves out **Add to
+‹course›** on a control where appending would repeat it (`canAppend`).
+Removing the control between two visits (A B A → A A), or switching an
+ordered course with a return to free order, is not refused.
 
 | Gesture / entry | Write | Undo |
 |---|---|---|
@@ -485,13 +506,13 @@ exchange lists its parts (§6.9).
 | `Delete` / `Backspace` with a focused bend | `setStructure(setLegProps { bends })` without it | `setStructure(prev)` |
 | `A` → **Corridor on selected leg** (`C`) | `setStructure(setLegProps { corridor })` with the default corridor | `setStructure(prev)` |
 | Insert into course | create + `setStructure(insertSite)` | as Add to ‹course› |
-| click a control | select; action bar: **Add to ‹course›** (append), **Remove from ‹course›** (every visit), **Reset number position**, **Radio** / **Radio off** (SRR swap offer as legacy), **Edit description**, **Delete control**; a start / finish not used by the course offers **Use as start / finish for ‹course›** (`setRole`) | `setStructure(prev)`; radio is not undoable (as legacy) |
+| click a control | select; action bar: **Add to ‹course›** (append; left out where it would repeat the control, above), **Remove from ‹course›** (one visit, `removeOneVisit`: the row picked in the sequence list, else the control's last visit on the displayed path; a control visited only in alternatives not shown loses those), **Reset number position**, **Radio** / **Radio off** (SRR swap offer as legacy), **Edit description**, **Delete control**; a start / finish not used by the course offers **Use as start / finish for ‹course›** (`setRole`) | `setStructure(prev)`; radio is not undoable (as legacy) |
 | drag a control | one `control.update { xpos, ypos, autoDescribe: true }` on release (none after Escape or a mouseleave, §3); affects-chip "Affects: …" for shared controls; during the drag the layer follows at the worker's rate (`map-rendering.md` §5.2 "Engine", F20) | `control.update` with the old position and description |
 | drag a number | `course.setControlLabelOffset` on release (none after Escape or a mouseleave, §3) | the previous offset |
 | Delete / Backspace, **Delete control** | confirm, `control.delete` (the server cascades it out of every structure) | `control.restore` + `setStructure(before)` for every course that held it (read with `course.detail` before the delete) |
 | **Edit description** | modal `ControlDescriptionEditor` → `control.update { description }` | the previous description |
 | after a move of a hand-described control | one *Suggested: …* row in the action bar (`control.suggestDescription`) | the previous description |
-| inspector ↑ / ↓, drag a row | `setStructure(moveVisit)` | `setStructure(prev)` |
+| inspector ↑ / ↓, drag a row | `setStructure(moveVisit)` (refused where it would put a control right after itself) | `setStructure(prev)` |
 | inspector ✕ | `setStructure(removeVisit)` (that visit) | `setStructure(prev)` |
 | inspector code | inline edit → `control.update { codes }` | the previous codes |
 | visit order | `setStructure({ orderMode })` | `setStructure(prev)` |
