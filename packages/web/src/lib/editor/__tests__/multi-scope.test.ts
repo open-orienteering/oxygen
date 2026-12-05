@@ -36,10 +36,11 @@ describe("multi-selection scope", () => {
     expect(toggleEntry([ALL, named([2])], "courses", 1, every)).toEqual([ALL, named([2, 1])]);
   });
 
-  it("an on course box takes it off every member; an All courses member names every course and class but that one", () => {
+  it("an on course box takes it off every member; an All courses member names every course but that one and no class", () => {
     expect(toggleEntry([named([1, 2]), named([1], [10])], "courses", 1, every)).toEqual([named([2]), named([], [10])]);
-    expect(toggleEntry([ALL, named([1])], "courses", 1, every)).toEqual([named([2, 3], [10, 11]), named([])]);
-    expect(toggleEntry([ALL, named([], [10])], "classes", 10, every)).toEqual([named([1, 2, 3], [11]), named([])]);
+    // No class named: a class's course would come back through the union (scopeCourses).
+    expect(toggleEntry([ALL, named([1])], "courses", 1, every)).toEqual([named([2, 3]), named([])]);
+    expect(toggleEntry([ALL, named([], [10])], "classes", 10, every)).toEqual([named([1, 2, 3]), named([])]);
   });
 
   it("sameScope ignores list order", () => {

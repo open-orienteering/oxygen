@@ -1654,11 +1654,18 @@ another editor), except a duplicate's copies until the list has them.
   it off every member, any other click puts it on every member, each
   member's other courses and classes kept: *All courses* off parks every
   member (as the single box does, with the same notice), on sets every
-  member to `{ all: true }`; a course or class taken off a member on
-  *All courses* leaves that member named on every course and class but
-  that one (so it no longer follows courses made later). Only the members
-  whose scope changed are written (`updateObjects`), one batch, one undo
-  entry; the boxes show the click at once and drop it when a write fails.
+  member to `{ all: true }`; a course taken off a member on *All
+  courses* leaves that member named on every course but that one and on
+  no class (so it no longer follows courses made later; a named class
+  would bring its course back, the scope being a union), and a class
+  taken off such a member leaves it on every course, that class's
+  included. Only the members whose scope changed are written
+  (`updateObjects`), one batch, one undo entry; the boxes show the click
+  at once and drop it when a write fails, are off while a write is in
+  flight and until the course and class lists have loaded, and give the
+  focus back so `Ctrl+Z`, `Delete` and `Ctrl+D` work at once. A member
+  taken off the course in view stays selected (as a single object does),
+  so the box can be ticked again.
 - Not for a multi-selection: copy, cut and paste (the clipboard holds one
   object, §7 "Duplicate, copy, cut, paste"), the lasso (controls only),
   transform handles and the knob, and Layout mode's page objects.

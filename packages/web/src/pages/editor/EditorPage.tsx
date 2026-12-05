@@ -2931,6 +2931,7 @@ export function EditorPage() {
     <ObjectMultiSection objects={shownMulti()} busy={pendingOps > 0}
       courses={courseOptions}
       classes={(classes.data ?? []).map((c) => ({ id: c.id, name: c.name }))}
+      listsReady={courses.data !== undefined && classes.data !== undefined}
       resetKey={styleReset}
       onScopeAll={(next) => {
         // Only the members whose scope the click changed are written: one batch, one undo entry.

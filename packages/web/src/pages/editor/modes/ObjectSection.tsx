@@ -391,10 +391,12 @@ function ScopeEditor({ scope, courses, classes, onScope }: {
  * first object's values), the scope they share (which courses and classes they appear in), *Duplicate* and *Delete*.
  * Each action is one undo entry; the page writes.
  */
-export function ObjectMultiSection({ objects, courses, classes, onStyleAll, onScopeAll, resetKey, onDuplicate, onDelete, busy }: {
+export function ObjectMultiSection({ objects, courses, classes, listsReady, onStyleAll, onScopeAll, resetKey, onDuplicate, onDelete, busy }: {
   objects: readonly Obj[];
   courses: ObjectSectionProps["courses"];
   classes: ObjectSectionProps["classes"];
+  /** The course and class lists have loaded: until then the scope boxes are off (an *All courses* member's expansion needs them). */
+  listsReady: boolean;
   /** The props the first object would get from the edit; the page applies the difference to all of them. */
   onStyleAll: (next: Props) => void;
   /** Each member's scope after a click, in the members' order; the page writes the ones that changed. */
@@ -423,7 +425,7 @@ export function ObjectMultiSection({ objects, courses, classes, onStyleAll, onSc
           onChange={(next) => { if (next.props) onStyleAll(next.props as Props); }}
         />
       )}
-      <MultiScopeEditor objects={objects} courses={courses} classes={classes} onScopeAll={onScopeAll} resetKey={resetKey} />
+      <MultiScopeEditor objects={objects} courses={courses} classes={classes} onScopeAll={onScopeAll} resetKey={resetKey} disabled={busy || !listsReady} />
       <button type="button" data-testid="editor-object-multi-duplicate" disabled={busy} onClick={onDuplicate} className={`${btn} border-slate-200 text-slate-700 hover:bg-slate-50`}>
         {t("objectsDuplicate", { count: objects.length })}
       </button>
@@ -437,11 +439,12 @@ export function ObjectMultiSection({ objects, courses, classes, onStyleAll, onSc
 /**
  * The scope boxes of a multi-selection (docs/course-editor.md §7 "Multi-selection"): as the single object's, each box
  * on when every member is on it and mixed (indeterminate) when some are (`lib/editor/multi-scope.ts`); a click sets
- * it on every member. Optimistic until the members' tokens change.
+ * it on every member. Optimistic until the members' tokens change; off while a write is in flight (a second click
+ * would start from scopes the page has not seen yet). A click leaves the focus on the map's keys (Ctrl+Z, Delete).
  */
-function MultiScopeEditor({ objects, courses, classes, onScopeAll, resetKey }: {
+function MultiScopeEditor({ objects, courses, classes, onScopeAll, resetKey, disabled }: {
   objects: readonly Obj[]; courses: ObjectSectionProps["courses"]; classes: ObjectSectionProps["classes"];
-  onScopeAll: (next: Scope[]) => void; resetKey?: number;
+  onScopeAll: (next: Scope[]) => void; resetKey?: number; disabled: boolean;
 }) {
   const { t } = useTranslation("editor");
   const versions = objects.map((o) => `${o.id}:${o.version}`).join(",");
@@ -452,7 +455,8 @@ function MultiScopeEditor({ objects, courses, classes, onScopeAll, resetKey }: {
   const apply = (next: Scope[]) => { setPending({ versions, scopes: next }); onScopeAll(next); };
   const all = allState(scopes);
   const box = (testId: string, state: TriState, onChange: () => void) => (
-    <input type="checkbox" data-testid={testId} data-state={state} checked={state === "on"} ref={indeterminate(state === "some")} onChange={onChange} />
+    <input type="checkbox" data-testid={testId} data-state={state} checked={state === "on"} disabled={disabled} ref={indeterminate(state === "some")}
+      onChange={(e) => { e.currentTarget.blur(); onChange(); }} />
   );
   const entry = (key: ScopeKey, c: { id: number; name: string }, prefix: string) => (
     <label key={`${key}${c.id}`} className="flex items-center gap-1.5">

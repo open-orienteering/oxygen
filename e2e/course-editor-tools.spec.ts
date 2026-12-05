@@ -1176,7 +1176,6 @@ test.describe("J16: object multi-selection", () => {
       await courseBox.click();
       for (const row of [rowA, rowB]) await expect.poll(() => scopeOf(row), { timeout: 15000 }).toEqual({ courses: [courseId], classes: [] });
       await expect(courseBox).toHaveAttribute("data-state", "on");
-      await courseBox.blur();
       await page.keyboard.press("Control+z");
       for (const row of [rowA, rowB]) await expect.poll(() => scopeOf(row), { timeout: 15000 }).toEqual({ courses: [], classes: [] });
       await allBox.click();

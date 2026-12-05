@@ -39,8 +39,9 @@ export function toggleAll(scopes: readonly Scope[]): Scope[] {
 }
 
 /**
- * A course's or class's box clicked. Taking it off a member on *All courses* names every course and class but that
- * one; putting it on such a member changes nothing.
+ * A course's or class's box clicked. Taking it off a member on *All courses* names every course but that one and no
+ * class (a scope is a union: a named class would bring its course back); a class taken off such a member therefore
+ * leaves it on every course, that class's included. Putting a box on such a member changes nothing.
  */
 export function toggleEntry(
   scopes: readonly Scope[], key: ScopeKey, id: number, every: { courses: readonly number[]; classes: readonly number[] },
@@ -48,7 +49,7 @@ export function toggleEntry(
   const remove = entryState(scopes, key, id) === "on";
   return scopes.map((s) => {
     if (remove) {
-      const named = isAll(s) ? { courses: [...every.courses], classes: [...every.classes] } : s;
+      const named = isAll(s) ? { courses: [...every.courses], classes: [] } : s;
       return { ...named, [key]: named[key].filter((x) => x !== id) };
     }
     if (isAll(s) || s[key].includes(id)) return s;
