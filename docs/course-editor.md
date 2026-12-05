@@ -1642,6 +1642,30 @@ another editor), except a duplicate's copies until the list has them.
   the first member's values; an edit sets that one field on every member
   (`propsDiff` / `applyPropsDiff`: the other props stay each object's
   own), one batch, one undo entry.
+- **Scope** (`editor-object-multi-scope`; user 2026-12-05: "if I select
+  more than one graphical object … be able to control [the courses]
+  from there as well"): the single object's scope editor across the
+  members (`lib/editor/multi-scope.ts`). Each box (*All courses*
+  `editor-object-multi-scope-all`, a course `-course-<id>`, a class
+  `-class-<id>`; `data-state` `on` / `off` / `some`) is ticked when every
+  member is on it and indeterminate when some are; a member on *All
+  courses* counts as on every course and class. The course list shows
+  unless every member is on *All courses*. A click on a ticked box takes
+  it off every member, any other click puts it on every member, each
+  member's other courses and classes kept: *All courses* off parks every
+  member (as the single box does, with the same notice), on sets every
+  member to `{ all: true }`; a course taken off a member on *All
+  courses* leaves that member named on every course but that one and on
+  no class (so it no longer follows courses made later; a named class
+  would bring its course back, the scope being a union), and a class
+  taken off such a member leaves it on every course, that class's
+  included. Only the members whose scope changed are written
+  (`updateObjects`), one batch, one undo entry; the boxes show the click
+  at once and drop it when a write fails, are off while a write is in
+  flight and until the course and class lists have loaded, and give the
+  focus back so `Ctrl+Z`, `Delete` and `Ctrl+D` work at once. A member
+  taken off the course in view stays selected (as a single object does),
+  so the box can be ticked again.
 - Not for a multi-selection: copy, cut and paste (the clipboard holds one
   object, §7 "Duplicate, copy, cut, paste"), the lasso (controls only),
   transform handles and the knob, and Layout mode's page objects.
@@ -3511,7 +3535,8 @@ whose poll ran meanwhile simply does not conflict (decision log, D10).
 | unit | `lib/editor/__tests__/clipboard.test.ts`, `lib/editor/__tests__/write-client.test.ts` (`createObjects`) | §7 "Duplicate, copy, cut, paste" |
 | unit / E2E | `lib/editor/__tests__/style-fields.test.ts`, `clipboard.test.ts`; `e2e/course-editor-tools.spec.ts` (the J7 test) | J15 "Cut out graphics below": on writes `knockout: true`, off removes the key; duplicate, copy, both pastes and storage keep it; in the browser the checkbox writes and clears `props.knockout` |
 | unit | `lib/editor/__tests__/state.test.ts` (J16), `pages/editor/__tests__/bindings.test.ts` "object multi-selection (J16…)", `lib/editor/__tests__/write-client.test.ts` (`updateObjects`, `deleteObjects`), `lib/editor/__tests__/style-fields.test.ts` (`propsDiff`, J18) | §7 "Multi-selection" (J18) |
-| E2E | `e2e/course-editor-tools.spec.ts` "J16: object multi-selection" (`chromium`) | §7 "Multi-selection" |
+| unit | `lib/editor/__tests__/multi-scope.test.ts` | §7 "Multi-selection", scope |
+| E2E | `e2e/course-editor-tools.spec.ts` "J16: object multi-selection" (`chromium`; scope boxes included) | §7 "Multi-selection" |
 | E2E | `e2e/course-editor-tools.spec.ts` "J18: hide the attached control's circle and number" (`chromium`) | §7 "Attached objects" |
 | E2E | `e2e/course-editor-tools.spec.ts` "J19: cut along the graphic's outline" (`chromium`) | `map-rendering.md` §4.11 |
 | E2E | `e2e/course-editor-tools.spec.ts` "J12: duplicate, copy, cut, paste" (`chromium`) | §7 "Duplicate, copy, cut, paste" |
