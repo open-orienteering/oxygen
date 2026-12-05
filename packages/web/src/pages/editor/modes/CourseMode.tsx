@@ -41,6 +41,8 @@ export interface CourseSectionProps {
   /** `seqIndex`: the visit's row, for a control picked in the list (a control visited twice has two). */
   onSelectRow: (id: number, seqIndex?: number) => void;
   selectedControlId: number | null;
+  /** The visit row the selection was picked from: only it is lit when the control is visited twice. */
+  pickedSeq?: number | null;
   radioIds: ReadonlySet<number>;
   /** The course's description instructions as the sheet prints them (specials anchored off the course left out). */
   instructions: Instructions;
@@ -106,7 +108,7 @@ export function CourseSection(p: CourseSectionProps) {
               const isControl = row.kind === "control";
               // §12: a loop's repeated anchor visit is no item — no drag, no ↑ / ↓, no ✕.
               const movable = isControl && !row.path.anchorVisit;
-              const selected = row.id === p.selectedControlId;
+              const selected = row.id === p.selectedControlId && (p.pickedSeq == null || row.seqIndex === p.pickedSeq);
               const part = parts.get(i);
               const blocks = p.variation ? (p.blocks ?? []).filter((b) => b.afterRow === i) : [];
               return [

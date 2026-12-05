@@ -43,6 +43,12 @@ control twice in a row …" and the free-order test.
 
 ## Not covered
 
-Removing the control between two visits (A B A → A A) and switching an
-ordered course with a return to free order are not refused; the course
-then holds a repeat, and every other edit still works on it.
+Removing the control between two visits (A B A → A A, also by removing
+an alternative, toggling a loop or changing the start / finish) and
+switching an ordered course with a return to free order are not refused;
+the course then holds a repeat, and every other edit still works on it.
+The legacy Courses page's free-text control list (`31;31;32`) is not
+checked, and the server has no rule either: both stay as they were.
+
+**Delete control** (Delete key) deletes the site, so every visit of it
+goes, as before.

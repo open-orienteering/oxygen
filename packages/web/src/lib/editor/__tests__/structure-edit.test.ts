@@ -291,6 +291,14 @@ describe("no repeated control (docs/course-editor.md §4)", () => {
     // A loop returns to its anchor: no repeat, unless a petal ends on the anchor.
     expect(repeatCount(mk("ordered", 1, 31, g("b", [[41], [42]], true), 31, 9))).toBe(0);
     expect(repeatCount(mk("ordered", 1, 31, g("b", [[41, 31], [42]], true), 31, 9))).toBeGreaterThan(0);
+    // One drawn petal has no anchor visit after it: 31 41 31 32 is a later return.
+    expect(repeatCount(mk("ordered", 1, 31, g("b", [[41, 31], []], true), 32, 9))).toBe(0);
+  });
+
+  it("a move into an alternative that would repeat a control is refused", () => {
+    // 31 [41 | 32] 33 32: the top-level 32 moved into B would follow B's own 32.
+    const s = mk("ordered", 1, 31, g("v", [[41], [32]]), 33, 32, 9);
+    expect(moveToAlternative(s, 3, "v", "B", kindOf)).toBe(s);
   });
 
   it("a structure that already repeats a control still takes other edits", () => {

@@ -481,8 +481,13 @@ nothing (`applyStructure`); for an add or a move the page says so
 (`editor-error`: *Not done: the control would come twice in a row, or
 twice in a free-order course*). The action bar leaves out **Add to
 ‹course›** on a control where appending would repeat it (`canAppend`).
-Removing the control between two visits (A B A → A A), or switching an
-ordered course with a return to free order, is not refused.
+*Add to ‹course›* on a multi-selection skips the controls that would
+repeat (the message shows when none is added). Not refused: removing the
+control between two visits (A B A → A A, also by `removeAlternative`,
+`setLoop` or `setRole`), switching an ordered course with a return to free
+order (the free-order count also counts a control in two alternatives of a
+fork), and the legacy Courses page's free-text control list, which the
+server takes as typed.
 
 | Gesture / entry | Write | Undo |
 |---|---|---|
@@ -506,7 +511,7 @@ ordered course with a return to free order, is not refused.
 | `Delete` / `Backspace` with a focused bend | `setStructure(setLegProps { bends })` without it | `setStructure(prev)` |
 | `A` → **Corridor on selected leg** (`C`) | `setStructure(setLegProps { corridor })` with the default corridor | `setStructure(prev)` |
 | Insert into course | create + `setStructure(insertSite)` | as Add to ‹course› |
-| click a control | select; action bar: **Add to ‹course›** (append; left out where it would repeat the control, above), **Remove from ‹course›** (one visit, `removeOneVisit`: the row picked in the sequence list, else the control's last visit on the displayed path; a control visited only in alternatives not shown loses those), **Reset number position**, **Radio** / **Radio off** (SRR swap offer as legacy), **Edit description**, **Delete control**; a start / finish not used by the course offers **Use as start / finish for ‹course›** (`setRole`) | `setStructure(prev)`; radio is not undoable (as legacy) |
+| click a control | select; action bar: **Add to ‹course›** (append; left out where it would repeat the control, above), **Remove from ‹course›** (one visit, `removeOneVisit`: the row picked in the sequence list — only that row is lit; the pick lapses with a map pick, another selection, or any change of the course's structure version, view or shown alternatives — else the control's last visit on the displayed path; a control visited only in alternatives not shown loses those), **Reset number position**, **Radio** / **Radio off** (SRR swap offer as legacy), **Edit description**, **Delete control**; a start / finish not used by the course offers **Use as start / finish for ‹course›** (`setRole`) | `setStructure(prev)`; radio is not undoable (as legacy) |
 | drag a control | one `control.update { xpos, ypos, autoDescribe: true }` on release (none after Escape or a mouseleave, §3); affects-chip "Affects: …" for shared controls; during the drag the layer follows at the worker's rate (`map-rendering.md` §5.2 "Engine", F20) | `control.update` with the old position and description |
 | drag a number | `course.setControlLabelOffset` on release (none after Escape or a mouseleave, §3) | the previous offset |
 | Delete / Backspace, **Delete control** | confirm, `control.delete` (the server cascades it out of every structure) | `control.restore` + `setStructure(before)` for every course that held it (read with `course.detail` before the delete) |

@@ -116,7 +116,8 @@ function edit(s: Structure, items: Item[]): Structure {
  * sequence, each plain alternative from the anchor through its controls to
  * the next item (an empty one is the straight leg anchor → next), each
  * loop petal from the anchor through its controls back to the anchor's
- * repeated visit or on to the next item (the anchor's return, §12).
+ * repeated visit (only between two drawn petals, as `course.pathOfOrders`)
+ * or on to the next item (the anchor's return, §12).
  */
 function legPairs(items: readonly Item[]): Array<[number, number]> {
   const out: Array<[number, number]> = [];
@@ -130,6 +131,7 @@ function legPairs(items: readonly Item[]): Array<[number, number]> {
     }
     const anchor = tails;
     const next: number[] = [];
+    const drawn = item.alternatives.filter((a) => a.items.length > 0).length;
     for (const alt of item.alternatives) {
       if (alt.items.length === 0) {
         if (!item.loop) next.push(...anchor);
@@ -140,7 +142,7 @@ function legPairs(items: readonly Item[]): Array<[number, number]> {
         chain(prev, c.siteId);
         prev = [c.siteId];
       }
-      if (item.loop) for (const a of anchor) chain(prev, a);
+      if (item.loop && drawn > 1) for (const a of anchor) chain(prev, a);
       next.push(...prev);
     }
     tails = next.length > 0 ? [...new Set(next)] : anchor;

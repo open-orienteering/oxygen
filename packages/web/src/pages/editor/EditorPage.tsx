@@ -185,9 +185,12 @@ export function EditorPage() {
 
   const [pendingOps, setPendingOps] = useState(0);
   const [errorMsg, setErrorMsg] = useState<string | null>(null);
-  /** The sequence-list row the selected control was picked from (§4: *Remove from course* takes that visit). */
-  const selectedRow = useRef<{ id: number; seqIndex: number } | null>(null);
-  useEffect(() => { if (selectedRow.current && selectedRow.current.id !== state.selectedControlId) selectedRow.current = null; }, [state.selectedControlId]);
+  /**
+   * The sequence-list row the selected control was picked from (§4: *Remove from course* takes that visit), with
+   * the path it was picked on (`key`: course, structure version, view and shown alternatives). It counts only while
+   * the same control is selected on the same path; a map pick of the control drops it.
+   */
+  const [pickedRow, setPickedRow] = useState<{ id: number; seqIndex: number; key: string } | null>(null);
   const [notice, setNotice] = useState<Notice | null>(null);
   const [lastMovedId, setLastMovedId] = useState<number | null>(null);
   const [radioSwapOffer, setRadioSwapOffer] = useState<{ controlId: number; from: string; to: number; series: string } | null>(null);
@@ -311,6 +314,10 @@ export function EditorPage() {
     const variant = state.view === "variant" ? variants.find((v) => v.key === state.variantKey) : undefined;
     return variant ? variant.orders : courseViewOrders(structure, state.activeAlternatives);
   }, [structure, hasGroups, state.view, state.variantKey, state.activeAlternatives, variants]);
+  /** The displayed path's identity (§4 *Remove from course*): a row index means the same visit only on it. */
+  const structureVersion = structure && local && structure === local.structure ? local.version : (detail.data?.version ?? null);
+  const pathKey = `${state.selectedCourseId}|${structureVersion}|${state.view}|${JSON.stringify(orders ?? null)}`;
+  const pickedSeq = pickedRow && pickedRow.id === state.selectedControlId && pickedRow.key === pathKey ? pickedRow.seqIndex : null;
   /**
    * The variant Class view and Layout mode draw a root as (F8; course-editor.md §12, course-print.md §4.6):
    * the remembered key while the structure has it, else the first — a root prints only as its variants.
@@ -919,6 +926,7 @@ export function EditorPage() {
 
   const handleSelect = useCallback((idStr: string | null) => {
     setRadioSwapOffer(null);
+    setPickedRow(null);
     const id = idStr === null ? null : parseInt(idStr, 10);
     if (id === null || !Number.isNaN(id)) dispatch({ type: "select", id });
   }, []);
@@ -2249,7 +2257,7 @@ export function EditorPage() {
         // One visit (§4): the row picked in the sequence list, else the control's last visit.
         removeFromCourse: () => {
           if (sel === null) return;
-          const row = selectedRow.current?.id === sel ? selectedRow.current.seqIndex : null;
+          const row = pickedSeq;
           void applyStructure((s) => removeOneVisit(s, sel, row, kindOf, latest.current.orders), { positional: row !== null });
         },
         resetLabel,
@@ -2263,7 +2271,7 @@ export function EditorPage() {
     );
   }, [state.tool.kind, state.selectedControlId, state.phantom, coordsById, kindOf, sequenceIds, ends, selectedCourse, structure, controlRowsById,
     radioSwapOffer, controlList.data, pendingOps, createControl, createRoleControl, applyStructure, resetLabel, handleRadio,
-    confirmSwap, declineSwap, handleDelete, tc, isMark, memberIds, explicit]);
+    confirmSwap, declineSwap, handleDelete, tc, isMark, memberIds, explicit, pickedSeq]);
 
   const contextInfo = useMemo(() => {
     const sel = state.selectedControlId;
@@ -2842,7 +2850,8 @@ export function EditorPage() {
 
   const bulkAddToCourse = useCallback(() => {
     const ids = state.multi;
-    void applyStructure((s) => ids.reduce((acc, id) => (kindOf(id) === "control" ? appendSite(acc, id, kindOf) : acc), s));
+    // A control that would repeat (§4) is skipped; when none is added, the page says why.
+    void applyStructure((s) => ids.reduce((acc, id) => (kindOf(id) === "control" ? appendSite(acc, id, kindOf) : acc), s), { refusal: "repeatRefused" });
   }, [state.multi, applyStructure, kindOf]);
   const bulkRadio = useCallback(() => {
     const ids = state.multi.filter((id) => kindOf(id) === "control");
@@ -2906,7 +2915,8 @@ export function EditorPage() {
       onMove={(from, to) => void applyStructure((s) => moveVisit(s, from, to, kindOf, latest.current.orders), { positional: true, refusal: "repeatRefused" })}
       onRemove={(seqIndex) => void applyStructure((s) => removeVisit(s, seqIndex, kindOf, latest.current.orders), { positional: true })}
       onEditCode={handleEditCode}
-      onSelectRow={(id, seqIndex) => { selectedRow.current = seqIndex !== undefined ? { id, seqIndex } : null; dispatch({ type: "select", id }); }}
+      onSelectRow={(id, seqIndex) => { setPickedRow(seqIndex !== undefined ? { id, seqIndex, key: pathKey } : null); dispatch({ type: "select", id }); }}
+      pickedSeq={pickedSeq}
       selectedControlId={state.selectedControlId}
       radioIds={radioIds}
       instructions={shownInstructions}
