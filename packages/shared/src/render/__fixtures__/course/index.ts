@@ -16,7 +16,7 @@ import type { DocumentColour } from "../../../map-document/header.js";
 import { courseLayer, courseRenderInput } from "../../../course/layer.js";
 import type { CourseDocumentContext, CourseLayer, CourseLayerInput, CourseSite, CourseStructure } from "../../../course/types.js";
 
-export const courseSceneNames = ["course-legs", "course-cuts", "course-objects", "course-sprint", "course-all-controls", "course-leg-styles", "course-corridor", "course-corridor-translucent", "course-exchange", "course-legs-curved", "course-graphics", "course-knockout"] as const;
+export const courseSceneNames = ["course-legs", "course-cuts", "course-objects", "course-sprint", "course-all-controls", "course-leg-styles", "course-corridor", "course-corridor-translucent", "course-exchange", "course-legs-curved", "course-graphics", "course-knockout", "course-knockout-veil"] as const;
 export type CourseSceneName = (typeof courseSceneNames)[number];
 
 export interface CourseScene {
@@ -256,7 +256,7 @@ function legsCurved(): CourseScene {
   return scene("course-legs-curved", base, { structure, sites, objects: [], appearance: {}, viewOptions: {} });
 }
 
-/** Graphic ids of `course-graphics` and `course-knockout` (bytes: `courseSceneGraphics`). */
+/** Graphic ids of `course-graphics`, `course-knockout` and `course-knockout-veil` (bytes: `courseSceneGraphics`). */
 export const SCENE_LUCKA = 1;
 export const SCENE_STRIPES = 2;
 
@@ -304,6 +304,32 @@ function knockout(): CourseScene {
   });
 }
 
+/**
+ * Keep clear of cut-outs (J21, J22; course-layer.md §3.6, §8.3): `course-knockout`'s map, overlay and luckas with
+ * the overlay on Multiply, a whole-sheet filter region "show only the 505" (clip, inverted) and a 68 % white-out
+ * veil, both flagged `exceptCutouts`. Outside lucka 31 the overlay shows the faded track only; through lucka 31's
+ * middle the whole map at full strength (green 406, the 505, the 106); lucka 32 cuts nothing, so its middle is
+ * filtered and veiled like the rest.
+ */
+function knockoutVeil(): CourseScene {
+  const base = new BaseMap("ISOM2017-2")
+    .add("406", area(0, 0, 50, 0, 50, 40, 0, 40))
+    .add("505", line(2, 16, 48, 24))
+    .add("106", line(4, 36, 46, 30));
+  const sites = [site("S", "start", 6, 6, "S1"), site("31", "control", 20, 20), site("32", "control", 38, 28), site("F", "finish", 42, 8, "F1")];
+  const sheet = [{ x: -1, y: -1 }, { x: 51, y: -1 }, { x: 51, y: 41 }, { x: -1, y: 41 }];
+  return scene("course-knockout-veil", base, {
+    structure: ordered(["S", "31", "32", "F"]), sites, appearance: {}, viewOptions: {},
+    objects: [
+      { id: "tracks", kind: "filter_region", geometry: sheet, props: { mode: "clip", symbols: [1], invert: true, exceptCutouts: true } },
+      { id: "veil", kind: "whiteout", geometry: sheet, props: { opacity: 0.68, exceptCutouts: true } },
+      { id: "overlay", kind: "image", geometry: [{ x: 0, y: 0 }, { x: 50, y: 40 }], props: { graphicId: SCENE_STRIPES, blend: "multiply" } },
+      { id: "lucka-31", kind: "image", geometry: [{ x: 12, y: 12 }, { x: 28, y: 28 }], props: { graphicId: SCENE_LUCKA, knockout: true } },
+      { id: "lucka-32", kind: "image", geometry: [{ x: 32, y: 22 }, { x: 44, y: 34 }], props: { graphicId: SCENE_LUCKA } },
+    ],
+  });
+}
+
 const builders: Record<CourseSceneName, () => CourseScene> = {
   "course-legs": legs,
   "course-cuts": cuts,
@@ -317,6 +343,7 @@ const builders: Record<CourseSceneName, () => CourseScene> = {
   "course-legs-curved": legsCurved,
   "course-graphics": graphics,
   "course-knockout": knockout,
+  "course-knockout-veil": knockoutVeil,
 };
 
 export function courseScene(name: CourseSceneName): CourseScene {

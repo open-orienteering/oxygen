@@ -267,6 +267,24 @@ test.describe("WebGL2 map backend — knockout images (arena path)", () => {
 });
 
 /**
+ * Keep clear of cut-outs (J21, J22; map-rendering.md §4.11): `course-knockout-veil` through the arena path, held to the
+ * image tier. A whole-sheet "show only the 505" region and a 68 % white-out veil, both keeping clear of lucka 31's
+ * footprint, under the overlay on Multiply. Probes, golden frame px: lucka 31's middle shows the map's light green at
+ * full strength (neither filtered nor veiled), lucka 32's middle the overlay's orange.
+ */
+test.describe("WebGL2 map backend — keep clear of cut-outs (arena path)", () => {
+  test("course-knockout-veil through the arena path matches the reference raster; the map is whole in lucka 31 only", async ({ page }, testInfo) => {
+    const { actual, golden } = await compareScene(page, testInfo, "course-knockout-veil", "arena", IMAGE_TIER_MAX_RATIO);
+    await expect(page.getByTestId("map-gl-canvas")).toHaveAttribute("data-path", "arena");
+    const px = (img: PNG, x: number, y: number) => Array.from(img.data.subarray((y * img.width + x) * 4, (y * img.width + x) * 4 + 3));
+    const near = (a: number[], b: number[]) => a.every((v, i) => Math.abs(v - b[i]) <= 8);
+    for (const [x, y] of [[230, 200], [372, 140], [60, 150], [140, 280]] as const) expect(near(px(actual, x, y), px(golden, x, y)), `pixel ${x},${y}`).toBe(true);
+    expect(near(px(actual, 230, 200), [194, 255, 179]), "the whole map through lucka 31").toBe(true);
+    expect(near(px(actual, 372, 140), [240, 140, 0]), "the overlay through lucka 32").toBe(true);
+  });
+});
+
+/**
  * Translucent corridor band (J13, course-layer.md §10.2): `course-corridor-translucent` through the arena path (its
  * band is an alpha pass), held to the arena tier's 1.5 % as `course-graphics` is — a course scene with hairline legs.
  */

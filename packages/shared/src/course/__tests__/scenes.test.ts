@@ -209,6 +209,19 @@ describe("course scenes", () => {
     expect(m.regions).toHaveLength(1);
   });
 
+  it("course-knockout-veil (J21, J22): the region and the veil keep clear of lucka 31's footprint only", () => {
+    const { scene } = run("course-knockout-veil");
+    expect(scene.layer.regions).toHaveLength(1);
+    const region = flattenRings(scene.layer.regions[0].path);
+    expect(region).toHaveLength(2);
+    expect(pointInRings(region, 20000, 20000)).toBe(false);
+    expect(pointInRings(region, 38000, 28000)).toBe(true);
+    expect(pointInRings(region, 5000, 5000)).toBe(true);
+    const veil = scene.layer.objects.find((o) => o.ref.kind === "object" && o.ref.id === "course-object:veil")!;
+    expect(veil.opacity).toBe(0.68);
+    expect(flattenRings(veil.path)).toEqual(region);
+  });
+
   it("course-corridor: one clip region, the map masked in the band and clear inside the corridors and the mouths, the course never masked", () => {
     const { scene, stream } = run("course-corridor");
     expect(scene.layer.regions.map((r) => [r.mode, r.symbols])).toEqual([["clip", "all"]]);
