@@ -3,6 +3,7 @@
 import { describe, expect, it } from "vitest";
 import { bandOpacity, courseLayer, courseRenderInput, legLine } from "../layer.js";
 import { courseObjectBodySchema } from "../objects.js";
+import { knockoutCutouts } from "../cutouts.js";
 import { courseDocumentContext } from "../context.js";
 import { SITES, layerInput, linear, site, sprintContext } from "./helpers.js";
 import { materialiseLibrary } from "../../symbol-library/index.js";
@@ -584,6 +585,117 @@ describe("knockout images (J15, docs/course-layer.md §3.6)", () => {
   it("is a strict image prop: other kinds refuse it", () => {
     expect(courseObjectBodySchema.safeParse({ kind: "image", geometry: [{ x: 0, y: 0 }, { x: 1, y: 1 }], props: { graphicId: 1, knockout: true } }).success).toBe(true);
     expect(courseObjectBodySchema.safeParse({ kind: "whiteout", geometry: [{ x: 0, y: 0 }, { x: 1, y: 0 }, { x: 0, y: 1 }], props: { knockout: true } }).success).toBe(false);
+  });
+});
+
+describe("keep clear of cut-outs (J21, J22; docs/course-layer.md §8.3, §3.6)", () => {
+  const sheet = [{ x: 0, y: -10 }, { x: 80, y: -10 }, { x: 80, y: 60 }, { x: 0, y: 60 }];
+  const region = (props: Record<string, unknown> = {}, geometry = sheet): CourseLayerObject =>
+    ({ id: "fr", kind: "filter_region", geometry, props: { mode: "clip", symbols: "all", exceptCutouts: true, ...props } }) as CourseLayerObject;
+  const hatch = (x: number, y: number, over: Record<string, unknown> = {}): CourseLayerObject =>
+    ({ id: `h${x}:${y}`, kind: "image", geometry: [{ x, y }, { x: x + 10, y: y + 10 }], props: { graphicId: 2, knockout: true }, ...over }) as CourseLayerObject;
+  const regionsOf = (objects: CourseLayerObject[]) => courseLayer(layerInput({ objects })).regions;
+  const inside = (r: { path: ReturnType<typeof makePath> }, xMm: number, yMm: number) => pointInRings(flattenRings(r.path), xMm * 1000, yMm * 1000);
+
+  it("a hatch wholly inside leaves one region with a hole at its footprint; mode, symbols and invert kept", () => {
+    const regions = regionsOf([region({ invert: true, symbols: [0] }), hatch(35, 5)]);
+    expect(regions).toHaveLength(1);
+    expect(regions[0]).toMatchObject({ mode: "clip", symbols: [0], invert: true });
+    expect(inside(regions[0], 40, 10)).toBe(false);
+    expect(inside(regions[0], 30, 10)).toBe(true);
+    // The hole is the footprint (the box inset 50 µm): just inside the box edge stays in the region.
+    expect(inside(regions[0], 35.02, 10)).toBe(true);
+    expect(inside(regions[0], 35.08, 10)).toBe(false);
+  });
+
+  it("the footprints equal the masks applyKnockouts cuts the overlay with", () => {
+    const overlay: CourseLayerObject = { id: "ov", kind: "image", geometry: [{ x: 0, y: 0 }, { x: 80, y: 60 }], props: { graphicId: 1 } };
+    const tri = [[0.5, 0, 1, 1, 0, 1]];
+    const turned = hatch(35, 5, { outline: tri, props: { graphicId: 2, knockout: true, rotationDeg: 30, flipH: true, crop: { x: 0, y: 0, width: 1, height: 0.8 } } });
+    const layer = courseLayer(layerInput({ objects: [overlay, turned] }));
+    const { stream } = symbolise({ ...courseRenderInput(isomDocument(), layer), fonts: fonts() });
+    const i = stream.passes.findIndex((p) => p.kind === "image" && p.graphicId === 1);
+    const masks = stream.masks![stream.maskIdx![i]].regions;
+    expect(knockoutCutouts(layer.objects).map((c) => c.path)).toEqual(masks);
+  });
+
+  it("overlapping hatches make one merged hole; a hatch across the edge a notch; a band of hatches splits the region", () => {
+    const merged = regionsOf([region(), hatch(30, 5), hatch(35, 5)]);
+    expect(merged).toHaveLength(1);
+    expect(flattenRings(merged[0].path)).toHaveLength(2);
+    expect(inside(merged[0], 32, 10)).toBe(false);
+    expect(inside(merged[0], 43, 10)).toBe(false);
+    const notch = regionsOf([region(), hatch(-5, 20)]);
+    expect(notch).toHaveLength(1);
+    expect(flattenRings(notch[0].path)).toHaveLength(1);
+    expect(inside(notch[0], 2, 25)).toBe(false);
+    expect(inside(notch[0], 2, 35)).toBe(true);
+    // A strip of overlapping 10 mm hatches across the whole sheet height cuts it in two.
+    const band = [-15, -6, 3, 12, 21, 30, 39, 48, 57].map((y) => hatch(35, y));
+    const split = regionsOf([region({ mode: "hide", symbols: [0] }), ...band]);
+    expect(split).toHaveLength(2);
+    for (const r of split) expect(r).toMatchObject({ mode: "hide", symbols: [0] });
+    expect(split.some((r) => inside(r, 10, 10))).toBe(true);
+    expect(split.some((r) => inside(r, 70, 10))).toBe(true);
+    expect(split.some((r) => inside(r, 40, 10))).toBe(false);
+  });
+
+  it("a region wholly covered goes; an unflagged region, or one no hatch meets, is today's region", () => {
+    expect(regionsOf([region({}, [{ x: 37, y: 7 }, { x: 43, y: 7 }, { x: 43, y: 13 }]), hatch(35, 5)])).toEqual([]);
+    const plain = regionsOf([region({ exceptCutouts: undefined })]);
+    expect(regionsOf([region({ exceptCutouts: undefined }), hatch(35, 5)])).toEqual(plain);
+    expect(regionsOf([region()])).toEqual(plain);
+    const far = [{ x: 60, y: 40 }, { x: 70, y: 40 }, { x: 70, y: 50 }];
+    expect(regionsOf([region({}, far), hatch(35, 5)])).toEqual(regionsOf([region({ exceptCutouts: undefined }, far)]));
+  });
+
+  it("only knockout images drawn in this layer count: not a plain image, not an attached one whose control is not drawn", () => {
+    const plain = regionsOf([region()]);
+    expect(regionsOf([region(), hatch(35, 5, { props: { graphicId: 2 } })])).toEqual(plain);
+    expect(regionsOf([region(), hatch(35, 5, { attach: { controlId: "99", at: { x: 40, y: 10 } } })])).toEqual(plain);
+    // Attached to 31 (at (40, 10)) when it was at (30, 0): drawn 10 mm right and up.
+    const moved = regionsOf([region(), hatch(25, -5, { attach: { controlId: "31", at: { x: 30, y: 0 } } })]);
+    expect(inside(moved[0], 40, 10)).toBe(false);
+    expect(inside(moved[0], 30, 0)).toBe(true);
+  });
+
+  it("hide mode: an object wholly inside a hatch is kept; one crossing what remains is dropped", () => {
+    // The 516 runs x = 25 mm, y = 0…20.
+    const covering = hatch(20, -2, { geometry: [{ x: 20, y: -2 }, { x: 30, y: 22 }] });
+    const keep = symbolise({ ...courseRenderInput(isomDocument(), courseLayer(layerInput({ objects: [region({ mode: "hide" }), covering] }))), fonts: fonts() });
+    expect(keep.hidden).toEqual([]);
+    const part = symbolise({ ...courseRenderInput(isomDocument(), courseLayer(layerInput({ objects: [region({ mode: "hide" }), hatch(20, 5)] }))), fonts: fonts() });
+    expect(part.hidden).toEqual([0]);
+  });
+
+  it("is a strict prop of filter_region (J21) and whiteout (J22) only", () => {
+    const tri = [{ x: 0, y: 0 }, { x: 1, y: 0 }, { x: 0, y: 1 }];
+    expect(courseObjectBodySchema.safeParse({ kind: "filter_region", geometry: tri, props: { mode: "clip", symbols: "all", exceptCutouts: true } }).success).toBe(true);
+    expect(courseObjectBodySchema.safeParse({ kind: "whiteout", geometry: tri, props: { exceptCutouts: true } }).success).toBe(true);
+    expect(courseObjectBodySchema.safeParse({ kind: "oob_area", geometry: tri, props: { exceptCutouts: true } }).success).toBe(false);
+    expect(courseObjectBodySchema.safeParse({ kind: "image", geometry: [{ x: 0, y: 0 }, { x: 1, y: 1 }], props: { graphicId: 1, exceptCutouts: true } }).success).toBe(false);
+  });
+
+  it("J22: a flagged white-out draws with holes at the footprints, opacity and ref kept; unflagged it is unchanged", () => {
+    const veil = (props: Record<string, unknown>): CourseLayerObject => ({ id: "w", kind: "whiteout", geometry: sheet, props: { opacity: 0.68, ...props } }) as CourseLayerObject;
+    const of = (objects: CourseLayerObject[]) => courseLayer(layerInput({ objects })).objects.filter((o) => o.ref.kind === "object" && o.ref.id === "course-object:w");
+    const [plain] = of([veil({}), hatch(35, 5)]);
+    expect(of([veil({})])).toEqual([plain]);
+    const [holed] = of([veil({ exceptCutouts: true }), hatch(35, 5)]);
+    expect(holed).toMatchObject({ symbolIdx: plain.symbolIdx, opacity: 0.68 });
+    expect(inside(holed, 40, 10)).toBe(false);
+    expect(inside(holed, 30, 10)).toBe(true);
+    // Split in two: still one object, both pieces drawn; wholly covered: nothing drawn.
+    const band = [-15, -6, 3, 12, 21, 30, 39, 48, 57].map((y) => hatch(35, y));
+    const split = of([veil({ exceptCutouts: true }), ...band]);
+    expect(split).toHaveLength(1);
+    expect(inside(split[0], 10, 10) && inside(split[0], 70, 10)).toBe(true);
+    expect(of([{ ...veil({ exceptCutouts: true }), geometry: [{ x: 37, y: 7 }, { x: 43, y: 7 }, { x: 43, y: 13 }] } as CourseLayerObject, hatch(35, 5)])).toEqual([]);
+    // A curved white-out is flattened before the cut.
+    const curved = { ...veil({ exceptCutouts: true }), geometry: [{ x: 0, y: -10 }, { x: 80, y: -10, hIn: { x: -20, y: -10 } }, { x: 80, y: 60 }, { x: 0, y: 60 }] } as CourseLayerObject;
+    const [c] = of([curved, hatch(35, 5)]);
+    expect(inside(c, 40, 10)).toBe(false);
+    expect(inside(c, 30, 10)).toBe(true);
   });
 });
 

@@ -20,7 +20,7 @@ export interface StyleFieldsProps<P extends StyleValue> {
   /** The box (image): size and crop edit it. */
   geometry?: readonly Pt[];
   /** `lock`: the aspect-lock checkbox with the size fields (default shown; Layout's rectangle has none, J8). */
-  show: { blend?: boolean; rotation?: boolean; flip?: boolean; size?: boolean; crop?: boolean; lock?: boolean; knockout?: boolean };
+  show: { blend?: boolean; rotation?: boolean; flip?: boolean; size?: boolean; crop?: boolean; lock?: boolean; knockout?: boolean; exceptCutouts?: boolean };
   aspectLock: boolean;
   onAspectLock: () => void;
   /** One write: the next props (style), the next geometry (size), or both (crop). */
@@ -70,6 +70,11 @@ export function StyleFields<P extends StyleValue>(p: StyleFieldsProps<P>) {
       {p.show.knockout && (
         <label className="flex items-center gap-1 text-[11px] text-slate-600" title={t("styleKnockoutHint")}>
           <input type="checkbox" data-testid={id("knockout")} checked={!!v.knockout} onChange={(e) => set({ knockout: e.target.checked })} />{t("styleKnockout")}
+        </label>
+      )}
+      {p.show.exceptCutouts && (
+        <label className="flex items-center gap-1 text-[11px] text-slate-600" title={t("styleExceptCutoutsHint")}>
+          <input type="checkbox" data-testid={id("except-cutouts")} checked={!!v.exceptCutouts} onChange={(e) => set({ exceptCutouts: e.target.checked })} />{t("styleExceptCutouts")}
         </label>
       )}
       {p.show.size && box && p.geometry && (

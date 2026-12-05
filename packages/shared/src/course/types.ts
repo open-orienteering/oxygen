@@ -221,6 +221,8 @@ export interface CourseFilterRegion {
   symbols: FilterRegion["symbols"];
   /** Complement of `symbols`: "show only these symbols inside". */
   invert?: boolean;
+  /** J21: the footprints of the knockout images drawn in this layer are taken out of the region (§8.3). */
+  exceptCutouts?: boolean;
 }
 
 /** `corridor`: a corridor's edge (§10.2), id `<courseId>:<leg index>`. */

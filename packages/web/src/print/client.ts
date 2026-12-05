@@ -44,8 +44,10 @@ import type { PrintFace, PrintWorkerNeed, PrintWorkerRequest, PrintWorkerRespons
  * cut the images below them; a version-5 job is `notStored` likewise. 7 (J18,
  * J19): an attached image may hide its control's circle and number, and a
  * knockout cuts by its graphic's outline; a version-6 job is `notStored`.
+ * 8 (J21, J22): regions and white-outs keep clear of cut-outs; a version-7
+ * job is `notStored` likewise.
  */
-export const DEVICE_PRINT_JOB_VERSION = 7;
+export const DEVICE_PRINT_JOB_VERSION = 8;
 /** An idle print worker is terminated after this long (its decoded document is large). */
 export const PRINT_WORKER_IDLE_MS = 60_000;
 /**

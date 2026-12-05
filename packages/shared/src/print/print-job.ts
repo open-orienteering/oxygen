@@ -32,9 +32,12 @@ import { type PrintPatch, prepareDocument } from "./prepared-document.js";
  * overlay whole over the hatches' openings. 7 (J18, J19): an attached image
  * may hide its control's circle and number, and a knockout image cuts by its
  * graphic's outline (the objects carry it) — a version-6 host would draw the
- * hidden circles and numbers and cut by the box.
+ * hidden circles and numbers and cut by the box. 8 (J21, J22): a filter
+ * region or white-out may keep clear of the knockout images' footprints
+ * (`exceptCutouts`) — a version-7 host would let the region act inside the
+ * hatches and draw the white-out over them.
  */
-export const PRINT_JOB_VERSION = 7;
+export const PRINT_JOB_VERSION = 8;
 
 export type PrintJobGraphicMime = "image/png" | "image/svg+xml";
 

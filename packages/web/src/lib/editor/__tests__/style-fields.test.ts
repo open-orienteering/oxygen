@@ -37,6 +37,10 @@ describe("style fields (J7)", () => {
     expect(stylePatch({ hideControlCircle: true, hideControlNumber: true }, { hideControlNumber: false })).toEqual({ hideControlCircle: true });
   });
 
+  it("exceptCutouts (J22): on writes true, off removes the key", () => {
+    expect(stylePatch({ opacity: 0.68 }, { exceptCutouts: true })).toEqual({ opacity: 0.68, exceptCutouts: true });
+    expect(stylePatch({ exceptCutouts: true, opacity: 0.68 }, { exceptCutouts: false })).toEqual({ opacity: 0.68 });
+  });
   it("knockout (J15): on writes true, off removes the key", () => {
     expect(stylePatch({ opacity: 0.5 }, { knockout: true })).toEqual({ opacity: 0.5, knockout: true });
     expect(stylePatch({ knockout: true, flipH: true }, { knockout: false })).toEqual({ flipH: true });

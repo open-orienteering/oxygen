@@ -145,7 +145,7 @@ function AttachBlock({ a, hides }: { a: NonNullable<ObjectSectionProps["attach"]
   );
 }
 
-/** Opacity on an image, a map text and a white-out; blend and rotation on the first two; flip, size, crop on an image (J7); knockout on an image (J15). */
+/** Opacity on an image, a map text and a white-out; blend and rotation on the first two; flip, size, crop on an image (J7); knockout on an image (J15); keep clear of cut-outs on a white-out (J22). */
 function Style(p: ObjectSectionProps & { onStyle: NonNullable<ObjectSectionProps["onStyle"]> }) {
   const o = p.object;
   if (o.kind !== "image" && o.kind !== "text" && o.kind !== "whiteout") return null;
@@ -154,7 +154,7 @@ function Style(p: ObjectSectionProps & { onStyle: NonNullable<ObjectSectionProps
     <StyleFields
       props={o.props}
       geometry={image ? o.geometry : undefined}
-      show={{ blend: o.kind !== "whiteout", rotation: o.kind !== "whiteout", flip: image, size: image, crop: image, knockout: image }}
+      show={{ blend: o.kind !== "whiteout", rotation: o.kind !== "whiteout", flip: image, size: image, crop: image, knockout: image, exceptCutouts: o.kind === "whiteout" }}
       aspectLock={p.aspectLock ?? true}
       onAspectLock={() => p.onAspectLock?.()}
       {...(image && p.cropMode ? { cropMode: p.cropMode } : {})}
@@ -297,6 +297,10 @@ function FilterProps({ props, document, filter, onProps }: { props: FilterProps;
         <input data-testid="editor-filter-invert" type="checkbox" checked={!!props.invert} onChange={(e) => set({ invert: e.target.checked || undefined })} />
         {t("filterInvert")}
       </label>
+      <label className="flex items-center gap-1.5 text-[11px] text-slate-600" title={t("filterExceptCutoutsHint")}>
+        <input data-testid="editor-filter-except-cutouts" type="checkbox" checked={!!props.exceptCutouts} onChange={(e) => set({ exceptCutouts: e.target.checked || undefined })} />
+        {t("filterExceptCutouts")}
+      </label>
       {filter && (
         <div>
           <button type="button" data-testid="editor-filter-pick" aria-pressed={filter.picking} onClick={filter.onPickToggle}
@@ -408,7 +412,7 @@ export function ObjectMultiSection({ objects, onStyleAll, onDuplicate, onDelete,
       {styled && first && (
         <StyleFields
           props={first.props as never}
-          show={{ blend: kind !== "whiteout", rotation: kind !== "whiteout", flip: kind === "image", knockout: kind === "image" }}
+          show={{ blend: kind !== "whiteout", rotation: kind !== "whiteout", flip: kind === "image", knockout: kind === "image", exceptCutouts: kind === "whiteout" }}
           aspectLock
           onAspectLock={() => {}}
           testIdPrefix="editor-object-multi-style"
