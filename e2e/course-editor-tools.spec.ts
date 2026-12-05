@@ -1163,6 +1163,26 @@ test.describe("J16: object multi-selection", () => {
         await expect.poll(async () => JSON.parse((await row.getAttribute("data-props")) ?? "{}").opacity, { timeout: 15000 }).toBeCloseTo(0.4, 3);
       }
 
+      // The scope (user 2026-12-05): All courses off parks both; a course box puts both on that course; Ctrl+Z
+      // undoes the batch; All courses on puts both back.
+      const scopeOf = async (row: typeof rowA) => JSON.parse((await row.getAttribute("data-scope")) ?? "{}");
+      const allBox = page.getByTestId("editor-object-multi-scope-all");
+      await expect(allBox).toHaveAttribute("data-state", "on");
+      await allBox.click();
+      for (const row of [rowA, rowB]) await expect.poll(() => scopeOf(row), { timeout: 15000 }).toEqual({ courses: [], classes: [] });
+      const courseBox = page.locator("[data-testid^='editor-object-multi-scope-course-']").first();
+      const courseId = Number((await courseBox.getAttribute("data-testid"))!.split("-").pop());
+      await expect(courseBox).toHaveAttribute("data-state", "off");
+      await courseBox.click();
+      for (const row of [rowA, rowB]) await expect.poll(() => scopeOf(row), { timeout: 15000 }).toEqual({ courses: [courseId], classes: [] });
+      await expect(courseBox).toHaveAttribute("data-state", "on");
+      await courseBox.blur();
+      await page.keyboard.press("Control+z");
+      for (const row of [rowA, rowB]) await expect.poll(() => scopeOf(row), { timeout: 15000 }).toEqual({ courses: [], classes: [] });
+      await allBox.click();
+      for (const row of [rowA, rowB]) await expect.poll(() => scopeOf(row), { timeout: 15000 }).toEqual({ all: true });
+      await expect(page.getByTestId("editor-object-multi")).toHaveAttribute("data-count", "2");
+
       // Ctrl+D: two copies, selected together; Delete removes the copies; Escape ends the selection.
       await page.keyboard.press("Control+d");
       await expect.poll(async () => (await ours()).length, { timeout: 15000 }).toBe(4);

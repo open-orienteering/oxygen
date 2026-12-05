@@ -84,6 +84,7 @@ import { mergeCircleGaps, mergeLegGaps, type AngularGap, type FractionGap } from
 import { areaBinding, gapBinding, imageBinding, pickSymbolBinding, placeBinding, selectBinding, textBinding, withCorridorGuides, type CorridorGuide, type GapTarget, type Gesture } from "./tools/bindings";
 import { imageAt, imageBoxAt } from "../../lib/editor/image-box";
 import { ObjectMultiSection, ObjectSection } from "./modes/ObjectSection";
+import { sameScope } from "../../lib/editor/multi-scope";
 import { LegSection } from "./modes/LegSection";
 import { ChecksSection, Inspector, InspectorSection, InventorySection } from "./Inspector";
 import { StatusBar } from "./StatusBar";
@@ -1376,14 +1377,15 @@ export function EditorPage() {
   }, [writes, run, record]);
 
   /**
-   * J16: several objects' updates as one write and one undo entry (a group move, a style field on a multi-selection).
+   * J16: several objects' updates as one write and one undo entry (a group move, a style field or the scope on a
+   * multi-selection).
    * As `updateObject` per object: an attached one's geometry goes with its drawn `at` (J10).
    */
-  const updateObjects = useCallback((items: { o: CourseObject; given: { geometry?: CourseObject["geometry"]; props?: CourseObject["props"] } }[], onFail?: () => void) => {
+  const updateObjects = useCallback((items: { o: CourseObject; given: { geometry?: CourseObject["geometry"]; props?: CourseObject["props"]; scope?: CourseObject["scope"] } }[], onFail?: () => void) => {
     const changes = items.map(({ o, given }) => {
       const patch = given.geometry && o.attach ? { ...given, attach: o.attach } : given;
       if (patch.props) sentProps.current.set(o.id, patch.props);
-      const prev = { geometry: o.geometry, props: o.props, attach: o.attach ?? null };
+      const prev = { geometry: o.geometry, props: o.props, scope: o.scope, attach: o.attach ?? null };
       const before = Object.fromEntries(Object.keys(patch).map((k) => [k, prev[k as keyof typeof prev]]));
       return { input: { id: o.id, ...patch }, undo: { id: o.id, ...before } };
     });
@@ -2927,6 +2929,14 @@ export function EditorPage() {
   );
   const selectionSection = multiObjects.length > 1 ? (
     <ObjectMultiSection objects={shownMulti()} busy={pendingOps > 0}
+      courses={courseOptions}
+      classes={(classes.data ?? []).map((c) => ({ id: c.id, name: c.name }))}
+      resetKey={styleReset}
+      onScopeAll={(next) => {
+        // Only the members whose scope the click changed are written: one batch, one undo entry.
+        const items = shownMulti().flatMap((o, i) => (next[i] && !sameScope(o.scope, next[i]) ? [{ o, given: { scope: next[i] } }] : []));
+        updateObjects(items, () => setStyleReset((k) => k + 1));
+      }}
       onDuplicate={() => void duplicateObjectsMany(shownMulti())}
       onDelete={() => deleteObjectsMany(shownMulti())}
       onStyleAll={(next) => {
