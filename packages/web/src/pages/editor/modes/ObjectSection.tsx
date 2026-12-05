@@ -17,6 +17,7 @@ import { render, type course, type mapDocument, type MapWindow } from "@oxygen/s
 import { filterGroups, groupState, toggleGroup, type SymbolGroup } from "../../../lib/editor/symbol-groups";
 import { StyleFields } from "../StyleFields";
 import { stylePatch } from "../../../lib/editor/style-fields";
+import { allState, entryState, toggleAll, toggleEntry, type Scope, type ScopeKey, type TriState } from "../../../lib/editor/multi-scope";
 
 type Obj = course.CourseObject;
 type Props = Obj["props"];
@@ -415,12 +416,21 @@ function ScopeEditor({ scope, courses, classes, onScope }: {
 /**
  * Several course objects selected (J16, docs/course-editor.md §7 "Multi-selection"): the count, the style fields
  * the objects share when they are all one styled kind (an edit sets that field on every one; the fields show the
- * first object's values), *Duplicate* and *Delete*. Each action is one undo entry; the page writes.
+ * first object's values), the scope they share (which courses and classes they appear in), *Duplicate* and *Delete*.
+ * Each action is one undo entry; the page writes.
  */
-export function ObjectMultiSection({ objects, onStyleAll, onDuplicate, onDelete, busy }: {
+export function ObjectMultiSection({ objects, courses, classes, listsReady, onStyleAll, onScopeAll, resetKey, onDuplicate, onDelete, busy }: {
   objects: readonly Obj[];
+  courses: ObjectSectionProps["courses"];
+  classes: ObjectSectionProps["classes"];
+  /** The course and class lists have loaded: until then the scope boxes are off (an *All courses* member's expansion needs them). */
+  listsReady: boolean;
   /** The props the first object would get from the edit; the page applies the difference to all of them. */
   onStyleAll: (next: Props) => void;
+  /** Each member's scope after a click, in the members' order; the page writes the ones that changed. */
+  onScopeAll: (next: Scope[]) => void;
+  /** Bumped when a write failed: the scope boxes drop their optimistic values. */
+  resetKey?: number;
   onDuplicate: () => void;
   onDelete: () => void;
   busy: boolean;
@@ -443,6 +453,7 @@ export function ObjectMultiSection({ objects, onStyleAll, onDuplicate, onDelete,
           onChange={(next) => { if (next.props) onStyleAll(next.props as Props); }}
         />
       )}
+      <MultiScopeEditor objects={objects} courses={courses} classes={classes} onScopeAll={onScopeAll} resetKey={resetKey} disabled={busy || !listsReady} />
       <button type="button" data-testid="editor-object-multi-duplicate" disabled={busy} onClick={onDuplicate} className={`${btn} border-slate-200 text-slate-700 hover:bg-slate-50`}>
         {t("objectsDuplicate", { count: objects.length })}
       </button>
@@ -450,5 +461,53 @@ export function ObjectMultiSection({ objects, onStyleAll, onDuplicate, onDelete,
         {t("objectsDelete", { count: objects.length })}
       </button>
     </div>
+  );
+}
+
+/**
+ * The scope boxes of a multi-selection (docs/course-editor.md §7 "Multi-selection"): as the single object's, each box
+ * on when every member is on it and mixed (indeterminate) when some are (`lib/editor/multi-scope.ts`); a click sets
+ * it on every member. Optimistic until the members' tokens change; off while a write is in flight (a second click
+ * would start from scopes the page has not seen yet). A click leaves the focus on the map's keys (Ctrl+Z, Delete).
+ */
+function MultiScopeEditor({ objects, courses, classes, onScopeAll, resetKey, disabled }: {
+  objects: readonly Obj[]; courses: ObjectSectionProps["courses"]; classes: ObjectSectionProps["classes"];
+  onScopeAll: (next: Scope[]) => void; resetKey?: number; disabled: boolean;
+}) {
+  const { t } = useTranslation("editor");
+  const versions = objects.map((o) => `${o.id}:${o.version}`).join(",");
+  const [pending, setPending] = useState<{ versions: string; scopes: Scope[] } | null>(null);
+  useEffect(() => { setPending(null); }, [resetKey]);
+  const scopes = pending && pending.versions === versions ? pending.scopes : objects.map((o) => o.scope);
+  const every = { courses: courses.map((c) => c.id), classes: classes.map((c) => c.id) };
+  const apply = (next: Scope[]) => { setPending({ versions, scopes: next }); onScopeAll(next); };
+  const all = allState(scopes);
+  const box = (testId: string, state: TriState, onChange: () => void) => (
+    <input type="checkbox" data-testid={testId} data-state={state} checked={state === "on"} disabled={disabled} ref={indeterminate(state === "some")}
+      onChange={(e) => { e.currentTarget.blur(); onChange(); }} />
+  );
+  const entry = (key: ScopeKey, c: { id: number; name: string }, prefix: string) => (
+    <label key={`${key}${c.id}`} className="flex items-center gap-1.5">
+      {box(`editor-object-multi-scope-${prefix}-${c.id}`, entryState(scopes, key, c.id), () => apply(toggleEntry(scopes, key, c.id, every)))}
+      {c.name}
+    </label>
+  );
+  const parked = scopes.some((s) => !("all" in s) && s.courses.length === 0 && s.classes.length === 0);
+  return (
+    <fieldset data-testid="editor-object-multi-scope" className="space-y-1">
+      <legend className="text-[11px] text-slate-500">{t("scope")}</legend>
+      <label className="flex items-center gap-1.5 text-slate-600">
+        {box("editor-object-multi-scope-all", all, () => apply(toggleAll(scopes)))}
+        {t("scopeAll")}
+      </label>
+      {all !== "on" && (
+        <div className="max-h-32 overflow-y-auto border border-slate-100 rounded-md px-1.5 py-0.5">
+          {courses.map((c) => entry("courses", c, "course"))}
+          {classes.length > 0 && <div className="text-[10px] text-slate-400 mt-1">{t("scopeClasses")}</div>}
+          {classes.map((c) => entry("classes", c, "class"))}
+          {parked && <p className="text-[10px] text-amber-700">{t("scopeParked")}</p>}
+        </div>
+      )}
+    </fieldset>
   );
 }

@@ -587,6 +587,8 @@ shared stage (04 §7; `map-rendering.md` §5.5), not SVG hit targets:
   number the label drag, a leg the leg click; anything else is empty map.
 - Off-course controls the Course view fades are not in the layer (the UI
   layer draws them); they hit as plain circles below every layer object.
+  With *hide other controls* on they are neither drawn nor hit: a click or
+  a placing tool's hover where one stands finds empty map.
   A control whose circle has gaps (stored or automatic) is drawn as open
   arcs, whose interior does not hit; it hits the same way, as a plain
   circle below the layer's objects (D5).
@@ -1660,6 +1662,30 @@ another editor), except a duplicate's copies until the list has them.
   the first member's values; an edit sets that one field on every member
   (`propsDiff` / `applyPropsDiff`: the other props stay each object's
   own), one batch, one undo entry.
+- **Scope** (`editor-object-multi-scope`; user 2026-12-05: "if I select
+  more than one graphical object … be able to control [the courses]
+  from there as well"): the single object's scope editor across the
+  members (`lib/editor/multi-scope.ts`). Each box (*All courses*
+  `editor-object-multi-scope-all`, a course `-course-<id>`, a class
+  `-class-<id>`; `data-state` `on` / `off` / `some`) is ticked when every
+  member is on it and indeterminate when some are; a member on *All
+  courses* counts as on every course and class. The course list shows
+  unless every member is on *All courses*. A click on a ticked box takes
+  it off every member, any other click puts it on every member, each
+  member's other courses and classes kept: *All courses* off parks every
+  member (as the single box does, with the same notice), on sets every
+  member to `{ all: true }`; a course taken off a member on *All
+  courses* leaves that member named on every course but that one and on
+  no class (so it no longer follows courses made later; a named class
+  would bring its course back, the scope being a union), and a class
+  taken off such a member leaves it on every course, that class's
+  included. Only the members whose scope changed are written
+  (`updateObjects`), one batch, one undo entry; the boxes show the click
+  at once and drop it when a write fails, are off while a write is in
+  flight and until the course and class lists have loaded, and give the
+  focus back so `Ctrl+Z`, `Delete` and `Ctrl+D` work at once. A member
+  taken off the course in view stays selected (as a single object does),
+  so the box can be ticked again.
 - Not for a multi-selection: copy, cut and paste (the clipboard holds one
   object, §7 "Duplicate, copy, cut, paste"), the lasso (controls only),
   transform handles and the knob, and Layout mode's page objects.
@@ -3531,7 +3557,8 @@ whose poll ran meanwhile simply does not conflict (decision log, D10).
 | unit / E2E | `style-fields.test.ts` (J22's `stylePatch`; J21's checkbox is E2E only); `e2e/course-editor-tools.spec.ts` "J21: a filter region keeps clear of cut-outs", "J22: a white-out keeps clear of cut-outs" | J21: the filter region's checkbox writes and removes `exceptCutouts`; the path under a transparent knockout hatch shows inside it and is cut beside it; moved, the hole follows. J22: the white-out's checkbox writes and removes the key; the map shows through the hatch's hole |
 | unit / E2E | `lib/editor/__tests__/frame-fit.test.ts`; `e2e/course-editor-tools.spec.ts` "J23: fit an image to the map frame" | J23: the box is the window and the turned box the frame through `pageToMap` (untilted, −6.37°, +12°; a turn under 0.05° is none); crop, flips and the rest kept, a 0 rotation's key removed; fitted already writes nothing; `defaultSheetFor` (view All, a course, Class view, none). In the browser (view All, the test map untilted, so the tilted case is unit-only): one write, the frame's ratio (when the test made the sheet), a second click writes nothing, Ctrl+Z restores the box; the box's position is held by the unit test only |
 | unit | `lib/editor/__tests__/state.test.ts` (J16), `pages/editor/__tests__/bindings.test.ts` "object multi-selection (J16…)", `lib/editor/__tests__/write-client.test.ts` (`updateObjects`, `deleteObjects`), `lib/editor/__tests__/style-fields.test.ts` (`propsDiff`, J18) | §7 "Multi-selection" (J18) |
-| E2E | `e2e/course-editor-tools.spec.ts` "J16: object multi-selection" (`chromium`) | §7 "Multi-selection" |
+| unit | `lib/editor/__tests__/multi-scope.test.ts` | §7 "Multi-selection", scope |
+| E2E | `e2e/course-editor-tools.spec.ts` "J16: object multi-selection" (`chromium`; scope boxes included) | §7 "Multi-selection" |
 | E2E | `e2e/course-editor-tools.spec.ts` "J18: hide the attached control's circle and number" (`chromium`) | §7 "Attached objects" |
 | E2E | `e2e/course-editor-tools.spec.ts` "J19: cut along the graphic's outline" (`chromium`) | `map-rendering.md` §4.11 |
 | E2E | `e2e/course-editor-tools.spec.ts` "J12: duplicate, copy, cut, paste" (`chromium`) | §7 "Duplicate, copy, cut, paste" |
