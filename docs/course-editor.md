@@ -1522,7 +1522,7 @@ any other, with `source = 'layout'` that the wire does not carry.
   flag with the rest of the props. **Fit to the map frame** (J23, user
   2026-12-05; `editor-object-fit-frame`, below the image's style fields)
   sets the image's box to the print window of the sheet Layout mode opens
-  by default for the view (`defaultSheetFor`, `course-layout.md` §2: view
+  by default for the view (the user's choice, 2026-12-05) (`defaultSheetFor`, `course-layout.md` §2: view
   All the all-controls sheet; Class view the class's first sheet, else
   its course's; otherwise the course's first own sheet) and its rotation
   to minus the window's (the meridian tilt), so a whole-sheet overlay
