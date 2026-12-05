@@ -129,6 +129,8 @@ export interface MapterhornFixture {
   requests: string[];
   /** Zooms answered 404 (no tile at that zoom here). */
   missing: Set<number>;
+  /** Single tiles answered 404, as `z/x/y`. */
+  missingTiles: Set<string>;
 }
 
 /** A fake Mapterhorn: tiles of `surface` (the Lantmäteriet cone by default), built on request and kept. */
@@ -136,15 +138,16 @@ export function mapterhornFixture(surface: (e: number, n: number) => number = lm
   const made = new Map<string, Promise<Uint8Array>>();
   const requests: string[] = [];
   const missing = new Set<number>();
+  const missingTiles = new Set<string>();
   const fetch: RangeFetch = async (url) => {
     requests.push(url);
     const m = /^https:\/\/tiles\.mapterhorn\.com\/(\d+)\/(\d+)\/(\d+)\.webp$/.exec(url);
     if (!m) return new Response("not found", { status: 404 });
     const [z, x, y] = [Number(m[1]), Number(m[2]), Number(m[3])];
-    if (missing.has(z)) return new Response(null, { status: 404 });
+    if (missing.has(z) || missingTiles.has(`${z}/${x}/${y}`)) return new Response(null, { status: 404 });
     if (!made.has(url)) made.set(url, terrariumTile(z, x, y, surface));
     const body = await made.get(url)!;
     return new Response(body, { status: 200, headers: { "content-type": "image/webp", "content-length": String(body.byteLength) } });
   };
-  return { fetch, requests, missing };
+  return { fetch, requests, missing, missingTiles };
 }

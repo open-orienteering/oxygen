@@ -69,8 +69,16 @@ export function spanTiles(s: { px0: number; py0: number; px1: number; py1: numbe
   return out;
 }
 
-/** Decodes one Terrarium tile into metres, row-major from the north-west. Throws `format` on anything but a 512² 3- or 4-channel image. */
+/** Whether a body is a WebP file (RIFF … WEBP). */
+export function isWebp(body: Uint8Array): boolean {
+  const tag = (o: number) => String.fromCharCode(body[o], body[o + 1], body[o + 2], body[o + 3]);
+  return body.byteLength >= 12 && tag(0) === "RIFF" && tag(8) === "WEBP";
+}
+
+/** Decodes one Terrarium tile into metres, row-major from the north-west. Throws `format` on anything but a 512² 3- or 4-channel WebP. */
 export async function decodeTerrarium(body: Uint8Array, tileSize: number = XYZ_RULES.tileSize): Promise<Float32Array> {
+  // a lossy or other format would turn into wrong heights, silently (§7.0d answer 21)
+  if (!isWebp(body)) throw new DemFetchError("format", "a terrain tile is not a WebP image");
   let raw: { data: Buffer; info: { width: number; height: number; channels: number } };
   try {
     raw = await sharp(body, { limitInputPixels: tileSize * tileSize, failOn: "error" }).raw().toBuffer({ resolveWithObject: true });
@@ -91,14 +99,37 @@ export async function decodeTerrarium(body: Uint8Array, tileSize: number = XYZ_R
 
 /** `{z}`, `{x}`, `{y}` filled in. */
 export function tileUrl(template: string, z: number, x: number, y: number): string {
-  return template.replace("{z}", String(z)).replace("{x}", String(x)).replace("{y}", String(y));
+  return template.replaceAll("{z}", String(z)).replaceAll("{x}", String(x)).replaceAll("{y}", String(y));
+}
+
+/** A body read as a stream, cancelled past `max` bytes (a chunked answer has no length to check first). */
+async function readCapped(res: Response, max: number, url: string): Promise<Uint8Array> {
+  const over = () => new DemFetchError("format", `a terrain tile from ${hostOf(url)} is over ${max} bytes`);
+  if (!res.body) return new Uint8Array(0);
+  const reader = res.body.getReader();
+  const parts: Uint8Array[] = [];
+  let n = 0;
+  for (;;) {
+    const { done, value } = await reader.read();
+    if (done) break;
+    n += value.byteLength;
+    if (n > max) {
+      await reader.cancel();
+      throw over();
+    }
+    parts.push(value);
+  }
+  const out = new Uint8Array(n);
+  let at = 0;
+  for (const p of parts) (out.set(p, at), (at += p.byteLength));
+  return out;
 }
 
 /** One tile's body, or null on 404 / 204. Throws `DemFetchError`. */
-async function fetchTile(fetch: RangeFetch, url: string): Promise<Uint8Array | null> {
+async function fetchTile(fetch: RangeFetch, url: string, stop: AbortSignal): Promise<Uint8Array | null> {
   let res: Response;
   try {
-    res = await fetch(url, { headers: { Accept: "image/webp" }, signal: AbortSignal.timeout(COG_RULES.requestTimeoutMs) });
+    res = await fetch(url, { headers: { Accept: "image/webp" }, signal: AbortSignal.any([stop, AbortSignal.timeout(COG_RULES.requestTimeoutMs)]) });
   } catch (err: unknown) {
     if (err instanceof DemFetchError) throw err;
     const name = err instanceof Error ? err.name : "";
@@ -121,9 +152,7 @@ async function fetchTile(fetch: RangeFetch, url: string): Promise<Uint8Array | n
     await res.body?.cancel();
     throw new DemFetchError("format", `a terrain tile from ${hostOf(url)} is over ${XYZ_RULES.maxTileBytes} bytes`);
   }
-  const buf = new Uint8Array(await res.arrayBuffer());
-  if (buf.byteLength > XYZ_RULES.maxTileBytes) throw new DemFetchError("format", `a terrain tile from ${hostOf(url)} is over ${XYZ_RULES.maxTileBytes} bytes`);
-  return buf;
+  return readCapped(res, XYZ_RULES.maxTileBytes, url);
 }
 
 export interface XyzSource {
@@ -169,13 +198,29 @@ export async function readXyzWindow(src: XyzSource, box: PaperBox, opts: { maxCe
   const W = span.px1 - span.px0, H = span.py1 - span.py0;
   const data = new Float32Array(W * H).fill(NaN);
   let read = 0, bytes = 0, next = 0;
+  // the first failure stops the other workers: no tile is fetched for a mosaic that has failed
+  const stop = new AbortController();
+  let failure: unknown = null;
   const worker = async () => {
-    while (next < tiles.length) {
+    while (next < tiles.length && !stop.signal.aborted) {
       const t = tiles[next++];
-      const body = await fetchTile(src.fetch, tileUrl(src.template, z, t.x, t.y));
+      let body: Uint8Array | null;
+      try {
+        body = await fetchTile(src.fetch, tileUrl(src.template, z, t.x, t.y), stop.signal);
+      } catch (err: unknown) {
+        if (!stop.signal.aborted) (failure = err, stop.abort());
+        return;
+      }
       if (!body) continue;
       bytes += body.byteLength;
-      const px = await decodeTerrarium(body, ts);
+      let px: Float32Array;
+      try {
+        px = await decodeTerrarium(body, ts);
+      } catch (err: unknown) {
+        if (!stop.signal.aborted) (failure = err, stop.abort());
+        return;
+      }
+      if (stop.signal.aborted) return;
       read++;
       // copy the tile's part of the span
       const tx0 = t.x * ts, ty0 = t.y * ts;
@@ -188,6 +233,7 @@ export async function readXyzWindow(src: XyzSource, box: PaperBox, opts: { maxCe
     }
   };
   await Promise.all(Array.from({ length: Math.min(XYZ_RULES.concurrency, tiles.length) }, worker));
+  if (failure !== null) throw failure;
   if (read === 0) return "no-coverage";
   const cell = mercatorCell(z, ts);
   return {

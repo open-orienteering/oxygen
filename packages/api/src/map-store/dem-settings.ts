@@ -154,7 +154,7 @@ export function effectiveDemConfig(env: NodeJS.ProcessEnv, saved: SavedDemSettin
   const url = (env.MAP_DEM_MAPTERHORN_URL ?? "").trim();
   if (url !== "") {
     if (isTileTemplate(url)) mapterhornTemplate = url;
-    else {
+    else if (mapterhorn) {
       mapterhorn = false;
       warnings.push({ code: "bad-mapterhorn-url", message: "MAP_DEM_MAPTERHORN_URL must be an https URL with {z}, {x} and {y}; Mapterhorn is off" });
     }

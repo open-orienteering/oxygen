@@ -206,6 +206,9 @@ describe("the club maps' DEM states and the queued retry (map-terrain.md §7.0b 
     expect(view.status).toMatchObject({ providers: { mapterhorn: true, origin: "default" }, active: { mapterhorn: true, lantmateriet: false, glo30: false }, mapterhornHost: "tiles.mapterhorn.com" });
     const row = (await asAdmin().demSettings.maps()).find((r) => r.clubMapId === id);
     expect(row?.state).not.toBe("disabled");
+    // a caller from before §7.0d leaves `mapterhorn` out: saved off
+    await asAdmin().demSettings.save({ providers: { lantmateriet: false, glo30: true } as never });
+    expect((await asAdmin().demSettings.get()).status.providers).toMatchObject({ mapterhorn: false, glo30: true, origin: "saved" });
     await asAdmin().demSettings.save({ providers: { lantmateriet: false, mapterhorn: false, glo30: false } });
     expect((await asAdmin().demSettings.get()).status.active.mapterhorn).toBe(false);
     expect((await asAdmin().demSettings.maps()).find((r) => r.clubMapId === id)?.state).toBe("disabled");

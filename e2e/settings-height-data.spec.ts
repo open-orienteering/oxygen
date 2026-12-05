@@ -200,6 +200,7 @@ test.describe("Settings → Height data", () => {
   test("Mapterhorn switches on with its tile host shown, and a map then waits for it (§7.0d)", async ({ page }) => {
     test.setTimeout(120_000);
     const id = await uploadClubMap(page);
+    extraClubMaps.push(id);
     await openTerrainTab(page);
     await expect(page.getByTestId("height-data-mapterhorn-host")).toHaveText("Tiles from tiles.mapterhorn.com");
     await page.getByTestId("height-data-provider-mapterhorn").click();

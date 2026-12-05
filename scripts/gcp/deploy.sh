@@ -196,7 +196,8 @@ prepare_config() {
   # them. The instance's one Geotorget account, referenced by secret name only: with
   # the secret the environment turns on Lantmäteriet's model and GLO-30 where it has
   # none; without it no provider is in the environment, unless env.sh sets
-  # MAP_DEM_PROVIDERS (e.g. glo30).
+  # MAP_DEM_PROVIDERS (e.g. glo30), and the app's default applies: Mapterhorn
+  # (docs/map-terrain.md §7.0d answer 13; MAP_DEM_PROVIDERS=none for nothing).
   local dem_providers="${MAP_DEM_PROVIDERS:-}"
   if secret_exists "$DEM_SECRET"; then
     SECRET_PAIRS+=("MAP_DEM_LANTMATERIET_AUTH=${DEM_SECRET}:latest")
@@ -209,7 +210,7 @@ prepare_config() {
     ENV_PAIRS+=("MAP_DEM_PROVIDERS=${dem_providers}")
     echo "── DEM providers: ${dem_providers}"
   else
-    echo "── DEM fetch off (no ${DEM_SECRET} secret, MAP_DEM_PROVIDERS unset)"
+    echo "── DEM providers: the app's default, Mapterhorn (no ${DEM_SECRET} secret, MAP_DEM_PROVIDERS unset)"
   fi
 
   # Venue-box sync (docs/ops/venue-runbook.md): checkout and the journal pull

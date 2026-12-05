@@ -6,7 +6,7 @@ import { documentDemExtent, fetchDemMosaic, paperGrid, paperGridSampler } from "
 import { demProvidersFromConfig, mapterhornProvider, type DemProvider } from "../map-store/dem-providers.js";
 import { effectiveDemConfig, NO_SAVED_DEM_SETTINGS } from "../map-store/dem-settings.js";
 import { deriveDemFields } from "../map-store/dem-worker.js";
-import { decodeTerrarium, groundCellM, mercatorCell, pixelSpan, readXyzWindow, spanCells, spanTiles, terrariumHeight, tileUrl, XYZ_RULES } from "../map-store/dem-xyz.js";
+import { decodeTerrarium, groundCellM, isWebp, mercatorCell, pixelSpan, readXyzWindow, spanCells, spanTiles, terrariumHeight, tileUrl, XYZ_RULES } from "../map-store/dem-xyz.js";
 import { CONE_TOP, demFixture, LM_ORIGIN, lmCone, mapterhornFixture, terrariumRgb, terrariumTile } from "./helpers/dem-fixture.js";
 import { HILL, encodeTerrainDoc, sweref99 } from "./helpers/terrain-doc.js";
 
@@ -34,6 +34,15 @@ describe("Terrarium tiles (map-terrain.md §7.2b)", () => {
     await expect(decodeTerrarium(new TextEncoder().encode("<html>nope</html>"))).rejects.toMatchObject({ reason: "format" });
   });
 
+  it("decodes WebP only: a PNG or a lossy JPEG of the right size is refused before decoding (§7.0d answer 21)", async () => {
+    const { default: sharp } = await import("sharp");
+    const raw = sharp(Buffer.alloc(512 * 512 * 3, 128), { raw: { width: 512, height: 512, channels: 3 } });
+    for (const body of [await raw.clone().png().toBuffer(), await raw.clone().jpeg().toBuffer()]) {
+      await expect(decodeTerrarium(new Uint8Array(body))).rejects.toMatchObject({ reason: "format", message: "a terrain tile is not a WebP image" });
+    }
+    expect(isWebp(await terrariumTile(15, 0, 0, () => 1))).toBe(true);
+  });
+
   it("does the tile maths: cells, pixel spans with one pixel of margin, the tiles they touch", () => {
     expect(mercatorCell(0)).toBeCloseTo(78_271.517, 2);
     expect(groundCellM(15, 60)).toBeCloseTo(1.194, 3);
@@ -46,6 +55,7 @@ describe("Terrarium tiles (map-terrain.md §7.2b)", () => {
     // the box straddles the tile corner at the world's centre: four tiles
     expect(spanTiles(s)).toHaveLength(4);
     expect(tileUrl("https://h/{z}/{x}/{y}.webp", 15, 1, 2)).toBe("https://h/15/1/2.webp");
+    expect(tileUrl("https://h/{z}/{x}/{y}.webp?z={z}", 15, 1, 2)).toBe("https://h/15/1/2.webp?z=15");
   });
 });
 
@@ -80,10 +90,27 @@ describe("readXyzWindow (§7.2b)", () => {
     expect(await fetchDemMosaic(mapterhornProvider({ fetch: fx.fetch }), frame, extent)).toBe("no-coverage");
     // only zoom 15 was asked for: lower zooms never fill a gap
     expect(fx.requests.every((u) => u.includes("/15/"))).toBe(true);
+    // transparent pixels in a served tile are no data
     const half = mapterhornFixture((e) => (e < LM_ORIGIN.e + 450 ? lmCone(e, 0) : NaN));
     const m = await fetchDemMosaic(mapterhornProvider({ fetch: half.fetch }), frame, extent);
     if (m === "no-coverage") throw new Error("no coverage");
     expect(Array.from(m.windows[0].data).some(Number.isNaN)).toBe(true);
+  });
+
+  it("leaves a single missing (404) tile as no data beside the tiles that are there", async () => {
+    const probe = mapterhornFixture();
+    const full = await fetchDemMosaic(mapterhornProvider({ fetch: probe.fetch }), frame, extent);
+    if (full === "no-coverage") throw new Error("no coverage");
+    expect(full.tiles).toBeGreaterThan(1);
+    const first = /\/(15\/\d+\/\d+)\.webp$/.exec(probe.requests[0])![1];
+    const fx = mapterhornFixture();
+    fx.missingTiles.add(first);
+    const m = await fetchDemMosaic(mapterhornProvider({ fetch: fx.fetch }), frame, extent);
+    if (m === "no-coverage") throw new Error("no coverage");
+    expect(m.tilesRead).toBe(m.tiles - 1);
+    const d = Array.from(m.windows[0].data);
+    expect(d.some(Number.isNaN)).toBe(true);
+    expect(d.some((v) => !Number.isNaN(v))).toBe(true);
   });
 
   it("reads one zoom coarser over the cell cap, and is over-cap when that is over too or the step is off", async () => {
@@ -108,10 +135,35 @@ describe("readXyzWindow (§7.2b)", () => {
     const box = { minX: 0, minY: 0, maxX: 100, maxY: 100 };
     const answer = (res: () => Response) => async () => res();
     await expect(readXyzWindow({ fetch: answer(() => new Response(new Uint8Array(XYZ_RULES.maxTileBytes + 1), { status: 200 })), template: "https://h/{z}/{x}/{y}", zoom: 15 }, box, { maxCells: 1e9 })).rejects.toMatchObject({ reason: "format" });
+    // a stated length over the cap, refused before the body is read
+    await expect(readXyzWindow({ fetch: answer(() => new Response("x", { status: 200, headers: { "content-length": String(XYZ_RULES.maxTileBytes + 1) } })), template: "https://h/{z}/{x}/{y}", zoom: 15 }, box, { maxCells: 1e9 })).rejects.toMatchObject({ reason: "format" });
+    // a chunked answer without a length is cancelled once past the cap, not read whole
+    let pulled = 0;
+    const endless = () =>
+      new Response(new ReadableStream<Uint8Array>({ pull: (c) => void ((pulled += 65_536), c.enqueue(new Uint8Array(65_536))) }), { status: 200 });
+    await expect(readXyzWindow({ fetch: answer(endless), template: "https://h/{z}/{x}/{y}", zoom: 15 }, box, { maxCells: 1e9 })).rejects.toMatchObject({ reason: "format" });
+    expect(pulled).toBeLessThan(XYZ_RULES.maxTileBytes * 2 * XYZ_RULES.concurrency);
     await expect(readXyzWindow({ fetch: answer(() => new Response(null, { status: 403 })), template: "https://h/{z}/{x}/{y}", zoom: 15 }, box, { maxCells: 1e9 })).rejects.toMatchObject({ reason: "auth" });
     await expect(readXyzWindow({ fetch: answer(() => new Response(null, { status: 500 })), template: "https://h/{z}/{x}/{y}", zoom: 15 }, box, { maxCells: 1e9 })).rejects.toMatchObject({ reason: "http", status: 500 });
     const p = mapterhornProvider({ fetch: answer(() => new Response(null, { status: 302, headers: { location: "http://plain.example/t.webp" } })) });
     await expect(fetchDemMosaic(p, frame, extent)).rejects.toBeInstanceOf(DemFetchError);
+  });
+
+  it("stops fetching once one tile has failed", async () => {
+    const big = { minX: 0, minY: 0, maxX: mercatorCell(15) * 512 * 9.5, maxY: mercatorCell(15) * 512 * 9.5 };
+    const tile = await terrariumTile(15, 0, 0, () => 1);
+    let calls = 0;
+    const fetch = async () => {
+      calls++;
+      if (calls === 2) return new Response(null, { status: 500 });
+      await new Promise((r) => setTimeout(r, 5));
+      return new Response(tile, { status: 200 });
+    };
+    await expect(readXyzWindow({ fetch, template: "https://h/{z}/{x}/{y}", zoom: 15 }, big, { maxCells: 1e12 })).rejects.toMatchObject({ reason: "http", status: 500 });
+    const atFailure = calls;
+    await new Promise((r) => setTimeout(r, 100));
+    expect(calls).toBe(atFailure);
+    expect(calls).toBeLessThan(10);
   });
 
   it("credits only Mapterhorn and its sources outside Sweden", async () => {

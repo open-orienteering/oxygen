@@ -149,6 +149,8 @@ describe("Mapterhorn's settings (map-terrain.md §7.0d)", () => {
     expect(effectiveDemConfig({}, NO_SAVED_DEM_SETTINGS).mapterhornTemplate).toBe("https://tiles.mapterhorn.com/{z}/{x}/{y}.webp");
     const own = effectiveDemConfig({ MAP_DEM_MAPTERHORN_URL: "https://dem.example.org/t/{z}/{x}/{y}.webp" }, NO_SAVED_DEM_SETTINGS);
     expect(own).toMatchObject({ mapterhorn: true, mapterhornTemplate: "https://dem.example.org/t/{z}/{x}/{y}.webp" });
+    // a bad address warns only when Mapterhorn is asked for
+    expect(effectiveDemConfig({ MAP_DEM_PROVIDERS: "glo30", MAP_DEM_MAPTERHORN_URL: "http://x/{z}/{x}/{y}" }, NO_SAVED_DEM_SETTINGS).warnings).toEqual([]);
     for (const bad of ["http://dem.example.org/{z}/{x}/{y}.webp", "https://dem.example.org/{z}/{x}.webp", "https://u:p@dem.example.org/{z}/{x}/{y}", "not a url {z}{x}{y}"]) {
       const c = effectiveDemConfig({ MAP_DEM_MAPTERHORN_URL: bad }, NO_SAVED_DEM_SETTINGS);
       expect(c.mapterhorn).toBe(false);

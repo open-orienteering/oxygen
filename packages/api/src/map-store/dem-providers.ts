@@ -275,7 +275,8 @@ export function demProvidersFromConfig(config: DemConfig, fetch: RangeFetch): De
 /**
  * The enabled providers from the environment alone (§7.0 answer 4; the
  * deploy's defaults under §7.8's saved settings): `MAP_DEM_PROVIDERS`
- * names them (comma list; empty = none); Lantmäteriet needs
+ * names them (comma list; `none` = none; empty = Mapterhorn, or none with
+ * `MAP_DEM_OFFLINE=1`, §7.0d answer 13); Lantmäteriet needs
  * `MAP_DEM_LANTMATERIET_AUTH` as `user:password` and reads
  * `MAP_DEM_LANTMATERIET_RESOLUTION_M` (2, or 1 for the full model).
  * Misconfiguration is warned, never thrown, and never prints the credential.

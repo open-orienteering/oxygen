@@ -1496,8 +1496,9 @@ GLO-30. A spike on the corpus (§7.7 "Mapterhorn") found that over Sweden
 it is Lantmäteriet's own 1 m Markhöjdmodell, re-tiled: the anchor
 accepted exactly the share it accepts from Lantmäteriet's 2 m overview
 on all five maps. The user chose to add it as a third provider (H14).
-Answer 13 is the user's pick on a decision card. Answers 14–21 are the
-plan's recommended answers to the questions the spec left open. They
+Answer 13 is the user's pick on a decision card. Answers 14–22 are the
+plan's and the spec review's recommended answers to the questions the
+spec left open. They
 stand unless the user changes them before H14 merges.
 
 13. **A third provider, between the two, on by default** (the user's
@@ -1541,7 +1542,13 @@ stand unless the user changes them before H14 merges.
     script (`pnpm --filter @oxygen/api dem:mapterhorn-check`) measures
     Mapterhorn against a map, as the spike did.
 21. **512-pixel Terrarium WebP tiles only.** A self-hosted copy must
-    serve the same, losslessly.
+    serve the same, losslessly. Anything that is not WebP (by its RIFF
+    `WEBP` signature) is a `format` failure, before decoding.
+22. **A venue box fetches no height data.** `docker-compose.venue.yml`
+    sets `MAP_DEM_OFFLINE=1`, so its default stays "no provider", as
+    §7.1 promised before this chapter. Its maps come with their event
+    from the cloud instance. This was found in the spec review and is a
+    recommended answer, like 14–21.
 
 ### 7.1 Providers
 
@@ -1600,7 +1607,8 @@ The providers are switched on in Settings → Height data (§7.8); unsaved,
 variable empty or unset is Mapterhorn alone, except with
 `MAP_DEM_OFFLINE=1` (the E2E stack, §7.8), where it is none. Unit and
 integration tests build their providers themselves and reach no external
-host. Lantmäteriet on without a credential of the form `user:password`
+host, and neither does a venue box, whose compose file sets
+`MAP_DEM_OFFLINE=1` (§7.0d answer 22). Lantmäteriet on without a credential of the form `user:password`
 stays off with a warning; `MAP_DEM_MAPTERHORN_URL` that is not an https
 `{z}/{x}/{y}` template leaves Mapterhorn off with a warning.
 
@@ -1676,12 +1684,16 @@ the ground field, the gate — is the COG path's.
   tile: its cells stay no data. When every tile is missing,
   `no-coverage` (answer 14). Lower zooms never fill a gap, so one map
   never mixes grades. 401/403 is `auth`, another status `http`.
-- **Decode.** `sharp` with its input limited to 512² pixels: only a
+- **Decode.** Only a body with the RIFF `WEBP` signature is decoded
+  (else `format`), so a PNG or a lossy JPEG never turns into heights.
+  `sharp` reads it with its input limited to 512² pixels: only a
   512 × 512 image with 3 or 4 channels is read (else `format`). A pixel
   with alpha 0 is no data. The tiles are copied into one `CogWindow` in
   EPSG:3857, origin at the span's north-west corner.
-- **Caps.** 400 tiles (`tiles`), 1 MiB a tile body (`format`), and the
-  cell cap above.
+- **Caps.** 400 tiles (`tiles`), 1 MiB a tile body (`format`; read as a
+  stream and cancelled past the cap, whatever `content-length` says), and
+  the cell cap above. The first failure stops the other three requests:
+  no further tile is fetched once the mosaic has failed.
 
 ### 7.3 The extent and the paper sampler
 
@@ -1987,8 +1999,9 @@ E2E stack sets it, so the tab can be driven with a provider on and no
 network; a job there ends `failed: http`.
 
 **The panel.** The explanation of §7.0b 8 above the controls (en, sv;
-the attribution and licence strings of §7.1); the two provider switches
-with origin and reset; the account card — a password field never
+the attribution and licence strings of §7.1); the three provider switches
+(Lantmäteriet, Mapterhorn with its tile host shown read-only, GLO-30) with
+origin and reset; the account card — a password field never
 prefilled (`autoComplete="new-password"`), "saved" with the user name
 and when, change and clear; the resolution (2 m / 1 m) with origin and
 reset; *Test connection* with a map picker, the verdict's five checks,
@@ -2032,7 +2045,7 @@ the aggregates and the time; the state list with a retry per row.
 | `terrain/__tests__/derive-anchored.test.ts` | §5.5, §7.5 |
 | `packages/api/src/__tests__/map-dem-cog.test.ts` | §7.2, §7.0 |
 | `packages/api/src/__tests__/map-dem-providers.test.ts` | §7.1 |
-| `packages/api/src/__tests__/map-dem-xyz.test.ts` | §7.2b, §7.0d: Terrarium decode and round trip, tile maths, the window against the cone, all-404 and partial 404, zoom 14 over the cap, the tile, byte and status failures, plain http refused, the Sweden credit, the derive against the Lantmäteriet tile's, the order |
+| `packages/api/src/__tests__/map-dem-xyz.test.ts` | §7.2b, §7.0d: Terrarium decode and round trip, WebP only, tile maths, the window against the cone, all-404 and partial 404, the stream cap, stopping after a failure, zoom 14 over the cap, the tile, byte and status failures, plain http refused, the Sweden credit, the derive against the Lantmäteriet tile's, the order |
 | `packages/api/src/__tests__/integration/map-dem.test.ts` | §7.0d: Mapterhorn serving a map with its attribution in the stored header; its `no-coverage` falling to GLO-30 |
 | `packages/api/scripts/dem-mapterhorn-check.ts` (operator) | §7.0d answer 20: one map against the live tiles, and against Lantmäteriet's 2 m with a credential |
 | `packages/api/src/__tests__/map-dem.test.ts` | §7.3, §7.0 |
@@ -2080,5 +2093,6 @@ the aggregates and the time; the state list with a retry per row.
   §7.7's offline evidence. Record its result in §7.6.
 - §7: a DEM for a rotation-corrected pin (a per-pin DEM, §7.0 answer 2)
   and for a document without contours (no field grid to resample onto);
-  blending the two surfaces
+  blending the two surfaces (other national 1 m models, answer 13's old
+  item, are served by Mapterhorn since §7.0d)
   (10 §3, later); a geoid conversion for GLO-30's EGM2008 heights.
