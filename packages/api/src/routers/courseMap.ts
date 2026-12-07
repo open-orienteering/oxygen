@@ -809,8 +809,9 @@ export const courseMapRouter = router({
               ...overrides,
               printScale: input.printScale,
               description: input.description,
-              // Stored only when on: unticking drops the key (a course sheet never carries it).
-              controlNames: input.controlNames === undefined ? overrides.controlNames : input.controlNames || undefined,
+              // Stored only when on, on a setter or all-controls sheet: unticking drops the key, a course sheet never carries it.
+              controlNames: map.kind !== "setter" && map.kind !== "all_controls" ? undefined
+                : input.controlNames === undefined ? overrides.controlNames : input.controlNames || undefined,
             }),
             objects: json(input.objects),
             version,

@@ -283,7 +283,7 @@ export interface MapViewerEditorProps {
   fadeNonCourse?: boolean;
   /** Setter marks (course-layer.md §10.3): the Course and All-controls views draw 702 and every crossing point. */
   setterMarks?: boolean;
-  /** "Show names" (course-layer.md §3.5): label each control "<label> <name>". Layout mode reads the sheet's own option. */
+  /** "Show names" (course-layer.md §3.5): label each control "<label> <name>". Layout mode reads the sheet's own option. Pass no `onLabelMoveEnd` with it: a number is not dragged then. */
   controlNames?: boolean;
   /** Pre-formatted warning per control id, shown as a chip during drag. */
   moveWarnings?: ReadonlyMap<string, string>;
@@ -1302,6 +1302,8 @@ export function MapViewer({
       setEditorDragTouch(touch);
       return true;
     }
+    // No number moves (the editor's Show names, course-layer.md §3.5): a press on a number pans the map.
+    if (!editor?.onLabelMoveEnd) return false;
     const single = courses.filter((c) => c.highlight || c.name === highlightCourseName);
     const from = single.length === 1 ? labelOffsetOf(ctrl.id, controls, single[0].labelOffsets, null, pendingLabelMoves) ?? null : null;
     editorLabelDragRef.current = { id: ctrl.id, startX: clientX, startY: clientY, moved: false, ctrlX: ctrl.x, ctrlY: ctrl.y, from, touch };

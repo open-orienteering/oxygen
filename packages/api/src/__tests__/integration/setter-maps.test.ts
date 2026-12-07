@@ -224,6 +224,19 @@ describe("setter maps (course-layout.md §8, F10)", () => {
     }
     await caller.layout.setterMaps({ groups: 2 });
     expect((await setterRows()).every((r) => !("controlNames" in (r.overrides as object)))).toBe(true);
+
+    // The all-controls sheet takes it and Recalculate keeps it; a course sheet never stores it.
+    const all = (await caller.layout.autoSheets({ allControls: true })).allControlsSheet!;
+    const allRow = () => t.db.courseMap.findFirstOrThrow({ where: { eventId: t.eventId, seq: all } });
+    const saveAll = (controlNames: boolean) => caller.courseMap.saveLayout({ id: all, windowCenter: { x: 0, y: 0 }, printScale: 10000, description: { visible: true, x: 20, y: 20, cellSizeMm: 6 }, objects: [], controlNames });
+    await saveAll(true);
+    await caller.layout.recalculateSheet({ sheet: all });
+    expect(((await allRow()).overrides as Record<string, unknown>).controlNames).toBe(true);
+    await saveAll(false);
+    expect("controlNames" in ((await allRow()).overrides as object)).toBe(false);
+    const courseSheet = await t.db.courseMap.findFirstOrThrow({ where: { eventId: t.eventId, kind: "course" } });
+    await caller.courseMap.saveLayout({ id: courseSheet.seq, windowCenter: { x: 0, y: 0 }, printScale: 10000, description: { visible: true, x: 20, y: 20, cellSizeMm: 6 }, objects: [], controlNames: true });
+    expect("controlNames" in ((await t.db.courseMap.findUniqueOrThrow({ where: { id: courseSheet.id } })).overrides as object)).toBe(false);
     await t.db.control.update({ where: { id: c.c31.id }, data: { name: "" } });
   });
 
