@@ -193,6 +193,56 @@ describe("setter maps (course-layout.md §8, F10)", () => {
     expect((await errorOf(caller.layout.moveToSetter({ controlId: 33, sheet: courseSheet.seq }))).code).toBe("NOT_FOUND");
   });
 
+  it("Show names (overrides.controlNames, course-layer.md §3.5): saveLayout stores and drops it, print labels \"<code> - <name>\", regeneration carries it over", async () => {
+    await t.db.control.update({ where: { id: c.c31.id }, data: { name: "K" } });
+    const [west] = await setterRows();
+    const save = (controlNames?: boolean) => caller.courseMap.saveLayout({
+      id: west.seq, windowCenter: { x: -55, y: 3 }, printScale: 10000,
+      description: { visible: true, x: 20, y: 20, cellSizeMm: 5 }, objects: [], ...(controlNames === undefined ? {} : { controlNames }),
+    });
+    const overrides = async () => (await t.db.courseMap.findUniqueOrThrow({ where: { id: west.id } })).overrides as Record<string, unknown>;
+    await save(true);
+    expect((await overrides()).controlNames).toBe(true);
+    expect((await caller.courseMap.resolveSheet({ seq: west.seq })).sheet?.overrides.controlNames).toBe(true);
+    await save();
+    expect((await overrides()).controlNames).toBe(true);
+
+    // The print path: the view option on, the name on its site.
+    const row = await t.db.courseMap.findUniqueOrThrow({ where: { id: west.id }, include: { template: true, course: { include: { classes: { select: { name: true } }, courseControls: { orderBy: { position: "asc" }, include: { control: true } } } } } });
+    const allControls = (await t.db.control.findMany({ where: { eventId: t.eventId, removed: false } })).map((x) => ({ ...x, name: x.name ?? "" }));
+    const resolved = resolveSheet(sheetInputForMapRow(row, { event: { name: "E", date: new Date(0) }, allControls, mapInfo: { scale: 10000, meridianTiltDeg: null } }));
+    expect(resolved.sheet.course.viewOptions.controlNames).toBe(true);
+    expect(resolved.sheet.course.sites.find((s) => s.id === c.c31.id)?.name).toBe("K");
+
+    // Regenerating keeps the option; unticking drops the key.
+    await caller.layout.setterMaps({ groups: 2 });
+    const regenerated = await setterRows();
+    expect(regenerated.map((r) => (r.overrides as Record<string, unknown>).controlNames)).toEqual([true, true]);
+    for (const r of regenerated) {
+      await caller.courseMap.saveLayout({ id: r.seq, windowCenter: { x: 0, y: 0 }, printScale: 10000, description: { visible: true, x: 20, y: 20, cellSizeMm: 5 }, objects: [], controlNames: false });
+      expect("controlNames" in ((await t.db.courseMap.findUniqueOrThrow({ where: { id: r.id } })).overrides as object)).toBe(false);
+    }
+    await caller.layout.setterMaps({ groups: 2 });
+    expect((await setterRows()).every((r) => !("controlNames" in (r.overrides as object)))).toBe(true);
+
+    // Recalculate keeps it on a setter sheet; the all-controls and course sheets never store it.
+    const all = (await caller.layout.autoSheets({ allControls: true })).allControlsSheet!;
+    const allRow = () => t.db.courseMap.findFirstOrThrow({ where: { eventId: t.eventId, seq: all } });
+    const saveAll = (controlNames: boolean) => caller.courseMap.saveLayout({ id: all, windowCenter: { x: 0, y: 0 }, printScale: 10000, description: { visible: true, x: 20, y: 20, cellSizeMm: 6 }, objects: [], controlNames });
+    const [first] = await setterRows();
+    await caller.courseMap.saveLayout({ id: first.seq, windowCenter: { x: 0, y: 0 }, printScale: 10000, description: { visible: true, x: 20, y: 20, cellSizeMm: 5 }, objects: [], controlNames: true });
+    await caller.layout.recalculateSheet({ sheet: first.seq });
+    expect(((await t.db.courseMap.findUniqueOrThrow({ where: { id: first.id } })).overrides as Record<string, unknown>).controlNames).toBe(true);
+    await caller.courseMap.saveLayout({ id: first.seq, windowCenter: { x: 0, y: 0 }, printScale: 10000, description: { visible: true, x: 20, y: 20, cellSizeMm: 5 }, objects: [], controlNames: false });
+    await caller.layout.setterMaps({ groups: 2 }); // fresh rows for the tests after this one
+    await saveAll(true);
+    expect("controlNames" in ((await allRow()).overrides as object)).toBe(false);
+    const courseSheet = await t.db.courseMap.findFirstOrThrow({ where: { eventId: t.eventId, kind: "course" } });
+    await caller.courseMap.saveLayout({ id: courseSheet.seq, windowCenter: { x: 0, y: 0 }, printScale: 10000, description: { visible: true, x: 20, y: 20, cellSizeMm: 6 }, objects: [], controlNames: true });
+    expect("controlNames" in ((await t.db.courseMap.findUniqueOrThrow({ where: { id: courseSheet.id } })).overrides as object)).toBe(false);
+    await t.db.control.update({ where: { id: c.c31.id }, data: { name: "" } });
+  });
+
   it("recalculateSheet refits the all-controls sheet: a standard scale, centred, no scale override, the block on the template's spot", async () => {
     const a = await caller.layout.autoSheets({ allControls: true });
     const seq = a.allControlsSheet!;

@@ -928,6 +928,49 @@ test.describe("F10: setter maps (docs/course-layout.md §8)", () => {
     expect([...pdf.sizeMm].sort((a, b) => a - b)).toEqual([210, 297]);
   });
 
+  test("Show names on a setter sheet (course-layout.md §8): the sheet's checkbox labels \"<code> - <name>\", is stored on the sheet and kept by Generate", async ({ page }) => {
+    // The editor first: it seeds the courses and the map the sheets group.
+    await openEditor(page);
+    await trpcCall("layout.setterMaps", { groups: 2 });
+    const [s1] = await setterSheets();
+    const id = s1.setter!.controls.find((c) => c >= 31)!;
+    await trpcCall("control.update", { id, name: "K" });
+    try {
+      await page.reload();
+      await editorReady(page);
+      await page.getByTestId("editor-view-all").click();
+      await page.getByTestId("editor-mode-layout").click();
+      const rows = page.getByTestId("editor-layout-setter-row");
+      await expect(rows).toHaveCount(2, { timeout: 30_000 });
+      await rows.nth(0).click();
+      await expect(page.getByTestId("editor-layout-scope")).toHaveAttribute("data-sheet", String(s1.seq), { timeout: 30_000 });
+      const box = page.getByTestId("editor-layout-control-names");
+      const label = page.locator(`[data-testid="course-label"][data-site-id="${id}"]`);
+      await expect(box).not.toBeChecked();
+      await expect(label).toHaveAttribute("data-text", String(id), { timeout: 15000 });
+      const saved = waitForTrpc(page, "courseMap.saveLayout");
+      await box.check();
+      await saved;
+      await expect(label).toHaveAttribute("data-text", `${id} - K`, { timeout: 15000 });
+      type Resolved = { sheet: { overrides: { controlNames?: boolean } } | null };
+      expect((await trpcCall<Resolved>("courseMap.resolveSheet", { seq: s1.seq }, false)).sheet?.overrides.controlNames).toBe(true);
+      // Undo: one Layout gesture.
+      const undone = waitForTrpc(page, "courseMap.saveLayout");
+      await page.getByTestId("editor-undo").click();
+      await undone;
+      await expect(box).not.toBeChecked({ timeout: 15000 });
+      await expect(label).toHaveAttribute("data-text", String(id), { timeout: 15000 });
+      // Generate again keeps the option.
+      await trpcCall("courseMap.saveLayout", { id: s1.seq, windowCenter: { x: 0, y: 0 }, printScale: 10000, description: { visible: true, x: 20, y: 20, cellSizeMm: 5 }, objects: [], controlNames: true });
+      await trpcCall("layout.setterMaps", { groups: 2 });
+      for (const s of await setterSheets()) {
+        expect((await trpcCall<Resolved>("courseMap.resolveSheet", { seq: s.seq }, false)).sheet?.overrides.controlNames).toBe(true);
+      }
+    } finally {
+      await cleanup("control.update", { id, name: "" });
+    }
+  });
+
   // CRS-002: a control placed after Generate is in no setter map; the section says so and one click adds it.
   test("a control added after generation is flagged and added to the nearest setter map", async ({ page }) => {
     await trpcCall("layout.setterMaps", { groups: 2 });

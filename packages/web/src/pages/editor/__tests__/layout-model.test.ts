@@ -1,7 +1,7 @@
 import { describe, expect, it } from "vitest";
 import { course, defaultMapAppearance, type CourseMapObject } from "@oxygen/shared";
 import { cropChange, sizeChange } from "../../../lib/editor/style-fields";
-import { duplicatePageObject, pastePageObject, FILL_MODES, geometryOf, rectOfStyleGeometry, transformPathOf, styleChangeOf, styleGeometryOf, styleShowOf, layoutRequestOf, nextSheetName, pathObject, templateWriteOf, placeObject, scopeObjects, sheetKeyOf, snapshotOf, withEditable, type EditorSheet } from "../layout/model";
+import { duplicatePageObject, pastePageObject, FILL_MODES, geometryOf, rectOfStyleGeometry, transformPathOf, styleChangeOf, styleGeometryOf, styleShowOf, layoutRequestOf, namesSheet, nextSheetName, pathObject, templateWriteOf, placeObject, scopeObjects, sheetKeyOf, snapshotOf, withEditable, type EditorSheet } from "../layout/model";
 
 const settings = { printMarginMm: 3, mapFrame: { x: 10, y: 10, width: 190, height: 277 }, description: { visible: false, x: 150, y: 12, cellSizeMm: 6 }, appearance: defaultMapAppearance };
 const sheetText = { id: "s", kind: "text" as const, anchor: "page" as const, x: 20, y: 30, text: "{course}", fontSizeMm: 4, color: "#000000" };
@@ -86,6 +86,32 @@ describe("Layout model (docs/course-layout.md §2)", () => {
     expect(layoutRequestOf(part, snapshotOf(part), geometryOf(part, snapshotOf(part))).section).toBe(1);
     const tpl = sheet("template");
     expect(layoutRequestOf(tpl, snapshotOf(tpl), geometryOf(tpl, snapshotOf(tpl))).section).toBeUndefined();
+  });
+
+  it("controlNames (course-layout.md §8): a setter sheet's override is in the snapshot and the layer request; an all-controls or course sheet or a template never", () => {
+    const named = (kind: string, on: boolean) => {
+      const s = sheet();
+      return { ...s, sheet: { ...s.sheet!, kind, overrides: { ...s.sheet!.overrides, ...(on ? { controlNames: true } : {}) } } } as EditorSheet;
+    };
+    for (const kind of ["setter"]) {
+      const s = named(kind, true);
+      expect(namesSheet(s)).toBe(true);
+      expect(snapshotOf(s).controlNames).toBe(true);
+      expect(layoutRequestOf(s, snapshotOf(s), geometryOf(s, snapshotOf(s))).controlNames).toBe(true);
+      const off = named(kind, false);
+      expect(snapshotOf(off).controlNames).toBe(false);
+      expect(layoutRequestOf(off, snapshotOf(off), geometryOf(off, snapshotOf(off))).controlNames).toBeUndefined();
+    }
+    expect(namesSheet(named("all_controls", true))).toBe(false);
+    expect(snapshotOf(named("all_controls", true)).controlNames).toBe(false);
+    const course = named("course", true);
+    expect(namesSheet(course)).toBe(false);
+    expect(snapshotOf(course).controlNames).toBe(false);
+    // A stale snapshot value still draws nothing on a course sheet.
+    expect(layoutRequestOf(course, { ...snapshotOf(course), controlNames: true }, geometryOf(course, snapshotOf(course))).controlNames).toBeUndefined();
+    const tpl = sheet("template");
+    expect(namesSheet(tpl)).toBe(false);
+    expect(snapshotOf(tpl).controlNames).toBe(false);
   });
 
   it("the white-out-outside fill mode stays in the inspector although the O tool is gone (D14)", () => {

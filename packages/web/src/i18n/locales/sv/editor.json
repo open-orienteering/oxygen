@@ -13,6 +13,7 @@
   "toolSelect": "Markera / flytta (V)",
   "sequence": "Ordning",
   "selection": "Markering",
+  "showNames": "Visa namn",
   "checks": "Kontroller av banan",
   "checksNone": "Inga anmärkningar",
   "nothingSelected": "Inget markerat.",

@@ -145,6 +145,24 @@ describe("resolveSheet", () => {
     expect(sheet.label).toBe("Blue map");
   });
 
+  it("controlNames (course-layout.md §8): a setter sheet's override reaches the view options with the names on the sites; the all-controls and course sheets ignore it", () => {
+    const allControls = [
+      { id: "a", codes: "41", name: "K", xpos: 1, ypos: 2 },
+      { id: "b", codes: "42", name: "", xpos: 3, ypos: 4 },
+    ];
+    const on = resolveSheet(base({ kind: "setter", course: null, allControls, overrides: { controlNames: true } })).sheet;
+    expect(on.course.viewOptions.controlNames).toBe(true);
+    expect(on.course.sites.map((s) => [s.id, s.name])).toEqual([["a", "K"], ["b", undefined]]);
+    const off = resolveSheet(base({ kind: "setter", course: null, allControls })).sheet;
+    expect("controlNames" in off.course.viewOptions).toBe(false);
+    const all = resolveSheet(base({ kind: "all_controls", course: null, allControls, overrides: { controlNames: true } }));
+    expect(all.layout.controlNames).toBe(false);
+    expect("controlNames" in all.sheet.course.viewOptions).toBe(false);
+    const course = resolveSheet(base({ overrides: { controlNames: true } }));
+    expect(course.layout.controlNames).toBe(false);
+    expect("controlNames" in course.sheet.course.viewOptions).toBe(false);
+  });
+
   it("the event's auto cuts off reach the sheet's view options (course-layer.md §3.4); on or absent adds no key", () => {
     expect(resolveSheet(base({ autoCuts: false })).sheet.course.viewOptions.autoCuts).toBe(false);
     expect("autoCuts" in resolveSheet(base({ autoCuts: true })).sheet.course.viewOptions).toBe(false);

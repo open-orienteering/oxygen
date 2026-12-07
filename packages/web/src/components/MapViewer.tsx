@@ -128,6 +128,8 @@ function routeRgb(hex: string): [number, number, number] {
 export interface ControlOverlay {
   id: string;
   code: string;
+  /** `controls.name`: the label's suffix on a setter sheet with Show names (course-layer.md §3.5). */
+  name?: string;
   x: number; // map position x (mm on map)
   y: number; // map position y (mm on map)
   lat: number;

@@ -210,6 +210,12 @@ export interface ResolvedMapLayout {
    */
   labelMode: "sequence" | "code";
   /**
+   * Label each control "<code> - <name>" (course-layer.md §3.5): the row's
+   * `overrides.controlNames` on a setter sheet; always false on other
+   * sheets (docs/course-layout.md §8).
+   */
+  controlNames: boolean;
+  /**
    * Description block rows. Course maps carry the full IOF sheet (start,
    * controls, specials, finish); all-controls maps list control rows only.
    */
@@ -298,6 +304,7 @@ export function resolveMapLayout(
     return {
       id: control.id,
       code,
+      ...(control.name ? { name: control.name } : {}),
       type,
       x,
       y,
@@ -465,6 +472,7 @@ export function resolveMapLayout(
     controls,
     legs,
     labelMode,
+    controlNames: input.kind === "setter" && overrides.controlNames === true,
     descriptionRows,
     descriptionHeader,
     ...(section !== undefined ? { section } : {}),

@@ -295,7 +295,7 @@ export function deriveCourse(input: CourseLayerInput, m: CourseMetrics): CourseD
   const circles: PlacementCircle[] = sites.filter((s) => !isMark(s.role)).map((s) => {
     const c: PlacementCircle = { id: s.id, x: s.x, y: -s.y, radius: extentOf(s.role) };
     if (s.role === "control" && !hiddenByObject.has(s.id) && (input.viewOptions.labels?.[s.id] !== undefined || !hiddenNumber.has(s.id))) {
-      c.label = input.viewOptions.labels?.[s.id] ?? numbers.get(s.id)?.join("/") ?? s.code;
+      c.label = withName(input.viewOptions.labels?.[s.id] ?? numbers.get(s.id)?.join("/") ?? s.code, input.viewOptions.controlNames ? drawn.get(s.id)?.site.name : undefined);
       const off = offsets[s.id];
       if (off) c.fixedLabel = { x: s.x + off.dx, y: -(s.y + off.dy) };
     }
@@ -314,4 +314,10 @@ export function deriveCourse(input: CourseLayerInput, m: CourseMetrics): CourseD
   }
 
   return { sites, courses };
+}
+
+/** A label with the site's name after " - " (§3.5 `controlNames`): the label alone when the name is empty or already the label. */
+export function withName(label: string, name: string | undefined): string {
+  const n = name?.trim();
+  return n && n !== label.trim() ? `${label} - ${n}` : label;
 }

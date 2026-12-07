@@ -280,6 +280,8 @@ export const courseMapOverridesSchema = z.object({
   printScale: z.number().int().positive().max(100_000).optional(),
   mapFrame: rectSchema.optional(),
   description: descriptionBlockSchema.partial().optional(),
+  /** Setter sheets: label each control "<code> - <name>" (docs/course-layout.md §8, course-layer.md §3.5). Other sheets ignore it. */
+  controlNames: z.boolean().optional(),
 });
 export type CourseMapOverrides = z.infer<typeof courseMapOverridesSchema>;
 

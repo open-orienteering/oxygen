@@ -31,6 +31,7 @@ import {
   paperSizeSchema,
   pickAutoTemplate,
   SETTER_DESCRIPTION_CELL_MM,
+  courseMapOverridesSchema,
   setterSheetPropsSchema,
   templateAutoKey,
   templateKeyName,
@@ -527,7 +528,8 @@ export interface SetterMapsResult {
  * (centred on the group), 5 mm description cells
  * (`overrides.description.cellSizeMm`), `props { setter, controlIds }`,
  * named `Setter n` (event) / `<course> · Setter n` (English, as *All
- * controls*), after the scope's other sheets.
+ * controls*), after the scope's other sheets. `overrides.controlNames`
+ * carries over when any replaced sheet had it.
  */
 export async function setterMaps(db: Db, eventId: bigint, opts: { courseUuid: string | null; groups: number }): Promise<SetterMapsResult> {
   const course = opts.courseUuid === null ? null : await db.course.findFirst({ where: { id: opts.courseUuid, eventId, removed: false }, select: { id: true, name: true } });
@@ -538,6 +540,9 @@ export async function setterMaps(db: Db, eventId: bigint, opts: { courseUuid: st
   if (opts.groups < 1 || opts.groups > most) {
     throw new TRPCError({ code: "BAD_REQUEST", message: `Choose 1–${most} setter maps for ${sites.length} controls` });
   }
+  // "Show names" survives a regeneration (docs/course-layout.md §8): on when any replaced sheet had it.
+  const replaced = await db.courseMap.findMany({ where: { eventId, kind: "setter", courseId: opts.courseUuid }, select: { overrides: true } });
+  const controlNames = replaced.some((r) => courseMapOverridesSchema.safeParse(r.overrides).data?.controlNames === true);
   await db.courseMap.deleteMany({ where: { eventId, kind: "setter", courseId: opts.courseUuid } });
   const groups = groupSites(sites.map((s) => ({ ...s, x: s.xpos, y: s.ypos })), opts.groups);
   const busiest = await busiestTemplate(db, eventId);
@@ -556,7 +561,7 @@ export async function setterMaps(db: Db, eventId: bigint, opts: { courseUuid: st
         kind: "setter",
         name: course ? `${course.name} · Setter ${setter}` : `Setter ${setter}`,
         templateId: fitted.template.id,
-        overrides: json({ description: { cellSizeMm: SETTER_DESCRIPTION_CELL_MM } }),
+        overrides: json({ description: { cellSizeMm: SETTER_DESCRIPTION_CELL_MM }, ...(controlNames ? { controlNames: true } : {}) }),
         props: json(props),
         sortOrder: (last?.sortOrder ?? -1) + setter,
         version: nextObjectVersion(),

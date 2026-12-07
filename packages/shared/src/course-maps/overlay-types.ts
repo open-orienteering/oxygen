@@ -15,6 +15,8 @@ export interface CircleCut {
 export interface CourseOverlayControl extends MapPoint {
   id: string;
   code: string;
+  /** `controls.name` when not empty: a setter sheet with `overrides.controlNames` labels the control "<code> - <name>" (course-layer.md §3.5). */
+  name?: string;
   /** How the site is drawn; an all-controls sheet types its sites by kind (crossing and map-issue points, course-layer.md §10.3). */
   type: "start" | "control" | "finish" | "crossing_point" | "map_issue";
   cuts?: CircleCut[];
