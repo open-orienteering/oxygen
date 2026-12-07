@@ -129,6 +129,33 @@ Graphics: images and object transparency. Released in v0.9.0. Rows: [slices/slic
 | J23 | **Fit an image to the sheet's map frame (user 2026-12-05).** An inspector action on a selected `image` course object: its box and rotation taken from the print window of the current sheet (paper size, margins, the frame's north-line tilt), so a whole-sheet overlay sits exactly in the frame and upright on the page. One write, one undo entry. Web editor only. en and sv. Tests: unit (the box from a window, tilted and not) and E2E | review (branch `claude/project-thread-hlyrxh`) |
 | J-gate | The specs above green. On the club's instance: two or three door PNGs in the club library; one placed on a control, attached, copied onto every control of a course; a control moved, its door follows; frame opacity changed and Multiply tried; the sheet printed on the club printer — the middle shows the map at full strength, circles and numbers show, canvas and paper agree. A photo beside a control. A rotated, cropped logo on a template. An old event's `maps.pdf` byte-identical to before the slice. Release notes | manual |
 
+## Slice K — Layout mode on the simpler model (split 2026-12-07; user 2026-12-07)
+
+One list of maps as the only picker, one layout per map, templates as club page furniture that is copied in, page objects shared with *Drawn with*, event setter maps, no class layouts, event-wide overprint sizes. Research: [11-layout-model.md](11-layout-model.md). Rows, areas and order: [slices/slice-k.md](slices/slice-k.md). Questions Q1–Q14 (11 §7) and the production survey (11 §5) are open.
+
+| Id | Sub-slice | Status |
+|----|-----------|--------|
+| K0 | Record, split, questions and survey | review (answers and survey pending the user) |
+| K1 | The Maps list is the only scope; stuck-sheet fix; name in the top bar | blocked: K0 |
+| K2 | A setter or all-controls map on the canvas draws what prints | blocked: K1 |
+| K3 | Docked rail and panel in Layout mode | blocked: K2 |
+| K4 | `course_maps.layout`: column, read rule, flat writes | blocked: K0 |
+| K5 | `page_objects`: shared page objects | blocked: K4 |
+| K6 | *Drawn with* on page objects | blocked: K3, K5 |
+| K7 | The map owns its layout in the UI; second layout; template scope gone | blocked: K6 |
+| K8 | Templates API: payload v2, `clubTemplate`, load and save | blocked: K5 |
+| K9 | *Load template* gallery | blocked: K7, K8 |
+| K10 | The club's *Map templates* page | blocked: K8 |
+| K11 | Setter maps for the event only, in the list | blocked: K7 |
+| K12 | Moved control numbers on All controls and setter maps | blocked: K11 |
+| K13 | Event-wide overprint sizes | blocked: K5 |
+| K14 | Class print overrides retired | blocked: K7 |
+| K15 | Courses page: paper · scale, bulk *Load template* | blocked: K9 |
+| K16 | `layout-flatten` CLI and migration record | blocked: K5, K13 |
+| K17 | Dead code out, guides, showcase | blocked: K9–K15 |
+| K-gate | The user's check on the club's instance | manual |
+| K-drop | The drop release | blocked: K-gate |
+
 ## General — outside the map pipeline
 
 | Id | Sub-slice | Spec home | Research | Depends on | Area (files a session may touch) | Status |

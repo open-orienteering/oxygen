@@ -94,6 +94,7 @@ Spec chapters by slice:
 | 08 | Course editor: domain model (sites, course structure with variations and map exchange, course-setting objects incl. filter regions, layout templates and sheets, patch layer), redesigned editing experience with a mobile field mode, roadmap | Decided (derived course layer; structure + materialised variants; `course_objects`; auto templates; event-scoped patch; one canvas, four modes; field mode on phones) | [08-course-editor.md](08-course-editor.md) |
 | 09 | Migration: release slices, per-event switch and coexistence, data backfill, rollback matrix, retirement schedule, spikes S0–S4, per-slice gates | Decided (seven slices A–G behind `events.map_pipeline`; additive schema until retirement; backfill job by hash; S1 phone spike before the viewer slice) | [09-migration.md](09-migration.md) |
 | 10 | Height sources and 3D draping: contour-derived surface vs open DEMs, elevation assignment from unlabelled contours, height field as a stage-10 artifact, render-to-texture drape, readiness constraints on B2/B4, spike T1 | Open (research opened 2026-10-21; constraints §6 act now; decide after slice D) | [10-terrain.md](10-terrain.md) |
+| 11 | Layout mode on the simpler model: one picker, one layout per map, templates as club page furniture, shared page objects, event setter maps, no class layouts; target data model, carry-over, questions | Decided by the user 2026-12-07 (slice K; questions Q1–Q14 and the production survey open) | [11-layout-model.md](11-layout-model.md) |
 
 ## Measurement corpus
 
@@ -130,5 +131,6 @@ The log is split into one file per slice under [`decisions/`](decisions/), so th
 | [`decisions/slice-h.md`](decisions/slice-h.md) | Slice H — terrain |
 | [`decisions/slice-i.md`](decisions/slice-i.md) | Slice I — canonical colour layers |
 | [`decisions/slice-j.md`](decisions/slice-j.md) | Slice J — graphics: images and object transparency |
+| [`decisions/slice-k.md`](decisions/slice-k.md) | Slice K — Layout mode on the simpler model |
 
 **Adding a row.** Append it to the file of the row's slice (`decisions/slice-<letter>.md`; a new slice starts a new file and gets a line in the table above). A decision that belongs to no slice — a research topic, a gate, a release, a cross-slice bug fix — goes to `decisions/general.md`. Keep the four columns. When a slice's file passes about 120 KB, continue it in `decisions/slice-<letter>-2.md` and list that here.
