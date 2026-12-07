@@ -216,6 +216,7 @@ export function useLayoutMode(a: LayoutModeArgs): LayoutMode {
         wrote = await writes.writeRow("sheet", id, (baseVersion) => client.courseMap.saveLayout.mutate({
           // The template's objects are locked here and not written: a sheet gesture never touches the template.
           id, windowCenter: s.centre, printScale: s.printScale, description: s.description, objects: s.sheetObjects,
+          controlNames: s.controlNames,
           baseVersion,
         }), since);
       } else {

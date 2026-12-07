@@ -95,7 +95,7 @@ export function courseInputOfLayout(
     if (seen.has(c.id)) continue;
     seen.add(c.id);
     const gaps = opts.circleGaps?.get(c.id);
-    sites.push({ id: c.id, code: c.code, kind: c.type, x: c.x, y: c.y, ...(gaps?.length ? { circleGaps: gaps } : {}) });
+    sites.push({ id: c.id, code: c.code, ...(c.name ? { name: c.name } : {}), kind: c.type, x: c.x, y: c.y, ...(gaps?.length ? { circleGaps: gaps } : {}) });
   }
   if (opts.kind !== "course") return { structure: null, sites };
 
@@ -269,6 +269,8 @@ export function resolveSheet(input: ResolveSheetInput): ResolvedSheet {
         ...(input.kind === "all_controls" || input.kind === "setter" ? { setterMarks: true } : {}),
         labelMode: layout.labelMode,
         ...(labels ? { labels } : {}),
+        // §3.5: the setter and all-controls sheets' "Show names" (overrides.controlNames).
+        ...(layout.controlNames ? { controlNames: true } : {}),
         ...(input.autoCuts === false ? { autoCuts: false } : {}),
         // §11: a part sheet draws its part; numbers and the block stay the whole course's.
         ...(layout.section !== undefined ? { section: layout.section } : {}),

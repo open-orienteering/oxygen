@@ -1049,7 +1049,7 @@ selection, order, copies and set of caps for both routes.
 
 ```ts
 interface PrintJob {
-  version: 8;                       // PRINT_JOB_VERSION; a host refuses another (1: G15, no patch; 2: before J5's image passes; 3: before J13's translucent band; 4: before the SVG windows; 5: before J15's knockout images; 6: before J18's hidden circles and numbers and J19's outline cuts; 7: before J21/J22's keep clear of cut-outs)
+  version: 9;                       // PRINT_JOB_VERSION; a host refuses another (1: G15, no patch; 2: before J5's image passes; 3: before J13's translucent band; 4: before the SVG windows; 5: before J15's knockout images; 6: before J18's hidden circles and numbers and J19's outline cuts; 7: before J21/J22's keep clear of cut-outs; 8: before control names on setter and all-controls sheets)
   document: {
     hash: string;
     rotationCorrectionDeg: number;
@@ -1283,7 +1283,7 @@ downloads from the server already differ (§3.2).
 - *Patch* (G14): the job's own `document.patch` (§8.5), applied by the
   same `prepareDocument` the server's worker runs, so an event's
   corrections print the same on the device; the client composes job
-  version 8 (`DEVICE_PRINT_JOB_VERSION`; J5 raised it to 3, since a
+  version 9 (`DEVICE_PRINT_JOB_VERSION`; J5 raised it to 3, since a
   device built before image passes would print graphics without their
   rotation, opacity or place under upper purple; J13 to 4, since a device
   built before it would print a translucent corridor band as the opaque
@@ -1293,7 +1293,7 @@ downloads from the server already differ (§3.2).
   since a device built before knockout images would print the overlay
   whole over the hatches' openings; J18 and J19 to 7, since a device built
   before them would draw an attached hatch's hidden circle and number and
-  cut by the box instead of the outline the objects now carry; J21 and J22 to 8, since a device built before them would let a flagged region act inside the hatches and draw a flagged white-out over them). A job stored offline at an older version reads as not stored and
+  cut by the box instead of the outline the objects now carry; J21 and J22 to 8, since a device built before them would let a flagged region act inside the hatches and draw a flagged white-out over them; control names (2026-12-07) to 9, since a device built before them would print a setter or all-controls sheet's labels without the names, `course-layer.md` §3.5). A job stored offline at an older version reads as not stored and
   is prepared again.
 - *Writer*: `@cantoo/pdf-lib` with fflate's `zlibSync` — pure
   JavaScript, the same code in Node and the browser (§3.2).

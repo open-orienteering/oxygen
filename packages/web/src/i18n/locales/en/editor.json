@@ -13,6 +13,7 @@
   "toolSelect": "Select / move (V)",
   "sequence": "Sequence",
   "selection": "Selection",
+  "showNames": "Show names",
   "checks": "Checks",
   "checksNone": "No findings",
   "nothingSelected": "Nothing selected.",

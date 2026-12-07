@@ -56,6 +56,13 @@ export interface LayoutSnapshot {
   paperWidthMm: number | null;
   paperHeightMm: number | null;
   settings: MapTemplateSettings;
+  /** Sheet scope: `overrides.controlNames`, a setter or all-controls sheet's "Show names" (docs/course-layout.md §8); template scope: false. */
+  controlNames: boolean;
+}
+
+/** A sheet that may show control names (docs/course-layout.md §8): the setter and all-controls sheets, never a course's. */
+export function namesSheet(s: Pick<EditorSheet, "scope" | "sheet">): boolean {
+  return s.scope === "sheet" && (s.sheet?.kind === "setter" || s.sheet?.kind === "all_controls");
 }
 
 /** The snapshot of what the server holds. */
@@ -73,6 +80,7 @@ export function snapshotOf(s: EditorSheet): LayoutSnapshot {
     paperWidthMm: t.paperWidthMm,
     paperHeightMm: t.paperHeightMm,
     settings: t.settings,
+    controlNames: namesSheet(s) && s.sheet?.overrides.controlNames === true,
   };
 }
 
@@ -150,6 +158,7 @@ export function layoutRequestOf(s: EditorSheet, snap: LayoutSnapshot, g: SheetGe
       description: d.visible ? { x: d.x, y: d.y, cellSizeMm: d.cellSizeMm, rows: s.block.rows, header: s.block.header, title: s.block.title } : null,
     },
     appearance: course.appearanceFromTemplate(snap.settings.appearance),
+    ...(namesSheet(s) && snap.controlNames ? { controlNames: true } : {}),
     ...(s.sheet?.kind === "course" && s.sheet.sectionIndex !== undefined ? { section: s.sheet.sectionIndex } : {}),
   };
 }

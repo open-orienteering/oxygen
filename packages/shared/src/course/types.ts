@@ -35,6 +35,8 @@ export interface CourseSite {
   id: string;
   /** Display code (first punch code, else name / seq). */
   code: string;
+  /** `controls.name`: free text the event gives the site; read only with `viewOptions.controlNames` (course-layer.md §3.5). */
+  name?: string;
   kind: CourseSiteKind;
   x: number;
   y: number;
@@ -136,6 +138,14 @@ export interface CourseViewOptions {
    * never labelled.
    */
   labels?: Readonly<Record<string, string>>;
+  /**
+   * Append each control's `name` to its label, after one space ("31 K",
+   * "3 K"; course-layer.md §3.5). A site with an empty name, or one equal
+   * to the label, keeps the label alone. The editor's "Show names" toggle
+   * and the setter and all-controls sheets' `overrides.controlNames` set
+   * it; a course sheet never does. Default off.
+   */
+  controlNames?: boolean;
   /**
    * The event's automatic cuts (`Event.autoOverprintCuts`, course-layer.md
    * §3.4). `false`: no automatic circle slits or leg gaps whatever

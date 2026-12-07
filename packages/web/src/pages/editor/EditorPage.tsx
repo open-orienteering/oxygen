@@ -101,6 +101,7 @@ import { DEFAULT_PACE_S_PER_KM, alternativeColor, alternativeItems, alternativeL
 import { createRouteFinder } from "../../lib/route/finder";
 import { DEFAULT_COST_MODEL, SHORTEST_COST_MODEL, type CostModelNote, type LegCorridor, type RouteAlternative } from "@oxygen/shared/src/route/index.js";
 import { legAt, legBounds, readProfileOpen, writeProfileOpen } from "../../lib/editor/profile-graph";
+import { readShowNames, writeShowNames } from "../../lib/editor/show-names";
 import { pointAtDistance } from "@oxygen/shared/src/terrain/profile/index.js";
 import { ProfileMini, ProfilePanel } from "./ProfilePanel";
 import { createHoverDotStore } from "../../lib/editor/hover-dot";
@@ -2362,6 +2363,13 @@ export function EditorPage() {
   const classLayout = classView.layout;
   const courseControlIds = useMemo(() => new Set([...memberIds].map(String)), [memberIds]);
   const toolActive = state.tool.kind !== "select";
+  // "Show names" (course-layer.md §3.5): a per-device view preference, not an undo entry.
+  const [showNames, setShowNames] = useState(() => readShowNames(typeof localStorage === "undefined" ? null : localStorage));
+  const toggleShowNames = useCallback((on: boolean) => {
+    writeShowNames(typeof localStorage === "undefined" ? null : localStorage, on);
+    setShowNames(on);
+  }, []);
+  const namesView = state.mode === "course" && state.view !== "class";
   const editor: MapViewerEditorProps = useMemo(() => ({
     selectedControlId: state.selectedControlId !== null ? String(state.selectedControlId) : null,
     // A selected leg is lit as a leg (§6.7): no ring at the click.
@@ -2377,6 +2385,8 @@ export function EditorPage() {
     fadeNonCourse: courseView && !!selectedCourse,
     // §10.3: the Course and All-controls views are setter views (702, every crossing point); Class view prints as the class's sheet.
     setterMarks: state.mode === "course" && state.view !== "class",
+    // Class view prints as the class's sheet, which never shows names.
+    controlNames: namesView && showNames,
     moveWarnings,
     moveEpoch,
     onMapClick: handleMapClick,
@@ -2407,7 +2417,7 @@ export function EditorPage() {
     legDraft: shownLegDraft,
   }), [alternativeLabels, legClimb, profileDot, shownLegDraft, classLayout, shownMarkers, isMobile, fix, sheetPx, fieldMoveEnd, state.selectedControlId, state.phantom, contextActions, contextInfo, srrBadge, radioOn, suggestions, tc, courseControlIds, toolActive,
     courseView, selectedCourse, moveWarnings, moveEpoch, handleMapClick, handleLabelMoveEnd, handleSelect,
-    handleDismiss, handleLegClick, shownBinding, placementLoupe, snapIndex, snap, draftObjects, draftFast, viewRequest, provisional, courseOverride, state.view]);
+    handleDismiss, handleLegClick, shownBinding, placementLoupe, snapIndex, snap, draftObjects, draftFast, viewRequest, provisional, courseOverride, state.view, state.mode, namesView, showNames]);
 
   // Layout mode draws a root's sheet as one variant (F8): its path over the root's first alternatives.
   const layoutEditor = useMemo(
@@ -3234,6 +3244,12 @@ export function EditorPage() {
         {classNotice}
         <Inspector>
           {state.mode === "layout" ? layoutMode.inspector : state.mode === "map" ? mapMode.inspector : <>
+          {namesView && (
+            <label className="flex items-center gap-1.5 px-2.5 py-1.5 border-b border-slate-100 text-slate-600">
+              <input type="checkbox" data-testid="editor-show-names" checked={showNames} onChange={(e) => toggleShowNames(e.target.checked)} />
+              {t("showNames")}
+            </label>
+          )}
           {fieldMode ? (
             <InspectorSection title={t("fieldControls")} testId="editor-inspector-field" aside={selectedCourse?.name}>{fieldSection}</InspectorSection>
           ) : (

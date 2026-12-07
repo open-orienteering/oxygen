@@ -35,6 +35,19 @@ describe("courseLayerRequest (docs/course-layer.md §5)", () => {
     expect(onlyRelevant.viewOptions.allControls).toBeUndefined();
   });
 
+  it("controlNames (course-layer.md §3.5): names ride on the sites; the editor's toggle sets the view option, Layout mode the sheet's own", () => {
+    const named = CONTROLS.map((c) => (c.id === "1" ? { ...c, name: "K" } : c));
+    const r = courseLayerRequest(base({ controls: named, controlNames: true }));
+    expect(r.sites.find((s) => s.id === "1")!.name).toBe("K");
+    expect("name" in r.sites.find((s) => s.id === "2")!).toBe(false);
+    expect(r.viewOptions.controlNames).toBe(true);
+    expect(courseLayerRequest(base({ controls: named })).viewOptions.controlNames).toBeUndefined();
+    const page = { paper: { heightMm: 297 }, frame: { x: 0, y: 0, width: 100, height: 100 }, window: { minX: 0, minY: 0, width: 100, height: 100 }, objects: [], description: null } as unknown as NonNullable<CourseRequestInput["layout"]>["page"];
+    // Layout mode: the sheet decides, whatever the editor's toggle says.
+    expect(courseLayerRequest(base({ controls: named, controlNames: true, layout: { page, appearance: {} } })).viewOptions.controlNames).toBeUndefined();
+    expect(courseLayerRequest(base({ controls: named, layout: { page, appearance: {}, controlNames: true } })).viewOptions.controlNames).toBe(true);
+  });
+
   it("no highlighted course: no structure, every site with code labels", () => {
     const r = courseLayerRequest(base({ courses: [{ name: "A", controls: ["S", "1", "F"] }] }));
     expect(r.structure).toBeNull();

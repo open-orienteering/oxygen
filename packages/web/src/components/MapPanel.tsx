@@ -342,6 +342,7 @@ function MapPanelImpl({
       return {
         id,
         code: c.code,
+        ...(c.name ? { name: c.name } : {}),
         x: c.mapX,
         y: c.mapY,
         lat: c.lat,

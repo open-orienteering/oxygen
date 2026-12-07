@@ -35,9 +35,11 @@ import { type PrintPatch, prepareDocument } from "./prepared-document.js";
  * hidden circles and numbers and cut by the box. 8 (J21, J22): a filter
  * region or white-out may keep clear of the knockout images' footprints
  * (`exceptCutouts`) — a version-7 host would let the region act inside the
- * hatches and draw the white-out over them.
+ * hatches and draw the white-out over them. 9 (control names): a setter or
+ * all-controls sheet may label its controls "<code> <name>"
+ * (`viewOptions.controlNames`) — a version-8 host would print the codes alone.
  */
-export const PRINT_JOB_VERSION = 8;
+export const PRINT_JOB_VERSION = 9;
 
 export type PrintJobGraphicMime = "image/png" | "image/svg+xml";
 

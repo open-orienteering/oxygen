@@ -16,7 +16,7 @@ import { TransformButtons, type TransformOp } from "../TransformButtons";
 import type { SheetGeometry } from "../../../lib/editor/layout";
 import { InspectorSection } from "../Inspector";
 import type { LayoutSelection, LayoutTarget, LayoutTool } from "./bindings";
-import { FILL_MODES, styleGeometryOf, styleShowOf, type EditorSheet, type LayoutSnapshot } from "./model";
+import { FILL_MODES, namesSheet, styleGeometryOf, styleShowOf, type EditorSheet, type LayoutSnapshot } from "./model";
 import { NumberField, TextField } from "./fields";
 
 type T = ReturnType<typeof useTranslation<"editor">>["t"];
@@ -148,6 +148,13 @@ export function LayoutInspector(p: {
               onChange={(e) => p.onPatch({ description: { ...snap.description, visible: e.target.checked } })} />
             {t("layoutDescriptionVisible")}
           </label>
+          {namesSheet(data) && (
+            <label className="flex items-center gap-1.5 text-[11px] text-slate-500">
+              <input type="checkbox" data-testid="editor-layout-control-names" checked={snap.controlNames}
+                onChange={(e) => p.onPatch({ controlNames: e.target.checked })} />
+              {t("showNames")}
+            </label>
+          )}
           <NumberField label={t("layoutCellSize")} value={snap.description.cellSizeMm} min={3} max={15} step={0.5} testId="editor-layout-cell-size"
             onCommit={(v) => p.onPatch({ description: { ...snap.description, cellSizeMm: v } })} />
           {template && (
