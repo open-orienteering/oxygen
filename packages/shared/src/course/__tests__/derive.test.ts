@@ -434,9 +434,9 @@ describe("numbers (§3.5)", () => {
     const named = SITES.map((s) => (s.id === "31" ? { ...s, name: "K" } : s.id === "32" ? { ...s, name: "  " } : s.id === "33" ? { ...s, name: "33" } : s.id === "S" ? { ...s, name: "Start" } : s));
     const text = (d: ReturnType<typeof derive>, id: string) => d.sites.find((s) => s.id === id)!.label?.text;
 
-    it("appends the name to a code label after one space; an empty name or one equal to the label adds nothing", () => {
+    it("appends the name to a code label after \" - \"; an empty name or one equal to the label adds nothing", () => {
       const d = derive({ sites: named, viewOptions: { labelMode: "code", controlNames: true } });
-      expect(text(d, "31")).toBe("31 K");
+      expect(text(d, "31")).toBe("31 - K");
       expect(text(d, "32")).toBe("32");
       expect(text(d, "33")).toBe("33");
       expect(text(d, "S")).toBeUndefined();
@@ -444,12 +444,12 @@ describe("numbers (§3.5)", () => {
 
     it("follows the sequence number in a numbered view, a repeated visit included", () => {
       const d = derive({ sites: named, structure: linear(["S", "31", "32", "31", "F"]), viewOptions: { controlNames: true } });
-      expect(text(d, "31")).toBe("1/3 K");
+      expect(text(d, "31")).toBe("1/3 - K");
       expect(text(d, "32")).toBe("2");
     });
 
     it("follows explicit labels, and is off by default", () => {
-      expect(text(derive({ sites: named, viewOptions: { labels: { "31": "7" }, controlNames: true } }), "31")).toBe("7 K");
+      expect(text(derive({ sites: named, viewOptions: { labels: { "31": "7" }, controlNames: true } }), "31")).toBe("7 - K");
       expect(text(derive({ sites: named, viewOptions: { labelMode: "code" } }), "31")).toBe("31");
     });
 
@@ -461,7 +461,7 @@ describe("numbers (§3.5)", () => {
     it("places the longer label clear of the circle", () => {
       const d = derive({ sites: [{ ...site("31", "control", 50, 50), name: "KLMN" }], structure: null, viewOptions: { allControls: true, controlNames: true } });
       const l = d.sites[0].label!;
-      expect(l.text).toBe("31 KLMN");
+      expect(l.text).toBe("31 - KLMN");
       // The placer's box (0.65 em per character, 1.2 em high) is sized by the whole text, so it clears the circle.
       const hw = (l.text.length * 0.65 * M.numberEmMm) / 2, hh = (1.2 * M.numberEmMm) / 2;
       const dx = Math.max(Math.abs(l.x - 50) - hw, 0), dy = Math.max(Math.abs(l.y - 50) - hh, 0);

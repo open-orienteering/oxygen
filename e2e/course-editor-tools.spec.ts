@@ -285,33 +285,6 @@ test.describe("tools", () => {
     await expect(page.locator(`[data-testid="course-label"][data-site-id="${b}"]`)).toHaveCount(1);
   });
 
-  test("Show names (course-layer.md §3.5): the side panel's toggle labels a control \"<code> <name>\" in Course and All controls, stays on over a reload, off again", async ({ page }) => {
-    await openEditor(page);
-    const [code] = await regularCodes(page, 1);
-    await trpcCall("control.update", { id: Number(code), name: "K" });
-    try {
-      await page.reload();
-      await editorReady(page);
-      const label = page.locator(`[data-testid="course-label"][data-site-id="${code}"]`);
-      const toggle = page.getByTestId("editor-show-names");
-      await page.getByTestId("editor-view-all").click();
-      await expect(label).toHaveAttribute("data-text", code, { timeout: 15000 });
-      await expect(toggle).not.toBeChecked();
-      await toggle.check();
-      await expect(label).toHaveAttribute("data-text", `${code} K`, { timeout: 15000 });
-      // A per-device view preference: kept over a reload, and in Course view too.
-      await page.reload();
-      await editorReady(page);
-      await expect(toggle).toBeChecked({ timeout: 15000 });
-      await page.getByTestId("editor-view-course").click();
-      await expect(label).toHaveAttribute("data-text", / K$/, { timeout: 15000 });
-      await toggle.uncheck();
-      await expect(label).not.toHaveAttribute("data-text", / K$/, { timeout: 15000 });
-    } finally {
-      await cleanup("control.update", { id: Number(code), name: "" });
-    }
-  });
-
   test("G: a drag along the rim opens a circle gap, stored on the site", async ({ page }) => {
     await openEditor(page);
     const [code] = await regularCodes(page, 1);

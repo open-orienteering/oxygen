@@ -56,13 +56,13 @@ export interface LayoutSnapshot {
   paperWidthMm: number | null;
   paperHeightMm: number | null;
   settings: MapTemplateSettings;
-  /** Sheet scope: `overrides.controlNames`, a setter or all-controls sheet's "Show names" (docs/course-layout.md §8); template scope: false. */
+  /** Sheet scope: `overrides.controlNames`, a setter sheet's "Show names" (docs/course-layout.md §8); template scope: false. */
   controlNames: boolean;
 }
 
-/** A sheet that may show control names (docs/course-layout.md §8): the setter and all-controls sheets, never a course's. */
+/** A sheet that may show control names (docs/course-layout.md §8): a setter sheet only. */
 export function namesSheet(s: Pick<EditorSheet, "scope" | "sheet">): boolean {
-  return s.scope === "sheet" && (s.sheet?.kind === "setter" || s.sheet?.kind === "all_controls");
+  return s.scope === "sheet" && s.sheet?.kind === "setter";
 }
 
 /** The snapshot of what the server holds. */

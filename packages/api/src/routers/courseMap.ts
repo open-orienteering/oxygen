@@ -780,7 +780,7 @@ export const courseMapRouter = router({
         printScale: z.number().int().positive().max(100_000),
         description: mapTemplateSettingsSchema.shape.description,
         objects: objectsSchema,
-        /** `overrides.controlNames` (docs/course-layout.md §8): kept when omitted; read on setter and all-controls sheets only. */
+        /** `overrides.controlNames` (docs/course-layout.md §8): kept when omitted; stored and read on setter sheets only. */
         controlNames: z.boolean().optional(),
         /** The sheet's `version` the client edits from (docs/course-layout.md §2); omitted: last writer wins. */
         baseVersion: baseVersionSchema.optional(),
@@ -809,8 +809,8 @@ export const courseMapRouter = router({
               ...overrides,
               printScale: input.printScale,
               description: input.description,
-              // Stored only when on, on a setter or all-controls sheet: unticking drops the key, a course sheet never carries it.
-              controlNames: map.kind !== "setter" && map.kind !== "all_controls" ? undefined
+              // Stored only when on, on a setter sheet: unticking drops the key, other sheets never carry it.
+              controlNames: map.kind !== "setter" ? undefined
                 : input.controlNames === undefined ? overrides.controlNames : input.controlNames || undefined,
             }),
             objects: json(input.objects),

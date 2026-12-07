@@ -101,7 +101,6 @@ import { DEFAULT_PACE_S_PER_KM, alternativeColor, alternativeItems, alternativeL
 import { createRouteFinder } from "../../lib/route/finder";
 import { DEFAULT_COST_MODEL, SHORTEST_COST_MODEL, type CostModelNote, type LegCorridor, type RouteAlternative } from "@oxygen/shared/src/route/index.js";
 import { legAt, legBounds, readProfileOpen, writeProfileOpen } from "../../lib/editor/profile-graph";
-import { readShowNames, writeShowNames } from "../../lib/editor/show-names";
 import { pointAtDistance } from "@oxygen/shared/src/terrain/profile/index.js";
 import { ProfileMini, ProfilePanel } from "./ProfilePanel";
 import { createHoverDotStore } from "../../lib/editor/hover-dot";
@@ -1980,19 +1979,10 @@ export function EditorPage() {
   }, [fieldMode, paperFix, centreOn]);
 
   // ─── Checks and KPIs (§8) ────────────────────────────────
-  // "Show names" (course-layer.md §3.5): a per-device view preference, not an undo entry.
-  const [showNames, setShowNames] = useState(() => readShowNames(typeof localStorage === "undefined" ? null : localStorage));
-  const toggleShowNames = useCallback((on: boolean) => {
-    writeShowNames(typeof localStorage === "undefined" ? null : localStorage, on);
-    setShowNames(on);
-  }, []);
-  const namesView = state.mode === "course" && state.view !== "class";
-  // The labels drawn with names are not the printed numbers: their placement says nothing about the course sheet.
-  const namesShown = namesView && showNames;
   const courseChecks = useCourseChecks({
     course: state.view !== "all" && selectedCourse ? { id: selectedCourse.id, name: selectedCourse.name } : null,
     structure, sites, controls: controlList.data, document: mapDoc, mapScale, objects: objectsInView,
-    derivation: courseInfo?.derivation, numberChecks: !namesShown, ringMm: courseInfo?.metrics?.circleRadiusMm ?? 2.5, orders,
+    derivation: courseInfo?.derivation, ringMm: courseInfo?.metrics?.circleRadiusMm ?? 2.5, orders,
   });
   // Heights along the course (docs/course-elevation.md §4.1): an ordered course in Course mode's Course view, where
   // the rows and the drawn legs are one path.
@@ -2387,14 +2377,11 @@ export function EditorPage() {
     fadeNonCourse: courseView && !!selectedCourse,
     // §10.3: the Course and All-controls views are setter views (702, every crossing point); Class view prints as the class's sheet.
     setterMarks: state.mode === "course" && state.view !== "class",
-    // Class view prints as the class's sheet, which never shows names.
-    controlNames: namesShown,
     moveWarnings,
     moveEpoch,
     onMapClick: handleMapClick,
     onMoveEnd: fieldMoveEnd,
-    // With names shown a number's box is not the printed one: no number moves (course-layer.md §3.5).
-    ...(namesShown ? {} : { onLabelMoveEnd: handleLabelMoveEnd }),
+    onLabelMoveEnd: handleLabelMoveEnd,
     onSelect: handleSelect,
     onDismiss: handleDismiss,
     // A phone docks the action bar in the bottom sheet's peek row (§10).
@@ -2420,7 +2407,7 @@ export function EditorPage() {
     legDraft: shownLegDraft,
   }), [alternativeLabels, legClimb, profileDot, shownLegDraft, classLayout, shownMarkers, isMobile, fix, sheetPx, fieldMoveEnd, state.selectedControlId, state.phantom, contextActions, contextInfo, srrBadge, radioOn, suggestions, tc, courseControlIds, toolActive,
     courseView, selectedCourse, moveWarnings, moveEpoch, handleMapClick, handleLabelMoveEnd, handleSelect,
-    handleDismiss, handleLegClick, shownBinding, placementLoupe, snapIndex, snap, draftObjects, draftFast, viewRequest, provisional, courseOverride, state.view, namesShown]);
+    handleDismiss, handleLegClick, shownBinding, placementLoupe, snapIndex, snap, draftObjects, draftFast, viewRequest, provisional, courseOverride, state.view]);
 
   // Layout mode draws a root's sheet as one variant (F8): its path over the root's first alternatives.
   const layoutEditor = useMemo(
@@ -3247,12 +3234,6 @@ export function EditorPage() {
         {classNotice}
         <Inspector>
           {state.mode === "layout" ? layoutMode.inspector : state.mode === "map" ? mapMode.inspector : <>
-          {namesView && (
-            <label className="flex items-center gap-1.5 px-2.5 py-1.5 border-b border-slate-100 text-slate-600">
-              <input type="checkbox" data-testid="editor-show-names" checked={showNames} onChange={(e) => toggleShowNames(e.target.checked)} />
-              {t("showNames")}
-            </label>
-          )}
           {fieldMode ? (
             <InspectorSection title={t("fieldControls")} testId="editor-inspector-field" aside={selectedCourse?.name}>{fieldSection}</InspectorSection>
           ) : (

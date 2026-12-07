@@ -145,7 +145,7 @@ selections of Course mode.
   (`editor-layout-sheet-picker`) chooses among the course's sheets.
   Editable: the sheet's objects, the block (visible, cell size,
   position), the print scale override, the window centre and, on a
-  setter or all-controls sheet, **Show names**
+  setter sheet, **Show names**
   (`editor-layout-control-names`, `overrides.controlNames`, §8); a sheet
   write never touches the template (`saveLayout` writes the sheet only).
   The template's objects are drawn **locked**, with the link
@@ -842,27 +842,29 @@ map-issue point, 710 for a crossing point, start, finish), labels by code,
 `viewOptions { allControls: true, setterMarks: true }`, no course
 structure (a course's setter map draws no legs), the `all`-scoped course
 objects; the description block lists the group's control rows in code
-order, no IOF header, titled with the row's name, at 5 mm.
-
-**Show names** (user 2026-12-07: the event's control names hold the
-letters of an advent-calendar course, checked on the setter's map):
-`overrides.controlNames: true` (`courseMapOverridesSchema`, no
-migration) on a setter or the all-controls sheet labels each control
-`<code> <name>` — `31 K` — and a control with an empty name by its code
-alone (`course-layer.md` §3.5). `resolveMapLayout` answers
-`controlNames` (false on a course sheet whatever its overrides hold) and
-`resolveSheet` passes it to the view options with each site's name, so
-Layout mode's preview, `maps.pdf` and the offline print draw the same
-labels (print job version 9, `course-print.md`). The inspector's
-checkbox (sheet scope, these two kinds only) is one Layout gesture:
-`courseMap.saveLayout { …, controlNames }`, which stores the key only
-when on (unticking drops it; omitted keeps it), one undo entry.
-*Generate* keeps it: the new setter rows have it when any replaced row
-of the scope had it; *Recalculate* keeps every other override. `courseMap.list`
+order, no IOF header, titled with the row's name, at 5 mm. `courseMap.list`
 and `courseMap.resolveSheet` answer `setter { index, controls, unassigned }` (public
 control ids in the block's code order; `unassigned` below; null for other kinds), and a
 setter sheet is validated against its own window only (its controls are
 its group's: no sibling windows).
+
+**Show names** (user 2026-12-07: the event's control names hold the
+letters of an advent-calendar course, checked on the setter's map; the
+option lives with the setter maps only, for now):
+`overrides.controlNames: true` (`courseMapOverridesSchema`, no
+migration) on a setter sheet labels each control `<code> - <name>` —
+`31 - K` — and a control with an empty name by its code alone
+(`course-layer.md` §3.5). `resolveMapLayout` answers `controlNames`
+(false on every other kind whatever its overrides hold) and
+`resolveSheet` passes it to the view options with each site's name, so
+Layout mode's preview, `maps.pdf` and the offline print draw the same
+labels (print job version 9, `course-print.md`). The inspector's
+checkbox (`editor-layout-control-names`, sheet scope on a setter sheet
+only) is one Layout gesture: `courseMap.saveLayout { …, controlNames }`,
+which stores the key only when on and only on a setter sheet (unticking
+drops it; omitted keeps it), one undo entry. *Generate* keeps it: the
+new setter rows have it when any replaced row of the scope had it;
+*Recalculate* keeps every override but the scale.
 
 **Move to next setter** (`layout.moveToSetter { controlId, sheet }`; 08
 "a manual 'move to next setter' click"): the control (public id) leaves
@@ -949,8 +951,8 @@ of the event, course seq (the event's last), sort order, seq.
 | unit (web) | `lib/editor/__tests__/export-menu.test.ts` "description sheets…", "descriptionSheetsUrl" | F11: the entry opens the dialog, ensures nothing and is never disabled; the URL names the classes, copies mode and cell (and `gap` when given) |
 | E2E | `e2e/course-editor-layout.spec.ts` "F11: description sheets", `e2e/courses.spec.ts` "Export → Description sheets…" | the dialog from Export ▾ and from the Courses page's menu → `…_descriptions.pdf` with one A4 page per class (`course-print.md` §9.1) |
 | integration | `packages/api/src/__tests__/integration/auto-templates.test.ts` | §6 (`autoSheets`, key sync, class sheets, tokens), §7 `maps.pdf?classes=`; the migration backfill |
-| integration | `packages/api/src/__tests__/integration/setter-maps.test.ts` "Show names" | §8 Show names: `saveLayout` stores, keeps and drops `overrides.controlNames` on setter and all-controls sheets, never on a course sheet; Recalculate and Generate keep it; the print path's view options and site names |
-| E2E | `e2e/course-editor-layout.spec.ts` "Show names on a setter sheet" | §8: the checkbox labels `<code> <name>` in the preview, is stored, one undo entry, kept by Generate |
+| integration | `packages/api/src/__tests__/integration/setter-maps.test.ts` "Show names" | §8 Show names: `saveLayout` stores, keeps and drops `overrides.controlNames` on setter sheets, never on the all-controls or a course sheet; Recalculate and Generate keep it; the print path's view options and site names |
+| E2E | `e2e/course-editor-layout.spec.ts` "Show names on a setter sheet" | §8: the checkbox labels `<code> - <name>` in the preview, is stored, one undo entry, kept by Generate |
 | integration | `auto-templates.test.ts` "the all-controls sheet on demand" | §6, §7: the all-controls sheet on demand (E-pages) |
 | unit (web) | `lib/editor/__tests__/layout-href.test.ts` | §2, §7: the editor URL for a sheet and the retired page links |
 | unit (web) | `lib/editor/__tests__/export-menu.test.ts`, `pages/editor/__tests__/layout-model.test.ts`, `src/__tests__/new-template-form.test.ts`, `lib/__tests__/template-picker.test.ts`, `lib/__tests__/shell-tabs.test.ts`, `lib/structured-search/__tests__/new-anchors.test.ts` | §2, §6, §7: the Export menu, the layout model, the new-template form |

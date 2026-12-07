@@ -928,7 +928,7 @@ test.describe("F10: setter maps (docs/course-layout.md §8)", () => {
     expect([...pdf.sizeMm].sort((a, b) => a - b)).toEqual([210, 297]);
   });
 
-  test("Show names on a setter sheet (course-layout.md §8): the sheet's checkbox labels \"<code> <name>\", is stored on the sheet and kept by Generate", async ({ page }) => {
+  test("Show names on a setter sheet (course-layout.md §8): the sheet's checkbox labels \"<code> - <name>\", is stored on the sheet and kept by Generate", async ({ page }) => {
     // The editor first: it seeds the courses and the map the sheets group.
     await openEditor(page);
     await trpcCall("layout.setterMaps", { groups: 2 });
@@ -951,7 +951,7 @@ test.describe("F10: setter maps (docs/course-layout.md §8)", () => {
       const saved = waitForTrpc(page, "courseMap.saveLayout");
       await box.check();
       await saved;
-      await expect(label).toHaveAttribute("data-text", `${id} K`, { timeout: 15000 });
+      await expect(label).toHaveAttribute("data-text", `${id} - K`, { timeout: 15000 });
       type Resolved = { sheet: { overrides: { controlNames?: boolean } } | null };
       expect((await trpcCall<Resolved>("courseMap.resolveSheet", { seq: s1.seq }, false)).sheet?.overrides.controlNames).toBe(true);
       // Undo: one Layout gesture.

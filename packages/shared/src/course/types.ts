@@ -139,11 +139,11 @@ export interface CourseViewOptions {
    */
   labels?: Readonly<Record<string, string>>;
   /**
-   * Append each control's `name` to its label, after one space ("31 K",
-   * "3 K"; course-layer.md §3.5). A site with an empty name, or one equal
-   * to the label, keeps the label alone. The editor's "Show names" toggle
-   * and the setter and all-controls sheets' `overrides.controlNames` set
-   * it; a course sheet never does. Default off.
+   * Append each control's `name` to its label after " - " ("31 - K";
+   * course-layer.md §3.5). A site with an empty name, or one equal to the
+   * label, keeps the label alone. A setter sheet's
+   * `overrides.controlNames` sets it; no other sheet or editor view does.
+   * Default off.
    */
   controlNames?: boolean;
   /**

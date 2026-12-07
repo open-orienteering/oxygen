@@ -22,8 +22,6 @@ export interface CourseChecksInput {
   mapScale: number | null;
   objects: readonly course.CourseObject[];
   derivation: course.CourseDerivation | null | undefined;
-  /** `false`: skip `NUMBER_*` (the editor shows names beside the numbers, course-layer.md §3.5). Default on. */
-  numberChecks?: boolean;
   /** The circle radius the markers are sized from, paper mm. */
   ringMm: number;
   /** How the view shows the variation groups (docs/course-editor.md §12): the leg checks follow the displayed path. */
@@ -41,7 +39,7 @@ export interface CourseChecksResult {
 }
 
 export function useCourseChecks(input: CourseChecksInput): CourseChecksResult {
-  const { course: selected, structure, sites, controls, document, mapScale, objects, derivation, numberChecks, ringMm, orders } = input;
+  const { course: selected, structure, sites, controls, document, mapScale, objects, derivation, ringMm, orders } = input;
   const server = trpc.course.checks.useQuery({ courseId: selected?.id ?? 0 }, { enabled: selected !== null });
   const sheets = trpc.courseMap.list.useQuery(undefined, { staleTime: 60_000 });
 
@@ -65,10 +63,9 @@ export function useCourseChecks(input: CourseChecksInput): CourseChecksResult {
     document: checkDoc,
     sheets: windows,
     objects,
-    // NUMBER_* read the printed numbers' placement: not while the editor draws names beside them.
-    derivation: numberChecks === false ? null : ownDerivation,
+    derivation: ownDerivation,
     mapScale,
-  }), [selected, explicit, orders, checkSites, checkDoc, windows, objects, ownDerivation, numberChecks, mapScale]);
+  }), [selected, explicit, orders, checkSites, checkDoc, windows, objects, ownDerivation, mapScale]);
 
   const checks = useMemo(() => mergeChecks(client, selected ? server.data : []), [client, server.data, selected]);
   const markers = useMemo(() => checkMarkers(checks, siteById, ringMm), [checks, siteById, ringMm]);

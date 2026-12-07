@@ -88,12 +88,12 @@ describe("Layout model (docs/course-layout.md §2)", () => {
     expect(layoutRequestOf(tpl, snapshotOf(tpl), geometryOf(tpl, snapshotOf(tpl))).section).toBeUndefined();
   });
 
-  it("controlNames (course-layout.md §8): a setter or all-controls sheet's override is in the snapshot and the layer request; a course sheet or a template never", () => {
+  it("controlNames (course-layout.md §8): a setter sheet's override is in the snapshot and the layer request; an all-controls or course sheet or a template never", () => {
     const named = (kind: string, on: boolean) => {
       const s = sheet();
       return { ...s, sheet: { ...s.sheet!, kind, overrides: { ...s.sheet!.overrides, ...(on ? { controlNames: true } : {}) } } } as EditorSheet;
     };
-    for (const kind of ["setter", "all_controls"]) {
+    for (const kind of ["setter"]) {
       const s = named(kind, true);
       expect(namesSheet(s)).toBe(true);
       expect(snapshotOf(s).controlNames).toBe(true);
@@ -102,6 +102,8 @@ describe("Layout model (docs/course-layout.md §2)", () => {
       expect(snapshotOf(off).controlNames).toBe(false);
       expect(layoutRequestOf(off, snapshotOf(off), geometryOf(off, snapshotOf(off))).controlNames).toBeUndefined();
     }
+    expect(namesSheet(named("all_controls", true))).toBe(false);
+    expect(snapshotOf(named("all_controls", true)).controlNames).toBe(false);
     const course = named("course", true);
     expect(namesSheet(course)).toBe(false);
     expect(snapshotOf(course).controlNames).toBe(false);

@@ -21,7 +21,7 @@ export interface RequestControl {
   type: "Start" | "Control" | "Finish" | "Crossing" | "MapIssue";
   /** A `Control` that is a map exchange (`controls.kind`, course-layer.md §11): the layer splits the course into parts at it. */
   exchange?: boolean;
-  /** `controls.name`: appended to the label when the view shows names (course-layer.md §3.5). */
+  /** `controls.name`: appended to the label on a setter sheet with Show names (course-layer.md §3.5). */
   name?: string;
   visible?: boolean;
   /** `controls.circle_gaps`: authored cuts, compass degrees; non-empty replaces the automatic ones (course-layer.md §6.4). */
@@ -98,11 +98,6 @@ export interface CourseRequestInput {
    * map-issue points (702) and every crossing point; every other view only the crossings its legs run through.
    */
   setterMarks?: boolean;
-  /**
-   * The editor's "Show names" toggle (course-layer.md §3.5): each control is labelled
-   * "<label> <name>". Layout mode reads the sheet's own `layout.controlNames` instead.
-   */
-  controlNames?: boolean;
 }
 
 /**
@@ -117,7 +112,7 @@ export interface LayoutRequest {
   appearance: course.CourseAppearance;
   /** The sheet's part of a course split by map exchanges (`course_maps.section_index`, course-layer.md §11). */
   section?: number;
-  /** The sheet's `overrides.controlNames` (setter and all-controls sheets only, docs/course-layout.md §8). */
+  /** The sheet's `overrides.controlNames` (setter sheets only, docs/course-layout.md §8). */
   controlNames?: boolean;
 }
 
@@ -300,7 +295,7 @@ export function courseLayerRequest(input: CourseRequestInput): CourseLayerReques
       // §12.7: a tinted course is the editor's All-variations view, never print.
       ...(highlighted.some((c) => c.tint) ? { allVariations: true } : {}),
       ...(labels ? { labels } : {}),
-      ...((input.layout ? input.layout.controlNames : input.controlNames) ? { controlNames: true } : {}),
+      ...(input.layout?.controlNames ? { controlNames: true } : {}),
       ...(input.autoCuts === false ? { autoCuts: false } : {}),
       ...(input.layout
         ? {

@@ -49,14 +49,14 @@ describe("courseLayer + courseRenderInput → one symbolise call", () => {
     }
   });
 
-  it("controlNames (§3.5): the 704 objects carry \"<code> <name>\" and symbolise warning-free, a non-ASCII name included", () => {
+  it("controlNames (§3.5): the 704 objects carry \"<code> - <name>\" and symbolise warning-free, a non-ASCII name included", () => {
     const sites = SITES.map((x) => (x.id === "31" ? { ...x, name: "Å" } : x.id === "32" ? { ...x, name: "K" } : x));
     const numbers = (controlNames?: boolean) => {
       const layer = courseLayer(layerInput({ sites, structure: null, viewOptions: { allControls: true, ...(controlNames ? { controlNames } : {}) } }));
       return { layer, texts: layer.objects.filter((o) => o.ref.kind === "number").map((o) => o.text).sort() };
     };
     const on = numbers(true);
-    expect(on.texts).toEqual(["31 Å", "32 K", "33", "99"]);
+    expect(on.texts).toEqual(["31 - Å", "32 - K", "33", "99"]);
     const { warnings } = symbolise({ ...courseRenderInput(isomDocument(), on.layer), fonts: fonts() });
     expect(warnings).toEqual([]);
     expect(numbers().texts).toEqual(["31", "32", "33", "99"]);

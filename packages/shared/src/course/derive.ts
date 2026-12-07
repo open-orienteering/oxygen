@@ -316,8 +316,8 @@ export function deriveCourse(input: CourseLayerInput, m: CourseMetrics): CourseD
   return { sites, courses };
 }
 
-/** A label with the site's name after one space (§3.5 `controlNames`): the label alone when the name is empty or already the label. */
+/** A label with the site's name after " - " (§3.5 `controlNames`): the label alone when the name is empty or already the label. */
 export function withName(label: string, name: string | undefined): string {
   const n = name?.trim();
-  return n && n !== label.trim() ? `${label} ${n}` : label;
+  return n && n !== label.trim() ? `${label} - ${n}` : label;
 }

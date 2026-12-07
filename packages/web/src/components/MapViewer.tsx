@@ -128,7 +128,7 @@ function routeRgb(hex: string): [number, number, number] {
 export interface ControlOverlay {
   id: string;
   code: string;
-  /** `controls.name`: the label's suffix when the editor shows names (course-layer.md §3.5). */
+  /** `controls.name`: the label's suffix on a setter sheet with Show names (course-layer.md §3.5). */
   name?: string;
   x: number; // map position x (mm on map)
   y: number; // map position y (mm on map)
@@ -283,8 +283,6 @@ export interface MapViewerEditorProps {
   fadeNonCourse?: boolean;
   /** Setter marks (course-layer.md §10.3): the Course and All-controls views draw 702 and every crossing point. */
   setterMarks?: boolean;
-  /** "Show names" (course-layer.md §3.5): label each control "<label> <name>". Layout mode reads the sheet's own option. Pass no `onLabelMoveEnd` with it: a number is not dragged then. */
-  controlNames?: boolean;
   /** Pre-formatted warning per control id, shown as a chip during drag. */
   moveWarnings?: ReadonlyMap<string, string>;
   /**
@@ -1159,7 +1157,6 @@ export function MapViewer({
   const editorOn = !!editor;
   const editorFade = editor?.fadeNonCourse ?? false;
   const editorSetterMarks = editor?.setterMarks ?? false;
-  const editorControlNames = editor?.controlNames ?? false;
   const editorCourseIds = editor?.courseControlIds;
   const editorDraftFast = editor?.draftFast ?? false;
   const editorProvisional = editor?.provisional ?? null;
@@ -1200,10 +1197,9 @@ export function MapViewer({
       autoCuts,
       // Layout mode draws the sheet as it prints: setter marks on the all-controls sheet only (§10.3).
       setterMarks: editorLayout ? !highlightCourseName && courses.every((c) => !c.highlight) : editorSetterMarks,
-      controlNames: editorControlNames,
     });
     return editorDraftFast ? { ...request, fastFilter: true } : request;
-  }, [glCourse, editorHideCourse, controls, controlMm, editorOn, editorFade, editorSetterMarks, editorControlNames, editorCourseIds, editorDraftFast, editorProvisional, editorLayout, pendingMoves, editorDragPos, showDescriptions,
+  }, [glCourse, editorHideCourse, controls, controlMm, editorOn, editorFade, editorSetterMarks, editorCourseIds, editorDraftFast, editorProvisional, editorLayout, pendingMoves, editorDragPos, showDescriptions,
       courses, highlightCourseName, drawnObjects, editorLabelDragPos, pendingLabelMoves, autoCuts]);
   /** A dragged control's leg lengths (§6.1), from the positions the request draws. */
   const dragLegLabels = useMemo(() => {
@@ -1302,8 +1298,6 @@ export function MapViewer({
       setEditorDragTouch(touch);
       return true;
     }
-    // No number moves (the editor's Show names, course-layer.md §3.5): a press on a number pans the map.
-    if (!editor?.onLabelMoveEnd) return false;
     const single = courses.filter((c) => c.highlight || c.name === highlightCourseName);
     const from = single.length === 1 ? labelOffsetOf(ctrl.id, controls, single[0].labelOffsets, null, pendingLabelMoves) ?? null : null;
     editorLabelDragRef.current = { id: ctrl.id, startX: clientX, startY: clientY, moved: false, ctrlX: ctrl.x, ctrlY: ctrl.y, from, touch };

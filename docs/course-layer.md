@@ -397,22 +397,21 @@ user review). The flag reaches every consumer of the layer:
   keeps its code (several structures) or number. All variations sets it
   when the variants number alike (§12.7).
   **Names** (`viewOptions.controlNames`, user 2026-12-07): the site's
-  `name` follows whatever label the rules above give, after one space —
-  `31 K` where labels are codes, `3 K` (and `1/3 K`) where they are
-  sequence numbers, `7 K` after an explicit label. A site whose name is
+  `name` follows whatever label the rules above give, after ` - `
+  (user 2026-12-07) — `31 - K` where labels are codes, `3 - K` (and
+  `1/3 - K`) where they are sequence numbers, `7 - K` after an explicit
+  label. A site whose name is
   empty (after trimming) or equal to its label keeps the label alone (in
   the editor a code-less site's display code is its name already; on a
-  sheet it is its seq, so it shows `17 Foo`). A hidden number
-  stays hidden. Off by default; the editor's **Show names** toggle (§5)
-  and the setter and all-controls sheets' `overrides.controlNames`
-  (`course-layout.md` §8) set it, a course sheet never does — the
+  sheet it is its seq, so it shows `17 - Foo`). A hidden number
+  stays hidden. Off by default; only a setter sheet's
+  `overrides.controlNames` (`course-layout.md` §8) sets it — the editor
+  has no toggle of its own and every other sheet ignores the key (user
+  2026-12-07: the option lives with the setter maps for now), so the
   runners' 704 stays numbers. The placer sizes the box by the whole
   text (`0.65 · labelSize` per character), so short names (a letter or
   two) place like numbers; a long name or wide capitals may sit closer
-  to the circle than the estimate (it is not measured). While the editor
-  shows names, its `NUMBER_*` checks pause (the drawn boxes are not the
-  printed numbers', §9) and a number cannot be dragged (a stored
-  `labelOffsets` entry is the printed number's centre).
+  to the circle than the estimate (it is not measured).
   Start and finish carry no number. A map exchange is a control item and
   takes its number; the numbers **continue** across it, and a part drawn
   alone (§11) keeps the whole course's numbers (answer 2).
@@ -798,7 +797,7 @@ buckets. The React SVG keeps the UI layer only (`map-rendering.md` §5.4
 | `structure` | the highlighted courses (`highlight` or `highlightCourseName`) in order, one `CourseStructure` each, `id` = the course name, `items` = its control ids (start and finish as `MapPanel` completes them), `orderMode` the course's; `null` when none is highlighted. A course with variation groups in the editor (`course-editor.md` §12) is drawn as the editor shows it (`MapViewerEditorProps.courseOverride`): its overlay's controls, legs and hidden numbers replaced by the displayed path's, and in All variations the tinted branches added highlighted, each with its `tint` (§12.7) |
 | `labelOffsets` | the single highlighted course's, with a drag or a pending label move winning — only with the description sheet or the editor |
 | `leg`, `numberHidden`, `circleGaps` | from the stored structure (§6.4), not from the GeoJSON: each item's `leg` whole — `style`, `bends`, `gaps`, `corridor`, `crossing` (§10) — from `course.list`'s `legs` (keyed `"<from>><to>"`, public control ids; `layerPropsOfStored` maps `crossing.controlId` to the site's public id as a string, the viewer's site id, drops a crossing naming an unknown control and omits an empty leg; a pair visited twice keeps its last visit's leg) — or, for the selected leg while a bend or grip is dragged, the editor's **leg draft** (its live bends, merged after the course override, `withLegDraft`; held after the release until the list carries them; F21, `course-editor.md` §6.7), `numberHidden` from its `hiddenNumbers`, each site's `circleGaps` from `course.controlCoordinates`. A course with no stored structure has none (the automatic cuts); 707 / 708 / 709 / 711 are course objects (`objects` below) |
-| `viewOptions` | `labelMode: "sequence"` for one ordered course with the sheet or the editor, else `"code"` (several highlighted courses show codes; All variations adds `labels` — numbers — when the variants number alike, F15, §12.7); `allVariations` when a highlighted course has a `tint` (§12.7); `labels` merged from the highlighted courses that carry one (the All-variations spine, F15); `allControls` when a drawn site other than a crossing or map-issue point is on no highlighted course; `autoCuts: false` when the event's toggle is off (`course.getOverprintCuts`, read by `MapPanel`; no key when on, §3.4); `setterMarks` (§10.3) in the editor's Course and All-controls views (not Class view: the class's print has none) and, in Layout mode, on the all-controls sheet (no course highlighted); `controlNames` (§3.5) from the editor's **Show names** toggle in the Course, All-controls, Variant and All-variations views (`MapViewerEditorProps.controlNames`, without `onLabelMoveEnd`; not Class view, which is the class's print), and in Layout mode from the sheet's own `overrides.controlNames` (`LayoutRequest.controlNames`, setter and all-controls sheets only) whatever the toggle says. The editor's faded off-course controls are the UI layer's and carry no label, so no name either |
+| `viewOptions` | `labelMode: "sequence"` for one ordered course with the sheet or the editor, else `"code"` (several highlighted courses show codes; All variations adds `labels` — numbers — when the variants number alike, F15, §12.7); `allVariations` when a highlighted course has a `tint` (§12.7); `labels` merged from the highlighted courses that carry one (the All-variations spine, F15); `allControls` when a drawn site other than a crossing or map-issue point is on no highlighted course; `autoCuts: false` when the event's toggle is off (`course.getOverprintCuts`, read by `MapPanel`; no key when on, §3.4); `setterMarks` (§10.3) in the editor's Course and All-controls views (not Class view: the class's print has none) and, in Layout mode, on the all-controls sheet (no course highlighted); `controlNames` (§3.5) only in Layout mode, from a setter sheet's own `overrides.controlNames` (`LayoutRequest.controlNames`) |
 | `objects` | the event's course objects in scope of the highlighted courses (`courseObjectsForView`, §8.2; `all`-scoped only when none is highlighted), without scope, `z` or token — `MapPanel` fetches `courseObject.list` and hands them to the viewer; no sheet's layout objects reach the viewer |
 | provisional visit | the editor's armed `S` / `K` / `M` (`course-editor.md` §6.1), with exactly one highlighted course: a site `provisional` (`PROVISIONAL_SITE_ID`, the tool's kind, the cursor, the next code) — or a reused site by its id, which adds no site (`provisionalDrawn` is false; the editor then draws its own ghost circle, `course-editor.md` §6.1) — spliced into the course's items (`spliceProvisional`): a control before the `insertAt`-th control visit (repeats counted), else before the finish, else last; a start replaces the course's start, a finish its finish (else they lead / end). The leg the visit splits takes no stored leg — no gaps, style, bends or corridor (they are keyed by the drawn neighbours) |
 | `appearance` | `{}` — the spec sizes × the document factor (decision "Sizes") |
@@ -2523,10 +2522,10 @@ label.
 | unit | `derive.test.ts` "an unplaced control takes its number" | §3.5 (CRS-024) |
 | unit | `layer.test.ts` "controlNames (§3.5)" | §3.5 names: the 704 objects' text, a non-ASCII name symbolised warning-free |
 | unit | `derive.test.ts` "controlNames (§3.5)" | §3.5 names: after a code, a sequence number (a repeated visit) and an explicit label; empty or equal names add nothing; a hidden number stays hidden; start unlabelled; off by default; the longer box clears the circle |
-| unit | `__tests__/resolve-sheet.test.ts` "controlNames" | §3.5 names on sheets: setter and all-controls sheets pass the override and the names, a course sheet ignores it |
-| unit (web) | `lib/__tests__/course-layer-request.test.ts` "controlNames", `pages/editor/__tests__/layout-model.test.ts` "controlNames", `lib/editor/__tests__/show-names.test.ts` | §5: names on the sites, the editor toggle vs the sheet's own option in Layout mode; the per-device preference |
-| integration | `packages/api/src/__tests__/integration/setter-maps.test.ts` "Show names" | §3.5 / `course-layout.md` §8: `saveLayout` stores and drops `overrides.controlNames`, the print path labels with names, Generate carries it over |
-| E2E | `e2e/course-editor-tools.spec.ts` "Show names", `e2e/course-editor-layout.spec.ts` "Show names on a setter sheet" | the side panel toggle in All controls and Course view, kept over a reload; the setter sheet's checkbox, stored, undone, kept by Generate |
+| unit | `__tests__/resolve-sheet.test.ts` "controlNames" | §3.5 names on sheets: a setter sheet passes the override and the names, the all-controls and course sheets ignore it |
+| unit (web) | `lib/__tests__/course-layer-request.test.ts` "controlNames", `pages/editor/__tests__/layout-model.test.ts` "controlNames" | §5: names on the sites; only a setter sheet in Layout mode sets the option |
+| integration | `packages/api/src/__tests__/integration/setter-maps.test.ts` "Show names" | §3.5 / `course-layout.md` §8: `saveLayout` stores and drops `overrides.controlNames` on a setter sheet only, Recalculate and Generate keep it, the print path labels with names |
+| E2E | `e2e/course-editor-layout.spec.ts` "Show names on a setter sheet" | the setter sheet's checkbox labels `<code> - <name>`, stored, undone, kept by Generate |
 | unit | `print/__tests__/course-pages.test.ts` "a graphic that stands in for a control" | §8.1 (CRS-010) |
 | unit | `derive.test.ts` "bends and styles" | §10.1 |
 | unit | `layer.test.ts` "leg styles" | §10.1: a `marked_route` leg draws 707 through its bend, upper purple, more than three dash slices, after black; a `none` leg draws nothing, numbers unchanged |

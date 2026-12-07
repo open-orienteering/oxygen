@@ -269,7 +269,7 @@ export function resolveSheet(input: ResolveSheetInput): ResolvedSheet {
         ...(input.kind === "all_controls" || input.kind === "setter" ? { setterMarks: true } : {}),
         labelMode: layout.labelMode,
         ...(labels ? { labels } : {}),
-        // §3.5: the setter and all-controls sheets' "Show names" (overrides.controlNames).
+        // §3.5: a setter sheet's "Show names" (overrides.controlNames).
         ...(layout.controlNames ? { controlNames: true } : {}),
         ...(input.autoCuts === false ? { autoCuts: false } : {}),
         // §11: a part sheet draws its part; numbers and the block stay the whole course's.
