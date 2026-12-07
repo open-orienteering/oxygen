@@ -131,30 +131,34 @@ Graphics: images and object transparency. Released in v0.9.0. Rows: [slices/slic
 
 ## Slice K — Layout mode on the simpler model (split 2026-12-07; user 2026-12-07)
 
-One list of maps as the only picker, one layout per map, templates as club page furniture that is copied in, page objects shared with *Drawn with*, event setter maps, no class layouts, event-wide overprint sizes. Research: [11-layout-model.md](11-layout-model.md). Rows, areas and order: [slices/slice-k.md](slices/slice-k.md). Questions Q1–Q14 (11 §7) and the production survey (11 §5) are open.
+One list of maps as the only picker, one layout per map, templates as club page furniture that is copied in, page objects shared with *Drawn with*, event setter maps, no class layouts, event-wide overprint sizes. Research: [11-layout-model.md](11-layout-model.md). Rows, areas and order: [slices/slice-k.md](slices/slice-k.md). Questions Q1–Q20 (11 §7) and the production survey (11 §5) are open.
 
 | Id | Sub-slice | Status |
 |----|-----------|--------|
-| K0 | Record, split, questions and survey | review (answers and survey pending the user) |
+| K0 | Record and split | review |
+| K-answers | The user's answers to Q1–Q20 and the production survey | manual |
 | K1 | The Maps list is the only scope; stuck-sheet fix; name in the top bar | blocked: K0 |
 | K2 | A setter or all-controls map on the canvas draws what prints | blocked: K1 |
 | K3 | Docked rail and panel in Layout mode | blocked: K2 |
-| K4 | `course_maps.layout`: column, read rule, flat writes | blocked: K0 |
-| K5 | `page_objects`: shared page objects | blocked: K4 |
-| K6 | *Drawn with* on page objects | blocked: K3, K5 |
-| K7 | The map owns its layout in the UI; second layout; template scope gone | blocked: K6 |
-| K8 | Templates API: payload v2, `clubTemplate`, load and save | blocked: K5 |
+| K4a | `course_maps.layout`: column, read rule, writers follow the row's form | blocked: K-answers |
+| K4b | `layout` in sync, restore and graphics | blocked: K4a |
+| K5a | `page_objects`: table, router, drawing | blocked: K4a |
+| K5b | `page_objects` in sync, dump and graphics | blocked: K4b, K5a |
+| K6 | *Drawn with* on page objects | blocked: K3, K5a |
+| K14 | Class print overrides retired (before K7) | blocked: K6 |
+| K7 | The map owns its layout in the UI; second layout; template scope gone | blocked: K14, K16 |
+| K8 | Templates API: `club_page_templates`, `clubTemplate`, load and save | blocked: K5b, K13 |
 | K9 | *Load template* gallery | blocked: K7, K8 |
-| K10 | The club's *Map templates* page | blocked: K8 |
-| K11 | Setter maps for the event only, in the list | blocked: K7 |
+| K10 | The club's *Map templates* page | blocked: K7, K8 |
+| K11 | Setter maps for the event only, in the list | blocked: K9 |
 | K12 | Moved control numbers on All controls and setter maps | blocked: K11 |
-| K13 | Event-wide overprint sizes | blocked: K5 |
-| K14 | Class print overrides retired | blocked: K7 |
-| K15 | Courses page: paper · scale, bulk *Load template* | blocked: K9 |
-| K16 | `layout-flatten` CLI and migration record | blocked: K5, K13 |
-| K17 | Dead code out, guides, showcase | blocked: K9–K15 |
+| K13 | Event-wide overprint sizes | blocked: K5b |
+| K15 | Courses page: paper · scale, bulk *Load template* | blocked: K12 |
+| K16 | `layout-flatten` CLI and migration record | blocked: K5b, K13, K8 |
+| K17 | New rows created flat; leftovers out; guides, showcase | blocked: K15, K10 |
 | K-gate | The user's check on the club's instance | manual |
-| K-drop | The drop release | blocked: K-gate |
+| K18 | Nothing reads the legacy columns (own release) | blocked: K-gate |
+| K-drop | The drop release | blocked: K18 |
 
 ## General — outside the map pipeline
 
