@@ -106,6 +106,7 @@ Terrain: contour graph, height field, DEM and 3D draping. Released in v0.8.0. Ro
 
 | Id | Sub-slice | Status |
 |----|-----------|--------|
+| H14 | Mapterhorn as a third DEM provider (§7.0d, issue #288) | review |
 | H-gate | `map-terrain.spec.ts` and `map-viewer-3d.spec.ts` green; the corpus run (09 §8) extended with the terrain report per map, diffed against the previous run; on the club's instance: the club's own map opened in 3D on a laptop and on a phone, recognised by a club member; one event's course and one logged GPS track seen on the terrain; frame time on the S1 phone within 04 §9's budget; release notes. The DEM track (H9–H11) gets its own check and release after (answer 10) | manual |
 
 ## Slice I — canonical colour layers (split 2026-11-17; user 2026-11-14)

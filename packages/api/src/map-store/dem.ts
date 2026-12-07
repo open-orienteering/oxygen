@@ -14,6 +14,7 @@
 import { mapGeo } from "@oxygen/shared";
 import { RASTER_RULES } from "@oxygen/shared/src/terrain/graph/raster.js";
 import { chooseLevel, coarserLevel, cogWindowCells, DemFetchError, overCapError, readCogInfo, readCogWindow, sampleWindow, type CogInfo, type CogWindow } from "./dem-cog.js";
+import type { HeightFieldProvider } from "@oxygen/shared/src/terrain/field/types.js";
 import type { DemProvider } from "./dem-providers.js";
 
 export const DEM_RULES = {
@@ -125,6 +126,8 @@ export interface DemMosaic {
   resolutionM: number;
   /** Whether the next coarser overview was read. */
   stepped: boolean;
+  /** Overrides of the provider block for this map (Mapterhorn's sources, §7.0d answer 18). */
+  provider?: Partial<Pick<HeightFieldProvider, "licence" | "attribution" | "verticalDatum">>;
 }
 
 const mCells = (n: number) => `${(n / 1e6).toFixed(1)} M`;
@@ -140,6 +143,7 @@ const metres = (m: number) => `${Number(m.toPrecision(3))} m`;
  * tile there, or none holds any of it. Throws `DemFetchError`.
  */
 export async function fetchDemMosaic(provider: DemProvider, frame: mapGeo.PaperFrame, extent: DemExtent, opts: { maxCells?: number; coarser?: boolean } = {}): Promise<DemMosaic | "no-coverage"> {
+  if (provider.readMosaic) return provider.readMosaic(frame, extent, opts);
   const tiles = await provider.locate(extent.wgs84);
   if (tiles === "no-coverage") return tiles;
   const cap = opts.maxCells ?? DEM_RULES.maxMosaicCells;

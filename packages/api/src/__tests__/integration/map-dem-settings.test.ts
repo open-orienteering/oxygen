@@ -33,7 +33,7 @@ const USER = "test-geotorget-user";
 const PASSWORD = `test-password-${suffix}`;
 const ENV_CRED = "env-test-user:env-test-password";
 const LM = "lantmateriet-2m";
-const ENV_KEYS = ["MAP_DEM_PROVIDERS", "MAP_DEM_LANTMATERIET_AUTH", "MAP_DEM_LANTMATERIET_RESOLUTION_M"] as const;
+const ENV_KEYS = ["MAP_DEM_PROVIDERS", "MAP_DEM_LANTMATERIET_AUTH", "MAP_DEM_LANTMATERIET_RESOLUTION_M", "MAP_DEM_OFFLINE", "MAP_DEM_MAPTERHORN_URL"] as const;
 
 let ctx: TestEventContext;
 let fx: DemFixture;
@@ -99,6 +99,8 @@ beforeAll(async () => {
 
 beforeEach(() => {
   for (const k of ENV_KEYS) delete process.env[k];
+  // an offline stack's default: no provider (§7.0d answer 13); the fixture's fetch is used directly, so nothing is refused
+  process.env.MAP_DEM_OFFLINE = "1";
   fx = demFixture();
   setDemProviders([]);
   // the server's source over the fixture's fetch: the saved rows over process.env
@@ -195,6 +197,22 @@ describe("the club maps' DEM states and the queued retry (map-terrain.md §7.0b 
     const { id } = await clubMapOf(FLAT, "off");
     const rows = await asAdmin().demSettings.maps();
     expect(rows.find((r) => r.clubMapId === id)).toMatchObject({ state: "disabled", job: null, retryable: false, liveCheck: "no-georeference" });
+  });
+
+  it("has Mapterhorn on by default off an offline stack, and off when saved off (§7.0d answer 13)", async () => {
+    const { id } = await clubMapOf(FLAT, "mapterhorn-default");
+    delete process.env.MAP_DEM_OFFLINE;
+    const view = await asAdmin().demSettings.get();
+    expect(view.status).toMatchObject({ providers: { mapterhorn: true, origin: "default" }, active: { mapterhorn: true, lantmateriet: false, glo30: false }, mapterhornHost: "tiles.mapterhorn.com" });
+    const row = (await asAdmin().demSettings.maps()).find((r) => r.clubMapId === id);
+    expect(row?.state).not.toBe("disabled");
+    // a caller from before §7.0d leaves `mapterhorn` out: saved off
+    await asAdmin().demSettings.save({ providers: { lantmateriet: false, glo30: true } as never });
+    expect((await asAdmin().demSettings.get()).status.providers).toMatchObject({ mapterhorn: false, glo30: true, origin: "saved" });
+    await asAdmin().demSettings.save({ providers: { lantmateriet: false, mapterhorn: false, glo30: false } });
+    expect((await asAdmin().demSettings.get()).status.active.mapterhorn).toBe(false);
+    expect((await asAdmin().demSettings.maps()).find((r) => r.clubMapId === id)?.state).toBe("disabled");
+    await asAdmin().demSettings.save({ providers: null });
   });
 
   it("queues the failed: auth maps when an account is saved, and they complete", async () => {

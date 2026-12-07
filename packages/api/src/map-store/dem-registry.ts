@@ -75,7 +75,7 @@ export async function refreshDemProviders(opts: { maxAgeMs?: number } = {}): Pro
   return providers;
 }
 
-/** In order: Lantmäteriet first, GLO-30 after (§7.0 answer 4). */
+/** In order: Lantmäteriet, Mapterhorn, GLO-30 (§7.0 answer 4, §7.0d answer 13). */
 export function demProviders(): readonly DemProvider[] {
   return providers;
 }

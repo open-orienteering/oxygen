@@ -6,7 +6,9 @@
  * RH 2000), read at the 2 m overview (answer 17), Basic auth with the
  * instance's one Geotorget account (answer 5). Copernicus GLO-30 is the
  * coarse fallback in its reduced role (answer 13): open COGs on AWS, one
- * per 1° cell, no account. Fetching is opt-in (§7.0 answer 4).
+ * per 1° cell, no account. Mapterhorn (§7.0d) sits between them: XYZ
+ * Terrarium tiles at zoom 15, anchor grade where that zoom exists, no
+ * account, on by default when nothing names the providers.
  *
  * The credential is sent only over https to Lantmäteriet's own hosts;
  * redirects are followed by hand, and one to any other host goes without
@@ -16,9 +18,11 @@
 import type { mapGeo } from "@oxygen/shared";
 import type { HeightFieldProvider } from "@oxygen/shared/src/terrain/field/types.js";
 import { DemFetchError, hostOf, overCapError, type RangeFetch } from "./dem-cog.js";
-import { effectiveDemConfig, NO_SAVED_DEM_SETTINGS, type DemConfig } from "./dem-settings.js";
+import { effectiveDemConfig, MAPTERHORN_TEMPLATE, NO_SAVED_DEM_SETTINGS, type DemConfig } from "./dem-settings.js";
+import { boxInCrs, DEM_RULES, type DemExtent, type DemMosaic } from "./dem.js";
+import { readXyzWindow } from "./dem-xyz.js";
 
-export type DemProviderName = "lantmateriet" | "glo30";
+export type DemProviderName = "lantmateriet" | "mapterhorn" | "glo30";
 
 export interface DemTile {
   url: string;
@@ -36,6 +40,8 @@ export interface DemProvider {
   missingTileIsNoData: boolean;
   /** The tiles covering a WGS 84 box; `no-coverage` when there are none. */
   locate(box: mapGeo.Wgs84Bounds): Promise<DemTile[] | "no-coverage">;
+  /** A provider that is not read as COGs builds its mosaic itself (`fetchDemMosaic` hands over; Mapterhorn's XYZ tiles, §7.2b). */
+  readMosaic?(frame: mapGeo.PaperFrame, extent: DemExtent, opts: { maxCells?: number; coarser?: boolean }): Promise<DemMosaic | "no-coverage">;
 }
 
 export const LANTMATERIET = {
@@ -56,6 +62,22 @@ export const GLO30 = {
   attribution: "© DLR e.V. 2010–2014 and © Airbus Defence and Space GmbH 2014–2018, provided under COPERNICUS by the European Union and ESA",
   verticalDatum: "EGM2008",
   resolutionM: 30,
+} as const;
+
+export const MAPTERHORN = {
+  template: MAPTERHORN_TEMPLATE,
+  /** The zoom read: ~1.2 m a pixel at 60° N; 6.25 cm height steps (§7.0d answer 14). */
+  zoom: 15,
+  /** The id's resolution: the paper grid's 2 m, as the spike measured. */
+  resolutionM: 2,
+  licence: "the licence of each source dataset (mapterhorn.com/attribution)",
+  attribution: "© Mapterhorn and its data sources",
+  verticalDatum: "per source dataset",
+  /** Sweden's box, for the Lantmäteriet credit (answer 18). */
+  sweden: { west: 10.9, south: 55.3, east: 24.2, north: 69.1 },
+  swedenLicence: "CC BY 4.0 (Lantmäteriet); other sources their own",
+  swedenAttribution: "© Lantmäteriet, © Mapterhorn and its data sources",
+  swedenDatum: "RH 2000",
 } as const;
 
 /** Tiles per document at most (a 10 km LM tile: a map over 16 of them is a region, not a map). */
@@ -161,6 +183,49 @@ export function lantmaterietProvider(opts: { fetch: RangeFetch; credential: stri
   };
 }
 
+const intersects = (a: mapGeo.Wgs84Bounds, b: mapGeo.Wgs84Bounds) => a.west <= b.east && a.east >= b.west && a.south <= b.north && a.north >= b.south;
+
+/**
+ * Mapterhorn (§7.0d, §7.2b): Terrarium WebP tiles at zoom 15 into one
+ * EPSG:3857 window. No account; redirects are followed by hand, never
+ * to plain http. Anchor grade: a map with no zoom-15 tile is
+ * `no-coverage`, and GLO-30 serves it.
+ */
+export function mapterhornProvider(opts: { fetch: RangeFetch; template?: string; zoom?: number }): DemProvider {
+  const template = opts.template ?? MAPTERHORN.template;
+  const zoom = opts.zoom ?? MAPTERHORN.zoom;
+  const fetch = guardedFetch(opts.fetch, null, () => false);
+  const info: HeightFieldProvider = { id: `mapterhorn-${MAPTERHORN.resolutionM}m`, resolutionM: MAPTERHORN.resolutionM, grade: "anchor", licence: MAPTERHORN.licence, attribution: MAPTERHORN.attribution, verticalDatum: MAPTERHORN.verticalDatum };
+  return {
+    name: "mapterhorn",
+    info,
+    targetCell: MAPTERHORN.resolutionM,
+    fetch,
+    missingTileIsNoData: true,
+    async locate() {
+      // read through `readMosaic`; there is no tile list to locate first
+      return "no-coverage";
+    },
+    async readMosaic(frame, extent, o) {
+      const box = boxInCrs(frame, extent.paper, 3857);
+      if (!box) throw new DemFetchError("format", "the document does not project into Web Mercator");
+      const r = await readXyzWindow({ fetch, template, zoom }, box, { maxCells: o.maxCells ?? DEM_RULES.maxMosaicCells, coarser: o.coarser });
+      if (r === "no-coverage") return r;
+      // the id's 2 m, doubled per zoom stepped: the paper grid follows it (the tiles' own cell is ~1.2 m at 60° N, 2.4 m at the equator)
+      const resolutionM = info.resolutionM * 2 ** (zoom - r.zoom);
+      const se = intersects(extent.wgs84, MAPTERHORN.sweden);
+      return {
+        windows: [r.window],
+        tiles: r.tiles,
+        tilesRead: r.tilesRead,
+        resolutionM,
+        stepped: r.stepped,
+        provider: se ? { licence: MAPTERHORN.swedenLicence, attribution: MAPTERHORN.swedenAttribution, verticalDatum: MAPTERHORN.swedenDatum } : undefined,
+      };
+    },
+  };
+}
+
 /** GLO-30's tile name for the 1° cell whose south-west corner is (lat, lng), e.g. `Copernicus_DSM_COG_10_N59_00_E018_00_DEM`. */
 export function glo30TileName(lat: number, lng: number): string {
   const ns = lat < 0 ? "S" : "N", ew = lng < 0 ? "W" : "E";
@@ -197,11 +262,12 @@ function dedupe(tiles: DemTile[]): DemTile[] {
 
 /**
  * The enabled providers of a configuration (§7.8), in order: Lantmäteriet
- * first, GLO-30 after (§7.0 answer 4).
+ * first, Mapterhorn, GLO-30 last (§7.0 answer 4, §7.0d answer 13).
  */
 export function demProvidersFromConfig(config: DemConfig, fetch: RangeFetch): DemProvider[] {
   const out: DemProvider[] = [];
   if (config.lantmateriet && config.account) out.push(lantmaterietProvider({ fetch, credential: config.account.credential, resolutionM: config.resolutionM }));
+  if (config.mapterhorn) out.push(mapterhornProvider({ fetch, template: config.mapterhornTemplate }));
   if (config.glo30) out.push(glo30Provider({ fetch }));
   return out;
 }
@@ -209,7 +275,8 @@ export function demProvidersFromConfig(config: DemConfig, fetch: RangeFetch): De
 /**
  * The enabled providers from the environment alone (§7.0 answer 4; the
  * deploy's defaults under §7.8's saved settings): `MAP_DEM_PROVIDERS`
- * names them (comma list; empty = none); Lantmäteriet needs
+ * names them (comma list; `none` = none; empty = Mapterhorn, or none with
+ * `MAP_DEM_OFFLINE=1`, §7.0d answer 13); Lantmäteriet needs
  * `MAP_DEM_LANTMATERIET_AUTH` as `user:password` and reads
  * `MAP_DEM_LANTMATERIET_RESOLUTION_M` (2, or 1 for the full model).
  * Misconfiguration is warned, never thrown, and never prints the credential.

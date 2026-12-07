@@ -116,10 +116,14 @@ describe("Copernicus GLO-30 (§7.1, answer 13)", () => {
 
 describe("demProvidersFromEnv (§7.0 answer 4)", () => {
   const f = fakeRangeServer({}).fetch;
-  it("is off unless MAP_DEM_PROVIDERS names providers, and keeps Lantmäteriet first", () => {
-    expect(demProvidersFromEnv({}, f)).toEqual([]);
-    expect(demProvidersFromEnv({ MAP_DEM_PROVIDERS: "" }, f)).toEqual([]);
-    expect(demProvidersFromEnv({ MAP_DEM_PROVIDERS: "glo30,lantmateriet", MAP_DEM_LANTMATERIET_AUTH: CRED }, f).map((p) => p.info.id)).toEqual(["lantmateriet-2m", "glo30-30m"]);
+  it("is Mapterhorn alone when nothing names providers, none offline or with `none`, and keeps the order (§7.0d answer 13)", () => {
+    const ids = (env: NodeJS.ProcessEnv) => demProvidersFromEnv(env, f).map((p) => p.info.id);
+    expect(ids({})).toEqual(["mapterhorn-2m"]);
+    expect(ids({ MAP_DEM_PROVIDERS: "" })).toEqual(["mapterhorn-2m"]);
+    expect(ids({ MAP_DEM_OFFLINE: "1" })).toEqual([]);
+    expect(ids({ MAP_DEM_PROVIDERS: "none" })).toEqual([]);
+    expect(ids({ MAP_DEM_PROVIDERS: "glo30,lantmateriet", MAP_DEM_LANTMATERIET_AUTH: CRED })).toEqual(["lantmateriet-2m", "glo30-30m"]);
+    expect(ids({ MAP_DEM_PROVIDERS: "glo30,mapterhorn,lantmateriet", MAP_DEM_LANTMATERIET_AUTH: CRED })).toEqual(["lantmateriet-2m", "mapterhorn-2m", "glo30-30m"]);
     expect(demProvidersFromEnv({ MAP_DEM_PROVIDERS: "lantmateriet", MAP_DEM_LANTMATERIET_AUTH: CRED, MAP_DEM_LANTMATERIET_RESOLUTION_M: "1" }, f).map((p) => p.info.id)).toEqual(["lantmateriet-1m"]);
   });
 

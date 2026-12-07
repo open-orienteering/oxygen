@@ -135,8 +135,8 @@ async function main() {
   // The node clock restarts at zero: fold in the journal's highest stamp
   // before the first request can mint one (review SYNC-01).
   seedServerClock((await prisma().journalEntry.aggregate({ _max: { hlc: true } }))._max.hlc);
-  // DEM fetch is opt-in (docs/map-terrain.md §7.0 answer 4, §7.8): Settings →
-  // Height data over the MAP_DEM_* environment, re-read before each engine kick.
+  // DEM providers (docs/map-terrain.md §7.0 answer 4, §7.0d, §7.8): Settings →
+  // Height data over the MAP_DEM_* environment, else Mapterhorn; re-read before each engine kick.
   installDemConfigSource(process.env);
   startDemJobEngine(prisma());
   registerCourseMapRoutes(server);
