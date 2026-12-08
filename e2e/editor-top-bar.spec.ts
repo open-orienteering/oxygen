@@ -22,7 +22,7 @@ const toolbarWidth = (page: Page) =>
   });
 
 /** Every shown item of the toolbar row (the top bar's items and MapPanel's own group) on one line. */
-async function expectOneRow(page: Page) {
+async function expectOneRow(page: Page, atLeast = 8) {
   const tops = await page.getByTestId("map-toolbar").evaluate((bar) => {
     const tb = bar.querySelector('[data-testid="editor-top-bar"]')!;
     const items = [...tb.children, ...[...bar.children].filter((e) => e !== tb)].filter((e) => {
@@ -34,7 +34,7 @@ async function expectOneRow(page: Page) {
       return r.top + r.height / 2;
     });
   });
-  expect(tops.length).toBeGreaterThan(8);
+  expect(tops.length).toBeGreaterThan(atLeast);
   expect(Math.max(...tops) - Math.min(...tops)).toBeLessThan(6);
 }
 
@@ -119,6 +119,13 @@ test("F29: the top bar fits one row at 1840 × 1090 and collapses by the row's w
     await expectTier(page, tier);
     await expectOneRow(page);
     await expectNames(page);
+    // Layout's row (K1: the Maps toggle and the map's name instead of the course picker and the view group) is one row too.
+    await page.getByTestId("editor-mode-layout").click();
+    await expect(page.getByTestId("editor-map-name")).toBeVisible();
+    await expect(page.getByTestId("editor-course-picker")).toHaveCount(0);
+    await expectOneRow(page, 5);
+    await page.getByTestId("editor-mode-course").click();
+    await expect(picker).toBeVisible();
     if (tier === 2) {
       // A collapsed control still works: the icon-only mode button switches, the icon-only Export opens its menu.
       await page.getByTestId("editor-mode-layout").click();

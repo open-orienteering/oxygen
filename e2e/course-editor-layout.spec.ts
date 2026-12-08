@@ -1162,10 +1162,19 @@ test.describe("K1: the Maps list", () => {
       await page.getByTestId("editor-mode-layout").click();
       await expectShown(page, entry(page, `course:${f.a.id}`));
 
-      // All controls gives way the same.
+      // All controls gives way the same: to a course picked in Course mode, and the pick does not come back with
+      // the course it was made under (A, then B, then A again shows A's map)…
       await entry(page, "all-controls").click();
       await expectShown(page, entry(page, "all-controls"));
       await expect(page.getByTestId("editor-map-name")).toHaveText("All controls");
+      await page.getByTestId("editor-mode-course").click();
+      await page.getByTestId("editor-course-picker").selectOption(String(f.b.id));
+      await page.getByTestId("editor-course-picker").selectOption(String(f.a.id));
+      await page.getByTestId("editor-mode-layout").click();
+      await expectShown(page, entry(page, `course:${f.a.id}`));
+      // …and to a list entry.
+      await entry(page, "all-controls").click();
+      await expectShown(page, entry(page, "all-controls"));
       await entry(page, `course:${f.b.id}`).click();
       await expectShown(page, entry(page, `course:${f.b.id}`));
 
@@ -1175,6 +1184,12 @@ test.describe("K1: the Maps list", () => {
       await expectShown(page, classEntry);
       await expect.poll(() => new URL(page.url()).searchParams.get("course")).toBe(String(withClass!.id));
       await expect(page.getByTestId("editor-layout-class-open-" + cls!.seq)).toHaveCount(0);
+      await page.getByTestId("editor-mode-course").click();
+      await page.getByTestId("editor-course-picker").selectOption(String(f.b.id));
+      await page.getByTestId("editor-mode-layout").click();
+      await expectShown(page, entry(page, `course:${f.b.id}`));
+      await classEntry.click();
+      await expectShown(page, classEntry);
       await entry(page, `course:${f.a.id}`).click();
       await expectShown(page, entry(page, `course:${f.a.id}`));
     } finally {
@@ -1211,6 +1226,10 @@ test.describe("K1: the Maps list", () => {
         // Back: the same map, not the course's first sheet.
         const back = page.getByTestId("editor-layout-template-back");
         await expect(back).toHaveText(`Back to ${(await entryOfSheet(page, seq).locator("span").first().innerText()).trim()}`);
+        // The template view's top bar (toggle, name, Back) stays on one row.
+        const mids = await Promise.all(["editor-maps-toggle", "editor-map-name", "editor-layout-template-back", "editor-mode-layout"]
+          .map(async (id) => { const r = (await page.getByTestId(id).boundingBox())!; return r.y + r.height / 2; }));
+        expect(Math.max(...mids) - Math.min(...mids)).toBeLessThan(6);
         await back.click();
         await expectShown(page, entryOfSheet(page, seq));
         await expect(back).toHaveCount(0);

@@ -178,6 +178,11 @@ literal Tailwind `@max-[…px]/toolbar:` strings):
 | < 1220 px (tier 2) | in addition the mode switch shows its icons alone: `IconModeCourse` (a start triangle, a leg and a control circle), `IconModeLayout` (a sheet with its map frame and title bar), `IconModeField` (a control flag), `IconModeMap` (a folded map sheet with a pencil, §13), `components/map-icons.tsx` |
 | narrower still | `flex-wrap` on the top bar, the last resort |
 
+Layout mode's row (K1: the Maps toggle and a name capped at 16 rem
+replace the picker and the view group; the *Maps* word does not
+collapse) is tested on one line in each band in the map view; the template view adds *Back to …* (capped at 14 rem), tested
+on one line at the default 1280 px viewport.
+
 The view group (Course · All controls · Class ▾ · Variant ▾ · All
 variations) stays text at every width. A hidden word is `display: none`;
 every control keeps its test id and its accessible name: the toolbar
@@ -2425,8 +2430,9 @@ variant's path (`courseOverride`, also on Layout mode's viewer props).
 There Variant ▾ (`editor-view-variant`, showing the drawn key) changes
 only the key — the view and mode are kept (the `variant` action sets
 `variantKey` alone in Class view or Layout mode); *All variations* is
-Course mode's and hidden in Layout mode. Variant view entered in Course
-mode stays Variant view in Layout mode. Export ▾'s variant entries
+Course mode's and hidden in Layout mode. Layout mode has no view (K1,
+`course-layout.md` §2): entering it from Variant view leaves the view
+at Course and keeps the variant key, so the same variant is drawn. Export ▾'s variant entries
 follow the shown key (`course-layout.md` §7). Decided on the user's
 standing instruction (2026-11-07), for review: the first key by default
 (the canvas always shows something that prints).
@@ -3537,7 +3543,7 @@ whose poll ran meanwhile simply does not conflict (decision log, D10).
 | E2E | `e2e/course-editor-legs.spec.ts` "F3: legs — styles, bends, corridors" (`chromium`), "F3 on a phone" (`mobile`) | §6.7, §5, §10 "Loupe", §3 (F22, F25, F14, F3, F19, F16, F21, F24, F30) |
 | E2E | `e2e/course-editor-legs.spec.ts` "F23: bend drags on a tablet" (`chromium`, `hasTouch` + `isMobile` at 1024 × 768; skipped on `mobile`) | §6.7 "Tablet", §10 |
 | E2E | `e2e/course-editor-placing.spec.ts` "F27: the placement loupe toggle" (`chromium`) | §10 "Loupe" (F27, F24) |
-| E2E | `e2e/editor-top-bar.spec.ts` "F29: the top bar fits one row at 1840 × 1090 and collapses by the row's width" (`chromium`) | §2 "Top bar" (F29, F28) |
+| E2E | `e2e/editor-top-bar.spec.ts` "F29: the top bar fits one row at 1840 × 1090 and collapses by the row's width" (`chromium`) | §2 "Top bar" (F29, F28); Layout's row (K1: the Maps toggle and the map's name) on one line in each band; the template view's row (name and Back) in `e2e/course-editor-layout.spec.ts` "K1: the Maps list" |
 | E2E | `e2e/course-editor.spec.ts` "Course editor (new, GL canvas)" (`chromium`) | §1 (F4, F5) |
 | E2E | `e2e/course-editor.spec.ts` "Course mode (§4)" (`chromium`) | delete cascade: a control on two courses is deleted from the action bar — the site goes, both structures lose it (the open one's rows, the other through `course.list`), `Ctrl+Z` restores the site and both visits; *Remove from course* drops one visit and keeps the site; inline code edit in the sequence (`editor-seq-code` → 997: the row's `data-control-id` and the site follow, `Ctrl+Z` back; a duplicate code → `editor-error` "already exists"); free order (`editor-order-mode`): the hint, no reorder arrows, the layer draws no legs and labels the circles with their codes, a number drag still writes `course.setControlLabelOffset`; a number drag (the shared hit-test's `number` target): the `course-label` moves, persists over a reload, *Reset label* puts the automatic place back, undo the dragged one; clone (`editor-clone-*`, "A (copy)" prefilled, same rows) and no `editor-toggle-first-start` / `-last-finish` even with a legacy-flag course in the event |
 | E2E | `e2e/course-editor.spec.ts` "Course mode descriptions (§4)" (`chromium`) | the description editor: Escape closes only the dialog (the control stays selected), column C which-of-similar with written titles (`desc-opt-label-0.1N`), a boulder and dimensions with the live preview (`desc-dim-input` → `desc-preview`), saved, reloaded, the summary; *Clear* + save stores none, `Ctrl+Z` writes the saved description back (the control's own description written back after); a control placed on the map is described from the base map (no suggestion offered, a pressed option in `desc-editor`), after a move it stays selected with its action bar and at most one suggestion; the description sheet: "All controls" with every control until a course is picked, then course E's card (event name, course name, the finish row's measured metres, the thick rules); description instructions (E3b): the collapsed block's summary, the finish variant 14.1 (one `course.update`; the sheet's finish row changes, `course.list` has it), a special row with 60 m (a wide row with "60 m"), anchored after a control by its punch code — `courseMap.resolveSheet`'s block has the special after that control and the 14.1 finish —, `Ctrl+Z` puts it after the start again, all persisted over a reload |

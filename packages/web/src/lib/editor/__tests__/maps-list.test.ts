@@ -1,5 +1,5 @@
 import { describe, expect, it } from "vitest";
-import { ALL_CONTROLS_KEY, canvasViewOf, courseKey, entryOf, entryOfSheet, flatEntries, mapsListOf, pickOf, setterScopeOfEntry, shownEntryOf, stepEntry, type MapsCourse, type MapsRow } from "../maps-list";
+import { ALL_CONTROLS_KEY, canvasViewOf, courseKey, entryOf, entryOfSheet, flatEntries, keptPick, mapsListOf, pickOf, setterScopeOfEntry, shownEntryOf, stepEntry, type MapsCourse, type MapsRow } from "../maps-list";
 
 const row = (seq: number, kind: string, courseId: number | null, over: Partial<MapsRow> = {}): MapsRow => ({
   seq, name: `Row ${seq}`, kind, courseId, class: null, templateId: 1, sortOrder: 0, setter: null, ...over,
@@ -106,6 +106,15 @@ describe("Layout mode's Maps list (course-layout.md §2; K1)", () => {
       expect(shownEntryOf(groups, pick, 2)?.key).toBe(courseKey(2));
       // Its row deleted: the selected course's entry.
       expect(shownEntryOf(mapsListOf(rows.filter((r) => r.seq !== 17), courses), pick, 1)?.key).toBe(courseKey(1));
+    });
+
+    it("a pick lapses when the course moves away: back on the first course, its own map (A, B, A)", () => {
+      const pick = pickOf(entryOf(groups, ALL_CONTROLS_KEY)!, 1);
+      expect(keptPick(pick, 1)).toBe(pick);
+      const afterB = keptPick(pick, 2);
+      expect(afterB).toBeNull();
+      expect(shownEntryOf(groups, keptPick(afterB, 1), 1)?.key).toBe(courseKey(1));
+      expect(keptPick(null, 1)).toBeNull();
     });
 
     it("a pick of an entry with a course is under that course", () => {

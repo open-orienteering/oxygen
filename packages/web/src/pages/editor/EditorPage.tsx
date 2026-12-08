@@ -1998,7 +1998,8 @@ export function EditorPage() {
 
   // ─── Checks and KPIs (§8) ────────────────────────────────
   const courseChecks = useCourseChecks({
-    course: state.view !== "all" && selectedCourse ? { id: selectedCourse.id, name: selectedCourse.name } : null,
+    // Of the course that is drawn: none in view All, nor in Layout on a map without a course (All controls, the event's setter maps).
+    course: !canvasAll && selectedCourse ? { id: selectedCourse.id, name: selectedCourse.name } : null,
     structure, sites, controls: controlList.data, document: mapDoc, mapScale, objects: objectsInView,
     derivation: courseInfo?.derivation, ringMm: courseInfo?.metrics?.circleRadiusMm ?? 2.5, orders,
   });

@@ -680,10 +680,7 @@ function MapPanelImpl({
           own flex sizing intact and gives absolutely positioned overlays
           (e.g. the editor's course selector) a containing block that
           follows the map into fullscreen. */}
-      <div
-        className={isFullscreen || fillContainer ? "flex min-h-0" : ""}
-        style={{ flex: isFullscreen || fillContainer ? "1 1 0" : undefined }}
-      >
+      <div className={isFullscreen || fillContainer ? "flex min-h-0 flex-1 basis-0" : ""}>
       {/* Always the row's first child, shown or not, so the map keeps its place in the tree (no remount). */}
       {isFullscreen || fillContainer ? leftPanel ?? null : null}
       <div

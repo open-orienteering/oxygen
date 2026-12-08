@@ -155,6 +155,14 @@ export function pickOf(entry: MapsEntry, selectedCourseId: number | null): MapsP
 }
 
 /**
+ * A pick lapses once the editor's course is no longer the one it was made under: picking another course (Course mode's
+ * picker, a list entry) is a pick too, so coming back to the first course shows that course's map, not the older pick.
+ */
+export function keptPick(pick: MapsPick | null, selectedCourseId: number | null): MapsPick | null {
+  return pick && pick.course === selectedCourseId ? pick : null;
+}
+
+/**
  * The one rule for what Layout shows (docs/course-layout.md §2 "What is shown"): the picked entry while it is in the
  * list and the editor's course is the one it was picked under; otherwise the selected course's entry; null with no
  * course (or a course the list does not have).

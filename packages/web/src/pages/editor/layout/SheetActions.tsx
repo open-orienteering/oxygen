@@ -55,6 +55,7 @@ export function SheetActions(p: {
 }) {
   const { t } = useTranslation("editor");
   const refresh = useRefresh();
+  const utils = trpc.useUtils();
   if (!p.canEdit) return null;
   const { sheet, writes, client } = p;
   // A class sheet follows its class's override (autoSheets); only a course's own sheets and the all-controls sheet are managed here.
@@ -104,6 +105,8 @@ export function SheetActions(p: {
     if (!window.confirm(t("layoutDeleteSheetConfirm", { name: sheet.name }))) return;
     await p.run(async () => {
       await client.courseMap.delete.mutate({ id: sheet.seq });
+      // Out of the Maps list at once, so the rule falls back to the course's entry without waiting for the refetch (K1).
+      utils.courseMap.list.setData(undefined, (rows) => rows?.filter((r) => r.seq !== sheet.seq));
       p.onOpen(null);
       await refresh(true);
       return true;

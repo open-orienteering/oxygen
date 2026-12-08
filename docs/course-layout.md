@@ -159,8 +159,9 @@ keys are `course:<course seq>` and `all-controls` (stable while their
 sheet is created or deleted) and `sheet:<seq>` for every other row. The
 list is a `<nav>` with headed groups and nested lists; one entry is in
 the tab order (roving `tabindex`), `ArrowUp` / `ArrowDown` / `Home` /
-`End` move the focus, `Enter` / `Space` pick, `Tab` leaves the list
-(Layout's own `Tab` does not take it while the focus is in the list).
+`End` move the focus, `Enter` / `Space` pick, `Tab` moves on from the
+entries (to the list's disclosure, then out of the list; Layout's own
+`Tab` does not take it while the focus is in the list).
 What the groups mean is under one closed disclosure (`editor-maps-info`).
 
 **What is shown** (K1, one rule, `shownEntryOf`): the entry last picked,
@@ -169,15 +170,21 @@ picked under (the entry's own course; for a map without a course, the
 course that was selected when it was picked); otherwise the selected
 course's entry; with no course selected, nothing
 (`editor-layout-no-sheet` holds `editor-layout-no-map`, *No map
-selected*). Entered from Course mode's view *All controls*, Layout shows
+selected*). A pick lapses when the editor's course moves away from the
+one it was made under (`keptPick`): picking course B and then A again
+shows A's map, not a setter map picked earlier under A. An entry whose
+sheet has no template shows `editor-layout-no-layout` in the inspector,
+with *Create sheet* when it has a course. The checks and their badge are
+of the course that is drawn: none on a map without a course. Entered from Course mode's view *All controls*, Layout shows
 *All controls* (`setMode` in `EditorPage`), as an old
 `mode=layout&view=all` link does. Picking an entry
 that has a course selects that course for the other modes too (the URL's
 `course=`); *All controls* and the event's setter maps leave the course
 alone. A sheet opened by a write (*Add a sheet*, *Generate*, *Create the
 all-controls sheet*) or by a link (`sheet=`) is picked the same way once
-the list has it, and brings its course; a deleted sheet's entry is gone,
-so the rule falls back by itself. The rule replaced a kind check that
+the list has it (at once when it already does), and brings its course;
+a deleted sheet's entry leaves the list with the delete, so the rule
+falls back by itself. The rule replaced a kind check that
 let only a course's own sheet give way, so a setter, class or
 all-controls sheet stayed whatever was picked next (11-layout-model §1,
 issue 1). The list entry, the inspector's `editor-layout-scope
@@ -741,7 +748,8 @@ mode draws a sheet: the overprint at the class's scale, the page part,
 the map clipped to the frame, the course only. A class opens fitted on
 its page. No sheet for the class's course → `editor-class-no-sheet` and
 the course as in Course view. Another course, Course or All controls
-leaves it. In Layout mode Class view opens the class's sheet. A class on
+leaves it. Layout mode has no Class view (K1, §2): a class's own sheet
+is an entry of the Maps list, nested under its course. A class on
 a root (F8) is drawn as one variant (`resolveSheet { classSeq,
 variantKey }`): Variant ▾ picks it, the first key by default
 (`course-editor.md` §12).
@@ -1032,9 +1040,9 @@ of the event, course seq (the event's last), sort order, seq.
 | E2E | `e2e/course-editor-layout.spec.ts` "F11: description sheets", `e2e/courses.spec.ts` "Export → Description sheets…" | the dialog from Export ▾ and from the Courses page's menu → `…_descriptions.pdf` with one A4 page per class (`course-print.md` §9.1) |
 | integration | `packages/api/src/__tests__/integration/auto-templates.test.ts` | §6 (`autoSheets`, key sync, class sheets, tokens), §7 `maps.pdf?classes=`; the migration backfill |
 | integration | `packages/api/src/__tests__/integration/setter-maps.test.ts` "Show names" | §8 Show names: `saveLayout` stores, keeps and drops `overrides.controlNames` on setter sheets, never on the all-controls or a course sheet; Recalculate and Generate keep it; the print path's view options and site names |
-| unit (web) | `lib/editor/__tests__/maps-list.test.ts` | §2 "The Maps list", "What is shown" (K1): the groups (Setter and Other only when needed), every row once, a course's entry and its nested sheets (own, class, variant courses'), a sheet without a template, the stable keys, the one rule (no pick; a pick under its course; another course picked; the row deleted), the arrow-key steps, the canvas view and the Setter maps scope of an entry |
+| unit (web) | `lib/editor/__tests__/maps-list.test.ts` | §2 "The Maps list", "What is shown" (K1): the groups (Setter and Other only when needed), every row once, a course's entry and its nested sheets (own, class, variant courses'), a sheet without a template, the stable keys, the one rule (no pick; a pick under its course; another course picked; the row deleted; a pick lapses, `keptPick`), the arrow-key steps, the canvas view and the Setter maps scope of an entry |
 | unit (web) | `lib/editor/__tests__/state.test.ts` "Layout has no view", `url.test.ts` "Layout has no view", `layout.test.ts` "the paper line", `pages/editor/__tests__/layout-bindings.test.ts` | §2 (K1): entering Layout leaves view All and Class view, the view and class actions do nothing there; no `view` / `class` with `mode=layout`, `layoutAllControls`; the paper line's text shape at the paper's top-left (top-most corner when turned), drawn only when given |
-| E2E | `e2e/course-editor-layout.spec.ts` "K1: the Maps list" | §2 (K1), regression tests for 11-layout-model §1: issue 1 — a setter map, *All controls* and a class map each give way to the next pick and to a course picked in Course mode, the list, the inspector, the top bar and `sheet=` agreeing after every pick; issue 2 — the template view is named, has no current entry, and Back returns to the second sheet and to *Setter 2*; issue 4 — the entries' sheets are exactly `courseMap.list`, a second sheet nested, a course without a sheet (*no map yet*) and a sheet without a template (*no layout*); the top bar (no course picker or view group), the Maps toggle (list out of the DOM, the map wider, remembered over a reload, not in the URL), arrows / Home / End / Enter, one entry in the tab order, Tab leaves, a tool key with the focus on an entry |
+| E2E | `e2e/course-editor-layout.spec.ts` "K1: the Maps list" | §2 (K1), regression tests for 11-layout-model §1: issue 1 — a setter map, *All controls* and a class map each give way to the next pick and to a course picked in Course mode, a lapsed pick does not come back with its course (A, B, A), the list, the inspector, the top bar and `sheet=` agreeing after every pick; issue 2 — the template view is named, has no current entry, and Back returns to the second sheet and to *Setter 2*; issue 4 — the entries' sheets are exactly `courseMap.list`, a second sheet nested, a course without a sheet (*no map yet*) and a sheet without a template (*no layout*); the top bar (no course picker or view group), the Maps toggle (list out of the DOM, the map wider, remembered over a reload, not in the URL), arrows / Home / End / Enter, one entry in the tab order, Tab leaves, a tool key with the focus on an entry |
 | E2E | `e2e/editor-url.spec.ts` "Layout has no view", `e2e/course-maps.spec.ts`, `e2e/course-editor-status.spec.ts` | §2, §4 (K1): no `view=` in Layout; a `sheet=` of another course wins and `course=` follows; `mode=layout&view=all` opens *All controls*; a class link in Layout shows the course's map; a template link's Back without a map; a second sheet appears nested and shown, *All controls* created from its entry; part 2 of a map exchange picked from the list |
 | E2E | `e2e/course-editor-layout.spec.ts` "Show names on a setter sheet" | §8: the checkbox labels `<code> - <name>` in the preview, is stored, one undo entry, kept by Generate |
 | integration | `auto-templates.test.ts` "the all-controls sheet on demand" | §6, §7: the all-controls sheet on demand (E-pages) |

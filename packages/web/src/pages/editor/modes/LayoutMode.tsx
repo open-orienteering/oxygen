@@ -36,7 +36,7 @@ import { step as polygonStep } from "../tools/polygon";
 import { constrainDescription } from "../../../lib/map-layout-editor";
 import { useMediaQuery } from "../../../hooks/useMediaQuery";
 import { checkInbound, fetchIfIdle } from "../../../lib/editor/url";
-import { ALL_CONTROLS_KEY, canvasViewOf, entryOf, entryOfSheet, mapsListOf, pickOf, setterScopeOfEntry, shownEntryOf, type MapsCourse, type MapsEntry, type MapsGroup, type MapsPick } from "../../../lib/editor/maps-list";
+import { ALL_CONTROLS_KEY, canvasViewOf, entryOf, entryOfSheet, keptPick, mapsListOf, pickOf, setterScopeOfEntry, shownEntryOf, type MapsCourse, type MapsEntry, type MapsGroup, type MapsPick } from "../../../lib/editor/maps-list";
 import { LAYOUT_KEYS, layoutBinding, type LayoutChange, type LayoutGesture, type LayoutSelection, type LayoutTarget, type LayoutTool, type PlaceKind } from "../layout/bindings";
 import { LayoutInspector } from "../layout/LayoutInspector";
 import { LayoutRail } from "../layout/LayoutRail";
@@ -163,6 +163,9 @@ export function useLayoutMode(a: LayoutModeArgs): LayoutMode {
     if (known === false) setWanted(null);
     else fetchIfIdle(sheets);
   }, [wanted, a.enabled, listReady, groups, selectedCourseId, onPickCourse, sheets]);
+  // A pick lapses when the editor's course moves away from the one it was made under (state adjusted while rendering:
+  // a pick and the course it brings are set in one batch, so this never sees them apart).
+  if (keptPick(pick, selectedCourseId) !== pick) setPick(null);
   const shownEntry = template || wanted || !listReady ? null : shownEntryOf(groups, pick, selectedCourseId);
   // A template is resolved only once it is known to be the event's (F31: no request for a stale link's template);
   // a sheet without a template has nothing to resolve (the inspector offers *Create sheet*).
@@ -519,8 +522,8 @@ export function useLayoutMode(a: LayoutModeArgs): LayoutMode {
   }), [binding, layoutRequest, viewRequest]);
 
   // What `open` and a pick read at the time of the call (both keep their identity: the page's URL effect depends on `open`).
-  const now = useRef({ template, shownEntry, selectedCourseId, onPickCourse });
-  useEffect(() => { now.current = { template, shownEntry, selectedCourseId, onPickCourse }; });
+  const now = useRef({ template, shownEntry, selectedCourseId, onPickCourse, groups, listReady });
+  useEffect(() => { now.current = { template, shownEntry, selectedCourseId, onPickCourse, groups, listReady }; });
   const open = useCallback((next: LayoutTarget | null) => {
     const n = now.current;
     if (next === null) {
@@ -535,7 +538,12 @@ export function useLayoutMode(a: LayoutModeArgs): LayoutMode {
       return;
     }
     setTemplate(null);
-    setWanted({ sheet: next.sheet });
+    // A sheet the list already has is picked at once (no commit without a shown map); one a write just made waits for the list.
+    const entry = n.listReady ? entryOfSheet(n.groups, next.sheet) : null;
+    if (!entry) { setWanted({ sheet: next.sheet }); return; }
+    setWanted(null);
+    setPick(pickOf(entry, n.selectedCourseId));
+    if (entry.course !== null && entry.course !== n.selectedCourseId) n.onPickCourse(entry.course);
   }, []);
   const pickEntry = useCallback((entry: MapsEntry) => {
     const n = now.current;
