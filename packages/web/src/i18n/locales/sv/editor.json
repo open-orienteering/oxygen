@@ -793,5 +793,7 @@
   "legAddBend": "Lägg till brytpunkt",
   "legAddBendTitle": "Lägg till en brytpunkt på sträckan (B). Eller dra i sträckans linje i kartan.",
   "legInsert": "Infoga kontroll",
-  "legInsertTitle": "Placera en ny kontroll på den här sträckan (K). Eller dubbelklicka på sträckan."
+  "legInsertTitle": "Placera en ny kontroll på den här sträckan (K). Eller dubbelklicka på sträckan.",
+  "layoutRail": "Layoutverktyg",
+  "layoutPanel": "Layoutpanel"
 }

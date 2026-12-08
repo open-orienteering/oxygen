@@ -2,7 +2,8 @@
  * The inspector (docs/course-editor.md §2; 08 §5.2): collapsible sections
  * — the mode's own (Course mode: course and sequence, selection), the club
  * inventory and the Checks (§8). It floats in `MapPanel`'s
- * in-map strip so it stays visible in fullscreen.
+ * in-map strip so it stays visible in fullscreen; in Layout mode it is
+ * docked in the panel at the canvas's right (K3).
  */
 
 import { useState, type ReactNode } from "react";
@@ -29,10 +30,16 @@ export function InspectorSection({ title, testId, defaultOpen = true, children, 
   );
 }
 
-export function Inspector({ children }: { children: ReactNode }) {
+/**
+ * `docked` (Layout mode, docs/course-layout.md §2, K3): the inspector is the body of a panel docked beside the
+ * canvas — no card of its own, it fills the panel and scrolls there. Otherwise it floats in the in-map strip.
+ */
+export function Inspector({ children, docked = false }: { children: ReactNode; docked?: boolean }) {
   return (
-    <div data-testid="editor-inspector"
-      className="pointer-events-auto bg-white/95 backdrop-blur-sm border border-slate-200 rounded-lg shadow-sm text-xs w-64 min-h-0 max-h-full flex flex-col overflow-y-auto">
+    <div data-testid="editor-inspector" data-docked={docked ? "true" : undefined}
+      className={docked
+        ? "text-xs w-full min-h-0 flex-1 flex flex-col overflow-y-auto"
+        : "pointer-events-auto bg-white/95 backdrop-blur-sm border border-slate-200 rounded-lg shadow-sm text-xs w-64 min-h-0 max-h-full flex flex-col overflow-y-auto"}>
       {children}
     </div>
   );

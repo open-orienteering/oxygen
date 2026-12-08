@@ -3241,7 +3241,21 @@ export function EditorPage() {
     );
   };
 
-  const overlay = isMobile ? phoneOverlay() : (
+  // Layout mode on the desktop (K3, docs/course-layout.md §2 "The rail and the panel"): the rail and the panel are
+  // docked beside the canvas, so the in-map strip holds nothing but the hidden test mirror.
+  const docked = state.mode === "layout" && !isMobile;
+  const errorLine = errorMsg && <span data-testid="editor-error" className={`${docked ? "px-2.5 py-1 border-b border-slate-100" : "pointer-events-auto w-64 bg-white/95 rounded px-1.5"} text-[11px] text-red-600`}>{errorMsg}</span>;
+  const layoutPanel = docked ? (
+    <aside data-testid="editor-layout-panel" aria-label={t("layoutPanel")} className="w-64 shrink-0 min-h-0 flex flex-col border-l border-slate-200 bg-white">
+      {(queueNode || noticeNode || externalNode) && (
+        <div className="shrink-0 flex flex-col gap-2 p-2 border-b border-slate-100 [&>div]:!w-full">{queueNode}{noticeNode}{externalNode}</div>
+      )}
+      {errorLine}
+      <Inspector docked>{layoutMode.inspector}</Inspector>
+    </aside>
+  ) : undefined;
+  const leftDock = docked ? <div className="flex min-h-0 shrink-0">{mapsList}{layoutMode.rail}</div> : mapsList;
+  const overlay = isMobile ? phoneOverlay() : docked ? objectsDom : (
     <div className="flex gap-2 h-full min-h-0 items-stretch">
       {objectsDom}
       {/* Field mode has no tool rail: it plans nothing new from the desk (§9); the keys still arm the tools. */}
@@ -3293,7 +3307,7 @@ export function EditorPage() {
             </button>
           )}
           {showExhausted && <span data-testid="series-exhausted" className="pointer-events-auto w-fit text-[11px] text-amber-700 bg-white/95 rounded px-1.5">{tc("seriesExhausted")}</span>}
-          {errorMsg && <span data-testid="editor-error" className="pointer-events-auto w-64 text-[11px] text-red-600 bg-white/95 rounded px-1.5">{errorMsg}</span>}
+          {errorLine}
         </div>
       </div>
     </div>
@@ -3317,7 +3331,8 @@ export function EditorPage() {
           toolbar={toolbar}
           mapOverlay={overlay}
           bottomPanel={profilePanel}
-          leftPanel={mapsList}
+          leftPanel={leftDock}
+          rightPanel={layoutPanel}
           mapOverlayLayout={isMobile ? "fill" : "corner"}
           fullscreenOverlay={descControl ? (
             <ControlDescriptionEditor controlCode={descControl.code} initial={descControl.description} onSave={saveDescription} onCancel={closeDescription} />

@@ -590,6 +590,17 @@ function labelOffsetOf(
 
 // ─── Component ──────────────────────────────────────────────
 
+/**
+ * Where the container's content starts on screen. `getBoundingClientRect` is
+ * the border box, and the canvas (and every size the viewport works with)
+ * starts inside the border: a pointer read from the border box's corner lands
+ * one border width off (docs/bugfixes/map-pointer-border-offset.md).
+ */
+function contentOrigin(el: HTMLElement): { left: number; top: number } {
+  const rect = el.getBoundingClientRect();
+  return { left: rect.left + el.clientLeft, top: rect.top + el.clientTop };
+}
+
 export function MapViewer({
   northOffset,
   cutRotationDeg,
@@ -794,7 +805,7 @@ export function MapViewer({
   const lastCursorRef = useRef<Pt | null>(null);
   /** The cursor in container px, for `dragCursor`. */
   const cursorInContainer = useCallback((clientX: number, clientY: number): Pt | null => {
-    const rect = containerRef.current?.getBoundingClientRect();
+    const rect = containerRef.current ? contentOrigin(containerRef.current) : null;
     return rect ? { x: clientX - rect.left, y: clientY - rect.top } : null;
   }, []);
   // Moves already sent via onMoveEnd but not yet reflected in the
@@ -1507,7 +1518,7 @@ export function MapViewer({
     (clientX: number, clientY: number): Pt | null => {
       const vp = viewportRef.current;
       if (!vp || !containerRef.current) return null;
-      const rect = containerRef.current.getBoundingClientRect();
+      const rect = contentOrigin(containerRef.current);
       const { ix, iy } = screenToInner(clientX - rect.left, clientY - rect.top);
       return innerToMm(vp, vctxRef.current, ix, iy);
     },
@@ -1570,7 +1581,7 @@ export function MapViewer({
     const onWheel = (e: WheelEvent) => {
       e.preventDefault();
       e.stopPropagation();
-      const rect = el.getBoundingClientRect();
+      const rect = contentOrigin(el);
       const sx = e.clientX - rect.left;
       const sy = e.clientY - rect.top;
       // Transform screen cursor to inner (rotated) coords
@@ -1996,7 +2007,7 @@ export function MapViewer({
         if (!pt) return;
         const placed = editorToolRef.current?.onPointerDrag?.(pt, { shift: false, alt: false });
         setToolDragPos(placed ?? null);
-        const rect = el.getBoundingClientRect();
+        const rect = contentOrigin(el);
         setTouchFinger({ x: t.clientX - rect.left, y: t.clientY - rect.top });
         return;
       }
@@ -2016,7 +2027,7 @@ export function MapViewer({
           const pt = raw && snap ? snap(raw) : raw;
           if (pt) setEditorDragPos({ id: drag.id, x: pt.x, y: pt.y });
           if (lifted) {
-            const rect = el.getBoundingClientRect();
+            const rect = contentOrigin(el);
             setTouchFinger({ x: t.clientX - rect.left, y: t.clientY - rect.top });
           }
         }
@@ -2085,7 +2096,7 @@ export function MapViewer({
             const current = pendingTouchGestureRef.current;
             if (!base || !current) return;
 
-            const rect = el.getBoundingClientRect();
+            const rect = contentOrigin(el);
             const toInner = (clientX: number, clientY: number) => {
               const sx = clientX - rect.left;
               const sy = clientY - rect.top;

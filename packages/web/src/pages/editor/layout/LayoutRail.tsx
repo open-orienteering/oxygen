@@ -47,7 +47,8 @@ export function LayoutRail(p: {
     return () => window.removeEventListener("resize", place);
   }, [imageOpen]);
   return (
-    <div data-testid="editor-layout-rail" className="pointer-events-auto relative flex flex-col gap-1 bg-white/95 backdrop-blur-sm border border-slate-200 rounded-lg shadow-sm p-1 self-start">
+    <div data-testid="editor-layout-rail" role="toolbar" aria-orientation="vertical" aria-label={t("layoutRail")}
+      className="relative shrink-0 flex flex-col gap-1 bg-white border-r border-slate-200 p-1 min-h-0 overflow-y-auto">
       {Object.entries(LAYOUT_KEYS).map(([key, what]) => {
         const label = t(LABEL[what] as "toolSelect");
         const disabled = what === "image" && !p.imagePicker;

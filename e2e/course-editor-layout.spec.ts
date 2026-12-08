@@ -523,7 +523,9 @@ test.describe("Course editor layout (docs/course-layout.md)", () => {
 
       // Ctrl+C, the pointer at (60, 20) on the page, Ctrl+V: a third, centred there; Ctrl+X takes it out again.
       await page.keyboard.press("Control+c");
-      const there = await toPage(page, toPaperMm({ x: 60, y: 20 }));
+      // A whole pixel: the mouse reports no fractions, and half a pixel is 0.3 mm on this page.
+      const at = await toPage(page, toPaperMm({ x: 60, y: 20 }));
+      const there = { x: Math.round(at.x), y: Math.round(at.y) };
       await page.mouse.move(there.x - 1, there.y);
       await page.mouse.move(there.x, there.y);
       const pasted = waitForTrpc(page, "courseMap.saveLayout");
@@ -544,6 +546,8 @@ test.describe("Course editor layout (docs/course-layout.md)", () => {
       })));
       await page.keyboard.press("Control+v");
       await expect(page.getByTestId("editor-error")).toBeVisible({ timeout: 10000 });
+      // K3: the error line is the docked panel's, not a line over the page.
+      await expect(page.getByTestId("editor-layout-panel").getByTestId("editor-error")).toBeVisible();
       expect((await objects()).length).toBe(2);
       // A page image whose graphic is neither the event's nor the club's is refused too.
       await page.evaluate(() => localStorage.setItem("oxygen.editor.clipboard", JSON.stringify({
@@ -1521,6 +1525,65 @@ test.describe("K2: a setter or all-controls map draws what prints", () => {
       await expect.poll(async () => (await mirrorSites(page)).some((s) => s.id === String(otherStart)), { timeout: 30_000 }).toBe(true);
     } finally {
       if (otherStart !== null) await cleanup("control.delete", { id: otherStart });
+      await f.drop();
+    }
+  });
+});
+
+// K3 (docs/course-layout.md §2 "The rail and the panel"; 11-layout-model §1 item 6): in Layout mode the Maps list, the
+// tool rail and the panel are docked beside the canvas — nothing of the editor's chrome lies over the page.
+test.describe("K3: docked rail and panel", () => {
+  desktopOnly();
+
+  type Box = { x: number; y: number; width: number; height: number };
+  const boxOf = async (page: Page, testId: string): Promise<Box> => (await page.getByTestId(testId).boundingBox())!;
+  const DOCKS = ["editor-maps-list", "editor-layout-rail", "map-viewer", "editor-layout-panel"];
+
+  /** The docks stand side by side in order, without a gap or an overlap, on one top and bottom. */
+  async function expectDocked(page: Page, ids: readonly string[] = DOCKS): Promise<void> {
+    await expect.poll(async () => {
+      const boxes = await Promise.all(ids.map((id) => boxOf(page, id)));
+      const edges = boxes.map((b, i) => (i === 0 ? 0 : Math.abs(b.x - (boxes[i - 1].x + boxes[i - 1].width))));
+      const tops = boxes.map((b) => Math.abs(b.y - boxes[0].y));
+      const bottoms = boxes.map((b) => Math.abs(b.y + b.height - (boxes[0].y + boxes[0].height)));
+      return Math.max(...edges, ...tops, ...bottoms);
+    }, { message: `${ids.join(", ")} side by side` }).toBeLessThan(1.5);
+  }
+
+  test("nothing overlaps the page: list, rail, canvas and panel side by side; the notices and the inspector in the panel; Course mode as before", async ({ page }) => {
+    await openEditor(page);
+    const nameId = nameIdOf(page);
+    const f = await fixture();
+    try {
+      await page.goto(`/${nameId}/course-editor?course=${f.a.id}&mode=layout`);
+      await editorReady(page);
+      await expect(page.getByTestId("editor-layout-scope")).toHaveAttribute("data-scope", "sheet", { timeout: 30_000 });
+      await expectDocked(page);
+      // The row fills the editor: the list starts at the map panel's left edge, the panel ends at its right.
+      const row = await boxOf(page, "editor-page");
+      const [first, last] = [await boxOf(page, DOCKS[0]), await boxOf(page, DOCKS[3])];
+      expect(first.x - row.x).toBeLessThan(3);
+      expect(row.x + row.width - (last.x + last.width)).toBeLessThan(3);
+      // The inspector is the panel's, docked; nothing of the editor's chrome is inside the map box.
+      const panel = page.getByTestId("editor-layout-panel");
+      await expect(panel.getByTestId("editor-inspector")).toHaveAttribute("data-docked", "true");
+      await expect(page.getByTestId("map-viewer").locator("xpath=..").getByTestId("editor-inspector")).toHaveCount(0);
+      await expect(page.getByTestId("map-viewer").locator("xpath=..").getByTestId("editor-layout-rail")).toHaveCount(0);
+      // The Maps toggle leaves the rail and the panel docked.
+      await page.getByTestId("editor-maps-toggle").click();
+      await expect(page.getByTestId("editor-maps-list")).toHaveCount(0);
+      await expectDocked(page, DOCKS.slice(1));
+      await page.getByTestId("editor-maps-toggle").click();
+      await expectDocked(page);
+
+      // Course mode is unchanged: no panel, and its inspector lies over the viewer as before.
+      await page.getByTestId("editor-mode-course").click();
+      await expect(page.getByTestId("editor-layout-panel")).toHaveCount(0);
+      await expect(page.getByTestId("editor-inspector")).not.toHaveAttribute("data-docked", "true");
+      const [viewer, inspector] = [await boxOf(page, "map-viewer"), await boxOf(page, "editor-inspector")];
+      expect(inspector.x).toBeGreaterThan(viewer.x);
+      expect(inspector.x + inspector.width).toBeLessThan(viewer.x + viewer.width);
+    } finally {
       await f.drop();
     }
   });

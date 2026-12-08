@@ -793,5 +793,7 @@
   "legAddBend": "Add bend",
   "legAddBendTitle": "Add a bend to the leg (B). Or drag the leg's line on the map.",
   "legInsert": "Insert control",
-  "legInsertTitle": "Place a new control on this leg (K). Or double-click the leg."
+  "legInsertTitle": "Place a new control on this leg (K). Or double-click the leg.",
+  "layoutRail": "Layout tools",
+  "layoutPanel": "Layout panel"
 }

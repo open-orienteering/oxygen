@@ -90,6 +90,11 @@ export interface MapPanelPublicProps {
    * or in fullscreen. Showing or hiding it does not remount the map.
    */
   leftPanel?: React.ReactNode;
+  /**
+   * A column docked at the map's right, as `leftPanel` at its left (the course editor's panel in Layout mode,
+   * docs/course-layout.md §2, K3). It follows the map box in the row, so the map keeps its place in the tree.
+   */
+  rightPanel?: React.ReactNode;
   /** Per-control punch status for mispunch visualization (keyed by control code string e.g. "67") */
   punchStatusByCode?: Record<string, "ok" | "missing" | "extra">;
   /** Focus/zoom to controls with these codes (e.g. mispunched controls) */
@@ -143,6 +148,7 @@ function MapPanelImpl({
   fullscreenOverlay,
   bottomPanel,
   leftPanel,
+  rightPanel,
   punchStatusByCode,
   focusControlCodes,
   hideToolbar = false,
@@ -733,6 +739,7 @@ function MapPanelImpl({
           </div>
         )}
       </div>
+      {isFullscreen || fillContainer ? rightPanel ?? null : null}
       </div>
 
       {bottomPanel}
