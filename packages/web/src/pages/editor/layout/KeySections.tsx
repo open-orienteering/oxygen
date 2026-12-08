@@ -169,7 +169,6 @@ export function ClassOverridesSection(p: {
   canEdit: boolean;
   run: Run;
   record: Record_;
-  onOpen: (t: LayoutTarget | null) => void;
 }) {
   const { t } = useTranslation("editor");
   const utils = trpc.useUtils();
@@ -212,12 +211,6 @@ export function ClassOverridesSection(p: {
                 </>
               ) : (
                 <span className="flex-1">{c.printScale ? `1:${c.printScale}` : "—"}</span>
-              )}
-              {c.sheets.length > 0 && (
-                <button type="button" data-testid={`editor-layout-class-open-${c.seq}`} onClick={() => p.onOpen({ sheet: c.sheets[0] })}
-                  className="text-purple-700 hover:underline cursor-pointer">
-                  {t("layoutOpen")}
-                </button>
               )}
             </div>
           );

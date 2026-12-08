@@ -67,7 +67,7 @@ import { EditorConflict, EditorWrites, UndoSkipped, type EditorClient, type Writ
 import { clearsNotice, createdControlElsewhere, writesRow, type EditorNotice } from "../../lib/editor/undo-guard";
 import { WriteGate, queuedEditAction, serialQueue } from "../../lib/editor/write-gate";
 import { instructionsOnCourse, type Instructions } from "../../lib/editor/instructions";
-import { areaTool, editorReducer, escapeHasWork, initialEditorState, type EditorTool } from "../../lib/editor/state";
+import { areaTool, editorReducer, escapeHasWork, initialEditorState, type EditorMode, type EditorTool } from "../../lib/editor/state";
 import {
   addAlternative, appendSite, canCreateGroup, createGroup, displayPath, insertSite, itemAtPath, moveToAlternative, moveVisit, removeAlternative, removeOneVisit, removeVisit,
   renameAlternative, setLegGaps, setLegProps, setLoop, setNumberHidden, setRole, DEFAULT_CORRIDOR, type GroupOrders, type KindOf, type LegPatch,
@@ -76,7 +76,7 @@ import { allVariationDraws, courseDrawOf, shownLegDraftOf, type HeldLegDraft } f
 import { alternativeEndAt, courseViewOrders, displaySequence, effectiveEnds, explicitStructure, insertIndexForLeg, kindOfSites, legForInsert, legIndexForInsert, legMeterInputs, routeMarks, variationBlocks, type SiteRow } from "../../lib/editor/sequence";
 import { insertBendAt, legPolyline, projectOnPolyline, setBendKind, type Bend } from "../../lib/editor/bends";
 import { courseActions } from "./ActionBar";
-import { TopBar } from "./TopBar";
+import { TopBar, type TopBarProps } from "./TopBar";
 import { ToolRail, type AreaChoice } from "./ToolRail";
 import { areaChoiceOfKey, isCorridorKey } from "./tools/rail";
 import { afterPlaced, afterUndo, armPlacement, endsChain, ghostInfo, isVisitTool, switchTool, type PlacementState, type PlacementTool } from "./tools/placement";
@@ -111,6 +111,8 @@ import { useFieldFix } from "./useFieldFix";
 import { useFieldOutbox } from "./useFieldOutbox";
 import type { ControlMoveEntry } from "../../lib/offline/control-outbox";
 import { useLayoutMode } from "./modes/LayoutMode";
+import { MapsList } from "./layout/MapsList";
+import { MAPS_LIST_ID, MAPS_LIST_KEY, mapsEntryLabel } from "../../lib/editor/maps-list";
 import { useMapMode } from "./modes/MapMode";
 import { checkInbound, editorSearchFor, fetchIfIdle, parseEditorUrl, type EditorUrlState } from "../../lib/editor/url";
 import { useClassView } from "./modes/ClassView";
@@ -469,12 +471,18 @@ export function EditorPage() {
   }, [outbox.entries, notice, client]);
 
   const layoutNotify = useCallback((why: Refusal | "clipboardWrongTypePage" | "clipboardGraphicsUnknown") => setErrorMsg(t(why)), [t]);
+  // The URL's hydration (below, "The URL"): its state is here because Layout picks a link's sheet only once the course is taken.
+  const [hydration, setHydration] = useState<"course" | "view" | "control" | "done">("course");
+  const pickCourse = useCallback((id: number) => dispatch({ type: "select-course", id }), []);
   const layoutMode = useLayoutMode({
     enabled: state.mode === "layout",
     nameId: nameId ?? "",
     course: selectedCourse ? { id: selectedCourse.id, name: selectedCourse.name } : null,
-    view: state.view,
-    classSeq: state.classSeq,
+    // The Maps list has roots and plain courses (K1): a variant course counts as its root.
+    selectedCourseId: selectedCourse?.parentCourseId ?? state.selectedCourseId,
+    courses: courses.data,
+    courseReady: hydration !== "course" && (courses.data !== undefined || courses.isError),
+    onPickCourse: pickCourse,
     variantKey: sheetVariant,
     run,
     record,
@@ -483,6 +491,16 @@ export function EditorPage() {
     notify: layoutNotify,
     viewCentre: viewCentreMm,
   });
+  /** Every control is drawn, no course highlighted: view All controls; in Layout mode a map without a course (K1, until K2). */
+  const canvasAll = state.mode === "layout" ? layoutMode.canvasView === "all" : state.view === "all";
+  // Layout has no view (K1): entered from view All controls it opens the Maps list's All controls.
+  const pickAllControls = layoutMode.pickAllControls;
+  const setMode = useCallback((mode: EditorMode) => {
+    if (mode === "layout" && state.mode !== "layout" && state.view === "all") pickAllControls();
+    dispatch({ type: "mode", mode });
+  }, [state.mode, state.view, pickAllControls]);
+  /** The Maps list is shown (a preference; open by default; K1). */
+  const [mapsOpen, setMapsOpen] = useLocalStorage(MAPS_LIST_KEY, true);
   // Map mode (§13): the event's map corrections, course edits locked — its own props, rail, inspector and keys.
   /** Drops undo entries (a promote drops Map mode's patch entries, §13 "Promote"). */
   const forget = useCallback((drop: (entry: object) => boolean) => {
@@ -1158,7 +1176,7 @@ export function EditorPage() {
 
   // ─── Course objects (§7) ─────────────────────────────────
   const objects = useMemo(() => objectList.data ?? [], [objectList.data]);
-  const highlighted = useMemo(() => new Set(state.view !== "all" && selectedCourse ? [selectedCourse.name] : []), [state.view, selectedCourse]);
+  const highlighted = useMemo(() => new Set(!canvasAll && selectedCourse ? [selectedCourse.name] : []), [canvasAll, selectedCourse]);
   // J10: an attached object is worked on where it is drawn (`shownObject`): its control's drawn position (the
   // layer's derivation; before it reports, the stored coordinates). Keyed by the positions' text, so a report that
   // changes nothing keeps every object as it was.
@@ -1784,7 +1802,7 @@ export function EditorPage() {
     void createControl(snap(pt), insertIndexForLeg(rows, target.index));
   }, [selectedCourse, rows, createControl, snap, state.view]);
 
-  const courseView = state.view !== "all";
+  const courseView = !canvasAll;
   /** The one course the layer highlights — and the only one it splices the provisional visit into. */
   const highlightCourseName = courseView ? selectedCourse?.name : undefined;
 
@@ -1980,7 +1998,8 @@ export function EditorPage() {
 
   // ─── Checks and KPIs (§8) ────────────────────────────────
   const courseChecks = useCourseChecks({
-    course: state.view !== "all" && selectedCourse ? { id: selectedCourse.id, name: selectedCourse.name } : null,
+    // Of the course that is drawn: none in view All, nor in Layout on a map without a course (All controls, the event's setter maps).
+    course: !canvasAll && selectedCourse ? { id: selectedCourse.id, name: selectedCourse.name } : null,
     structure, sites, controls: controlList.data, document: mapDoc, mapScale, objects: objectsInView,
     derivation: courseInfo?.derivation, ringMm: courseInfo?.metrics?.circleRadiusMm ?? 2.5, orders,
   });
@@ -2621,17 +2640,15 @@ export function EditorPage() {
   // at once (Layout checks it), the course with the course list, the view with the course's classes or
   // structure, an inbound `control=` with the controls. What fails a check stays out of the state. Only then
   // is the URL written, always by `replace` (Back leaves the editor in one step), from the state alone.
-  const [hydration, setHydration] = useState<"course" | "view" | "control" | "done">("course");
+  // (`hydration` is declared above `useLayoutMode`.) A link's sheet brings its course once Layout has picked it
+  // (K1, course-layout.md §2 "What is shown"); an old `mode=layout&view=all` link opens *All controls*.
   const openLayout = layoutMode.open;
+  const openAllControls = layoutMode.pickAllControls;
   useEffect(() => {
-    if (inbound.mode === "layout" && inbound.layout) openLayout(inbound.layout);
-  }, [inbound, openLayout]);
-
-  // A sheet opened without a course selected brings its course (it prints only that course).
-  const sheetCourse = layoutMode.sheetCourse;
-  useEffect(() => {
-    if (state.mode === "layout" && sheetCourse !== null && state.selectedCourseId === null) dispatch({ type: "select-course", id: sheetCourse });
-  }, [state.mode, sheetCourse, state.selectedCourseId]);
+    if (inbound.mode !== "layout") return;
+    if (inbound.layout) openLayout(inbound.layout);
+    else if (inbound.layoutAllControls) openAllControls();
+  }, [inbound, openLayout, openAllControls]);
 
   useEffect(() => {
     if (hydration === "course") {
@@ -2760,6 +2777,26 @@ export function EditorPage() {
     snapping: state.snapping,
     checks: courseChecks.checks.length,
   };
+  // Layout mode's top bar (K1, course-layout.md §2): the Maps toggle and the shown map's name; Variant ▾ only for a
+  // map that prints a course (a root is drawn as one variant, F8).
+  const shownMap = layoutMode.maps.shown;
+  const shownMapHasVariants = !!shownMap && shownMap.course !== null && shownMap.kind !== "setter" && shownMap.kind !== "other";
+  const layoutBar: TopBarProps["layout"] = state.mode !== "layout" ? null : {
+    listOpen: mapsOpen,
+    onToggleList: () => setMapsOpen((v) => !v),
+    listId: MAPS_LIST_ID,
+    ...(layoutMode.template
+      ? {
+        kind: "template" as const, name: t("mapsTemplate", { name: layoutMode.template.name }),
+        back: { label: layoutMode.template.back ? t("mapsBackTo", { name: mapsEntryLabel(layoutMode.template.back, t) }) : t("mapsBack"), onBack: () => layoutMode.open(null) },
+      }
+      : shownMap ? { kind: "map" as const, name: mapsEntryLabel(shownMap, t) }
+      // Nothing to name while the lists load.
+      : { kind: "none" as const, name: layoutMode.maps.ready ? t("mapsNone") : "" }),
+  };
+  const mapsList = state.mode === "layout" && !isMobile && mapsOpen
+    ? <MapsList groups={layoutMode.maps.groups} shownKey={shownMap?.key ?? null} onPick={layoutMode.maps.pick} />
+    : undefined;
   const toolbar = isMobile ? (
     <FieldTopBar
       backTo={`/${nameId ?? ""}/courses`}
@@ -2767,7 +2804,7 @@ export function EditorPage() {
       selectedCourseId={state.selectedCourseId}
       onSelectCourse={(id) => dispatch({ type: "select-course", id })}
       mode={state.mode}
-      onMode={(mode) => dispatch({ type: "mode", mode })}
+      onMode={setMode}
       overflow={(
         <OverflowMenu
           view={state.view} onView={(view) => dispatch({ type: "view", view })}
@@ -2789,10 +2826,11 @@ export function EditorPage() {
       classes={selectedCourse ? (courseClasses.data ?? []) : []}
       classSeq={state.classSeq}
       onClass={(seq) => dispatch({ type: "class", seq })}
-      variants={state.mode === "course" || state.mode === "layout" ? variantKeys : []}
+      variants={state.mode === "course" || (state.mode === "layout" && shownMapHasVariants) ? variantKeys : []}
       variantKey={state.view === "variant" ? state.variantKey : sheetVariant}
       onVariant={(key) => dispatch({ type: "variant", key })}
       allVariations={state.mode === "course"}
+      layout={layoutBar}
       exportState={{
         nameId: nameId ?? "",
         courseSeq: selectedCourse?.id ?? null,
@@ -2804,7 +2842,7 @@ export function EditorPage() {
       }}
       onExportError={setErrorMsg}
       mode={state.mode}
-      onMode={(mode) => dispatch({ type: "mode", mode })}
+      onMode={setMode}
       canUndo={canUndo}
       canRedo={canRedo}
       onUndo={runUndo}
@@ -3277,6 +3315,7 @@ export function EditorPage() {
           toolbar={toolbar}
           mapOverlay={overlay}
           bottomPanel={profilePanel}
+          leftPanel={mapsList}
           mapOverlayLayout={isMobile ? "fill" : "corner"}
           fullscreenOverlay={descControl ? (
             <ControlDescriptionEditor controlCode={descControl.code} initial={descControl.description} onSave={saveDescription} onCancel={closeDescription} />

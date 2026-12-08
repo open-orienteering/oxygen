@@ -1,12 +1,12 @@
 /**
  * Setter maps in the editor (docs/course-layout.md §8, docs/course-editor.md
- * §9; research 08 §4.6, §5.5): which scope Layout mode's *Setter maps*
- * section generates for, the scope's setter sheets in setter order, the
+ * §9; research 08 §4.6, §5.5): a scope's setter sheets in setter order (the
+ * scope Layout mode's *Setter maps* section generates for is the shown map's,
+ * `setterScopeOfEntry` in `maps-list.ts`, K1), the
  * *next* setter of *Move to next setter* (wrapping), and the Field-mode
  * list of a setter's controls.
  */
 
-import type { EditorView } from "./state";
 import type { FieldRowInput } from "./field";
 
 type Pt = { x: number; y: number };
@@ -20,11 +20,6 @@ export interface SetterSheetRow {
   courseId: number | null;
   sortOrder: number;
   setter: { index: number; controls: number[]; /** Controls of the scope in no setter map (CRS-002). */ unassigned: number[] } | null;
-}
-
-/** The scope *Setter maps* generates for: the event in view All or without a course, else the top bar's course (its seq). */
-export function setterScopeOf(view: EditorView, course: { id: number } | null): number | null {
-  return view === "all" || !course ? null : course.id;
 }
 
 /** The scope's setter sheets, by setter number (then seq). */

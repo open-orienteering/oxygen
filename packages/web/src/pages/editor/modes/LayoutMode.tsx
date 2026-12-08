@@ -5,13 +5,14 @@
  * layer with the sheet's layout objects, the page part over it, the map
  * clipped to the frame), the paper, margin and frame on the UI layer.
  *
- * - Scope: a sheet (`?sheet=`, or the selected course's first sheet; the
- *   class's first sheet in Class view, docs/course-layout.md §6; the
- *   all-controls sheet in view All; a setter sheet opened from the *Setter
- *   maps* section, F10) edits its own objects, block, print
- *   scale and window centre — the template's objects are drawn locked,
- *   with a link to the template; a template (`?template=`) edits the
- *   template, previewed with the selected course.
+ * - Scope: a sheet — the shown entry of the Maps list (K1, §2 "What is
+ *   shown": the entry last picked while it is in the list and the course is
+ *   the one it was picked under, else the selected course's; `?sheet=` and
+ *   a sheet a write opens are picked the same way) — edits its own objects,
+ *   block, print scale and window centre; the template's objects are drawn
+ *   locked, with a link to the template; a template (`?template=`) edits
+ *   the template, previewed with the selected course, with Back to the map
+ *   it was opened from.
  * - One gesture, one write, one undo entry (docs/course-editor.md §3):
  *   `courseMap.saveLayout` in sheet scope, `mapTemplate.update` in
  *   template scope — whole snapshots sent with the row's version token;
@@ -21,6 +22,7 @@
  */
 
 import { useCallback, useEffect, useMemo, useRef, useState, type ReactNode } from "react";
+import { useTranslation } from "react-i18next";
 import { validateCourseMap, type CourseMapDocument, type CourseMapObject } from "@oxygen/shared";
 import { trpc } from "../../../lib/trpc";
 import { EditorConflict, UndoSkipped, type EditorWrites } from "../../../lib/editor/write-client";
@@ -34,8 +36,7 @@ import { step as polygonStep } from "../tools/polygon";
 import { constrainDescription } from "../../../lib/map-layout-editor";
 import { useMediaQuery } from "../../../hooks/useMediaQuery";
 import { checkInbound, fetchIfIdle } from "../../../lib/editor/url";
-import { defaultSheetFor } from "../../../lib/editor/frame-fit";
-import type { EditorView } from "../../../lib/editor/state";
+import { ALL_CONTROLS_KEY, canvasViewOf, entryOf, entryOfSheet, keptPick, mapsListOf, pickOf, setterScopeOfEntry, shownEntryOf, type MapsCourse, type MapsEntry, type MapsGroup, type MapsPick } from "../../../lib/editor/maps-list";
 import { LAYOUT_KEYS, layoutBinding, type LayoutChange, type LayoutGesture, type LayoutSelection, type LayoutTarget, type LayoutTool, type PlaceKind } from "../layout/bindings";
 import { LayoutInspector } from "../layout/LayoutInspector";
 import { LayoutRail } from "../layout/LayoutRail";
@@ -50,11 +51,16 @@ type Pt = { x: number; y: number };
 export interface LayoutModeArgs {
   enabled: boolean;
   nameId: string;
-  /** The top bar's course (its seq): the sheet's course, or the template's preview course. */
+  /** The editor's course (its seq): the template's preview course, a new sheet's name. */
   course: { id: number; name: string } | null;
-  view: EditorView;
-  /** Class view's class (seq): its own sheet is the default target. */
-  classSeq: number | null;
+  /** The editor's course as the Maps list has it (a variant course's root; its seq): whose entry is shown when nothing was picked. */
+  selectedCourseId: number | null;
+  /** `course.list` (the Maps list's courses); undefined until it has answered. */
+  courses: readonly MapsCourse[] | undefined;
+  /** The course list has answered or failed, and the URL's `course=` has been taken: a `sheet=` is picked only then. */
+  courseReady: boolean;
+  /** Picking a map that has a course selects that course for the other modes too. */
+  onPickCourse: (courseId: number) => void;
   /** A root's variant the sheet is drawn as (F8; `courseMap.resolveSheet { variantKey }`); null otherwise. */
   variantKey?: string | null;
   /** One write, through the page's pending count and error line; `undefined` when it failed. */
@@ -79,10 +85,16 @@ export interface LayoutMode {
   courseOnly: boolean;
   /** Layout's keys; true when handled. */
   onKey: (e: KeyboardEvent) => boolean;
-  /** Open a sheet or a template (deep links, the inspector's template link). */
+  /** Open a sheet or a template (deep links, the inspector's template link, a sheet a write made); null: back from a template. */
   open: (target: LayoutTarget | null) => void;
-  /** The shown sheet's course (its seq), null for the all-controls sheet and a template. */
-  sheetCourse: number | null;
+  /** The Maps list (K1): its groups, the shown entry (null with nothing shown or in a template), a pick. */
+  maps: { groups: readonly MapsGroup[]; shown: MapsEntry | null; /** The lists have answered and nothing is waiting to be picked. */ ready: boolean; pick: (entry: MapsEntry) => void };
+  /** Show *All controls* (an old `mode=layout&view=all` link; Layout entered from view All). */
+  pickAllControls: () => void;
+  /** The open template: its name and the entry Back returns to (null: none to return to). */
+  template: { name: string; back: MapsEntry | null } | null;
+  /** How the canvas draws the shown map until K2: a map without a course as view All controls, else its course. */
+  canvasView: "course" | "all";
   /** The sheet key of the top bar's course-info popover (§2; P2). */
   sheetKey: string | null;
   /** The shown sheet (its seq) for Export ▾ "This sheet"; null on a template or without a sheet. */
@@ -103,7 +115,13 @@ export function useLayoutMode(a: LayoutModeArgs): LayoutMode {
   const { client } = a;
   const coarse = useMediaQuery("(pointer: coarse)");
   const canEdit = useCapabilities().has("courses.edit");
-  const [target, setTarget] = useState<LayoutTarget | null>(null);
+  const { t } = useTranslation("editor");
+  // ─── What is shown (K1, docs/course-layout.md §2): one pick, one rule ──
+  const [pick, setPick] = useState<MapsPick | null>(null);
+  /** The open template and the pick Back returns to (the map shown when the first template was opened). */
+  const [template, setTemplate] = useState<{ seq: number; from: MapsPick | null } | null>(null);
+  /** A sheet (a link's, or one a write just made) or an entry to pick once the list has it. */
+  const [wanted, setWanted] = useState<{ sheet: number } | { key: string } | null>(null);
 
   // G17 (course-print.md §8.6 "Offline"): opening Layout mode refreshes the event's offline print store,
   // silently — online only, at most every 30 min, no sheet created — a moment after it opened.
@@ -120,28 +138,40 @@ export function useLayoutMode(a: LayoutModeArgs): LayoutMode {
   const sheets = trpc.courseMap.list.useQuery(undefined, { enabled: a.enabled });
   // F31: an opened sheet or template that is not this event's gives way to the default (and leaves the URL);
   // a miss in the persisted cache waits for a fetch (a sheet made since the last visit, `checkInbound`).
-  const templates = trpc.mapTemplate.list.useQuery(undefined, { enabled: a.enabled && !!target && "template" in target });
-  const targetKnown = !target ? true
-    : "sheet" in target ? checkInbound(!!sheets.data?.some((r) => r.seq === target.sheet), sheets)
-    : checkInbound(!!templates.data?.some((r) => r.seq === target.template), templates);
+  const templates = trpc.mapTemplate.list.useQuery(undefined, { enabled: a.enabled && !!template });
+  const templateKnown = !template ? true : checkInbound(!!templates.data?.some((r) => r.seq === template.seq), templates);
   useEffect(() => {
-    if (targetKnown === false) setTarget(null);
-    else if (targetKnown === null && target && a.enabled) fetchIfIdle("sheet" in target ? sheets : templates);
-  }, [targetKnown, target, sheets, templates, a.enabled]);
-  const resolvedTarget = useMemo((): LayoutTarget | null => {
-    const rows = sheets.data ?? [];
-    // An opened course sheet gives way when the top bar picks another course or view All.
-    const opened = target && "sheet" in target ? rows.find((r) => r.seq === target.sheet) : undefined;
-    const stale = !!opened && opened.kind === "course" && (a.view === "all" || (!!a.course && opened.courseId !== a.course.id));
-    if (target && !stale) return target;
-    const seq = defaultSheetFor(rows, { view: a.view, courseId: a.course?.id ?? null, classSeq: a.classSeq });
-    return seq === null ? null : { sheet: seq };
-  }, [target, sheets.data, a.view, a.course, a.classSeq]);
-  // An opened target is resolved only once it is known to be the event's (F31: no request for a stale link's sheet).
-  const input = resolvedTarget && targetKnown === true
-    ? "sheet" in resolvedTarget
-      ? { seq: resolvedTarget.sheet, ...(a.variantKey ? { variantKey: a.variantKey } : {}) }
-      : { templateSeq: resolvedTarget.template, ...(a.course ? { courseSeq: a.course.id } : {}) }
+    if (templateKnown === false) setTemplate(null);
+    else if (templateKnown === null && template && a.enabled) fetchIfIdle(templates);
+  }, [templateKnown, template, templates, a.enabled]);
+  const groups = useMemo(() => mapsListOf(sheets.data ?? [], a.courses ?? []), [sheets.data, a.courses]);
+  /** Both lists have answered (or failed: the list is then what there is). */
+  const listReady = (sheets.data !== undefined || sheets.isError) && a.courseReady;
+  // A wanted sheet or entry is picked once the list has it, and brings its course; one that is not the event's is
+  // dropped — after a fetch since the page mounted, as every inbound param (`checkInbound`).
+  const { selectedCourseId, onPickCourse } = a;
+  useEffect(() => {
+    if (!wanted || !a.enabled || !listReady) return;
+    const entry = "sheet" in wanted ? entryOfSheet(groups, wanted.sheet) : entryOf(groups, wanted.key);
+    if (entry) {
+      setPick(pickOf(entry, selectedCourseId));
+      setWanted(null);
+      if (entry.course !== null && entry.course !== selectedCourseId) onPickCourse(entry.course);
+      return;
+    }
+    const known = checkInbound(false, sheets);
+    if (known === false) setWanted(null);
+    else fetchIfIdle(sheets);
+  }, [wanted, a.enabled, listReady, groups, selectedCourseId, onPickCourse, sheets]);
+  // A pick lapses when the editor's course moves away from the one it was made under (state adjusted while rendering:
+  // a pick and the course it brings are set in one batch, so this never sees them apart).
+  if (keptPick(pick, selectedCourseId) !== pick) setPick(null);
+  const shownEntry = template || wanted || !listReady ? null : shownEntryOf(groups, pick, selectedCourseId);
+  // A template is resolved only once it is known to be the event's (F31: no request for a stale link's template);
+  // a sheet without a template has nothing to resolve (the inspector offers *Create sheet*).
+  const input = !a.enabled ? null
+    : template ? (templateKnown === true ? { templateSeq: template.seq, ...(a.course ? { courseSeq: a.course.id } : {}) } : null)
+    : shownEntry && shownEntry.sheet !== null && !shownEntry.noLayout ? { seq: shownEntry.sheet, ...(a.variantKey ? { variantKey: a.variantKey } : {}) }
     : null;
   const key = input ? JSON.stringify(input) : "";
   const query = trpc.courseMap.resolveSheet.useQuery(input ?? { seq: 1 }, { enabled: a.enabled && !!input });
@@ -297,13 +327,21 @@ export function useLayoutMode(a: LayoutModeArgs): LayoutMode {
     setFocus(index === null || selection?.kind !== "object" ? null : { id: selection.id, index });
   }, [selection]);
 
+  // K1 (§2): what the page is, above its top-left corner — a template's name first, so its view cannot pass for a map's.
+  const paperLine = useMemo(() => {
+    if (!data || !snap) return undefined;
+    const paper = snap.paper === "custom" ? `${Math.round(snap.paperWidthMm ?? 0)}×${Math.round(snap.paperHeightMm ?? 0)} mm` : snap.paper;
+    const parts = [paper, t(snap.orientation === "landscape" ? "layoutLandscape" : "layoutPortrait"), `1:${snap.printScale.toLocaleString("sv-SE")}`];
+    return [...(data.scope === "template" ? [t("mapsTemplateLine", { name: snap.templateName })] : []), ...parts].join(" · ");
+  }, [data, snap, t]);
+
   const binding = useMemo(() => {
     if (!a.enabled || !geometry || !snap) return null;
     return layoutBinding({
       geometry, editable: scoped.editable, locked: scoped.locked, description: snap.description, block, centre: snap.centre,
       // Align map stores a sheet's window; a template has none (its preview follows the course).
       selection: data?.scope === "template" && selection?.kind === "frame" ? null : selection,
-      tool, snapping, gesture, aspectLock, cropMode, onCropMode: setCropMode,
+      tool, snapping, gesture, aspectLock, cropMode, onCropMode: setCropMode, paperLine,
       onPreview: (c) => setDraft(c && stored ? apply(stored, c) : null),
       onCommit: change,
       onSelect: setSelection,
@@ -317,7 +355,7 @@ export function useLayoutMode(a: LayoutModeArgs): LayoutMode {
         onCancel: () => setTool({ kind: "select" }),
       } : undefined,
     });
-  }, [a.enabled, geometry, snap, scoped, block, data?.scope, selection, tool, snapping, aspectLock, cropMode, stored, apply, change, place, drawHover, finishPath, focusedVertex, onVertexFocus]);
+  }, [a.enabled, geometry, snap, scoped, block, data?.scope, selection, tool, snapping, aspectLock, cropMode, stored, apply, change, place, drawHover, finishPath, focusedVertex, onVertexFocus, paperLine]);
 
   const layoutRequest = useMemo(() => (a.enabled && data && snap && geometry ? layoutRequestOf(data, snap, geometry) : null), [a.enabled, data, snap, geometry]);
 
@@ -398,6 +436,8 @@ export function useLayoutMode(a: LayoutModeArgs): LayoutMode {
   const onKey = useCallback((e: KeyboardEvent): boolean => {
     const key = e.key.length === 1 ? e.key.toUpperCase() : e.key;
     const plain = !e.ctrlKey && !e.metaKey && !e.altKey;
+    // The Maps list's own keys (K1, §2): Tab leaves the list, Enter / Space pick the focused entry (its button's click).
+    if ((e.key === "Tab" || e.key === "Enter" || e.key === " ") && (e.target as Element | null)?.closest?.("[data-maps-list]")) return false;
     if (e.key === "Escape") {
       // A drag in flight is the viewer's (it cancels first); then crop mode, the tool, the selection.
       if (cropMode) { setCropMode(null); return true; }
@@ -481,7 +521,43 @@ export function useLayoutMode(a: LayoutModeArgs): LayoutMode {
     onDismiss: () => setSelection(null),
   }), [binding, layoutRequest, viewRequest]);
 
-  const open = useCallback((next: LayoutTarget | null) => setTarget(next), []);
+  // What `open` and a pick read at the time of the call (both keep their identity: the page's URL effect depends on `open`).
+  const now = useRef({ template, shownEntry, selectedCourseId, onPickCourse, groups, listReady });
+  useEffect(() => { now.current = { template, shownEntry, selectedCourseId, onPickCourse, groups, listReady }; });
+  const open = useCallback((next: LayoutTarget | null) => {
+    const n = now.current;
+    if (next === null) {
+      // Back from a template: the map it was opened from. In sheet scope there is nothing to do: a deleted sheet's
+      // entry is gone, so the rule shows the course's entry by itself.
+      if (n.template) { if (n.template.from) setPick(n.template.from); setTemplate(null); }
+      return;
+    }
+    if ("template" in next) {
+      // The origin is the map shown when the first template was opened (a second template keeps it).
+      setTemplate({ seq: next.template, from: n.template ? n.template.from : n.shownEntry ? pickOf(n.shownEntry, n.selectedCourseId) : null });
+      return;
+    }
+    setTemplate(null);
+    // A sheet the list already has is picked at once (no commit without a shown map); one a write just made waits for the list.
+    const entry = n.listReady ? entryOfSheet(n.groups, next.sheet) : null;
+    if (!entry) { setWanted({ sheet: next.sheet }); return; }
+    setWanted(null);
+    setPick(pickOf(entry, n.selectedCourseId));
+    if (entry.course !== null && entry.course !== n.selectedCourseId) n.onPickCourse(entry.course);
+  }, []);
+  const pickEntry = useCallback((entry: MapsEntry) => {
+    const n = now.current;
+    setTemplate(null);
+    setWanted(null);
+    setPick(pickOf(entry, n.selectedCourseId));
+    if (entry.course !== null && entry.course !== n.selectedCourseId) n.onPickCourse(entry.course);
+  }, []);
+  const pickAllControls = useCallback(() => { setTemplate(null); setWanted({ key: ALL_CONTROLS_KEY }); }, []);
+  const mapsReady = listReady && !wanted;
+  const maps = useMemo(() => ({ groups, shown: shownEntry, ready: mapsReady, pick: pickEntry }), [groups, shownEntry, mapsReady, pickEntry]);
+  /** Back's entry: the origin while its rule still holds, else the selected course's. */
+  const templateBack = template && listReady ? shownEntryOf(groups, template.from, selectedCourseId) : null;
+  const setterScope = setterScopeOfEntry(shownEntry);
 
   const rail = <LayoutRail tool={tool} onTool={(w) => onTool(w)} snapping={snapping} onSnapping={() => setSnapping((v) => !v)}
     imagePicker={a.nameId ? { nameId: a.nameId, canEdit, onPick: (id) => onTool("image", id) } : null} />;
@@ -492,12 +568,11 @@ export function useLayoutMode(a: LayoutModeArgs): LayoutMode {
   const inspector = (
     <div className="shrink-0 flex flex-col">
     <LayoutInspector
-      loading={a.enabled && (sheets.isLoading || (!!input && query.isLoading))}
+      loading={a.enabled && (!listReady || !!wanted || templateKnown === null || (!!input && query.isLoading))}
       data={data}
       snap={snap}
       geometry={geometry}
       courseName={a.course?.name ?? null}
-      sheets={siblings}
       selection={selection}
       selectedObject={selectedObject}
       editable={scoped.editable}
@@ -519,7 +594,7 @@ export function useLayoutMode(a: LayoutModeArgs): LayoutMode {
       onDelete={deleteSelected}
       canEdit={canEdit}
       templateActions={data ? <TemplateActions template={data.template} canEdit={canEdit} run={run} onOpen={open} /> : null}
-      noSheet={<NoSheetActions view={a.view} course={a.course} canEdit={canEdit} run={run} onOpen={open} />}
+      noSheet={<NoSheetActions entry={shownEntry} canEdit={canEdit} run={run} onOpen={open} />}
       sheetActions={data?.sheet ? (
         <SheetActions sheet={data.sheet} templateSeq={data.template.seq} siblings={siblings} courseName={a.course?.name ?? null}
           canEdit={canEdit} versions={versions} writes={writes} client={client} run={run} record={record} onOpen={open} />
@@ -530,16 +605,20 @@ export function useLayoutMode(a: LayoutModeArgs): LayoutMode {
         sheetCourse={data.sheet?.kind === "course" && data.sheet.classSeq === null ? data.sheet.courseSeq : null} />
     )}
     {data?.sheet?.kind === "course" && data.sheet.courseSeq !== null && (
-      <ClassOverridesSection courseSeq={data.sheet.courseSeq} canEdit={canEdit} run={run} record={record} onOpen={open} />
+      <ClassOverridesSection courseSeq={data.sheet.courseSeq} canEdit={canEdit} run={run} record={record} />
     )}
-    <SetterSection view={a.view} course={a.course} rows={sheets.data ?? []} openSheet={data?.sheet?.seq ?? null}
+    <SetterSection scope={setterScope} scopeName={setterScope === null ? null : a.courses?.find((c) => c.id === setterScope)?.name ?? null}
+      rows={sheets.data ?? []} openSheet={data?.sheet?.seq ?? null}
       canEdit={canEdit} versions={versions} writes={writes} run={run} record={record} onOpen={open} />
     {data && <ClubTemplatesSection template={data.template} canEdit={canEdit} run={run} onOpen={open} />}
     </div>
   );
 
-  return { editor, rail, inspector, courseOnly: data?.sheet?.kind === "course", onKey, open, sheetCourse: data?.sheet?.courseSeq ?? null, sheetKey: snap ? sheetKeyOf(snap) : null, sheetSeq: data?.sheet?.seq ?? null,
-    // What is being shown, from the target before its resolve lands (no `sheet`-less URL in between).
-    shown: input ? resolvedTarget : null,
-    settled: !a.enabled || targetKnown === true && (!input || !!query.data || query.isError) };
+  return { editor, rail, inspector, courseOnly: data?.sheet?.kind === "course", onKey, open, maps, pickAllControls, sheetKey: snap ? sheetKeyOf(snap) : null, sheetSeq: data?.sheet?.seq ?? null,
+    template: template ? { name: snap?.templateName ?? templates.data?.find((r) => r.seq === template.seq)?.name ?? "", back: templateBack } : null,
+    // A template is previewed with the selected course.
+    canvasView: template ? "course" : canvasViewOf(shownEntry),
+    // What is being shown, before its resolve lands (no `sheet`-less URL in between): the template, else the shown entry's sheet.
+    shown: template ? (templateKnown === true ? { template: template.seq } : null) : shownEntry?.sheet != null ? { sheet: shownEntry.sheet } : null,
+    settled: !a.enabled || (listReady && !wanted && templateKnown === true && (!input || !!query.data || query.isError)) };
 }

@@ -2,12 +2,14 @@
  * Layout mode's *Setter maps* section (docs/course-layout.md §8; research
  * 08 §4.6 "Setter maps"; F10):
  *
- * - the scope — every placed control of the event in view All (or without
- *   a course), else the top bar's course (`setterScopeOf`);
+ * - the scope follows the shown map (K1, `setterScopeOfEntry`) — every
+ *   placed control of the event on *All controls*, an event setter map or
+ *   with nothing shown, else the shown map's course;
  * - a number of setters and *Generate* / *Regenerate*
  *   (`layout.setterMaps`; regenerating replaces the scope's setter maps
  *   after a confirm) — not an undo entry, as a sheet's create / delete;
- * - the scope's setter sheets, *Setter 1 … n*, each opening its sheet;
+ * - how many setter maps the scope has (the maps themselves are entries of
+ *   the Maps list, the only chooser — K1);
  * - with a setter sheet open, its controls in code order, each with
  *   **Move to next setter** (`layout.moveToSetter`, the next sheet in
  *   setter order, the last's next the first): one undo entry, undo moves
@@ -23,8 +25,7 @@ import { displayCode } from "@oxygen/shared";
 import { trpc } from "../../../lib/trpc";
 import type { VersionBook } from "../../../lib/version-book";
 import type { EditorWrites } from "../../../lib/editor/write-client";
-import type { EditorView } from "../../../lib/editor/state";
-import { nextSetterSheet, setterScopeOf, setterSheetsOf, type SetterSheetRow } from "../../../lib/editor/setter-maps";
+import { nextSetterSheet, setterSheetsOf, type SetterSheetRow } from "../../../lib/editor/setter-maps";
 import { InspectorSection } from "../Inspector";
 import type { LayoutTarget } from "./bindings";
 import { useRefresh, type Record_, type Run } from "./refresh";
@@ -32,8 +33,10 @@ import { useRefresh, type Record_, type Run } from "./refresh";
 const LINK = "text-[11px] text-purple-700 hover:underline cursor-pointer disabled:opacity-40 disabled:no-underline disabled:cursor-default";
 
 export function SetterSection(p: {
-  view: EditorView;
-  course: { id: number; name: string } | null;
+  /** The scope: a course (its seq), null for the event. */
+  scope: number | null;
+  /** The scope's course name; null for the event. */
+  scopeName: string | null;
   /** `courseMap.list`. */
   rows: readonly SetterSheetRow[];
   /** The shown sheet (its seq), null without one. */
@@ -50,7 +53,7 @@ export function SetterSection(p: {
   const client = trpc.useUtils().client;
   const refresh = useRefresh();
   const controls = trpc.control.list.useQuery();
-  const scope = setterScopeOf(p.view, p.course);
+  const { scope } = p;
   const sheets = useMemo(() => setterSheetsOf(p.rows, scope), [p.rows, scope]);
   const [groups, setGroups] = useState<number | null>(null);
   const count = groups ?? (sheets.length || 2);
@@ -97,10 +100,10 @@ export function SetterSection(p: {
 
   const nextIndex = open ? nextSetterSheet(openScope, open.seq)?.setter?.index ?? null : null;
   return (
-    <InspectorSection title={t("layoutSetter")} testId="editor-layout-setter" defaultOpen={sheets.length > 0 || p.view === "all"}>
+    <InspectorSection title={t("layoutSetter")} testId="editor-layout-setter" defaultOpen={sheets.length > 0 || scope === null}>
       <div className="px-2.5 pb-2 space-y-1.5" data-scope={scope ?? "event"}>
         <p className="text-[11px] text-slate-500" data-testid="editor-layout-setter-scope">
-          {scope === null ? t("layoutSetterScopeEvent") : t("layoutSetterScopeCourse", { course: p.course?.name ?? "" })}
+          {scope === null ? t("layoutSetterScopeEvent") : t("layoutSetterScopeCourse", { course: p.scopeName ?? "" })}
         </p>
         {p.canEdit && (
           <div className="flex items-center gap-2">
@@ -118,18 +121,7 @@ export function SetterSection(p: {
         {sheets.length === 0 ? (
           <p className="text-[11px] text-slate-400" data-testid="editor-layout-setter-none">{t("layoutSetterNone")}</p>
         ) : (
-          <ul className="space-y-0.5">
-            {sheets.map((s) => (
-              <li key={s.seq}>
-                <button type="button" data-testid="editor-layout-setter-row" data-setter={s.setter!.index} data-sheet={s.seq}
-                  aria-current={s.seq === p.openSheet ? "true" : undefined}
-                  onClick={() => p.onOpen({ sheet: s.seq })}
-                  className={`w-full text-left px-1.5 py-0.5 rounded text-[11px] cursor-pointer ${s.seq === p.openSheet ? "bg-purple-50 text-purple-800" : "text-slate-700 hover:bg-slate-50"}`}>
-                  {t("layoutSetterRow", { n: s.setter!.index, count: s.setter!.controls.length })}
-                </button>
-              </li>
-            ))}
-          </ul>
+          <p className="text-[11px] text-slate-500" data-testid="editor-layout-setter-count" data-count={sheets.length}>{t("layoutSetterCount", { count: sheets.length })}</p>
         )}
         {unassigned.length > 0 && (
           <div className="space-y-1" data-testid="editor-layout-setter-unassigned" data-count={unassigned.length}>

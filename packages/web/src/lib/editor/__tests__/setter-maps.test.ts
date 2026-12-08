@@ -1,5 +1,5 @@
 import { describe, expect, it } from "vitest";
-import { allSetterSheets, nextSetterSheet, setterRowInputs, setterScopeOf, setterSheetsOf, type SetterSheetRow } from "../setter-maps";
+import { allSetterSheets, nextSetterSheet, setterRowInputs, setterSheetsOf, type SetterSheetRow } from "../setter-maps";
 import { fieldRows } from "../field";
 
 const row = (seq: number, courseId: number | null, index: number | null, kind = "setter"): SetterSheetRow => ({
@@ -7,13 +7,6 @@ const row = (seq: number, courseId: number | null, index: number | null, kind = 
 });
 
 describe("setter maps in the editor (course-layout.md §8)", () => {
-  it("the scope: the event in view All or without a course, else the course", () => {
-    expect(setterScopeOf("all", { id: 3 })).toBeNull();
-    expect(setterScopeOf("course", null)).toBeNull();
-    expect(setterScopeOf("course", { id: 3 })).toBe(3);
-    expect(setterScopeOf("class", { id: 3 })).toBe(3);
-  });
-
   it("lists a scope's setter sheets by setter number; other kinds and scopes are left out", () => {
     const rows = [row(9, null, 2), row(4, null, 1), row(5, 3, 1), row(6, null, null, "all_controls"), row(7, 3, 1, "course")];
     expect(setterSheetsOf(rows, null).map((r) => r.seq)).toEqual([4, 9]);

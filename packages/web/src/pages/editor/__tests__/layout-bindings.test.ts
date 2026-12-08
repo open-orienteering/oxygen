@@ -52,6 +52,10 @@ describe("Layout binding (docs/course-layout.md §2, §3; 08 §5.3 Layout column
     const ids = shapes.flatMap((s) => ("testId" in s && s.testId ? [s.testId] : []));
     expect(ids).toEqual(expect.arrayContaining(["editor-layout-paper", "editor-layout-printable", "editor-layout-frame", "editor-layout-description"]));
     expect(ids).not.toContain("editor-layout-image");
+    // K1: the paper line is drawn when Layout gives one.
+    expect(ids).not.toContain("editor-layout-paper-line");
+    const line = layoutBinding({ ...ctx(), paperLine: "A4 · Portrait · 1:10 000" }).shapes!.find((s) => s.kind === "text" && s.testId === "editor-layout-paper-line");
+    expect(line).toMatchObject({ text: "A4 · Portrait · 1:10 000" });
   });
 
   it("click on an object selects it; a drag moves it by the page offset and commits once", () => {

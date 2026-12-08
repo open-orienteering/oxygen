@@ -84,6 +84,12 @@ export interface MapPanelPublicProps {
    * docs/course-elevation.md §5): the map gives it its height. Stabilize via `useMemo`.
    */
   bottomPanel?: React.ReactNode;
+  /**
+   * A column docked at the map's left, inside the fullscreen subtree (the course editor's Maps list in Layout mode,
+   * docs/course-layout.md §2, K1): it brings its own width and the map takes the rest. Only with `fillContainer`
+   * or in fullscreen. Showing or hiding it does not remount the map.
+   */
+  leftPanel?: React.ReactNode;
   /** Per-control punch status for mispunch visualization (keyed by control code string e.g. "67") */
   punchStatusByCode?: Record<string, "ok" | "missing" | "extra">;
   /** Focus/zoom to controls with these codes (e.g. mispunched controls) */
@@ -136,6 +142,7 @@ function MapPanelImpl({
   mapOverlayLayout = "corner",
   fullscreenOverlay,
   bottomPanel,
+  leftPanel,
   punchStatusByCode,
   focusControlCodes,
   hideToolbar = false,
@@ -673,8 +680,11 @@ function MapPanelImpl({
           own flex sizing intact and gives absolutely positioned overlays
           (e.g. the editor's course selector) a containing block that
           follows the map into fullscreen. */}
+      <div className={isFullscreen || fillContainer ? "flex min-h-0 flex-1 basis-0" : ""}>
+      {/* Always the row's first child, shown or not, so the map keeps its place in the tree (no remount). */}
+      {isFullscreen || fillContainer ? leftPanel ?? null : null}
       <div
-        className={`relative ${isFullscreen || fillContainer ? "flex flex-col min-h-0" : ""}`}
+        className={`relative ${isFullscreen || fillContainer ? "flex flex-col min-h-0 min-w-0" : ""}`}
         style={{ flex: isFullscreen || fillContainer ? "1 1 0" : undefined }}
       >
         <MapViewer
@@ -722,6 +732,7 @@ function MapPanelImpl({
             {mapOverlay}
           </div>
         )}
+      </div>
       </div>
 
       {bottomPanel}

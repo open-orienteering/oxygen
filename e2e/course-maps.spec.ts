@@ -217,12 +217,20 @@ test.describe("the Courses page and Layout mode (E-pages)", () => {
     await renamed;
     await expect(page.getByTestId("editor-layout-sheet").getByText("E2E sheet").first()).toBeVisible();
 
-    // Add a second sheet on the same template: it opens; the picker lists both.
+    // Add a second sheet on the same template: it opens; the Maps list has it indented under its course (K1), shown.
+    const courseEntry = page.locator(`[data-testid="editor-maps-entry"][data-key="course:${courseId}"]`);
+    const nested = page.locator(`[data-testid="editor-maps-entry"][data-kind="sheet"][data-course="${courseId}"]`);
+    await expect(courseEntry).toHaveAttribute("aria-current", "true");
+    await expect(courseEntry).toHaveAttribute("data-sheet", String(sheetSeq));
+    await expect(nested).toHaveCount(0);
     const added = waitForTrpc(page, "courseMap.create");
     await page.getByTestId("editor-layout-add-sheet").click();
     await added;
     await expect(scope).not.toHaveAttribute("data-sheet", String(sheetSeq));
-    await expect(page.getByTestId("editor-layout-sheet-picker").locator("option")).toHaveCount(2);
+    await expect(nested).toHaveCount(1);
+    await expect(nested).toHaveAttribute("aria-current", "true");
+    await expect(nested).toHaveAttribute("data-sheet", (await scope.getAttribute("data-sheet"))!);
+    await expect(page.getByTestId("editor-layout-sheet-picker")).toHaveCount(0);
     await expect(scope).toHaveAttribute("data-template", String(templateSeq));
 
     // Export ▾ This sheet: one A4 page.
@@ -235,7 +243,8 @@ test.describe("the Courses page and Layout mode (E-pages)", () => {
     await page.getByTestId("editor-layout-delete-sheet").click();
     await deleted;
     await expect(scope).toHaveAttribute("data-sheet", String(sheetSeq));
-    await expect(page.getByTestId("editor-layout-sheet-picker")).toHaveCount(0);
+    await expect(nested).toHaveCount(0);
+    await expect(courseEntry).toHaveAttribute("aria-current", "true");
 
     // The template: its name is part of the snapshot (mapTemplate.update).
     await page.getByTestId("editor-layout-edit-template").click();
@@ -279,8 +288,11 @@ test.describe("the Courses page and Layout mode (E-pages)", () => {
     await removed;
     await expect(scope).toHaveAttribute("data-sheet", String(sheetSeq));
 
-    // View All without an all-controls sheet: Create the all-controls sheet.
-    await page.getByTestId("editor-view-all").click();
+    // All controls without its sheet (the Maps list's entry, K1): Create the all-controls sheet.
+    const allControls = page.locator('[data-testid="editor-maps-entry"][data-key="all-controls"]');
+    await expect(allControls).toHaveAttribute("data-sheet", "");
+    await allControls.click();
+    await expect(allControls).toHaveAttribute("aria-current", "true");
     await expect(page.getByTestId("editor-layout-no-all-controls")).toBeVisible();
     const ensured = waitForTrpc(page, "layout.autoSheets");
     await page.getByTestId("editor-layout-create-all-controls").click();
@@ -290,6 +302,8 @@ test.describe("the Courses page and Layout mode (E-pages)", () => {
     const all = sheets.result.data.filter((m) => m.kind === "all_controls");
     expect(all).toHaveLength(1);
     await expect(scope).toHaveAttribute("data-sheet", String(all[0].seq));
+    await expect(allControls).toHaveAttribute("data-sheet", String(all[0].seq));
+    await expect(allControls).toHaveAttribute("aria-current", "true");
   });
 
   test("the Courses page's overview: bulk apply, the club library in the picker, status, the PDFs", async ({ page }) => {

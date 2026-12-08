@@ -9,7 +9,7 @@
 
 import { readFile } from "node:fs/promises";
 import { PNG } from "pngjs";
-import { expect, test } from "@playwright/test";
+import { expect, test, type Locator, type Page } from "@playwright/test";
 import { reseed } from "./helpers/reseed";
 import { analysePdf, canvasColourAt, cleanup, clickMap, drag, dragHold, editorReady, geometryOf, inkIn, nameIdOf, openEditor, pageToPaperOf, printed, probeTemplate, toPage, toPaper, trpcCall, viewCentre, viewSettled, statsRow, type Frame } from "./helpers/editor";
 import { migrateLegacySheetObjects } from "./helpers/legacy-objects";
@@ -874,10 +874,12 @@ test.describe("F10: setter maps (docs/course-layout.md §8)", () => {
     for (const s of await setterSheets()) await trpcCall("courseMap.delete", { id: s.seq });
   });
 
-  test("Setter maps 2 in view All: two sheets listed, a control moved to the next setter and back, Recalculate, two pages", async ({ page }) => {
+  test("Setter maps 2 on All controls: two maps in the Maps list, a control moved to the next setter and back, Recalculate, two pages", async ({ page }) => {
     await openEditor(page);
+    // Layout entered from view All controls opens the list's All controls (K1): the section's scope is the event.
     await page.getByTestId("editor-view-all").click();
     await page.getByTestId("editor-mode-layout").click();
+    await expect(page.locator('[data-testid="editor-maps-entry"][data-key="all-controls"]')).toHaveAttribute("aria-current", "true", { timeout: 30_000 });
     await expect(page.getByTestId("editor-layout-setter")).toBeVisible({ timeout: 30_000 });
     await expect(page.getByTestId("editor-layout-setter-scope")).toHaveText(/event/i);
 
@@ -886,15 +888,21 @@ test.describe("F10: setter maps (docs/course-layout.md §8)", () => {
     const generated = waitForTrpc(page, "layout.setterMaps");
     await page.getByTestId("editor-layout-setter-generate").click();
     await generated;
-    const rows = page.getByTestId("editor-layout-setter-row");
+    // K1: the setter maps are entries of the Maps list (its Setter maps group), the section only counts them.
+    const rows = page.getByTestId("editor-maps-group-setter").getByTestId("editor-maps-entry");
     await expect(rows).toHaveCount(2, { timeout: 30_000 });
-    await expect(rows.nth(0)).toHaveAttribute("data-setter", "1");
+    await expect(page.getByTestId("editor-layout-setter-count")).toHaveAttribute("data-count", "2");
+    await expect(page.getByTestId("editor-layout-setter-row")).toHaveCount(0);
     const [s1, s2] = await setterSheets();
+    await expect(rows.nth(0)).toHaveAttribute("data-sheet", String(s1.seq));
+    await expect(rows.nth(0)).toHaveText("Setter 1");
     expect(s1.setter!.controls.length + s2.setter!.controls.length).toBeGreaterThan(2);
     for (const s of [s1, s2]) expect(s.template?.autoKey).toMatch(/^A4-(portrait|landscape)-(4000|5000|7500|10000|15000)$/);
-    // The first opens.
+    // The first opens: the list, the inspector and the top bar name the same map.
     const scope = page.getByTestId("editor-layout-scope");
     await expect(scope).toHaveAttribute("data-sheet", String(s1.seq), { timeout: 30_000 });
+    await expect(rows.nth(0)).toHaveAttribute("aria-current", "true");
+    await expect(page.getByTestId("editor-map-name")).toHaveText("Setter 1");
 
     // Setter 2: its controls; Move to next setter wraps to setter 1; undo moves it back.
     await rows.nth(1).click();
@@ -938,9 +946,8 @@ test.describe("F10: setter maps (docs/course-layout.md §8)", () => {
     try {
       await page.reload();
       await editorReady(page);
-      await page.getByTestId("editor-view-all").click();
       await page.getByTestId("editor-mode-layout").click();
-      const rows = page.getByTestId("editor-layout-setter-row");
+      const rows = page.getByTestId("editor-maps-group-setter").getByTestId("editor-maps-entry");
       await expect(rows).toHaveCount(2, { timeout: 30_000 });
       await rows.nth(0).click();
       await expect(page.getByTestId("editor-layout-scope")).toHaveAttribute("data-sheet", String(s1.seq), { timeout: 30_000 });
@@ -1060,6 +1067,313 @@ test.describe("F12: a legacy map-anchored white-out is a course object (docs/cou
       for (const id of moved) await cleanup("courseObject.delete", { id });
       await cleanup("courseMap.delete", { id: sheet.seq });
       await cleanup("mapTemplate.delete", { id: template.seq });
+    }
+  });
+});
+
+// K1 (docs/course-layout.md §2 "The Maps list", "What is shown"; research 11-layout-model §1 issues 1, 2, 4): one docked
+// list is the only chooser of what Layout shows. Its own describe at the end of the file.
+test.describe("K1: the Maps list", () => {
+  desktopOnly();
+
+  type Row = { seq: number; kind: string; courseId: number | null; class: { seq: number } | null; templateId: number | null; setter: { index: number } | null };
+  const listRows = () => trpcCall<Row[]>("courseMap.list", undefined, false);
+  const rootCourses = async () => (await trpcCall<{ id: number; name: string; parentCourseId?: number | null }[]>("course.list", undefined, false)).filter((c) => c.parentCourseId == null);
+  const entries = (page: Page): Locator => page.getByTestId("editor-maps-entry");
+  const entry = (page: Page, key: string): Locator => page.locator(`[data-testid="editor-maps-entry"][data-key="${key}"]`);
+  const entryOfSheet = (page: Page, seq: number): Locator => page.locator(`[data-testid="editor-maps-entry"][data-sheet="${seq}"]`);
+  const paperLine = (page: Page): Locator => page.getByTestId("editor-tool-layer").getByTestId("editor-layout-paper-line");
+
+  /** `entry` is the one shown map: the list's current entry, the inspector's sheet and the top bar's name agree. */
+  async function expectShown(page: Page, shown: Locator): Promise<void> {
+    await expect(shown).toHaveAttribute("aria-current", "true", { timeout: 30_000 });
+    await expect(page.locator('[data-testid="editor-maps-entry"][aria-current="true"]')).toHaveCount(1);
+    const seq = (await shown.getAttribute("data-sheet"))!;
+    expect(seq).toMatch(/^\d+$/);
+    await expect(page.getByTestId("editor-layout-scope")).toHaveAttribute("data-sheet", seq, { timeout: 30_000 });
+    await expect(page.getByTestId("editor-layout-scope")).toHaveAttribute("data-scope", "sheet");
+    await expect(page.getByTestId("editor-map-name")).toHaveText((await shown.locator("span").first().innerText()).trim());
+    await expect(page.getByTestId("editor-map-name")).toHaveAttribute("data-kind", "map");
+    await expect.poll(() => new URL(page.url()).searchParams.get("sheet")).toBe(seq);
+  }
+
+  /** Two courses with a sheet each on one template, the event's two setter maps, the all-controls sheet. */
+  async function fixture() {
+    const [a, b] = await rootCourses();
+    const template = await probeTemplate("K1");
+    const made: number[] = [];
+    const sheet = async (input: Record<string, unknown>) => {
+      const row = await trpcCall<{ seq: number }>("courseMap.create", { templateId: template.seq, overrides: {}, objects: [], ...input });
+      made.push(row.seq);
+      return row.seq;
+    };
+    for (const c of [a, b]) {
+      if (!(await listRows()).some((r) => r.kind === "course" && r.courseId === c.id && r.class === null && r.templateId !== null)) await sheet({ kind: "course", courseId: c.id });
+    }
+    if (!(await listRows()).some((r) => r.kind === "all_controls")) await sheet({ kind: "all_controls" });
+    await trpcCall("layout.setterMaps", { groups: 2 });
+    const setters = (await listRows()).filter((r) => r.kind === "setter" && r.courseId === null).sort((x, y) => x.setter!.index - y.setter!.index);
+    return {
+      a, b, template, setters, sheet,
+      drop: async () => {
+        for (const r of await listRows()) if (r.kind === "setter") await cleanup("courseMap.delete", { id: r.seq });
+        for (const seq of made) await cleanup("courseMap.delete", { id: seq });
+        await cleanup("mapTemplate.delete", { id: template.seq });
+      },
+    };
+  }
+
+  test("issue 1, the stuck sheet: a setter map, All controls and a class map each give way to the next pick, and to a course picked in Course mode", async ({ page }) => {
+    await openEditor(page);
+    const nameId = nameIdOf(page);
+    const f = await fixture();
+    // A class printed at its own scale: its class map (docs/course-layout.md §6), of a course that has a sheet.
+    let withClass: { id: number } | null = null;
+    let cls: { seq: number } | null = null;
+    for (const c of await rootCourses()) {
+      const classes = await trpcCall<{ seq: number }[]>("layout.classOverrides", { courseId: c.id }, false);
+      if (classes.length) { withClass = c; cls = classes[0]; break; }
+    }
+    expect(cls, "a fixture course with a class").not.toBeNull();
+    if (!(await listRows()).some((r) => r.kind === "course" && r.courseId === withClass!.id && r.class === null)) await f.sheet({ kind: "course", courseId: withClass!.id });
+    await trpcCall("layout.setClassOverride", { classId: cls!.seq, printScale: 15000 });
+    try {
+      await page.goto(`/${nameId}/course-editor?course=${f.a.id}&mode=layout`);
+      await editorReady(page);
+      await expectShown(page, entry(page, `course:${f.a.id}`));
+
+      // A setter map, then a course, then the other setter map: each pick is one click.
+      await entryOfSheet(page, f.setters[1].seq).click();
+      await expectShown(page, entryOfSheet(page, f.setters[1].seq));
+      await expect(page.getByTestId("editor-map-name")).toHaveText("Setter 2");
+      // An event map leaves the course alone.
+      expect(new URL(page.url()).searchParams.get("course")).toBe(String(f.a.id));
+      await entry(page, `course:${f.b.id}`).click();
+      await expectShown(page, entry(page, `course:${f.b.id}`));
+      await expect.poll(() => new URL(page.url()).searchParams.get("course")).toBe(String(f.b.id));
+      await entryOfSheet(page, f.setters[0].seq).click();
+      await expectShown(page, entryOfSheet(page, f.setters[0].seq));
+
+      // With the setter map shown: Course mode, another course, Layout again — that course's map, not the setter map.
+      await page.getByTestId("editor-mode-course").click();
+      // The entry picked in Layout selected its course for the other modes.
+      await expect(page.getByTestId("editor-course-picker")).toHaveValue(String(f.b.id));
+      await page.getByTestId("editor-course-picker").selectOption(String(f.a.id));
+      await page.getByTestId("editor-mode-layout").click();
+      await expectShown(page, entry(page, `course:${f.a.id}`));
+
+      // All controls gives way the same: to a course picked in Course mode, and the pick does not come back with
+      // the course it was made under (A, then B, then A again shows A's map)…
+      await entry(page, "all-controls").click();
+      await expectShown(page, entry(page, "all-controls"));
+      await expect(page.getByTestId("editor-map-name")).toHaveText("All controls");
+      await page.getByTestId("editor-mode-course").click();
+      await page.getByTestId("editor-course-picker").selectOption(String(f.b.id));
+      await page.getByTestId("editor-course-picker").selectOption(String(f.a.id));
+      await page.getByTestId("editor-mode-layout").click();
+      await expectShown(page, entry(page, `course:${f.a.id}`));
+      // …and to a list entry.
+      await entry(page, "all-controls").click();
+      await expectShown(page, entry(page, "all-controls"));
+      await entry(page, `course:${f.b.id}`).click();
+      await expectShown(page, entry(page, `course:${f.b.id}`));
+
+      // A class map is indented under its course, and gives way too.
+      const classEntry = page.locator(`[data-testid="editor-maps-entry"][data-kind="class"][data-course="${withClass!.id}"]`).first();
+      await classEntry.click();
+      await expectShown(page, classEntry);
+      await expect.poll(() => new URL(page.url()).searchParams.get("course")).toBe(String(withClass!.id));
+      await expect(page.getByTestId("editor-layout-class-open-" + cls!.seq)).toHaveCount(0);
+      await page.getByTestId("editor-mode-course").click();
+      await page.getByTestId("editor-course-picker").selectOption(String(f.b.id));
+      await page.getByTestId("editor-mode-layout").click();
+      await expectShown(page, entry(page, `course:${f.b.id}`));
+      await classEntry.click();
+      await expectShown(page, classEntry);
+      await entry(page, `course:${f.a.id}`).click();
+      await expectShown(page, entry(page, `course:${f.a.id}`));
+    } finally {
+      await cleanup("layout.setClassOverride", { classId: cls!.seq, printScale: null });
+      for (const r of await listRows()) if (r.class !== null && r.courseId === withClass!.id) await cleanup("courseMap.delete", { id: r.seq });
+      await f.drop();
+    }
+  });
+
+  test("issue 2, the template view: named as a template, no entry current, Back returns to the map it was opened from", async ({ page }) => {
+    await openEditor(page);
+    const nameId = nameIdOf(page);
+    const f = await fixture();
+    try {
+      const second = await f.sheet({ kind: "course", courseId: f.a.id, name: "K1 second" });
+      await page.goto(`/${nameId}/course-editor?course=${f.a.id}&mode=layout`);
+      await editorReady(page);
+      for (const seq of [second, f.setters[1].seq]) {
+        await entryOfSheet(page, seq).click();
+        await expectShown(page, entryOfSheet(page, seq));
+        await expect(paperLine(page)).toHaveText(/^A4 · (Portrait|Landscape) · 1:[\d\s]+$/);
+        const templateName = (await page.getByTestId("editor-layout-edit-template").innerText()).trim();
+        await page.getByTestId("editor-layout-edit-template").click();
+        // Visibly a template: the top bar, the canvas line, nothing current in the list.
+        const name = page.getByTestId("editor-map-name");
+        await expect(name).toHaveAttribute("data-kind", "template", { timeout: 30_000 });
+        await expect(name).toHaveText(/^Template: .+/);
+        expect(templateName).toContain((await name.innerText()).replace(/^Template: /, ""));
+        await expect(page.getByTestId("editor-layout-scope")).toHaveAttribute("data-scope", "template", { timeout: 30_000 });
+        await expect(page.locator('[data-testid="editor-maps-entry"][aria-current="true"]')).toHaveCount(0);
+        await expect(paperLine(page)).toHaveText(/^Template .+ · A4 · /);
+        await expect(page.getByTestId("editor-layout-back-to-sheet")).toHaveCount(0);
+        await expect.poll(() => new URL(page.url()).searchParams.get("template")).toMatch(/^\d+$/);
+        // Back: the same map, not the course's first sheet.
+        const back = page.getByTestId("editor-layout-template-back");
+        await expect(back).toHaveText(`Back to ${(await entryOfSheet(page, seq).locator("span").first().innerText()).trim()}`);
+        // The template view's top bar (toggle, name, Back) stays on one row.
+        const mids = await Promise.all(["editor-maps-toggle", "editor-map-name", "editor-layout-template-back", "editor-mode-layout"]
+          .map(async (id) => { const r = (await page.getByTestId(id).boundingBox())!; return r.y + r.height / 2; }));
+        expect(Math.max(...mids) - Math.min(...mids)).toBeLessThan(6);
+        await back.click();
+        await expectShown(page, entryOfSheet(page, seq));
+        await expect(back).toHaveCount(0);
+      }
+      // A click on any entry leaves the template too.
+      await page.getByTestId("editor-layout-edit-template").click();
+      await expect(page.getByTestId("editor-map-name")).toHaveAttribute("data-kind", "template", { timeout: 30_000 });
+      await entry(page, `course:${f.b.id}`).click();
+      await expectShown(page, entry(page, `course:${f.b.id}`));
+    } finally {
+      await f.drop();
+    }
+  });
+
+  test("issue 4, one list of everything: every sheet exactly once, the course's other sheets nested, a course without a sheet and a sheet without a layout tagged", async ({ page }) => {
+    await openEditor(page);
+    const nameId = nameIdOf(page);
+    const f = await fixture();
+    // A course without any sheet; one whose only sheet has no template (both go with the next reseed).
+    const stamp = Date.now() % 100000;
+    const noRows = { name: `K1 none ${stamp}`, id: (await trpcCall<{ id: number }>("course.create", { name: `K1 none ${stamp}` })).id };
+    const bareCourse = { name: `K1 bare ${stamp}`, id: (await trpcCall<{ id: number }>("course.create", { name: `K1 bare ${stamp}` })).id };
+    const courses = await rootCourses();
+    let bare: number | null = null;
+    try {
+      const second = await f.sheet({ kind: "course", courseId: f.a.id, name: "K1 second" });
+      await trpcCall("layout.setterMaps", { courseId: f.b.id, groups: 1 });
+      bare = (await trpcCall<{ seq: number }>("courseMap.create", { kind: "course", courseId: bareCourse.id, templateId: null, overrides: {}, objects: [] })).seq;
+
+      await page.goto(`/${nameId}/course-editor?course=${f.a.id}&mode=layout`);
+      await editorReady(page);
+      await expectShown(page, entry(page, `course:${f.a.id}`));
+      const list = page.getByTestId("map-panel").getByTestId("editor-maps-list");
+      await expect(list).toBeVisible();
+
+      // Every row of courseMap.list is an entry, once.
+      const rows = await listRows();
+      await expect(entries(page).first()).toBeVisible();
+      const shownSeqs = (await entries(page).evaluateAll((els) => els.map((e) => e.getAttribute("data-sheet") ?? ""))).filter((s) => s !== "").map(Number);
+      expect([...shownSeqs].sort((x, y) => x - y)).toEqual(rows.map((r) => r.seq).sort((x, y) => x - y));
+      // Every root course is an entry, in the course list's order, with or without a sheet.
+      const courseKeys = await page.getByTestId("editor-maps-group-courses").locator('[data-testid="editor-maps-entry"][data-kind="course"]').evaluateAll((els) => els.map((e) => e.getAttribute("data-key")));
+      expect(courseKeys).toEqual(courses.map((c) => `course:${c.id}`));
+      // The groups: Courses, Whole event (All controls, always), Setter maps; nothing left over.
+      await expect(page.getByTestId("editor-maps-group-event").getByTestId("editor-maps-entry")).toHaveCount(1);
+      await expect(page.getByTestId("editor-maps-group-other")).toHaveCount(0);
+      const setterEntries = page.getByTestId("editor-maps-group-setter").getByTestId("editor-maps-entry");
+      await expect(setterEntries).toHaveCount(3);
+      // The event's first (Setter 1, Setter 2), then the course's under its stored name.
+      await expect(setterEntries.nth(0)).toHaveText("Setter 1");
+      await expect(setterEntries.nth(2)).toHaveAttribute("data-course", String(f.b.id));
+
+      // The second sheet is nested in its course's item.
+      const courseItem = page.locator("li").filter({ has: page.locator(`> [data-key="course:${f.a.id}"]`) });
+      await expect(courseItem.locator(`ul [data-testid="editor-maps-entry"][data-sheet="${second}"]`)).toHaveAttribute("data-kind", "sheet");
+      await expect(entryOfSheet(page, second)).toHaveText("K1 second");
+
+      // A course without a sheet: tagged, and picking it offers Create sheet.
+      const none = entry(page, `course:${noRows.id}`);
+      await expect(none).toHaveAttribute("data-sheet", "");
+      await expect(none.getByTestId("editor-maps-entry-tag")).toHaveText("no map yet");
+      await none.click();
+      await expect(none).toHaveAttribute("aria-current", "true");
+      await expect(page.getByTestId("editor-layout-no-sheet")).toBeVisible({ timeout: 30_000 });
+      await expect(page.getByTestId("editor-layout-create-sheet")).toBeVisible();
+      await expect(page.getByTestId("editor-map-name")).toHaveText(noRows.name);
+      await expect.poll(() => new URL(page.url()).searchParams.get("sheet")).toBeNull();
+      // A sheet without a template is its course's entry when it has no other: tagged no layout, nothing resolved.
+      const noLayout = entry(page, `course:${bareCourse.id}`);
+      await expect(noLayout).toHaveAttribute("data-sheet", String(bare));
+      await expect(noLayout.getByTestId("editor-maps-entry-tag")).toHaveText("no layout");
+      await noLayout.click();
+      await expect(noLayout).toHaveAttribute("aria-current", "true");
+      await expect(page.getByTestId("editor-layout-no-sheet")).toBeVisible({ timeout: 30_000 });
+      await expect(page.getByTestId("editor-layout-scope")).toHaveCount(0);
+    } finally {
+      if (bare !== null) await cleanup("courseMap.delete", { id: bare });
+      for (const c of [noRows, bareCourse]) await cleanup("course.delete", { id: c.id });
+      await f.drop();
+    }
+  });
+
+  test("the top bar and the keys: the name in place of the course picker, the Maps toggle hides the list and is remembered, arrows move and Enter picks, Tab leaves", async ({ page }) => {
+    await openEditor(page);
+    const nameId = nameIdOf(page);
+    const f = await fixture();
+    try {
+      await page.goto(`/${nameId}/course-editor?course=${f.a.id}&mode=layout`);
+      await editorReady(page);
+      await expectShown(page, entry(page, `course:${f.a.id}`));
+
+      // The course picker and the view group are Course mode's; Layout has the toggle and the name.
+      for (const id of ["editor-course-picker", "editor-view-course", "editor-view-all", "editor-view-class"]) await expect(page.getByTestId(id)).toHaveCount(0);
+      const toggle = page.getByTestId("editor-maps-toggle");
+      await expect(toggle).toHaveAttribute("aria-expanded", "true");
+      await expect(toggle).toHaveAttribute("aria-controls", "editor-maps-list");
+      await expect(page.getByTestId("editor-map-name")).toHaveText(f.a.name);
+      await expect(page.getByTestId("editor-maps-info")).not.toHaveAttribute("open", /.*/);
+
+      // Arrow keys move the focus through the entries, Enter picks; Tab leaves the list and selects no page object.
+      const keyOfFocus = () => page.evaluate(() => (document.activeElement as HTMLElement | null)?.dataset.key ?? null);
+      const keys = await entries(page).evaluateAll((els) => els.map((e) => e.getAttribute("data-key")));
+      const at = keys.indexOf(`course:${f.a.id}`);
+      await entry(page, `course:${f.a.id}`).focus();
+      await page.keyboard.press("ArrowDown");
+      expect(await keyOfFocus()).toBe(keys[at + 1]);
+      await page.keyboard.press("End");
+      expect(await keyOfFocus()).toBe(keys[keys.length - 1]);
+      await page.keyboard.press("Home");
+      expect(await keyOfFocus()).toBe(keys[0]);
+      await entry(page, "all-controls").focus();
+      await page.keyboard.press("Enter");
+      await expectShown(page, entry(page, "all-controls"));
+      // One entry is in the tab order.
+      expect(await entries(page).evaluateAll((els) => els.filter((e) => (e as HTMLElement).tabIndex === 0).length)).toBe(1);
+      await page.keyboard.press("Tab");
+      expect(await page.evaluate(() => !!document.activeElement?.closest("[data-maps-list]") && document.activeElement?.tagName === "BUTTON")).toBe(false);
+      await expect(page.getByTestId("editor-layout-selected")).toHaveAttribute("data-kind", "");
+      // Layout's tool keys still work with the focus on an entry.
+      await entry(page, "all-controls").focus();
+      await page.keyboard.press("h");
+      await expect(page.getByTestId("editor-layout-tool-H")).toHaveAttribute("aria-pressed", "true");
+      await page.keyboard.press("Escape");
+      await expect(page.getByTestId("editor-layout-tool-H")).toHaveAttribute("aria-pressed", "false");
+
+      // The toggle: the list leaves the DOM, the map takes its width, the name stays; a reload remembers it.
+      const viewer = page.getByTestId("map-viewer");
+      const wide = (await viewer.boundingBox())!.width;
+      await toggle.click();
+      await expect(page.getByTestId("editor-maps-list")).toHaveCount(0);
+      await expect(toggle).toHaveAttribute("aria-expanded", "false");
+      await expect(page.getByTestId("editor-map-name")).toHaveText("All controls");
+      await expect.poll(async () => (await viewer.boundingBox())!.width).toBeGreaterThan(wide + 150);
+      expect(new URL(page.url()).search).not.toContain("maps");
+      await page.reload();
+      await editorReady(page);
+      // The URL's sheet is the all-controls sheet: still shown, the list still hidden.
+      await expect(page.getByTestId("editor-map-name")).toHaveText("All controls", { timeout: 30_000 });
+      await expect(page.getByTestId("editor-maps-list")).toHaveCount(0);
+      await page.getByTestId("editor-maps-toggle").click();
+      await expect(page.getByTestId("editor-maps-list")).toBeVisible();
+      await expectShown(page, entry(page, "all-controls"));
+    } finally {
+      await f.drop();
     }
   });
 });

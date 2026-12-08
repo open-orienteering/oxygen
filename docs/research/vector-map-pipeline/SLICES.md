@@ -135,12 +135,10 @@ One list of maps as the only picker, one layout per map, templates as club page 
 
 | Id | Sub-slice | Status |
 |----|-----------|--------|
-| K0 | Record and split | review |
-| K-answers | The user's answers to Q1–Q20 and the production survey | done 2026-12-08 (with K0) |
-| K1 | The Maps list is the only scope; stuck-sheet fix; name in the top bar | blocked: K0 |
+| K1 | The Maps list is the only scope; stuck-sheet fix; name in the top bar | review |
 | K2 | A setter or all-controls map on the canvas draws what prints | blocked: K1 |
 | K3 | Docked rail and panel in Layout mode | blocked: K2 |
-| K4a | `course_maps.layout`: column, read rule, writers follow the row's form | blocked: K0 |
+| K4a | `course_maps.layout`: column, read rule, writers follow the row's form | ready |
 | K4b | `layout` in sync, restore and graphics | blocked: K4a |
 | K5a | `page_objects`: table, router, drawing | blocked: K4a |
 | K5b | `page_objects` in sync, dump and graphics | blocked: K4b, K5a |

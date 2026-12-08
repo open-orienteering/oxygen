@@ -51,7 +51,7 @@ export interface SheetRow {
 }
 
 /**
- * The sheet Layout mode opens by default for the editor's view (docs/course-layout.md §2 "Scope"), shared with J23's
+ * The sheet a view prints on (docs/course-layout.md §2): the Maps list's primary sheet of a course (K1) and J23's
  * fit: view All → the all-controls sheet; Class view → the class's own first sheet, else its course's; otherwise the
  * course's first own sheet by `sortOrder`, `seq`. Only sheets with a template; null when there is none.
  */

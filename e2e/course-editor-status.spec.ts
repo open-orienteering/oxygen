@@ -541,7 +541,8 @@ test.describe("F5: map exchange (docs/course-editor.md §6.9)", () => {
     // Layout mode lists the parts; part 2's sheet deleted → the check in Course mode.
     await page.getByTestId("editor-mode-layout").click();
     await expect(page.getByTestId("editor-layout-scope")).toHaveAttribute("data-sheet", String(own[0].seq), { timeout: 30_000 });
-    await page.getByTestId("editor-layout-sheet-picker").selectOption(String(own[1].seq));
+    // K1: part 2 is an entry of the Maps list, indented under its course.
+    await page.locator(`[data-testid="editor-maps-entry"][data-kind="sheet"][data-sheet="${own[1].seq}"]`).click();
     await expect(page.getByTestId("editor-layout-scope")).toHaveAttribute("data-section", "1", { timeout: 30_000 });
     page.once("dialog", (d) => void d.accept());
     const deleted = waitForTrpc(page, "courseMap.delete");

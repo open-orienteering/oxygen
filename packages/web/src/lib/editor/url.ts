@@ -11,8 +11,10 @@
  *   so a phone in Course mode writes `mode=course`; Layout and Map are not phone modes);
  * - `view=all|class|variant|all-variations` — absent is Course view, with
  *   `class=<seq>` (Class view) and `variant=<key>` (Variant view; also the
- *   variant Class view and Layout draw, F8);
- * - `sheet=<seq>` / `template=<seq>` — Layout mode's sheet or template.
+ *   variant Class view and Layout draw, F8); Layout has no view (K1), so
+ *   neither `view` nor `class` is written with `mode=layout`;
+ * - `sheet=<seq>` / `template=<seq>` — Layout mode's shown map (the sheet of
+ *   its Maps-list entry) or template.
  *
  * `control=<id>` is an inbound link only (the Controls page): it is read
  * once and dropped from the next write. The tool, the selection and the
@@ -43,6 +45,11 @@ export interface ParsedEditorUrl extends EditorUrlState {
   control: number | null;
   /** The params whose value was dropped (their names). */
   invalid: string[];
+  /**
+   * An old Layout link to the all-controls sheet (`mode=layout&view=all`, no sheet or template): Layout opens its
+   * Maps list's *All controls* (K1); the `view` is not written back.
+   */
+  layoutAllControls: boolean;
 }
 
 /** Every query param the editor owns; others are left as they are. */
@@ -124,7 +131,7 @@ export function parseEditorUrl(search: URLSearchParams | string): ParsedEditorUr
     if (template !== null) invalid.push("template");
   }
 
-  return { course, mode, view, classSeq, variantKey, layout, control, invalid };
+  return { course, mode, view, classSeq, variantKey, layout, control, invalid, layoutAllControls: mode === "layout" && view === "all" && layout === null };
 }
 
 /** How the page writes: on a phone Course mode is not the default; a variant key that is the first is (F8). */
@@ -143,9 +150,11 @@ export function editorSearchFor(s: EditorUrlState, keep?: URLSearchParams | stri
   const q = new URLSearchParams();
   if (s.course !== null) q.set("course", String(s.course));
   if (s.mode === "layout" || s.mode === "field" || s.mode === "map" || (s.mode === "course" && opts.phone)) q.set("mode", s.mode);
-  if (s.view !== "course") q.set("view", s.view);
-  if (s.view === "class" && s.classSeq !== null) q.set("class", String(s.classSeq));
-  if (s.variantKey !== null && (s.view === "variant" || ((s.view === "class" || s.mode === "layout") && s.variantKey !== opts.firstVariant))) {
+  // Layout has no view (K1): its Maps list chooses the map, which is `sheet=`.
+  const view = s.mode === "layout" ? "course" : s.view;
+  if (view !== "course") q.set("view", view);
+  if (view === "class" && s.classSeq !== null) q.set("class", String(s.classSeq));
+  if (s.variantKey !== null && (view === "variant" || ((view === "class" || s.mode === "layout") && s.variantKey !== opts.firstVariant))) {
     q.set("variant", s.variantKey);
   }
   if (s.mode === "layout" && s.layout) {

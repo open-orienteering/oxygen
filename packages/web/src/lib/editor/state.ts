@@ -97,14 +97,20 @@ export function editorReducer(state: EditorState, action: EditorAction): EditorS
       // The eyedropper is Course mode's (a filter region is edited there): any mode change drops it.
       if (action.mode === state.mode) return state;
       return action.mode === "layout" || action.mode === "map"
-        ? { ...state, mode: action.mode, tool: SELECT, phantom: null, selectedControlId: null, multi: [], selectedObjectId: null, objectMulti: [] }
+        ? {
+          ...state, mode: action.mode, tool: SELECT, phantom: null, selectedControlId: null, multi: [], selectedObjectId: null, objectMulti: [],
+          // Layout has no view (K1, course-layout.md §2): its Maps list chooses the map. The variant a root is drawn as stays (F8).
+          ...(action.mode === "layout" ? { view: "course" as const, classSeq: null } : {}),
+        }
         : { ...state, mode: action.mode, ...(state.tool.kind === "pick-symbol" ? { tool: SELECT } : {}) };
     case "view":
+      if (state.mode === "layout") return state;
       // Class view needs a class (the "class" action), Variant view a key (the "variant" action); the other views drop them.
       if (action.view === "class") return state.classSeq === null ? state : { ...state, view: "class", phantom: null };
       if (action.view === "variant") return state.variantKey === null ? state : { ...state, view: "variant", phantom: null };
       return state.view === action.view ? state : { ...state, view: action.view, classSeq: null, variantKey: null, phantom: null };
     case "class":
+      if (state.mode === "layout") return state;
       if (action.seq === null) return state.view === "class" ? { ...state, view: "course", classSeq: null } : state;
       return state.view === "class" && state.classSeq === action.seq ? state : { ...state, view: "class", classSeq: action.seq, variantKey: null, phantom: null };
     case "variant":

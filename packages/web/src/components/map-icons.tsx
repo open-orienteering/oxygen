@@ -209,6 +209,17 @@ export function IconMap({ className, title }: IconProps) {
   );
 }
 
+/** A panel with a list column at its left — the Maps list's toggle in Layout mode (K1). */
+export function IconMapsList({ className, title }: IconProps) {
+  return (
+    <svg {...base} className={className}>
+      {title ? <title>{title}</title> : null}
+      <rect x="2.75" y="3.5" width="14.5" height="13" rx="1.25" />
+      <path d="M8 3.5v13M4.75 7h1.5M4.75 10h1.5M4.75 13h1.5" />
+    </svg>
+  );
+}
+
 /** A start triangle, a leg and a control circle — the editor's Course mode (F29). */
 export function IconModeCourse({ className, title }: IconProps) {
   return (
