@@ -1,6 +1,6 @@
 # 11. Layout mode on the simpler model (slice K)
 
-Status: **decided by the user 2026-12-07; split into rows by the K0 planner (Fable) the same day; reviewed by a separate spec reviewer (Fable) and amended; questions Q1–Q20 (§7) answered by the user 2026-12-08 (every recommendation; Q14 waits for the survey); the production survey (§5) is open.** Rows: [slices/slice-k.md](slices/slice-k.md). Decision log: [decisions/slice-k.md](decisions/slice-k.md).
+Status: **decided by the user 2026-12-07; split into rows by the K0 planner (Fable) the same day; reviewed by a separate spec reviewer (Fable) and amended; questions Q1–Q20 (§7) answered by the user 2026-12-08 (every recommendation); the production survey was run on 2026-12-08 (§5) and makes Q14 moot on the club's instance.** Rows: [slices/slice-k.md](slices/slice-k.md). Decision log: [decisions/slice-k.md](decisions/slice-k.md).
 
 This chapter records why Layout mode, sheets and templates are being remodelled, what the user decided, what the code looks like today, the target data model, how existing events are carried over, and the questions the decisions do not answer. It supersedes 08 §4.4 (class print overrides) and 08 §4.6 (templates by key, setter maps of one course) where they differ; the deviations are listed in the decision log.
 
@@ -127,14 +127,35 @@ A TypeScript CLI `layout-flatten` (precedent `packages/api/src/cli/map-rematch.t
 | Event templates no sheet uses | **Drop** with the table (the job can save those with objects to the club library first) | `templates.unused` |
 | Keyed templates, `is_extra` | Kept as anchors until K-drop, then **dropped** | — |
 | Class print override with class sheets | **Freeze in K**: rows flatten like any row (with copies), print through `?classes=` and `maps=`, are listed under their course as "old class layout", read-only and deletable (Q18). Convert or drop decided at the gate (Q14) | `class_overrides`, `class_sheets` |
-| Class override without class sheets | Honoured on legacy rows, ignored on flat ones (interim rules). If the survey finds any, K14 materialises their class sheets once before the override stops being settable | `overrides_without_sheets` |
+| Class override without class sheets | Honoured on legacy rows, ignored on flat ones (interim rules). The survey found none on the club's instance, so nothing is materialised; the release note says that such an override stops applying once its course's row is flat | `overrides_without_sheets` |
 | Setter maps of one course | **Freeze**: rows stay as list entries `<course> · Setter n`, read-only and deletable, printable through `?setter=1`; generation becomes event-only. Drop if zero (Q14) | `setter_scope` |
 | Template appearance ≠ default | One distinct value in an event → `events.overprint`. Mixed in one event → `layout.appearance` on those rows with a "use the event's sizes" action | `appearance_by_event` |
 | `appearance.purple` ≠ default | **Drop**; it never printed | `purple_values` |
 | Sheets without a template | Stay `layout NULL`: "no layout yet". Those that hold own objects or overrides are listed by the survey and decided at the gate, since the guard of K-drop refuses them | `sheets_without_template` |
 | `club_map_templates` rows | Shown in the gallery through a normaliser; converted into `club_page_templates` by K16; a payload image that points at an event graphic is promoted to a club graphic | `club_template_list`, `club_template_event_graphics` |
 
-The survey is `scripts/gcp/jobs/layout-survey.js` (read-only; run with `scripts/gcp/db-job.sh`). **Results: not in yet.**
+The survey is `scripts/gcp/jobs/layout-survey.js` (read-only; run with `scripts/gcp/db-job.sh`).
+
+### Survey of the club's instance (2026-12-08)
+
+Run as the Cloud Run job `oxygen-db-layout-survey` on the release then deployed (v0.10.1). 16 live events; 5 have sheets, 6 have templates.
+
+| Survey line | Result | Consequence |
+|---|---|---|
+| `sheets_by_kind` | 11 sheets: 9 course sheets in 5 events, 2 all-controls sheets in 2 events. No class sheets, no setter sheets, no parts | Every row is the plain case of the flatten |
+| `class_overrides`, `class_sheets`, `overrides_without_sheets` | none | Nothing to freeze, materialise or drop for classes. Q14 is moot here for classes |
+| `setter_scope` | none | No setter maps of one course. Q14 is moot here for setter maps |
+| `second_layouts`, `sheets_on_variants`, `sheets_without_template`, `all_controls_per_event` | none | No second layouts, no sheets on variant courses, no row without a template, at most one all-controls sheet per event |
+| `templates` | 6, none extra, all keyed, 3 with objects, 1 unused | The unused one is dropped with the table |
+| `templates_with_objects` | three, in three events, on 5, 3 and 1 sheets; kinds path, rectangle, text and one image | Two are lifted to shared sets (their all-controls sheet included), the one-sheet template is copied. The image is an event graphic of the same event, so nothing is promoted |
+| `same_paper_templates` | none | No copy fallback is triggered |
+| `paper_mix` | every event has one paper and one scale (A4 landscape or A4 portrait; 1:3 000 to 1:7 500) | The same-paper rule hides nothing in existing events |
+| `sheet_override_keys` | `printScale` and `description` on 3 course sheets and 1 all-controls sheet | Carried by the flatten as the row's own scale and block |
+| `sheet_objects` | no sheet has own objects | — |
+| `appearance_by_event`, `purple_values` | every template at the default sizes and the default purple | `events.overprint` stays empty everywhere; no legacy `layout.appearance` |
+| `club_templates` | the club library is empty | Nothing to convert into `club_page_templates` |
+
+So on the club's instance nothing is dropped and nothing needs a decision: the carry-over is eleven rows flattened, two shared sets lifted, one unused template dropped. The frozen forms of the table above (class rows, setter rows of one course, mixed appearance) remain specified for other installations and for local data, and are covered by the flatten's fixture, not by production data. An event planned on a local stack and not yet on the instance is not in this survey; the flatten's dry run is run wherever such an event lives.
 
 ### Risky steps
 
@@ -162,7 +183,7 @@ The model stays in `docs/course-layout.md`: code cites it by path and section an
 
 Each has a recommendation (Q1–Q14 the planner's, Q15–Q20 added after the spec review).
 
-**Answered by the user on 2026-12-08: every recommendation stands** ("Recommendations sounds good on the last 2 points as well (12-13)", read as all thirteen choices put to him). Asked directly, in the plan document's numbering 1–13: Q15, Q1, Q2, Q5, Q6, Q3, Q4, Q9, Q7, Q11, Q10, Q16, Q19. Presented as defaults he could object to, and not objected to: Q8, Q12, Q13, Q17, Q18, Q20, and that any signed-in user may edit club templates. Q14 stays open until the survey.
+**Answered by the user on 2026-12-08: every recommendation stands** ("Recommendations sounds good on the last 2 points as well (12-13)", read as all thirteen choices put to him). Asked directly, in the plan document's numbering 1–13: Q15, Q1, Q2, Q5, Q6, Q3, Q4, Q9, Q7, Q11, Q10, Q16, Q19. Presented as defaults he could object to, and not objected to: Q8, Q12, Q13, Q17, Q18, Q20, and that any signed-in user may edit club templates. Q14: the survey of 2026-12-08 found no class overrides, class sheets or setter maps of one course on the club's instance (§5), so there is nothing to convert or drop there; the frozen forms stay as specified for other data.
 
 1. **Does a template carry the map frame and margin?** A header template needs the map frame moved out from under it, or loading does not give a print-ready map. (a) Optional `mapFrame` and `printMarginMm` in the payload, applied on load; (b) furniture only. *Recommended: (a).*
 2. **Loading a template made for another paper** (decision 4 "sets the paper to the template's" against decision 7 and the gallery "filtered by paper"). *Recommended:* the gallery shows the current paper first and other papers under a disclosure; *Use on A* changes A's paper after a confirm; *Use on all courses* applies to the same-paper courses and says "B uses A3".
