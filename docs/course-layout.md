@@ -989,6 +989,7 @@ of the event, course seq (the event's last), sort order, seq.
 
 ## Pending in this chapter
 
+- **Layout mode on the simpler model (slice K).** One list of maps as the only picker, one layout per map with nothing inherited or locked, templates as club page furniture that is copied in, shared page objects, setter maps for the event only, no class layouts, event-wide overprint sizes: decided by the user on 2026-12-07 and not built. §2, §5, §6 and §8 describe what runs today until the K rows rewrite them (`docs/research/vector-map-pipeline/11-layout-model.md`, `SLICES.md` "Slice K").
 - **`maps=` seqs of setter sheets are not blocked** when controls are in no setter map (§8 "Controls added after generation"); only `?setter=1` is.
 - **Stale members of a setter group**: a control removed from a course stays in the group's `controlIds`; only missing controls are reported.
 
