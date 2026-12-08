@@ -131,12 +131,12 @@ Graphics: images and object transparency. Released in v0.9.0. Rows: [slices/slic
 
 ## Slice K — Layout mode on the simpler model (split 2026-12-07; user 2026-12-07)
 
-One list of maps as the only picker, one layout per map, templates as club page furniture that is copied in, page objects shared with *Drawn with*, event setter maps, no class layouts, event-wide overprint sizes. Research: [11-layout-model.md](11-layout-model.md). Rows, areas and order: [slices/slice-k.md](slices/slice-k.md). Questions Q1–Q20 (11 §7) and the production survey (11 §5) are open.
+One list of maps as the only picker, one layout per map, templates as club page furniture that is copied in, page objects shared with *Drawn with*, event setter maps, no class layouts, event-wide overprint sizes. Research: [11-layout-model.md](11-layout-model.md). Rows, areas and order: [slices/slice-k.md](slices/slice-k.md). Questions Q1–Q20 are answered (11 §7; Q14 waits for the survey); the production survey (11 §5) is open.
 
 | Id | Sub-slice | Status |
 |----|-----------|--------|
 | K0 | Record and split | review |
-| K-answers | The user's answers to Q1–Q20 and the production survey | manual |
+| K-answers | The user's answers to Q1–Q20 (in, 2026-12-08) and the production survey (pending) | manual (survey pending) |
 | K1 | The Maps list is the only scope; stuck-sheet fix; name in the top bar | blocked: K0 |
 | K2 | A setter or all-controls map on the canvas draws what prints | blocked: K1 |
 | K3 | Docked rail and panel in Layout mode | blocked: K2 |

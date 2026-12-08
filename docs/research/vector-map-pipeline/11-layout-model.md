@@ -1,6 +1,6 @@
 # 11. Layout mode on the simpler model (slice K)
 
-Status: **decided by the user 2026-12-07; split into rows by the K0 planner (Fable) the same day; reviewed by a separate spec reviewer (Fable) and amended; questions Q1–Q20 (§7) and the production survey (§5) are open.** Rows: [slices/slice-k.md](slices/slice-k.md). Decision log: [decisions/slice-k.md](decisions/slice-k.md).
+Status: **decided by the user 2026-12-07; split into rows by the K0 planner (Fable) the same day; reviewed by a separate spec reviewer (Fable) and amended; questions Q1–Q20 (§7) answered by the user 2026-12-08 (every recommendation; Q14 waits for the survey); the production survey (§5) is open.** Rows: [slices/slice-k.md](slices/slice-k.md). Decision log: [decisions/slice-k.md](decisions/slice-k.md).
 
 This chapter records why Layout mode, sheets and templates are being remodelled, what the user decided, what the code looks like today, the target data model, how existing events are carried over, and the questions the decisions do not answer. It supersedes 08 §4.4 (class print overrides) and 08 §4.6 (templates by key, setter maps of one course) where they differ; the deviations are listed in the decision log.
 
@@ -160,7 +160,9 @@ The model stays in `docs/course-layout.md`: code cites it by path and section an
 
 ## 7. Questions the decisions do not answer
 
-Each has a recommendation (Q1–Q14 the planner's, Q15–Q20 added after the spec review). **None is answered by the user yet.**
+Each has a recommendation (Q1–Q14 the planner's, Q15–Q20 added after the spec review).
+
+**Answered by the user on 2026-12-08: every recommendation stands** ("Recommendations sounds good on the last 2 points as well (12-13)", read as all thirteen choices put to him). Asked directly, in the plan document's numbering 1–13: Q15, Q1, Q2, Q5, Q6, Q3, Q4, Q9, Q7, Q11, Q10, Q16, Q19. Presented as defaults he could object to, and not objected to: Q8, Q12, Q13, Q17, Q18, Q20, and that any signed-in user may edit club templates. Q14 stays open until the survey.
 
 1. **Does a template carry the map frame and margin?** A header template needs the map frame moved out from under it, or loading does not give a print-ready map. (a) Optional `mapFrame` and `printMarginMm` in the payload, applied on load; (b) furniture only. *Recommended: (a).*
 2. **Loading a template made for another paper** (decision 4 "sets the paper to the template's" against decision 7 and the gallery "filtered by paper"). *Recommended:* the gallery shows the current paper first and other papers under a disclosure; *Use on A* changes A's paper after a confirm; *Use on all courses* applies to the same-paper courses and says "B uses A3".
@@ -185,7 +187,7 @@ Each has a recommendation (Q1–Q14 the planner's, Q15–Q20 added after the spe
 
 ## 8. Risks and push-back
 
-- **"Rendered previews of your own course" on every gallery card** needs a second page renderer or one off-screen GL render per card. A live preview on the real page when a card is selected gives the same information for no renderer work; the cards then show the furniture only. To be confirmed with the user.
+- **"Rendered previews of your own course" on every gallery card** needs a second page renderer or one off-screen GL render per card. A live preview on the real page when a card is selected gives the same information for no renderer work; the cards then show the furniture only. Accepted by the user 2026-12-08 (Q15).
 - **The club-page template editor** is the one piece of unknown cost (Q3). It must not block the rest.
 - **Two stores for page objects** is a deliberate compromise (Q11).
 - **Docking only in Layout mode** leaves Course mode's panels floating, against the user's standing preference. Out of scope here.
