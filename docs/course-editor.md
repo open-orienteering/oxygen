@@ -49,10 +49,10 @@ link restores them (`lib/editor/url.ts`: `parseEditorUrl`,
 |---|---|---|
 | `course` | the selected course's seq | no course |
 | `mode` | `layout` \| `field` \| `map` (§13); on a phone also `course` | Course mode (a phone: Field, §10) |
-| `view` | `all` \| `class` \| `variant` \| `all-variations` | Course view |
+| `view` | `all` \| `class` \| `variant` \| `all-variations`; never written with `mode=layout` (K1: Layout has no view) | Course view |
 | `class` | Class view's class (seq), with `view=class` | — |
 | `variant` | Variant view's key, with `view=variant`; in Class view and Layout the variant drawn when it is not the first (F8) | the first variant |
-| `sheet` / `template` | Layout's shown sheet or template (seq), with `mode=layout` | — |
+| `sheet` / `template` | Layout's shown map (its sheet's seq; absent while the shown Maps-list entry has no sheet) or template (seq), with `mode=layout` | — |
 | `control` | inbound only: the Controls page's pencil (`?control=<id>`, the control's id) | — |
 
 - **Written by `replace`, never `push`** (answer 1): every change of
@@ -72,7 +72,7 @@ link restores them (`lib/editor/url.ts`: `parseEditorUrl`,
   against the course's structure (a course without variations has
   neither); `control` against the control list; Layout's sheet and
   template against `courseMap.list` / `mapTemplate.list` (`useLayoutMode`
-  drops an unknown target to its default). The URL is written only once
+  drops an unknown one: the selected course's entry is shown). The URL is written only once
   every param is taken or dropped (`hydration` in `EditorPage`). The query
   cache is persisted (offline-first) and fresh for 5 s, so a value found
   in it is taken, but a miss counts only after a fetch since the page
@@ -88,9 +88,16 @@ link restores them (`lib/editor/url.ts`: `parseEditorUrl`,
   (`mode=layout&variant=<key>`); a Layout link with a sheet and a variant
   but no `course` loses the variant (the view is taken before the sheet
   brings its course — `layoutEditorHref` always sends the course).
-- **Layout's `sheet=` / `template=`** is the target Layout shows — its
-  default when none was opened — written as soon as it is known, before
-  its resolve lands.
+  Layout has no view (K1, `course-layout.md` §2): `mode=layout` with
+  `view=all` and no `sheet` opens the Maps list's *All controls* and the
+  `view` leaves the URL; `view=class&class=<seq>` is dropped (a class's
+  sheet is a list entry, opened by its `sheet=`). A `sheet=` whose course
+  is not `course=` wins: the sheet is shown and `course=` becomes its
+  course.
+- **Layout's `sheet=` / `template=`** is what Layout shows — the sheet
+  of the shown Maps-list entry (the selected course's when none was
+  picked; no param while that entry has no sheet) or the open template —
+  written as soon as it is known, before its resolve lands.
 - **An invalid param falls back to its default and leaves the URL**: a
   value of the wrong shape (`mode=bogus`, `course=abc`), a course,
   class, variant, sheet or template that is not the event's (a deleted
@@ -119,13 +126,18 @@ offers *Course* (the selected course full-strength, other controls faded)
 and *All controls* (every site with its code, no legs; the inspector keeps
 the selected course). *Class* (`editor-view-class`, a picker of the
 selected course's classes) is the course as that class prints it —
-`course-layout.md` §6 "Class view". A variant view is F7's; there is no setter view (slice F split): a setter map is a sheet and a Field-mode pick (§9, `course-layout.md` §8).
+`course-layout.md` §6 "Class view". Layout mode has no view picker (K1):
+its Maps list chooses the map, and the top bar shows that map's name in
+place of the course picker and the view group (`course-layout.md` §2).
+A variant view is F7's; there is no setter view (slice F split): a setter map is a sheet and a Field-mode pick (§9, `course-layout.md` §8).
 
 ## 2. Anatomy
 
 The editor renders inside one `MapPanel` (unchanged), whose fullscreen
 subtree holds everything: the panel's toolbar row carries the top bar,
 its in-map strip (`mapOverlay`) the tool rail and the inspector,
+a column docked at the map's left (`leftPanel`, K1: Layout mode's Maps
+list; the map takes the remaining width) sits beside the map,
 and the description editor is its `fullscreenOverlay`. So fullscreen (the
 panel's own button and Keyboard Lock on Escape) keeps the whole editor.
 The lock is taken once per fullscreen session, keyed on the editor being
@@ -136,8 +148,9 @@ exit bubble on every pointer move
 
 | Part | `data-testid` | What it holds |
 |---|---|---|
-| Top bar (`TopBar.tsx`) | `editor-top-bar` | course picker (`editor-course-picker`; roots and plain courses — a materialised variant is edited through its root, §12), view (`editor-view-course` / `-all` / `-class`, and for a course with variations `editor-view-variant` (Variant ▾) and `editor-view-all-variations`, §12), mode (`editor-mode-course` / `-layout` / `-field` / `-map`, §13; icons alone when the row is short, "Top bar" below), undo / redo (`editor-undo` / `-redo`), hide other controls (`editor-hide-others`; in Map mode its slot is `editor-hide-overprint`, §13), auto cuts (`editor-toggle-cuts`), the placement loupe toggle (`editor-placement-loupe`, a magnifier, lit — `aria-pressed` — when on; §10 "Loupe", F27), Export ▾ (`editor-export`, icon + label, `course-layout.md` §7), the map info (`editor-map-info`, below), the course-info button and the save indicator (below), who else has a course open (§11), help popover; MapPanel adds descriptions, fullscreen and the viewer its zoom on the same row |
+| Top bar (`TopBar.tsx`) | `editor-top-bar` | course picker (`editor-course-picker`; roots and plain courses — a materialised variant is edited through its root, §12), view (`editor-view-course` / `-all` / `-class`, and for a course with variations `editor-view-variant` (Variant ▾) and `editor-view-all-variations`, §12) — in Layout mode instead of these two (K1): the Maps toggle (`editor-maps-toggle`), the shown map's name (`editor-map-name`, with `editor-layout-template-back` while a template is open) and Variant ▾ alone when the map's course has variations, `course-layout.md` §2 —, mode (`editor-mode-course` / `-layout` / `-field` / `-map`, §13; icons alone when the row is short, "Top bar" below), undo / redo (`editor-undo` / `-redo`), hide other controls (`editor-hide-others`; in Map mode its slot is `editor-hide-overprint`, §13), auto cuts (`editor-toggle-cuts`), the placement loupe toggle (`editor-placement-loupe`, a magnifier, lit — `aria-pressed` — when on; §10 "Loupe", F27), Export ▾ (`editor-export`, icon + label, `course-layout.md` §7), the map info (`editor-map-info`, below), the course-info button and the save indicator (below), who else has a course open (§11), help popover; MapPanel adds descriptions, fullscreen and the viewer its zoom on the same row |
 | Tool rail (`ToolRail.tsx`; Layout mode: `layout/LayoutRail.tsx`, `editor-layout-rail`, `course-layout.md` §3; Map mode: `V` and `N` and its own `editor-snapping`, §13) | `editor-tool-rail` | `editor-tool-<key>` for `V`, `S`, `K`, `M`, `X` (map exchange, §6.9), `C` (crossing point, §6.8), `A` (menu `editor-area-menu`, `editor-area-<kind>`, and `editor-area-corridor` — §6.7), `T`, `G`; the snapping toggle `editor-snapping` (§6) |
+| Maps list (`layout/MapsList.tsx`, model `lib/editor/maps-list.ts`; `MapPanel`'s `leftPanel`; K1) | `editor-maps-list` | Layout mode on the desktop: the docked list of the event's maps (`editor-maps-group-<id>`, `editor-maps-entry`, the disclosure `editor-maps-info`), the only chooser of what Layout shows; hidden by the top bar's Maps toggle — `course-layout.md` §2 |
 | Action bar (`ActionBar.tsx`) | `editor-action-bar` | the selection's or phantom's entries, horizontal, centred under the selection, hidden during a drag; ids `editor-action-<id>` as the legacy popover's. Always inside the viewer, 8 px from its edges (`lib/editor/action-bar-place.ts`): near a side it is shifted sideways, and when it does not fit below the selection it goes above it (`data-placement="below" \| "above"`). It is never wider than the viewer less 16 px. The *Also in* line is one line cut with an ellipsis, with the whole list in its `title` (the inspector lists the courses too) (`docs/bugfixes/action-bar-off-viewer.md`). The viewer positions it (`actionLayout: "bar"`); on a phone the same list is the bottom sheet's peek row (`actionLayout: "host"`, §10) |
 | Inspector (`Inspector.tsx`, `modes/CourseMode.tsx`, `modes/ObjectSection.tsx`) | `editor-inspector` | Collapsible sections: course (create, sequence — a variation group as a nested block `editor-variation`, §12 —, visit order, description sheet — `editor-description-instructions`, §4 —, clone), selection (a site: code, kind, position, description summary, "also in", hidden number, notes — §6.6; several controls: `editor-multi` with the bulk actions — §6.5; a course object: `editor-object` — §7; a leg: `editor-leg` — §6.7, `modes/LegSection.tsx`), inventory (`editor-inventory-panel`, collapsed), checks (`editor-checks`, §8) |
 | Map info (`MapInfoDialog.tsx`, model `lib/editor/map-info.ts`; P6) | `editor-map-info` → `editor-map-info-dialog` | a map icon button (`IconMap`, `components/map-icons.tsx`) in the top bar right after Export ▾ (`aria-haspopup="dialog"`, `aria-expanded`); a click opens a modal (`role="dialog"`, `aria-modal="true"`, centred over a dimmed backdrop; the close button `editor-map-info-close`, a backdrop click or Escape closes it). Its header shows the map's file name (`editor-map-info-name`, `data-name`) or, without a map, `editor-map-info-none`. Its rows, each only when it has a value: the scale `editor-map-info-scale` (`data-scale`, `1:10 000`), the north lines `editor-map-info-north` (the `NorthLinesBadge` sentence, `north-lines-badge` with `data-north-lines`; *No magnetic north lines found* when the file has none), the file `editor-map-info-file` (size and upload time, `data-bytes`, `data-uploaded`); then the document section `editor-map-info-document` (`data-source`, `data-objects`, `data-symbols`, `data-colours`; read from the loaded document's header, absent while it loads or the import runs) with `editor-map-info-source` (OCAD and its version, or OpenOrienteering Mapper), `-content` (objects · symbols · colours), `-symbol-library` (the matched symbol library and version; not `-library`, which is the action below), `-crs` (EPSG code and name) and `-importer`. Its actions: *Review symbols* (`editor-map-info-review`, a link to `/<event>/map-review/<documentHash>`, only once the document exists — `map-symbols.md` §8.7), *Replace map* (`editor-map-info-replace`; *Upload map* without a map; the hidden `accept=".ocd"` input), *From club library* (`editor-map-info-library`, only when the club library lists a map; opens `club-map-picker`, `system/club-library.md`). An upload's progress, error and the stale-north-lines notice (`map-upload-notice`) show in the dialog's footer |
