@@ -93,7 +93,7 @@ export interface LayoutMode {
   pickAllControls: () => void;
   /** The open template: its name and the entry Back returns to (null: none to return to). */
   template: { name: string; back: MapsEntry | null } | null;
-  /** How the canvas draws the shown map until K2: a map without a course as view All controls, else its course. */
+  /** Whether the shown map prints a course (`canvasViewOf`, K2): "all" for All controls and every setter map. */
   canvasView: "course" | "all";
   /** The sheet key of the top bar's course-info popover (§2; P2). */
   sheetKey: string | null;

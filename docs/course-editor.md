@@ -1422,7 +1422,9 @@ rules `course-layer.md` §10.3). Both are sites that are never items.
 - **Setter marks**: the Course and All-controls views draw every
   crossing point and the map-issue points (702); Class view draws only
   the crossings its legs run through, as the class's print. Layout mode
-  draws them as the sheet prints: setter marks on the all-controls sheet.
+  draws them as the sheet prints: setter marks on the all-controls sheet
+  and on a setter map (the group's; K2, `course-layout.md` §1 "What the
+  canvas draws").
 - **The on-map description sheet** derives the 13.3 / 13.4 rows from the
   course's legs (`sheetCrossings`), as print does (§4 "Derived
   instruction rows" in `system/control-descriptions-and-editor-geometry.md`).

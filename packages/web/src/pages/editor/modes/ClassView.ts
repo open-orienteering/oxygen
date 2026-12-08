@@ -38,7 +38,13 @@ export function useClassView(a: {
   );
   const data = on && query.data ? query.data : null;
   const geometry = useMemo(() => (data ? geometryOf(data, snapshotOf(data)) : null), [data]);
-  const layout = useMemo(() => (data && geometry ? layoutRequestOf(data, snapshotOf(data), geometry) : null), [data, geometry]);
+  // Class view keeps Course mode's tools live, so it says nothing about the sheet's sites (K2): every start and finish
+  // stays drawn and hit-testable — an armed S or F reuses another course's start instead of placing one on top of it.
+  const layout = useMemo(() => {
+    if (!data || !geometry) return null;
+    const { sites: _sites, sitesTitle: _title, ...request } = layoutRequestOf(data, snapshotOf(data), geometry);
+    return request;
+  }, [data, geometry]);
   // A class opens fitted on its page, once per class.
   const fitted = useRef<number | null>(null);
   const { onFit } = a;

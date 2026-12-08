@@ -114,6 +114,27 @@ export interface LayoutRequest {
   section?: number;
   /** The sheet's `overrides.controlNames` (setter sheets only, docs/course-layout.md §8). */
   controlNames?: boolean;
+  /**
+   * What the sheet prints of the event's controls (K2, docs/course-layout.md §1): a sheet that prints no course
+   * draws its own group, whatever course the editor has selected — `"all"` (the all-controls sheet) or the group's
+   * control ids (a setter sheet; `resolveSheet`'s `sheet.setter.controls`) — by kind, labelled by code, with no
+   * structure, as `resolveSheet` builds it. `"course"`: a sheet of a course draws that course only (no other
+   * course's start or finish). Absent (the template view): the view's own rule.
+   */
+  sites?: "all" | "course" | readonly string[];
+  /** A group's name (the sheet's block title): the on-map description sheet's title when it lists the group. */
+  sitesTitle?: string;
+}
+
+/**
+ * The membership test of a sheet's group (`LayoutRequest.sites` as a list); null when the sheet has none (every
+ * control, or the course's). The on-map description sheet lists what the page's block lists through it.
+ */
+export function layoutSiteFilter(layout: LayoutRequest | null | undefined): ((id: string) => boolean) | null {
+  const sites = layout?.sites;
+  if (sites === undefined || typeof sites === "string") return null;
+  const set = new Set(sites);
+  return (id) => set.has(id);
 }
 
 /**
@@ -230,15 +251,19 @@ export function sheetExchanges(
 export function courseLayerRequest(input: CourseRequestInput): CourseLayerRequest {
   const sites: course.CourseSite[] = [];
   const codeOf = new Map<string, string>();
+  // K2: a sheet that prints no course is drawn from its own group — the top-bar course's filters (`visible`,
+  // `exclude`), its structure, its numbers and its scoped course objects have no say.
+  const group = input.layout?.sites === "all" || typeof input.layout?.sites === "object";
+  const inGroup = layoutSiteFilter(input.layout);
   for (const c of input.controls) {
     codeOf.set(c.id, c.code);
-    if (c.visible === false || input.exclude?.has(c.id)) continue;
+    if (group ? inGroup !== null && !inGroup(c.id) : c.visible === false || input.exclude?.has(c.id)) continue;
     const p = input.positions.get(c.id);
     if (!p || (p.x === 0 && p.y === 0)) continue;
     const kind = c.exchange && c.type === "Control" ? "map_exchange" : KIND[c.type];
     sites.push({ id: c.id, code: c.code, ...(c.name ? { name: c.name } : {}), kind, x: p.x, y: p.y, ...(c.circleGaps?.length ? { circleGaps: c.circleGaps } : {}) });
   }
-  const highlighted = input.courses.filter((c) => c.highlight || c.name === input.highlightCourseName);
+  const highlighted = group ? [] : input.courses.filter((c) => c.highlight || c.name === input.highlightCourseName);
   const pv = highlighted.length === 1 ? input.provisional ?? null : null;
   if (pv && provisionalDrawn(pv)) sites.push({ id: PROVISIONAL_SITE_ID, code: pv.code ?? "", kind: pv.role, x: pv.pt.x, y: pv.pt.y });
   const drawn = new Set(sites.map((s) => s.id));
@@ -276,22 +301,26 @@ export function courseLayerRequest(input: CourseRequestInput): CourseLayerReques
   }
 
   const onCourse = new Set(structures.flatMap((s) => s.items.map((i) => i.siteId)).filter((id) => drawn.has(id)));
-  const allControls = sites.some((s) => !onCourse.has(s.id) && !isMark(s));
+  // A group prints with `allControls` (resolveSheet); a course's sheet never does (another course's start or finish is not on it).
+  const allControls = group || (input.layout?.sites !== "course" && sites.some((s) => !onCourse.has(s.id) && !isMark(s)));
   // F15: the All-variations spine's numbers (no other draw carries labels).
   const labelled = highlighted.filter((c) => c.labels);
   const pvLabel = pv && provisionalDrawn(pv) && pv.label ? { [PROVISIONAL_SITE_ID]: pv.label } : null;
   const labels = labelled.length > 0 || pvLabel ? Object.assign({}, ...labelled.map((c) => c.labels), pvLabel ?? {}) as Record<string, string> : undefined;
   const sequence = input.sequenceLabels && !!single && (single.orderMode ?? "ordered") === "ordered";
+  // A course's sheet prints the course's own sites (and the marks its legs may run through), nothing else.
+  const drawnSites = input.layout?.sites === "course" ? sites.filter((s) => onCourse.has(s.id) || isMark(s)) : sites;
   return {
     structure: structures.length === 0 ? null : structures,
-    sites,
+    sites: drawnSites,
     // The layer reads the body and the id; scope, z, token and resolved courses stay with the list.
-    objects: (input.courseObjects ?? []).map(({ scope: _s, z: _z, version: _v, inCourses: _c, ...o }) => o as course.CourseLayerObject),
+    objects: (input.courseObjects ?? []).filter((o) => !group || o.inCourses === null).map(({ scope: _s, z: _z, version: _v, inCourses: _c, ...o }) => o as course.CourseLayerObject),
     appearance: input.layout?.appearance ?? {},
     viewOptions: {
       labelMode: sequence ? "sequence" : "code",
       ...(allControls ? { allControls: true } : {}),
-      ...(input.setterMarks ? { setterMarks: true } : {}),
+      // A course's sheet never has setter marks, also when its course is not among the drawn ones.
+      ...((input.setterMarks && input.layout?.sites !== "course") || group ? { setterMarks: true } : {}),
       // §12.7: a tinted course is the editor's All-variations view, never print.
       ...(highlighted.some((c) => c.tint) ? { allVariations: true } : {}),
       ...(labels ? { labels } : {}),

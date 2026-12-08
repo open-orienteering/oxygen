@@ -148,6 +148,7 @@ export function withEditable(s: EditorSheet, snap: LayoutSnapshot, objects: Cour
  */
 export function layoutRequestOf(s: EditorSheet, snap: LayoutSnapshot, g: SheetGeometry): LayoutRequest {
   const d = snap.description;
+  const sites = sheetSitesOf(s);
   return {
     page: {
       paper: { heightMm: g.paper.heightMm },
@@ -160,7 +161,21 @@ export function layoutRequestOf(s: EditorSheet, snap: LayoutSnapshot, g: SheetGe
     appearance: course.appearanceFromTemplate(snap.settings.appearance),
     ...(namesSheet(s) && snap.controlNames ? { controlNames: true } : {}),
     ...(s.sheet?.kind === "course" && s.sheet.sectionIndex !== undefined ? { section: s.sheet.sectionIndex } : {}),
+    ...(sites !== undefined ? { sites } : {}),
+    ...(typeof sites === "object" ? { sitesTitle: s.block.title } : {}),
   };
+}
+
+/**
+ * What the sheet prints of the event's controls (K2, `LayoutRequest.sites`): every placed control on the all-controls
+ * sheet, the group on a setter sheet (the ids `resolveSheet` answers beside the block, so the two cannot disagree; a
+ * sheet without a readable group draws none, as it prints), the course on a course's sheet; nothing said in template scope.
+ */
+export function sheetSitesOf(s: EditorSheet): LayoutRequest["sites"] {
+  if (s.scope !== "sheet" || !s.sheet) return undefined;
+  if (s.sheet.kind === "all_controls") return "all";
+  if (s.sheet.kind === "setter") return (s.sheet.setter?.controls ?? []).map(String);
+  return "course";
 }
 
 /**

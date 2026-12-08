@@ -96,7 +96,7 @@ import {
   pillHalfWidth,
 } from "../lib/course-leg-labels";
 import { useMediaQuery } from "../hooks/useMediaQuery";
-import { courseLayerRequest, PROVISIONAL_SITE_ID, sheetCrossings, sheetExchanges, type LayoutRequest, type ProvisionalVisit } from "../lib/course-layer-request";
+import { courseLayerRequest, layoutSiteFilter, PROVISIONAL_SITE_ID, sheetCrossings, sheetExchanges, type LayoutRequest, type ProvisionalVisit } from "../lib/course-layer-request";
 import { course } from "@oxygen/shared";
 import { dragLegShapes, type LegClimbOf } from "../lib/editor/leg-length";
 import { outlinePoints, vertexRule } from "../lib/editor/geometry-edit";
@@ -1195,7 +1195,8 @@ export function MapViewer({
       provisional: editorProvisional,
       layout: editorLayout,
       autoCuts,
-      // Layout mode draws the sheet as it prints: setter marks on the all-controls sheet only (§10.3).
+      // Layout mode draws the sheet as it prints: setter marks on a sheet that prints no course (§10.3; a group's
+      // request sets them itself, K2), none on a course's.
       setterMarks: editorLayout ? !highlightCourseName && courses.every((c) => !c.highlight) : editorSetterMarks,
     });
     return editorDraftFast ? { ...request, fastFilter: true } : request;
@@ -2719,17 +2720,19 @@ export function MapViewer({
     // positioned control; otherwise there is no sheet.
     const allControlsMode = descriptionsAllControls && activeCourses.length === 0;
     if (activeCourses.length === 0 && !allControlsMode) return null;
+    // K2: on a setter map the on-map sheet lists the map's group, as the page's block does.
+    const inGroup = layoutSiteFilter(editorLayout);
     return renderDescriptionSheet(
       symbolScale,
       containerSize.w,
       containerSize.h,
       activeCourses,
-      controls,
+      inGroup ? controls.filter((c) => inGroup(c.id)) : controls,
       allControlsMode,
-      allControlsTitle,
+      inGroup ? editorLayout?.sitesTitle ?? allControlsTitle : allControlsTitle,
       { eventName, mapScale: mapScale ?? null },
     );
-  }, [showDescriptions, editorHideCourse, descriptionsAllControls, allControlsTitle, symbolScale, containerSize, courses, highlightCourseName, controls, eventName, mapScale]);
+  }, [showDescriptions, editorHideCourse, descriptionsAllControls, allControlsTitle, symbolScale, containerSize, courses, highlightCourseName, controls, eventName, mapScale, editorLayout]);
 
   // ─── Scale bar ─────────────────────────────────────────
 

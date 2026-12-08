@@ -491,7 +491,7 @@ export function EditorPage() {
     notify: layoutNotify,
     viewCentre: viewCentreMm,
   });
-  /** Every control is drawn, no course highlighted: view All controls; in Layout mode a map without a course (K1, until K2). */
+  /** No course is drawn: view All controls; in Layout mode a map that prints none (All controls, a setter map: K2, `canvasViewOf`). */
   const canvasAll = state.mode === "layout" ? layoutMode.canvasView === "all" : state.view === "all";
   // Layout has no view (K1): entered from view All controls it opens the Maps list's All controls.
   const pickAllControls = layoutMode.pickAllControls;
@@ -1998,7 +1998,7 @@ export function EditorPage() {
 
   // ─── Checks and KPIs (§8) ────────────────────────────────
   const courseChecks = useCourseChecks({
-    // Of the course that is drawn: none in view All, nor in Layout on a map without a course (All controls, the event's setter maps).
+    // Of the course that is drawn: none in view All, nor in Layout on a map that prints no course (All controls, a setter map).
     course: !canvasAll && selectedCourse ? { id: selectedCourse.id, name: selectedCourse.name } : null,
     structure, sites, controls: controlList.data, document: mapDoc, mapScale, objects: objectsInView,
     derivation: courseInfo?.derivation, ringMm: courseInfo?.metrics?.circleRadiusMm ?? 2.5, orders,
@@ -2335,6 +2335,8 @@ export function EditorPage() {
    */
   const courseOverride = useMemo(() => {
     if (!hasGroups || !selectedCourse || !explicit) return null;
+    // K2: a map that prints no course (All controls, a setter map) gets no course's draw.
+    if (state.mode === "layout" && canvasAll) return null;
     if (sheetVariant !== null) {
       const v = variants.find((x) => x.key === sheetVariant);
       return v ? [courseDrawOf(selectedCourse.name, displayPath(explicit, kindOf, v.orders).items)] : null;
@@ -2345,7 +2347,7 @@ export function EditorPage() {
     }
     if (state.view !== "course" && state.view !== "variant") return null;
     return [courseDrawOf(selectedCourse.name, displayPath(explicit, kindOf, orders).items)];
-  }, [hasGroups, selectedCourse, explicit, state.mode, state.view, kindOf, positionedIds, orders, sheetVariant, variants]);
+  }, [hasGroups, selectedCourse, explicit, state.mode, state.view, kindOf, positionedIds, orders, sheetVariant, variants, canvasAll]);
 
   // F21: the bends drawn under a leg draft — the override's own draw (a course with groups draws from the structure),
   // else `course.list`'s leg.
