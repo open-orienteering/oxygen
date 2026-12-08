@@ -150,6 +150,8 @@ export function EditorPage() {
   const { t } = useTranslation("editor");
   const { t: tc, i18n } = useTranslation("courses");
   const isMobile = useMediaQuery("(max-width: 639px)");
+  /** Under 900 px the docked Maps list and Layout mode's panel do not both fit beside a usable canvas (docs/course-layout.md §2, K3). */
+  const narrow = useMediaQuery("(max-width: 899px)");
   const utils = trpc.useUtils();
   const [searchParams, setSearchParams] = useSearchParams();
   const { nameId } = useParams<{ nameId: string }>();
@@ -3245,16 +3247,30 @@ export function EditorPage() {
   // docked beside the canvas, so the in-map strip holds nothing but the hidden test mirror.
   const docked = state.mode === "layout" && !isMobile;
   const errorLine = errorMsg && <span data-testid="editor-error" className={`${docked ? "px-2.5 py-1 border-b border-slate-100" : "pointer-events-auto w-64 bg-white/95 rounded px-1.5"} text-[11px] text-red-600`}>{errorMsg}</span>;
-  const layoutPanel = docked ? (
+  // A narrow window: the open Maps list takes the panel's place (the Maps toggle brings the panel back); the notices
+  // and the error line, which are the panel's, then stand under the list. Never over the page.
+  const panelShown = docked && !(narrow && mapsOpen);
+  const notices = (queueNode || noticeNode || externalNode) && (
+    <div className="shrink-0 flex flex-col gap-2 p-2 border-b border-slate-100 [&>div]:!w-full">{queueNode}{noticeNode}{externalNode}</div>
+  );
+  const layoutPanel = panelShown ? (
     <aside data-testid="editor-layout-panel" aria-label={t("layoutPanel")} className="w-64 shrink-0 min-h-0 flex flex-col border-l border-slate-200 bg-white">
-      {(queueNode || noticeNode || externalNode) && (
-        <div className="shrink-0 flex flex-col gap-2 p-2 border-b border-slate-100 [&>div]:!w-full">{queueNode}{noticeNode}{externalNode}</div>
-      )}
+      {notices}
       {errorLine}
       <Inspector docked>{layoutMode.inspector}</Inspector>
     </aside>
   ) : undefined;
-  const leftDock = docked ? <div className="flex min-h-0 shrink-0">{mapsList}{layoutMode.rail}</div> : mapsList;
+  const leftDock = docked ? (
+    <div className="flex min-h-0 shrink-0">
+      {panelShown || !(notices || errorLine) ? mapsList : (
+        <div data-testid="editor-layout-notices" className="w-56 shrink-0 min-h-0 flex flex-col border-r border-slate-200 bg-white [&>nav]:flex-1 [&>nav]:border-r-0">
+          {mapsList}
+          <div className="shrink-0 flex flex-col border-t border-slate-200">{notices}{errorLine}</div>
+        </div>
+      )}
+      {layoutMode.rail}
+    </div>
+  ) : mapsList;
   const overlay = isMobile ? phoneOverlay() : docked ? objectsDom : (
     <div className="flex gap-2 h-full min-h-0 items-stretch">
       {objectsDom}

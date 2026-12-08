@@ -1542,7 +1542,10 @@ test.describe("K3: docked rail and panel", () => {
   /** The docks stand side by side in order, without a gap or an overlap, on one top and bottom. */
   async function expectDocked(page: Page, ids: readonly string[] = DOCKS): Promise<void> {
     await expect.poll(async () => {
-      const boxes = await Promise.all(ids.map((id) => boxOf(page, id)));
+      const read = await Promise.all(ids.map((id) => page.getByTestId(id).boundingBox()));
+      // A dock that is being laid out again has no box for a moment.
+      if (read.some((b) => b === null)) return Infinity;
+      const boxes = read as Box[];
       const edges = boxes.map((b, i) => (i === 0 ? 0 : Math.abs(b.x - (boxes[i - 1].x + boxes[i - 1].width))));
       const tops = boxes.map((b) => Math.abs(b.y - boxes[0].y));
       const bottoms = boxes.map((b) => Math.abs(b.y + b.height - (boxes[0].y + boxes[0].height)));
@@ -1800,6 +1803,78 @@ test.describe("K3: docked rail and panel", () => {
       await expect(panel).not.toContainText("Previewed");
       await page.getByTestId(`${FIVE[0]}-info`).click();
       await expect(page.getByTestId(`${FIVE[0]}-info-text`)).toContainText("Previewed with");
+    } finally {
+      await f.drop();
+    }
+  });
+
+  test("a narrow window: under 900 px the open Maps list takes the panel's place, the canvas keeps 288 px, and a notice stands under the list", async ({ page }) => {
+    await openEditor(page);
+    const nameId = nameIdOf(page);
+    const f = await fixture();
+    const canvasWidth = async () => (await boxOf(page, "map-viewer")).width;
+    try {
+      await page.goto(`/${nameId}/course-editor?course=${f.a.id}&mode=layout`);
+      await editorReady(page);
+      await expect(page.getByTestId("editor-layout-scope")).toHaveAttribute("data-scope", "sheet", { timeout: 30_000 });
+      await expectDocked(page);
+      for (const width of [800, 660]) {
+        await page.setViewportSize({ width, height: 720 });
+        // The list open: no panel.
+        await expect(page.getByTestId("editor-layout-panel"), `${width}: no panel beside the list`).toHaveCount(0);
+        await expectDocked(page, DOCKS.slice(0, 3));
+        expect(await canvasWidth(), `${width}: canvas beside the list`).toBeGreaterThanOrEqual(288);
+        // The list hidden: the panel is back.
+        await page.getByTestId("editor-maps-toggle").click();
+        await expect(page.getByTestId("editor-maps-list")).toHaveCount(0);
+        await expectDocked(page, DOCKS.slice(1));
+        expect(await canvasWidth(), `${width}: canvas beside the panel`).toBeGreaterThanOrEqual(288);
+        await page.getByTestId("editor-maps-toggle").click();
+        await expect(page.getByTestId("editor-maps-list")).toBeVisible();
+      }
+      // A refused paste while the panel is away: its line stands under the list, off the page.
+      const c = await boxOf(page, "map-viewer");
+      await clickMap(page, { x: c.x + c.width / 2, y: c.y + c.height / 2 });
+      await page.evaluate(() => localStorage.setItem("oxygen.editor.clipboard", JSON.stringify({
+        v: 1, type: "course", event: "x", object: { kind: "oob_area", geometry: [{ x: 0, y: 0 }, { x: 4, y: 0 }, { x: 4, y: 2 }], props: {}, scope: { all: true }, inCourses: null },
+      })));
+      await page.keyboard.press("Control+v");
+      const error = page.getByTestId("editor-layout-notices").getByTestId("editor-error");
+      await expect(error).toBeVisible({ timeout: 10_000 });
+      const [e, list, viewer] = [(await error.boundingBox())!, await boxOf(page, "editor-maps-list"), await boxOf(page, "map-viewer")];
+      expect(e.y).toBeGreaterThanOrEqual(list.y + list.height - 1);
+      expect(e.x + e.width).toBeLessThanOrEqual(viewer.x + 1);
+      // Wide again: all four.
+      await page.setViewportSize({ width: 1280, height: 720 });
+      await expectDocked(page);
+      await expect(page.getByTestId("editor-layout-panel").getByTestId("editor-error")).toBeVisible();
+    } finally {
+      await page.evaluate(() => localStorage.removeItem("oxygen.editor.clipboard"));
+      await f.drop();
+    }
+  });
+
+  test("fullscreen keeps the docks: the list, the rail and the panel are inside the fullscreen element, side by side", async ({ page }) => {
+    await openEditor(page);
+    const nameId = nameIdOf(page);
+    const f = await fixture();
+    try {
+      await page.goto(`/${nameId}/course-editor?course=${f.a.id}&mode=layout`);
+      await editorReady(page);
+      await expect(page.getByTestId("editor-layout-scope")).toHaveAttribute("data-scope", "sheet", { timeout: 30_000 });
+      const handle = (await page.getByTestId("map-viewer").elementHandle())!;
+      await page.getByTestId("map-panel").getByRole("button", { name: /^(enter )?fullscreen$/i }).first().click();
+      await expect.poll(() => page.evaluate(() => !!document.fullscreenElement), { timeout: 10_000 }).toBe(true);
+      for (const id of DOCKS) {
+        expect(await page.getByTestId(id).evaluate((el) => !!document.fullscreenElement?.contains(el)), `${id} in fullscreen`).toBe(true);
+      }
+      await expectDocked(page);
+      await expectFitted(page, "in fullscreen");
+      expect(await handle.evaluate((el) => el.isConnected)).toBe(true);
+      await page.evaluate(() => document.exitFullscreen());
+      await expect.poll(() => page.evaluate(() => !!document.fullscreenElement)).toBe(false);
+      await expectDocked(page);
+      await expectFitted(page, "out of fullscreen");
     } finally {
       await f.drop();
     }
