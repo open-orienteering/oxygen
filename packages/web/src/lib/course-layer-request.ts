@@ -122,6 +122,8 @@ export interface LayoutRequest {
    * course's start or finish). Absent (the template view): the view's own rule.
    */
   sites?: "all" | "course" | readonly string[];
+  /** A group's name (the sheet's block title): the on-map description sheet's title when it lists the group. */
+  sitesTitle?: string;
 }
 
 /**
@@ -317,7 +319,8 @@ export function courseLayerRequest(input: CourseRequestInput): CourseLayerReques
     viewOptions: {
       labelMode: sequence ? "sequence" : "code",
       ...(allControls ? { allControls: true } : {}),
-      ...(input.setterMarks || group ? { setterMarks: true } : {}),
+      // A course's sheet never has setter marks, also when its course is not among the drawn ones.
+      ...((input.setterMarks && input.layout?.sites !== "course") || group ? { setterMarks: true } : {}),
       // §12.7: a tinted course is the editor's All-variations view, never print.
       ...(highlighted.some((c) => c.tint) ? { allVariations: true } : {}),
       ...(labels ? { labels } : {}),

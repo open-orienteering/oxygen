@@ -162,6 +162,7 @@ export function layoutRequestOf(s: EditorSheet, snap: LayoutSnapshot, g: SheetGe
     ...(namesSheet(s) && snap.controlNames ? { controlNames: true } : {}),
     ...(s.sheet?.kind === "course" && s.sheet.sectionIndex !== undefined ? { section: s.sheet.sectionIndex } : {}),
     ...(sites !== undefined ? { sites } : {}),
+    ...(typeof sites === "object" ? { sitesTitle: s.block.title } : {}),
   };
 }
 

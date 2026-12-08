@@ -337,6 +337,12 @@ describe("Layout mode's sheet (docs/course-layout.md §1)", () => {
     expect(r.viewOptions.allControls).toBeUndefined();
     expect(structures(r)[0].items.map((i) => i.siteId)).toEqual(["S", "1", "2", "F"]);
     expect(r.viewOptions.labelMode).toBe("sequence");
+    // Its course not among the drawn ones (an entry whose course the list lacks): nothing, no setter marks either.
+    const none = courseLayerRequest(base({ controls: [...controls, ctl("M", "MapIssue")], positions: new Map([...positions, ["M", { x: 70, y: 70 }]]), courses: [], setterMarks: true, layout: { ...layout, sites: "course" } }));
+    expect(none.structure).toBeNull();
+    expect(none.sites.map((s) => s.id)).toEqual(["P", "M"]);
+    expect(none.viewOptions.setterMarks).toBeUndefined();
+    expect(none.viewOptions.allControls).toBeUndefined();
     // The template view (no `sites`) keeps the view's own rule.
     expect(courseLayerRequest(base({ controls, positions, layout })).viewOptions.allControls).toBe(true);
   });

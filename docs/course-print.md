@@ -2005,6 +2005,17 @@ The tool's own tests (`print-run.test.ts`, `measure-print.test.mjs`,
 
 ## Pending in this chapter
 
+- **A part sheet may print the whole course** (§5.2 "Part sheets";
+  found by the K2 spec review on 2026-12-08, by reading the code and
+  probing `resolveSheet` and the layer; no PDF was rendered).
+  `resolveMapLayout` types every control of a course sheet `control`
+  (`resolve-layout.ts`), `resolveSheet` copies that to the site's
+  `kind`, and the layer splits a course only at a site of kind
+  `map_exchange` (`course/derive.ts`), so `viewOptions.section` finds
+  one part and cuts nothing: the window is the part's, the drawn course
+  is not. The editor's canvas sends the exchange as `map_exchange` and
+  does cut. To be confirmed on a printed page and fixed in
+  `shared/course-maps` (not slice K's K2).
 - **Print warnings stay in the log** (CRS-010 follow-up): only a graphic
   that replaces a control's circle or number fails a print; the other
   warnings (`IMAGE_MISSING` for a logo, `SVG_RASTER`, `NO_FONT`) reach no

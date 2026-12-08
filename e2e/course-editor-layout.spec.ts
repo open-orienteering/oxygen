@@ -1415,6 +1415,7 @@ test.describe("K2: a setter or all-controls map draws what prints", () => {
     await openEditor(page);
     const nameId = nameIdOf(page);
     const f = await fixture();
+    let otherStart: number | null = null;
     try {
       const [s1, s2] = f.setters;
       expect(s1.setter!.controls.length).toBeGreaterThan(0);
@@ -1477,8 +1478,14 @@ test.describe("K2: a setter or all-controls map draws what prints", () => {
       await expect(page.locator(`[data-testid="course-label"][data-site-id="${X.id}"]`)).toHaveCount(0);
       await zoomOnX();
       await expect.poll(() => inkIn(page, box, "purple"), { timeout: 30_000 }).toBe(0);
-      // The selected course is still A for the other modes; the checks badge is of no course here.
+      // The selected course is still A for the other modes.
       expect(new URL(page.url()).searchParams.get("course")).toBe(String(f.a.id));
+      // The on-map description sheet lists the group, under the map's name, as the page's block does.
+      if ((await page.getByTestId("description-sheet").count()) === 0) await page.getByTestId("map-toggle-descriptions").click();
+      const onMap = page.getByTestId("description-sheet");
+      await expect(onMap.getByTestId("desc-title")).toHaveText("Setter 1", { timeout: 15_000 });
+      await expect.poll(async () => sorted(await onMap.getByTestId("desc-row-code").evaluateAll((els) => els.map((el) => el.getAttribute("data-code")!))))
+        .toEqual(sorted(print1.sites.filter((s) => s.kind === "control").map((s) => s.code)));
 
       // A course's setter map prints no course either: its group by code, no legs, no sequence numbers.
       await trpcCall("layout.setterMaps", { courseId: f.a.id, groups: 1 });
@@ -1494,19 +1501,26 @@ test.describe("K2: a setter or all-controls map draws what prints", () => {
       expect(labelsOwn.length).toBeGreaterThan(0);
       for (const text of labelsOwn) expect(codesOwn.has(text), `label ${text} is a code, not a sequence number`).toBe(true);
 
-      // A course's own sheet draws that course only: one start and one finish, as its print job has.
+      // A course's own sheet draws that course only: its start and finish as its print job has, and not a start
+      // of the event that the course does not visit (before K2 every start and finish was drawn).
+      otherStart = (await trpcCall<{ id: number }>("control.create", { status: 4, xpos: X.x + 8, ypos: X.y + 8 })).id;
       const sheetA = (await listRows()).find((r) => r.kind === "course" && r.courseId === f.a.id && r.class === null && r.templateId !== null)!;
       await page.goto(`/${nameId}/course-editor?course=${f.a.id}&mode=layout&sheet=${sheetA.seq}`);
       await editorReady(page);
       await shown(page, sheetA.seq);
       const printA = await printJob(page, nameId, `maps=${sheetA.seq}`);
-      await expect.poll(async () => (await mirrorSites(page)).length, { timeout: 30_000 }).toBeGreaterThan(0);
-      const drawnA = await mirrorSites(page);
-      for (const kind of ["start", "finish", "control"]) {
-        expect(drawnA.filter((s) => s.role === kind).length, `${kind} sites on course A's sheet`).toBe(printA.sites.filter((s) => s.kind === kind).length);
-      }
+      const kinds = (sites: readonly { kind: string }[]) => ["start", "finish", "control"].map((kind) => sites.filter((s) => s.kind === kind).length);
+      await expect.poll(async () => kinds((await mirrorSites(page)).map((s) => ({ kind: s.role }))), { timeout: 30_000, message: "starts, finishes and controls on course A's sheet" })
+        .toEqual(kinds(printA.sites));
+      expect((await mirrorSites(page)).some((s) => s.id === String(otherStart))).toBe(false);
       await expect(legs(page)).not.toHaveCount(0);
+      // The same start is a site of the all-controls map.
+      await page.goto(`/${nameId}/course-editor?course=${f.a.id}&mode=layout&sheet=${allSeq}`);
+      await editorReady(page);
+      await shown(page, allSeq);
+      await expect.poll(async () => (await mirrorSites(page)).some((s) => s.id === String(otherStart)), { timeout: 30_000 }).toBe(true);
     } finally {
+      if (otherStart !== null) await cleanup("control.delete", { id: otherStart });
       await f.drop();
     }
   });

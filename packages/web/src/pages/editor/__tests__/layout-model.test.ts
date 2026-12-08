@@ -95,8 +95,13 @@ describe("Layout model (docs/course-layout.md §2)", () => {
       return layoutRequestOf(e, snapshotOf(e), geometryOf(e, snapshotOf(e))).sites;
     };
     expect(of({ kind: "all_controls" })).toBe("all");
-    expect(of({ kind: "setter", setter: { index: 1, of: 2, controls: [31, 45] } })).toEqual(["31", "45"]);
+    expect(of({ kind: "setter", setter: { index: 1, controls: [31, 45], unassigned: [] } })).toEqual(["31", "45"]);
     expect(of({ kind: "setter", setter: null })).toEqual([]);
+    // A group carries its name for the on-map description sheet (the block's title); nothing else does.
+    const named = { ...sheet(), sheet: { ...sheet().sheet!, kind: "setter", setter: { index: 1, controls: [31], unassigned: [] } } } as EditorSheet;
+    expect(layoutRequestOf(named, snapshotOf(named), geometryOf(named, snapshotOf(named))).sitesTitle).toBe(named.block.title);
+    const whole = { ...sheet(), sheet: { ...sheet().sheet!, kind: "all_controls" } } as EditorSheet;
+    expect(layoutRequestOf(whole, snapshotOf(whole), geometryOf(whole, snapshotOf(whole)))).not.toHaveProperty("sitesTitle");
     expect(of({ kind: "course" })).toBe("course");
     expect(of({ kind: "course", classSeq: 7 })).toBe("course");
     const tpl = sheet("template");
