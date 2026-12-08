@@ -495,8 +495,13 @@ with `sheet` = `PageInput` minus `map` and `geo`.
   (`course_maps.section_index`) reaches `resolveMapLayout { section }`.
   On a course of ≥ 2 parts with the section in range, a NULL window
   centre centres on **that part's** placed controls (the exchange
-  included, `sectionsOf` over the layout's controls typed by the
-  sites' `kind`) and the sheet's `viewOptions.section` draws the part;
+  included, `sectionsOf` over the layout's controls split at those
+  marked `exchange`) and the sheet's `viewOptions.section` draws the part.
+  A course control whose `kind` is `map_exchange` keeps `type: "control"`
+  in the layout (the block and `{controls}` read it as a control) and
+  carries `CourseOverlayControl.exchange`; `courseInputOfLayout` gives its
+  site `kind: "map_exchange"`, the kind the layer splits at
+  (`docs/bugfixes/part-sheet-whole-course.md`). Of a part sheet,
   the description block, its header and `{controls}` stay the whole
   course's (answer 2) and carry a **13.5** row after each exchange
   control (derived from the course's own control rows' `kind`, so a
