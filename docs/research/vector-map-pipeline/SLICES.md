@@ -144,9 +144,9 @@ One list of maps as the only picker, one layout per map, templates as club page 
 | K4b | `layout` in sync, restore and graphics | blocked: K4a |
 | K5a | `page_objects`: table, router, drawing | blocked: K4a |
 | K5b | `page_objects` in sync, dump and graphics | blocked: K4b, K5a |
-| K6 | *Drawn with* on page objects | blocked: K3, K5a |
+| K6 | *Drawn with* on page objects | blocked: K3, K5b |
 | K14 | Class print overrides retired (before K7) | blocked: K6 |
-| K7 | The map owns its layout in the UI; second layout; template scope gone | blocked: K14, K16 |
+| K7 | The map owns its layout in the UI; rows created flat; second layout; template scope gone | blocked: K14, K16 |
 | K8 | Templates API: `club_page_templates`, `clubTemplate`, load and save | blocked: K5b, K13 |
 | K9 | *Load template* gallery | blocked: K7, K8 |
 | K10 | The club's *Map templates* page | blocked: K7, K8 |
@@ -155,7 +155,7 @@ One list of maps as the only picker, one layout per map, templates as club page 
 | K13 | Event-wide overprint sizes | blocked: K5b |
 | K15 | Courses page: paper · scale, bulk *Load template* | blocked: K12 |
 | K16 | `layout-flatten` CLI and migration record | blocked: K5b, K13, K8 |
-| K17 | New rows created flat; leftovers out; guides, showcase | blocked: K15, K10 |
+| K17 | Leftovers out; guides, showcase | blocked: K15, K10 |
 | K-gate | The user's check on the club's instance | manual |
 | K18 | Nothing reads the legacy columns (own release) | blocked: K-gate |
 | K-drop | The drop release | blocked: K18 |
