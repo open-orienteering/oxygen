@@ -114,6 +114,30 @@ where the snapshot puts it, and a course sheet's part (`section`, from
 view draw a part sheet's part as it prints. `courseMap.list` items carry
 `sectionIndex` too, and their `resolved.window` is the part's.
 
+**What the canvas draws** (K2; 11-layout-model §1 item 5). The request
+also says what the sheet prints of the event's controls
+(`LayoutRequest.sites`, `sheetSitesOf`), and `courseLayerRequest`
+(`lib/course-layer-request.ts`; `course-layer.md` §5) builds the course
+layer from it as `resolveSheet` builds the print's:
+
+| Sheet | `sites` | Drawn |
+|---|---|---|
+| all-controls | `"all"` | every placed control by its kind, labelled by code; no structure; `allControls`, `setterMarks`; the `all`-scoped course objects |
+| setter (the event's or a course's) | the group: `sheet.setter.controls` as strings (the public control ids `resolveSheet` answers beside the block; `[]` without a readable group, which draws no site, as it prints) | the group's placed sites by kind (start, finish, 702 and 710 among them), by code; no structure, so no leg and no sequence number; `allControls`, `setterMarks`; *Show names* (§8) on the group; the `all`-scoped course objects |
+| a course's sheet, a part, a class sheet | `"course"` | the course as before, and only it: the sites it visits (crossing and map-issue points stay with the layer), never `allControls` — another course's start or finish is not drawn (`docs/bugfixes/layout-sheet-other-starts.md`) |
+| template view | absent | as before: the previewed course among the visible controls |
+
+A sheet with a group is drawn from the group whatever course the editor
+has selected: the top-bar course's filters (`visible`, the editor's
+`exclude`), its structure, its number offsets, a provisional visit and
+its scoped course objects have no say. The editor counts every setter
+map, a course's too, as a map that prints no course (`canvasViewOf`,
+`lib/editor/maps-list.ts`): no course is highlighted, no variant draw is
+passed (`courseOverride`), the checks badge is empty, and the on-map
+description sheet lists the group's controls (`layoutSiteFilter`), as
+the page's block does. Nothing in `resolveSheet`, the print job or
+`maps.pdf` changed.
+
 ## 2. Layout mode
 
 Entered by the mode switch (`editor-mode-layout`) or a deep link
@@ -211,10 +235,10 @@ reads paper · orientation · scale from the live snapshot.
   { courseId }`, which also gives a template-less sheet its template,
   §6), and on *All controls* *Create the all-controls sheet*
   (`editor-layout-create-all-controls`, `autoSheets { allControls: true }`).
-  A map with a course draws only that course (`filterMode: "course"`),
-  as it prints; a map without one (*All controls*, the event's setter
-  maps) draws every control, as view *All controls* does in Course mode
-  (the canvas of a setter map is K2's). `defaultSheetFor`
+  The canvas draws what the shown map prints (K2, §1 "What the canvas
+  draws"): a course's map only that course, *All controls* every placed
+  control, a setter map its group — whatever course is selected for the
+  other modes. `defaultSheetFor`
   (`lib/editor/frame-fit.ts`, sheets with a template only) is still
   Course mode's *Fit to the map frame* rule (J23, `course-editor.md` §7)
   and the course entry's sheet here.
@@ -1012,9 +1036,9 @@ section's rows); with a setter sheet open its
 controls in code order (`editor-layout-setter-control`,
 `data-control-id`) each with **Move to next setter**
 (`editor-layout-setter-move`; disabled with one sheet). On the canvas
-Layout mode draws every control over an event setter map and the
-course's over a course's (the editor's own layer request, F7's files);
-print, the block and the lists are the group's (Pending, K2).
+Layout mode draws a setter map as it prints (K2, §1 "What the canvas
+draws"): the group's sites by code, no legs — also on a course's setter
+map — and *Show names* on the group only.
 
 **Export ▾ → Setter maps** (§7, `maps.pdf?setter=1`): every setter sheet
 of the event, course seq (the event's last), sort order, seq.
@@ -1043,6 +1067,8 @@ of the event, course seq (the event's last), sort order, seq.
 | unit (web) | `lib/editor/__tests__/maps-list.test.ts` | §2 "The Maps list", "What is shown" (K1): the groups (Setter and Other only when needed), every row once, a course's entry and its nested sheets (own, class, variant courses'), a sheet without a template, the stable keys, the one rule (no pick; a pick under its course; another course picked; the row deleted; a pick lapses, `keptPick`), the arrow-key steps, the canvas view and the Setter maps scope of an entry |
 | unit (web) | `lib/editor/__tests__/state.test.ts` "Layout has no view", `url.test.ts` "Layout has no view", `layout.test.ts` "the paper line", `pages/editor/__tests__/layout-bindings.test.ts` | §2 (K1): entering Layout leaves view All and Class view, the view and class actions do nothing there; no `view` / `class` with `mode=layout`, `layoutAllControls`; the paper line's text shape at the paper's top-left (top-most corner when turned), drawn only when given |
 | E2E | `e2e/course-editor-layout.spec.ts` "K1: the Maps list" | §2 (K1), regression tests for 11-layout-model §1: issue 1 — a setter map, *All controls* and a class map each give way to the next pick and to a course picked in Course mode, a lapsed pick does not come back with its course (A, B, A), the list, the inspector, the top bar and `sheet=` agreeing after every pick; issue 2 — the template view is named, has no current entry, and Back returns to the second sheet and to *Setter 2*; issue 4 — the entries' sheets are exactly `courseMap.list`, a second sheet nested, a course without a sheet (*no map yet*) and a sheet without a template (*no layout*); the top bar (no course picker or view group), the Maps toggle (list out of the DOM, the map wider, remembered over a reload, not in the URL), arrows / Home / End / Enter, one entry in the tab order, Tab leaves, a tool key with the focus on an entry |
+| unit (web) | `lib/__tests__/course-layer-request.test.ts` "a sheet that prints no course is drawn from its own group (K2)", "a course's sheet draws that course only (K2)"; `pages/editor/__tests__/layout-model.test.ts` "what the sheet prints of the controls (K2)"; `lib/editor/__tests__/maps-list.test.ts` | §1 "What the canvas draws" (K2): a group with a course highlighted (its sites only, by code, no structure, `allControls`, `setterMarks`), every kind in the group, the top-bar course's filters ignored, the all-controls sheet, Show names on the group, `all`-scoped objects only, an empty group, `layoutSiteFilter`; a course's sheet without other courses' starts; `sheetSitesOf` per sheet kind; a course's setter map counts as a map that prints no course |
+| E2E | `e2e/course-editor-layout.spec.ts` "K2: a setter or all-controls map draws what prints" | §1 "What the canvas draws", §8 (K2), regression test for 11-layout-model §1 item 5, with course A selected throughout: *All controls* draws the print job's site count and no leg; *Setter 2* draws its group and the code of a control X is purple ink on the canvas; *Setter 1* draws exactly its group (`courseMap.list`'s `setter.controls`), every label a code of `print-job?maps=<seq>`'s sites, no leg, and no ink at X's code; a course's setter map draws its group by code without legs; a course's sheet draws the print job's number of starts, finishes and controls |
 | E2E | `e2e/editor-url.spec.ts` "Layout has no view", `e2e/course-maps.spec.ts`, `e2e/course-editor-status.spec.ts` | §2, §4 (K1): no `view=` in Layout; a `sheet=` of another course wins and `course=` follows; `mode=layout&view=all` opens *All controls*; a class link in Layout shows the course's map; a template link's Back without a map; a second sheet appears nested and shown, *All controls* created from its entry; part 2 of a map exchange picked from the list |
 | E2E | `e2e/course-editor-layout.spec.ts` "Show names on a setter sheet" | §8: the checkbox labels `<code> - <name>` in the preview, is stored, one undo entry, kept by Generate |
 | integration | `auto-templates.test.ts` "the all-controls sheet on demand" | §6, §7: the all-controls sheet on demand (E-pages) |
@@ -1094,10 +1120,6 @@ of the event, course seq (the event's last), sort order, seq.
   puts the block back on the template's spot; a placement that avoids the
   controls is not computed. The all-controls sheet's *creation* still
   takes the busiest key's scale (only *Recalculate* fits one).
-- **A setter sheet on the canvas** (F10, §8): Layout mode draws the
-  map's controls over a setter sheet, not only its group (K2) — the editor's
-  layer request is F7's files (`course-layer-request.ts`, `MapPanel`,
-  `MapViewer`); print and the lists are the group's.
 - **Class sub-rows on the Courses page's overview**: not planned (decided
   in the split); ClassesPage shows no override fields.
 - **Print-preview toggle** (05 §5.12): waits for print profiles.
