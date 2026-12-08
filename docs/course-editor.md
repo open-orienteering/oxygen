@@ -3627,7 +3627,7 @@ whose poll ran meanwhile simply does not conflict (decision log, D10).
 | unit (web) | `pages/editor/__tests__/map-tracks-edit.test.ts`, `map-tracks-tool.test.ts`, `map-tracks-average.test.ts`; the G27 cases of `map-tracks-model.test.ts`, `map-tracks-decimate.test.ts`, `map-tracks-convert.test.ts` | §13 "Split tool" (G32), "GPS tracks: editing" (`map-gps-tracks.md` §5.2, §7) |
 | unit (web) | `lib/editor/__tests__/snap.test.ts` (G28 cases), `pages/editor/__tests__/map-tracks-snap.test.ts`; the G28 cases of `map-tracks-convert.test.ts`, `map-shape-ops.test.ts` | §13 "GPS tracks: junctions", §6.7, §7 |
 | E2E | `e2e/map-gps-tracks.spec.ts` (`chromium`) | §13 "GPS tracks" (G26, G28, G27, G30, G31) |
-| E2E | `e2e/editor-url.spec.ts` (`chromium`) | §1 "URL" (F31) |
+| E2E | `e2e/editor-url.spec.ts` (`chromium`) | §1 "URL" (F31; K1: Layout has no view — no `view=` there, a `sheet=` of another course wins, `mode=layout&view=all` opens *All controls*) |
 | E2E | `e2e/editor-space.spec.ts` (`chromium`) | §2 "The editor fills the window" (F28) |
 | unit (web) | `lib/__tests__/course-overlay-ids.test.ts` | §6.1 (P5) |
 | E2E | `e2e/course-editor-placing.spec.ts` "P5: the pending leg from a just-placed start" (`chromium`) | §6.1 (P5) |

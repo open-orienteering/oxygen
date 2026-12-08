@@ -59,6 +59,11 @@ export interface MapsPick {
   course: number | null;
 }
 
+/** The preference that shows the list (`localStorage`, JSON boolean, open by default; never in the URL). */
+export const MAPS_LIST_KEY = "oxygen.editor.mapsList";
+/** The list's DOM id (`aria-controls` of the top bar's Maps toggle). */
+export const MAPS_LIST_ID = "editor-maps-list";
+
 export const ALL_CONTROLS_KEY = "all-controls";
 export const courseKey = (courseId: number) => `course:${courseId}`;
 const sheetKey = (seq: number) => `sheet:${seq}`;
@@ -171,6 +176,16 @@ export function stepEntry(groups: readonly MapsGroup[], key: string | null, to: 
   const at = key === null ? -1 : keys.indexOf(key);
   if (at < 0) return keys[0];
   return keys[Math.max(0, Math.min(keys.length - 1, at + (to === "down" ? 1 : -1)))];
+}
+
+/**
+ * An entry's name, as the list and the top bar read it: the course's or the stored one; the editor's own words for the
+ * event's maps (`t`: the `editor` namespace's).
+ */
+export function mapsEntryLabel(entry: MapsEntry, t: (key: "mapsSetter" | "viewAll", options?: { n: number }) => string): string {
+  if (entry.label !== null) return entry.label;
+  if (entry.kind === "setter" && entry.setterIndex !== null) return t("mapsSetter", { n: entry.setterIndex });
+  return t("viewAll");
 }
 
 /** How the canvas draws the shown map until K2: a map without a course as view All controls, any other as its course. */

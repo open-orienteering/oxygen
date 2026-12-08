@@ -135,7 +135,7 @@ One list of maps as the only picker, one layout per map, templates as club page 
 
 | Id | Sub-slice | Status |
 |----|-----------|--------|
-| K1 | The Maps list is the only scope; stuck-sheet fix; name in the top bar | in progress: claude/project-thread-7cy2b9 |
+| K1 | The Maps list is the only scope; stuck-sheet fix; name in the top bar | review |
 | K2 | A setter or all-controls map on the canvas draws what prints | blocked: K1 |
 | K3 | Docked rail and panel in Layout mode | blocked: K2 |
 | K4a | `course_maps.layout`: column, read rule, writers follow the row's form | ready |

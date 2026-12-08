@@ -64,7 +64,9 @@ test.describe("Editor URL (F31)", () => {
       await page.reload();
       await editorReady(page);
       await expect(page.getByTestId("editor-mode-layout")).toHaveAttribute("aria-pressed", "true");
-      await expect(page.getByTestId("editor-course-picker")).toHaveValue(String(courseId));
+      // K1: Layout's top bar has the shown map's name, not the course picker; the course is the Maps list's current entry.
+      await expect(page.getByTestId("editor-course-picker")).toHaveCount(0);
+      await expect(page.locator(`[data-testid="editor-maps-entry"][data-key="course:${courseId}"]`)).toHaveAttribute("aria-current", "true", { timeout: 30_000 });
       await expect(page.getByTestId("editor-layout-scope")).toHaveAttribute("data-sheet", String(sheet.seq), { timeout: 30_000 });
       expect(query(page)).toBe(`course=${courseId}&mode=layout&sheet=${sheet.seq}`);
 
@@ -125,6 +127,62 @@ test.describe("Editor URL (F31)", () => {
     await editorReady(page);
     await expect.poll(() => query(page)).toBe("");
     await expect(page.getByTestId("editor-course-picker")).toHaveValue("");
+  });
+
+  // K1 (docs/course-layout.md §2, docs/course-editor.md §1 "URL"): Layout has no view; `sheet=` is the shown map's.
+  test("Layout has no view: view= is never written there, a sheet of another course wins and brings its course, an old view=all link opens All controls", async ({ page }) => {
+    await selectCompetition(page);
+    await ensureCoursesAndMap(page);
+    const nameId = nameIdOf(page);
+    const { id: courseId } = await courseWithClasses();
+    const other = (await trpcCall<{ id: number; parentCourseId?: number | null }[]>("course.list", undefined, false)).find((c) => c.id !== courseId && c.parentCourseId == null)!;
+    const template = await probeTemplate("URL K1");
+    const sheet = await trpcCall<{ seq: number }>("courseMap.create", { kind: "course", courseId, templateId: template.seq, overrides: {}, objects: [] });
+    const entry = (key: string) => page.locator(`[data-testid="editor-maps-entry"][data-key="${key}"]`);
+    try {
+      // Course mode's view All controls, then Layout: All controls is shown and no `view=` is written.
+      await page.goto(`/${nameId}/course-editor?course=${courseId}&view=all`);
+      await editorReady(page);
+      await page.getByTestId("editor-mode-layout").click();
+      await expect(entry("all-controls")).toHaveAttribute("aria-current", "true", { timeout: 30_000 });
+      await expect.poll(() => query(page)).toMatch(new RegExp(`^course=${courseId}&mode=layout(&sheet=\\d+)?$`));
+      // The course's entry: its sheet is the URL's.
+      await entry(`course:${courseId}`).click();
+      await expect.poll(() => query(page)).toBe(`course=${courseId}&mode=layout&sheet=${sheet.seq}`);
+
+      // A link whose sheet is another course's: the sheet wins and `course=` follows it.
+      await page.goto(`/${nameId}/course-editor?course=${other.id}&mode=layout&sheet=${sheet.seq}`);
+      await editorReady(page);
+      await expect(page.getByTestId("editor-layout-scope")).toHaveAttribute("data-sheet", String(sheet.seq), { timeout: 30_000 });
+      await expect(entry(`course:${courseId}`)).toHaveAttribute("aria-current", "true");
+      await expect.poll(() => query(page)).toBe(`course=${courseId}&mode=layout&sheet=${sheet.seq}`);
+
+      // An old link to the all-controls sheet (`view=all`): All controls, and the view leaves the URL.
+      await page.goto(`/${nameId}/course-editor?course=${courseId}&mode=layout&view=all`);
+      await editorReady(page);
+      await expect(entry("all-controls")).toHaveAttribute("aria-current", "true", { timeout: 30_000 });
+      await expect(page.getByTestId("editor-map-name")).toHaveText("All controls");
+      await expect.poll(() => query(page)).toMatch(new RegExp(`^course=${courseId}&mode=layout(&sheet=\\d+)?$`));
+      // Class view's link in Layout: the class is dropped, the course's map is shown.
+      await page.goto(`/${nameId}/course-editor?course=${courseId}&mode=layout&view=class&class=1`);
+      await editorReady(page);
+      await expect(entry(`course:${courseId}`)).toHaveAttribute("aria-current", "true", { timeout: 30_000 });
+      await expect.poll(() => query(page)).toBe(`course=${courseId}&mode=layout&sheet=${sheet.seq}`);
+
+      // A template link without a course: Back has no map to return to, and says so.
+      await page.goto(`/${nameId}/course-editor?mode=layout&template=${template.seq}`);
+      await editorReady(page);
+      await expect(page.getByTestId("editor-map-name")).toHaveAttribute("data-kind", "template", { timeout: 30_000 });
+      await expect(page.getByTestId("editor-map-name")).toHaveText(/^Template: URL K1 \d+$/);
+      await expect(page.locator('[data-testid="editor-maps-entry"][aria-current="true"]')).toHaveCount(0);
+      await page.getByTestId("editor-layout-template-back").click();
+      await expect(page.getByTestId("editor-map-name")).toHaveAttribute("data-kind", "none");
+      await expect(page.getByTestId("editor-layout-no-map")).toBeVisible();
+      await expect.poll(() => query(page)).toBe("mode=layout");
+    } finally {
+      await cleanup("courseMap.delete", { id: sheet.seq });
+      await cleanup("mapTemplate.delete", { id: template.seq });
+    }
   });
 
   test("a template from the URL reloads; an extra template made there opens and is the URL's", async ({ page }) => {

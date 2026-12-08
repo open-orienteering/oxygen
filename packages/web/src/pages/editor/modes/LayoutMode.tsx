@@ -520,7 +520,7 @@ export function useLayoutMode(a: LayoutModeArgs): LayoutMode {
 
   // What `open` and a pick read at the time of the call (both keep their identity: the page's URL effect depends on `open`).
   const now = useRef({ template, shownEntry, selectedCourseId, onPickCourse });
-  now.current = { template, shownEntry, selectedCourseId, onPickCourse };
+  useEffect(() => { now.current = { template, shownEntry, selectedCourseId, onPickCourse }; });
   const open = useCallback((next: LayoutTarget | null) => {
     const n = now.current;
     if (next === null) {

@@ -11,22 +11,7 @@
 
 import { useRef, useState, type KeyboardEvent } from "react";
 import { useTranslation } from "react-i18next";
-import { flatEntries, stepEntry, type MapsEntry, type MapsGroup } from "../../../lib/editor/maps-list";
-
-/** The preference that shows the list (`localStorage`, JSON boolean, open by default; never in the URL). */
-export const MAPS_LIST_KEY = "oxygen.editor.mapsList";
-
-/** The list's DOM id (`aria-controls` of the top bar's Maps toggle). */
-export const MAPS_LIST_ID = "editor-maps-list";
-
-type T = ReturnType<typeof useTranslation<"editor">>["t"];
-
-/** An entry's name, as the list and the top bar read it: the course's or the stored one; the list's own words for the event's maps. */
-export function mapsEntryLabel(entry: MapsEntry, t: T): string {
-  if (entry.label !== null) return entry.label;
-  if (entry.kind === "setter" && entry.setterIndex !== null) return t("mapsSetter", { n: entry.setterIndex });
-  return t("viewAll");
-}
+import { MAPS_LIST_ID, flatEntries, mapsEntryLabel, stepEntry, type MapsEntry, type MapsGroup } from "../../../lib/editor/maps-list";
 
 const STEP: Record<string, "up" | "down" | "home" | "end"> = { ArrowUp: "up", ArrowDown: "down", Home: "home", End: "end" };
 

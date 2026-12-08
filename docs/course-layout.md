@@ -138,10 +138,11 @@ of `courseMap.list` is in it exactly once:
   *no map yet* without one). The entry stands for the course's first own
   sheet (`defaultSheetFor`; a sheet without a template only when the
   course has no other, tagged *no layout*) and reads the course's name.
-  Indented under it, by `sortOrder`, `seq` and under their stored names:
-  the course's other own sheets (a second sheet, the parts of a map
-  exchange), its class sheets (§6) and the sheets of its pre-F8 variant
-  courses.
+  Indented under it, under their stored names and in this order, each
+  by `sortOrder`, `seq`: the course's other own sheets (a second sheet,
+  the parts of a map exchange), its class sheets (§6) and the sheets of
+  its pre-F8 variant courses. A variant course counts as its root: it is
+  no entry, and with one selected the root's entry is shown.
 - **Whole event** (`editor-maps-group-event`): *All controls*, always an
   entry, with or without its sheet.
 - **Setter maps** (`editor-maps-group-setter`, left out when there are
@@ -152,7 +153,8 @@ of `courseMap.list` is in it exactly once:
   sheet whose course is not in the list).
 
 An entry is a button (`editor-maps-entry`; `data-key`, `data-kind`,
-`data-sheet`, `data-course`), the shown one `aria-current="true"`. The
+`data-sheet`, `data-course`; its tag `editor-maps-entry-tag`), the shown
+one `aria-current="true"`. The
 keys are `course:<course seq>` and `all-controls` (stable while their
 sheet is created or deleted) and `sheet:<seq>` for every other row. The
 list is a `<nav>` with headed groups and nested lists; one entry is in
@@ -166,7 +168,10 @@ while it is still in the list and the editor's course is the one it was
 picked under (the entry's own course; for a map without a course, the
 course that was selected when it was picked); otherwise the selected
 course's entry; with no course selected, nothing
-(`editor-layout-no-sheet` reads *No map selected*). Picking an entry
+(`editor-layout-no-sheet` holds `editor-layout-no-map`, *No map
+selected*). Entered from Course mode's view *All controls*, Layout shows
+*All controls* (`setMode` in `EditorPage`), as an old
+`mode=layout&view=all` link does. Picking an entry
 that has a course selects that course for the other modes too (the URL's
 `course=`); *All controls* and the event's setter maps leave the course
 alone. A sheet opened by a write (*Add a sheet*, *Generate*, *Create the
@@ -186,7 +191,8 @@ hides the list (hidden, it leaves the DOM and the map takes the width; a
 never in the URL), and the shown map's name (`editor-map-name`,
 `data-kind`; *No map selected* without one), which stays when the list
 is hidden. Variant ▾ (`editor-view-variant`) stays beside the name when
-the shown map's course has variations (F8). A line above the paper's
+the shown map prints a course that has variations (F8; not on *All
+controls*, a setter map or a template). A line above the paper's
 top-left corner on the canvas (`editor-layout-paper-line`, UI layer)
 reads paper · orientation · scale from the live snapshot.
 
@@ -1026,6 +1032,10 @@ of the event, course seq (the event's last), sort order, seq.
 | E2E | `e2e/course-editor-layout.spec.ts` "F11: description sheets", `e2e/courses.spec.ts` "Export → Description sheets…" | the dialog from Export ▾ and from the Courses page's menu → `…_descriptions.pdf` with one A4 page per class (`course-print.md` §9.1) |
 | integration | `packages/api/src/__tests__/integration/auto-templates.test.ts` | §6 (`autoSheets`, key sync, class sheets, tokens), §7 `maps.pdf?classes=`; the migration backfill |
 | integration | `packages/api/src/__tests__/integration/setter-maps.test.ts` "Show names" | §8 Show names: `saveLayout` stores, keeps and drops `overrides.controlNames` on setter sheets, never on the all-controls or a course sheet; Recalculate and Generate keep it; the print path's view options and site names |
+| unit (web) | `lib/editor/__tests__/maps-list.test.ts` | §2 "The Maps list", "What is shown" (K1): the groups (Setter and Other only when needed), every row once, a course's entry and its nested sheets (own, class, variant courses'), a sheet without a template, the stable keys, the one rule (no pick; a pick under its course; another course picked; the row deleted), the arrow-key steps, the canvas view and the Setter maps scope of an entry |
+| unit (web) | `lib/editor/__tests__/state.test.ts` "Layout has no view", `url.test.ts` "Layout has no view", `layout.test.ts` "the paper line", `pages/editor/__tests__/layout-bindings.test.ts` | §2 (K1): entering Layout leaves view All and Class view, the view and class actions do nothing there; no `view` / `class` with `mode=layout`, `layoutAllControls`; the paper line's text shape at the paper's top-left (top-most corner when turned), drawn only when given |
+| E2E | `e2e/course-editor-layout.spec.ts` "K1: the Maps list" | §2 (K1), regression tests for 11-layout-model §1: issue 1 — a setter map, *All controls* and a class map each give way to the next pick and to a course picked in Course mode, the list, the inspector, the top bar and `sheet=` agreeing after every pick; issue 2 — the template view is named, has no current entry, and Back returns to the second sheet and to *Setter 2*; issue 4 — the entries' sheets are exactly `courseMap.list`, a second sheet nested, a course without a sheet (*no map yet*) and a sheet without a template (*no layout*); the top bar (no course picker or view group), the Maps toggle (list out of the DOM, the map wider, remembered over a reload, not in the URL), arrows / Home / End / Enter, one entry in the tab order, Tab leaves, a tool key with the focus on an entry |
+| E2E | `e2e/editor-url.spec.ts` "Layout has no view", `e2e/course-maps.spec.ts`, `e2e/course-editor-status.spec.ts` | §2, §4 (K1): no `view=` in Layout; a `sheet=` of another course wins and `course=` follows; `mode=layout&view=all` opens *All controls*; a class link in Layout shows the course's map; a template link's Back without a map; a second sheet appears nested and shown, *All controls* created from its entry; part 2 of a map exchange picked from the list |
 | E2E | `e2e/course-editor-layout.spec.ts` "Show names on a setter sheet" | §8: the checkbox labels `<code> - <name>` in the preview, is stored, one undo entry, kept by Generate |
 | integration | `auto-templates.test.ts` "the all-controls sheet on demand" | §6, §7: the all-controls sheet on demand (E-pages) |
 | unit (web) | `lib/editor/__tests__/layout-href.test.ts` | §2, §7: the editor URL for a sheet and the retired page links |
