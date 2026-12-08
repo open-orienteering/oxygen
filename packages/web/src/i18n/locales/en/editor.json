@@ -805,5 +805,6 @@
   "layoutPaperInfoTemplate": "The paper, margin and overprint sizes of every map made on this template.",
   "layoutTemplateInfo": "A template holds what follows the paper: the frame, headers and graphics. Its objects are locked on a map and edited in the template.",
   "layoutBlockInfo": "The control description printed on the page. Drag it on the page to move it.",
-  "layoutOnPageInfo": "The objects on this page, and anything on it that needs a look before printing."
+  "layoutOnPageInfo": "The objects on this page, and anything on it that needs a look before printing.",
+  "layoutGraphics": "Graphics"
 }

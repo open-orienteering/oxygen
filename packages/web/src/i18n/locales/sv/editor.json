@@ -805,5 +805,6 @@
   "layoutPaperInfoTemplate": "Papper, marginal och banpåtryckets mått för alla kartor som görs på den här mallen.",
   "layoutTemplateInfo": "En mall håller det som följer papperet: ramen, rubriker och grafik. Mallens objekt är låsta på en karta och redigeras i mallen.",
   "layoutBlockInfo": "Kontrollbeskrivningen som skrivs ut på sidan. Dra den på sidan för att flytta den.",
-  "layoutOnPageInfo": "Objekten på sidan och sådant på den som behöver ses över före utskrift."
+  "layoutOnPageInfo": "Objekten på sidan och sådant på den som behöver ses över före utskrift.",
+  "layoutGraphics": "Grafik"
 }

@@ -152,7 +152,7 @@ test.describe("Course editor layout (docs/course-layout.md)", () => {
       await editorReady(page);
       await expect(page.getByTestId("editor-layout-scope")).toHaveAttribute("data-sheet", String(sheet.seq));
 
-      // J8: `I` opens the picker beside the rail; upload there; a tile's Place button arms the click.
+      // J8, K3: `I` opens the graphics library in the panel; upload there; a tile's Place button arms the click.
       await page.getByTestId("editor-layout-tool-I").click();
       await expect(page.getByTestId("editor-layout-image-hint")).toBeVisible();
       const uploaded = waitForTrpc(page, "graphics.upload");
@@ -1875,6 +1875,56 @@ test.describe("K3: docked rail and panel", () => {
       await expect.poll(() => page.evaluate(() => !!document.fullscreenElement)).toBe(false);
       await expectDocked(page);
       await expectFitted(page, "out of fullscreen");
+    } finally {
+      await f.drop();
+    }
+  });
+
+  test("the graphics library is a panel section while I is armed: first in the panel, clear of the page, there in fullscreen; under the list in a narrow window", async ({ page }) => {
+    await openEditor(page);
+    const nameId = nameIdOf(page);
+    const f = await fixture();
+    const library = page.getByTestId("editor-layout-graphics");
+    const clearOfPage = async () => {
+      const [g, v] = [(await library.boundingBox())!, await boxOf(page, "map-viewer")];
+      expect(g.x >= v.x + v.width - 1 || g.x + g.width <= v.x + 1, "the library beside the canvas, not over it").toBe(true);
+    };
+    try {
+      await page.goto(`/${nameId}/course-editor?course=${f.a.id}&mode=layout`);
+      await editorReady(page);
+      await expect(page.getByTestId("editor-layout-scope")).toHaveAttribute("data-scope", "sheet", { timeout: 30_000 });
+      await expect(library).toHaveCount(0);
+
+      // `I`: one library, a section of the panel, first in it; the upload and the hint are its own.
+      await page.getByTestId("editor-layout-tool-I").click();
+      await expect(page.getByTestId("editor-layout-panel").locator('section[data-testid="editor-layout-graphics"]')).toBeVisible();
+      await expect(library).toHaveCount(1);
+      expect((await sections(page))[0]).toBe("editor-layout-graphics");
+      await expect(title(page, "editor-layout-graphics")).toContainText("Graphics");
+      await expect(library.getByTestId("editor-layout-image-hint")).toBeVisible();
+      await expect(library.getByTestId("editor-layout-graphic-upload")).toHaveCount(1);
+      await clearOfPage();
+      await expectDocked(page);
+      // Another tool: the section is gone.
+      await page.getByTestId("editor-layout-tool-V").click();
+      await expect(library).toHaveCount(0);
+
+      // In fullscreen it is inside the fullscreen element (a popover on the body was not).
+      await page.getByTestId("map-panel").getByRole("button", { name: /^(enter )?fullscreen$/i }).first().click();
+      await expect.poll(() => page.evaluate(() => !!document.fullscreenElement), { timeout: 10_000 }).toBe(true);
+      await page.getByTestId("editor-layout-tool-I").click();
+      await expect(library).toBeVisible();
+      expect(await library.evaluate((el) => !!document.fullscreenElement?.contains(el))).toBe(true);
+      await clearOfPage();
+      await page.evaluate(() => document.exitFullscreen());
+      await expect.poll(() => page.evaluate(() => !!document.fullscreenElement)).toBe(false);
+
+      // A narrow window with the list open has no panel: the library stands under the list.
+      await page.setViewportSize({ width: 800, height: 720 });
+      await expect(page.getByTestId("editor-layout-panel")).toHaveCount(0);
+      await expect(page.getByTestId("editor-layout-notices").locator('section[data-testid="editor-layout-graphics"]')).toBeVisible();
+      await clearOfPage();
+      expect((await boxOf(page, "map-viewer")).width).toBeGreaterThanOrEqual(288);
     } finally {
       await f.drop();
     }

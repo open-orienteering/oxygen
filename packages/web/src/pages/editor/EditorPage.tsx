@@ -3247,8 +3247,8 @@ export function EditorPage() {
   // docked beside the canvas, so the in-map strip holds nothing but the hidden test mirror.
   const docked = state.mode === "layout" && !isMobile;
   const errorLine = errorMsg && <span data-testid="editor-error" className={`${docked ? "px-2.5 py-1 border-b border-slate-100" : "pointer-events-auto w-64 bg-white/95 rounded px-1.5"} text-[11px] text-red-600`}>{errorMsg}</span>;
-  // A narrow window: the open Maps list takes the panel's place (the Maps toggle brings the panel back); the notices
-  // and the error line, which are the panel's, then stand under the list. Never over the page.
+  // A narrow window: the open Maps list takes the panel's place (the Maps toggle brings the panel back); the notices,
+  // the error line and `I`'s graphics library, which are the panel's, then stand under the list. Never over the page.
   const panelShown = docked && !(narrow && mapsOpen);
   const notices = (queueNode || noticeNode || externalNode) && (
     <div className="shrink-0 flex flex-col gap-2 p-2 border-b border-slate-100 [&>div]:!w-full">{queueNode}{noticeNode}{externalNode}</div>
@@ -3257,15 +3257,15 @@ export function EditorPage() {
     <aside data-testid="editor-layout-panel" aria-label={t("layoutPanel")} className="w-64 shrink-0 min-h-0 flex flex-col border-l border-slate-200 bg-white">
       {notices}
       {errorLine}
-      <Inspector docked>{layoutMode.inspector}</Inspector>
+      <Inspector docked>{layoutMode.graphics}{layoutMode.inspector}</Inspector>
     </aside>
   ) : undefined;
   const leftDock = docked ? (
     <div className="flex min-h-0 shrink-0">
-      {panelShown || !(notices || errorLine) ? mapsList : (
-        <div data-testid="editor-layout-notices" className="w-56 shrink-0 min-h-0 flex flex-col border-r border-slate-200 bg-white [&>nav]:flex-1 [&>nav]:border-r-0">
+      {panelShown || !(notices || errorLine || layoutMode.graphics) ? mapsList : (
+        <div data-testid="editor-layout-notices" className="w-56 shrink-0 min-h-0 flex flex-col border-r border-slate-200 bg-white text-xs [&>nav]:flex-1 [&>nav]:border-r-0">
           {mapsList}
-          <div className="shrink-0 flex flex-col border-t border-slate-200">{notices}{errorLine}</div>
+          <div className="shrink min-h-0 max-h-[60%] overflow-y-auto flex flex-col border-t border-slate-200">{notices}{errorLine}{layoutMode.graphics}</div>
         </div>
       )}
       {layoutMode.rail}
@@ -3275,7 +3275,7 @@ export function EditorPage() {
     <div className="flex gap-2 h-full min-h-0 items-stretch">
       {objectsDom}
       {/* Field mode has no tool rail: it plans nothing new from the desk (§9); the keys still arm the tools. */}
-      {state.mode === "layout" ? layoutMode.rail : state.mode === "map" ? mapMode.rail : !fieldMode && <ToolRail
+      {state.mode === "map" ? mapMode.rail : !fieldMode && <ToolRail
         tool={state.tool}
         onTool={(key) => {
           if (key === "V") exitTool();
@@ -3303,7 +3303,7 @@ export function EditorPage() {
         {externalNode}
         {classNotice}
         <Inspector>
-          {state.mode === "layout" ? layoutMode.inspector : state.mode === "map" ? mapMode.inspector : <>
+          {state.mode === "map" ? mapMode.inspector : <>
           {fieldMode ? (
             <InspectorSection title={t("fieldControls")} testId="editor-inspector-field" aside={selectedCourse?.name}>{fieldSection}</InspectorSection>
           ) : (
