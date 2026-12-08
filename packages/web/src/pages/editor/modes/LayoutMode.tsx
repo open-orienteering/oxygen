@@ -599,18 +599,20 @@ export function useLayoutMode(a: LayoutModeArgs): LayoutMode {
         <SheetActions sheet={data.sheet} templateSeq={data.template.seq} siblings={siblings} courseName={a.course?.name ?? null}
           canEdit={canEdit} versions={versions} writes={writes} client={client} run={run} record={record} onOpen={open} />
       ) : null}
+      templateExtra={data ? (
+        <>
+          <TemplateKeySection template={data.template} sheets={sheets.data ?? []} canEdit={canEdit} writes={writes} run={run} record={record} onOpen={open}
+            sheetCourse={data.sheet?.kind === "course" && data.sheet.classSeq === null ? data.sheet.courseSeq : null} />
+          <ClubTemplatesSection template={data.template} canEdit={canEdit} run={run} onOpen={open} />
+        </>
+      ) : null}
     />
-    {data && (
-      <TemplateKeySection template={data.template} sheets={sheets.data ?? []} canEdit={canEdit} writes={writes} run={run} record={record} onOpen={open}
-        sheetCourse={data.sheet?.kind === "course" && data.sheet.classSeq === null ? data.sheet.courseSeq : null} />
-    )}
     {data?.sheet?.kind === "course" && data.sheet.courseSeq !== null && (
       <ClassOverridesSection courseSeq={data.sheet.courseSeq} canEdit={canEdit} run={run} record={record} />
     )}
     <SetterSection scope={setterScope} scopeName={setterScope === null ? null : a.courses?.find((c) => c.id === setterScope)?.name ?? null}
       rows={sheets.data ?? []} openSheet={data?.sheet?.seq ?? null}
       canEdit={canEdit} versions={versions} writes={writes} run={run} record={record} onOpen={open} />
-    {data && <ClubTemplatesSection template={data.template} canEdit={canEdit} run={run} onOpen={open} />}
     </div>
   );
 

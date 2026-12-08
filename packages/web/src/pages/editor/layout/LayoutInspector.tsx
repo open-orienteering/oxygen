@@ -1,10 +1,12 @@
 /**
- * Layout mode's inspector sections (docs/course-layout.md §2; 08 §5.2 "in
- * Layout mode the template/sheet properties"): the sheet or template
- * (the template link, print scale, block, page and appearance in
- * template scope; which sheet is the Maps list's to choose, K1), the selection's properties, the scope's objects with
- * the sheet's validation issues (`validate.ts` codes). The graphics
- * library opens beside the rail's `I` (J8, `LayoutRail`).
+ * Layout mode's panel sections (docs/course-layout.md §2 "Inspector"; K3), the same five for a map and for a
+ * template: **Paper** (a map: its name and actions, the print scale; a template: paper, orientation, scale, margin
+ * and the overprint sizes), **Template** (the way into the map's template and the count of its locked objects; a
+ * template: its name and actions; nested in both, the template key and the club's templates), **Control
+ * description** (shown or not, the cell size), **Selection** (the selected object's properties) and **On this
+ * page** (the scope's objects and the sheet's validation issues, `validate.ts` codes). Which map is shown is the
+ * Maps list's to choose (K1). Each section's explanation is behind its info button (`InspectorSection` `info`).
+ * The graphics library opens beside the rail's `I` (J8, `LayoutRail`).
  */
 
 import type { ReactNode } from "react";
@@ -61,13 +63,15 @@ export function LayoutInspector(p: {
   sheetActions: ReactNode;
   /** Template scope: new / delete (`TemplateActions`). */
   templateActions: ReactNode;
+  /** The Template section's nested sections, both scopes: the template key and the club's templates. */
+  templateExtra: ReactNode;
   canEdit: boolean;
 }) {
   const { t } = useTranslation("editor");
   const { data, snap } = p;
   if (!data || !snap) {
     return (
-      <InspectorSection title={t("layoutSheet")} testId="editor-layout-sheet">
+      <InspectorSection title={t("layoutPaper")} testId="editor-layout-sheet">
         {p.loading ? (
           <p data-testid="editor-layout-loading" className="px-2.5 pb-2 text-[11px] text-slate-500">{t("layoutLoading")}</p>
         ) : (
@@ -80,19 +84,18 @@ export function LayoutInspector(p: {
   const settings = snap.settings;
   const patchSettings = (s: Partial<MapTemplateSettings>) => p.onPatch({ settings: { ...settings, ...s } });
   const o = p.selectedObject;
+  const paperLine = `${snap.paper === "custom" ? t("layoutPaperCustom") : snap.paper} · ${snap.orientation === "landscape" ? t("layoutLandscape") : t("layoutPortrait")}`;
   return (
     <>
-      <InspectorSection title={template ? t("layoutTemplate") : t("layoutSheet")} testId="editor-layout-sheet"
-        aside={template ? data.template.name : data.sheet?.name}>
+      {/* Paper: what the page is. On a map the paper is the template's, read in the header (until K7). */}
+      <InspectorSection title={t("layoutPaper")} testId="editor-layout-sheet" aside={template ? undefined : paperLine}
+        info={template
+          ? <><p>{t("layoutPaperInfoTemplate")}</p><p>{p.courseName ? t("layoutPreviewWith", { course: p.courseName }) : t("layoutPreviewNone")}</p></>
+          : <p>{t("layoutPaperInfo")}</p>}>
         <div className="px-2.5 pb-2 space-y-1.5" data-testid="editor-layout-scope" data-scope={data.scope} data-sheet={data.sheet?.seq ?? ""} data-section={data.sheet?.sectionIndex ?? ""} data-template={data.template.seq}>
           {template ? (
             <>
               {p.coarse && <p data-testid="editor-layout-desktop-note" className="text-[11px] text-amber-700">{t("layoutDesktopOnly")}</p>}
-              <p className="text-[11px] text-slate-500">{p.courseName ? t("layoutPreviewWith", { course: p.courseName }) : t("layoutPreviewNone")}</p>
-              {p.canEdit && (
-                <TextField label={t("layoutTemplateName")} value={snap.templateName} testId="editor-layout-template-name"
-                  onCommit={(v) => { const name = v.trim(); if (name && name !== snap.templateName) p.onPatch({ templateName: name }); }} />
-              )}
               <label className="flex items-center justify-between gap-2 text-[11px] text-slate-500">
                 <span>{t("layoutPaper")}</span>
                 <select data-testid="editor-layout-paper-size" value={snap.paper} onChange={(e) => p.onPatch({ paper: e.target.value })}
@@ -109,18 +112,8 @@ export function LayoutInspector(p: {
                   <option value="landscape">{t("layoutLandscape")}</option>
                 </select>
               </label>
-              {p.templateActions}
             </>
-          ) : (
-            <>
-              <button type="button" data-testid="editor-layout-edit-template" onClick={() => p.onOpen({ template: data.template.seq })}
-                className="text-[11px] text-purple-700 hover:underline cursor-pointer">
-                {t("layoutEditTemplate", { name: data.template.name })}
-              </button>
-              {p.lockedCount > 0 && <p data-testid="editor-layout-locked" className="text-[11px] text-slate-500">{t("layoutTemplateLocked", { count: p.lockedCount })}</p>}
-              {p.sheetActions}
-            </>
-          )}
+          ) : p.sheetActions}
           <NumberField label={t("layoutPrintScale")} value={snap.printScale} min={500} max={100_000} step={500} testId="editor-layout-print-scale"
             onCommit={(v) => p.onPatch({ printScale: Math.round(v) })} />
           {template && (
@@ -131,11 +124,6 @@ export function LayoutInspector(p: {
                 patchSettings({ printMarginMm: v, mapFrame: { x: f.x + d, y: f.y + d, width: Math.max(10, f.width - 2 * d), height: Math.max(10, f.height - 2 * d) } });
               }} />
           )}
-          <label className="flex items-center gap-1.5 text-[11px] text-slate-500">
-            <input type="checkbox" data-testid="editor-layout-description-visible" checked={snap.description.visible}
-              onChange={(e) => p.onPatch({ description: { ...snap.description, visible: e.target.checked } })} />
-            {t("layoutDescriptionVisible")}
-          </label>
           {namesSheet(data) && (
             <label className="flex items-center gap-1.5 text-[11px] text-slate-500">
               <input type="checkbox" data-testid="editor-layout-control-names" checked={snap.controlNames}
@@ -143,8 +131,6 @@ export function LayoutInspector(p: {
               {t("showNames")}
             </label>
           )}
-          <NumberField label={t("layoutCellSize")} value={snap.description.cellSizeMm} min={3} max={15} step={0.5} testId="editor-layout-cell-size"
-            onCommit={(v) => p.onPatch({ description: { ...snap.description, cellSizeMm: v } })} />
           {template && (
             <div className="pt-1 space-y-1 border-t border-slate-100">
               <p className="text-[11px] font-medium text-slate-600">{t("layoutAppearance")}</p>
@@ -163,12 +149,47 @@ export function LayoutInspector(p: {
           )}
         </div>
       </InspectorSection>
-      <InspectorSection title={t("selection")} testId="editor-layout-selection-panel">
-        <div className="px-2.5 pb-2 space-y-1.5" data-testid="editor-layout-selected" data-kind={p.selection?.kind ?? ""} data-object-id={o?.id ?? ""}>
-          {p.selection?.kind === "frame" && (
-            <p className="text-[11px] text-slate-500">{template ? t("layoutFrameTemplate") : t("layoutFrameHint")}</p>
+      {/* Template: which one the page is made on, and the way into it; the template's own name and actions in its view. */}
+      <InspectorSection title={t("layoutTemplate")} testId="editor-layout-template" aside={template ? undefined : data.template.name}
+        info={<><p>{t("layoutTemplateInfo")}</p>{!template && p.lockedCount > 0 && <p>{t("layoutTemplateLocked", { count: p.lockedCount })}</p>}</>}>
+        <div className="px-2.5 pb-2 space-y-1.5">
+          {template ? (
+            <>
+              {p.canEdit && (
+                <TextField label={t("layoutTemplateName")} value={snap.templateName} testId="editor-layout-template-name"
+                  onCommit={(v) => { const name = v.trim(); if (name && name !== snap.templateName) p.onPatch({ templateName: name }); }} />
+              )}
+              {p.templateActions}
+            </>
+          ) : (
+            <div className="flex items-baseline justify-between gap-2">
+              <button type="button" data-testid="editor-layout-edit-template" onClick={() => p.onOpen({ template: data.template.seq })}
+                className="min-w-0 truncate text-left text-[11px] text-purple-700 hover:underline cursor-pointer">
+                {t("layoutEditTemplate", { name: data.template.name })}
+              </button>
+              {p.lockedCount > 0 && <span data-testid="editor-layout-locked" data-count={p.lockedCount} className="shrink-0 text-[11px] text-slate-400">{t("layoutLocked", { count: p.lockedCount })}</span>}
+            </div>
           )}
-          {p.selection?.kind === "description" && <p className="text-[11px] text-slate-500">{t("layoutDescription")}</p>}
+        </div>
+        {p.templateExtra}
+      </InspectorSection>
+      {/* Control description: the block on the page (its place is dragged on the page). */}
+      <InspectorSection title={t("layoutBlock")} testId="editor-layout-block" info={<p>{t("layoutBlockInfo")}</p>}>
+        <div className="px-2.5 pb-2 space-y-1.5">
+          <label className="flex items-center gap-1.5 text-[11px] text-slate-500">
+            <input type="checkbox" data-testid="editor-layout-description-visible" checked={snap.description.visible}
+              onChange={(e) => p.onPatch({ description: { ...snap.description, visible: e.target.checked } })} />
+            {t("layoutBlockShow")}
+          </label>
+          <NumberField label={t("layoutCellSize")} value={snap.description.cellSizeMm} min={3} max={15} step={0.5} testId="editor-layout-cell-size"
+            onCommit={(v) => p.onPatch({ description: { ...snap.description, cellSizeMm: v } })} />
+        </div>
+      </InspectorSection>
+      <InspectorSection title={t("selection")} testId="editor-layout-selection-panel"
+        info={<><p>{template ? t("layoutFrameTemplate") : t("layoutFrameHint")}</p><p>{t("layoutDescription")}</p></>}>
+        <div className="px-2.5 pb-2 space-y-1.5" data-testid="editor-layout-selected" data-kind={p.selection?.kind ?? ""} data-object-id={o?.id ?? ""}>
+          {p.selection?.kind === "frame" && <p className="text-[11px] font-medium text-slate-600">{t("layoutSelFrame")}</p>}
+          {p.selection?.kind === "description" && <p className="text-[11px] font-medium text-slate-600">{t("layoutSelBlock")}</p>}
           {!p.selection && <p className="text-[11px] text-slate-400">{t("nothingSelected")}</p>}
           {o && <ObjectProperties o={o} t={t} purple={p.purple} onPatch={(patch) => p.onObject(o.id, patch)} />}
           {o && (() => {
@@ -196,7 +217,7 @@ export function LayoutInspector(p: {
           )}
         </div>
       </InspectorSection>
-      <InspectorSection title={t("layoutObjects")} testId="editor-layout-objects" aside={String(p.editable.length)}>
+      <InspectorSection title={t("layoutOnPage")} testId="editor-layout-objects" aside={String(p.editable.length)} info={<p>{t("layoutOnPageInfo")}</p>}>
         <ul className="px-2.5 pb-2 space-y-0.5">
           {p.editable.length === 0 && <li className="text-[11px] text-slate-400">{t("layoutNoObjects")}</li>}
           {p.editable.map((obj) => (

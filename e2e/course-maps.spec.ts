@@ -215,7 +215,7 @@ test.describe("the Courses page and Layout mode (E-pages)", () => {
     await page.getByTestId("editor-layout-sheet-name").fill("E2E sheet");
     await page.getByTestId("editor-layout-sheet-name").press("Enter");
     await renamed;
-    await expect(page.getByTestId("editor-layout-sheet").getByText("E2E sheet").first()).toBeVisible();
+    await expect(page.getByTestId("editor-layout-sheet").getByTestId("editor-layout-sheet-name")).toHaveValue("E2E sheet");
 
     // Add a second sheet on the same template: it opens; the Maps list has it indented under its course (K1), shown.
     const courseEntry = page.locator(`[data-testid="editor-maps-entry"][data-key="course:${courseId}"]`);

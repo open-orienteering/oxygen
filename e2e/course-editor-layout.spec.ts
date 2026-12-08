@@ -1672,4 +1672,136 @@ test.describe("K3: docked rail and panel", () => {
       await cleanup("mapTemplate.delete", { id: template.seq });
     }
   });
+
+  /** A fixture course some class runs, with a sheet (made on the fixture's template when it has none): its map shows *Classes*. */
+  async function classCourse(f: { sheet: (input: Record<string, unknown>) => Promise<number> }): Promise<{ id: number }> {
+    for (const c of await rootCourses()) {
+      const classes = await trpcCall<{ seq: number }[]>("layout.classOverrides", { courseId: c.id }, false);
+      if (classes.length === 0) continue;
+      if (!(await listRows()).some((r) => r.kind === "course" && r.courseId === c.id && r.class === null && r.templateId !== null)) await f.sheet({ kind: "course", courseId: c.id });
+      return c;
+    }
+    throw new Error("no fixture course with a class");
+  }
+
+  const FIVE = ["editor-layout-sheet", "editor-layout-template", "editor-layout-block", "editor-layout-selection-panel", "editor-layout-objects"];
+  /** The panel's sections from the top: those of the inspector that are inside no other section. */
+  const sections = (page: Page): Promise<string[]> => page.getByTestId("editor-layout-panel").getByTestId("editor-inspector")
+    .evaluate((el) => [...el.querySelectorAll("section[data-testid]")].filter((s) => !s.parentElement?.closest("section")).map((s) => s.getAttribute("data-testid")!));
+  const title = (page: Page, id: string): Locator => page.getByTestId(`${id}-toggle`);
+  /** Each of `ids` is inside the section `section`. */
+  async function expectIn(page: Page, section: string, ids: readonly string[]): Promise<void> {
+    for (const id of ids) await expect(page.getByTestId(section).getByTestId(id), `${id} in ${section}`).toHaveCount(1);
+  }
+
+  test("the panel's sections: Paper, Template, Control description, Selection, On this page, each field in its own; a template the same five; no map, Paper alone", async ({ page }) => {
+    await openEditor(page);
+    const nameId = nameIdOf(page);
+    const f = await fixture();
+    try {
+      const shown = await classCourse(f);
+      await page.goto(`/${nameId}/course-editor?course=${shown.id}&mode=layout`);
+      await editorReady(page);
+      await expect(page.getByTestId("editor-layout-scope")).toHaveAttribute("data-scope", "sheet", { timeout: 30_000 });
+      // A course's map: the five, then Classes and Setter maps as before.
+      await expect.poll(() => sections(page)).toEqual([...FIVE, "editor-layout-classes", "editor-layout-setter"]);
+      for (const [id, text] of [[FIVE[0], "Paper"], [FIVE[1], "Template"], [FIVE[2], "Control description"], [FIVE[3], "Selection"], [FIVE[4], "On this page"]] as const) {
+        await expect(title(page, id)).toContainText(text);
+      }
+      await expectIn(page, FIVE[0], ["editor-layout-scope", "editor-layout-sheet-actions", "editor-layout-sheet-name", "editor-layout-print-scale"]);
+      await expectIn(page, FIVE[1], ["editor-layout-edit-template", "editor-layout-template-key", "editor-layout-club"]);
+      await expectIn(page, FIVE[2], ["editor-layout-description-visible", "editor-layout-cell-size"]);
+      await expectIn(page, FIVE[3], ["editor-layout-selected"]);
+      await expectIn(page, FIVE[4], ["editor-layout-issues"]);
+      // The paper is read in the Paper header: the template's, not a field here.
+      await expect(title(page, FIVE[0])).toContainText("A4");
+      await expect(title(page, FIVE[0])).toContainText("Portrait");
+      await expect(page.getByTestId(FIVE[0]).getByTestId("editor-layout-paper-size")).toHaveCount(0);
+      // The block's switch is the Control description section's own.
+      await page.getByTestId("editor-layout-description-visible").check();
+      await expect(page.getByTestId("editor-layout-state")).toHaveAttribute("data-description", /"visible":true/);
+
+      // The template: the same five; paper, margin and sizes under Paper, the name and the actions under Template.
+      await page.getByTestId("editor-layout-edit-template").click();
+      await expect(page.getByTestId("editor-layout-scope")).toHaveAttribute("data-scope", "template", { timeout: 30_000 });
+      await expect.poll(async () => (await sections(page)).slice(0, 5)).toEqual(FIVE);
+      expect(await sections(page)).not.toContain("editor-layout-classes");
+      await expectIn(page, FIVE[0], ["editor-layout-scope", "editor-layout-paper-size", "editor-layout-orientation", "editor-layout-print-scale", "editor-layout-margin", "editor-layout-circle"]);
+      await expectIn(page, FIVE[1], ["editor-layout-template-name", "editor-layout-template-actions", "editor-layout-template-key", "editor-layout-club"]);
+      await expectIn(page, FIVE[2], ["editor-layout-description-visible", "editor-layout-cell-size"]);
+      await expectIn(page, FIVE[4], ["editor-layout-issues"]);
+
+      // A course with no map: Paper alone says so and offers to make one.
+      const rows = await listRows();
+      const bare = (await rootCourses()).find((c) => !rows.some((r) => r.kind === "course" && r.courseId === c.id));
+      expect(bare, "a fixture course without a map").toBeTruthy();
+      await page.goto(`/${nameId}/course-editor?course=${bare!.id}&mode=layout`);
+      await editorReady(page);
+      await expect(page.getByTestId(FIVE[0]).getByTestId("editor-layout-no-sheet")).toBeVisible({ timeout: 30_000 });
+      await expect(title(page, FIVE[0])).toContainText("Paper");
+      for (const id of FIVE.slice(1)) await expect(page.getByTestId(id)).toHaveCount(0);
+    } finally {
+      await f.drop();
+    }
+  });
+
+  test("explanations under info buttons: closed on load and after a reload, one per section; a click opens the text, and a collapsed section with it", async ({ page }) => {
+    await openEditor(page);
+    const nameId = nameIdOf(page);
+    const f = await fixture();
+    const panel = page.getByTestId("editor-layout-panel");
+    const texts = panel.locator('[data-testid$="-info-text"]');
+    const closed = async (ids: readonly string[]) => {
+      for (const id of ids) await expect(page.getByTestId(`${id}-info`), `${id}-info`).toHaveAttribute("aria-expanded", "false");
+      await expect(texts).toHaveCount(0);
+    };
+    try {
+      const shown = await classCourse(f);
+      await page.goto(`/${nameId}/course-editor?course=${shown.id}&mode=layout`);
+      await editorReady(page);
+      await expect(page.getByTestId("editor-layout-scope")).toHaveAttribute("data-scope", "sheet", { timeout: 30_000 });
+      await closed([...FIVE, "editor-layout-classes"]);
+      // No sentence of explanation stands in the panel: the frame's hint is under Selection's button even with the frame selected.
+      await expect(panel).not.toContainText("A class may print");
+      const frame = await pageToPaperOf(page, { x: 8, y: 8, width: 194, height: 281 });
+      await clickMap(page, await toPage(page, frame({ x: 100, y: 150 })));
+      await expect(page.getByTestId("editor-layout-selected")).toHaveAttribute("data-kind", "frame");
+      await expect(page.getByTestId("editor-layout-selected")).toContainText("Map frame");
+      await expect(panel).not.toContainText("drag it");
+
+      // A click opens the text under the header; the button names what it opens.
+      const info = page.getByTestId("editor-layout-selection-panel-info");
+      await info.click();
+      await expect(info).toHaveAttribute("aria-expanded", "true");
+      const text = page.getByTestId("editor-layout-selection-panel-info-text");
+      await expect(text).toContainText("drag it to align the map");
+      expect(await info.getAttribute("aria-controls")).toBe(await text.getAttribute("id"));
+      await info.click();
+      await expect(text).toHaveCount(0);
+
+      // On a collapsed section the button opens the section too.
+      await title(page, FIVE[2]).click();
+      await expect(page.getByTestId(FIVE[2])).toHaveAttribute("data-open", "false");
+      await page.getByTestId(`${FIVE[2]}-info`).click();
+      await expect(page.getByTestId(FIVE[2])).toHaveAttribute("data-open", "true");
+      await expect(page.getByTestId(`${FIVE[2]}-info-text`)).toBeVisible();
+      await expect(page.getByTestId("editor-layout-cell-size")).toBeVisible();
+
+      // Not remembered: a reload shows them closed again.
+      await page.reload();
+      await editorReady(page);
+      await expect(page.getByTestId("editor-layout-scope")).toHaveAttribute("data-scope", "sheet", { timeout: 30_000 });
+      await closed([...FIVE, "editor-layout-classes"]);
+
+      // The template's view: "Previewed with …" is under Paper's button.
+      await page.getByTestId("editor-layout-edit-template").click();
+      await expect(page.getByTestId("editor-layout-scope")).toHaveAttribute("data-scope", "template", { timeout: 30_000 });
+      await closed(FIVE);
+      await expect(panel).not.toContainText("Previewed");
+      await page.getByTestId(`${FIVE[0]}-info`).click();
+      await expect(page.getByTestId(`${FIVE[0]}-info-text`)).toContainText("Previewed with");
+    } finally {
+      await f.drop();
+    }
+  });
 });
