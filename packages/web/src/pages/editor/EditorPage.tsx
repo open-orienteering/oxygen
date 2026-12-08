@@ -3344,6 +3344,7 @@ export function EditorPage() {
           filterMode={(state.mode === "layout" ? layoutMode.courseOnly : state.hideOthers || (state.view === "class" && !!classLayout)) && selectedCourse && courseView ? "course" : "all"}
           defaultShowDescriptions={!isMobile}
           descriptionsAllControls
+          hideDescriptions={state.mode === "layout"}
           toolbar={toolbar}
           mapOverlay={overlay}
           bottomPanel={profilePanel}

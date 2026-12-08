@@ -56,6 +56,11 @@ export interface MapPanelPublicProps {
    * editor, where descriptions matter before a course is picked.
    */
   descriptionsAllControls?: boolean;
+  /**
+   * No on-map description sheet and no switch for it (the course editor's Layout mode, K3: the page's own block
+   * is the description there). The switch's state is kept for when this is lifted.
+   */
+  hideDescriptions?: boolean;
   /** Show only controls belonging to the highlighted course (when a course is highlighted) */
   filterMode?: "all" | "course" | "single-control";
   /** Show completion status overlay on controls */
@@ -138,6 +143,7 @@ function MapPanelImpl({
   fitToControls = false,
   defaultShowDescriptions = false,
   descriptionsAllControls = false,
+  hideDescriptions = false,
   filterMode: externalFilterMode,
   showCompletion = false,
   onCompletionToggle,
@@ -525,7 +531,7 @@ function MapPanelImpl({
             onClick={() => setShowOnlyRelevant((v) => !v)}
           />
         )}
-        {(highlightedCourseNamesList.length > 0 || descriptionsAllControls) && (
+        {!hideDescriptions && (highlightedCourseNamesList.length > 0 || descriptionsAllControls) && (
           <ToolbarButton
             testId="map-toggle-descriptions"
             icon={<IconDescriptions />}
@@ -716,7 +722,7 @@ function MapPanelImpl({
           }}
           initialFitControls={fitToControls}
           focusControlIds={focusControlIds}
-          showDescriptions={showDescriptions}
+          showDescriptions={showDescriptions && !hideDescriptions}
           descriptionsAllControls={descriptionsAllControls}
           allControlsTitle={descriptionsAllControls ? t("allControls") : undefined}
           eventName={eventName}

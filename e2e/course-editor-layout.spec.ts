@@ -1484,12 +1484,22 @@ test.describe("K2: a setter or all-controls map draws what prints", () => {
       await expect.poll(() => inkIn(page, box, "purple"), { timeout: 30_000 }).toBe(0);
       // The selected course is still A for the other modes.
       expect(new URL(page.url()).searchParams.get("course")).toBe(String(f.a.id));
-      // The on-map description sheet lists the group, under the map's name, as the page's block does.
-      if ((await page.getByTestId("description-sheet").count()) === 0) await page.getByTestId("map-toggle-descriptions").click();
-      const onMap = page.getByTestId("description-sheet");
-      await expect(onMap.getByTestId("desc-title")).toHaveText("Setter 1", { timeout: 15_000 });
-      await expect.poll(async () => sorted(await onMap.getByTestId("desc-row-code").evaluateAll((els) => els.map((el) => el.getAttribute("data-code")!))))
-        .toEqual(sorted(print1.sites.filter((s) => s.kind === "control").map((s) => s.code)));
+      // K3: Layout mode has no on-map description sheet and no switch for it (the page's own block is the
+      // description there); the switch's state is kept for the other modes.
+      await expect(page.getByTestId("description-sheet")).toHaveCount(0);
+      await expect(page.getByTestId("map-toggle-descriptions")).toHaveCount(0);
+      await page.getByTestId("editor-mode-course").click();
+      const toggle = page.getByTestId("map-toggle-descriptions");
+      await expect(toggle).toBeVisible();
+      if ((await page.getByTestId("description-sheet").count()) === 0) await toggle.click();
+      await expect(page.getByTestId("description-sheet")).toBeVisible({ timeout: 15_000 });
+      await page.getByTestId("editor-mode-layout").click();
+      await shown(page, f.setters[0].seq);
+      await expect(page.getByTestId("description-sheet")).toHaveCount(0);
+      await page.getByTestId("editor-mode-course").click();
+      await expect(page.getByTestId("description-sheet")).toBeVisible({ timeout: 15_000 });
+      await page.getByTestId("editor-mode-layout").click();
+      await shown(page, f.setters[0].seq);
 
       // A course's setter map prints no course either: its group by code, no legs, no sequence numbers.
       await trpcCall("layout.setterMaps", { courseId: f.a.id, groups: 1 });

@@ -98,7 +98,7 @@ import {
   pillHalfWidth,
 } from "../lib/course-leg-labels";
 import { useMediaQuery } from "../hooks/useMediaQuery";
-import { courseLayerRequest, layoutSiteFilter, PROVISIONAL_SITE_ID, sheetCrossings, sheetExchanges, type LayoutRequest, type ProvisionalVisit } from "../lib/course-layer-request";
+import { courseLayerRequest, PROVISIONAL_SITE_ID, sheetCrossings, sheetExchanges, type LayoutRequest, type ProvisionalVisit } from "../lib/course-layer-request";
 import { course } from "@oxygen/shared";
 import { dragLegShapes, type LegClimbOf } from "../lib/editor/leg-length";
 import { outlinePoints, vertexRule } from "../lib/editor/geometry-edit";
@@ -2749,19 +2749,17 @@ export function MapViewer({
     // positioned control; otherwise there is no sheet.
     const allControlsMode = descriptionsAllControls && activeCourses.length === 0;
     if (activeCourses.length === 0 && !allControlsMode) return null;
-    // K2: on a setter map the on-map sheet lists the map's group, as the page's block does.
-    const inGroup = layoutSiteFilter(editorLayout);
     return renderDescriptionSheet(
       symbolScale,
       containerSize.w,
       containerSize.h,
       activeCourses,
-      inGroup ? controls.filter((c) => inGroup(c.id)) : controls,
+      controls,
       allControlsMode,
-      inGroup ? editorLayout?.sitesTitle ?? allControlsTitle : allControlsTitle,
+      allControlsTitle,
       { eventName, mapScale: mapScale ?? null },
     );
-  }, [showDescriptions, editorHideCourse, descriptionsAllControls, allControlsTitle, symbolScale, containerSize, courses, highlightCourseName, controls, eventName, mapScale, editorLayout]);
+  }, [showDescriptions, editorHideCourse, descriptionsAllControls, allControlsTitle, symbolScale, containerSize, courses, highlightCourseName, controls, eventName, mapScale]);
 
   // ─── Scale bar ─────────────────────────────────────────
 
