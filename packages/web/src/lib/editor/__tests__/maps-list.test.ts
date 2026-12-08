@@ -145,7 +145,9 @@ describe("Layout mode's Maps list (course-layout.md §2; K1)", () => {
   it("the canvas and the Setter maps scope follow the shown map", () => {
     expect(canvasViewOf(entryOf(groups, ALL_CONTROLS_KEY))).toBe("all");
     expect(canvasViewOf(entryOf(groups, "sheet:17"))).toBe("all");
-    expect(canvasViewOf(entryOf(groups, "sheet:18"))).toBe("course");
+    // K2: a course's setter map prints no course either.
+    expect(canvasViewOf(entryOf(groups, "sheet:18"))).toBe("all");
+    expect(canvasViewOf(entryOf(groups, "sheet:13"))).toBe("course");
     expect(canvasViewOf(entryOf(groups, courseKey(1)))).toBe("course");
     expect(canvasViewOf(null)).toBe("course");
     expect(setterScopeOfEntry(entryOf(groups, ALL_CONTROLS_KEY))).toBeNull();

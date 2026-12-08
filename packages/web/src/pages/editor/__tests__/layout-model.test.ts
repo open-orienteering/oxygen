@@ -88,6 +88,21 @@ describe("Layout model (docs/course-layout.md §2)", () => {
     expect(layoutRequestOf(tpl, snapshotOf(tpl), geometryOf(tpl, snapshotOf(tpl))).section).toBeUndefined();
   });
 
+  it("what the sheet prints of the controls (K2): every control on All controls, the group on a setter sheet, the course on a course's sheet, nothing said for a template", () => {
+    const of = (over: object) => {
+      const s = sheet();
+      const e = { ...s, sheet: { ...s.sheet!, ...over } } as EditorSheet;
+      return layoutRequestOf(e, snapshotOf(e), geometryOf(e, snapshotOf(e))).sites;
+    };
+    expect(of({ kind: "all_controls" })).toBe("all");
+    expect(of({ kind: "setter", setter: { index: 1, of: 2, controls: [31, 45] } })).toEqual(["31", "45"]);
+    expect(of({ kind: "setter", setter: null })).toEqual([]);
+    expect(of({ kind: "course" })).toBe("course");
+    expect(of({ kind: "course", classSeq: 7 })).toBe("course");
+    const tpl = sheet("template");
+    expect(layoutRequestOf(tpl, snapshotOf(tpl), geometryOf(tpl, snapshotOf(tpl)))).not.toHaveProperty("sites");
+  });
+
   it("controlNames (course-layout.md §8): a setter sheet's override is in the snapshot and the layer request; an all-controls or course sheet or a template never", () => {
     const named = (kind: string, on: boolean) => {
       const s = sheet();

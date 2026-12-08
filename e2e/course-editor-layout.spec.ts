@@ -1073,15 +1073,44 @@ test.describe("F12: a legacy map-anchored white-out is a course object (docs/cou
 
 // K1 (docs/course-layout.md §2 "The Maps list", "What is shown"; research 11-layout-model §1 issues 1, 2, 4): one docked
 // list is the only chooser of what Layout shows. Its own describe at the end of the file.
+// ─── K1, K2: the Maps list and what its maps draw ────────────────────────────
+
+type MapRow = { seq: number; kind: string; courseId: number | null; class: { seq: number } | null; templateId: number | null; setter: { index: number; controls: number[] } | null };
+const listRows = () => trpcCall<MapRow[]>("courseMap.list", undefined, false);
+const rootCourses = async () => (await trpcCall<{ id: number; name: string; parentCourseId?: number | null }[]>("course.list", undefined, false)).filter((c) => c.parentCourseId == null);
+const entry = (page: Page, key: string): Locator => page.locator(`[data-testid="editor-maps-entry"][data-key="${key}"]`);
+const entryOfSheet = (page: Page, seq: number): Locator => page.locator(`[data-testid="editor-maps-entry"][data-sheet="${seq}"]`);
+
+/** Two courses with a sheet each on one template, the event's two setter maps, the all-controls sheet. */
+async function fixture() {
+  const [a, b] = await rootCourses();
+  const template = await probeTemplate("K1");
+  const made: number[] = [];
+  const sheet = async (input: Record<string, unknown>) => {
+    const row = await trpcCall<{ seq: number }>("courseMap.create", { templateId: template.seq, overrides: {}, objects: [], ...input });
+    made.push(row.seq);
+    return row.seq;
+  };
+  for (const c of [a, b]) {
+    if (!(await listRows()).some((r) => r.kind === "course" && r.courseId === c.id && r.class === null && r.templateId !== null)) await sheet({ kind: "course", courseId: c.id });
+  }
+  if (!(await listRows()).some((r) => r.kind === "all_controls")) await sheet({ kind: "all_controls" });
+  await trpcCall("layout.setterMaps", { groups: 2 });
+  const setters = (await listRows()).filter((r) => r.kind === "setter" && r.courseId === null).sort((x, y) => x.setter!.index - y.setter!.index);
+  return {
+    a, b, template, setters, sheet,
+    drop: async () => {
+      for (const r of await listRows()) if (r.kind === "setter") await cleanup("courseMap.delete", { id: r.seq });
+      for (const seq of made) await cleanup("courseMap.delete", { id: seq });
+      await cleanup("mapTemplate.delete", { id: template.seq });
+    },
+  };
+}
+
 test.describe("K1: the Maps list", () => {
   desktopOnly();
 
-  type Row = { seq: number; kind: string; courseId: number | null; class: { seq: number } | null; templateId: number | null; setter: { index: number } | null };
-  const listRows = () => trpcCall<Row[]>("courseMap.list", undefined, false);
-  const rootCourses = async () => (await trpcCall<{ id: number; name: string; parentCourseId?: number | null }[]>("course.list", undefined, false)).filter((c) => c.parentCourseId == null);
   const entries = (page: Page): Locator => page.getByTestId("editor-maps-entry");
-  const entry = (page: Page, key: string): Locator => page.locator(`[data-testid="editor-maps-entry"][data-key="${key}"]`);
-  const entryOfSheet = (page: Page, seq: number): Locator => page.locator(`[data-testid="editor-maps-entry"][data-sheet="${seq}"]`);
   const paperLine = (page: Page): Locator => page.getByTestId("editor-tool-layer").getByTestId("editor-layout-paper-line");
 
   /** `entry` is the one shown map: the list's current entry, the inspector's sheet and the top bar's name agree. */
@@ -1095,32 +1124,6 @@ test.describe("K1: the Maps list", () => {
     await expect(page.getByTestId("editor-map-name")).toHaveText((await shown.locator("span").first().innerText()).trim());
     await expect(page.getByTestId("editor-map-name")).toHaveAttribute("data-kind", "map");
     await expect.poll(() => new URL(page.url()).searchParams.get("sheet")).toBe(seq);
-  }
-
-  /** Two courses with a sheet each on one template, the event's two setter maps, the all-controls sheet. */
-  async function fixture() {
-    const [a, b] = await rootCourses();
-    const template = await probeTemplate("K1");
-    const made: number[] = [];
-    const sheet = async (input: Record<string, unknown>) => {
-      const row = await trpcCall<{ seq: number }>("courseMap.create", { templateId: template.seq, overrides: {}, objects: [], ...input });
-      made.push(row.seq);
-      return row.seq;
-    };
-    for (const c of [a, b]) {
-      if (!(await listRows()).some((r) => r.kind === "course" && r.courseId === c.id && r.class === null && r.templateId !== null)) await sheet({ kind: "course", courseId: c.id });
-    }
-    if (!(await listRows()).some((r) => r.kind === "all_controls")) await sheet({ kind: "all_controls" });
-    await trpcCall("layout.setterMaps", { groups: 2 });
-    const setters = (await listRows()).filter((r) => r.kind === "setter" && r.courseId === null).sort((x, y) => x.setter!.index - y.setter!.index);
-    return {
-      a, b, template, setters, sheet,
-      drop: async () => {
-        for (const r of await listRows()) if (r.kind === "setter") await cleanup("courseMap.delete", { id: r.seq });
-        for (const seq of made) await cleanup("courseMap.delete", { id: seq });
-        await cleanup("mapTemplate.delete", { id: template.seq });
-      },
-    };
   }
 
   test("issue 1, the stuck sheet: a setter map, All controls and a class map each give way to the next pick, and to a course picked in Course mode", async ({ page }) => {
@@ -1372,6 +1375,137 @@ test.describe("K1: the Maps list", () => {
       await page.getByTestId("editor-maps-toggle").click();
       await expect(page.getByTestId("editor-maps-list")).toBeVisible();
       await expectShown(page, entry(page, "all-controls"));
+    } finally {
+      await f.drop();
+    }
+  });
+});
+
+// K2 (docs/course-layout.md §1 "What the canvas draws", §8; 11-layout-model §1 item 5): a map that prints no course is
+// drawn from its own group, whatever course the editor has selected.
+test.describe("K2: a setter or all-controls map draws what prints", () => {
+  desktopOnly();
+
+  type MirrorSite = { id: string; role: string; x: number; y: number; label: string | null; labelAt: Pt | null };
+  /** The GL course layer's sites as the canvas draws them (the hidden DOM mirror). */
+  const mirrorSites = (page: Page): Promise<MirrorSite[]> =>
+    page.locator('[data-testid="course-layer"] [data-testid="course-site"]').evaluateAll((els) => els.map((el) => ({
+      id: el.getAttribute("data-site-id")!, role: el.getAttribute("data-role")!,
+      x: Number(el.getAttribute("data-x")), y: Number(el.getAttribute("data-y")),
+      label: el.querySelector('[data-testid="course-label"]')?.getAttribute("data-text") ?? null,
+      labelAt: el.querySelector('[data-testid="course-label"]')
+        ? { x: Number(el.querySelector('[data-testid="course-label"]')!.getAttribute("data-x")), y: Number(el.querySelector('[data-testid="course-label"]')!.getAttribute("data-y")) }
+        : null,
+    })));
+  const legs = (page: Page): Locator => page.locator('[data-testid="course-layer"] [data-testid="course-leg"]');
+  type PrintSite = { id: string; code: string; kind: string };
+  type PrintJob = { sheets: { course: { structure: unknown; sites: PrintSite[]; viewOptions: Record<string, unknown> } }[] };
+  const printJob = async (page: Page, nameId: string, query: string): Promise<PrintJob["sheets"][number]["course"]> => {
+    const res = await page.request.get(`/api/maps/${nameId}/print-job?${query}`);
+    expect(res.ok(), `print-job?${query}`).toBe(true);
+    return ((await res.json()) as PrintJob).sheets[0].course;
+  };
+  const sorted = (xs: readonly (string | number)[]) => xs.map(String).sort();
+  const shown = async (page: Page, seq: number) => {
+    await expect(page.getByTestId("editor-layout-scope")).toHaveAttribute("data-sheet", String(seq), { timeout: 30_000 });
+    await viewSettled(page);
+  };
+
+  test("the event's setter maps, All controls and a course's setter map: the sites, labels and legs of the print job, not the selected course's", async ({ page }) => {
+    await openEditor(page);
+    const nameId = nameIdOf(page);
+    const f = await fixture();
+    try {
+      const [s1, s2] = f.setters;
+      expect(s1.setter!.controls.length).toBeGreaterThan(0);
+      expect(s2.setter!.controls.length).toBeGreaterThan(0);
+      const allSeq = (await listRows()).find((r) => r.kind === "all_controls")!.seq;
+
+      // All controls, with course A selected: every site of the print job, no leg of A.
+      await page.goto(`/${nameId}/course-editor?course=${f.a.id}&mode=layout&sheet=${allSeq}`);
+      await editorReady(page);
+      await shown(page, allSeq);
+      const printAll = await printJob(page, nameId, "allControls=1");
+      expect(printAll.structure).toBeNull();
+      await expect.poll(async () => (await mirrorSites(page)).length, { timeout: 30_000 }).toBe(printAll.sites.length);
+      await expect(legs(page)).toHaveCount(0);
+      const all = await mirrorSites(page);
+
+      // X: the control of setter 2's group that stands most alone, so the place of its code holds no other control's ink.
+      const group2 = new Set(s2.setter!.controls.map(String));
+      const alone = (s: MirrorSite) => Math.min(...all.filter((o) => o.id !== s.id).map((o) => Math.hypot(o.x - s.x, o.y - s.y)));
+      const candidates = all.filter((s) => group2.has(s.id) && s.role === "control");
+      expect(candidates.length).toBeGreaterThan(0);
+      const X = candidates.reduce((best, s) => (alone(s) > alone(best) ? s : best));
+      expect(alone(X), "the fixture has a control far enough from its neighbours").toBeGreaterThan(10);
+      // Both setter maps look at X (a window without a stored centre follows its group and could leave X off the page).
+      for (const s of [s1, s2]) await trpcCall("courseMap.update", { id: s.seq, windowCenter: { x: X.x, y: X.y } });
+      const zoomOnX = async () => {
+        const c = await toPage(page, X);
+        await page.mouse.move(c.x, c.y);
+        for (let i = 0; i < 3; i++) await page.mouse.wheel(0, -200);
+        await viewSettled(page);
+      };
+
+      // Setter 2 holds X: it is a site and its code is purple ink on the canvas.
+      await page.goto(`/${nameId}/course-editor?course=${f.a.id}&mode=layout&sheet=${s2.seq}`);
+      await editorReady(page);
+      await shown(page, s2.seq);
+      await expect.poll(async () => sorted((await mirrorSites(page)).map((s) => s.id)), { timeout: 30_000 }).toEqual(sorted(s2.setter!.controls));
+      // The probe is the place of X's code: the fixture map has control rings of its own, so a circle proves nothing.
+      const at = (await mirrorSites(page)).find((s) => s.id === X.id)!.labelAt!;
+      expect(Math.hypot(at.x - X.x, at.y - X.y)).toBeLessThan(alone(X) / 2);
+      const box = { minX: at.x - 1.5, maxX: at.x + 1.5, minY: at.y - 1.5, maxY: at.y + 1.5 };
+      await zoomOnX();
+      await expect.poll(() => inkIn(page, box, "purple"), { timeout: 30_000 }).toBeGreaterThan(5);
+
+      // Setter 1 does not: its sites are its own group's, labelled by code as the print job's, with no leg of course A —
+      // and nothing is drawn at X (before K2 every control of the event was).
+      await page.goto(`/${nameId}/course-editor?course=${f.a.id}&mode=layout&sheet=${s1.seq}`);
+      await editorReady(page);
+      await shown(page, s1.seq);
+      await expect.poll(async () => sorted((await mirrorSites(page)).map((s) => s.id)), { timeout: 30_000 }).toEqual(sorted(s1.setter!.controls));
+      const print1 = await printJob(page, nameId, `maps=${s1.seq}`);
+      expect(print1.structure).toBeNull();
+      expect(print1.viewOptions).toMatchObject({ allControls: true, setterMarks: true, labelMode: "code" });
+      const codes1 = new Set(print1.sites.map((s) => s.code));
+      const labels1 = (await mirrorSites(page)).filter((s) => s.label !== null).map((s) => s.label!);
+      expect(labels1.length).toBeGreaterThan(0);
+      for (const text of labels1) expect(codes1.has(text), `label ${text} is a code of the print job's sites`).toBe(true);
+      expect((await mirrorSites(page)).length).toBe(print1.sites.length);
+      await expect(legs(page)).toHaveCount(0);
+      await expect(page.locator(`[data-testid="course-label"][data-site-id="${X.id}"]`)).toHaveCount(0);
+      await zoomOnX();
+      await expect.poll(() => inkIn(page, box, "purple"), { timeout: 30_000 }).toBe(0);
+      // The selected course is still A for the other modes; the checks badge is of no course here.
+      expect(new URL(page.url()).searchParams.get("course")).toBe(String(f.a.id));
+
+      // A course's setter map prints no course either: its group by code, no legs, no sequence numbers.
+      await trpcCall("layout.setterMaps", { courseId: f.a.id, groups: 1 });
+      const own = (await listRows()).find((r) => r.kind === "setter" && r.courseId === f.a.id)!;
+      await page.goto(`/${nameId}/course-editor?course=${f.a.id}&mode=layout&sheet=${own.seq}`);
+      await editorReady(page);
+      await shown(page, own.seq);
+      await expect.poll(async () => sorted((await mirrorSites(page)).map((s) => s.id)), { timeout: 30_000 }).toEqual(sorted(own.setter!.controls));
+      await expect(legs(page)).toHaveCount(0);
+      const printOwn = await printJob(page, nameId, `maps=${own.seq}`);
+      const codesOwn = new Set(printOwn.sites.map((s) => s.code));
+      const labelsOwn = (await mirrorSites(page)).filter((s) => s.label !== null).map((s) => s.label!);
+      expect(labelsOwn.length).toBeGreaterThan(0);
+      for (const text of labelsOwn) expect(codesOwn.has(text), `label ${text} is a code, not a sequence number`).toBe(true);
+
+      // A course's own sheet draws that course only: one start and one finish, as its print job has.
+      const sheetA = (await listRows()).find((r) => r.kind === "course" && r.courseId === f.a.id && r.class === null && r.templateId !== null)!;
+      await page.goto(`/${nameId}/course-editor?course=${f.a.id}&mode=layout&sheet=${sheetA.seq}`);
+      await editorReady(page);
+      await shown(page, sheetA.seq);
+      const printA = await printJob(page, nameId, `maps=${sheetA.seq}`);
+      await expect.poll(async () => (await mirrorSites(page)).length, { timeout: 30_000 }).toBeGreaterThan(0);
+      const drawnA = await mirrorSites(page);
+      for (const kind of ["start", "finish", "control"]) {
+        expect(drawnA.filter((s) => s.role === kind).length, `${kind} sites on course A's sheet`).toBe(printA.sites.filter((s) => s.kind === kind).length);
+      }
+      await expect(legs(page)).not.toHaveCount(0);
     } finally {
       await f.drop();
     }

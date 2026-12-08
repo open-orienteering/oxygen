@@ -196,9 +196,13 @@ export function mapsEntryLabel(entry: MapsEntry, t: (key: "mapsSetter" | "viewAl
   return t("viewAll");
 }
 
-/** How the canvas draws the shown map until K2: a map without a course as view All controls, any other as its course. */
+/**
+ * Whether the shown map prints a course (K2): a setter map — a course's too — and a map without a course print none,
+ * so nothing of the editor's course is drawn with them (no highlighted course, checks, scoped course objects); the
+ * sites are the sheet's own group (`LayoutRequest.sites`).
+ */
 export function canvasViewOf(entry: MapsEntry | null): "course" | "all" {
-  return entry && entry.course === null ? "all" : "course";
+  return entry && (entry.course === null || entry.kind === "setter") ? "all" : "course";
 }
 
 /** The scope *Setter maps* generates for (§8): the shown map's course, the event for a map without one or with nothing shown. */
