@@ -820,7 +820,7 @@ lines drawn by the library; images DeviceRGB in `cmyk`.
 | `print/__tests__/course-pages.test.ts` (G13) | §4.5, §8.2 (G13): `renderCoursePages`, determinism, copies, yielding |
 | `print/__tests__/prepared-document.test.ts` (G13) | `prepareDocument`: decode once per key, the last two kept, a concurrent decode shared, a failed one forgotten; `objectsNear` by extent plus margin |
 | `packages/shared/src/__tests__/sheet-rows.test.ts` (G13) | §4.6, §5 (G13): print rows per class, variant and setter sheet |
-| `packages/shared/src/__tests__/resolve-sheet.test.ts` (in the API as `course-print-sheet.test.ts` until G13) | `resolveSheet`: paper / frame / window / tilt, structure and roles, unique sites, label offsets, extras, authored gaps from the structure only (start and finish rows, no GeoJSON, E6), description block / hidden, all-controls, free order, the event's auto cuts off on the view options (D17) |
+| `packages/shared/src/__tests__/resolve-sheet.test.ts` (in the API as `course-print-sheet.test.ts` until G13) | `resolveSheet`: paper / frame / window / tilt, structure and roles, unique sites, label offsets, extras, authored gaps from the structure only (start and finish rows, no GeoJSON, E6), description block / hidden, all-controls, free order, the event's auto cuts off on the view options (D17); "part sheets of a map exchange" (§5.2): the exchange a `map_exchange` site, each part's drawn sites and numbers through the course layer |
 | `packages/shared/src/__tests__/resolve-layout.test.ts` "course sites", "layoutCourseEnds" (E6; the API's `course-map-layout.test.ts` until G13) | §5.2 (E6): course sites and ends from the structure |
 | `packages/api/src/__tests__/integration/course-maps.test.ts` "creates, duplicates and applies…", "resolveSheet: a template previewed…" (E6; E-pages read both through `resolveSheet`, `previewLayout` gone) | a course with no structure and no GeoJSON resolves start → controls → finish (the event's first start / finish) and its description rows; a template alone resolves centred on the map origin |
 | `packages/api/src/__tests__/integration/course-print.test.ts` | §7, §8: the vector print path end to end on the fixture map |
@@ -1054,7 +1054,7 @@ selection, order, copies and set of caps for both routes.
 
 ```ts
 interface PrintJob {
-  version: 9;                       // PRINT_JOB_VERSION; a host refuses another (1: G15, no patch; 2: before J5's image passes; 3: before J13's translucent band; 4: before the SVG windows; 5: before J15's knockout images; 6: before J18's hidden circles and numbers and J19's outline cuts; 7: before J21/J22's keep clear of cut-outs; 8: before control names on setter sheets)
+  version: 10;                      // PRINT_JOB_VERSION; a host refuses another (1: G15, no patch; 2: before J5's image passes; 3: before J13's translucent band; 4: before the SVG windows; 5: before J15's knockout images; 6: before J18's hidden circles and numbers and J19's outline cuts; 7: before J21/J22's keep clear of cut-outs; 8: before control names on setter sheets; 9: before part sheets kept the exchange's kind)
   document: {
     hash: string;
     rotationCorrectionDeg: number;
@@ -1288,7 +1288,7 @@ downloads from the server already differ (§3.2).
 - *Patch* (G14): the job's own `document.patch` (§8.5), applied by the
   same `prepareDocument` the server's worker runs, so an event's
   corrections print the same on the device; the client composes job
-  version 9 (`DEVICE_PRINT_JOB_VERSION`; J5 raised it to 3, since a
+  version 10 (`DEVICE_PRINT_JOB_VERSION`; J5 raised it to 3, since a
   device built before image passes would print graphics without their
   rotation, opacity or place under upper purple; J13 to 4, since a device
   built before it would print a translucent corridor band as the opaque
@@ -1298,7 +1298,7 @@ downloads from the server already differ (§3.2).
   since a device built before knockout images would print the overlay
   whole over the hatches' openings; J18 and J19 to 7, since a device built
   before them would draw an attached hatch's hidden circle and number and
-  cut by the box instead of the outline the objects now carry; J21 and J22 to 8, since a device built before them would let a flagged region act inside the hatches and draw a flagged white-out over them; control names (2026-12-07) to 9, since a device built before them would print a setter sheet's labels without the names, `course-layer.md` §3.5). A job stored offline at an older version reads as not stored and
+  cut by the box instead of the outline the objects now carry; J21 and J22 to 8, since a device built before them would let a flagged region act inside the hatches and draw a flagged white-out over them; control names (2026-12-07) to 9, since a device built before them would print a setter sheet's labels without the names, `course-layer.md` §3.5; part sheets (2026-12-08) to 10, since a job stored before them holds a map exchange's part sheet with the exchange as a plain control site and would print the whole course on every part, `docs/bugfixes/part-sheet-whole-course.md`). A job stored offline at an older version reads as not stored and
   is prepared again.
 - *Writer*: `@cantoo/pdf-lib` with fflate's `zlibSync` — pure
   JavaScript, the same code in Node and the browser (§3.2).

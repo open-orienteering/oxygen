@@ -8,4 +8,6 @@
 
 **Tests.** `resolve-sheet.test.ts` "part sheets of a map exchange": the site's kind, each part's drawn sites and numbers (part 2 opens with the exchange's own number), the block on both parts, and no change without a section, without an exchange or on an all-controls sheet. `auto-templates.test.ts` "each part's printed page draws only its part" runs the course layer over the sheets of `buildPrintJob`, the job `maps.pdf` composes.
 
-**Behaviour change.** A course with an exchange whose only sheet is part 1 now prints part 1 only, as the spec says; `EXCHANGE_WITHOUT_SHEET` reports the missing part. The export menu's ensure step (`autoSheets`) creates the missing part sheet before it prints; a direct `maps.pdf` or print-job request does not, and prints the parts that have sheets.
+**Behaviour change.** A course with an exchange whose only sheet is part 1 now prints part 1 only, as the spec says; `EXCHANGE_WITHOUT_SHEET` reports the missing part. The export menu's ensure step (`autoSheets`) creates the missing part sheet before it prints; a direct `maps.pdf` or print-job request does not, and prints the parts that have sheets. The same holds for the variant pages of a part sheet, which take the row's part too.
+
+**Offline print stores.** A stored print job holds resolved sheets, so a device prepared before the fix would keep printing the whole course on each part. `PRINT_JOB_VERSION` and `DEVICE_PRINT_JOB_VERSION` go from 9 to 10: an older stored job reads as not stored and is prepared again.

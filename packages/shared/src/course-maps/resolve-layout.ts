@@ -423,7 +423,7 @@ export function resolveMapLayout(
   let centred = controls;
   if (input.kind === "course" && input.section !== undefined) {
     const placed = controls.filter((c) => c.x !== 0 || c.y !== 0);
-    const parts = sectionsOf(placed, (c) => c.exchange === true);
+    const parts = sectionsOf(placed, (c) => !!c.exchange);
     const part = parts[input.section];
     if (parts.length >= 2 && part) {
       section = input.section;
