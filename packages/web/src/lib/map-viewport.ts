@@ -135,6 +135,26 @@ export function fitMm(
   };
 }
 
+/** A fit the viewer was asked for and gave: what `refitted` needs to give it again at another canvas size. */
+export interface AppliedFit {
+  bounds: { minX: number; minY: number; maxX: number; maxY: number };
+  padding: number;
+  /** The view the fit gave. */
+  viewport: PaperViewport;
+}
+
+/**
+ * The view after the canvas changed size: `fit`'s bounds fitted again in `w` × `h` while `current` is still the view
+ * that fit gave (compared by value: the user has not panned or zoomed since). Null when the view was moved, when
+ * there is no fit, or when the canvas has no size: then nothing moves.
+ */
+export function refitted(fit: AppliedFit | null, current: PaperViewport, w: number, h: number): PaperViewport | null {
+  if (!fit || w <= 0 || h <= 0) return null;
+  const v = fit.viewport;
+  if (current.centreX !== v.centreX || current.centreY !== v.centreY || current.pxPerUm !== v.pxPerUm) return null;
+  return fitMm(fit.bounds, w, h, fit.padding);
+}
+
 /**
  * The view that brings `points` (paper mm) into sight, or null when every one of them already is at least `marginPx`
  * inside the `w` × `h` screen (`toScreen`: the current view's projection): then nothing moves. Otherwise the view is

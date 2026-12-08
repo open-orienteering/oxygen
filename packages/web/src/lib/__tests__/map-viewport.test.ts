@@ -18,6 +18,7 @@ import {
   panBy,
   PAPER_MAX_PX_PER_MM,
   pxPerMapMm,
+  refitted,
   revealView,
   viewportRotationDeg,
   zoomAt,
@@ -227,5 +228,30 @@ describe("revealView: bring points into sight only when they are not (docs/cours
     const out = revealView(vp, [{ x: 0, y: 100 }, { x: 1000, y: 100 }], toScreen, 800, 600, 32)!;
     expect(out.centreX).toBe(500_000);
     expect(out.pxPerUm).toBeCloseTo((600 - 64) / 1_000_000, 9);
+  });
+});
+
+describe("refitted: a fitted view follows the canvas (docs/course-layout.md §1 \"Space\")", () => {
+  const bounds = { minX: 0, minY: -297, maxX: 210, maxY: 0 };
+  const fit = { bounds, padding: 0.04, viewport: fitMm(bounds, 1200, 600, 0.04) };
+
+  it("fits the same bounds again at the new size while the view is still the fit's", () => {
+    // By value: the viewer's state object is not the one remembered.
+    expect(refitted(fit, { ...fit.viewport }, 700, 600)).toEqual(fitMm(bounds, 700, 600, 0.04));
+    const narrow = refitted(fit, { ...fit.viewport }, 300, 600)!;
+    expect(narrow).toEqual(fitMm(bounds, 300, 600, 0.04));
+    expect(narrow.pxPerUm).toBeLessThan(fit.viewport.pxPerUm);
+    expect(narrow.centreX).toBe(fit.viewport.centreX);
+  });
+
+  it("leaves a view the user has panned or zoomed alone", () => {
+    expect(refitted(fit, panBy(fit.viewport, 12, 0), 700, 600)).toBeNull();
+    expect(refitted(fit, { ...fit.viewport, pxPerUm: fit.viewport.pxPerUm * 1.2 }, 700, 600)).toBeNull();
+  });
+
+  it("answers null without a fit or without a canvas", () => {
+    expect(refitted(null, fit.viewport, 700, 600)).toBeNull();
+    expect(refitted(fit, fit.viewport, 0, 600)).toBeNull();
+    expect(refitted(fit, fit.viewport, 700, 0)).toBeNull();
   });
 });

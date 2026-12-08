@@ -23,6 +23,7 @@ import {
   type ViewportContext,
   centreOnGeo,
   centreShiftPx,
+  type AppliedFit,
   fitMm,
   geoToInner,
   geoToMm,
@@ -34,6 +35,7 @@ import {
   mmToInner,
   panBy,
   pxPerMapMm,
+  refitted,
   revealView,
   viewportRotationDeg,
   zoomAt,
@@ -1380,9 +1382,23 @@ export function MapViewer({
     [containerSize, controlMm],
   );
 
+  /** The last `viewRequest.bounds` fit and the view it gave: a view still on it follows the canvas's size. */
+  const appliedFitRef = useRef<AppliedFit | null>(null);
+
   // Re-fit when container size changes (e.g. fullscreen toggle).
   useEffect(() => {
     if (!viewport || containerSize.w === 0 || containerSize.h === 0) return;
+    // A page the editor asked to see whole stays whole when the canvas changes size (a dock opens, the Maps list
+    // hides, fullscreen), as long as the user has not moved the view since and no press is in flight
+    // (docs/course-layout.md §1 "Space"). The bearing is left alone.
+    if (editor && !isPanningRef.current && mouseDownPosRef.current === null) {
+      const again = refitted(appliedFitRef.current, viewport, containerSize.w, containerSize.h);
+      if (again && appliedFitRef.current) {
+        appliedFitRef.current = { ...appliedFitRef.current, viewport: again };
+        setViewport(again);
+        return;
+      }
+    }
     // Course editing is spatial work: opening a selection menu or wrapping
     // the editor toolbar may resize the map by a few pixels, but must never
     // replace the user's current pan/zoom with an automatic fit.
@@ -1428,7 +1444,9 @@ export function MapViewer({
       if (next) setViewport(next);
     } else if (req.bounds) {
       setUserBearing(0);
-      setViewport(fitMm(req.bounds, containerSize.w, containerSize.h, 0.04));
+      const fitted = fitMm(req.bounds, containerSize.w, containerSize.h, 0.04);
+      appliedFitRef.current = { bounds: req.bounds, padding: 0.04, viewport: fitted };
+      setViewport(fitted);
     } else if (req.fit && req.fit.length > 0) {
       const ids = new Set(req.fit);
       fitToControlBounds(controls.filter((c) => ids.has(c.id)), 0.08);

@@ -11,7 +11,7 @@ import { readFile } from "node:fs/promises";
 import { PNG } from "pngjs";
 import { expect, test, type Locator, type Page } from "@playwright/test";
 import { reseed } from "./helpers/reseed";
-import { analysePdf, canvasColourAt, cleanup, clickMap, drag, dragHold, editorReady, geometryOf, inkIn, nameIdOf, openEditor, pageToPaperOf, printed, probeTemplate, toPage, toPaper, trpcCall, viewCentre, viewSettled, statsRow, type Frame } from "./helpers/editor";
+import { analysePdf, canvasColourAt, cleanup, clickMap, drag, dragHold, editorReady, geometryOf, inkIn, nameIdOf, openEditor, pageToPaperOf, paperToPageOf, printed, probeTemplate, toPage, toPaper, trpcCall, viewCentre, viewSettled, statsRow, type Frame } from "./helpers/editor";
 import { migrateLegacySheetObjects } from "./helpers/legacy-objects";
 import { waitForTrpc } from "./helpers/trpc";
 import { type Pt, desktopOnly, courseIdByName } from "./helpers/course-editor-spec";
@@ -1585,6 +1585,91 @@ test.describe("K3: docked rail and panel", () => {
       expect(inspector.x + inspector.width).toBeLessThan(viewer.x + viewer.width);
     } finally {
       await f.drop();
+    }
+  });
+
+  /** The paper's box and the canvas's, both in page px. */
+  async function paperOnScreen(page: Page): Promise<{ paper: Box; canvas: Box }> {
+    const pts = (await page.getByTestId("editor-tool-layer").getByTestId("editor-layout-paper").getAttribute("data-points"))!
+      .split(" ").map((p) => { const [x, y] = p.split(",").map(Number); return { x, y }; });
+    const to = await paperToPageOf(page);
+    const on = pts.map(to);
+    const [xs, ys] = [on.map((p) => p.x), on.map((p) => p.y)];
+    const paper = { x: Math.min(...xs), y: Math.min(...ys), width: Math.max(...xs) - Math.min(...xs), height: Math.max(...ys) - Math.min(...ys) };
+    return { paper, canvas: await boxOf(page, "map-viewer") };
+  }
+
+  /** The whole paper is inside the canvas, centred, and as large as the fit's padding allows on one axis. */
+  async function expectFitted(page: Page, message: string): Promise<void> {
+    await expect.poll(async () => {
+      const { paper, canvas } = await paperOnScreen(page);
+      const inside = paper.x >= canvas.x && paper.y >= canvas.y && paper.x + paper.width <= canvas.x + canvas.width && paper.y + paper.height <= canvas.y + canvas.height;
+      const off = Math.max(Math.abs(paper.x + paper.width / 2 - (canvas.x + canvas.width / 2)), Math.abs(paper.y + paper.height / 2 - (canvas.y + canvas.height / 2)));
+      const fill = Math.max(paper.width / canvas.width, paper.height / canvas.height);
+      return inside && off < 2 && fill > 0.88 ? "fitted" : JSON.stringify({ paper, canvas });
+    }, { message, timeout: 15_000 }).toBe("fitted");
+  }
+
+  test("the view after docking: a landscape page opens whole and centred, follows the canvas while fitted, and a moved view is left alone", async ({ page }) => {
+    await openEditor(page);
+    const nameId = nameIdOf(page);
+    const [a] = await rootCourses();
+    const template = await trpcCall<{ seq: number }>("mapTemplate.create", {
+      name: `K3 landscape ${Date.now() % 100000}`, paper: "A4", orientation: "landscape", printScale: 10000, objects: [],
+      settings: {
+        printMarginMm: 5, mapFrame: { x: 8, y: 8, width: 281, height: 194 }, description: { visible: false, x: 150, y: 12, cellSizeMm: 6 },
+        appearance: { purple: "#a626ff", circleRadiusMm: 2.5, lineWidthMm: 0.35, numberHeightMm: 4 },
+      },
+    });
+    const sheet = await trpcCall<{ seq: number }>("courseMap.create", { kind: "course", courseId: a.id, templateId: template.seq, overrides: {}, objects: [] });
+    const viewer = page.getByTestId("map-viewer");
+    const view = async () => [await viewer.getAttribute("data-px-per-um"), await viewer.getAttribute("data-centre-x"), await viewer.getAttribute("data-centre-y")];
+    try {
+      await page.goto(`/${nameId}/course-editor?mode=layout&sheet=${sheet.seq}`);
+      await editorReady(page);
+      await expect(page.getByTestId("editor-layout-scope")).toHaveAttribute("data-sheet", String(sheet.seq), { timeout: 30_000 });
+      await expectDocked(page);
+      await expectFitted(page, "opened in Layout mode");
+      const handle = (await viewer.elementHandle())!;
+
+      // Entered a second time, from Course mode (where the canvas is wider: the docks mount after the fit was asked).
+      await page.getByTestId("editor-mode-course").click();
+      await expect(page.getByTestId("editor-layout-panel")).toHaveCount(0);
+      await page.getByTestId("editor-mode-layout").click();
+      await expectDocked(page);
+      await expectFitted(page, "entered a second time");
+
+      // Fitted, the page follows the canvas: the list hidden gives it room, the list back takes it again.
+      const [narrow] = await view();
+      await page.getByTestId("editor-maps-toggle").click();
+      await expect(page.getByTestId("editor-maps-list")).toHaveCount(0);
+      await expectFitted(page, "the Maps list hidden");
+      expect(Number((await view())[0])).toBeGreaterThan(Number(narrow));
+      await page.getByTestId("editor-maps-toggle").click();
+      await expectDocked(page);
+      await expectFitted(page, "the Maps list back");
+      await expect.poll(async () => (await view())[0]).toBe(narrow);
+
+      // A view the user moved is theirs: the same centre and zoom whatever the canvas does.
+      const c = await boxOf(page, "map-viewer");
+      await page.mouse.move(c.x + c.width / 2 + 40, c.y + c.height / 2 + 30);
+      await page.mouse.wheel(0, -300);
+      await expect.poll(async () => Number((await view())[0])).toBeGreaterThan(Number(narrow));
+      await viewSettled(page);
+      const moved = await view();
+      await page.getByTestId("editor-maps-toggle").click();
+      await expect(page.getByTestId("editor-maps-list")).toHaveCount(0);
+      await expectDocked(page, DOCKS.slice(1));
+      expect(await view()).toEqual(moved);
+      await page.getByTestId("editor-maps-toggle").click();
+      await expectDocked(page);
+      expect(await view()).toEqual(moved);
+
+      // None of it remounted the viewer.
+      expect(await handle.evaluate((el) => el.isConnected)).toBe(true);
+    } finally {
+      await cleanup("courseMap.delete", { id: sheet.seq });
+      await cleanup("mapTemplate.delete", { id: template.seq });
     }
   });
 });
