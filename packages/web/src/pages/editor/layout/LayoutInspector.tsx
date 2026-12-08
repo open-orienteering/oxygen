@@ -1,8 +1,8 @@
 /**
  * Layout mode's inspector sections (docs/course-layout.md §2; 08 §5.2 "in
  * Layout mode the template/sheet properties"): the sheet or template
- * (picker, the template link, print scale, block, page and appearance in
- * template scope), the selection's properties, the scope's objects with
+ * (the template link, print scale, block, page and appearance in
+ * template scope; which sheet is the Maps list's to choose, K1), the selection's properties, the scope's objects with
  * the sheet's validation issues (`validate.ts` codes). The graphics
  * library opens beside the rail's `I` (J8, `LayoutRail`).
  */
@@ -33,7 +33,6 @@ export function LayoutInspector(p: {
   snap: LayoutSnapshot | null;
   geometry: SheetGeometry | null;
   courseName: string | null;
-  sheets: { seq: number; name: string }[];
   selection: LayoutSelection;
   selectedObject: CourseMapObject | null;
   editable: CourseMapObject[];
@@ -86,12 +85,6 @@ export function LayoutInspector(p: {
       <InspectorSection title={template ? t("layoutTemplate") : t("layoutSheet")} testId="editor-layout-sheet"
         aside={template ? data.template.name : data.sheet?.name}>
         <div className="px-2.5 pb-2 space-y-1.5" data-testid="editor-layout-scope" data-scope={data.scope} data-sheet={data.sheet?.seq ?? ""} data-section={data.sheet?.sectionIndex ?? ""} data-template={data.template.seq}>
-          {!template && p.sheets.length > 1 && (
-            <select data-testid="editor-layout-sheet-picker" value={data.sheet?.seq} onChange={(e) => p.onOpen({ sheet: Number(e.target.value) })}
-              className="w-full px-1.5 py-1 border border-slate-200 rounded-md bg-white text-xs">
-              {p.sheets.map((s) => <option key={s.seq} value={s.seq}>{s.name}</option>)}
-            </select>
-          )}
           {template ? (
             <>
               {p.coarse && <p data-testid="editor-layout-desktop-note" className="text-[11px] text-amber-700">{t("layoutDesktopOnly")}</p>}
@@ -99,11 +92,6 @@ export function LayoutInspector(p: {
               {p.canEdit && (
                 <TextField label={t("layoutTemplateName")} value={snap.templateName} testId="editor-layout-template-name"
                   onCommit={(v) => { const name = v.trim(); if (name && name !== snap.templateName) p.onPatch({ templateName: name }); }} />
-              )}
-              {data.sheet === null && (
-                <button type="button" data-testid="editor-layout-back-to-sheet" onClick={() => p.onOpen(null)} className="text-[11px] text-purple-700 hover:underline cursor-pointer">
-                  {t("layoutBackToSheet")}
-                </button>
               )}
               <label className="flex items-center justify-between gap-2 text-[11px] text-slate-500">
                 <span>{t("layoutPaper")}</span>

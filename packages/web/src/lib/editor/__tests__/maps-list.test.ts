@@ -1,0 +1,147 @@
+import { describe, expect, it } from "vitest";
+import { ALL_CONTROLS_KEY, canvasViewOf, courseKey, entryOf, entryOfSheet, flatEntries, mapsListOf, pickOf, setterScopeOfEntry, shownEntryOf, stepEntry, type MapsCourse, type MapsRow } from "../maps-list";
+
+const row = (seq: number, kind: string, courseId: number | null, over: Partial<MapsRow> = {}): MapsRow => ({
+  seq, name: `Row ${seq}`, kind, courseId, class: null, templateId: 1, sortOrder: 0, setter: null, ...over,
+});
+
+const courses: MapsCourse[] = [
+  { id: 1, name: "Long" },
+  { id: 2, name: "Short" },
+  { id: 3, name: "Relay", parentCourseId: null },
+  { id: 4, name: "Relay AB", parentCourseId: 3 },
+];
+
+/** One of everything K1's list must hold (docs/course-layout.md §2 "The Maps list"). */
+const rows: MapsRow[] = [
+  row(10, "course", 1, { sortOrder: 1 }),                       // Long's second sheet
+  row(11, "course", 1),                                          // Long's first sheet
+  row(12, "course", 1, { sortOrder: 2, name: "Long part 2" }),   // a part
+  row(13, "course", 1, { class: { seq: 7 }, name: "H21" }),      // a class sheet
+  row(14, "course", 4),                                          // a pre-F8 variant course's sheet
+  row(15, "all_controls", null),
+  row(16, "setter", null, { setter: { index: 2 } }),
+  row(17, "setter", null, { setter: { index: 1 } }),
+  row(18, "setter", 2, { setter: { index: 1 }, name: "Short setter 1" }),
+  row(19, "course", 2, { templateId: null }),                    // Short's only sheet, without a template
+  row(20, "all_controls", null, { sortOrder: 5 }),               // a second all-controls row
+  row(21, "course", 99),                                         // a course the list does not have
+];
+
+describe("Layout mode's Maps list (course-layout.md §2; K1)", () => {
+  const groups = mapsListOf(rows, courses);
+
+  it("groups: Courses, Whole event, Setter maps, Other maps; the last two only when they hold something", () => {
+    expect(groups.map((g) => g.id)).toEqual(["courses", "event", "setter", "other"]);
+    expect(mapsListOf([], courses).map((g) => g.id)).toEqual(["courses", "event"]);
+    expect(mapsListOf([], []).map((g) => [g.id, g.entries.length])).toEqual([["courses", 0], ["event", 1]]);
+  });
+
+  it("every row is in the list exactly once", () => {
+    const seqs = flatEntries(groups).flatMap((e) => (e.sheet === null ? [] : [e.sheet]));
+    expect([...seqs].sort((a, b) => a - b)).toEqual(rows.map((r) => r.seq).sort((a, b) => a - b));
+    expect(new Set(seqs).size).toBe(seqs.length);
+  });
+
+  it("Courses: every root or plain course in the given order, with or without a sheet; a variant course is not an entry", () => {
+    const entries = groups[0].entries;
+    expect(entries.map((e) => [e.key, e.label, e.sheet])).toEqual([[courseKey(1), "Long", 11], [courseKey(2), "Short", 19], [courseKey(3), "Relay", null]]);
+    expect(entries.every((e) => e.kind === "course")).toBe(true);
+  });
+
+  it("a course's entry is its first own sheet with a template; the others are nested: own sheets, class sheets, variant courses' sheets", () => {
+    const [long, short, relay] = groups[0].entries;
+    expect(long.children.map((e) => [e.key, e.kind, e.label, e.course])).toEqual([
+      ["sheet:10", "sheet", "Row 10", 1],
+      ["sheet:12", "sheet", "Long part 2", 1],
+      ["sheet:13", "class", "H21", 1],
+    ]);
+    expect(short.children).toEqual([]);
+    // The variant course's sheet belongs to its root.
+    expect(relay.children.map((e) => [e.key, e.kind, e.course])).toEqual([["sheet:14", "variant", 3]]);
+  });
+
+  it("a sheet without a template is the course's entry only when it has no other, tagged noLayout", () => {
+    expect(groups[0].entries[1]).toMatchObject({ sheet: 19, noLayout: true });
+    const both = mapsListOf([row(1, "course", 1, { templateId: null }), row(2, "course", 1, { sortOrder: 3 })], courses)[0].entries[0];
+    expect(both).toMatchObject({ sheet: 2, noLayout: false });
+    expect(both.children.map((e) => [e.sheet, e.noLayout])).toEqual([[1, true]]);
+  });
+
+  it("Whole event: All controls is always an entry, with a stable key", () => {
+    expect(groups[1].entries).toMatchObject([{ key: ALL_CONTROLS_KEY, kind: "all-controls", sheet: 15, course: null, label: null }]);
+    expect(mapsListOf([], courses)[1].entries).toMatchObject([{ key: ALL_CONTROLS_KEY, sheet: null, noLayout: false }]);
+  });
+
+  it("Setter maps: the event's first by setter number (the list's own words), then the courses' under their stored names", () => {
+    expect(groups[2].entries.map((e) => [e.sheet, e.course, e.label, e.setterIndex])).toEqual([
+      [17, null, null, 1], [16, null, null, 2], [18, 2, "Short setter 1", null],
+    ]);
+  });
+
+  it("Other maps: what nothing else took", () => {
+    expect(groups[3].entries.map((e) => [e.sheet, e.kind, e.course])).toEqual([[21, "other", null], [20, "other", null]]);
+  });
+
+  it("finds an entry by key and by sheet", () => {
+    expect(entryOf(groups, "sheet:13")?.label).toBe("H21");
+    expect(entryOf(groups, "sheet:999")).toBeNull();
+    expect(entryOfSheet(groups, 11)?.key).toBe(courseKey(1));
+    expect(entryOfSheet(groups, 999)).toBeNull();
+  });
+
+  describe("what is shown (one rule)", () => {
+    it("no pick: the selected course's entry; nothing without a course or for a course the list lacks", () => {
+      expect(shownEntryOf(groups, null, 2)?.key).toBe(courseKey(2));
+      expect(shownEntryOf(groups, null, null)).toBeNull();
+      expect(shownEntryOf(groups, null, 99)).toBeNull();
+    });
+
+    it("a pick is shown while its entry exists and the course is the one it was picked under", () => {
+      const setter = entryOf(groups, "sheet:17")!;
+      const pick = pickOf(setter, 1);
+      expect(pick).toEqual({ key: "sheet:17", course: 1 });
+      expect(shownEntryOf(groups, pick, 1)?.key).toBe("sheet:17");
+      // 11-layout-model §1 issue 1: the stuck sheet. Another course picked (Course mode's picker): its entry, not the setter map.
+      expect(shownEntryOf(groups, pick, 2)?.key).toBe(courseKey(2));
+      // Its row deleted: the selected course's entry.
+      expect(shownEntryOf(mapsListOf(rows.filter((r) => r.seq !== 17), courses), pick, 1)?.key).toBe(courseKey(1));
+    });
+
+    it("a pick of an entry with a course is under that course", () => {
+      expect(pickOf(entryOf(groups, "sheet:13")!, 2)).toEqual({ key: "sheet:13", course: 1 });
+      expect(pickOf(entryOf(groups, ALL_CONTROLS_KEY)!, null)).toEqual({ key: ALL_CONTROLS_KEY, course: null });
+      expect(shownEntryOf(groups, { key: ALL_CONTROLS_KEY, course: null }, null)?.key).toBe(ALL_CONTROLS_KEY);
+    });
+
+    it("the stable keys survive their sheet: All controls stays picked across its create and delete", () => {
+      const pick = { key: ALL_CONTROLS_KEY, course: 1 };
+      expect(shownEntryOf(mapsListOf([], courses), pick, 1)).toMatchObject({ key: ALL_CONTROLS_KEY, sheet: null });
+      expect(shownEntryOf(groups, pick, 1)).toMatchObject({ key: ALL_CONTROLS_KEY, sheet: 15 });
+    });
+  });
+
+  it("the arrow keys step through the entries in list order without wrapping; Home and End", () => {
+    const keys = flatEntries(groups).map((e) => e.key);
+    expect(keys.slice(0, 5)).toEqual([courseKey(1), "sheet:10", "sheet:12", "sheet:13", courseKey(2)]);
+    expect(stepEntry(groups, courseKey(1), "down")).toBe("sheet:10");
+    expect(stepEntry(groups, courseKey(1), "up")).toBe(courseKey(1));
+    expect(stepEntry(groups, keys[keys.length - 1], "down")).toBe(keys[keys.length - 1]);
+    expect(stepEntry(groups, "sheet:13", "home")).toBe(courseKey(1));
+    expect(stepEntry(groups, null, "end")).toBe(keys[keys.length - 1]);
+    expect(stepEntry(groups, "gone", "down")).toBe(courseKey(1));
+    expect(stepEntry([], null, "down")).toBeNull();
+  });
+
+  it("the canvas and the Setter maps scope follow the shown map", () => {
+    expect(canvasViewOf(entryOf(groups, ALL_CONTROLS_KEY))).toBe("all");
+    expect(canvasViewOf(entryOf(groups, "sheet:17"))).toBe("all");
+    expect(canvasViewOf(entryOf(groups, "sheet:18"))).toBe("course");
+    expect(canvasViewOf(entryOf(groups, courseKey(1)))).toBe("course");
+    expect(canvasViewOf(null)).toBe("course");
+    expect(setterScopeOfEntry(entryOf(groups, ALL_CONTROLS_KEY))).toBeNull();
+    expect(setterScopeOfEntry(entryOf(groups, "sheet:17"))).toBeNull();
+    expect(setterScopeOfEntry(entryOf(groups, "sheet:13"))).toBe(1);
+    expect(setterScopeOfEntry(null)).toBeNull();
+  });
+});

@@ -4,7 +4,7 @@ import { checkInbound, editorSearchFor, fetchIfIdle, parseEditorUrl, type Editor
 // The editor's URL (docs/course-editor.md §1 "URL"; F31).
 const BASE: EditorUrlState = { course: null, mode: null, view: "course", classSeq: null, variantKey: null, layout: null };
 const state = (s: Partial<EditorUrlState>): EditorUrlState => ({ ...BASE, ...s });
-const strip = ({ control: _c, invalid: _i, ...rest }: ReturnType<typeof parseEditorUrl>): EditorUrlState => rest;
+const strip = ({ control: _c, invalid: _i, layoutAllControls: _a, ...rest }: ReturnType<typeof parseEditorUrl>): EditorUrlState => rest;
 
 describe("editorSearchFor", () => {
   it("omits every default: no course, Course mode, Course view", () => {
@@ -48,6 +48,23 @@ describe("editorSearchFor", () => {
 
   it("drops control and every other editor param, and keeps params it does not own", () => {
     expect(editorSearchFor(state({ course: 2 }), "control=9&mode=bogus&sheet=3&foo=bar")).toBe("course=2&foo=bar");
+  });
+});
+
+describe("Layout has no view (K1, course-layout.md §2)", () => {
+  it("writes neither view nor class with mode=layout; the drawn variant stays", () => {
+    expect(editorSearchFor(state({ course: 3, mode: "layout", view: "all", layout: { sheet: 7 } }))).toBe("course=3&mode=layout&sheet=7");
+    expect(editorSearchFor(state({ course: 3, mode: "layout", view: "class", classSeq: 5, layout: { sheet: 7 } }))).toBe("course=3&mode=layout&sheet=7");
+    expect(editorSearchFor(state({ course: 3, mode: "layout", view: "variant", variantKey: "B", layout: { sheet: 7 } }))).toBe("course=3&mode=layout&variant=B&sheet=7");
+    expect(editorSearchFor(state({ course: 3, mode: "layout", view: "all" }))).toBe("course=3&mode=layout");
+  });
+
+  it("an old link's mode=layout&view=all without a sheet or template asks for All controls", () => {
+    expect(parseEditorUrl("course=3&mode=layout&view=all").layoutAllControls).toBe(true);
+    expect(parseEditorUrl("mode=layout&view=all&sheet=7").layoutAllControls).toBe(false);
+    expect(parseEditorUrl("mode=layout&view=all&template=2").layoutAllControls).toBe(false);
+    expect(parseEditorUrl("course=3&view=all").layoutAllControls).toBe(false);
+    expect(parseEditorUrl("course=3&mode=layout").layoutAllControls).toBe(false);
   });
 });
 

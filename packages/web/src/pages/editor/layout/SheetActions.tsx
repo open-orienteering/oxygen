@@ -11,10 +11,11 @@
  *   orientation, scale; it opens), *Delete this template* (its sheets keep
  *   their layout without a template). The template's name is part of the
  *   snapshot (one undo entry with the rest of the template).
- * - **No sheet** (`NoSheetActions`): *Create sheet* for the top bar's course
- *   (`layout.autoSheets { courseId }`, which also gives a template-less
- *   sheet its template); in view All, *Create the all-controls sheet*
- *   (`layout.autoSheets { allControls: true }`).
+ * - **No sheet** (`NoSheetActions`): for the shown Maps-list entry (K1) —
+ *   *Create sheet* for a course's entry (`layout.autoSheets { courseId }`,
+ *   which also gives a template-less sheet its template); on *All
+ *   controls*, *Create the all-controls sheet* (`layout.autoSheets
+ *   { allControls: true }`); with no entry, *No map selected*.
  *
  * Every write goes through the page's `run` (pending count, error line, the
  * refresh notice on a stale token).
@@ -26,7 +27,7 @@ import { trpc } from "../../../lib/trpc";
 import type { VersionBook } from "../../../lib/version-book";
 import { EditorConflict, UndoSkipped, type EditorWrites } from "../../../lib/editor/write-client";
 import type { EventClient } from "../../../lib/trpc";
-import type { EditorView } from "../../../lib/editor/state";
+import type { MapsEntry } from "../../../lib/editor/maps-list";
 import type { LayoutTarget } from "./bindings";
 import { nextSheetName, type EditorSheet } from "./model";
 import { TextField } from "./fields";
@@ -133,8 +134,8 @@ export function SheetActions(p: {
 }
 
 export function NoSheetActions(p: {
-  view: EditorView;
-  course: { id: number; name: string } | null;
+  /** The shown Maps-list entry (it has no sheet, or one without a template); null with nothing shown. */
+  entry: MapsEntry | null;
   canEdit: boolean;
   run: Run;
   onOpen: (t: LayoutTarget | null) => void;
@@ -142,7 +143,15 @@ export function NoSheetActions(p: {
   const { t } = useTranslation("editor");
   const client = trpc.useUtils().client;
   const refresh = useRefresh();
-  if (p.view === "all") {
+  if (!p.entry) {
+    return (
+      <div className="space-y-1" data-testid="editor-layout-no-map">
+        <p className="text-[11px] font-medium text-slate-600">{t("mapsNone")}</p>
+        <p className="text-[11px] text-slate-500">{t("mapsPick")}</p>
+      </div>
+    );
+  }
+  if (p.entry.kind === "all-controls") {
     return (
       <div className="space-y-1">
         <p data-testid="editor-layout-no-all-controls" className="text-[11px] text-slate-500">{t("layoutNoAllControls")}</p>
@@ -160,11 +169,12 @@ export function NoSheetActions(p: {
       </div>
     );
   }
-  if (!p.course) return <p className="text-[11px] text-slate-500">{t("layoutNoCourse")}</p>;
-  const courseId = p.course.id;
+  // A row nothing else claims (Other maps) without a template: nothing here can give it one.
+  if (p.entry.course === null) return <p data-testid="editor-layout-no-layout" className="text-[11px] text-slate-500">{t("layoutNoLayout")}</p>;
+  const courseId = p.entry.course;
   return (
     <div className="space-y-1">
-      <p className="text-[11px] text-slate-500">{t("layoutNoSheet")}</p>
+      <p className="text-[11px] text-slate-500">{p.entry.sheet === null ? t("layoutNoSheet") : t("layoutNoLayout")}</p>
       {p.canEdit && (
         <button type="button" data-testid="editor-layout-create-sheet" className={LINK}
           onClick={() => void p.run(async () => {

@@ -85,6 +85,8 @@ export interface LayoutBindingContext {
   tool: LayoutTool;
   /** 1 mm steps (08 §5.3 "Grid 1 mm"). */
   snapping: boolean;
+  /** The line above the paper (K1, §2): paper · orientation · scale, a template's name first. */
+  paperLine?: string;
   /** An image corner drag keeps the ratio while on; Shift inverts it (J8; live during the drag, J9). */
   aspectLock?: boolean;
   /** The image in crop mode (J9): its edges crop, its corners and knob are hidden. */
@@ -229,7 +231,7 @@ export function layoutBinding(c: LayoutBindingContext): EditorToolBinding {
   const selected = c.selection?.kind === "object" ? c.editable.find((o) => o.id === (c.selection as { id: string }).id) ?? null : null;
 
   // Images are drawn by the map engine with the page layer (J6), not on the UI layer.
-  const shapes: ToolShape[] = [...sheetShapes(g, c.selection?.kind === "frame")];
+  const shapes: ToolShape[] = [...sheetShapes(g, c.selection?.kind === "frame", c.paperLine)];
   if (selected?.kind === "path" && c.tool.kind !== "draw") {
     // The course editor's selected path (§7 "Editing geometry"): its outline along the curves, handles, grips.
     const inView = mapVertices(selected.points, (q) => toView(q, g));

@@ -56,6 +56,20 @@ describe("page view maths (docs/course-layout.md §1)", () => {
     expect(selected.kind === "line" && selected.dashed).toBeFalsy();
   });
 
+  it("the paper line (K1): a screen-size text at the paper's top-left corner, only when given; the top-most corner on a turned window", () => {
+    expect(sheetShapes(geometry(), false).some((s) => s.kind === "text")).toBe(false);
+    const line = sheetShapes(geometry(), false, "A4 · Portrait · 1:10 000").find((s) => s.kind === "text")!;
+    expect(line).toMatchObject({ kind: "text", text: "A4 · Portrait · 1:10 000", testId: "editor-layout-paper-line", dyPx: -6 });
+    const corner = toView({ x: 0, y: 0 }, geometry());
+    expect(line.kind === "text" && [line.x, line.y]).toEqual([corner.x, corner.y]);
+    // Turned: still a corner of the paper, and none is higher in the view.
+    const g = geometry(25);
+    const turned = sheetShapes(g, false, "x").find((s) => s.kind === "text")!;
+    const corners = [{ x: 0, y: 0 }, { x: 210, y: 0 }, { x: 210, y: 297 }, { x: 0, y: 297 }].map((p) => toView(p, g));
+    expect(turned.kind === "text" && corners.some((c) => Math.abs(c.x - turned.x) < 1e-9 && Math.abs(c.y - turned.y) < 1e-9)).toBe(true);
+    expect(turned.kind === "text" && turned.y).toBeCloseTo(Math.max(...corners.map((c) => c.y)), 9);
+  });
+
   it("the page's bounds in paper mm: the fit of F", () => {
     const b = pageBounds(geometry());
     expect(b.maxX - b.minX).toBeCloseTo(210 / 1.5, 9);
