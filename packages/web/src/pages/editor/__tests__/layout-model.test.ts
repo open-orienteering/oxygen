@@ -19,6 +19,7 @@ function sheet(scope: "sheet" | "template" = "sheet"): EditorSheet {
     document: { description: scope === "sheet" ? { visible: true, x: 140, y: 12, cellSizeMm: 6 } : settings.description } as EditorSheet["document"],
     window,
     page: { textValues: { course: "A", scale: "1:10000" } } as EditorSheet["page"],
+    sharedObjects: [],
     block: { rows: [{ code: "31", kind: "control", sequence: 1 }], header: null, title: "A" },
     appearance: {}, overprintScale: 1.5, labelMode: "sequence", windows: [window], controls: [], descriptionRowCount: 1, descriptionHeaderRows: 1, mapScale: 15000,
   } as EditorSheet;
