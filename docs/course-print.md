@@ -472,7 +472,10 @@ reader takes the row through `sheetInputForMapRow` or
 column), `courseMap.list` and `courseMap.resolveSheet`. A class's print
 (`rowForClass`, [`course-layout.md`](course-layout.md) §6) narrows only
 the header of a flat row: the class's template and scale are not applied
-to it.
+to it. Class print overrides are retired (K14): nothing sets one, and a
+stored one is read on a legacy course row only, until that row is flat.
+An old class row (`class_id` set, `isFrozenMapRow`) prints as it is,
+legacy or flat, with the header narrowed to its class.
 
 **Shared page objects** (slice K, K5a; `sharedObjectsOfMapRow` and
 `pageObjectInScope` in `course-maps/sheet-rows.ts`). A map also draws
@@ -484,15 +487,15 @@ scope and on its paper, from `MapRowContext.pageObjects`:
   (`PrintMapRow.courseId`, `classId`): a course map (`kind = 'course'`)
   when `scope.courses` is `"all"` or lists its course; the all-controls
   map when `scope.allControls`; a setter map of the event when
-  `scope.setter`. Never a class's map (`class_id`), a setter map of one
+  `scope.setter`. Never an old class row (`class_id`, K14), a setter map of one
   course (`course_id`), or a row given without its ids (a template's
   preview): those keep what they have. A variant's page and a class's
   print of a course map are the course map's row, so they draw what it
   draws.
 - **Same paper only**: the object's `paper` equals `paperKeyOf` of the
   paper the page prints on by the read rule: a flat row's own, a legacy
-  row's template's (for a class with a print template of its own, that
-  template's).
+  row's template's (for a class with a stored print template of its
+  own printing a legacy course row, that template's).
 - **Order**: by `z`, then the row's `id`; below the map's own objects.
   On a legacy row that is template objects, shared, own; on a flat row
   shared, own.
