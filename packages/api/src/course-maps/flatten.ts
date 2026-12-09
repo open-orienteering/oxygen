@@ -27,9 +27,9 @@ import {
   paperKeyOf,
   setterSheetPropsSchema,
 } from "@oxygen/shared";
-import { ZodError } from "zod";
 import type { Prisma } from "../generated/prisma/client.js";
 import { nextObjectVersion } from "../course-objects.js";
+import { whyUnreadable } from "../unreadable.js";
 
 /** What of a row its layout is read from (`ownLayoutOfRow`). */
 export type RowLayoutSource = Pick<PrintMapRow, "name" | "kind" | "props" | "overrides" | "objects" | "layout" | "template">;
@@ -38,15 +38,6 @@ export type RowLayoutSource = Pick<PrintMapRow, "name" | "kind" | "props" | "ove
 export interface RowLayout {
   layout: CourseMapLayout;
   under: number;
-}
-
-/** What a stored value fails on, short enough for a report line: the first few issues with their paths. */
-function whyUnreadable(error: unknown): string {
-  if (error instanceof ZodError) {
-    const issues = error.issues.slice(0, 3).map((i) => `${i.path.length ? `${i.path.join(".")}: ` : ""}${i.message}`);
-    return `${issues.join("; ")}${error.issues.length > 3 ? `; and ${error.issues.length - 3} more` : ""}`;
-  }
-  return error instanceof Error ? error.message : String(error);
 }
 
 /**

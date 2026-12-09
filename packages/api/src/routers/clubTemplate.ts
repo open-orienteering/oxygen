@@ -11,29 +11,15 @@
  */
 import { z } from "zod";
 import { TRPCError } from "@trpc/server";
-import { pageTemplateSchema, templateRefSchema, type ClubTemplateItem, type PageTemplate } from "@oxygen/shared";
+import { templateRefSchema, type ClubTemplateItem, type PageTemplate } from "@oxygen/shared";
 import { router, authedProcedure } from "../trpc.js";
 import { prisma } from "../db.js";
 import { Prisma } from "../generated/prisma/client.js";
-import { clubTemplateItem, findClubTemplate, listClubTemplates, notClubGraphics, templateGraphicIds } from "../club-templates.js";
+import { clubTemplateItem, findClubTemplate, listClubTemplates, notClubGraphics, storedTemplateSchema, templateGraphicIds, templateNameSchema } from "../club-templates.js";
 
-/** Postgres stores no NUL in text or JSONB: refused here as bad input, not answered as a server error. */
-const NUL = "\u0000";
-const hasNul = (v: unknown): boolean =>
-  typeof v === "string" ? v.includes(NUL) : Array.isArray(v) ? v.some(hasNul) : v !== null && typeof v === "object" ? Object.values(v).some(hasNul) : false;
-export const templateNameSchema = z.string().trim().min(1).max(120).refine((n) => !n.includes(NUL), { message: "A name holds no NUL character" });
-/** More objects than any page holds. */
-const MAX_TEMPLATE_OBJECTS = 500;
-/** The stored payload's size as JSON text: the list answers every payload whole to every caller. */
-const MAX_TEMPLATE_CHARS = 1_000_000;
-/** A template as the library stores one: the payload with the bounds above. */
-export const storedTemplateSchema = pageTemplateSchema
-  .refine((t) => t.objects.length <= MAX_TEMPLATE_OBJECTS, { message: `A template holds at most ${MAX_TEMPLATE_OBJECTS} objects` })
-  .superRefine((t, ctx) => {
-    const text = JSON.stringify(t);
-    if (text.length > MAX_TEMPLATE_CHARS) ctx.addIssue({ code: "custom", message: "The template is too large" });
-    if (hasNul(t)) ctx.addIssue({ code: "custom", message: "A template holds no NUL character" });
-  });
+// The bounds of a template a caller sends and of its name are the library's own (`club-templates.ts`): the
+// conversion of the old templates (K16b) keeps the name's, and converts a template that reads whatever its size.
+export { storedTemplateSchema, templateNameSchema };
 
 /**
  * A write of the library: a signed-in user, not a venue box. A forwarded call carries the box's credentials

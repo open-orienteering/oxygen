@@ -1769,10 +1769,10 @@ the payload whole and `updatedAt` null for a built-in.
   default put to the user and not objected to (`11-layout-model.md` §7:
   any signed-in user may edit the club's templates).
 - **A converted template** is a club row whose `legacy_id` names the
-  old row it was made from (the conversion is K16b's; nothing sets the
-  column before it). The old row is then not listed and cannot be named
-  (`NOT_FOUND`), and removing the club row removes the old row with it,
-  so the old one does not come back.
+  old row it was made from ("Converting the old templates" below sets
+  it; nothing else does). The old row is then not listed and cannot be
+  named (`NOT_FOUND`), and removing the club row removes the old row
+  with it, so the old one does not come back.
 - `remove` takes a `club` or a `legacy` reference; a built-in's is
   refused by the input's shape (`BAD_REQUEST`).
 
@@ -1780,8 +1780,98 @@ The old library's own procedures (`mapTemplate.listClub`, `saveToClub`,
 `loadFromClub`, `deleteClub`) are unchanged and still read and write
 `club_map_templates` only. They do not know `legacy_id`: `listClub`
 still shows an old row that has been converted, and `deleteClub` can
-delete it from under its club row, which stays (K16b and K17 inherit
-this).
+delete it from under its club row, which stays (K17 inherits this).
+
+### Converting the old templates
+
+Slice K, K16b; research `11-layout-model.md` §4, §5 (the conversion
+table: "converted into `club_page_templates` by K16; a payload image
+that points at an event graphic is promoted to a club graphic").
+`packages/api/src/club-template-conversion.ts`: `planClubConversion` is
+the plan, pure; `readClubConversion` reads what it needs;
+`applyClubConversion` writes it; `convertLegacyClubTemplates` is the
+three together, and what `layout-flatten` runs after the events, or
+alone with `--club` (`docs/migrations/2026-layout-model.md` "The club's
+old templates" has the operator's steps). Nothing runs it automatically,
+and no procedure calls it.
+
+**Which rows.** Every `club_map_templates` row that no club row names in
+`legacy_id`, in id order. Nothing is skipped for looking like a template
+the library has, and nothing in the library is adopted or written: a row
+made by `duplicate` from an old template stays as it is, without
+`legacy_id`, and the old template is converted beside it.
+
+**What a row becomes.** One `club_page_templates` row: `payload` the
+page the reading rule gives (`readLegacyPageTemplate`, the same read as
+the list's `pageTemplateOfLegacy`), `legacy_id` the old row's id,
+`created_by` the old row's `uploaded_by`. So the library shows after the
+conversion what it showed before, under a `club` reference.
+
+**The name.** The old name, trimmed and cut to 120 characters (as the
+library counts them, and never inside a character). When
+`club_page_templates` has that name (compared as written, as the unique
+index does), `<name> (old)`, then `<name> (old 2)` and so on, the name
+cut so that the suffix fits. A name given earlier in the same run
+counts as taken. An old name that is blank after trimming (the old
+library never wrote one) is read as `Template`.
+
+**The images.** A stored template names club graphics only ("The
+library"). Per graphic an old template's images name:
+
+| The graphic is | The converted template's images name |
+|---|---|
+| a club graphic | the same graphic |
+| an event's, and the club has a graphic with the same bytes, type and size | that club graphic, the oldest |
+| an event's, of any event, live or removed | a copy in the club's graphics: the same name, type, bytes and pixel size, no stored outline (traced again at the first load that needs it, as a save's copy is). One copy per picture in a run: the same graphic in two templates, or the same bytes in two events' graphics, share it |
+| gone | nothing: the image is left out |
+
+The copy is the conversion's, not a caller's: the library's own
+procedures never copy an event's graphic (their callers hold no grant on
+an event), the save copies the saving event's only, and the operator's
+run may read every event. **What an event draws changes by this**: a
+load of the old template drew an image only in the event that owns its
+graphic (`loadTemplate` leaves another event's out); the converted
+template draws it in every event. The events' graphics are not written
+or removed.
+
+**A row that is left.** A payload that does not read as a page template
+is not converted. The plan names it with what it fails on
+(`whyUnreadable`, the first three issues). It was not listed before
+either. So the rows left are exactly the rows the library did not show.
+A template that reads is converted whatever its size: the bounds of
+"The library" (500 objects, 1 000 000 characters) are for what a caller
+sends (`create`, `update` with a template, `layout.saveAsTemplate`), and
+an old template beyond them is listed and loaded whole today. Its club
+row is listed, loaded, renamed and removed like any other, and
+`duplicate` copies it whole, as it copied the old row (it reads a stored
+template and checks no bound). `update` with a template refuses one
+beyond the bounds, and so does a save that would replace the row with a
+map's page beyond them.
+
+**The run.** One transaction per old row (up to two minutes: a row may
+copy several pictures): the old row is locked against removal
+(`FOR KEY SHARE`; a removal under way is waited for), then the club
+copies its images need that an earlier row of the run did not make,
+then the club row. A row that fails is rolled back whole, the copy made
+for it too (a later row that draws the picture makes it), is named with
+the reason in a line, and the run goes on. A row whose name was taken,
+that was removed or converted, or one of whose graphics (the event's to
+copy, or the club's it would name) was deleted since the plan was read
+fails by that; so does a row that is converted, or whose name is taken,
+at the same moment (another run, or a save in the library).
+The next run reads afresh.
+`club_map_templates` is never written. A second run finds no row
+without a twin and writes nothing. The dry run is the plan, not carried
+out. The command exits 1 while a row failed or is left unreadable.
+
+**After it.** `list` shows each template once, as the club row.
+`mapTemplate.listClub` still shows the old row, and `loadFromClub` still
+loads it with its scale and sizes, until K17. `deleteClub` on a
+converted old row leaves the club row, whose `legacy_id` then names
+nothing. A template saved with `saveToClub` after the run is a new old
+row, listed through the reading rule until the next run. The conversion
+must have been run before the release that removes the reading rule
+(K17): an old row never converted is then shown nowhere.
 
 ### Saving a map as a template
 
@@ -2232,6 +2322,8 @@ the line nor the link.
 | unit (api) | `packages/api/src/__tests__/layout-flatten.test.ts`, `layout-flatten-cli.test.ts` (K16a) | §6 "Carrying existing rows over": a row's own layout and how many of its objects are its template's; the lift (every course and All controls, `z` under existing shared objects, a one-course event, two templates on one paper, a course on both, parts, a flat map, setter maps, a class's map and a setter map of one course, a removed course, rows that cannot be read), each copy reason, the order change of a copied map that draws shared objects, a second plan having nothing to do, every map drawing the same before and after (`flattenDraws`); a row whose layout no row may store (a template's scale, a custom paper without sizes) unreadable with its reason; a map without a template, and one that cannot be read, that a class prints; a left map that still prints, or that a class with a stored template or scale may print, keeping the sizes on the maps (`leftMap`); a map no scope names; no room under the stored `z` range; the sizes (default, one value moved, also beside a flat map that keeps its own, mixed, an event with sizes, the purple). The CLI's arguments (one `--event` only), every line it prints, the summary and the exit code |
 | unit (api) | `packages/api/src/__tests__/layout-flatten-print.test.ts` (K16a) | §6 "Carrying existing rows over", 11 §5 "What proves identical print": 2 000 seeded random events (every row form and kind, class and setter rows, removed courses, shared objects at the ends of the `z` range, events with sizes, a template no row can store) planned, the plan carried out on the rows as data, and every map resolved before and after with the print's own helpers (`layoutSourceOfRow`, `resolveMapLayout`, `sharedObjectsOfMapRow`, `sheetObjects`, `sheetOverprintSizes`), not `flattenDraws`: page, objects in order, sizes and Show names equal, but for the order of a map the plan marks `reordered`; the same for a map the run leaves that still prints, and for a left map as a class with a stored template or scale prints it (`rowForClass`); every copy reason but `check` and every sizes outcome is reached. And a matrix: each kind of left map (no template, a scale that does not parse on a template at the default or at the others' sizes, a template no row can store, objects that do not parse) with each class override (none, a scale, a template, both), in an event whose other maps have one set of sizes, printed as itself and for the class. Not modelled: a class's print of a map that is converted (the override stops applying, by design) |
 | integration | `packages/api/src/__tests__/integration/layout-flatten.test.ts` (K16a) | §6 "Carrying existing rows over": on an event with every legacy shape the print job of every map equal before and after (the copied map above a shared object asserted as it is), the old columns, templates and classes as stored, what is written, the report (classes, images, unused templates, the guard), a class with a stored override printing its course's map after, a second run changing nothing, a dry run writing nothing and saying what the run does; the plain case with sizes moved to the event and a course added after drawing the furniture once; the copy shapes with the print job equal (a course on two templates of one paper, setter maps on different templates, a map with its own layout on the paper, a removed course's map, objects shared before on one course); an event with sizes of its own and objects shared before (every course, under them, sizes kept); a template whose scale no row may store (dry run and run agree, nothing fails, the preflight's `template_columns` lists it); a left map that prints keeping its sizes (nothing moved to the event); a class with a stored scale (a map unreadable for its scale alone prints for the class as before, the value held, `leftMap`; moved without the class); classes with a stored template (a left map prints for its class as before, `noTemplateMap` and `unreadableMap` through the class's paper, the report and the preflight naming a class by the print's rule); the event's sizes read under the lock (a save in flight is waited for and kept); an event that fails rolled back alone; which events a run takes and a removed event by name; the CLI and the preflight job run as processes before and after; the CLI's refusals (a venue box, an unknown event, an unknown or repeated argument: exit 2, nothing written) |
+| unit (api) | `packages/api/src/__tests__/club-template-conversion.test.ts`; `layout-flatten-cli.test.ts` "…the club's old templates (K16b)" | §9 "Converting the old templates": a row becomes a club template with its name, the page it reads as and who saved it; a taken name gets `(old)`, `(old 2)`, names given in the run counted, compared as written; a long name cut with its suffix and never inside a character, a blank one read as `Template`; a payload that does not read, or with a graphic id no key holds, left with the reason and taking no name, and one of 501 objects converted; images of a club graphic, an event's (copied once per picture over templates and events), the club's same picture (oldest, same type and size) and a missing one. `--club`, refused with `--event`, a flag with a value refused; the club block's lines, the summary and the exit code; the job script run as a process: `LAYOUT_FLATTEN_CLUB` with any value but `yes` exits 2 before anything runs, and the command line each setting gives |
+| integration | `packages/api/src/__tests__/integration/layout-flatten-club.test.ts` (K16b) | §9 "Converting the old templates": on the suite's database with the file's own old rows (`ids`): the dry run writes nothing and its plan is the run's; each row's `legacy_id`, name and `created_by`; a row of the taken name and a hand duplicate untouched; one club copy per picture with the source's bytes, the club's own graphic used, a gone graphic's image left out, the events' graphics kept; the old table byte-equal; **before and after through the library, not the plan**: `clubTemplate.list` shows each template once with the same page picture by picture, and `layout.loadTemplate` into a map of each of two events gives the same page but for the other event's pictures, which are drawn after; the old reference `NOT_FOUND`; a second run writes nothing; `mapTemplate.listClub` still lists the old rows and `remove` of the converted row takes its old row; a name taken, a row removed, a row converted and a graphic deleted after the plan (an event's to copy, the club's to name) each fail their row alone, and the next run converts it; a copy made for a row that then fails is rolled back with it; a removal under way is waited for (the row lock); two runs at once convert no row twice and name the lost rows in a line, and a twin or the name committed while the row's transaction runs fails it in one line; a template of 501 objects converted, listed, loaded, renamed and duplicated whole, and `update` with its own template refused; a connection whose search path lacks the schema; `--club --dry-run` as a process writes nothing, the plain dry run prints the events, their summary, the club block and its summary in that order and `--event` runs no club half, `--club` with `--event` and a venue box exit 2; the preflight's club lines with `club_long_names` and the graphics to copy counted and sized against an independent query |
 
 ## Pending in this chapter
 
@@ -2246,15 +2338,21 @@ the line nor the link.
 - **A map made flat by a load draws its old template's objects above the shared ones** (K8b, §9): on a legacy row they were under them. The flatten (K16a, §6) lifts a template's objects under the shared ones where it can, and has the same order change for a map it must copy into, which it names (the user's pick, 2026-12-09, §6 "Carrying existing rows over").
 - **The flatten is not run by anything** (K16a, §6 "Carrying existing rows over"): an operator runs `layout-flatten` once per instance after the release that carries K7 (`docs/migrations/2026-layout-model.md`). **Before K7 is in the serving image only its dry run is safe**: today's Layout mode edits legacy rows only, shows lifted furniture twice on a flattened event and has its saves refused. `mapTemplate.delete` must refuse from the release the flatten runs in (K7a), or a deleted template takes a flat row's anchor.
 - **A copied map that already draws shared objects changes its draw order** (K16a, §6): the map is converted and named in the report (the user's pick, 2026-12-09, "Convert it and list it"). Nothing restores the old order; running the flatten right after the deploy avoids the case.
-- **The club's old templates are not converted yet** (K16b): `layout-flatten` handles events only.
+- **The club's conversion is not run by anything** (K16b, §9 "Converting the old templates"): an operator runs `layout-flatten` (or `layout-flatten --club`) on the cloud; it is safe from the release that carries it, and must have been run before the release that removes the old library's read (K17). A template saved to the old library after the run needs the run again; nothing tells anyone that an unconverted old row exists but the preflight and the dry run.
+- **A converted template draws its pictures in every event** (K16b, §9): an old template's image of an event's graphic drew nothing in another event; the converted template names a club copy. This is 11 §5's promotion, and it is not shown to anyone but in the run's report.
+- **The converted template and a hand-made copy of the same old template both stay** (K16b): the run adopts nothing, so a library where someone duplicated old templates by hand has each twice after it, one named `(old)`. Removing one is by hand.
+- **The club copies the conversion makes are not removed with their template** (K16b), as a save's (K8b).
+- **An old template that cannot be read stays in the old table** (K16b): it is named at every run (exit 1) until someone deletes it through the old library; the new library never showed it, from K17 nothing shows it, and it goes at the drop.
+- **A converted template may be larger than the library takes from a caller** (K16b, §9 "Converting the old templates"): an old template of more than 500 objects or 1 000 000 characters is converted as it is, since it was listed and loaded already. `duplicate` copies it whole (as it did the old row: it never checked a bound on what it reads); `update` with a template, and `layout.saveAsTemplate` with `replace`, refuse a template beyond the bounds, so such a row can be renamed, loaded, copied and removed but its page is only replaced by a smaller one.
+- **Two runs at once** (K16b): each old row's transaction checks for a twin and the unique `legacy_id` refuses a second one, so no row is converted twice; the later run names the row as failed. Two runs may each make a club copy of one picture (the plan is read before either writes).
 - **A venue box is not flattened in place** (K16a): the command refuses there; the box's rows follow the cloud at its next refresh, and a box on an image from before slice K must be checked out again (11 §5 risk 5). Nothing tells a box that its cloud was flattened.
 - **A map made while its event is being flattened is not in the plan** (K16a, §6): the locks hold the rows that exist. The next run converts it. On a build before K7, whose creators make legacy rows on the old template, such a map draws furniture that was lifted for every course twice; that is one of the reasons the run is not safe there.
 - **A left map that does not print today follows the event's sizes once repaired** (K16a, §6, §10): the sizes rule counts the maps that print. A map that cannot be read at all, at the default sizes, draws a moved value after it is repaired, where its template had the default. The lift does guard a repaired map (no set reaches it).
 - **A map that was flat before the run keeps sizes of its own** (K16a, §6, §10) even when the same value moves to the event: it is not written, draws what it drew, and does not follow a later change of the event's sizes until K7's action drops them.
 - **Show names on a setter map whose `props` do not parse is not carried** (K16a): such a map draws no controls, so its page is the same.
 - **The flatten's report is text** (K16a): the CLI prints lines; there is no machine-readable output and no record of a run in the database.
-- **The copy of a graphic made by a save is never removed by the library** (K8b): deleting the template leaves the club graphic; club graphics are deleted where they are listed (`graphics.delete`). The old club templates are converted by K16b; until then they are listed through the reading rule and each can be duplicated into the new table by hand. The `legacy` reference and the reading rule must be removed a release before `club_map_templates` is dropped (K17, K-drop).
-- **An old club template's event images are not carried** (K8a, §9 "The library"): `duplicate` leaves out an image that is not a club graphic. Copying such a graphic into the club's needs an event the caller may read (the save, K8b) or an operator (the conversion, K16b).
+- **The copy of a graphic made by a save is never removed by the library** (K8b): deleting the template leaves the club graphic; club graphics are deleted where they are listed (`graphics.delete`). The old club templates are converted by K16b's run (§9 "Converting the old templates"); until it is run they are listed through the reading rule and each can be duplicated into the new table by hand. The `legacy` reference and the reading rule must be removed a release before `club_map_templates` is dropped (K17, K-drop).
+- **An old club template's event images are not carried by `duplicate`** (K8a, §9 "The library"): it leaves out an image that is not a club graphic. Copying such a graphic into the club's needs an event the caller may read (the save, K8b) or an operator (the conversion, K16b, which does copy them).
 - **A venue box does not show the club's library and cannot change it** (K8a, §9 "On a venue box"): its list is the built-ins, and the cloud refuses a write a box forwards. The refusal is the user's pick (2026-12-09, "No, only on the cloud"). Whether a box should read the cloud's library when it has its cloud is for the rows that put the library on a screen (K9, K10). No test sends a forward that names an event through a real box for this router.
 - **A club graphic deleted after a template names it** (K8a): the stored template keeps the image, which draws nothing; `duplicate` drops it, and an `update` that still holds it is refused whole, so an editor (K10) must take it out or show it.
 - **No route reads a club graphic without an event** (K8a): the graphic routes and `graphics.list` are an event's (`courses.view`), so a page outside an event (K10) cannot show a template's images, nor can a member without a grant on some event.

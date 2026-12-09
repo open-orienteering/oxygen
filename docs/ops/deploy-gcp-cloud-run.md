@@ -238,8 +238,10 @@ to its own directory first). It prints the script's output from this
 execution's log, the first 200 lines; the rest is in Cloud Logging. Scripts in
 `scripts/gcp/jobs/` are read-only unless they say otherwise.
 `jobs/layout-flatten.js` is the one that writes: it runs the image's
-`layout-flatten` command, as a dry run unless it is given
-`--env LAYOUT_FLATTEN_WRITE=yes`
+`layout-flatten` command (every event's maps, then the club's old
+templates; `--env LAYOUT_FLATTEN_EVENT=<nameId>` or
+`--env LAYOUT_FLATTEN_CLUB=yes` for one of the two), as a dry run unless
+it is given `--env LAYOUT_FLATTEN_WRITE=yes`
 (`docs/migrations/2026-layout-model.md`).
 
 ## Competition runbook

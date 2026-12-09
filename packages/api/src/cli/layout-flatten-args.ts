@@ -5,21 +5,26 @@
 import type { PageObjectScope } from "@oxygen/shared";
 import type { CopyReason, FlattenRowPlan } from "../course-maps/flatten.js";
 import type { FlattenEventReport, FlattenRun } from "../course-maps/flatten-run.js";
+import type { ClubConversionRun, ImagePlan } from "../club-template-conversion.js";
 
 export interface FlattenArgs {
+  /** One event's maps only. */
   event: string | null;
+  /** The club's old templates only (K16b). Neither: every live event's maps, then the club's old templates. */
+  club: boolean;
   dryRun: boolean;
 }
 
 export type ParsedFlattenArgs = { ok: true; value: FlattenArgs } | { ok: false; error: string };
 
 export function parseFlattenArgs(argv: readonly string[]): ParsedFlattenArgs {
-  const out: FlattenArgs = { event: null, dryRun: false };
+  const out: FlattenArgs = { event: null, club: false, dryRun: false };
   for (let i = 0; i < argv.length; i++) {
     const a = argv[i]!;
     const eq = a.startsWith("--") ? a.indexOf("=") : -1;
     const flag = eq === -1 ? a : a.slice(0, eq);
-    if (flag === "--dry-run") out.dryRun = true;
+    if (flag === "--dry-run" && eq === -1) out.dryRun = true;
+    else if (flag === "--club" && eq === -1) out.club = true;
     else if (flag === "--event") {
       const v = eq === -1 ? argv[++i] : a.slice(eq + 1);
       if (!v) return { ok: false, error: "--event needs an event nameId" };
@@ -27,6 +32,7 @@ export function parseFlattenArgs(argv: readonly string[]): ParsedFlattenArgs {
       out.event = v;
     } else return { ok: false, error: `unknown argument: ${a}` };
   }
+  if (out.club && out.event !== null) return { ok: false, error: "--club and --event are two runs: give one of them" };
   return { ok: true, value: out };
 }
 
@@ -121,7 +127,49 @@ export function formatFlattenSummary(run: FlattenRun, dryRun: boolean): string {
   return `layout-flatten done: ${n(run.events.length, "event")}, ${n(sum((r) => r.written.maps), "map")} converted, ${n(sum((r) => r.written.pageObjects), "shared object")} made, ${n(sum((r) => (r.written.overprint ? 1 : 0)), "event")} given overprint sizes, ${tail}`;
 }
 
-/** 0 when every event went through and every map could be read; 1 otherwise (a dry run too). */
-export function flattenExitCode(run: Pick<FlattenRun, "failed" | "unreadable">): number {
-  return run.failed === 0 && run.unreadable === 0 ? 0 : 1;
+const quoted = (name: string) => `"${name}"`;
+
+function imageText(image: ImagePlan): string | null {
+  const images = n(image.objects, "image");
+  if (image.to === "club") return null;
+  if (image.to === "twin") return `graphic ${image.graphicId} is an event's and the club has the same picture (graphic ${image.clubId}), which is used`;
+  if (image.to === "copy") return image.of === image.graphicId ? `graphic ${image.graphicId} is an event's and is copied into the club's graphics` : `graphic ${image.graphicId} is the same picture as graphic ${image.of} and uses its copy`;
+  return `graphic ${image.graphicId} is missing, ${images} left out`;
+}
+
+/** The club's old templates as the CLI prints them (K16b): a heading and indented lines. */
+export function formatClubConversion(run: ClubConversionRun): string[] {
+  const convert = run.plan.rows.filter((p) => p.form === "convert");
+  const counts = [`${convert.length} to convert`, `${run.plan.converted} converted already`];
+  if (run.unreadable) counts.push(`${run.unreadable} unreadable`);
+  const out = [`club templates${run.dryRun ? " (dry run)" : ""}`, `  old templates: ${counts.join(", ")}`];
+  const failed = new Map(run.failed.map((f) => [f.id, f.error]));
+  for (const p of convert) {
+    if (failed.has(p.id)) continue;
+    if (p.newName !== p.name) out.push(`  renamed: old template ${p.id} ${quoted(p.name)} becomes ${quoted(p.newName!)}${p.nameTaken ? ": the library has a template of its name" : ""}`);
+    const images = p.images!.map(imageText).filter((t): t is string => t !== null);
+    if (images.length) out.push(`  images of ${quoted(p.newName!)}: ${images.join("; ")}`);
+  }
+  for (const p of run.plan.rows) if (p.form === "unreadable") out.push(`  left as it is: old template ${p.id} ${quoted(p.name)} cannot be read${p.why ? ` (${p.why})` : ""}`);
+  for (const f of run.failed) out.push(`  FAILED, nothing of it was kept: old template ${f.id} ${quoted(f.name)}: ${f.error}`);
+  if (convert.length === 0) out.push("  nothing to do");
+  else if (run.dryRun) out.push(`  would write: ${n(convert.length, "club template")}, ${n(run.plan.copies.length, "club graphic")}`);
+  else out.push(`  written: ${n(run.written.templates, "club template")}, ${n(run.written.graphics, "club graphic")}`);
+  return out;
+}
+
+export function formatClubSummary(run: ClubConversionRun): string {
+  const tail = `${run.failed.length} failed, ${n(run.unreadable, "old template")} unreadable`;
+  if (run.dryRun) return `layout-flatten club templates dry run: ${run.plan.rows.filter((p) => p.form === "convert").length} to convert, nothing written, ${tail}`;
+  return `layout-flatten club templates done: ${run.written.templates} converted, ${n(run.written.graphics, "graphic")} copied into the club's, ${tail}`;
+}
+
+/**
+ * 0 when every event and every old club template went through and could be read; 1 otherwise (a dry run too).
+ * `run` is null when the events were not asked for, `club` when the club's templates were not.
+ */
+export function flattenExitCode(run: Pick<FlattenRun, "failed" | "unreadable"> | null, club: Pick<ClubConversionRun, "failed" | "unreadable"> | null = null): number {
+  const events = run === null || (run.failed === 0 && run.unreadable === 0);
+  const templates = club === null || (club.failed.length === 0 && club.unreadable === 0);
+  return events && templates ? 0 : 1;
 }

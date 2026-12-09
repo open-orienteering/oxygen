@@ -165,7 +165,7 @@ whole document, nothing inherited:
 - **Nothing in the product writes `layout` before K7**: the editor still
   saves the fields form, and the creators (`courseMap.create`,
   `autoSheets`, `setterMaps`, `ensureAllControlsSheet`) still make legacy
-  rows (K7a). Existing rows are made flat by `layout-flatten` (K16a;
+  rows (K7a). Existing rows are made flat by `layout-flatten` (K16a; the club's old templates by the same command, K16b;
   `course-layout.md` §6 "Carrying existing rows over",
   `docs/migrations/2026-layout-model.md`), which an operator runs once.
 - **Off the cloud** (K4b) the column goes wherever the row goes, as it
@@ -224,7 +224,10 @@ the API keeps it so, the database does not (a club graphic deleted
 later leaves an image that draws nothing). The table is not in the
 venue snapshot, the lease-time refresh or an event's backup. The old
 `club_map_templates` rows are read as page templates by
-`pageTemplateOfLegacy` until K16b converts them.
+`pageTemplateOfLegacy` until an operator's run converts them
+(`layout-flatten`, K16b; [`course-layout.md`](course-layout.md) §9
+"Converting the old templates"): each becomes a row here with
+`legacy_id`, its event graphics copied into the club's.
 
 Tests (K8a): `packages/shared/src/__tests__/page-template.test.ts`,
 `packages/api/src/__tests__/integration/club-templates.test.ts`.
@@ -842,7 +845,7 @@ events. This is the old library (`club_map_templates`,
 `mapTemplate.listClub` / `saveToClub` / `loadFromClub` / `deleteClub`),
 which runs until K17; the club's page templates
 ([`course-layout.md`](course-layout.md) §9, K8a) list its rows beside
-their own.
+their own until they are converted (K16b), and as their own after.
 
 ## Validation
 

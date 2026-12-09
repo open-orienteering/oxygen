@@ -1,9 +1,11 @@
-// Preflight for the layout flatten (slice K, K16a; docs/migrations/2026-layout-model.md): read-only.
+// Preflight for the layout flatten (slice K, K16a and K16b; docs/migrations/2026-layout-model.md): read-only.
 // What `layout-flatten` will meet on this database: that the slice K tables and columns are there, the maps by
 // form, stored JSON of the wrong type (a map the flatten would leave as unreadable), what is frozen (class maps,
 // setter maps of one course, class overrides), overprint sizes, shared page objects made already, where the
-// graphics of the pages' images live, venue boxes that hold an event, and what the guard of the release that
-// stops reading the old columns (K18) would refuse today. Run it before the flatten and again after it.
+// graphics of the pages' images live, venue boxes that hold an event, the club's old templates (how many are
+// converted, names the library has, payloads that are not objects, where their images' graphics live), and what
+// the guard of the release that stops reading the old columns (K18) would refuse today. Run it before the
+// flatten and again after it.
 // Only SELECTs, in a read-only session; live events only unless a line says otherwise.
 const { Client } = require(require.resolve("pg", { paths: [process.cwd()] }));
 const u = new URL(process.env.DATABASE_URL);
@@ -92,6 +94,31 @@ const IMAGES = `(
 
   console.log("── venue boxes that hold an event (refresh or check out again after the flatten)");
   await q("active_leases", `SELECT e.name_id, t.holder_node_id, t.acquired_at FROM oxygen.event_lease t ${LIVE} WHERE t.released_at IS NULL ORDER BY 1`);
+
+  console.log("── the club's old templates (converted = a club template names it in legacy_id)");
+  const TWIN = "EXISTS (SELECT 1 FROM oxygen.club_page_templates p WHERE p.legacy_id = t.id)";
+  await q("club_old_templates", `SELECT count(*)::int AS old_templates, count(*) FILTER (WHERE ${TWIN})::int AS converted,
+      count(*) FILTER (WHERE NOT ${TWIN})::int AS to_convert FROM oxygen.club_map_templates t`);
+  // An old template the library already has a template named as: it is converted as "<name> (old)". As far as SQL sees it:
+  // the run also counts a name it gave earlier, a name cut to 120 characters, and trims every kind of space.
+  await q("club_name_taken", `SELECT t.id::text AS id, t.name FROM oxygen.club_map_templates t
+    WHERE NOT ${TWIN} AND EXISTS (SELECT 1 FROM oxygen.club_page_templates p WHERE p.name = btrim(t.name)) ORDER BY t.id`);
+  // As far as SQL sees it: a payload or its parts of the wrong JSON type, or a name the library cannot hold whole (the dry run names every unreadable one and why).
+  await q("club_payload_types", `SELECT t.id::text AS id, t.name, jsonb_typeof(t.payload) AS payload, jsonb_typeof(t.payload->'settings') AS settings, jsonb_typeof(t.payload->'objects') AS objects
+    FROM oxygen.club_map_templates t WHERE NOT ${TWIN} AND (jsonb_typeof(t.payload) <> 'object' OR jsonb_typeof(t.payload->'settings') IS DISTINCT FROM 'object' OR jsonb_typeof(t.payload->'objects') IS DISTINCT FROM 'array') ORDER BY t.id`);
+  await q("club_long_names", `SELECT t.id::text AS id, char_length(btrim(t.name))::int AS length FROM oxygen.club_map_templates t WHERE NOT ${TWIN} AND char_length(btrim(t.name)) > 120 ORDER BY t.id`);
+  // Images of the old templates still to convert: a club graphic is kept, an event's is copied into the club's (or stands for the club's same picture), a missing one is left out.
+  await q("club_images", `WITH i AS (
+      SELECT g.id, g.event_id, g.size_bytes
+      FROM oxygen.club_map_templates t, jsonb_array_elements(${ARR("t.payload->'objects'")}) o
+      LEFT JOIN oxygen.graphics g ON g.id = CASE WHEN (o->>'graphicId') ~ '^[0-9]{1,18}$' THEN (o->>'graphicId')::bigint END
+      WHERE NOT ${TWIN} AND o->>'kind' = 'image')
+    SELECT count(*) FILTER (WHERE id IS NOT NULL AND event_id IS NULL)::int AS the_clubs,
+      count(*) FILTER (WHERE event_id IS NOT NULL)::int AS an_events,
+      (SELECT count(*)::int FROM (SELECT DISTINCT id FROM i WHERE event_id IS NOT NULL) d) AS event_graphics,
+      (SELECT coalesce(sum(size_bytes), 0)::bigint FROM (SELECT DISTINCT id, size_bytes FROM i WHERE event_id IS NOT NULL) d) AS event_graphic_bytes_at_most,
+      count(*) FILTER (WHERE id IS NULL)::int AS missing
+    FROM i`);
 
   console.log("── what the guard of the release that stops reading the old columns would refuse today");
   await q("blocked_for_k18_maps", `SELECT e.name_id,
