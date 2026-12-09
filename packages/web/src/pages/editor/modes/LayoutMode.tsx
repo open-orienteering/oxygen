@@ -27,7 +27,7 @@
 
 import { useCallback, useEffect, useMemo, useRef, useState, type ReactNode } from "react";
 import { useTranslation } from "react-i18next";
-import { paperKeyOf, validateCourseMap, type CourseMapDocument, type CourseMapObject, type PageObjectScope, type SharedPageObject } from "@oxygen/shared";
+import { defaultMapAppearance, paperKeyOf, validateCourseMap, type CourseMapDocument, type CourseMapObject, type PageObjectScope, type SharedPageObject } from "@oxygen/shared";
 import { trpc } from "../../../lib/trpc";
 import { EditorConflict, UndoLost, UndoSkipped, type EditorWrites, type PageObjectShared, type PageObjectUnshared } from "../../../lib/editor/write-client";
 import type { EventClient } from "../../../lib/trpc";
@@ -588,7 +588,8 @@ export function useLayoutMode(a: LayoutModeArgs): LayoutMode {
     () => (data && snap?.description.visible ? descriptionRect(snap.description, data.descriptionRowCount, data.descriptionHeaderRows) : null),
     [data, snap],
   );
-  const purple = snap?.settings.appearance.purple ?? "#a626ff";
+  // The stroke a new out-of-bounds shape is seeded with: the IOF purple (Q9: no custom purple; K13).
+  const purple = defaultMapAppearance.purple;
   const place = useCallback((what: Exclude<PlaceKind, "path">, at: Pt, graphicId?: number) => {
     if (!stored || !geometry || !data) return;
     // `I` before a graphic is picked: the click places nothing and the tool stays (J8).

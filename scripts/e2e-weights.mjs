@@ -37,6 +37,7 @@ export const WEIGHTS = {
   "map-gl-doc.spec.ts": 39,
   "map-gl-golden.spec.ts": 34,
   "course-editor-phone.spec.ts": { mobile: 31 }, // the editor's phone subset (touch, F3/F7 on a phone)
+  "overprint-sizes.spec.ts": 20, // K13: three flows on the event page and Layout mode; not yet measured in CI
   "editor-url.spec.ts": 30, // F31: five flows, two reloads each; not yet measured in CI
   "courses.spec.ts": 23,
   "course-import-safety.spec.ts": 12, // package 17: dialog modes, consequence list, refusals

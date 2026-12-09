@@ -7,7 +7,6 @@
  */
 
 import {
-  course,
   courseMapObjectPageBounds as courseMapObjectPageBoundsOf,
   getPaperDimensions,
   isWhiteoutObject,

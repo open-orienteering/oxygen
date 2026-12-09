@@ -379,5 +379,16 @@
   "coursesHiddenLength": "Length",
   "coursesHiddenControls": "Controls",
   "coursesHiddenMap": "The course map is hidden until the day after the race.",
-  "kioskKeyNeedsCourses": "The kiosk link shows every course and map. Until the day after the race only someone with a course role on this event can see or create it."
+  "kioskKeyNeedsCourses": "The kiosk link shows every course and map. Until the day after the race only someone with a course role on this event can see or create it.",
+  "mapPrint": "Map print",
+  "overprintSizes": "Overprint sizes",
+  "overprintIof": "IOF standard",
+  "overprint_circle": "Circle",
+  "overprint_line": "Line",
+  "overprint_number": "Number",
+  "overprintSave": "Save",
+  "overprintReset": "Back to IOF",
+  "overprintInvalid": "Each value is a per cent between {{min}} and {{max}}.",
+  "overprintInfoLabel": "About overprint sizes",
+  "overprintInfo": "The size of the course overprint on every map of this event: start, control circles and finish, the line width and the control numbers. 100 % is the IOF size for the map's scale, which is enlarged with the map (150 % at 1:10 000 for a forest map). Change a value only if your printer or your terrain needs it. A map that still keeps sizes of its own from an older template is not changed here; Layout mode says so on that map."
 }
