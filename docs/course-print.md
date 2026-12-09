@@ -452,6 +452,28 @@ so the legacy SVG page and this one resolve the same layout; templates
 and `course_maps` rows unchanged, 09 §4 C) and returns `{ layout, sheet }`
 with `sheet` = `PageInput` minus `map` and `geo`.
 
+**The read rule** (slice K, K4a; `layoutSourceOfRow` in
+`course-maps/sheet-rows.ts`): what `resolveMapLayout` is given for a
+`course_maps` row depends on the row's form
+([`course-maps.md`](course-maps.md) "A map's own layout").
+
+| Row | `template` | `overrides` | `objects` |
+|---|---|---|---|
+| **flat** (`layout` is not NULL, `isFlatRow`) | the layout itself as a template without objects (`layoutTemplateSource`: paper, orientation, custom size, scale, margin, frame, block; the sizes `layout.appearance ?? defaultMapAppearance`) | `{}`, or `{ controlNames: true }` on a setter map whose `props.controlNames` is true | `layout.objects` |
+| **legacy** (`layout` NULL or absent) | the row's template; none throws `Map "<name>" has no template` | the row's `overrides` | the row's `objects` |
+
+A flat row's template, `overrides` and `objects` are not read, and it
+resolves without a template. `resolveMapLayout` itself is unchanged: both
+forms go through the one resolver, so a legacy row and the same row made
+flat (`storedLayoutOf(document)` as its layout) give the same sheet. A
+stored layout that does not parse throws, as stored overrides do. Every
+reader takes the row through `sheetInputForMapRow` or
+`layoutSourceOfRow`: `maps.pdf` and the print job (the rows carry the
+column), `courseMap.list` and `courseMap.resolveSheet`. A class's print
+(`rowForClass`, [`course-layout.md`](course-layout.md) §6) narrows only
+the header of a flat row: the class's template and scale are not applied
+to it.
+
 ### 5.1 Fields
 
 | Page input | From |
@@ -459,8 +481,8 @@ with `sheet` = `PageInput` minus `map` and `geo`.
 | `paper` | `getPaperDimensions(paper, orientation, custom)` |
 | `frame`, `window` | `document.mapFrame`, `layout.window` (`mapScale` and `meridianTiltDeg` from `getBaseMapInfo`) |
 | `course.appearance` | `appearanceFromTemplate(document.appearance)` — multipliers of the library sizes (`docs/course-layer.md` §2) |
-| `course.viewOptions` | `allControls` = `kind` is `"all_controls"` or `"setter"` (F10), `setterMarks` likewise (F4: the map-issue points and every crossing point among the sheet's sites, `course-layer.md` §10.3), `labelMode` from the layout; `controlNames` = `layout.controlNames` (a setter sheet with `overrides.controlNames`; no key otherwise; each site then carries its `name`, `course-layer.md` §3.5); `autoCuts: false` when the event's **Auto cuts** toggle is off (`ResolveSheetInput.autoCuts` from `MapRowContext.autoCuts`; no key when on — `docs/course-layer.md` §3.4, D17); `section` = the row's `section_index` when the course has ≥ 2 parts and it is in range (`layout.section`, F5 — `course-layer.md` §11; no key otherwise, so a one-part course's stream is unchanged) |
-| `objects`, `textValues` | `document.objects` (template + sheet), `layout.textValues` |
+| `course.viewOptions` | `allControls` = `kind` is `"all_controls"` or `"setter"` (F10), `setterMarks` likewise (F4: the map-issue points and every crossing point among the sheet's sites, `course-layer.md` §10.3), `labelMode` from the layout; `controlNames` = `layout.controlNames` (a setter sheet with `overrides.controlNames`, or `props.controlNames` on a flat row, §5 "The read rule"; no key otherwise; each site then carries its `name`, `course-layer.md` §3.5); `autoCuts: false` when the event's **Auto cuts** toggle is off (`ResolveSheetInput.autoCuts` from `MapRowContext.autoCuts`; no key when on — `docs/course-layer.md` §3.4, D17); `section` = the row's `section_index` when the course has ≥ 2 parts and it is in range (`layout.section`, F5 — `course-layer.md` §11; no key otherwise, so a one-part course's stream is unchanged) |
+| `objects`, `textValues` | `document.objects` (template + sheet; a flat row's `layout.objects` alone), `layout.textValues` |
 | `description` | `document.description` position and cell size, `layout.descriptionRows` / `descriptionHeader`, title = course name, else map name; null when the template hides the block |
 | `label` | course name, else map name (page label and outline title, §7.2) |
 
@@ -815,6 +837,7 @@ lines drawn by the library; images DeviceRGB in `cmyk`.
 | `print/__tests__/course-pages.test.ts` (G13) | §4.5, §8.2 (G13): `renderCoursePages`, determinism, copies, yielding |
 | `print/__tests__/prepared-document.test.ts` (G13) | `prepareDocument`: decode once per key, the last two kept, a concurrent decode shared, a failed one forgotten; `objectsNear` by extent plus margin |
 | `packages/shared/src/__tests__/sheet-rows.test.ts` (G13) | §4.6, §5 (G13): print rows per class, variant and setter sheet |
+| `sheet-rows.test.ts` "the read rule: a flat row is read from its own layout" (K4a) | §5 "The read rule": NULL and absent are legacy; a row made flat resolves to the sheet it had (a course sheet, a part, the all-controls sheet, a setter map with names from `props`); a flat row reads neither template nor legacy columns and needs no template, a legacy row without one throws; an unparsable layout throws; `storedLayoutOf` / `layoutTemplateSource`; `rowForClass` on a flat row |
 | `packages/shared/src/__tests__/resolve-sheet.test.ts` (in the API as `course-print-sheet.test.ts` until G13) | `resolveSheet`: paper / frame / window / tilt, structure and roles, unique sites, label offsets, extras, authored gaps from the structure only (start and finish rows, no GeoJSON, E6), description block / hidden, all-controls, free order, the event's auto cuts off on the view options (D17) |
 | `packages/shared/src/__tests__/resolve-layout.test.ts` "course sites", "layoutCourseEnds" (E6; the API's `course-map-layout.test.ts` until G13) | §5.2 (E6): course sites and ends from the structure |
 | `packages/api/src/__tests__/integration/course-maps.test.ts` "creates, duplicates and applies…", "resolveSheet: a template previewed…" (E6; E-pages read both through `resolveSheet`, `previewLayout` gone) | a course with no structure and no GeoJSON resolves start → controls → finish (the event's first start / finish) and its description rows; a template alone resolves centred on the map origin |
@@ -1559,6 +1582,7 @@ back to the box's `maps.pdf`.
 
 | Test | Covers |
 |---|---|
+| `packages/api/src/__tests__/integration/course-map-layout.test.ts` (K4a) | §5 "The read rule" through the print job (`buildPrintJob`, compared as JSON): a course sheet with template furniture (an image among it), own objects, overrides and template sizes of its own, the all-controls sheet, a setter map with names and a class's print are the same job before and after the row is made flat, by a direct write and by `saveLayout`; a flat row follows no template edit and prints without a template; a class's scale does not reach a flat course sheet |
 | `packages/api/src/__tests__/integration/course-maps.test.ts` "maps.pdf through the composer", "course map REST rendering" | §8.1–§8.3: `maps.pdf` through the composer and the REST route |
 | `packages/api/src/__tests__/integration/course-maps.test.ts` "a readout-path request is answered…" | 150 extra pages in one print while `race.recentActivity` is polled every 10 ms: every probe is answered within 500 ms and more than three were answered before the PDF finished; the PDF has all pages. A smoke test of the route wiring — the event-loop bound itself is `print-worker.test.ts`'s |
 | `packages/api/src/__tests__/integration/course-print.test.ts` | §7.5's row, plus `qpdf --check` of both colour modes; the worker's bytes equal the in-process bytes (`deterministic: true`) and `onPage` fires once per sheet |

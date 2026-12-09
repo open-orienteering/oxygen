@@ -135,7 +135,7 @@ One list of maps as the only picker, one layout per map, templates as club page 
 
 | Id | Sub-slice | Status |
 |----|-----------|--------|
-| K4a | `course_maps.layout`: column, read rule, writers follow the row's form | in progress: Rethink layout mode and sheets UX (thread 7cy2b9) |
+| K4a | `course_maps.layout`: column, read rule, writers follow the row's form | review |
 | K4b | `layout` in sync, restore and graphics | blocked: K4a |
 | K5a | `page_objects`: table, router, drawing | blocked: K4a |
 | K5b | `page_objects` in sync, dump and graphics | blocked: K4b, K5a |
