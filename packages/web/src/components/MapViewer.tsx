@@ -517,6 +517,8 @@ interface Props {
   courseObjects?: import("@oxygen/shared").course.CourseObject[];
   /** The event's automatic cuts (`Event.autoOverprintCuts`); `false` = the GL course layer draws no automatic slits / gaps (course-layer.md §3.4). */
   autoCuts?: boolean;
+  /** The event's overprint sizes (`events.overprint`, K13; docs/course-layout.md §10); absent = the IOF sizes. */
+  overprint?: import("@oxygen/shared").EventOverprint;
   highlightControlId?: string;
   highlightCourseName?: string;
   onControlClick?: (controlId: string) => void;
@@ -600,6 +602,7 @@ export function MapViewer({
   courses: coursesProp = [],
   courseObjects,
   autoCuts = true,
+  overprint,
   highlightControlId,
   highlightCourseName,
   onControlClick,
@@ -1198,13 +1201,14 @@ export function MapViewer({
       provisional: editorProvisional,
       layout: editorLayout,
       autoCuts,
+      overprint,
       // Layout mode draws the sheet as it prints: setter marks on a sheet that prints no course (§10.3; a group's
       // request sets them itself, K2), none on a course's.
       setterMarks: editorLayout ? !highlightCourseName && courses.every((c) => !c.highlight) : editorSetterMarks,
     });
     return editorDraftFast ? { ...request, fastFilter: true } : request;
   }, [glCourse, editorHideCourse, controls, controlMm, editorOn, editorFade, editorSetterMarks, editorCourseIds, editorDraftFast, editorProvisional, editorLayout, pendingMoves, editorDragPos, showDescriptions,
-      courses, highlightCourseName, drawnObjects, editorLabelDragPos, pendingLabelMoves, autoCuts]);
+      courses, highlightCourseName, drawnObjects, editorLabelDragPos, pendingLabelMoves, autoCuts, overprint]);
   /** A dragged control's leg lengths (§6.1), from the positions the request draws. */
   const dragLegLabels = useMemo(() => {
     const st = courseRequest?.structure;

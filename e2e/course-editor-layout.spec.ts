@@ -1735,12 +1735,13 @@ test.describe("K3: docked rail and panel", () => {
       await page.getByTestId("editor-layout-description-visible").check();
       await expect(page.getByTestId("editor-layout-state")).toHaveAttribute("data-description", /"visible":true/);
 
-      // The template: the same five; paper, margin and sizes under Paper, the name and the actions under Template.
+      // The template: the same five; paper and margin under Paper (no size fields since K13), the name and the actions under Template.
       await page.getByTestId("editor-layout-edit-template").click();
       await expect(page.getByTestId("editor-layout-scope")).toHaveAttribute("data-scope", "template", { timeout: 30_000 });
       await expect.poll(async () => (await sections(page)).slice(0, 5)).toEqual(FIVE);
       expect(await sections(page)).not.toContain("editor-layout-classes");
-      await expectIn(page, FIVE[0], ["editor-layout-scope", "editor-layout-paper-size", "editor-layout-orientation", "editor-layout-print-scale", "editor-layout-margin", "editor-layout-circle"]);
+      await expectIn(page, FIVE[0], ["editor-layout-scope", "editor-layout-paper-size", "editor-layout-orientation", "editor-layout-print-scale", "editor-layout-margin"]);
+      await expect(page.getByTestId("editor-layout-circle")).toHaveCount(0);
       await expectIn(page, FIVE[1], ["editor-layout-template-name", "editor-layout-template-actions", "editor-layout-template-key", "editor-layout-club"]);
       await expectIn(page, FIVE[2], ["editor-layout-description-visible", "editor-layout-cell-size"]);
       await expectIn(page, FIVE[4], ["editor-layout-issues"]);

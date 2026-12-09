@@ -916,9 +916,10 @@ describe("checkout → write → checkin lifecycle", () => {
 
     // A cloud-side operator edits the organizer name (cloud-owned) AND the
     // zero time (closure — the venue owns it during the lease).
+    // The event's overprint sizes are cloud-owned too (K13, course-layout.md §10).
     await dbB.event.update({
       where: { id: eventB.id },
-      data: { organizerName: "Grattis!", zeroTime: 999999 },
+      data: { organizerName: "Grattis!", zeroTime: 999999, overprint: { circle: 1.3 } },
     });
 
     const refreshed = await refreshCloudOwnedSettings(
@@ -930,16 +931,17 @@ describe("checkout → write → checkin lifecycle", () => {
 
     const after = await ctx.db.event.findUniqueOrThrow({
       where: { id: localEvent.id },
-      select: { organizerName: true, zeroTime: true },
+      select: { organizerName: true, zeroTime: true, overprint: true },
     });
     expect(after.organizerName).toBe("Grattis!");
+    expect(after.overprint).toEqual({ circle: 1.3 });
     // The closure field did NOT follow.
     expect(after.zeroTime).toBe(localEvent.zeroTime);
 
-    // Restore B's zero time so later assertions stay valid.
+    // Restore B's zero time and sizes so later assertions stay valid.
     await dbB.event.update({
       where: { id: eventB.id },
-      data: { zeroTime: eventB.zeroTime },
+      data: { zeroTime: eventB.zeroTime, overprint: {} },
     });
   });
 
@@ -2581,14 +2583,16 @@ describe("a peer of another version (SYNC-17)", () => {
       });
       const refreshed = await refreshCloudOwnedSettings(ctx.db, local, {
         ...leasePeerToB(),
-        exportSettings: async () => ({
-          ...((await dbB.event.findUniqueOrThrow({ where: { id: eventB.id } })) as unknown as Record<string, unknown>),
-          organizerName: "Skew ok",
-          settingFromTheFuture: true,
-        }),
+        exportSettings: async () => {
+          // An older cloud's row has no `overprint` (K13): the box's own value, the default, stays.
+          const { overprint: _older, ...row } = (await dbB.event.findUniqueOrThrow({ where: { id: eventB.id } })) as unknown as Record<string, unknown>;
+          return { ...row, organizerName: "Skew ok", settingFromTheFuture: true };
+        },
       });
       expect(refreshed).toBe(true);
-      expect((await ctx.db.event.findUniqueOrThrow({ where: { id: local.id }, select: { organizerName: true } })).organizerName).toBe("Skew ok");
+      const after = await ctx.db.event.findUniqueOrThrow({ where: { id: local.id }, select: { organizerName: true, overprint: true } });
+      expect(after.organizerName).toBe("Skew ok");
+      expect(after.overprint).toEqual({});
     } finally {
       warn.mockRestore();
       await undoCheckout();

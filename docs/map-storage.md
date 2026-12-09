@@ -1612,6 +1612,15 @@ transaction, so an object that `pageObject.share` or `unshare` moves
 while it is read is in exactly one of the two tables: in the map's own
 objects or in `page_objects`, never both and never neither.
 
+**The event's overprint sizes** (`events.overprint`, slice K row K13;
+`docs/course-layout.md` §10) are a column of the event row, not a map
+row: they travel with the event at checkout and with the settings
+refresh, as every cloud-owned event column does
+(`docs/system/offline-architecture.md` "The event row during a
+lease"), and the box's print reads them from its own event row. A box
+whose image predates the column drops the key on import (`knownFields`)
+and prints the IOF sizes.
+
 **Tokens** (`docs/course-layout.md` §2, `course-layer.md` §8.5). The
 rows' `version` is an HLC above 2^53, and the snapshot crosses HTTP as
 JSON, where a BigInt becomes a rounded number (`bigint-json.ts`); a box

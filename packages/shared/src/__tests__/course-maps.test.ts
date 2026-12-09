@@ -12,7 +12,12 @@ import {
   courseMapObjectPageBounds,
   courseMapObjectSchema,
   clipLine,
+  defaultMapAppearance,
   defaultMapFrame,
+  eventOverprintOf,
+  eventOverprintSchema,
+  legacySizesOf,
+  normaliseEventOverprint,
   expandMapText,
   getPaperDimensions,
   isWhiteoutObject,
@@ -583,5 +588,35 @@ describe("shared page objects: scope and paper key (K5a, docs/course-maps.md \"S
     for (const bad of ["", "A4", "A4-portrait-10000", "A6-portrait", "custom-portrait", "custom210x297", "A4-sideways"]) {
       expect(paperKeySchema.safeParse(bad).success, bad).toBe(false);
     }
+  });
+});
+
+describe("the event's overprint sizes: `events.overprint` (K13, docs/course-layout.md §10)", () => {
+  it("multipliers of the IOF sizes: each optional, finite, above 0 and at most 30; no other key", () => {
+    expect(eventOverprintSchema.parse({})).toEqual({});
+    expect(eventOverprintSchema.parse({ circle: 1.2, line: 0.5, number: 30 })).toEqual({ circle: 1.2, line: 0.5, number: 30 });
+    for (const bad of [{ circle: 0 }, { line: -1 }, { number: 30.01 }, { circle: Number.POSITIVE_INFINITY }, { circle: "1" }, { purple: "#000000" }, { circle: 1, extra: 1 }, null, [], 1]) {
+      expect(eventOverprintSchema.safeParse(bad).success, JSON.stringify(bad)).toBe(false);
+    }
+  });
+
+  it("stored without the keys that say nothing: 1 is the default and is dropped", () => {
+    expect(normaliseEventOverprint({ circle: 1, line: 1.1, number: 1 })).toEqual({ line: 1.1 });
+    expect(normaliseEventOverprint({ circle: 1, line: 1, number: 1 })).toEqual({});
+    expect(Object.keys(normaliseEventOverprint({ number: 2, circle: 1.5 }))).toEqual(["circle", "number"]);
+  });
+
+  it("read from the column: what parses, an empty object for a missing value, null for one that does not parse", () => {
+    expect(eventOverprintOf({ circle: 1.2 })).toEqual({ circle: 1.2 });
+    expect(eventOverprintOf(undefined)).toEqual({});
+    expect(eventOverprintOf(null)).toEqual({});
+    expect(eventOverprintOf({ circle: -1 })).toBeNull();
+    expect(eventOverprintOf("x")).toBeNull();
+  });
+
+  it("a map's own sizes (`legacySizesOf`): the three sizes as multipliers when one differs from the default, the purple not counted", () => {
+    expect(legacySizesOf(defaultMapAppearance)).toBeUndefined();
+    expect(legacySizesOf({ ...defaultMapAppearance, purple: "#000000" })).toBeUndefined();
+    expect(legacySizesOf({ ...defaultMapAppearance, lineWidthMm: 0.7 })).toEqual({ circle: 1, line: 2, number: 1 });
   });
 });

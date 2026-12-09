@@ -364,8 +364,10 @@ export const SETTER_DESCRIPTION_CELL_MM = 5;
 /**
  * ISOM 2017-2 overprint defaults: purple is the sRGB equivalent of the
  * offset CMYK 35·85·0·0 ("PMS Purple", Appendix 1); circle Ø 5 mm, lines
- * 0.35 mm, control numbers 4.0 mm digit height (symbol 704) — all at the
- * base map scale, enlarged together with the map for larger print scales.
+ * 0.35 mm, control numbers 4.0 mm digit height (symbol 704) — the legacy
+ * sizes a stored template appearance is divided by to get its multipliers
+ * (`appearanceFromTemplate`). What is drawn is the symbol library's
+ * dimension for the print scale times those (docs/course-layout.md §10).
  */
 export const defaultMapAppearance: MapAppearance = {
   purple: "#a626ff",
@@ -373,6 +375,37 @@ export const defaultMapAppearance: MapAppearance = {
   lineWidthMm: 0.35,
   numberHeightMm: 4,
 };
+
+/**
+ * The event's overprint sizes, `events.overprint` (K13, docs/course-layout.md §10): multipliers of the IOF
+ * dimensions (the library's 7xx sizes, enlarged with the map). A missing key is 1, so `{}` is "follow IOF".
+ * `circle` scales the 701, 703 and 706 geometry, `line` every 7xx line width, `number` the 704 digit height
+ * (`CourseAppearance`). The upper bound holds every size an old template could store (`mapAppearanceSchema`).
+ */
+const overprintFactor = z.number().finite().positive().max(30);
+export const eventOverprintSchema = z.strictObject({
+  circle: overprintFactor.optional(),
+  line: overprintFactor.optional(),
+  number: overprintFactor.optional(),
+});
+export type EventOverprint = z.infer<typeof eventOverprintSchema>;
+
+/** As stored: a key equal to 1 says nothing and is dropped; keys in the order circle, line, number. */
+export function normaliseEventOverprint(value: EventOverprint): EventOverprint {
+  const out: EventOverprint = {};
+  for (const key of ["circle", "line", "number"] as const) {
+    const v = value[key];
+    if (v !== undefined && v !== 1) out[key] = v;
+  }
+  return out;
+}
+
+/** The column as read: `{}` for a missing value, null for one that does not parse (the caller logs and reads `{}`). */
+export function eventOverprintOf(stored: unknown): EventOverprint | null {
+  if (stored === undefined || stored === null) return {};
+  const parsed = eventOverprintSchema.safeParse(stored);
+  return parsed.success ? parsed.data : null;
+}
 
 /** ISOM 709 bounding line width (Feb 2024 revision), page mm. */
 export const OUT_OF_BOUNDS_BORDER_MM = 0.4;

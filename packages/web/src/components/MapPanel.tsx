@@ -221,6 +221,14 @@ function MapPanelImpl({
     staleTime: Number.POSITIVE_INFINITY,
     enabled: !!mapMetadata.data?.documentHash,
   });
+  // The event's overprint sizes (K13, course-layout.md §10): every panel's course layer draws them, as print
+  // does. The event's setting invalidates this query in its own browser; another device reads it again when
+  // the panel is mounted, the window gets the focus or the network is back, once the answer is a minute old.
+  // Until it answers, the IOF sizes.
+  const overprint = trpc.course.getOverprint.useQuery(undefined, {
+    staleTime: 60_000,
+    enabled: !!mapMetadata.data?.documentHash,
+  });
   const controlCoords = trpc.course.controlCoordinates.useQuery(undefined, {
     staleTime: Number.POSITIVE_INFINITY,
   });
@@ -711,6 +719,7 @@ function MapPanelImpl({
           courses={courseOverlays}
           courseObjects={courseObjectsInView}
           autoCuts={overprintCuts.data?.enabled !== false}
+          overprint={overprint.data?.overprint}
           highlightControlId={highlightControlId ? String(highlightControlId) : undefined}
           highlightCourseName={highlightCourseName}
           onControlClick={handleControlClick}

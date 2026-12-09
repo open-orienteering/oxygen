@@ -18,6 +18,7 @@ import { type ResolveSheetInput, type SheetInput, allVariationNumbers, resolveSh
 import {
   type CourseMapObject,
   type CourseMapOverrides,
+  type EventOverprint,
   type PageObjectScope,
   courseMapLayoutSchema,
   courseMapObjectSchema,
@@ -327,6 +328,8 @@ export interface MapRowContext {
   autoCuts?: boolean;
   /** The event's shared page objects (`loadPageObjects`, K5a); the sheet takes those in scope and on its paper. Absent = none. */
   pageObjects?: readonly StoredPageObject[];
+  /** `events.overprint` (K13, course-layout.md §10): the event's overprint sizes. Absent or `{}` = the IOF sizes. */
+  overprint?: EventOverprint;
 }
 
 /** `sharedObjects` of the `resolveSheet` input: the bodies, or no key when the map draws none. */
@@ -391,6 +394,7 @@ export function sheetInputForMapRow(row: PrintMapRow, ctx: MapRowContext): Resol
     ...(row.course?.id !== undefined ? { courseId: String(row.course.id) } : {}),
     courseObjects: inScope.map(({ id: _uuid, scope: _scope, z: _z, version: _v, seq, ...body }) => ({ ...body, id: seq }) as course.CourseLayerObject),
     ...(ctx.autoCuts === false ? { autoCuts: false } : {}),
+    ...(ctx.overprint ? { overprint: ctx.overprint } : {}),
   };
 }
 
@@ -424,6 +428,7 @@ function setterSheetInput(row: PrintMapRow, ctx: MapRowContext, source: ReturnTy
     structure: null,
     courseObjects: inScope.map(({ id: _uuid, scope: _scope, z: _z, version: _v, seq, ...body }) => ({ ...body, id: seq }) as course.CourseLayerObject),
     ...(ctx.autoCuts === false ? { autoCuts: false } : {}),
+    ...(ctx.overprint ? { overprint: ctx.overprint } : {}),
   };
 }
 

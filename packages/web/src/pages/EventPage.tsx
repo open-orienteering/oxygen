@@ -15,6 +15,7 @@ import { ClubLogo } from "../components/ClubLogo";
 import { VenueLeasePanel } from "../components/VenueLease";
 import { PermissionsPanel } from "../components/PermissionsPanel";
 import { useCapabilities } from "../context/CapabilitiesContext";
+import { OverprintSettings } from "../components/OverprintSettings";
 import { downloadSameOriginFile } from "../lib/download-api";
 import { SyncCounts } from "../components/EventorSyncCounts";
 
@@ -91,6 +92,9 @@ export function EventPage() {
       </div>
 
       <PermissionsPanel />
+
+      {/* Map print: the event's overprint sizes (K13). Its own capability (courses), not event.manage. */}
+      <OverprintSettings />
 
       {canManage && (
         <>

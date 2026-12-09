@@ -12,6 +12,7 @@ import { classesByCourse, readCourseObjects, withOutlines } from "../course-obje
 import { inOneSnapshot, loadPageObjects } from "../page-objects.js";
 import { publicControlId } from "../control-id.js";
 import { setterUnassigned } from "./auto-sheets.js";
+import { readEventOverprint } from "./overprint.js";
 
 type Db = ReturnType<typeof prisma> | Prisma.TransactionClient;
 
@@ -365,10 +366,11 @@ export interface BuiltPrintJob {
  */
 export async function buildPrintJob(
   db: Db,
-  event: { id: bigint; nameId: string; name: string; date: Date; organizerName: string | null; autoOverprintCuts: boolean },
+  event: { id: bigint; nameId: string; name: string; date: Date; organizerName: string | null; autoOverprintCuts: boolean; /** `events.overprint` as stored (K13); absent = the IOF sizes. */ overprint?: unknown },
   query: PrintQuery,
   options: { graphicBytes?: boolean } = {},
 ): Promise<BuiltPrintJob> {
+  const overprint = readEventOverprint(event.overprint, event.id);
   // The sheets and what they draw in one snapshot: a share or an unshare that commits while the job is built
   // leaves its object on the page once (course-print.md §5 "Shared page objects").
   const { pages, allControls, storedObjects, byCourse, pageObjects } = await inOneSnapshot(db, async (tx) => {
@@ -404,6 +406,8 @@ export async function buildPrintJob(
       courseObjects,
       classesByCourse: byCourse,
       autoCuts: event.autoOverprintCuts,
+      // The event's overprint sizes (K13, course-layout.md §10); a map with sizes of its own keeps those.
+      overprint,
       // The shared page objects in scope of each map and on its paper (K5a, course-print.md §5).
       pageObjects,
     }),

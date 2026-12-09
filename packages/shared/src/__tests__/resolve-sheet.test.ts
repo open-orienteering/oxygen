@@ -171,6 +171,28 @@ describe("resolveSheet", () => {
     expect("autoCuts" in resolveSheet(base()).sheet.course.viewOptions).toBe(false);
   });
 
+  it("overprint sizes (K13, course-layout.md §10): the event's unless the map has sizes of its own; the default is 1, 1, 1 in that order", () => {
+    const plain = { ...template, settings: { ...template.settings, appearance: defaultMapAppearance } };
+    const sizes = (over: Partial<ResolveSheetInput>) => resolveSheet(base(over)).sheet.course.appearance;
+    // No value, an empty one: the IOF sizes, written out (the print job's bytes at the default do not move).
+    expect(JSON.stringify(sizes({ template: plain }))).toBe('{"circle":1,"line":1,"number":1}');
+    expect(JSON.stringify(sizes({ template: plain, overprint: {} }))).toBe('{"circle":1,"line":1,"number":1}');
+    // The event's value, a missing key 1.
+    expect(sizes({ template: plain, overprint: { circle: 1.2 } })).toEqual({ circle: 1.2, line: 1, number: 1 });
+    expect(sizes({ template: plain, overprint: { line: 0.8, number: 1.5 } })).toEqual({ circle: 1, line: 0.8, number: 1.5 });
+    // A map with sizes of its own keeps them whole: no field is taken from the event.
+    const own = sizes({ overprint: { circle: 2, line: 2, number: 2 } });
+    expect(own.circle).toBeCloseTo(1.2, 9);
+    expect(own.line).toBe(1);
+    expect(own.number).toBe(1);
+    // Another purple alone is not a size: the event's value applies.
+    const purple = { ...template, settings: { ...template.settings, appearance: { ...defaultMapAppearance, purple: "#ff00ff" } } };
+    expect(sizes({ template: purple, overprint: { circle: 1.2 } })).toEqual({ circle: 1.2, line: 1, number: 1 });
+    // The same on the all-controls kind.
+    expect(resolveSheet(base({ kind: "all_controls", course: null, allControls: controls.map((c) => ({ ...c, kind: "control" })), template: plain, overprint: { number: 1.3 } })).sheet.course.appearance)
+      .toEqual({ circle: 1, line: 1, number: 1.3 });
+  });
+
   it("free order: ordered flag carried, no legs", () => {
     const { sheet } = resolveSheet(base({ course: { ...base().course!, orderMode: "free_order" } }));
     expect((sheet.course.structure as { orderMode: string }).orderMode).toBe("free_order");

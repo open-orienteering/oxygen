@@ -15,8 +15,8 @@
 import * as course from "../course/index.js";
 import type { PageInput } from "../print/page.js";
 import { getPaperDimensions } from "./geometry.js";
-import { type LayoutControlSource, type ResolveMapLayoutInput, type ResolvedMapLayout, resolveMapLayout } from "./resolve-layout.js";
-import type { CourseMapObject } from "./schema.js";
+import { type LayoutControlSource, type ResolveMapLayoutInput, type ResolvedMapLayout, resolveMapLayout, sheetOverprintSizes } from "./resolve-layout.js";
+import type { CourseMapObject, EventOverprint } from "./schema.js";
 
 export type SheetInput = Omit<PageInput, "map" | "geo">;
 
@@ -37,6 +37,11 @@ export interface ResolveSheetInput extends ResolveMapLayoutInput {
    * the template's, and are on the sheet only: the layout's `document` stays the map's own.
    */
   sharedObjects?: readonly CourseMapObject[];
+  /**
+   * `events.overprint` (K13, course-layout.md §10): the event's overprint sizes as multipliers of the IOF
+   * dimensions. A map with sizes of its own (`legacySizesOf`) keeps those; absent or `{}` = the IOF sizes.
+   */
+  overprint?: EventOverprint;
   /**
    * `Event.autoOverprintCuts` (course-layer.md §3.4): `false` puts
    * `autoCuts: false` on the sheet's view options, so the composer draws no
@@ -280,7 +285,7 @@ export function resolveSheet(input: ResolveSheetInput): ResolvedSheet {
     course: {
       structure,
       sites,
-      appearance: course.appearanceFromTemplate(document.appearance),
+      appearance: sheetOverprintSizes(document.appearance, input.overprint),
       viewOptions: {
         allControls: input.kind === "all_controls" || input.kind === "setter",
         // §10.3: the all-controls and setter sheets (F10) are setter views (702, their crossing points); a course sheet never is.

@@ -20,7 +20,7 @@ function sheet(scope: "sheet" | "template" = "sheet"): EditorSheet {
     page: { textValues: { course: "A", scale: "1:10000" } } as EditorSheet["page"],
     sharedObjects: [],
     block: { rows: [{ code: "31", kind: "control", sequence: 1 }], header: null, title: "A" },
-    appearance: {}, overprintScale: 1.5, labelMode: "sequence", windows: [window], controls: [], descriptionRowCount: 1, descriptionHeaderRows: 1, mapScale: 15000,
+    appearance: { circle: 1, line: 1, number: 1 }, overprintScale: 1.5, labelMode: "sequence", windows: [window], controls: [], descriptionRowCount: 1, descriptionHeaderRows: 1, mapScale: 15000,
   } as EditorSheet;
 }
 
@@ -78,6 +78,13 @@ describe("Layout model (docs/course-layout.md §2)", () => {
     expect(r.page.description!.rows).toHaveLength(1);
     expect(layoutRequestOf(s, { ...snap, description: { ...snap.description, visible: false } }, geometryOf(s, snap)).page.description).toBeNull();
     expect(r.appearance).toEqual({ circle: 1, line: 1, number: 1 });
+  });
+
+  it("the overprint sizes are the read's (the map's own or the event's, K13), not the snapshot settings'", () => {
+    const s = { ...sheet(), appearance: { circle: 1.2, line: 1, number: 0.9 } };
+    const snap = snapshotOf(s);
+    expect(snap.settings.appearance).toEqual(defaultMapAppearance);
+    expect(layoutRequestOf(s, snap, geometryOf(s, snap)).appearance).toEqual({ circle: 1.2, line: 1, number: 0.9 });
   });
 
   it("shared page objects are drawn between the template's objects and the map's own: the read's, or the ones Layout mode shows (K6a)", () => {

@@ -12,7 +12,9 @@
 
 import type { ReactNode } from "react";
 import { useTranslation } from "react-i18next";
-import type { CourseMapObject, MapFillMode, MapTemplateSettings, PageObjectScope, SharedPageObject } from "@oxygen/shared";
+import { Link, useParams } from "react-router-dom";
+import { legacySizesOf, type CourseMapObject, type MapFillMode, type MapTemplateSettings, type PageObjectScope, type SharedPageObject } from "@oxygen/shared";
+import { MAP_PRINT_ANCHOR, overprintPct as pct } from "../../../lib/overprint-settings";
 import { fillModePatch } from "../../../lib/map-layout-editor";
 import { StyleFields } from "../StyleFields";
 import { TransformButtons, type TransformOp } from "../TransformButtons";
@@ -101,6 +103,7 @@ export function LayoutInspector(p: {
   frozen?: boolean;
 }) {
   const { t } = useTranslation("editor");
+  const { nameId } = useParams<{ nameId: string }>();
   const { data, snap } = p;
   if (!data || !snap) {
     return (
@@ -118,9 +121,19 @@ export function LayoutInspector(p: {
   const patchSettings = (s: Partial<MapTemplateSettings>) => p.onPatch({ settings: { ...settings, ...s } });
   const o = p.selectedObject;
   const paperLine = `${snap.paper === "custom" ? t("layoutPaperCustom") : snap.paper} · ${snap.orientation === "landscape" ? t("layoutLandscape") : t("layoutPortrait")}`;
+  // The overprint sizes the page draws: the server's answer for this map (K13, course-layout.md §10).
   const state = (
     <span hidden data-testid="editor-layout-state" data-centre={`${snap.centre.x},${snap.centre.y}`} data-print-scale={snap.printScale}
-      data-description={JSON.stringify(snap.description)} />
+      data-description={JSON.stringify(snap.description)} data-overprint={JSON.stringify(data.appearance)} />
+  );
+  // A map or template with sizes of its own keeps them (a legacy value): said in one line, set nowhere here.
+  const ownSizes = legacySizesOf(template ? settings.appearance : data.document.appearance);
+  // The sizes are the event's (Q19): the way to the setting is behind Paper's info button.
+  const overprintInfo = (
+    <p>
+      {t("layoutOverprintInfo")}{" "}
+      {nameId && <Link data-testid="editor-layout-overprint-link" to={{ pathname: `/${nameId}/event`, hash: `#${MAP_PRINT_ANCHOR}` }} className="text-purple-700 hover:underline">{t("layoutOverprintLink")}</Link>}
+    </p>
   );
   if (p.frozen) {
     return (
@@ -141,8 +154,8 @@ export function LayoutInspector(p: {
       {/* Paper: what the page is. On a map the paper is the template's, read in the header (until K7). */}
       <InspectorSection title={t("layoutPaper")} testId="editor-layout-sheet" aside={template ? undefined : paperLine}
         info={template
-          ? <><p>{t("layoutPaperInfoTemplate")}</p><p>{p.courseName ? t("layoutPreviewWith", { course: p.courseName }) : t("layoutPreviewNone")}</p></>
-          : <p>{t("layoutPaperInfo")}</p>}>
+          ? <><p>{t("layoutPaperInfoTemplate")}</p><p>{p.courseName ? t("layoutPreviewWith", { course: p.courseName }) : t("layoutPreviewNone")}</p>{overprintInfo}</>
+          : <><p>{t("layoutPaperInfo")}</p>{overprintInfo}</>}>
         <div className="px-2.5 pb-2 space-y-1.5" data-testid="editor-layout-scope" data-scope={data.scope} data-sheet={data.sheet?.seq ?? ""} data-section={data.sheet?.sectionIndex ?? ""} data-template={data.template.seq}>
           {template ? (
             <>
@@ -182,21 +195,10 @@ export function LayoutInspector(p: {
               {t("showNames")}
             </label>
           )}
-          {template && (
-            <div className="pt-1 space-y-1 border-t border-slate-100">
-              <p className="text-[11px] font-medium text-slate-600">{t("layoutAppearance")}</p>
-              <NumberField label={t("layoutCircle")} value={settings.appearance.circleRadiusMm} min={0.5} max={20} step={0.1} testId="editor-layout-circle"
-                onCommit={(v) => patchSettings({ appearance: { ...settings.appearance, circleRadiusMm: v } })} />
-              <NumberField label={t("layoutLineWidth")} value={settings.appearance.lineWidthMm} min={0.05} max={10} step={0.05} testId="editor-layout-line"
-                onCommit={(v) => patchSettings({ appearance: { ...settings.appearance, lineWidthMm: v } })} />
-              <NumberField label={t("layoutNumber")} value={settings.appearance.numberHeightMm} min={0.5} max={30} step={0.1} testId="editor-layout-number"
-                onCommit={(v) => patchSettings({ appearance: { ...settings.appearance, numberHeightMm: v } })} />
-              <label className="flex items-center justify-between gap-2 text-[11px] text-slate-500">
-                <span>{t("layoutPurple")}</span>
-                <input type="color" data-testid="editor-layout-purple" value={settings.appearance.purple}
-                  onChange={(e) => patchSettings({ appearance: { ...settings.appearance, purple: e.target.value } })} />
-              </label>
-            </div>
+          {ownSizes && (
+            <p data-testid="editor-layout-own-sizes" className="text-[11px] text-slate-500">
+              {t("layoutOwnSizes", { circle: pct(ownSizes.circle), line: pct(ownSizes.line), number: pct(ownSizes.number) })}
+            </p>
           )}
         </div>
       </InspectorSection>

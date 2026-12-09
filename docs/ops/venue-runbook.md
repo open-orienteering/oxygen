@@ -146,7 +146,12 @@ Restoring the pre-upgrade dump: [backup-restore.md](backup-restore.md#before-an-
    5 minutes by default), and an edit made on the box (forwarded to the
    cloud) shows on the box at once. Offline the box keeps printing what
    it has, so make the sheets you need (**Export ▾** or Layout mode)
-   while it is online. A course object imported with **Import courses**
+   while it is online. The event's overprint sizes (the **Map print**
+   section of the event's page) are the cloud's too: set them before
+   the event day or while the box is online; offline the box refuses
+   the change and prints with the sizes it has. A box whose image is
+   older than the setting does not take the value and prints the IOF
+   sizes. A course object imported with **Import courses**
    on the box, or a map uploaded on the box, is replaced by the cloud's
    at the next refresh — do those on the cloud.
    Checking out again over a copy the box already holds replaces it, so

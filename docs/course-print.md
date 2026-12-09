@@ -522,7 +522,7 @@ trace a graphic and store the outline, a write).
 |---|---|
 | `paper` | `getPaperDimensions(paper, orientation, custom)` |
 | `frame`, `window` | `document.mapFrame`, `layout.window` (`mapScale` and `meridianTiltDeg` from `getBaseMapInfo`) |
-| `course.appearance` | `appearanceFromTemplate(document.appearance)` — multipliers of the library sizes (`docs/course-layer.md` §2) |
+| `course.appearance` | `sheetOverprintSizes(document.appearance, input.overprint)` (K13, `course-layout.md` §10): the map's own sizes when the document's differ from the default (`legacySizesOf`, whole), else the event's `events.overprint` (`ResolveSheetInput.overprint` from `MapRowContext.overprint`; a missing key 1) — multipliers of the library sizes (`docs/course-layer.md` §2), always `circle`, `line`, `number` in that order |
 | `course.viewOptions` | `allControls` = `kind` is `"all_controls"` or `"setter"` (F10), `setterMarks` likewise (F4: the map-issue points and every crossing point among the sheet's sites, `course-layer.md` §10.3), `labelMode` from the layout; `controlNames` = `layout.controlNames` (a setter sheet with `overrides.controlNames`, or `props.controlNames` on a flat row, §5 "The read rule"; no key otherwise; each site then carries its `name`, `course-layer.md` §3.5); `autoCuts: false` when the event's **Auto cuts** toggle is off (`ResolveSheetInput.autoCuts` from `MapRowContext.autoCuts`; no key when on — `docs/course-layer.md` §3.4, D17); `section` = the row's `section_index` when the course has ≥ 2 parts and it is in range (`layout.section`, F5 — `course-layer.md` §11; no key otherwise, so a one-part course's stream is unchanged) |
 | `objects`, `textValues` | `document.objects` (template + sheet; a flat row's `layout.objects` alone), with `input.sharedObjects` put in before the map's own objects (§5 "Shared page objects"; the list itself when there are none); `layout.textValues` |
 | `description` | `document.description` position and cell size, `layout.descriptionRows` / `descriptionHeader`, title = course name, else map name; null when the template hides the block |
@@ -1081,7 +1081,7 @@ the user when every event moved to the composer (v0.6.0).
 | `colour-overrides` | the event map's `colorOverrides` are not applied (the column stays, unused) | user, 2026-10-23 (3) |
 | `north-lines-below` | `northLinesBelow` is not applied | user, 2026-10-23 (3) |
 | `description-font` | Liberation Sans in the block (the legacy font stack lists DejaVu Sans first) | C2, §7.4 |
-| `course-symbol-sizes` | 7xx symbols at the library's dimensions × the document factor, the template's appearance as multipliers (`course-layer.md` §2) | user, 2026-10-24 (C0 question) |
+| `course-symbol-sizes` | 7xx symbols at the library's dimensions × the document factor, the template's appearance as multipliers (`course-layer.md` §2); since K13 the multipliers are the event's, a template's only where an older one differs from the default (`course-layout.md` §10) | user, 2026-10-24 (C0 question); 2026-12-07 (slice K, decision 12) |
 | `start-turned` | the 701 start triangle turned to the first control | C0 |
 | `library-course-lines` | 709 out-of-bounds boundary and imported `marked_route` / `restricted_line` / `forbidden_route` lines drawn by the library | C0, C2 |
 | `start-finish-clearance` | legs cut at the start / finish symbols' own outlines | C0 |
@@ -1257,6 +1257,15 @@ binding ignores the id). A graphic the host cannot fetch is left out:
 `IMAGE_MISSING` for a PNG, `SVG_RASTER` for an SVG — the PDF is still
 written, as on the server, unless the graphic hides a control's circle or
 number (`PrintGraphicMissingError`, §8.2 item 5; CRS-010).
+
+**The event's overprint sizes and the version** (K13,
+`course-layout.md` §10). The job's shape did not change with
+`events.overprint`: `sheets[].course.appearance` is the three sizes as
+before, in the same key order, so a job at the default has the bytes it
+had and `PRINT_JOB_VERSION` stays at 10. A job stored on a device
+before the setting was changed (G17, §8.6) composes with the sizes it
+was stored with, as it keeps every other thing it was stored with; the
+next store run replaces it.
 
 ### 8.6 Composing on the device (G16)
 

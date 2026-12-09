@@ -36,6 +36,7 @@ import { z } from "zod";
 import { Prisma } from "../generated/prisma/client.js";
 import { getBaseMapInfoOrNull } from "../course-maps/map-source.js";
 import { setterUnassigned } from "../course-maps/auto-sheets.js";
+import { readEventOverprint } from "../course-maps/overprint.js";
 import { displayCode, publicControlId } from "../control-id.js";
 import { classesByCourse, loadScopeIds, nextObjectVersion, readCourseObjects, traceOutlines, withOutlines } from "../course-objects.js";
 import { inOneSnapshot, loadPageObjects, loadPageScopeIds, pageObjectToWire } from "../page-objects.js";
@@ -516,7 +517,7 @@ export const courseMapRouter = router({
         };
         // One after another: a transaction has one connection.
         const mapInfo = await getBaseMapInfoOrNull(ctx.db, ctx.event.id);
-        const eventRow = await ctx.db.event.findUnique({ where: { id: ctx.event.id }, select: { name: true, date: true, autoOverprintCuts: true } });
+        const eventRow = await ctx.db.event.findUnique({ where: { id: ctx.event.id }, select: { name: true, date: true, autoOverprintCuts: true, overprint: true } });
         const allControls = await ctx.db.control.findMany({
           where: { eventId: ctx.event.id, removed: false },
           select: { id: true, seq: true, codes: true, name: true, status: true, kind: true, xpos: true, ypos: true, description: true },
@@ -532,6 +533,8 @@ export const courseMapRouter = router({
           courseObjects,
           classesByCourse: byCourse,
           autoCuts: eventRow?.autoOverprintCuts ?? true,
+          // K13 (course-layout.md §10): what the editor draws is what prints.
+          overprint: readEventOverprint(eventRow?.overprint, ctx.event.id),
           pageObjects,
         };
         const sheetInclude = { template: true, class: { select: { seq: true } }, course: { include: courseInclude } } as const;

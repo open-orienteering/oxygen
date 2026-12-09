@@ -9,7 +9,7 @@
  * "Dynamic bucket").
  */
 
-import { course } from "@oxygen/shared";
+import { course, type EventOverprint } from "@oxygen/shared";
 import type { CourseLayerRequest, PageLayerRequest } from "../map-gl/worker";
 
 type Pt = { x: number; y: number };
@@ -93,6 +93,12 @@ export interface CourseRequestInput {
    * layer draws no automatic slits or leg gaps, stored ones still apply. Absent = on.
    */
   autoCuts?: boolean;
+  /**
+   * The event's overprint sizes (`course.getOverprint`, K13; docs/course-layout.md §10): multipliers of the IOF
+   * dimensions, the layer's `appearance` in every view but Layout mode's sheet, whose `layout.appearance` is the
+   * server's answer for that map (its own sizes, or these). Absent or `{}` = the IOF sizes, and no key.
+   */
+  overprint?: EventOverprint;
   /**
    * Setter marks (course-layer.md §10.3): the editor's Course and All-controls views draw the
    * map-issue points (702) and every crossing point; every other view only the crossings its legs run through.
@@ -313,7 +319,7 @@ export function courseLayerRequest(input: CourseRequestInput): CourseLayerReques
     sites: drawnSites,
     // The layer reads the body and the id; scope, z, token and resolved courses stay with the list.
     objects: (input.courseObjects ?? []).filter((o) => !group || o.inCourses === null).map(({ scope: _s, z: _z, version: _v, inCourses: _c, ...o }) => o as course.CourseLayerObject),
-    appearance: input.layout?.appearance ?? {},
+    appearance: input.layout?.appearance ?? { ...input.overprint },
     viewOptions: {
       labelMode: sequence ? "sequence" : "code",
       ...(allControls ? { allControls: true } : {}),

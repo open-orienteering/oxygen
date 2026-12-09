@@ -121,7 +121,8 @@ beforeAll(async () => {
   groupId = (await one(`INSERT INTO oxygen.permission_groups (name, capabilities) VALUES ($1, '[]'::jsonb) RETURNING id`, `rt-${suffix}`)).id;
 
   // The test-event mark (API-06) is an event column the restore must carry.
-  await db.event.update({ where: { id: e }, data: { isTestEvent: true } });
+  // The event's overprint sizes too (K13): a column of the event row, restored as dumped.
+  await db.event.update({ where: { id: e }, data: { isTestEvent: true, overprint: { circle: 1.2 } } });
 
   const control = await one(`INSERT INTO oxygen.controls (event_id, name, codes) VALUES ($1, '31', '31') RETURNING id`, e);
   const finish = await one(`INSERT INTO oxygen.controls (event_id) VALUES ($1) RETURNING id`, e);
@@ -265,6 +266,7 @@ describe("runRestore", () => {
     const { event_permissions: _b, map_colour_settings: _d, ...restBefore } = before;
     expect(restAfter).toEqual(restBefore);
     expect((after.events[0] as { is_test_event: boolean }).is_test_event).toBe(true);
+    expect((after.events[0] as { overprint: unknown }).overprint).toEqual({ circle: 1.2 });
     for (const t of ["runners", "cards", "card_readouts", "punches", "control_units", "map_templates", "classes", "course_maps", "page_objects", "course_objects", "journal", "graphics", "tracks", "routes", "card_readout_backups", "map_files", "map_patches", "map_gps_tracks", "map_colour_settings", "map_document_colour_settings", "event_seqs"]) {
       expect(after[t].length, t).toBeGreaterThan(0);
     }
