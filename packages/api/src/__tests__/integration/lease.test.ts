@@ -2240,6 +2240,60 @@ describe("a box follows the cloud's map rows during a lease (G19)", () => {
     }
   });
 
+  it("a forwarded share is on the box in both tables, with the cloud's tokens, when its reply arrives (K5b)", async () => {
+    const before = await sheetOnB();
+    const MAP_TOKEN = before.version + 31n;
+    const ROW_TOKEN = PAGE_OBJECT_VERSION + 31n;
+    const body = { id: "forwarded-share", anchor: "page", kind: "text", x: 12, y: 270, text: "{event}", fontSizeMm: 4, color: "#000000" };
+    let rowId: string | null = null;
+    // A stub cloud that moves the object on B as `pageObject.share` does: one transaction, both tokens new.
+    const cloud = Fastify({ logger: false });
+    cloud.post("/trpc/*", async () => {
+      const row = await dbB.$transaction(async (tx) => {
+        await tx.courseMap.update({ where: { id: sheetBId }, data: { objects: [], version: MAP_TOKEN } });
+        return tx.pageObject.create({ data: { eventId: eventB.id, object: body, scope: { courses: "all" }, paper: "A4-portrait", z: 7, version: ROW_TOKEN } });
+      });
+      rowId = row.id;
+      return { result: { data: { object: { id: row.seq, version: ROW_TOKEN.toString() }, map: { id: before.seq, version: MAP_TOKEN.toString() } } } };
+    });
+    const address = await cloud.listen({ port: 0, host: "127.0.0.1" });
+    const previous = { role: process.env.NODE_ROLE, peer: process.env.SYNC_PEER_URL };
+    process.env.NODE_ROLE = "venue";
+    process.env.SYNC_PEER_URL = address;
+    const venue = Fastify({ logger: false });
+    const local: string[] = [];
+    _setLeasePeerFactory(() => jsonLeasePeerToB());
+    try {
+      await dbB.courseMap.update({ where: { id: sheetBId }, data: { objects: [body] } });
+      await refresh();
+      expect((await sheetOnBox()).objects).toEqual([body]);
+      registerVenueForwarder(venue, { allowDefaultNodeId: true });
+      venue.post("/trpc/*", async (req) => {
+        local.push(req.url);
+        return { result: { data: "local" } };
+      });
+      await venue.ready();
+      const headers = { "content-type": "application/json", "x-competition-id": CHECKOUT_NAME };
+      const reply = await venue.inject({ method: "POST", url: "/trpc/pageObject.share", headers, payload: { map: before.seq, objectId: body.id, scope: { courses: "all" } } });
+      expect(reply.statusCode).toBe(200);
+      // Nothing ran on the box; both tables are the cloud's when the reply is read.
+      expect(local).toEqual([]);
+      expect(await sheetOnBox()).toMatchObject({ objects: [], version: MAP_TOKEN });
+      expect(await ctx.db.pageObject.findUniqueOrThrow({ where: { id: rowId! } })).toMatchObject({ eventId: box.id, object: body, z: 7, version: ROW_TOKEN });
+    } finally {
+      _setLeasePeerFactory(() => leasePeerToB());
+      if (previous.role === undefined) delete process.env.NODE_ROLE;
+      else process.env.NODE_ROLE = previous.role;
+      process.env.SYNC_PEER_URL = previous.peer ?? PEER_URL;
+      await venue.close();
+      await cloud.close();
+      if (rowId) await dbB.pageObject.deleteMany({ where: { id: rowId } });
+      await dbB.courseMap.update({ where: { id: sheetBId }, data: { objects: before.objects as object, version: before.version } });
+      await refresh();
+    }
+    expect((await ctx.db.pageObject.findMany({ where: { eventId: box.id } })).map((r) => r.id)).toEqual([pageObjectBId]);
+  });
+
   it("a slow refresh after a forwarded write holds the reply only for the bound", async () => {
     let release!: () => void;
     const gate = new Promise<void>((r) => (release = r));
@@ -2627,6 +2681,54 @@ describe("layout writes on a venue box are forwarded to the cloud (G18)", () => 
     } finally {
       await box.close();
       await cloud.close();
+    }
+  });
+
+  it("forwards every pageObject write, serves pageObject.list from the box (K5b)", async () => {
+    const seen: Array<{ url: string; body: unknown; event: unknown }> = [];
+    const cloud = Fastify({ logger: false });
+    cloud.post("/trpc/*", async (req) => {
+      seen.push({ url: req.url, body: req.body, event: req.headers["x-event-id"] });
+      return { result: { data: "cloud" } };
+    });
+    const address = await cloud.listen({ port: 0, host: "127.0.0.1" });
+    const { box, local } = await venueBox(address);
+    try {
+      const headers = { "content-type": "application/json", "x-event-id": CHECKOUT_NAME };
+      const share = { map: 1, objectId: "own", scope: { courses: "all" } };
+      for (const [name, payload] of [["create", { map: 1 }], ["update", { id: 2, z: 3 }], ["remove", { id: 2 }], ["share", share], ["unshare", { id: 2, map: 1 }]] as const) {
+        const res = await box.inject({ method: "POST", url: `/trpc/pageObject.${name}`, headers, payload });
+        expect(res.json(), name).toEqual({ result: { data: "cloud" } });
+      }
+      expect(seen.map((s) => s.url)).toEqual(["create", "update", "remove", "share", "unshare"].map((n) => `/trpc/pageObject.${n}`));
+      expect(seen[3]).toEqual({ url: "/trpc/pageObject.share", body: share, event: CHECKOUT_NAME });
+      // The read is the box's own: it reaches the box's router (this stub has no GET route), never the cloud.
+      const list = await box.inject({ method: "GET", url: "/trpc/pageObject.list", headers });
+      expect(list.statusCode).toBe(404);
+      expect(seen).toHaveLength(5);
+      expect(local).toEqual([]);
+    } finally {
+      await box.close();
+      await cloud.close();
+    }
+  });
+
+  it("a pageObject write offline is the typed 412 and writes nothing; one batched with a local call is refused (K5b)", async () => {
+    const probe = Fastify({ logger: false });
+    const dead = await probe.listen({ port: 0, host: "127.0.0.1" });
+    await probe.close();
+    const { box, local } = await venueBox(dead);
+    try {
+      const headers = { "content-type": "application/json", "x-event-id": CHECKOUT_NAME };
+      const offline = await box.inject({ method: "POST", url: "/trpc/pageObject.share", headers, payload: {} });
+      expect(offline.statusCode).toBe(412);
+      expect(offline.json()).toMatchObject({ error: { data: { code: "PRECONDITION_FAILED", reason: "CLOUD_UNREACHABLE", path: "pageObject.share" } } });
+      const mixed = await box.inject({ method: "POST", url: "/trpc/course.presence,pageObject.unshare?batch=1", headers, payload: { 0: {}, 1: {} } });
+      expect(mixed.statusCode).toBe(412);
+      expect((mixed.json() as Array<{ error: { data: { reason: string } } }>).map((e) => e.error.data.reason)).toEqual(["MIXED_BATCH", "MIXED_BATCH"]);
+      expect(local).toEqual([]);
+    } finally {
+      await box.close();
     }
   });
 

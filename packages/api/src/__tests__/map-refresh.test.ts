@@ -233,7 +233,7 @@ describe("helpers", () => {
   });
 
   it("refreshesMapRows: layout and patch writes refresh, others do not", () => {
-    for (const p of ["mapPatch.save", "courseMap.update", "mapTemplate.create", "layout.autoSheets", "graphics.upload", "courseObject.reorder"]) {
+    for (const p of ["mapPatch.save", "courseMap.update", "mapTemplate.create", "layout.autoSheets", "graphics.upload", "courseObject.reorder", "pageObject.unshare", "pageObject.update"]) {
       expect(refreshesMapRows([p])).toBe(true);
     }
     expect(refreshesMapRows(["club.update", "eventor.sync"])).toBe(false);
@@ -243,7 +243,7 @@ describe("helpers", () => {
   it("forwardsObjectWrite: an out-of-bounds object write makes the holder search its routes again, a patch write does not (D8)", () => {
     expect(forwardsObjectWrite(["courseObject.create"])).toBe(true);
     expect(forwardsObjectWrite(["club.update", "courseObject.delete"])).toBe(true);
-    for (const p of ["mapPatch.save", "courseMap.update", "layout.autoSheets", "graphics.upload"]) expect(forwardsObjectWrite([p])).toBe(false);
+    for (const p of ["mapPatch.save", "courseMap.update", "layout.autoSheets", "graphics.upload", "pageObject.update"]) expect(forwardsObjectWrite([p])).toBe(false);
   });
 
   it("refreshesSettings: forwarded writes of the event row's cloud-owned columns refresh it (MC-08)", () => {

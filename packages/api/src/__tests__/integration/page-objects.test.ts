@@ -318,23 +318,20 @@ describe("pageObject: list, create, update, remove (course-maps.md API)", () => 
     await clear();
   });
 
-  it("on a venue box every write is refused and nothing is written (until the writes are forwarded, K5b)", async () => {
-    const a = await caller.pageObject.create({ map: sheet.blue, object: rect("A"), scope: { courses: "all" } });
+  it("a venue-role node without a forwarder in front runs the writes itself, as the other layout routers do (the forwarder is what sends them to the cloud, K5b)", async () => {
     const previous = process.env.NODE_ROLE;
     process.env.NODE_ROLE = "venue";
     try {
-      const refused = { code: "PRECONDITION_FAILED", message: expect.stringContaining("venue") };
-      await expect(caller.pageObject.create({ map: sheet.blue, object: rect("B"), scope: { courses: "all" } })).rejects.toMatchObject(refused);
-      await expect(caller.pageObject.update({ id: a.id, z: 3 })).rejects.toMatchObject(refused);
-      await expect(caller.pageObject.remove({ id: a.id })).rejects.toMatchObject(refused);
-      await expect(caller.pageObject.unshare({ id: a.id, map: sheet.blue })).rejects.toMatchObject(refused);
-      // Reading is not a write.
-      expect(await caller.pageObject.list()).toEqual([a]);
+      const a = await caller.pageObject.create({ map: sheet.blue, object: rect("A"), scope: { courses: "all" } });
+      expect((await caller.pageObject.update({ id: a.id, z: 3 })).z).toBe(3);
+      const shared = await caller.pageObject.share({ map: sheet.blue, objectId: "own", scope: { courses: [blue.seq] } });
+      expect(await caller.pageObject.unshare({ id: shared.object.id, map: sheet.blue })).toMatchObject({ objectId: "own" });
+      expect(await caller.pageObject.remove({ id: a.id })).toEqual({ id: a.id });
+      expect(await caller.pageObject.list()).toEqual([]);
     } finally {
       if (previous === undefined) delete process.env.NODE_ROLE;
       else process.env.NODE_ROLE = previous;
     }
-    await clear();
   });
 });
 
@@ -405,14 +402,6 @@ describe("pageObject: share and unshare move an object in one transaction (cours
     const stale = await conflictOf(caller.pageObject.share({ map: sheet.blue, objectId: "own", scope: { courses: "all" }, mapBaseVersion: (was.version + 1n).toString() }));
     expect(stale).toMatchObject({ kind: "sheet", id: sheet.blue, version: was.version.toString(), differing: null });
     expect((stale.current as { objects: { id: string }[] }).objects.map((o) => o.id)).toEqual(["own"]);
-    const previous = process.env.NODE_ROLE;
-    process.env.NODE_ROLE = "venue";
-    try {
-      await expect(caller.pageObject.share({ map: sheet.blue, objectId: "own", scope: { courses: "all" } })).rejects.toMatchObject({ code: "PRECONDITION_FAILED", message: expect.stringContaining("venue") });
-    } finally {
-      if (previous === undefined) delete process.env.NODE_ROLE;
-      else process.env.NODE_ROLE = previous;
-    }
     const now = await rowOf(sheet.blue);
     expect({ version: now.version, objects: now.objects }).toEqual({ version: was.version, objects: was.objects });
     expect(await ctx.db.pageObject.count({ where: { eventId: ctx.eventId } })).toBe(0);

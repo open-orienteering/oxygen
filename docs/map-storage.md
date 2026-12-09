@@ -1734,11 +1734,11 @@ lease, and the event is not checked out. A re-checkout replaces the
 (cascade) and leaves the blobs and held club graphics alone.
 
 **Writes during a lease.** Layout and print data stay cloud-owned:
-`courseMap.`, `mapTemplate.`, `layout.`, `graphics.` and `courseObject.`
-mutations on a box are forwarded to the cloud, and offline answer the
+`courseMap.`, `mapTemplate.`, `layout.`, `graphics.`, `courseObject.`
+and `pageObject.` (K5b) mutations on a box are forwarded to the cloud, and offline answer the
 typed 412 (`docs/system/offline-architecture.md` "Non-critical data"), so
 nothing edited on a box is lost at checkin. Their reads (`courseMap.list`,
-`resolveSheet`, `courseObject.list`, the print routes) answer from the
+`resolveSheet`, `courseObject.list`, `pageObject.list`, the print routes) answer from the
 box's copy, which follows the cloud's (row G19, "Following the cloud
 during a lease" below): within the refresh interval, and at once for a
 write the box forwarded itself.
@@ -1775,7 +1775,7 @@ cloud-owned map rows equal to what a fresh checkout would hold:
   settings refresh, for every event whose active lease this node holds;
   and once right after the box's forwarder gets a 2xx from the cloud for
   a forwarded `courseMap.`, `mapTemplate.`, `layout.`, `graphics.`,
-  `courseObject.` or `mapPatch.` mutation (the event named by
+  `courseObject.`, `pageObject.` or `mapPatch.` mutation (the event named by
   `x-event-id` or the web's `x-competition-id`), before it replies (bounded:
   after 10 s the reply goes out and the refresh finishes behind it). So a
   box editor's refetch reads its own write with the cloud's token, and

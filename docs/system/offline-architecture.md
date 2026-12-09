@@ -139,16 +139,17 @@ tRPC, never journaled, and **cloud-owned even during a lease**:
   `mapTrack.list` answers empty during a lease (mapping is not a venue
   task; user 2026-11-14).
 - **Layout and print data** (row G18, slice G answer 4): sheets
-  (`course_maps`), templates, course objects and the graphics they draw
+  (`course_maps`), templates, the page objects several maps share
+  (`page_objects`, slice K row K5b), course objects and the graphics they draw
   travel in the checkout snapshot (`docs/map-storage.md` §7.2), so the box
   prints from its copy with the uplink down (`docs/course-print.md`
   §8.7): **print reads local, writes go to the cloud**. `courseMap.`,
-  `mapTemplate.`, `layout.`, `graphics.` and `courseObject.` mutations are
-  forwarded; offline they answer the typed error, so nothing edited on a
+  `mapTemplate.`, `layout.`, `graphics.`, `courseObject.` and
+  `pageObject.` mutations are forwarded; offline they answer the typed error, so nothing edited on a
   box is lost at checkin. The box follows the cloud's copy (row G19,
   `docs/map-storage.md` §7.2 "Following the cloud during a lease"): on
   the settings cadence it mirrors the event's map files and documents,
-  the patch, sheets, templates, course objects, graphics and the classes'
+  the patch, sheets, templates, shared page objects, course objects, graphics and the classes'
   print overrides, and it refreshes once more right after a layout or
   patch write it forwarded, so an editor on the box reads its own write.
   Offline it keeps what it has.

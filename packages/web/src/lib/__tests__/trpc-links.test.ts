@@ -14,6 +14,8 @@ describe("isCloudOwnedOp", () => {
   it("is a mutation on a cloud-owned path", () => {
     expect(isCloudOwnedOp({ type: "mutation", path: "courseObject.update" })).toBe(true);
     expect(isCloudOwnedOp({ type: "mutation", path: "layout.autoSheets" })).toBe(true);
+    expect(isCloudOwnedOp({ type: "mutation", path: "pageObject.share" })).toBe(true);
+    expect(isCloudOwnedOp({ type: "query", path: "pageObject.list" })).toBe(false);
     expect(isCloudOwnedOp({ type: "mutation", path: "club.update" })).toBe(true);
     expect(isCloudOwnedOp({ type: "query", path: "courseMap.list" })).toBe(false);
     expect(isCloudOwnedOp({ type: "mutation", path: "course.presence" })).toBe(false);
