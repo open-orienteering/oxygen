@@ -126,9 +126,13 @@ export interface StoredPageObject {
  * event by `setter`. Never a class's map (`class_id`), a setter map of one course (`course_id`), or a row whose
  * ids are not given: those keep what they have.
  */
-export function pageObjectInScope(scope: PageObjectScope<string>, row: Pick<PrintMapRow, "kind" | "courseId" | "classId">): boolean {
+export function pageObjectInScope<Id extends string | number = string>(
+  scope: PageObjectScope<Id>,
+  // The ids as the caller names courses and classes: uuids in the print path, public ids in the editor (K6a).
+  row: { kind: string; courseId?: Id | null; classId?: string | number | null },
+): boolean {
   if (row.classId) return false;
-  if (row.kind === "course") return typeof row.courseId === "string" && (scope.courses === "all" || scope.courses.includes(row.courseId));
+  if (row.kind === "course") return row.courseId !== undefined && row.courseId !== null && (scope.courses === "all" || scope.courses.includes(row.courseId));
   if (row.kind === "all_controls") return scope.allControls === true;
   if (row.kind === "setter") return scope.setter === true && row.courseId === null;
   return false;

@@ -297,6 +297,17 @@ describe("shared page objects: scope, paper, order (K5a; course-layout.md §3, c
     expect(drawn(courseRow({ classId: "class-1" }), [shared("s", { scope: everywhere })])).toEqual([]);
   });
 
+  it("the rule reads public ids as it reads uuids (the editor's \"Drawn on\", K6a)", () => {
+    const flags = { allControls: true, setter: true } as const;
+    expect(pageObjectInScope<number>({ courses: [3] }, { kind: "course", courseId: 3, classId: null })).toBe(true);
+    expect(pageObjectInScope<number>({ courses: [3] }, { kind: "course", courseId: 4, classId: null })).toBe(false);
+    expect(pageObjectInScope<number>({ courses: "all", ...flags }, { kind: "course", courseId: 3, classId: 7 })).toBe(false);
+    expect(pageObjectInScope<number>({ courses: "all", ...flags }, { kind: "setter", courseId: 3, classId: null })).toBe(false);
+    expect(pageObjectInScope<number>({ courses: [], ...flags }, { kind: "setter", courseId: null, classId: null })).toBe(true);
+    expect(pageObjectInScope<number>({ courses: [], ...flags }, { kind: "all_controls", courseId: null, classId: null })).toBe(true);
+    expect(pageObjectInScope<number>({ courses: "all" }, { kind: "course" })).toBe(false);
+  });
+
   it("same paper only: the map's own key, a legacy row's from its template, a flat row's from its layout", () => {
     const s = [shared("a4p"), shared("a4l", { paper: "A4-landscape" }), shared("a3p", { paper: "A3-portrait" }), shared("custom", { paper: "custom210x297-portrait" })];
     expect(drawn(courseRow(), s)).toEqual(["a4p"]);
