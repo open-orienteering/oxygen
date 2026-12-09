@@ -130,7 +130,7 @@ function setterOf(row: { kind: string; props: unknown }, drawn: ReadonlyArray<{ 
  * (docs/course-layout.md §1 "What the editor reads"): the resolved
  * document and window, the page the composer would draw (`page`, as
  * `resolveSheet` builds it), and the raw template / sheet parts the
- * editor writes back through `saveLayout` / `mapTemplate.update`.
+ * editor writes back through `saveLayout` (the map's whole layout, K7a).
  */
 export interface EditorSheet {
   scope: "sheet" | "template";

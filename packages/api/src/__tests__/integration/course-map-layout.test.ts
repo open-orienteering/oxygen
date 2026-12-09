@@ -500,6 +500,7 @@ describe("Layout mode's first write of a legacy row, every shape (K7a)", () => {
   let call: ReturnType<typeof makeCaller>;
   let seq: Record<"blue" | "part" | "plain" | "all" | "setter", number>;
   let cls: number;
+  let scaled: number;
   const text = (id: string, t: string) => ({ id, anchor: "page" as const, kind: "text" as const, x: 12, y: 284, text: t, fontSizeMm: 5, color: "#000000" });
   const big = { ...defaultMapAppearance, circleRadiusMm: 3 };
 
@@ -513,7 +514,10 @@ describe("Layout mode's first write of a legacy row, every shape (K7a)", () => {
   const held = async (s: number) => (({ appearance: _sizes, ...layout }) => layout)((await list(s)).resolved!.document);
   const job = async (query: Record<string, string>) => {
     const event = await first.db.event.findUniqueOrThrow({ where: { id: first.eventId } });
-    return JSON.parse(JSON.stringify((await buildPrintJob(first.db, event, query, { graphicBytes: false })).job)) as { sheets: { objects: { id: string; text?: string }[] }[]; graphics: unknown[] };
+    return JSON.parse(JSON.stringify((await buildPrintJob(first.db, event, query, { graphicBytes: false })).job)) as {
+      sheets: { objects: { id: string; text?: string }[]; textValues: Record<string, string>; window: { minX: number; minY: number; width: number; height: number } }[];
+      graphics: unknown[];
+    };
   };
   const drawn = (j: Awaited<ReturnType<typeof job>>) => j.sheets.map((s) => s.objects.map((o) => o.text ?? o.id));
   /** The job with each sheet's objects in id order: equal before and after when only the drawing order changed. */
@@ -550,6 +554,9 @@ describe("Layout mode's first write of a legacy row, every shape (K7a)", () => {
     };
     seq = Object.fromEntries(Object.entries(rows).map(([k, r]) => [k, r.seq])) as typeof seq;
     cls = (await call.class.create({ name: "H21", courseId: blue.seq })).id;
+    // A class with a stored print scale from before K14, on the course whose map has no template objects.
+    scaled = (await call.class.create({ name: "D21", courseId: green.seq })).id;
+    await db.class.updateMany({ where: { eventId: first.eventId, name: "D21" }, data: { printScale: 5000 } });
     // Shared page objects (K5a) on the maps' paper: on every course, and on the all-controls map.
     const share = (object: object, scope: object, z: number) => db.pageObject.create({ data: { eventId: first.eventId, object: object as never, scope: scope as never, paper: "A4-portrait", z } });
     await share(text("shared", "shared"), { courses: "all" }, 1);
@@ -562,6 +569,9 @@ describe("Layout mode's first write of a legacy row, every shape (K7a)", () => {
     };
     const before = Object.fromEntries(await Promise.all(Object.entries(selections).map(async ([k, q]) => [k, await job(q)] as const)));
     const classBefore = await job({ classes: String(cls) });
+    const scaledBefore = await job({ classes: String(scaled) });
+    // An older map still takes a class's stored scale (§6 "Printing a class").
+    expect(scaledBefore.sheets[0]!.textValues).toMatchObject({ classes: "D21", scale: "1:5000" });
     const columns = Object.fromEntries(await Promise.all(Object.values(seq).map(async (s) => [s, await frozen(s)] as const)));
     const resolved = Object.fromEntries(await Promise.all(Object.values(seq).map(async (s) => [s, (await list(s)).resolved] as const)));
     // As printed before: the template's furniture under what is shared, the map's own on top.
@@ -607,6 +617,13 @@ describe("Layout mode's first write of a legacy row, every shape (K7a)", () => {
     expect(drawn(after.all!)).toEqual([["shared on all", "furniture"]]);
     const classAfter = await job({ classes: String(cls) });
     expect(unordered(classAfter)).toEqual(unordered(classBefore));
+    // The exception (§2 "An older map", 11 §5's interim rule): a class with a stored print override prints its
+    // course's map from the first write on, here at the map's 1:10 000 and its window. Nothing else of it differs.
+    const scaledAfter = await job({ classes: String(scaled) });
+    expect(scaledAfter).not.toEqual(scaledBefore);
+    expect(scaledAfter.sheets[0]!.textValues).toMatchObject({ classes: "D21", scale: "1:10000" });
+    expect(scaledAfter.sheets[0]!.window).toEqual(after.plain!.sheets[0]!.window);
+    expect(drawn(scaledAfter)).toEqual(drawn(scaledBefore));
     // The template's own sizes came along where the client sent none.
     expect((await row(seq.blue)).layout).toMatchObject({ appearance: big });
     expect((await row(seq.plain)).layout).not.toHaveProperty("appearance");
@@ -635,5 +652,35 @@ describe("Layout mode's first write of a legacy row, every shape (K7a)", () => {
     await first.db.mapTemplate.update({ where: { id: main.id }, data: { objects: [], printScale: 4000 } });
     expect((await list(seq.part)).resolved).toEqual(was.resolved);
     await first.db.mapTemplate.update({ where: { id: main.id }, data: { objects: main.objects as object[], printScale: main.printScale } });
+  });
+
+  it("as the web sends it: the shown window's centre as a point, and Show names as the box stands", async () => {
+    const legacy = (s: number, props?: object) =>
+      first.db.$executeRawUnsafe(`UPDATE "oxygen"."course_maps" SET "layout" = NULL${props ? `, "props" = '${JSON.stringify(props)}'::jsonb` : ""} WHERE "event_id" = ${first.eventId} AND "seq" = ${s}`);
+    // A map whose centre was never set (it follows its course) is sent the centre it is shown at.
+    await legacy(seq.plain);
+    const was = await list(seq.plain);
+    expect(was.windowCenter).toBeNull();
+    const before = await job({ maps: String(seq.plain) });
+    const w = was.resolved!.window;
+    const centre = { x: w.minX + w.width / 2, y: w.minY + w.height / 2 };
+    await call.courseMap.saveLayout({ id: seq.plain, layout: await held(seq.plain), windowCenter: centre, baseVersion: was.version });
+    // The centre is a point from here on (it no longer follows the course); the print is the same.
+    expect((await list(seq.plain)).windowCenter).toEqual(centre);
+    const after = await job({ maps: String(seq.plain) });
+    const near = (j: typeof after) => ({ ...j, sheets: j.sheets.map((s) => ({ ...s, window: Object.fromEntries(Object.entries(s.window).map(([k, v]) => [k, Math.round(v * 1e6) / 1e6])) })) });
+    expect(near(after)).toEqual(near(before));
+
+    // Show names unticked in the same save as the first write: the read answers the map's own, not the older column.
+    const setter = await row(seq.setter);
+    const { controlNames: _names, ...props } = setter.props as Record<string, unknown>;
+    await legacy(seq.setter, props);
+    const read = async () => (await call.courseMap.resolveSheet({ seq: seq.setter })).sheet!.controlNames;
+    expect(await read()).toBe(true);
+    const older = await list(seq.setter);
+    await call.courseMap.saveLayout({ id: seq.setter, layout: await held(seq.setter), windowCenter: older.windowCenter, controlNames: false, baseVersion: older.version });
+    expect((await row(seq.setter)).overrides).toMatchObject({ controlNames: true });
+    expect(await read()).toBe(false);
+    expect(JSON.stringify(await job({ maps: String(seq.setter) }))).not.toContain('"controlNames":true');
   });
 });

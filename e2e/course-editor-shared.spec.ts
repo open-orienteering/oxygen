@@ -56,6 +56,29 @@ const shownSheet = (page: Page, seq: number) => expect(page.getByTestId("editor-
 const bodyOf = async (page: Page, id: number) => JSON.parse((await sharedRow(page, id).getAttribute("data-geometry"))!) as Rect;
 const near = (rgb: [number, number, number] | null, want: number[]) => !!rgb && rgb.every((v, i) => Math.abs(v - want[i]) <= 40);
 
+/**
+ * A venue box without its cloud, for one procedure: the box's forwarder answers a cloud-owned write with its typed
+ * refusal (venueForwarder.ts); a stand-in here, since this suite runs one server on one database. The call may
+ * travel in a batch: every call of that request gets the answer. The refusal is held until `refuse()`, so a test
+ * can see the box as asked before the answer puts it back (`uncheck` fails when the box is already back).
+ */
+async function cloudUnreachable(page: Page, procedure: string): Promise<{ pattern: RegExp; refuse: () => void }> {
+  const pattern = new RegExp(`/trpc/[^?]*${procedure.replace(".", "\\.")}`);
+  let refuse!: () => void;
+  const seen = new Promise<void>((r) => { refuse = r; });
+  await page.route(pattern, async (route) => {
+    const error = {
+      message: "This action requires connectivity to the cloud (cloud-owned data is not editable at an offline venue).",
+      code: -32603,
+      data: { code: "PRECONDITION_FAILED", httpStatus: 412, path: procedure, reason: "CLOUD_UNREACHABLE" },
+    };
+    const calls = trpcProcedures(route.request().url()).length;
+    await seen;
+    await route.fulfill({ status: 412, contentType: "application/json", body: JSON.stringify(route.request().url().includes("batch=1") ? Array.from({ length: calls }, () => ({ error })) : { error }) });
+  });
+  return { pattern, refuse };
+}
+
 /** The mutations the page sends from now on, by procedure name. */
 function mutations(page: Page): string[] {
   const seen: string[] = [];
@@ -773,6 +796,44 @@ test.describe("K6b: Drawn with on a page object", () => {
       await expect(ownRow(page, onTemplate.id)).toHaveCount(1);
       expect(await storesLayout(f.sheet.b)).toBe(false);
 
+      // A share on an older map that is refused (§3 "Drawn with", "On an older map"). The save goes first:
+      // behind another setter's change it is the save that is refused, so nothing is stored and no share is sent.
+      const frozenB = await frozenOf(f.sheet.b);
+      await ownRow(page, onTemplate.id).click();
+      await expect(box(page, "this")).toBeChecked();
+      await viewSettled(page);
+      await trpcCall("courseMap.update", { id: f.sheet.b, name: "B renamed elsewhere" });
+      const before = sent.length;
+      const stale = page.waitForResponse((r) => trpcProcedures(r.url()).includes("courseMap.saveLayout") && r.request().method() === "POST");
+      await box(page, "this").uncheck();
+      await stale;
+      await expect(page.getByTestId("editor-conflict")).toHaveAttribute("data-kind", "refresh", { timeout: 15_000 });
+      await expect(box(page, "this")).toBeChecked();
+      expect(sent.slice(before)).not.toContain("pageObject.share");
+      expect(await storesLayout(f.sheet.b)).toBe(false);
+      expect(await frozenOf(f.sheet.b)).toBe(frozenB);
+      expect(await sharedList()).toEqual([]);
+      // The save lands and the share is refused (a box without its cloud): the map now stores its layout, which
+      // draws what it drew; the object is still the map's own and nothing is shared.
+      await openMap(page, f.b.id, f.sheet.b);
+      const offline = await cloudUnreachable(page, "pageObject.share");
+      await ownRow(page, onTemplate.id).click();
+      await expect(box(page, "this")).toBeChecked();
+      await viewSettled(page);
+      const refusedShare = page.waitForResponse((r) => trpcProcedures(r.url()).includes("pageObject.share") && r.request().method() === "POST");
+      await box(page, "this").uncheck();
+      await expect(box(page, "this")).not.toBeChecked();
+      offline.refuse();
+      await refusedShare;
+      await expect(page.getByTestId("editor-error")).toBeVisible({ timeout: 15_000 });
+      await expect(box(page, "this")).toBeChecked();
+      await page.unroute(offline.pattern);
+      expect(await storesLayout(f.sheet.b)).toBe(true);
+      expect(await frozenOf(f.sheet.b)).toBe(frozenB);
+      expect(await ids(f.sheet.b)).toContain(onTemplate.id);
+      expect(await sharedList()).toEqual([]);
+      await expect(page.getByTestId("editor-layout-scope")).toHaveAttribute("data-own", "true");
+
       // All controls: the first share is every course and All controls (`firstShareScope`), so this map keeps it.
       await openMap(page, f.a.id, all.seq);
       await ownRow(page, onAll.id).click();
@@ -817,21 +878,12 @@ test.describe("K6b: Drawn with on a page object", () => {
       await storeLayout(f.sheet.a);
       await openMap(page, f.a.id, f.sheet.a);
       const sent = mutations(page);
-      // The box's forwarder answers a cloud-owned write with its typed refusal (venueForwarder.ts): a stand-in here,
-      // this suite runs one server on one database.
-      // The share may travel in a batch with other calls: every call of that request gets the answer.
-      const SHARE = /\/trpc\/[^?]*pageObject\.share/;
-      await page.route(SHARE, async (route) => {
-        const error = {
-          message: "This action requires connectivity to the cloud (cloud-owned data is not editable at an offline venue).",
-          code: -32603,
-          data: { code: "PRECONDITION_FAILED", httpStatus: 412, path: "pageObject.share", reason: "CLOUD_UNREACHABLE" },
-        };
-        const calls = trpcProcedures(route.request().url()).length;
-        await route.fulfill({ status: 412, contentType: "application/json", body: JSON.stringify(route.request().url().includes("batch=1") ? Array.from({ length: calls }, () => ({ error })) : { error }) });
-      });
+      const offline = await cloudUnreachable(page, "pageObject.share");
+      const SHARE = offline.pattern;
       await ownRow(page, stamp.id).click();
       await box(page, "this").uncheck();
+      await expect(box(page, "this")).not.toBeChecked();
+      offline.refuse();
       await expect(page.getByTestId("editor-error")).toBeVisible({ timeout: 15_000 });
       await expect(box(page, "this")).toBeChecked();
       await expect(selected(page)).toHaveAttribute("data-kind", "object");
@@ -872,16 +924,12 @@ test.describe("K6b: Drawn with on a page object", () => {
 
       // A scope change without the cloud: the box goes back, the scope is as it was.
       const row = (await sharedList())[0];
-      await page.route(/\/trpc\/[^?]*pageObject\.update/, async (route) => {
-        const error = { message: "This action requires connectivity to the cloud.", code: -32603, data: { code: "PRECONDITION_FAILED", httpStatus: 412, path: "pageObject.update", reason: "CLOUD_UNREACHABLE" } };
-        const calls = trpcProcedures(route.request().url()).length;
-        // A round trip's worth of time, so the box is seen as asked before the refusal puts it back (`uncheck` checks it).
-        await new Promise((r) => setTimeout(r, 300));
-        await route.fulfill({ status: 412, contentType: "application/json", body: JSON.stringify(route.request().url().includes("batch=1") ? Array.from({ length: calls }, () => ({ error })) : { error }) });
-      });
+      const noUpdate = await cloudUnreachable(page, "pageObject.update");
       await sharedRow(page, row.id).click();
       await expect(box(page, "all")).toBeChecked();
       await box(page, "all").uncheck();
+      await expect(box(page, "all")).not.toBeChecked();
+      noUpdate.refuse();
       await expect(page.getByTestId("editor-error")).toBeVisible({ timeout: 15_000 });
       await expect(box(page, "all")).toBeChecked();
       expect((await sharedList())[0]).toMatchObject({ id: row.id, version: row.version, scope: { courses: "all" } });

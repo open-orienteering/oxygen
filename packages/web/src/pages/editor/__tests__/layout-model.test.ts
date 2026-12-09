@@ -1,7 +1,7 @@
 import { describe, expect, it } from "vitest";
 import { course, defaultMapAppearance, type CourseMapObject } from "@oxygen/shared";
 import { cropChange, sizeChange } from "../../../lib/editor/style-fields";
-import { drawnObjects, duplicatePageObject, pastePageObject, FILL_MODES, geometryOf, rectOfStyleGeometry, transformPathOf, styleChangeOf, styleGeometryOf, styleShowOf, layoutRequestOf, namesSheet, nextSheetName, onOtherPaper, pathObject, placeObject, sheetKeyOf, snapshotOf, withMargin, withObjects, withPaper, written, type EditorSheet } from "../layout/model";
+import { drawnObjects, duplicatePageObject, pastePageObject, FILL_MODES, geometryOf, rectOfStyleGeometry, transformPathOf, styleChangeOf, styleGeometryOf, styleShowOf, layoutRequestOf, namesSheet, onOtherPaper, pathObject, placeObject, sheetKeyOf, snapshotOf, withMargin, withObjects, withPaper, written, type EditorSheet } from "../layout/model";
 
 const own = { id: "s", kind: "text" as const, anchor: "page" as const, x: 20, y: 30, text: "{course}", fontSizeMm: 4, color: "#000000" };
 const furniture = { id: "t", kind: "text" as const, anchor: "page" as const, x: 20, y: 280, text: "{event}", fontSizeMm: 3, color: "#000000" };
@@ -233,15 +233,6 @@ describe("Layout model: the map's own layout (docs/course-layout.md §2; K7a)", 
     const o = pathObject(points, { x: 3, y: 3, width: 204, height: 291 });
     expect(o).toMatchObject({ kind: "path", anchor: "page", closed: true, points, stroke: "#000000", strokeWidthMm: 0.35, fillMode: "none" });
     expect(o.id).toMatch(/^[0-9a-f-]{36}$/);
-  });
-});
-
-describe("nextSheetName (a second layout's name)", () => {
-  it("numbers after the course's sheets and skips taken names", () => {
-    expect(nextSheetName("Blue", ["Blue"])).toBe("Blue 2");
-    expect(nextSheetName("Blue", ["Blue", "Blue 2"])).toBe("Blue 3");
-    expect(nextSheetName("Blue", ["Blue", "Blue 3"])).toBe("Blue 4");
-    expect(nextSheetName("Blue", [])).toBe("Blue 2");
   });
 });
 

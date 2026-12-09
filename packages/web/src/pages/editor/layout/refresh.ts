@@ -19,7 +19,6 @@ export function useRefresh() {
     await Promise.all([
       utils.courseMap.list.invalidate(),
       utils.courseMap.resolveSheet.invalidate(undefined, leaving ? { refetchType: "none" } : undefined),
-      utils.mapTemplate.list.invalidate(),
       utils.layout.classOverrides.invalidate(),
     ]);
   };

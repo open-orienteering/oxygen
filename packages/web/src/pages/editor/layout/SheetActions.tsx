@@ -23,7 +23,7 @@ import { EditorConflict, UndoSkipped, type EditorWrites } from "../../../lib/edi
 import type { EventClient } from "../../../lib/trpc";
 import type { MapsEntry } from "../../../lib/editor/maps-list";
 import type { LayoutTarget } from "./bindings";
-import { nextSheetName, type EditorSheet } from "./model";
+import type { EditorSheet } from "./model";
 import { TextField } from "./fields";
 import { useRefresh, type Record_, type Run } from "./refresh";
 
@@ -33,9 +33,6 @@ const LINK = "text-[11px] text-purple-700 hover:underline cursor-pointer disable
 
 export function SheetActions(p: {
   sheet: NonNullable<EditorSheet["sheet"]>;
-  /** The course's own sheets (siblings of this one, itself included). */
-  siblings: readonly { seq: number; name: string }[];
-  courseName: string | null;
   canEdit: boolean;
   versions: VersionBook;
   /** The editor's writes and its client pinned to the editor's event (CRS-053, D6, MC-17). */
@@ -71,15 +68,14 @@ export function SheetActions(p: {
 
   // K7a (§6 "A second layout of a course"): a copy of this map's layout for the same course and part. On the
   // sheet's token, queued with its writes: an older map is stored as its own layout by the same call, and the
-  // token that answers is this client's own.
+  // token that answers is this client's own. The server names it after the map's own course ("<course> 2").
   const addLayout = async () => {
     if (sheet.courseSeq === null) return;
     const id = sheet.seq;
-    const name = nextSheetName(p.courseName ?? sheet.name, p.siblings.map((s) => s.name));
     const created = await p.run(async () => {
       try {
         const made = await writes.writeRow("sheet", id, async (baseVersion) => {
-          const r = await client.courseMap.addLayout.mutate({ id, name, baseVersion });
+          const r = await client.courseMap.addLayout.mutate({ id, baseVersion });
           return { ...r, version: r.source.version };
         });
         await refresh();

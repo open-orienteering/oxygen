@@ -779,8 +779,9 @@ course (its own sheets; old class rows are left out,
 2. **Print** status (`course-print-status-<id>`: *Ready*, the issue count,
    or *No map*) over the course's own sheets.
 3. **Edit layout** (`edit-course-map-<seq>`) opens the course's first own
-   sheet that has a template (a template-less sheet cannot resolve) in
-   Layout mode; a course without a map has no such link (its first map
+   sheet that has a template (`templateId` set, the rule of Layout's
+   default and of the Maps list: a map whose template was deleted cannot
+   be saved, whether it stores its layout or not) in Layout mode; a course without a map has no such link (its first map
    is made by an export or by Layout mode's *Create sheet*). **The
    course's PDF** (`export-course-<id>`)
    ensures its first sheet under `courses.edit` (`layout.autoSheets

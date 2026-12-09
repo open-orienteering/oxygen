@@ -81,7 +81,6 @@ export function useStoreMapsOffline(nameId: string, canEdit: boolean): () => Pro
           const b = await ensureSheetsBestEffort(() => utils.client.layout.autoSheets.mutate({ allControls: true }));
           if ([a, b].some((r) => r && (r.createdSheets.length || r.createdTemplates.length))) {
             void utils.courseMap.list.invalidate();
-            void utils.mapTemplate.list.invalidate();
             void utils.layout.classOverrides.invalidate();
           }
         }

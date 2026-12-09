@@ -51,7 +51,6 @@ export function LayoutInspector(p: {
   data: EditorSheet | null;
   snap: LayoutSnapshot | null;
   geometry: SheetGeometry | null;
-  courseName: string | null;
   selection: LayoutSelection;
   selectedObject: CourseMapObject | null;
   editable: CourseMapObject[];

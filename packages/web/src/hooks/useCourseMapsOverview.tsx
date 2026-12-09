@@ -63,8 +63,9 @@ export function useCourseMapsOverview(nameId: string, canEdit: boolean) {
       else grouped.set(m.courseId!, [m]);
     }
     for (const [courseId, sheets] of grouped) {
-      // A map resolves when it stores its layout, or is an older one that still has its template.
-      const first = sheets.find((s) => s.resolved !== null);
+      // Layout's own default (`defaultSheetFor`, the Maps list): a map that still has its template. One whose
+      // template was deleted cannot be saved (the anchor rule), whether it stores its layout or not.
+      const first = sheets.find((s) => s.templateId !== null);
       const issueCount = sheets.reduce((n, s) => n + s.validation.issues.length, 0);
       const orientation = (o: "portrait" | "landscape") => t(o === "landscape" ? "landscape" : "portrait");
       out.set(courseId, {

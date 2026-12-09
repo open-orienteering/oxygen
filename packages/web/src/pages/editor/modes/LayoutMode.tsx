@@ -908,8 +908,6 @@ export function useLayoutMode(a: LayoutModeArgs): LayoutMode {
     ? <GraphicsSection nameId={a.nameId} canEdit={canEdit} armed={tool.graphicId ?? null} onPick={(id) => onTool("image", id)} />
     : null;
 
-  const siblings = (sheets.data ?? []).filter((r) => (data?.sheet ? r.courseId === data.sheet.courseSeq && r.kind === data.sheet.kind && (r.class?.seq ?? null) === data.sheet.classSeq : false));
-
   // The sections keep their height (the inspector scrolls) instead of squeezing into each other.
   const inspector = (
     <div className="shrink-0 flex flex-col">
@@ -918,7 +916,6 @@ export function useLayoutMode(a: LayoutModeArgs): LayoutMode {
       data={data}
       snap={snap}
       geometry={geometry}
-      courseName={a.course?.name ?? null}
       selection={selection}
       selectedObject={selectedObject}
       editable={objects}
@@ -945,7 +942,7 @@ export function useLayoutMode(a: LayoutModeArgs): LayoutMode {
       frozen={frozen}
       noSheet={<NoSheetActions entry={shownEntry} canEdit={canEdit} run={run} onOpen={open} />}
       sheetActions={data?.sheet ? (
-        <SheetActions sheet={data.sheet} siblings={siblings} courseName={a.course?.name ?? null}
+        <SheetActions sheet={data.sheet}
           canEdit={canEdit} versions={versions} writes={writes} client={client} run={run} record={record} onOpen={open} />
       ) : null}
     />
