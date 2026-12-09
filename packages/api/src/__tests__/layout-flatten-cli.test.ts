@@ -4,7 +4,8 @@
  */
 import { describe, expect, it } from "vitest";
 import type { FlattenEventReport, FlattenRun } from "../course-maps/flatten-run.js";
-import { flattenExitCode, formatFlattenEvent, formatFlattenSummary, parseFlattenArgs } from "../cli/layout-flatten-args.js";
+import type { ClubConversionRun } from "../club-template-conversion.js";
+import { flattenExitCode, formatClubConversion, formatClubSummary, formatFlattenEvent, formatFlattenSummary, parseFlattenArgs } from "../cli/layout-flatten-args.js";
 
 const report = (over: Partial<FlattenEventReport> = {}): FlattenEventReport => ({
   event: { nameId: "vinterserien", name: "Vinterserien", removed: false },
@@ -33,9 +34,19 @@ const report = (over: Partial<FlattenEventReport> = {}): FlattenEventReport => (
 
 describe("layout-flatten arguments", () => {
   it("reads --dry-run and --event, in either form", () => {
-    expect(parseFlattenArgs([])).toEqual({ ok: true, value: { event: null, dryRun: false } });
-    expect(parseFlattenArgs(["--dry-run", "--event", "vinterserien"])).toEqual({ ok: true, value: { event: "vinterserien", dryRun: true } });
-    expect(parseFlattenArgs(["--event=vinterserien"])).toEqual({ ok: true, value: { event: "vinterserien", dryRun: false } });
+    expect(parseFlattenArgs([])).toEqual({ ok: true, value: { event: null, club: false, dryRun: false } });
+    expect(parseFlattenArgs(["--dry-run", "--event", "vinterserien"])).toEqual({ ok: true, value: { event: "vinterserien", club: false, dryRun: true } });
+    expect(parseFlattenArgs(["--event=vinterserien"])).toEqual({ ok: true, value: { event: "vinterserien", club: false, dryRun: false } });
+  });
+
+  it("reads --club (K16b): the club's old templates only; with --event it is refused, the two are separate runs", () => {
+    expect(parseFlattenArgs(["--club"])).toEqual({ ok: true, value: { event: null, club: true, dryRun: false } });
+    expect(parseFlattenArgs(["--dry-run", "--club"])).toEqual({ ok: true, value: { event: null, club: true, dryRun: true } });
+    expect(parseFlattenArgs(["--club", "--event", "a"])).toEqual({ ok: false, error: "--club and --event are two runs: give one of them" });
+    expect(parseFlattenArgs(["--event=a", "--club"])).toEqual({ ok: false, error: "--club and --event are two runs: give one of them" });
+    // A flag takes no value: nothing is read as a dry run that was not asked as one, or the other way round.
+    expect(parseFlattenArgs(["--club=yes"])).toEqual({ ok: false, error: "unknown argument: --club=yes" });
+    expect(parseFlattenArgs(["--dry-run=no"])).toEqual({ ok: false, error: "unknown argument: --dry-run=no" });
   });
 
   it("refuses what it does not know and an --event without a name", () => {
@@ -106,5 +117,62 @@ describe("what layout-flatten prints", () => {
     expect(flattenExitCode(run())).toBe(0);
     expect(flattenExitCode(run({ failed: 1 }))).toBe(1);
     expect(flattenExitCode(run({ unreadable: 1 }))).toBe(1);
+  });
+});
+
+describe("what layout-flatten prints for the club's old templates (K16b)", () => {
+  const template = { paper: "A4" as const, orientation: "portrait" as const, objects: [] };
+  const club = (over: Partial<ClubConversionRun> = {}): ClubConversionRun => ({
+    dryRun: true,
+    plan: {
+      rows: [
+        { id: 3n, name: "Klubbmall A4", form: "convert", newName: "Klubbmall A4", uploadedBy: null, template, images: [{ graphicId: 7, objects: 1, to: "club", clubId: 7 }] },
+        { id: 4n, name: "Standard", form: "convert", newName: "Standard (old)", nameTaken: true, uploadedBy: null, template, images: [] },
+        { id: 5n, name: " Sprint ", form: "convert", newName: "Sprint", uploadedBy: null, template, images: [
+          { graphicId: 40, objects: 2, to: "copy", of: 40 }, { graphicId: 41, objects: 1, to: "copy", of: 40 }, { graphicId: 42, objects: 1, to: "twin", clubId: 8 }, { graphicId: 99, objects: 2, to: "leftOut" },
+        ] },
+        { id: 6n, name: "Trasig", form: "unreadable", why: "paper: Invalid option" },
+      ],
+      converted: 2,
+      copies: [40],
+    },
+    failed: [],
+    unreadable: 1,
+    written: { templates: 0, graphics: 0 },
+    ...over,
+  });
+
+  it("a dry run: the counts, each row that gets another name, what happens to each image that is not the club's, each row left", () => {
+    expect(formatClubConversion(club())).toEqual([
+      "club templates (dry run)",
+      "  old templates: 3 to convert, 2 converted already, 1 unreadable",
+      '  renamed: old template 4 "Standard" becomes "Standard (old)": the library has a template of its name',
+      '  renamed: old template 5 " Sprint " becomes "Sprint"',
+      '  images of "Sprint": graphic 40 is an event\'s and is copied into the club\'s graphics; graphic 41 is the same picture as graphic 40 and uses its copy; graphic 42 is an event\'s and the club has the same picture (graphic 8), which is used; graphic 99 is missing, 2 images left out',
+      '  left as it is: old template 6 "Trasig" cannot be read (paper: Invalid option)',
+      "  would write: 3 club templates, 1 club graphic",
+    ]);
+    expect(formatClubSummary(club())).toBe("layout-flatten club templates dry run: 3 to convert, nothing written, 0 failed, 1 old template unreadable");
+  });
+
+  it("the run: what was written; a row that failed is named with its error and not as renamed; nothing to do when no row is left to convert", () => {
+    const run = club({ dryRun: false, written: { templates: 2, graphics: 1 }, failed: [{ id: 4n, name: "Standard", error: 'the name "Standard (old)" was taken since the run began' }] });
+    const lines = formatClubConversion(run);
+    expect(lines[0]).toBe("club templates");
+    expect(lines.filter((l) => l.includes('"Standard"'))).toEqual(['  FAILED, nothing of it was kept: old template 4 "Standard": the name "Standard (old)" was taken since the run began']);
+    expect(lines.at(-1)).toBe("  written: 2 club templates, 1 club graphic");
+    expect(formatClubSummary(run)).toBe("layout-flatten club templates done: 2 converted, 1 graphic copied into the club's, 1 failed, 1 old template unreadable");
+    const done = club({ plan: { rows: [], converted: 5, copies: [] }, unreadable: 0 });
+    expect(formatClubConversion(done)).toEqual(["club templates (dry run)", "  old templates: 0 to convert, 5 converted already", "  nothing to do"]);
+  });
+
+  it("exits 1 when a template failed or cannot be read, alone or after the events", () => {
+    const events = { failed: 0, unreadable: 0 };
+    expect(flattenExitCode(events, club({ unreadable: 0 }))).toBe(0);
+    expect(flattenExitCode(null, club({ unreadable: 0 }))).toBe(0);
+    expect(flattenExitCode(null, club())).toBe(1);
+    expect(flattenExitCode(events, club({ unreadable: 0, failed: [{ id: 4n, name: "Standard", error: "x" }] }))).toBe(1);
+    expect(flattenExitCode({ failed: 1, unreadable: 0 }, club({ unreadable: 0 }))).toBe(1);
+    expect(flattenExitCode(events, null)).toBe(0);
   });
 });

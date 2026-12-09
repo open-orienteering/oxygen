@@ -54,6 +54,8 @@ export interface ClubRowPlan {
   form: "convert" | "unreadable";
   /** `convert`: the name of the club template: the old name, or "<name> (old)" when the library has it. */
   newName?: string;
+  /** `convert`: set when the library has the row's own name, so `newName` carries "(old)". */
+  nameTaken?: true;
   /** `convert`: the user who saved the old row. */
   uploadedBy?: string | null;
   /** `convert`: the page, its images still naming the graphics the old row names. */
@@ -74,13 +76,13 @@ export interface ClubConversionPlan {
 const fit = (name: string, room = MAX_TEMPLATE_NAME) => name.trim().slice(0, room).trim();
 
 /** The name a converted row gets: its own when free, else "<name> (old)", "(old 2)", … cut to fit. */
-function freeName(name: string, taken: Set<string>): string {
+function freeName(name: string, taken: Set<string>): { newName: string; nameTaken?: true } {
   const own = fit(name) || "Template";
-  if (!taken.has(own)) return own;
+  if (!taken.has(own)) return { newName: own };
   for (let n = 1; ; n++) {
     const suffix = n === 1 ? " (old)" : ` (old ${n})`;
     const candidate = `${fit(own, MAX_TEMPLATE_NAME - suffix.length)}${suffix}`;
-    if (!taken.has(candidate)) return candidate;
+    if (!taken.has(candidate)) return { newName: candidate, nameTaken: true };
   }
 }
 
@@ -131,9 +133,9 @@ export function planClubConversion(input: ClubConversionInput): ClubConversionPl
       }
       return { graphicId, objects, to: "copy", of: copied.get(same(g))! };
     });
-    const newName = freeName(old.name, taken);
-    taken.add(newName);
-    rows.push({ ...base, form: "convert", newName, uploadedBy: old.uploadedBy, template, images });
+    const named = freeName(old.name, taken);
+    taken.add(named.newName);
+    rows.push({ ...base, form: "convert", ...named, uploadedBy: old.uploadedBy, template, images });
   }
   return { rows, converted: input.converted, copies };
 }
@@ -199,26 +201,29 @@ export async function readClubConversion(db: PrismaClient | Prisma.TransactionCl
 }
 
 /**
- * Converts the club's old templates, or says what it would do. Each old row is one transaction: the club
- * copies of its images that are not made yet, then the club template with `legacy_id`. A row that fails is
- * rolled back whole and reported, and the run goes on. Running it again converts nothing twice: a row that
- * has a twin is not read.
+ * Carries a plan out. Each old row is one transaction: the club copies of its images that are not made yet,
+ * then the club template with `legacy_id`. A row that fails is rolled back whole (a copy made for it too: the
+ * next row that draws the picture makes it) and reported, and the run goes on. A row that was converted or
+ * removed since the plan was made fails by name; the next run reads the rows afresh.
  */
-export async function convertLegacyClubTemplates(db: PrismaClient, opts: ClubConversionOptions): Promise<ClubConversionRun> {
-  const plan = planClubConversion(await readClubConversion(db, opts.ids ?? null));
-  const run: ClubConversionRun = { dryRun: opts.dryRun, plan, failed: [], unreadable: plan.rows.filter((p) => p.form === "unreadable").length, written: { templates: 0, graphics: 0 } };
-  if (opts.dryRun) return run;
+export async function applyClubConversion(db: PrismaClient, plan: ClubConversionPlan): Promise<Pick<ClubConversionRun, "failed" | "written">> {
+  const out: Pick<ClubConversionRun, "failed" | "written"> = { failed: [], written: { templates: 0, graphics: 0 } };
   // The club copy made of each event graphic, once its transaction is in.
   const copyOf = new Map<number, number>();
   for (const row of plan.rows) {
     if (row.form !== "convert") continue;
     try {
       const made = await db.$transaction(async (tx) => {
+        // The old row is held against a removal until the twin is in.
+        const held = await tx.$queryRaw<{ id: bigint }[]>`SELECT id FROM club_map_templates WHERE id = ${row.id} FOR KEY SHARE`;
+        if (held.length === 0) throw new Error("the old template was removed since the run began");
+        if (await tx.clubPageTemplate.findUnique({ where: { legacyId: row.id }, select: { id: true } })) throw new Error("the old template was converted since the run began");
+        if (await tx.clubPageTemplate.findUnique({ where: { name: row.newName! }, select: { id: true } })) throw new Error(`the name "${row.newName}" was taken since the run began`);
         const fresh = new Map<number, number>();
         for (const image of row.images!) {
           if (image.to !== "copy" || copyOf.has(image.of) || fresh.has(image.of)) continue;
           const source = await tx.graphic.findUnique({ where: { id: BigInt(image.of) }, select: { name: true, mime: true, data: true, sizeBytes: true, widthPx: true, heightPx: true } });
-          if (!source) throw new Error(`graphic ${image.of} is gone since the run began`);
+          if (!source) throw new Error(`graphic ${image.of} was deleted since the run began`);
           const copy = await tx.graphic.create({ data: { eventId: null, ...source }, select: { id: true } });
           fresh.set(image.of, Number(copy.id));
         }
@@ -228,11 +233,22 @@ export async function convertLegacyClubTemplates(db: PrismaClient, opts: ClubCon
         return fresh;
       });
       for (const [from, to] of made) copyOf.set(from, to);
-      run.written.templates++;
-      run.written.graphics += made.size;
+      out.written.templates++;
+      out.written.graphics += made.size;
     } catch (error) {
-      run.failed.push({ id: row.id, name: row.name, error: error instanceof Error ? error.message : String(error) });
+      out.failed.push({ id: row.id, name: row.name, error: error instanceof Error ? error.message : String(error) });
     }
   }
-  return run;
+  return out;
+}
+
+/**
+ * Converts the club's old templates, or says what it would do (the dry run is the plan, not carried out).
+ * Running it again converts nothing twice: a row that has a twin is not read.
+ */
+export async function convertLegacyClubTemplates(db: PrismaClient, opts: ClubConversionOptions): Promise<ClubConversionRun> {
+  const plan = planClubConversion(await readClubConversion(db, opts.ids ?? null));
+  const unreadable = plan.rows.filter((p) => p.form === "unreadable").length;
+  if (opts.dryRun) return { dryRun: true, plan, unreadable, failed: [], written: { templates: 0, graphics: 0 } };
+  return { dryRun: false, plan, unreadable, ...(await applyClubConversion(db, plan)) };
 }
