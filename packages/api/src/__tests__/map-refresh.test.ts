@@ -18,7 +18,9 @@ import {
 } from "../sync/mapRefresh.js";
 import { holdsGraphic } from "../sync/snapshotGraphics.js";
 import { forwardsObjectWrite, refreshesMapRows, refreshesSettings, requestEventName } from "../sync/venueForwarder.js";
-import { applyTokens } from "../sync/snapshotMaps.js";
+import { applyTokens, withDbNulls } from "../sync/snapshotMaps.js";
+import { NULLABLE_JSON_SHEET_FIELDS } from "../sync/lease.js";
+import { Prisma } from "../generated/prisma/client.js";
 
 const TOKEN = 2n ** 60n + 7n;
 const at = new Date("2026-11-14T10:00:00.123Z");
@@ -86,6 +88,32 @@ describe("planMirror", () => {
   it("compares only the cloud row's columns (a column an older cloud lacks)", () => {
     const { overrides: _o, ...older } = json(sheet());
     expect(planMirror([sheet()], exact([older])).updates).toEqual([]);
+  });
+
+  describe("a sheet's own layout (`course_maps.layout`, K4b; map-storage.md §7.2)", () => {
+    const layout = { paper: "A4", printScale: 7500, objects: [{ id: "i", kind: "image", graphicId: 4 }] };
+
+    it("a sheet made flat on the cloud is an update; back to a legacy row too", () => {
+      expect(planMirror([sheet({ layout: null })], exact([json(sheet({ layout }))])).updates).toHaveLength(1);
+      expect(planMirror([sheet({ layout })], exact([json(sheet({ layout: null }))])).updates).toHaveLength(1);
+    });
+
+    it("an equal layout is no update, whatever the order of its keys", () => {
+      const reordered = { objects: [{ graphicId: 4, kind: "image", id: "i" }], printScale: 7500, paper: "A4" };
+      expect(planMirror([sheet({ layout })], exact([json(sheet({ layout: reordered }))]))).toEqual({ deletes: [], creates: [], updates: [] });
+      expect(planMirror([sheet({ layout: null })], exact([json(sheet({ layout: null }))])).updates).toEqual([]);
+    });
+
+    it("a cloud row without the column (an exporter before K4a) is not compared on it", () => {
+      expect(planMirror([sheet({ layout })], exact([json(sheet())])).updates).toEqual([]);
+    });
+
+    it("a null layout is written as SQL NULL, an object and an absent key as they are", () => {
+      expect(NULLABLE_JSON_SHEET_FIELDS).toContain("layout");
+      expect(withDbNulls({ id: "m", layout: null, windowCenter: null }, NULLABLE_JSON_SHEET_FIELDS)).toEqual({ id: "m", layout: Prisma.DbNull, windowCenter: Prisma.DbNull });
+      expect(withDbNulls({ id: "m", layout }, NULLABLE_JSON_SHEET_FIELDS)).toEqual({ id: "m", layout });
+      expect(withDbNulls({ id: "m" }, NULLABLE_JSON_SHEET_FIELDS)).toEqual({ id: "m" });
+    });
   });
 });
 
