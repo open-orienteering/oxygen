@@ -12,7 +12,7 @@ import {
   Prisma,
   type MapTemplate,
 } from "../generated/prisma/client.js";
-import { afterTemplateDeleted, syncTemplateKey } from "../course-maps/auto-sheets.js";
+import { afterTemplateDeleted, layoutOnPage, syncTemplateKey } from "../course-maps/auto-sheets.js";
 import { nextObjectVersion } from "../course-objects.js";
 import { baseVersionSchema, versionConflict } from "../version-conflict.js";
 import {
@@ -263,11 +263,14 @@ export const mapTemplateRouter = router({
             select: { id: true, seq: true },
           });
           if (existing.length === 0) {
+            // A new map has its own layout (K7b): the template's page and sizes, none of its objects; the
+            // template is the row's anchor.
             await tx.courseMap.create({
               data: {
                 eventId: ctx.event.id,
                 courseId: course.id,
                 templateId: template.id,
+                layout: json(layoutOnPage(template, "course")),
                 name: course.name,
                 kind: "course",
                 version: nextObjectVersion(),

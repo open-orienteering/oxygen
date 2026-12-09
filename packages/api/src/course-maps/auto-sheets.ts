@@ -10,36 +10,47 @@
  *   its extras by decision (3) (`pickAutoTemplate`).
  * - `ensureAutoTemplate` returns the auto template of a key, creating it
  *   named after the key the first time a course or class needs it.
- * - `autoSheets` gives a course its first sheet (the auto template of the
- *   key that fits the course) and one own sheet per part of a course split
- *   by map exchanges (`section_index`, F5). It made class sheets
- *   (`course_maps.class_id`) until slice K's K14; it neither makes, changes
- *   nor deletes one now. `ensureAllControlsSheet` gives the event its
- *   all-controls sheet the same way.
+ * - `autoSheets` gives a course its first sheet and one own sheet per part
+ *   of a course split by map exchanges (`section_index`, F5). It made class
+ *   sheets (`course_maps.class_id`) until slice K's K14; it neither makes,
+ *   changes nor deletes one now. `ensureAllControlsSheet` gives the event
+ *   its all-controls sheet the same way.
+ * - Since slice K's K7b every row made here has its own layout (`layout`,
+ *   chosen by `newMapLayout` / `newSetterLayout` from the event's most
+ *   common course layout), and a template only as its anchor: the auto
+ *   template of the layout's key (`anchorFor`), which nothing of this
+ *   image reads (research 11-layout-model §4 "the anchor rule").
  */
 
+import { randomUUID } from "node:crypto";
 import { TRPCError } from "@trpc/server";
 import {
   course as courseLib,
   courseMapLayoutSchema,
   defaultTemplateSettings,
-  fitOrientation,
-  fitScale,
   getPaperDimensions,
   groupSites,
   isFlatRow,
+  layoutTemplateSource,
   mapTemplateSettingsSchema,
+  mostCommonLayout,
   nearestGroupIndex,
+  newMapLayout,
+  newSetterLayout,
+  ownLayoutOfRow,
   paperOrientationSchema,
   paperSizeSchema,
   pickAutoTemplate,
   recalculatedLayout,
-  SETTER_DESCRIPTION_CELL_MM,
-  courseMapOverridesSchema,
   setterSheetPropsSchema,
   templateAutoKey,
   templateKeyName,
+  type CourseMapLayout,
+  type CourseMapObject,
+  type CourseMapOverrides,
   type MapTemplateSettings,
+  type NewLayoutFit,
+  type NewMapLayout,
   type PaperOrientation,
   type PaperSize,
   type SetterSheetProps,
@@ -49,6 +60,7 @@ import {
 import { Prisma as PrismaNS, type MapTemplate, type Prisma, type PrismaClient } from "../generated/prisma/client.js";
 import { nextObjectVersion } from "../course-objects.js";
 import { publicControlId } from "../control-id.js";
+import { carriesShowNames, readRowLayout, readRowLayoutOrWhy, writeFlatLayout } from "./flatten.js";
 import { getBaseMapInfoOrNull } from "./map-source.js";
 
 type Db = PrismaClient | Prisma.TransactionClient;
@@ -175,41 +187,78 @@ async function busiestTemplate(db: Db, eventId: bigint): Promise<MapTemplate | n
   return candidates.find((r) => r.id === id) ?? null;
 }
 
-function specOf(t: MapTemplate): KeySpec {
-  return {
-    paper: paperSizeSchema.parse(t.paper),
-    orientation: paperOrientationSchema.parse(t.orientation),
-    printScale: t.printScale,
-    paperWidthMm: t.paperWidthMm,
-    paperHeightMm: t.paperHeightMm,
-  };
+/**
+ * The event's most common course layout (research 11-layout-model §7 Q8; `mostCommonLayout`), or null without a
+ * course map: every own map of a live root course counts once, parts and second layouts included, whichever
+ * form its row has (an older map as the layout it is read as). Old class rows and maps that cannot be read do not count.
+ */
+export async function commonCourseLayout(db: Db, eventId: bigint): Promise<NewMapLayout | null> {
+  const rows = await db.courseMap.findMany({
+    where: { eventId, kind: "course", classId: null, course: { removed: false, parentCourseId: null } },
+    include: { template: true },
+    orderBy: { seq: "asc" },
+  });
+  return mostCommonLayout(
+    rows.flatMap((row) => {
+      const read = readRowLayout(row);
+      return typeof read === "string" ? [] : [{ seq: row.seq, layout: read.layout }];
+    }),
+  );
+}
+
+/** What a new layout must hold: the extent of `points` (map mm; (0, 0) is unplaced and left out) and the map's scale. */
+async function fitOf(db: Db, eventId: bigint, points: ReadonlyArray<{ xpos: number; ypos: number }>): Promise<NewLayoutFit> {
+  const mapInfo = await getBaseMapInfoOrNull(db, eventId);
+  return { mapScale: mapInfo?.scale ?? null, extentMm: extentOf(points.filter(placed)) };
 }
 
 /**
- * The auto template of the key that fits `points` (map mm): the event's
- * busiest template's paper, orientation and scale — A4 portrait at the
- * map's scale without one — turned when the points only fit the other way
- * (`fitOrientation`). Points at (0, 0) are unplaced and left out.
+ * The anchor of a row with its own layout (11 §4 "the anchor rule"): every row keeps a valid `template_id`
+ * until the legacy columns go, which only an older image reads. It is the auto template of the layout's key,
+ * made on first use with the busiest template's look (`ensureAutoTemplate`).
  */
-async function fittedAutoTemplate(db: Db, eventId: bigint, controls: Array<{ xpos: number; ypos: number }>): Promise<{ template: MapTemplate; created: boolean }> {
-  const busiest = await busiestTemplate(db, eventId);
-  const mapInfo = await getBaseMapInfoOrNull(db, eventId);
-  const preferred: KeySpec = busiest
-    ? specOf(busiest)
-    : { paper: "A4", orientation: "portrait", printScale: mapInfo?.scale ?? 10000 };
-  const points = controls.filter((c) => c.xpos !== 0 || c.ypos !== 0);
-  const xs = points.map((p) => p.xpos), ys = points.map((p) => p.ypos);
-  const extent = points.length ? { width: Math.max(...xs) - Math.min(...xs), height: Math.max(...ys) - Math.min(...ys) } : { width: 0, height: 0 };
-  const margin = busiest ? mapTemplateSettingsSchema.safeParse(busiest.settings) : null;
-  const orientation = fitOrientation(
-    extent,
-    (mapInfo?.scale ?? preferred.printScale) / preferred.printScale,
-    preferred.paper,
-    preferred.orientation,
-    margin?.success ? margin.data.printMarginMm : 3,
-    preferred.paper === "custom" ? { width: preferred.paperWidthMm ?? 0, height: preferred.paperHeightMm ?? 0 } : undefined,
-  );
-  return ensureAutoTemplate(db, eventId, { ...preferred, orientation }, busiest);
+export async function anchorFor(
+  db: Db,
+  eventId: bigint,
+  layout: Pick<CourseMapLayout, "paper" | "orientation" | "printScale" | "paperWidthMm" | "paperHeightMm">,
+): Promise<{ template: MapTemplate; created: boolean }> {
+  const spec: KeySpec = { paper: layout.paper, orientation: layout.orientation, printScale: layout.printScale, paperWidthMm: layout.paperWidthMm ?? null, paperHeightMm: layout.paperHeightMm ?? null };
+  return ensureAutoTemplate(db, eventId, spec, await busiestTemplate(db, eventId));
+}
+
+/**
+ * The page a new map of the event gets (docs/course-layout.md §6 "A new map's layout"): the most common course
+ * layout fitted to `points` (`newMapLayout`).
+ */
+export async function newMapPage(db: Db, eventId: bigint, points: ReadonlyArray<{ xpos: number; ypos: number }>): Promise<NewMapLayout> {
+  return newMapLayout(await commonCourseLayout(db, eventId), await fitOf(db, eventId, points));
+}
+
+/** The page for a new map of `courseUuid`, or of every placed control (All controls) when null. */
+export async function newMapPageFor(db: Db, eventId: bigint, courseUuid: string | null): Promise<NewMapLayout> {
+  if (courseUuid === null) return newMapPage(db, eventId, await db.control.findMany({ where: { eventId, removed: false }, select: { xpos: true, ypos: true } }));
+  const course = await db.course.findFirst({
+    where: { id: courseUuid, eventId },
+    include: { courseControls: { include: { control: { select: { xpos: true, ypos: true } } }, orderBy: { position: "asc" } } },
+  });
+  return newMapPage(db, eventId, course ? await fitSitesOf(db, course) : []);
+}
+
+/**
+ * A page with `overrides` and `objects` on it, as a map's own layout: what a legacy row on that page would
+ * resolve to (`ownLayoutOfRow`: one resolver), so a row made on a page prints what the legacy row printed.
+ * `page` is a layout chosen for a new map or one of the event's templates, whose page and own symbol sizes are
+ * taken and whose objects are not (a new map draws no template's furniture, 11 §7 Q6). Throws on input that
+ * does not resolve to a layout a row may store.
+ */
+export function layoutOnPage(
+  page: NewMapLayout | MapTemplate,
+  kind: string,
+  overrides: CourseMapOverrides | unknown = {},
+  objects: readonly CourseMapObject[] | unknown = [],
+): CourseMapLayout {
+  const template = "settings" in page ? { ...page, objects: [] } : layoutTemplateSource(page);
+  return courseMapLayoutSchema.parse(ownLayoutOfRow({ name: "", kind, props: {}, overrides, objects, layout: null, template }));
 }
 
 /**
@@ -251,18 +300,23 @@ export interface AutoSheetsResult {
 /**
  * `layout.autoSheets { courseId }` (docs/course-layout.md §6; 08 §4.6, §6):
  *
- * 1. The course's sheets. Without one, a first sheet is created on the auto
- *    template of the key that fits the course (`fitOrientation`: the
- *    event's busiest template's paper, orientation and scale — A4 portrait
- *    at the map's scale without one — turned when the course only fits the
- *    other way), its window centred on the course. A sheet without a
- *    template gets that template too. A course split by map exchanges
- *    (course-layer.md §11) has one own sheet per part: a part without a
- *    sheet of its `section_index` gets one on the course's template, named
- *    `<course> · part n` (part 1 the course's name), its window centre NULL
- *    (centred on the part's controls), after the course's other sheets. A
- *    sheet of a part that no longer exists is kept (it prints the whole
- *    course); a deleted part sheet comes back on the next call.
+ * 1. The course's maps. Without one, a first map is made with its own
+ *    layout (`newMapLayout`: the event's most common course layout, its
+ *    paper, orientation, scale, margin, frame and block — A4 portrait at
+ *    the map's scale without one — turned when the course only fits the
+ *    other way; no objects, no own sizes), its window centred on the
+ *    course, the auto template of that layout's key as its anchor. When no
+ *    map of the course has a template, each gets one: a map with its own
+ *    layout the anchor of its key (its layout unwritten), an older map the
+ *    new-map page with its own overrides and objects, stored as its layout
+ *    in the same write. A course split by map exchanges
+ *    (course-layer.md §11) has one own map per part: a part without a map
+ *    of its `section_index` gets a copy of part 1's layout (11 §7 Q10; an
+ *    older part 1 is stored as its own layout first), its objects under new
+ *    ids, named `<course> · part n` (part 1 the course's name), its window
+ *    centre NULL (centred on the part's controls), after the course's
+ *    other maps. A map of a part that no longer exists is kept (it prints
+ *    the whole course); a deleted part map comes back on the next call.
  *
  * There is no step 2 any more (slice K, K14): a class with a stored
  * `print_scale` or `sheet_template_id` gets no class sheet, and an old class
@@ -286,60 +340,100 @@ export async function autoSheets(db: Db, eventId: bigint, courseUuid: string): P
   const stamp = () => nextObjectVersion();
 
   // ─── 1. The course's own sheets ─────────────────────────
-  let sheets = await db.courseMap.findMany({
-    where: { eventId, courseId: courseUuid, classId: null, kind: "course" },
-    include: { template: true },
-    orderBy: [{ sortOrder: "asc" }, { seq: "asc" }],
-  });
-  let base = sheets.find((s) => s.template)?.template ?? null;
-  if (!base) {
-    const ensured = await fittedAutoTemplate(db, eventId, await fitSitesOf(db, course));
-    if (ensured.created) createdTemplates.push(ensured.template.seq);
-    base = ensured.template;
-    if (sheets.length === 0) {
-      const sheet = await db.courseMap.create({
-        data: { eventId, courseId: courseUuid, templateId: base.id, name: course.name, kind: "course", version: stamp() },
-      });
-      createdSheets.push(sheet.seq);
-    } else {
-      await db.courseMap.updateMany({ where: { id: { in: sheets.map((s) => s.id) } }, data: { templateId: base.id, version: stamp() } });
-    }
-    sheets = await db.courseMap.findMany({
+  const own = () =>
+    db.courseMap.findMany({
       where: { eventId, courseId: courseUuid, classId: null, kind: "course" },
       include: { template: true },
       orderBy: [{ sortOrder: "asc" }, { seq: "asc" }],
     });
+  const anchor = async (layout: CourseMapLayout): Promise<string> => {
+    const ensured = await anchorFor(db, eventId, layout);
+    if (ensured.created) createdTemplates.push(ensured.template.seq);
+    return ensured.template.id;
+  };
+  let page: NewMapLayout | null = null;
+  const newPage = async () => (page ??= newMapLayout(await commonCourseLayout(db, eventId), await fitOf(db, eventId, await fitSitesOf(db, course))));
+  let sheets = await own();
+  if (sheets.length === 0) {
+    const layout = await newPage();
+    const sheet = await db.courseMap.create({
+      data: { eventId, courseId: courseUuid, templateId: await anchor(layout), layout: json(layout), name: course.name, kind: "course", version: stamp() },
+    });
+    createdSheets.push(sheet.seq);
+    sheets = await own();
+  } else if (!sheets.some((s) => s.template)) {
+    // No sheet of the course has a template. One with its own layout lost its anchor (the template was deleted):
+    // it gets the template of its key back, its layout unwritten. An older one has nothing to be read from: it
+    // gets the new-map page with its own overrides and objects, stored as its layout in the same write, so no
+    // write leaves a row that is read from a template. A row that does not parse is left as it is.
+    for (const s of sheets) {
+      if (isFlatRow(s)) {
+        const stored = courseMapLayoutSchema.safeParse(s.layout);
+        if (stored.success) await db.courseMap.update({ where: { id: s.id }, data: { templateId: await anchor(stored.data), version: stamp() } });
+        continue;
+      }
+      let layout: CourseMapLayout;
+      try {
+        layout = layoutOnPage(await newPage(), s.kind, s.overrides, s.objects);
+      } catch {
+        continue;
+      }
+      await db.courseMap.update({ where: { id: s.id }, data: { templateId: await anchor(layout), layout: json(layout), version: stamp() } });
+    }
+    sheets = await own();
   }
   // Parts (course-layer.md §11): one per placed map exchange of the course, plus one — as the layer splits it.
   const parts = partCountOf(course.courseControls.map((cc) => cc.control));
   if (parts >= 2) {
     const has = new Set(sheets.map((s) => s.sectionIndex));
-    let sortOrder = Math.max(-1, ...sheets.map((s) => s.sortOrder));
-    let added = false;
-    for (let part = 0; part < parts; part++) {
-      if (has.has(part)) continue;
-      sortOrder += 1;
-      const sheet = await db.courseMap.create({
-        data: {
-          eventId,
-          courseId: courseUuid,
-          templateId: base.id,
-          name: part === 0 ? course.name : `${course.name} · part ${part + 1}`,
-          kind: "course",
-          sectionIndex: part,
-          sortOrder,
-          version: stamp(),
-        },
+    const missing = Array.from({ length: parts }, (_, part) => part).filter((part) => !has.has(part));
+    if (missing.length > 0) {
+      // A new part copies part 1 (11 §7 Q10): the course's first map of part 1 that can be read, else its first
+      // that can. An older one is stored as its own layout first, as *Add a second layout* does, so the copy
+      // is whole and both print alike (this row's choice; the other reading, the page alone, is on a card to
+      // the user). Without any: the new-map page.
+      const readable = sheets.flatMap((s) => {
+        const read = readRowLayout(s);
+        return typeof read === "string" ? [] : [{ row: s, layout: read.layout }];
       });
-      createdSheets.push(sheet.seq);
-      added = true;
-    }
-    if (added) {
-      sheets = await db.courseMap.findMany({
-        where: { eventId, courseId: courseUuid, classId: null, kind: "course" },
-        include: { template: true },
-        orderBy: [{ sortOrder: "asc" }, { seq: "asc" }],
-      });
+      const source = readable.find((r) => r.row.sectionIndex === 0) ?? readable[0];
+      let layout: CourseMapLayout;
+      let templateId: string;
+      if (source) {
+        layout = source.layout;
+        if (!isFlatRow(source.row)) {
+          // Under the row's lock and read again: a save may have landed since the list was read.
+          await db.$queryRaw`SELECT "id" FROM "oxygen"."course_maps" WHERE "id" = ${source.row.id}::uuid FOR UPDATE`;
+          const now = await db.courseMap.findUniqueOrThrow({ where: { id: source.row.id }, include: { template: true } });
+          const read = readRowLayout(now);
+          if (typeof read === "string") throw new TRPCError({ code: "CONFLICT", message: `Map "${now.name}" changed while its parts were made; try again` });
+          layout = read.layout;
+          if (!isFlatRow(now)) await writeFlatLayout(db, now, layout);
+        }
+        templateId = source.row.templateId ?? (await anchor(layout));
+      } else {
+        layout = await newPage();
+        templateId = await anchor(layout);
+      }
+      let sortOrder = Math.max(-1, ...sheets.map((s) => s.sortOrder));
+      for (const part of missing) {
+        sortOrder += 1;
+        const sheet = await db.courseMap.create({
+          data: {
+            eventId,
+            courseId: courseUuid,
+            templateId,
+            layout: json({ ...layout, objects: layout.objects.map((o) => ({ ...o, id: randomUUID() })) }),
+            name: part === 0 ? course.name : `${course.name} · part ${part + 1}`,
+            kind: "course",
+            sectionIndex: part,
+            sortOrder,
+            version: stamp(),
+          },
+        });
+        createdSheets.push(sheet.seq);
+      }
+      sheets = await own();
     }
   }
 
@@ -348,25 +442,42 @@ export async function autoSheets(db: Db, eventId: bigint, courseUuid: string): P
 
 /**
  * `layout.autoSheets { allControls: true }` (docs/course-layout.md §6): the
- * event's one all-controls sheet (`kind = 'all_controls'`, named "All
- * controls", window centre null = centred on the controls), created on the
- * auto template of the key that fits every placed control
- * (`fittedAutoTemplate`); one without a template gets that template.
+ * event's one all-controls map (`kind = 'all_controls'`, named "All
+ * controls", window centre null = centred on the controls), made with its
+ * own layout: the most common course layout fitted to every placed control
+ * (`newMapPageFor`), the auto template of its key as its anchor. One without
+ * a template gets one as a course's map does (`autoSheets` step 1).
  * Idempotent.
  */
 export async function ensureAllControlsSheet(
   db: Db,
   eventId: bigint,
 ): Promise<{ sheet: number; createdSheet: boolean; createdTemplate: number | null }> {
-  const existing = await db.courseMap.findFirst({ where: { eventId, kind: "all_controls" }, select: { id: true, seq: true, templateId: true } });
+  const existing = await db.courseMap.findFirst({ where: { eventId, kind: "all_controls" }, include: { template: true } });
   if (existing?.templateId) return { sheet: existing.seq, createdSheet: false, createdTemplate: null };
-  const controls = await db.control.findMany({ where: { eventId, removed: false }, select: { xpos: true, ypos: true } });
-  const ensured = await fittedAutoTemplate(db, eventId, controls);
-  const createdTemplate = ensured.created ? ensured.template.seq : null;
-  if (existing) {
+  const untouched = { sheet: existing?.seq ?? 0, createdSheet: false, createdTemplate: null };
+  // A row with its own layout that lost its anchor gets the template of its key back; its layout is not written.
+  if (existing && isFlatRow(existing)) {
+    const stored = courseMapLayoutSchema.safeParse(existing.layout);
+    if (!stored.success) return untouched;
+    const ensured = await anchorFor(db, eventId, stored.data);
     await db.courseMap.update({ where: { id: existing.id }, data: { templateId: ensured.template.id, version: nextObjectVersion() } });
-    return { sheet: existing.seq, createdSheet: false, createdTemplate };
+    return { ...untouched, createdTemplate: ensured.created ? ensured.template.seq : null };
   }
+  const page = await newMapPageFor(db, eventId, null);
+  if (existing) {
+    // An older row without a template: the new-map page with its own overrides and objects, stored in the same write.
+    let layout: CourseMapLayout;
+    try {
+      layout = layoutOnPage(page, existing.kind, existing.overrides, existing.objects);
+    } catch {
+      return untouched;
+    }
+    const ensured = await anchorFor(db, eventId, layout);
+    await db.courseMap.update({ where: { id: existing.id }, data: { templateId: ensured.template.id, layout: json(layout), version: nextObjectVersion() } });
+    return { ...untouched, createdTemplate: ensured.created ? ensured.template.seq : null };
+  }
+  const ensured = await anchorFor(db, eventId, page);
   const last = await db.courseMap.findFirst({ where: { eventId, courseId: null }, orderBy: { sortOrder: "desc" }, select: { sortOrder: true } });
   const row = await db.courseMap.create({
     data: {
@@ -374,11 +485,12 @@ export async function ensureAllControlsSheet(
       kind: "all_controls",
       name: "All controls",
       templateId: ensured.template.id,
+      layout: json(page),
       sortOrder: (last?.sortOrder ?? -1) + 1,
       version: nextObjectVersion(),
     },
   });
-  return { sheet: row.seq, createdSheet: true, createdTemplate };
+  return { sheet: row.seq, createdSheet: true, createdTemplate: ensured.created ? ensured.template.seq : null };
 }
 
 // ─── Setter maps and the recalculation (docs/course-layout.md §6, §8; F10) ──
@@ -394,26 +506,6 @@ function extentOf(points: ReadonlyArray<{ xpos: number; ypos: number }>): { widt
   if (points.length === 0) return { width: 0, height: 0 };
   const xs = points.map((p) => p.xpos), ys = points.map((p) => p.ypos);
   return { width: Math.max(...xs) - Math.min(...xs), height: Math.max(...ys) - Math.min(...ys) };
-}
-
-/**
- * The auto template of the key fitted to `points` (08 §4.6 "compute scale,
- * orientation … to fit everything on A4"): `page`'s paper, the orientation
- * and the standard scale `fitScale` picks (`page.orientation` first), with
- * the margin and look of `seed` (`ensureAutoTemplate`).
- */
-async function scaleFittedTemplate(
-  db: Db,
-  eventId: bigint,
-  points: ReadonlyArray<{ xpos: number; ypos: number }>,
-  page: { paper: PaperSize; orientation: PaperOrientation; paperWidthMm?: number | null; paperHeightMm?: number | null },
-  seed: MapTemplate | null,
-): Promise<{ template: MapTemplate; created: boolean }> {
-  const mapInfo = await getBaseMapInfoOrNull(db, eventId);
-  const settings = seed ? mapTemplateSettingsSchema.safeParse(seed.settings) : null;
-  const custom = page.paper === "custom" ? { width: page.paperWidthMm ?? 0, height: page.paperHeightMm ?? 0 } : undefined;
-  const fit = fitScale(extentOf(points.filter(placed)), mapInfo?.scale ?? 10000, page.paper, page.orientation, settings?.success ? settings.data.printMarginMm : 3, custom);
-  return ensureAutoTemplate(db, eventId, { ...page, orientation: fit.orientation, printScale: fit.printScale }, seed);
 }
 
 /**
@@ -456,15 +548,16 @@ export interface SetterMapsResult {
  * `layout.setterMaps { courseId?, groups }` (docs/course-layout.md §8; 08
  * §4.6, §6): the scope's setter sheets replaced by `groups` new ones — the
  * scope's sites (`setterScopeSites`) in deterministic k-means groups
- * (`groupSites`, west → east), one `kind = 'setter'` row per group on the
- * A4 auto template fitted to it (`fitScale`, the busiest template's
- * orientation preferred and its look seeded), window centre NULL
- * (centred on the group), 5 mm description cells
- * (`overrides.description.cellSizeMm`), `props { setter, controlIds }`,
- * named `Setter n` (event) / `<course> · Setter n` (English, as *All
- * controls*), after the scope's other sheets. `overrides.controlNames`
- * carries over when any replaced sheet had Show names (a legacy row's
- * `overrides.controlNames`, a flat row's `props.controlNames`, K4a).
+ * (`groupSites`, west → east), one `kind = 'setter'` row per group with its
+ * own layout (`newSetterLayout`: A4 at the largest standard scale that holds
+ * the group, the most common course layout's orientation tried first and its
+ * margin kept, 5 mm description cells, no objects), the auto template of
+ * that layout's key as its anchor (`anchorFor`), window centre NULL (centred
+ * on the group), `props { setter, controlIds }`, named `Setter n` (event) /
+ * `<course> · Setter n` (English, as *All controls*), after the scope's
+ * other sheets. `props.controlNames` is set when any replaced sheet had Show
+ * names (a legacy row's `overrides.controlNames`, a flat row's
+ * `props.controlNames`, K4a).
  */
 export async function setterMaps(db: Db, eventId: bigint, opts: { courseUuid: string | null; groups: number }): Promise<SetterMapsResult> {
   const course = opts.courseUuid === null ? null : await db.course.findFirst({ where: { id: opts.courseUuid, eventId, removed: false }, select: { id: true, name: true } });
@@ -476,30 +569,28 @@ export async function setterMaps(db: Db, eventId: bigint, opts: { courseUuid: st
     throw new TRPCError({ code: "BAD_REQUEST", message: `Choose 1–${most} setter maps for ${sites.length} controls` });
   }
   // "Show names" survives a regeneration (docs/course-layout.md §8): on when any replaced sheet had it.
-  const replaced = await db.courseMap.findMany({ where: { eventId, kind: "setter", courseId: opts.courseUuid }, select: { overrides: true, props: true, layout: true } });
+  const replaced = await db.courseMap.findMany({ where: { eventId, kind: "setter", courseId: opts.courseUuid }, select: { kind: true, overrides: true, props: true, layout: true } });
   // Read by the row's form (K4a): a flat row keeps it in `props`, a legacy row in `overrides`.
-  const controlNames = replaced.some((r) =>
-    (isFlatRow(r) ? setterSheetPropsSchema.safeParse(r.props).data?.controlNames : courseMapOverridesSchema.safeParse(r.overrides).data?.controlNames) === true,
-  );
+  const controlNames = replaced.some((r) => (isFlatRow(r) ? setterSheetPropsSchema.safeParse(r.props).data?.controlNames === true : carriesShowNames(r)));
   await db.courseMap.deleteMany({ where: { eventId, kind: "setter", courseId: opts.courseUuid } });
   const groups = groupSites(sites.map((s) => ({ ...s, x: s.xpos, y: s.ypos })), opts.groups);
-  const busiest = await busiestTemplate(db, eventId);
-  const preferred: PaperOrientation = busiest ? paperOrientationSchema.parse(busiest.orientation) : "portrait";
+  const common = await commonCourseLayout(db, eventId);
   const last = await db.courseMap.findFirst({ where: { eventId, courseId: opts.courseUuid }, orderBy: { sortOrder: "desc" }, select: { sortOrder: true } });
   const out: SetterMapsResult = { sheets: [], createdTemplates: [] };
   for (const [i, group] of groups.entries()) {
-    const fitted = await scaleFittedTemplate(db, eventId, group, { paper: "A4", orientation: preferred }, busiest);
-    if (fitted.created) out.createdTemplates.push(fitted.template.seq);
+    const layout = newSetterLayout(common, await fitOf(db, eventId, group));
+    const anchor = await anchorFor(db, eventId, layout);
+    if (anchor.created) out.createdTemplates.push(anchor.template.seq);
     const setter = i + 1;
-    const props: SetterSheetProps = { setter, controlIds: group.map((s) => s.id) };
+    const props: SetterSheetProps = { setter, controlIds: group.map((s) => s.id), ...(controlNames ? { controlNames: true } : {}) };
     const row = await db.courseMap.create({
       data: {
         eventId,
         courseId: opts.courseUuid,
         kind: "setter",
         name: course ? `${course.name} · Setter ${setter}` : `Setter ${setter}`,
-        templateId: fitted.template.id,
-        overrides: json({ description: { cellSizeMm: SETTER_DESCRIPTION_CELL_MM }, ...(controlNames ? { controlNames: true } : {}) }),
+        templateId: anchor.template.id,
+        layout: json(layout),
         props: json(props),
         sortOrder: (last?.sortOrder ?? -1) + setter,
         version: nextObjectVersion(),
@@ -514,8 +605,9 @@ export interface RecalculatedSheet {
   seq: number;
   version: string;
   /**
-   * The template the sheet now uses (its seq), and whether it was created. A map with its own layout (K4a) is
-   * refitted in place: its template is the anchor it had (null when that template is gone) and none is created.
+   * The map's template (its seq): the anchor it had, null when that template is gone. A recalculation refits
+   * the map's own layout and neither re-points nor makes a template (`createdTemplate` is always null; the
+   * field stays for callers of the earlier shape).
    */
   templateSeq: number | null;
   createdTemplate: number | null;
@@ -524,52 +616,52 @@ export interface RecalculatedSheet {
 /**
  * `layout.recalculateSheet { sheet }` (docs/course-layout.md §6, §8; 08
  * §4.6 "can be recalculated; moved items stay fixed until recalculated"):
- * an all-controls or setter sheet re-pointed at the auto template fitted to
- * its sites (`fitScale` on the sheet's paper, its orientation preferred,
- * its template seeding the look) — every placed control of the event, or
- * the setter's group — its window centre back to NULL (centred), its
- * `overrides.printScale` dropped and the block's position back to the
- * template's (`visible` and the cell size stay). Other kinds: BAD_REQUEST.
+ * an all-controls or setter map refitted in its own layout
+ * (`recalculatedLayout`) to its sites — every placed control of the event,
+ * or the setter's group: scale and orientation on its own paper and margin,
+ * the block on the page's standard spot (`visible` and the cell size stay),
+ * the window centred. Its `template_id` and legacy columns are not written
+ * and no template is made. Other kinds: BAD_REQUEST.
  *
- * A map with its own layout (a flat row, K4a) is refitted in its layout
- * (`recalculatedLayout`): scale and orientation on its own paper and
- * margin, the block on the page's standard spot, the window centred; its
- * `template_id` and legacy columns are not written and no template is made.
+ * An older map (a legacy row) is read as its own layout first and stored
+ * refitted in the same write (slice K, K7b): it is the map's own layout
+ * after, its template's objects and sizes with it, as any first write of an
+ * older map; Show names of a setter map moves to `props`. One that has no
+ * template, or whose stored values do not read, is refused
+ * (PRECONDITION_FAILED) and not written.
  */
 export async function recalculateSheet(db: Db, eventId: bigint, seq: number): Promise<RecalculatedSheet> {
-  // The row's form (flat or legacy) decides what is written: read it under the row lock.
+  // The row's form (flat or legacy) decides what is read: read it under the row lock.
   await db.$queryRaw`SELECT "id" FROM "oxygen"."course_maps" WHERE "event_id" = ${eventId} AND "seq" = ${seq} FOR UPDATE`;
   const row = await db.courseMap.findFirst({ where: { eventId, seq }, include: { template: true } });
   if (!row) throw new TRPCError({ code: "NOT_FOUND", message: "Course map not found" });
   if (row.kind !== "all_controls" && row.kind !== "setter") {
     throw new TRPCError({ code: "BAD_REQUEST", message: "Only the all-controls sheet and setter maps are recalculated" });
   }
+  const read = readRowLayoutOrWhy(row);
+  if (read === "noLayout") {
+    throw new TRPCError({ code: "PRECONDITION_FAILED", message: `Map "${row.name}" has no layout to recalculate; open it in Layout mode first` });
+  }
+  if ("unreadable" in read) {
+    throw new TRPCError({ code: "PRECONDITION_FAILED", message: `Map "${row.name}" cannot be read (${read.unreadable}), so it is not recalculated` });
+  }
   const controls = await db.control.findMany({ where: { eventId, removed: false }, select: { id: true, xpos: true, ypos: true } });
   const group = row.kind === "setter" ? new Set(setterSheetPropsSchema.safeParse(row.props).data?.controlIds ?? []) : null;
   const sites = controls.filter((c) => placed(c) && (!group || group.has(c.id)));
-  if (isFlatRow(row)) {
-    const mapInfo = await getBaseMapInfoOrNull(db, eventId);
-    const layout = recalculatedLayout(courseMapLayoutSchema.parse(row.layout), extentOf(sites), mapInfo?.scale ?? 10000);
-    const version = nextObjectVersion();
-    await db.courseMap.update({ where: { id: row.id }, data: { layout: json(layout), windowCenter: PrismaNS.DbNull, version } });
-    return { seq: row.seq, version: version.toString(), templateSeq: row.template?.seq ?? null, createdTemplate: null };
-  }
-  const base = row.template ?? (await busiestTemplate(db, eventId));
-  const page = base
-    ? { paper: paperSizeSchema.parse(base.paper), orientation: paperOrientationSchema.parse(base.orientation), paperWidthMm: base.paperWidthMm, paperHeightMm: base.paperHeightMm }
-    : { paper: "A4" as const, orientation: "portrait" as const };
-  const fitted = await scaleFittedTemplate(db, eventId, sites, page, base);
-  const overrides = { ...((row.overrides ?? {}) as Record<string, unknown>) };
-  delete overrides.printScale;
-  if (overrides.description && typeof overrides.description === "object") {
-    const description = { ...(overrides.description as Record<string, unknown>) };
-    delete description.x;
-    delete description.y;
-    overrides.description = description;
-  }
+  const mapInfo = await getBaseMapInfoOrNull(db, eventId);
+  const layout = courseMapLayoutSchema.parse(recalculatedLayout(read.layout, extentOf(sites), mapInfo?.scale ?? 10000));
   const version = nextObjectVersion();
-  await db.courseMap.update({ where: { id: row.id }, data: { templateId: fitted.template.id, windowCenter: PrismaNS.JsonNull, overrides: json(overrides), version } });
-  return { seq: row.seq, version: version.toString(), templateSeq: fitted.template.seq, createdTemplate: fitted.created ? fitted.template.seq : null };
+  await db.courseMap.update({
+    where: { id: row.id },
+    data: {
+      layout: json(layout),
+      windowCenter: PrismaNS.DbNull,
+      // Show names of an older setter map lives in `overrides`; a map with its own layout keeps it in `props` (K4a).
+      ...(carriesShowNames(row) ? { props: json({ ...(row.props as object), controlNames: true }) } : {}),
+      version,
+    },
+  });
+  return { seq: row.seq, version: version.toString(), templateSeq: row.template?.seq ?? null, createdTemplate: null };
 }
 
 /**
