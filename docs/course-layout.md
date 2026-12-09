@@ -2499,7 +2499,8 @@ setter):
    (`course-maps.md` "A map's own layout"); no field in the product
    writes either since K13. Own sizes win whole: all three are the
    map's, the event's value is not mixed in. A template that differs in
-   purple only has no sizes of its own.
+   purple only has no sizes of its own. **A map leaves its own sizes
+   through *Use the event's sizes*** (K7c, below).
 2. **Else the event's**: each key of `events.overprint`, 1 where the key
    is missing.
 
@@ -2509,6 +2510,31 @@ stays at 10 (`course-print.md` §8.4). The print job
 (`buildPrintJob`), the editor's read (`courseMap.resolveSheet`, the
 sheet form and the template form the API still answers) and every
 venue-box print go through the one rule.
+
+**Use the event's sizes** (K7c; research `11-layout-model.md` §5, the
+mixed-appearance case). `courseMap.useEventSizes { id, baseVersion? }`
+(`courses.edit`, cloud-owned as every `courseMap.` write) answers
+`{ ok, version }` and stores the map's layout **without `appearance`**,
+so rule 2 applies from then on. The whole value goes, its purple too
+(the purple never prints, Q9). Nothing else of the layout changes, and
+`template_id`, `overrides`, `objects`, the window centre and the name
+are not written. On an **older map** whose template has the sizes this
+is the write that makes it the map's own layout (`writeFlatLayout`: the
+layout it is read as, less the sizes; Show names of an older setter map
+moves to `props`), with the two exceptions of any first write (§2 "An
+older map": template objects end above shared ones; a class's stored
+print override stops applying). The template itself is not written, so
+another older map on it keeps its sizes. Refused, with nothing written:
+an old class row (`PRECONDITION_FAILED`, before the token is looked
+at); a stale `baseVersion` (`CONFLICT`, the version conflict with the
+row now); a map without a template (`PRECONDITION_FAILED`, the anchor
+rule, as a whole-layout save); stored values that do not read
+(`PRECONDITION_FAILED` naming why); and **a map that has no sizes of
+its own** (`PRECONDITION_FAILED`, "… has no overprint sizes of its own:
+it draws the event's"), another purple alone included, so an older map
+is not made the map's own for nothing and a caller is not answered with
+a token for a write that did not happen. It is not undone: no procedure
+writes a map's own sizes (Pending).
 
 The flatten of existing rows (K16a, §6 "Carrying existing rows over")
 keeps what each map draws: when every map of an event that prints has

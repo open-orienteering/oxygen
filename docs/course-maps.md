@@ -136,7 +136,8 @@ whole document, nothing inherited:
   circle, line or number differs from the default; another purple alone
   does not count). A
   client never sends it (`courseMapLayoutInputSchema`, the stored shape
-  without the key); the server carries it from write to write.
+  without the key); the server carries it from write to write, until
+  `courseMap.useEventSizes` drops it (K7c, `course-layout.md` §10).
 - Not in it: the window centre (`window_center`), the name, the part
   (`section_index`), and `props`. *Show names* of a flat setter map is
   `props.controlNames` (`setterSheetPropsSchema`), since a flat row has
@@ -182,7 +183,9 @@ whole document, nothing inherited:
   (`course-layout.md` §6 "A new map's layout"); `autoSheets` also
   stores the layout of an older part 1 when it adds a part, and of an
   older map that has no template; *Recalculate* stores an older
-  all-controls or setter map's. No procedure makes a legacy row any
+  all-controls or setter map's; and *Use the event's sizes* (K7c,
+  `courseMap.useEventSizes`) stores an older map's layout without its
+  template's sizes. No procedure makes a legacy row any
   more: one is a row from before K7b's release.
 - **Off the cloud** (K4b) the column goes wherever the row goes, as it
   is: the venue checkout and the lease-time refresh carry it verbatim
