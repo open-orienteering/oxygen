@@ -11,7 +11,7 @@
 
 import { useRef, useState, type KeyboardEvent } from "react";
 import { useTranslation } from "react-i18next";
-import { MAPS_LIST_ID, flatEntries, mapsEntryLabel, stepEntry, type MapsEntry, type MapsGroup } from "../../../lib/editor/maps-list";
+import { MAPS_LIST_ID, flatEntries, mapsEntryLabel, mapsEntryTag, stepEntry, type MapsEntry, type MapsGroup } from "../../../lib/editor/maps-list";
 
 const STEP: Record<string, "up" | "down" | "home" | "end"> = { ArrowUp: "up", ArrowDown: "down", Home: "home", End: "end" };
 
@@ -43,7 +43,8 @@ export function MapsList(p: {
   const entry = (e: MapsEntry, nested: boolean) => {
     const current = e.key === p.shownKey;
     // An old class row (K14) is named as one: it prints and can be deleted, not changed.
-    const tag = e.sheet === null ? t("mapsNoMap") : e.noLayout ? t("mapsNoLayout") : e.frozen ? t("mapsOldClass") : null;
+    const kind = mapsEntryTag(e);
+    const tag = kind === "noMap" ? t("mapsNoMap") : kind === "oldClass" ? t("mapsOldClass") : kind === "noLayout" ? t("mapsNoLayout") : null;
     return (
       <button
         type="button"

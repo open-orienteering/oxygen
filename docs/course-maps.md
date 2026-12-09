@@ -287,8 +287,10 @@ Tests (K6a, the one-snapshot read): `integration/page-objects.test.ts`
 `integration/page-objects-read.test.ts` (`courseMap.list` and
 `courseMap.resolveSheet` the same).
 
-`Class` carries the print override: `print_scale` and
-`sheet_template_id` (`ON DELETE SET NULL`). Layout data, not journaled.
+`Class` carries the print override, retired in K14 (`course-layout.md`
+§6: nothing writes it, and it is read only for a class printed on a
+legacy course sheet): `print_scale` and `sheet_template_id`
+(`ON DELETE SET NULL`). Layout data, not journaled.
 
 Every layout object takes `opacity?` (0–1 inclusive, 0 allowed, absent =
 1) and `blend?` (the literal `"multiply"`, absent = normal); text,

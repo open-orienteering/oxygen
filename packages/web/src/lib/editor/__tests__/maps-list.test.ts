@@ -1,5 +1,5 @@
 import { describe, expect, it } from "vitest";
-import { ALL_CONTROLS_KEY, canvasViewOf, courseKey, entryOf, entryOfSheet, flatEntries, keptPick, mapsListOf, pickOf, setterScopeOfEntry, shownEntryOf, stepEntry, type MapsCourse, type MapsRow } from "../maps-list";
+import { ALL_CONTROLS_KEY, canvasViewOf, courseKey, entryOf, entryOfSheet, flatEntries, keptPick, mapsEntryTag, mapsListOf, pickOf, setterScopeOfEntry, shownEntryOf, stepEntry, type MapsCourse, type MapsRow } from "../maps-list";
 
 const row = (seq: number, kind: string, courseId: number | null, over: Partial<MapsRow> = {}): MapsRow => ({
   seq, name: `Row ${seq}`, kind, courseId, class: null, templateId: 1, sortOrder: 0, setter: null, ...over,
@@ -58,6 +58,12 @@ describe("Layout mode's Maps list (course-layout.md §2; K1)", () => {
       ["all-controls", "all-controls", false],
       ["sheet:3", "other", true],
     ]);
+  });
+
+  it("the tag beside a name: no map, an old class row (also one whose template is gone), no layout, else none", () => {
+    const rows = [row(1, "course", 1), row(2, "course", 1, { class: { seq: 7 } }), row(3, "course", 1, { class: { seq: 8 }, templateId: null }), row(4, "setter", null, { templateId: null })];
+    const tags = Object.fromEntries(flatEntries(mapsListOf(rows, [{ id: 1, name: "Blå" }, { id: 2, name: "Gul" }])).map((e) => [e.key, mapsEntryTag(e)]));
+    expect(tags).toMatchObject({ "course:1": null, "sheet:2": "oldClass", "sheet:3": "oldClass", "course:2": "noMap", "sheet:4": "noLayout" });
   });
 
   it("a course's entry is its first own sheet with a template; the others are nested: own sheets, class sheets, variant courses' sheets", () => {

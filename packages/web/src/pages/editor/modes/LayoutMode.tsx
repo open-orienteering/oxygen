@@ -184,7 +184,7 @@ export function useLayoutMode(a: LayoutModeArgs): LayoutMode {
   const query = trpc.courseMap.resolveSheet.useQuery(input ?? { seq: 1 }, { enabled: a.enabled && !!input });
   const data: EditorSheet | null = input && query.data ? query.data : null;
   /** An old class row (K14, docs/course-layout.md §6 "Old class rows"): shown, printed and deleted, never changed. */
-  const frozen = data?.scope === "sheet" && data.sheet?.classSeq != null;
+  const frozen = data ? data.scope === "sheet" && data.sheet?.classSeq != null : shownEntry?.frozen === true;
 
   // ─── The snapshot: stored, the last write until the refetch has it, a drag's preview ──
   // `seq`: the gesture (or undo step) the snapshot is from; a write's reply never replaces a newer gesture's (CRS-053).
@@ -765,6 +765,8 @@ export function useLayoutMode(a: LayoutModeArgs): LayoutMode {
     // An old class row (K14): no tool, selection, delete or paste; `F` still fits the page.
     if (frozen) {
       if (plain && key === "F") { fit(); return true; }
+      // Ctrl+D would otherwise be the browser's bookmark dialog (as on a page with nothing selected).
+      if ((e.ctrlKey || e.metaKey) && !e.altKey && !e.shiftKey && key === "D") { e.preventDefault(); return true; }
       return e.key === "Delete" || e.key === "Backspace" || (plain && (e.key === "Tab" || LAYOUT_KEYS[key] !== undefined));
     }
     if (e.key === "Enter" && plain && tool.kind === "draw") {

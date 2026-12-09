@@ -212,7 +212,8 @@ of `courseMap.list` is in it exactly once:
   Indented under it, under their stored names and in this order, each
   by `sortOrder`, `seq`: the course's other own sheets (a second sheet,
   the parts of a map exchange), its old class rows (§6 "Old class rows",
-  each tagged *old class layout*, `data-frozen`; K14) and the sheets of
+  each tagged *old class layout*, also one without a template,
+  `data-frozen`; K14) and the sheets of
   its pre-F8 variant courses. A variant course counts as its root: it is
   no entry, and with one selected the root's entry is shown.
 - **Whole event** (`editor-maps-group-event`): *All controls*, always an
@@ -494,6 +495,13 @@ edited. `editor-layout-scope` has `data-frozen="true"`, and:
   (`layoutBinding` `readOnly`). No write is sent; the API would refuse
   one (§6).
 - Export ▾'s *This sheet* prints it.
+- **Without a template** there is no page to show. The entry keeps the
+  tag *old class layout* (`mapsEntryTag`, `maps-list.ts`: the old-class
+  tag comes before *no layout*), the rail is disabled, and Paper has one
+  line (`editor-layout-frozen`: "Old class layout without a template:
+  it cannot be shown or printed, only deleted") and *Delete this sheet*.
+  *Create sheet* is not offered: it would give the course's own rows a
+  template and leave this one as it is.
 
 **Explanations are behind info buttons** (K3; the user's rule of little
 inline text). A section with an explanation has a second button in its
@@ -1154,7 +1162,9 @@ still read, because rows and columns made then stay until the drop:
 - A class that has old class rows **of the course it runs** prints
   those, as they are (`findClassRows`, `course-maps/routes.ts`). Old
   rows of another course (the class was moved since) are not the
-  class's map: it prints its course's sheets.
+  class's map: it prints its course's sheets. Neither is an old row
+  that cannot print (a legacy row whose template was deleted): with no
+  printable old row the class prints its course's sheets.
 - Otherwise it prints its course's own sheets. On a legacy course sheet
   a stored override still applies: template `sheet_template_id ?? the
   sheet's`, scale `print_scale ??` (with an explicit template) the
@@ -1178,10 +1188,23 @@ that exists is kept as it was left:
   answers the same for a list that names one. `courseMap.create` takes
   no class, and a share or unshare that names the row is refused as
   before (a class row draws no shared object, §3).
-- It is deleted by `courseMap.delete`, as any row; removing its class or
-  its course takes it along as before.
+- It is deleted by `courseMap.delete`, as any row, and by nothing
+  else. Removing a class or a course sets its `removed` flag and deletes
+  no row, so no cascade reaches the old row, and the `autoSheets` step
+  that used to delete the rows of a removed class went with K14. The old
+  row of a removed class, or of a removed course, therefore **stays**:
+  listed (under its course, or in *Other maps* when the course is gone),
+  printable by `maps=` only (`?classes=` answers "classes were not
+  found" for a removed class), until *Delete this sheet*.
 - It prints through `maps.pdf?maps=` and through `?classes=` (above);
   `?courses=` and the unfiltered export leave it out (§7).
+- **Without a template** (its template was deleted: `template_id`
+  `ON DELETE SET NULL`) a legacy old row cannot be resolved or printed:
+  `resolveSheet` and `maps=` refuse it as any template-less legacy row,
+  and `?classes=` passes it over, so its class prints the course's
+  sheets. Nothing gives it a template again (`autoSheets` reads a
+  course's own rows only). It is still listed and still deleted
+  (§2 "An old class row").
 - No automation writes it: `autoSheets` and a template applied to
   courses (`mapTemplate`) read a course's own rows only, and
   `recalculateSheet` takes an all-controls or setter sheet. Its
@@ -1190,7 +1213,8 @@ that exists is kept as it was left:
   one (`template_id` `ON DELETE SET NULL`), as for every legacy row.
 
 This is the row's own choice (decision log, K14: "old class rows are
-read-only"): the production survey of 2026-12-08 found none, so the rule
+read-only"), as is leaving the old row of a removed class in place
+instead of deleting it (decision log, "K14 spec review"): the production survey of 2026-12-08 found none, so the rule
 is for other instances and for restores of older dumps.
 
 **There is no Class view** (K14). It was Course mode drawn through a
@@ -1500,7 +1524,7 @@ of the event, course seq (the event's last), sort order, seq.
 | unit (web) | `lib/editor/__tests__/export-menu.test.ts`, `template-key.test.ts`, `state.test.ts`, `pages/editor/__tests__/layout-model.test.ts` | Export ▾ entries, routes and what is ensured first, the course's classes one entry each (K14); courses in a template / at its key, the move-out target, extra names; no Class view in the reducer (K14); the sheet key |
 | unit (web) | `lib/editor/__tests__/export-menu.test.ts` "description sheets…", "descriptionSheetsUrl" | F11: the entry opens the dialog, ensures nothing and is never disabled; the URL names the classes, copies mode and cell (and `gap` when given) |
 | E2E | `e2e/course-editor-layout.spec.ts` "F11: description sheets", `e2e/courses.spec.ts` "Export → Description sheets…" | the dialog from Export ▾ and from the Courses page's menu → `…_descriptions.pdf` with one A4 page per class (`course-print.md` §9.1) |
-| integration | `packages/api/src/__tests__/integration/auto-templates.test.ts` | §6 (`autoSheets`, key sync, tokens), §7 `maps.pdf?classes=`; the migration backfill. K14: `setClassOverride` refused for every input, a stored override makes no class sheet or template, `autoSheets` leaves an old class row alone and gives it no part row; `?classes=` prints an old row as it is, the course's sheet with a stored override applied on a legacy row, the new course's sheets after the class is moved, `copies=runners` on an old row, `courses=` and the unfiltered export without it, `maps=` with it; an old row refused by `saveLayout` (both forms), `update` (a stale token too) and `reorder`, unchanged after, deleted by `delete`; `resolveSheet { classSeq }` a `BAD_REQUEST` |
+| integration | `packages/api/src/__tests__/integration/auto-templates.test.ts` | §6 (`autoSheets`, key sync, tokens), §7 `maps.pdf?classes=`; the migration backfill. K14: `setClassOverride` refused for every input, a stored override makes no class sheet or template, `autoSheets` leaves an old class row alone and gives it no part row; `?classes=` prints an old row as it is, the course's sheet with a stored override applied on a legacy row, the new course's sheets after the class is moved, `copies=runners` on an old row, `courses=` and the unfiltered export without it, `maps=` with it; an old row refused by `saveLayout` (both forms, a stale token too), `update` (a stale token too) and `reorder`, unchanged after and after `mapTemplate.applyToCourses` on its course, deleted by `delete`; the old row of a removed class stays listed, `?classes=` not finding the class and `maps=` printing the row; an old row without a template is passed over by `?classes=` (the class prints its course's sheet), refused by `maps=`, listed and still read-only; `resolveSheet { classSeq }` a `BAD_REQUEST` |
 | integration | `packages/api/src/__tests__/integration/setter-maps.test.ts` "Show names" | §8 Show names: `saveLayout` stores, keeps and drops `overrides.controlNames` on setter sheets, never on the all-controls or a course sheet; Recalculate and Generate keep it; the print path's view options and site names |
 | unit (web) | `lib/editor/__tests__/maps-list.test.ts` | §2 "The Maps list", "What is shown" (K1): the groups (Setter and Other only when needed), every row once, a course's entry and its nested sheets (own, class, variant courses'), a sheet without a template, the stable keys, the one rule (no pick; a pick under its course; another course picked; the row deleted; a pick lapses, `keptPick`), the arrow-key steps, the canvas view and the Setter maps scope of an entry |
 | unit (web) | `lib/editor/__tests__/state.test.ts` "Layout has no view", `url.test.ts` "Layout has no view", `layout.test.ts` "the paper line", `pages/editor/__tests__/layout-bindings.test.ts` | §2 (K1): entering Layout leaves view All, the view action does nothing there; no `view` with `mode=layout`, `layoutAllControls`; the paper line's text shape at the paper's top-left (top-most corner when turned), drawn only when given |
@@ -1521,8 +1545,8 @@ of the event, course seq (the event's last), sort order, seq.
 | unit (web) | `print/__tests__/imports.test.ts` "mapsPdfTarget", `print/__tests__/client.test.ts` | §7 "Where the PDF is made", `course-print.md` §9.1 (G16) |
 | E2E | `e2e/course-maps.spec.ts` "the retired Maps and Map templates pages redirect…" | E-pages: `/maps?course=1` → `/courses?course=1`, `/map-templates` → Layout mode; neither tab is shown |
 | E2E | `e2e/course-editor-layout.spec.ts` "Course editor auto templates" | §5, §6, §7: auto templates, export; K14: no *Classes* section, no Class view, Export ▾ lists the course's classes and a class prints one page of its course's map without a class row being made |
-| unit (shared, web) | `packages/shared/src/__tests__/sheet-rows.test.ts` "old class rows (K14)"; `lib/editor/__tests__/maps-list.test.ts` "an old class row", `frame-fit.test.ts` `defaultSheetFor`, `url.test.ts` "an old Class view link", `pages/editor/__tests__/layout-bindings.test.ts` "a read-only page" | §6 "Old class rows", §2 "An old class row": `isFrozenMapRow`; the entry's `frozen` flag under its course and in *Other maps*; an old class row is never a course's default sheet; `view=class&class=` dropped to Course view; the read-only binding draws the sheet and has no handler |
-| E2E | `e2e/course-editor-layout.spec.ts` "K14: old class rows" (seeded by `e2e/helpers/old-class-row.ts`, straight in the database: no API makes one) | §2 "An old class row", §6, §7: the tag in the Maps list; Paper alone with the notice, no name or scale field; the rail disabled and `T` arming nothing; a click, a drag on the row's text, `Delete` and paste send no write and leave the row as stored (checked to fail without the guard); *This sheet* and the class's Export entry each print one page, the print job carrying the row's own text; *Delete this sheet* removes it and shows the course's map |
+| unit (shared, web) | `packages/shared/src/__tests__/sheet-rows.test.ts` "old class rows (K14)"; `lib/editor/__tests__/maps-list.test.ts` "an old class row", "the tag beside a name", `frame-fit.test.ts` `defaultSheetFor`, `url.test.ts` "an old Class view link", `pages/editor/__tests__/layout-bindings.test.ts` "a read-only page" | §6 "Old class rows", §2 "An old class row": `isFrozenMapRow`; the entry's `frozen` flag under its course and in *Other maps*; the tag's order (an old class row without a template is tagged as an old class row); an old class row is never a course's default sheet; `view=class&class=` dropped to Course view; the read-only binding draws the sheet and has no handler |
+| E2E | `e2e/course-editor-layout.spec.ts` "K14: old class rows" (seeded by `e2e/helpers/old-class-row.ts`, straight in the database: no API makes one) | §2 "An old class row", §6, §7: the tag in the Maps list; Paper alone with the notice, no name or scale field; the rail disabled and `T` arming nothing; a click, a drag on the row's text, `Delete`, a paste of a page object seeded on the app clipboard and Ctrl+D send no layout write (every procedure of a batch counted) and leave the row as stored (the page has three guards of its own, the read-only binding, the key branch and the write functions, and the API a fourth, so one guard removed alone does not fail the test; with the page's frozen flag off it fails); *This sheet* and the class's Export entry each print one page, the print job carrying the row's own text; *Delete this sheet* removes it and shows the course's map. A second test: an old row without a template keeps its tag, has the "without a template" line and *Delete this sheet*, no *Create sheet*, a disabled rail; its class's print job is answered and the row's own refused; deleted, the course's map is shown. Not tested: a viewer without `courses.edit` (the frozen line without *Delete*) |
 | E2E | `e2e/course-editor-layout.spec.ts` "Course editor layout" "graphics: upload an SVG…" | E3 (ported from `course-maps.spec.ts`'s legacy layout editor): the graphics picker uploads an SVG (`graphics.upload`), its Place button arms the image tool, a click on the page places it (one `saveLayout`, an `image` row in the list and in `courseMap.get`); selected from the list and deleted, gone from both; J2: the tile's thumbnail loads at 256 px and shows "4096 × 4096 px", *Save to club* adds a club tile, a confirmed delete removes each; J8: the picker opens from `editor-layout-tool-I` |
 | E2E | `e2e/course-editor-layout.spec.ts` "J20: several files picked at once…" | J20: three files picked at once, the middle one a `.txt`: both SVGs get tiles and are listed by `graphics.list`, the error names the `.txt` file only |
 | unit (web) | `lib/__tests__/graphics-picker.test.ts` "uploads several files in order…" | J20: `uploadEach` sends in order, reports progress, collects named failures and keeps going |
@@ -1596,7 +1620,8 @@ of the event, course seq (the event's last), sort order, seq.
   row is flattened; an old class row gets no part row when its course
   gets a map exchange, so its class then prints the one old page (delete
   the old row to print the course's parts); an old class row has no
-  shared page objects.
+  shared page objects; the old row of a removed class or course stays
+  listed until someone deletes it (nothing cleans up after a removal).
 - **Where a class is picked for printing** (K14, §7): Export ▾ lists the
   selected course's classes, built as recommended; the user's pick
   between that and a Class chooser in the top bar is pending. A course

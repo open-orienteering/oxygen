@@ -2645,7 +2645,7 @@ export function EditorPage() {
 
   // ─── The URL (docs/course-editor.md §1 "URL"; F31) ─────────
   // Read once, then taken step by step as the data that checks each param loads: Layout's sheet or template
-  // at once (Layout checks it), the course with the course list, the view with the course's classes or
+  // at once (Layout checks it), the course with the course list, the view with the course's
   // structure, an inbound `control=` with the controls. What fails a check stays out of the state. Only then
   // is the URL written, always by `replace` (Back leaves the editor in one step), from the state alone.
   // (`hydration` is declared above `useLayoutMode`.) A link's sheet brings its course once Layout has picked it

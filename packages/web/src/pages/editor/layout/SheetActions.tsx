@@ -17,7 +17,9 @@
  *   *Create sheet* for a course's entry (`layout.autoSheets { courseId }`,
  *   which also gives a template-less sheet its template); on *All
  *   controls*, *Create the all-controls sheet* (`layout.autoSheets
- *   { allControls: true }`); with no entry, *No map selected*.
+ *   { allControls: true }`); with no entry, *No map selected*. An old
+ *   class row whose template was deleted (K14) has nothing to show and no
+ *   *Create sheet*: one line and *Delete this sheet*.
  *
  * Every write goes through the page's `run` (pending count, error line, the
  * refresh notice on a stale token).
@@ -156,7 +158,8 @@ export function NoSheetActions(p: {
   onOpen: (t: LayoutTarget | null) => void;
 }) {
   const { t } = useTranslation("editor");
-  const client = trpc.useUtils().client;
+  const utils = trpc.useUtils();
+  const client = utils.client;
   const refresh = useRefresh();
   if (!p.entry) {
     return (
@@ -179,6 +182,30 @@ export function NoSheetActions(p: {
               return r;
             })}>
             {t("layoutCreateAllControls")}
+          </button>
+        )}
+      </div>
+    );
+  }
+  // An old class row without a template (K14): `autoSheets` gives it none, so the only thing left is to delete it.
+  if (p.entry.frozen && p.entry.sheet !== null) {
+    const { sheet, label } = p.entry;
+    return (
+      <div className="space-y-1" data-testid="editor-layout-sheet-actions">
+        <p data-testid="editor-layout-frozen" className="text-[11px] text-slate-600">{t("layoutFrozenClassNoLayout")}</p>
+        {p.canEdit && (
+          <button type="button" data-testid="editor-layout-delete-sheet" className="text-[11px] text-red-600 hover:underline cursor-pointer"
+            onClick={() => {
+              if (!window.confirm(t("layoutDeleteSheetConfirm", { name: label }))) return;
+              void p.run(async () => {
+                await client.courseMap.delete.mutate({ id: sheet });
+                utils.courseMap.list.setData(undefined, (rows) => rows?.filter((r) => r.seq !== sheet));
+                p.onOpen(null);
+                await refresh(true);
+                return true;
+              });
+            }}>
+            {t("layoutDeleteSheet")}
           </button>
         )}
       </div>

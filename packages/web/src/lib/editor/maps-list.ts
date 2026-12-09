@@ -77,6 +77,16 @@ function rowEntry(row: MapsRow, kind: MapsEntryKind, course: number | null, over
 }
 
 /**
+ * The tag beside an entry's name (the list's `maps*` strings): no map yet, an old class row (K14: named as one
+ * even when its template is gone, since *Delete* is all that is left for it), a sheet without a layout.
+ */
+export function mapsEntryTag(e: Pick<MapsEntry, "sheet" | "noLayout" | "frozen">): "noMap" | "oldClass" | "noLayout" | null {
+  if (e.sheet === null) return "noMap";
+  if (e.frozen) return "oldClass";
+  return e.noLayout ? "noLayout" : null;
+}
+
+/**
  * The list's groups: Courses (every root or plain course in the given order, its other sheets nested), Whole event
  * (All controls, always), Setter maps (none without setter sheets), Other maps (rows nothing else took; none when
  * empty). Every row is in exactly one entry.

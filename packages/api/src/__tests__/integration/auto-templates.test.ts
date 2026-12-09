@@ -592,6 +592,40 @@ describe("maps.pdf?classes= (course-layout.md §7)", () => {
     }
   }, 60_000);
 
+  it("an old row of a removed class stays: `?classes=` no longer finds the class, `maps=` still prints the row (K14)", async () => {
+    const h21 = await cls(h21Seq);
+    const row = await oldRow();
+    await t.db.class.update({ where: { id: h21.id }, data: { removed: true } });
+    try {
+      // A class is removed by a flag, so nothing cascades to its row and no automation deletes it.
+      expect(await t.db.courseMap.count({ where: { id: row.id } })).toBe(1);
+      expect((await caller.courseMap.list()).some((m) => m.seq === row.seq)).toBe(true);
+      await expect(sheetsOf({ classes: String(h21Seq) })).rejects.toThrow(/classes were not found/);
+      expect((await sheetsOf({ maps: String(row.seq) })).map((x) => x.scale)).toEqual(["1:10000"]);
+    } finally {
+      await t.db.class.update({ where: { id: h21.id }, data: { removed: false } });
+    }
+  }, 60_000);
+
+  it("an old class row whose template was deleted cannot print: its class prints the course's sheet, `maps=` refuses it, the list still has it (K14)", async () => {
+    const h21 = await cls(h21Seq);
+    const row = await oldRow();
+    // 4000 tells the two apart: the old row never reads the class's scale, the course's legacy sheet does.
+    await t.db.class.update({ where: { id: h21.id }, data: { printScale: 4000 } });
+    await t.db.courseMap.update({ where: { id: row.id }, data: { templateId: null } });
+    try {
+      expect((await sheetsOf({ classes: String(h21Seq) })).map((x) => [x.classes, x.scale])).toEqual([["H21", "1:4000"]]);
+      await expect(sheetsOf({ maps: String(row.seq) })).rejects.toThrow(/has no template/);
+      const listed = (await caller.courseMap.list()).find((m) => m.seq === row.seq);
+      expect(listed).toMatchObject({ class: { name: "H21" }, resolved: null });
+      // Still read-only, still deletable (the delete is the last test's).
+      expect((await errorOf(caller.courseMap.update({ id: row.seq, name: "Renamed" }))).code).toBe("PRECONDITION_FAILED");
+    } finally {
+      await t.db.courseMap.update({ where: { id: row.id }, data: { templateId: row.templateId } });
+      await t.db.class.update({ where: { id: h21.id }, data: { printScale: 10000 } });
+    }
+  }, 60_000);
+
   it("an old class row is read-only at the API: saveLayout (both forms), update and reorder are refused and change nothing; delete removes it (K14)", async () => {
     const row = await oldRow();
     const asStored = async () => {
@@ -608,9 +642,16 @@ describe("maps.pdf?classes= (course-layout.md §7)", () => {
       () => caller.courseMap.update({ id: row.seq, objects: [] }),
       // Before the token is looked at: a stale one gets the same answer, not a CONFLICT.
       () => caller.courseMap.update({ id: row.seq, name: "Renamed", baseVersion: "1" }),
+      // The same for saveLayout: the refusal comes before the token in both forms.
+      () => caller.courseMap.saveLayout({ id: row.seq, windowCenter: { x: 0, y: 0 }, printScale: 7500, description: settings.description, objects: [], baseVersion: "1" }),
+      () => caller.courseMap.saveLayout({ id: row.seq, layout: storedLayoutOf(layout), windowCenter: null, baseVersion: "1" }),
       () => caller.courseMap.reorder({ courseId: courseSeq, mapIds: [row.seq] }),
     ];
     for (const write of refused) expect((await errorOf(write())).code).toBe("PRECONDITION_FAILED");
+    expect(await asStored()).toBe(before);
+    // Applying a template to the course writes the course's own sheets only.
+    const own = await t.db.courseMap.findFirstOrThrow({ where: { courseId: row.courseId, classId: null }, include: { template: true } });
+    await caller.mapTemplate.applyToCourses({ templateId: own.template!.seq, courseIds: [courseSeq] });
     expect(await asStored()).toBe(before);
     // The class's read of a page is gone with Class view.
     expect((await errorOf(caller.courseMap.resolveSheet({ classSeq: h21Seq } as never))).code).toBe("BAD_REQUEST");
