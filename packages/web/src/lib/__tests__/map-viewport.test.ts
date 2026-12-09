@@ -5,6 +5,7 @@ import { project, viewMatrix } from "../../map-gl/view";
 import {
   centreOnGeo,
   centreShiftPx,
+  contentOrigin,
   fitMm,
   geoToInner,
   geoToMm,
@@ -18,6 +19,7 @@ import {
   panBy,
   PAPER_MAX_PX_PER_MM,
   pxPerMapMm,
+  refitted,
   revealView,
   viewportRotationDeg,
   zoomAt,
@@ -229,3 +231,52 @@ describe("revealView: bring points into sight only when they are not (docs/cours
     expect(out.pxPerUm).toBeCloseTo((600 - 64) / 1_000_000, 9);
   });
 });
+
+describe("refitted: a fitted view follows the canvas (docs/course-layout.md §1 \"Space\")", () => {
+  const bounds = { minX: 0, minY: -297, maxX: 210, maxY: 0 };
+  const fit = { bounds, padding: 0.04, viewport: fitMm(bounds, 1200, 600, 0.04) };
+
+  it("fits the same bounds again at the new size while the view is still the fit's", () => {
+    // By value: the viewer's state object is not the one remembered.
+    expect(refitted(fit, { ...fit.viewport }, 700, 600)).toEqual(fitMm(bounds, 700, 600, 0.04));
+    const narrow = refitted(fit, { ...fit.viewport }, 300, 600)!;
+    expect(narrow).toEqual(fitMm(bounds, 300, 600, 0.04));
+    expect(narrow.pxPerUm).toBeLessThan(fit.viewport.pxPerUm);
+    expect(narrow.centreX).toBe(fit.viewport.centreX);
+  });
+
+  it("leaves a view the user has panned or zoomed alone", () => {
+    expect(refitted(fit, panBy(fit.viewport, 12, 0), 700, 600)).toBeNull();
+    expect(refitted(fit, { ...fit.viewport, pxPerUm: fit.viewport.pxPerUm * 1.2 }, 700, 600)).toBeNull();
+  });
+
+  it("answers null without a fit or without a canvas", () => {
+    expect(refitted(null, fit.viewport, 700, 600)).toBeNull();
+    expect(refitted(fit, fit.viewport, 0, 600)).toBeNull();
+    expect(refitted(fit, fit.viewport, 700, 0)).toBeNull();
+  });
+});
+
+describe("contentOrigin: a pointer is read from inside the border (docs/bugfixes/map-pointer-border-offset.md)", () => {
+  const el = (left: number, top: number, border: number) => ({
+    getBoundingClientRect: () => ({ left, top, right: left + 693, bottom: top + 550, width: 693, height: 550, x: left, y: top, toJSON: () => ({}) }),
+    clientLeft: border, clientTop: border,
+  });
+
+  it("adds the border to the border box's corner", () => {
+    expect(contentOrigin(el(298, 157, 1))).toEqual({ left: 299, top: 158 });
+    expect(contentOrigin(el(298.5, 157, 2))).toEqual({ left: 300.5, top: 159 });
+  });
+
+  it("is the box's corner without a border", () => {
+    expect(contentOrigin(el(0, 64, 0))).toEqual({ left: 0, top: 64 });
+  });
+
+  it("puts the canvas's centre at the box's centre: a pointer there is the view's centre", () => {
+    // 693 px wide with a 1 px border: the canvas is 691 px from x = 299, its centre 644.5 = the box's centre.
+    const o = contentOrigin(el(298, 157, 1));
+    expect(644.5 - o.left).toBe(691 / 2);
+    expect(432 - o.top).toBe(548 / 2);
+  });
+});
+

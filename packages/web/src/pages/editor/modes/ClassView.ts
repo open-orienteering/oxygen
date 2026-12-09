@@ -42,7 +42,7 @@ export function useClassView(a: {
   // stays drawn and hit-testable — an armed S or F reuses another course's start instead of placing one on top of it.
   const layout = useMemo(() => {
     if (!data || !geometry) return null;
-    const { sites: _sites, sitesTitle: _title, ...request } = layoutRequestOf(data, snapshotOf(data), geometry);
+    const { sites: _sites, ...request } = layoutRequestOf(data, snapshotOf(data), geometry);
     return request;
   }, [data, geometry]);
   // A class opens fitted on its page, once per class.

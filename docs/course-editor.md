@@ -137,7 +137,11 @@ The editor renders inside one `MapPanel` (unchanged), whose fullscreen
 subtree holds everything: the panel's toolbar row carries the top bar,
 its in-map strip (`mapOverlay`) the tool rail and the inspector,
 a column docked at the map's left (`leftPanel`, K1: Layout mode's Maps
-list; the map takes the remaining width) sits beside the map,
+list, and since K3 its tool rail beside it; the map takes the remaining
+width) and one at its right (`rightPanel`, K3: Layout mode's panel with
+the inspector) sit beside the map — in Layout mode on the desktop
+nothing of the editor is in the strip, `course-layout.md` §2 "The rail
+and the panel" —,
 and the description editor is its `fullscreenOverlay`. So fullscreen (the
 panel's own button and Keyboard Lock on Escape) keeps the whole editor.
 The lock is taken once per fullscreen session, keyed on the editor being
@@ -149,10 +153,10 @@ exit bubble on every pointer move
 | Part | `data-testid` | What it holds |
 |---|---|---|
 | Top bar (`TopBar.tsx`) | `editor-top-bar` | course picker (`editor-course-picker`; roots and plain courses — a materialised variant is edited through its root, §12), view (`editor-view-course` / `-all` / `-class`, and for a course with variations `editor-view-variant` (Variant ▾) and `editor-view-all-variations`, §12) — in Layout mode instead of these two (K1): the Maps toggle (`editor-maps-toggle`), the shown map's name (`editor-map-name`, with `editor-layout-template-back` while a template is open) and Variant ▾ alone when the map's course has variations, `course-layout.md` §2 —, mode (`editor-mode-course` / `-layout` / `-field` / `-map`, §13; icons alone when the row is short, "Top bar" below), undo / redo (`editor-undo` / `-redo`), hide other controls (`editor-hide-others`; in Map mode its slot is `editor-hide-overprint`, §13), auto cuts (`editor-toggle-cuts`), the placement loupe toggle (`editor-placement-loupe`, a magnifier, lit — `aria-pressed` — when on; §10 "Loupe", F27), Export ▾ (`editor-export`, icon + label, `course-layout.md` §7), the map info (`editor-map-info`, below), the course-info button and the save indicator (below), who else has a course open (§11), help popover; MapPanel adds descriptions, fullscreen and the viewer its zoom on the same row |
-| Tool rail (`ToolRail.tsx`; Layout mode: `layout/LayoutRail.tsx`, `editor-layout-rail`, `course-layout.md` §3; Map mode: `V` and `N` and its own `editor-snapping`, §13) | `editor-tool-rail` | `editor-tool-<key>` for `V`, `S`, `K`, `M`, `X` (map exchange, §6.9), `C` (crossing point, §6.8), `A` (menu `editor-area-menu`, `editor-area-<kind>`, and `editor-area-corridor` — §6.7), `T`, `G`; the snapping toggle `editor-snapping` (§6) |
+| Tool rail (`ToolRail.tsx`; Layout mode: `layout/LayoutRail.tsx`, `editor-layout-rail`, docked between the Maps list and the canvas since K3, `course-layout.md` §2 "The rail and the panel", §3; Map mode: `V` and `N` and its own `editor-snapping`, §13) | `editor-tool-rail` | `editor-tool-<key>` for `V`, `S`, `K`, `M`, `X` (map exchange, §6.9), `C` (crossing point, §6.8), `A` (menu `editor-area-menu`, `editor-area-<kind>`, and `editor-area-corridor` — §6.7), `T`, `G`; the snapping toggle `editor-snapping` (§6) |
 | Maps list (`layout/MapsList.tsx`, model `lib/editor/maps-list.ts`; `MapPanel`'s `leftPanel`; K1) | `editor-maps-list` | Layout mode on the desktop: the docked list of the event's maps (`editor-maps-group-<id>`, `editor-maps-entry`, the disclosure `editor-maps-info`), the only chooser of what Layout shows; hidden by the top bar's Maps toggle — `course-layout.md` §2 |
 | Action bar (`ActionBar.tsx`) | `editor-action-bar` | the selection's or phantom's entries, horizontal, centred under the selection, hidden during a drag; ids `editor-action-<id>` as the legacy popover's. Always inside the viewer, 8 px from its edges (`lib/editor/action-bar-place.ts`): near a side it is shifted sideways, and when it does not fit below the selection it goes above it (`data-placement="below" \| "above"`). It is never wider than the viewer less 16 px. The *Also in* line is one line cut with an ellipsis, with the whole list in its `title` (the inspector lists the courses too) (`docs/bugfixes/action-bar-off-viewer.md`). The viewer positions it (`actionLayout: "bar"`); on a phone the same list is the bottom sheet's peek row (`actionLayout: "host"`, §10) |
-| Inspector (`Inspector.tsx`, `modes/CourseMode.tsx`, `modes/ObjectSection.tsx`) | `editor-inspector` | Collapsible sections: course (create, sequence — a variation group as a nested block `editor-variation`, §12 —, visit order, description sheet — `editor-description-instructions`, §4 —, clone), selection (a site: code, kind, position, description summary, "also in", hidden number, notes — §6.6; several controls: `editor-multi` with the bulk actions — §6.5; a course object: `editor-object` — §7; a leg: `editor-leg` — §6.7, `modes/LegSection.tsx`), inventory (`editor-inventory-panel`, collapsed), checks (`editor-checks`, §8) |
+| Inspector (`Inspector.tsx`, `modes/CourseMode.tsx`, `modes/ObjectSection.tsx`) | `editor-inspector` | Collapsible sections: course (create, sequence — a variation group as a nested block `editor-variation`, §12 —, visit order, description sheet — `editor-description-instructions`, §4 —, clone), selection (a site: code, kind, position, description summary, "also in", hidden number, notes — §6.6; several controls: `editor-multi` with the bulk actions — §6.5; a course object: `editor-object` — §7; a leg: `editor-leg` — §6.7, `modes/LegSection.tsx`), inventory (`editor-inventory-panel`, collapsed), checks (`editor-checks`, §8). In Layout mode on the desktop it is docked (`data-docked="true"`) in the panel at the canvas's right (`editor-layout-panel`, `MapPanel`'s `rightPanel`, K3) with Layout's own sections; a section may carry an info button (`<section id>-info`, `InspectorSection` `info`) — `course-layout.md` §2 "The rail and the panel", "Inspector" |
 | Map info (`MapInfoDialog.tsx`, model `lib/editor/map-info.ts`; P6) | `editor-map-info` → `editor-map-info-dialog` | a map icon button (`IconMap`, `components/map-icons.tsx`) in the top bar right after Export ▾ (`aria-haspopup="dialog"`, `aria-expanded`); a click opens a modal (`role="dialog"`, `aria-modal="true"`, centred over a dimmed backdrop; the close button `editor-map-info-close`, a backdrop click or Escape closes it). Its header shows the map's file name (`editor-map-info-name`, `data-name`) or, without a map, `editor-map-info-none`. Its rows, each only when it has a value: the scale `editor-map-info-scale` (`data-scale`, `1:10 000`), the north lines `editor-map-info-north` (the `NorthLinesBadge` sentence, `north-lines-badge` with `data-north-lines`; *No magnetic north lines found* when the file has none), the file `editor-map-info-file` (size and upload time, `data-bytes`, `data-uploaded`); then the document section `editor-map-info-document` (`data-source`, `data-objects`, `data-symbols`, `data-colours`; read from the loaded document's header, absent while it loads or the import runs) with `editor-map-info-source` (OCAD and its version, or OpenOrienteering Mapper), `-content` (objects · symbols · colours), `-symbol-library` (the matched symbol library and version; not `-library`, which is the action below), `-crs` (EPSG code and name) and `-importer`. Its actions: *Review symbols* (`editor-map-info-review`, a link to `/<event>/map-review/<documentHash>`, only once the document exists — `map-symbols.md` §8.7), *Replace map* (`editor-map-info-replace`; *Upload map* without a map; the hidden `accept=".ocd"` input), *From club library* (`editor-map-info-library`, only when the club library lists a map; opens `club-map-picker`, `system/club-library.md`). An upload's progress, error and the stale-north-lines notice (`map-upload-notice`) show in the dialog's footer |
 | Elevation profile (`ProfilePanel.tsx`; `MapPanel`'s `bottomPanel`) | `editor-profile` | desktop and tablet: a 144 px panel under the map, opened from the course-info popover (`editor-stats-profile-toggle`); the map gives it its height and the tool rail scrolls when the window is too short for both — `course-elevation.md` §5 |
 | Course info (`EditorStatus.tsx` `StatsButton`, model `lib/editor/status.ts`) | `editor-stats` → `editor-stats-popover` | an icon button in the top bar (`aria-haspopup="dialog"`, `aria-expanded`) with the check count as its amber badge (`editor-stats-badge`, `data-count`, absent at zero, §8); a click opens the popover (`role="dialog"`; a second click, an outside click or Escape closes it — Escape closes only the popover, the editor's Escape cascade of §3 is not stepped, so an armed tool stays armed). Its rows, each only when it has a value, in this order: `editor-stats-controls` (`data-count`), `editor-stats-length` (`data-m`), `editor-stats-climb` (`data-m`, `data-source`; typed or computed, with the computed climb's notes `editor-stats-elevation-*` under the rows — `course-elevation.md` §4.4), the shown sheet's key in Layout mode and Class view (`editor-stats-sheet`, `data-key`, `course-layout.md` §6), `editor-stats-snapping` when on, `editor-stats-checks` (`data-count`, amber). No map scale since P6: it is the map-info dialog's (`courseInfoRows`). With no course and no sheet the popover says *No course* |
@@ -545,7 +549,9 @@ server takes as typed.
 
 Free-order courses show codes instead of numbers and no legs or leg
 metres, as before. The description sheet is MapPanel's (on by default on
-desktop, all controls until a course is selected).
+desktop, all controls until a course is selected; not drawn in Layout
+mode, where its switch is not in the top bar either, K3,
+`course-layout.md` §2 "The rail and the panel").
 
 **Description instructions** (E3b; `courses.description_instructions`,
 `system/control-descriptions-and-editor-geometry.md` "Course-level
@@ -3650,6 +3656,18 @@ whose poll ran meanwhile simply does not conflict (decision log, D10).
 | E2E | `e2e/course-editor.spec.ts` "F7: variations and loops" (`chromium`), "F7 on a phone" (`mobile`) | §12 (F8, F15) |
 
 ## Pending in this chapter
+
+- **A fitted view follows the canvas in every mode** (K3,
+  `course-layout.md` §1 "A fitted page follows the canvas"): a view
+  still on a `viewRequest.bounds` fit (Layout's page, Class view's page,
+  Map mode's `F`) is fitted again when the canvas changes size, also
+  after a mode switch. A panned or zoomed view is never replaced.
+  Recorded here as the viewer's rule; nothing is pending on it.
+
+- **Docked panels outside Layout mode** (K3): Layout mode's rail and
+  inspector are docked beside the canvas (`course-layout.md` §2); in
+  Course, Field and Map mode they still float in the in-map strip, over
+  the map. Not planned in slice K.
 
 - **Fit to the map frame on a course with several sheets** (J23): the
   action fits the view's default sheet (`defaultSheetFor`); a sheet picker

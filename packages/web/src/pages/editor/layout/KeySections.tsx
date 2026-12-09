@@ -191,9 +191,8 @@ export function ClassOverridesSection(p: {
   };
 
   return (
-    <InspectorSection title={t("layoutClasses")} testId="editor-layout-classes">
+    <InspectorSection title={t("layoutClasses")} testId="editor-layout-classes" info={<p>{t("layoutClassesHint")}</p>}>
       <div className="px-2.5 pb-2 space-y-1">
-        <p className="text-[11px] text-slate-500">{t("layoutClassesHint")}</p>
         {rows.map((c) => {
           const prev = { printScale: c.printScale, sheetTemplateId: c.sheetTemplateSeq };
           return (

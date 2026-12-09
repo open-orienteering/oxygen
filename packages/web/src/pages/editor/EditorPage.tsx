@@ -150,6 +150,8 @@ export function EditorPage() {
   const { t } = useTranslation("editor");
   const { t: tc, i18n } = useTranslation("courses");
   const isMobile = useMediaQuery("(max-width: 639px)");
+  /** Under 900 px the docked Maps list and Layout mode's panel do not both fit beside a usable canvas (docs/course-layout.md §2, K3). */
+  const narrow = useMediaQuery("(max-width: 899px)");
   const utils = trpc.useUtils();
   const [searchParams, setSearchParams] = useSearchParams();
   const { nameId } = useParams<{ nameId: string }>();
@@ -3241,11 +3243,44 @@ export function EditorPage() {
     );
   };
 
-  const overlay = isMobile ? phoneOverlay() : (
+  // Layout mode on the desktop (K3, docs/course-layout.md §2 "The rail and the panel"): the rail and the panel are
+  // docked beside the canvas, so the in-map strip holds nothing but the hidden test mirror.
+  const docked = state.mode === "layout" && !isMobile;
+  const errorLine = errorMsg && <span data-testid="editor-error" className={`${docked ? "px-2.5 py-1 border-b border-slate-100" : "pointer-events-auto w-64 bg-white/95 rounded px-1.5"} text-[11px] text-red-600`}>{errorMsg}</span>;
+  // A narrow window: the open Maps list takes the panel's place (the Maps toggle brings the panel back); the notices,
+  // the error line and `I`'s graphics library, which are the panel's, then stand under the list. Never over the page.
+  const panelShown = docked && !(narrow && mapsOpen);
+  const notices = (queueNode || noticeNode || externalNode) && (
+    <div className="shrink-0 flex flex-col gap-2 p-2 border-b border-slate-100 [&>div]:!w-full">{queueNode}{noticeNode}{externalNode}</div>
+  );
+  const layoutPanel = panelShown ? (
+    <aside data-testid="editor-layout-panel" aria-label={t("layoutPanel")} className="w-64 shrink-0 min-h-0 flex flex-col border-l border-slate-200 bg-white">
+      {notices}
+      {/* The session's "series exhausted" line showed in every mode's strip before K3: the panel keeps it. */}
+      {showExhausted && <span data-testid="series-exhausted" className="px-2.5 py-1 border-b border-slate-100 text-[11px] text-amber-700">{tc("seriesExhausted")}</span>}
+      {errorLine}
+      <Inspector docked>{layoutMode.graphics}{layoutMode.inspector}</Inspector>
+    </aside>
+  ) : undefined;
+  const leftDock = docked ? (
+    <div className="flex min-h-0 shrink-0">
+      {/* The list keeps its place in the tree whether or not something stands under it (no remount, its scroll and focus stay). */}
+      {mapsList && (
+        <div className="shrink-0 min-h-0 flex flex-col bg-white text-xs [&>nav]:flex-1">
+          {mapsList}
+          {!panelShown && (notices || errorLine || layoutMode.graphics) && (
+            <div data-testid="editor-layout-notices" className="w-56 shrink min-h-0 max-h-[60%] overflow-y-auto flex flex-col border-t border-r border-slate-200">{notices}{errorLine}{layoutMode.graphics}</div>
+          )}
+        </div>
+      )}
+      {layoutMode.rail}
+    </div>
+  ) : mapsList;
+  const overlay = isMobile ? phoneOverlay() : docked ? objectsDom : (
     <div className="flex gap-2 h-full min-h-0 items-stretch">
       {objectsDom}
       {/* Field mode has no tool rail: it plans nothing new from the desk (§9); the keys still arm the tools. */}
-      {state.mode === "layout" ? layoutMode.rail : state.mode === "map" ? mapMode.rail : !fieldMode && <ToolRail
+      {state.mode === "map" ? mapMode.rail : !fieldMode && <ToolRail
         tool={state.tool}
         onTool={(key) => {
           if (key === "V") exitTool();
@@ -3273,7 +3308,7 @@ export function EditorPage() {
         {externalNode}
         {classNotice}
         <Inspector>
-          {state.mode === "layout" ? layoutMode.inspector : state.mode === "map" ? mapMode.inspector : <>
+          {state.mode === "map" ? mapMode.inspector : <>
           {fieldMode ? (
             <InspectorSection title={t("fieldControls")} testId="editor-inspector-field" aside={selectedCourse?.name}>{fieldSection}</InspectorSection>
           ) : (
@@ -3293,7 +3328,7 @@ export function EditorPage() {
             </button>
           )}
           {showExhausted && <span data-testid="series-exhausted" className="pointer-events-auto w-fit text-[11px] text-amber-700 bg-white/95 rounded px-1.5">{tc("seriesExhausted")}</span>}
-          {errorMsg && <span data-testid="editor-error" className="pointer-events-auto w-64 text-[11px] text-red-600 bg-white/95 rounded px-1.5">{errorMsg}</span>}
+          {errorLine}
         </div>
       </div>
     </div>
@@ -3314,10 +3349,12 @@ export function EditorPage() {
           filterMode={(state.mode === "layout" ? layoutMode.courseOnly : state.hideOthers || (state.view === "class" && !!classLayout)) && selectedCourse && courseView ? "course" : "all"}
           defaultShowDescriptions={!isMobile}
           descriptionsAllControls
+          hideDescriptions={state.mode === "layout"}
           toolbar={toolbar}
           mapOverlay={overlay}
           bottomPanel={profilePanel}
-          leftPanel={mapsList}
+          leftPanel={leftDock}
+          rightPanel={layoutPanel}
           mapOverlayLayout={isMobile ? "fill" : "corner"}
           fullscreenOverlay={descControl ? (
             <ControlDescriptionEditor controlCode={descControl.code} initial={descControl.description} onSave={saveDescription} onCancel={closeDescription} />

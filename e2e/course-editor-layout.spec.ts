@@ -11,7 +11,7 @@ import { readFile } from "node:fs/promises";
 import { PNG } from "pngjs";
 import { expect, test, type Locator, type Page } from "@playwright/test";
 import { reseed } from "./helpers/reseed";
-import { analysePdf, canvasColourAt, cleanup, clickMap, drag, dragHold, editorReady, geometryOf, inkIn, nameIdOf, openEditor, pageToPaperOf, printed, probeTemplate, toPage, toPaper, trpcCall, viewCentre, viewSettled, statsRow, type Frame } from "./helpers/editor";
+import { analysePdf, canvasColourAt, cleanup, clickMap, drag, dragHold, editorReady, geometryOf, inkIn, nameIdOf, openEditor, pageToPaperOf, paperToPageOf, printed, probeTemplate, toPage, toPaper, trpcCall, viewCentre, viewSettled, statsRow, type Frame } from "./helpers/editor";
 import { migrateLegacySheetObjects } from "./helpers/legacy-objects";
 import { waitForTrpc } from "./helpers/trpc";
 import { type Pt, desktopOnly, courseIdByName } from "./helpers/course-editor-spec";
@@ -152,7 +152,7 @@ test.describe("Course editor layout (docs/course-layout.md)", () => {
       await editorReady(page);
       await expect(page.getByTestId("editor-layout-scope")).toHaveAttribute("data-sheet", String(sheet.seq));
 
-      // J8: `I` opens the picker beside the rail; upload there; a tile's Place button arms the click.
+      // J8, K3: `I` opens the graphics library in the panel; upload there; a tile's Place button arms the click.
       await page.getByTestId("editor-layout-tool-I").click();
       await expect(page.getByTestId("editor-layout-image-hint")).toBeVisible();
       const uploaded = waitForTrpc(page, "graphics.upload");
@@ -523,7 +523,9 @@ test.describe("Course editor layout (docs/course-layout.md)", () => {
 
       // Ctrl+C, the pointer at (60, 20) on the page, Ctrl+V: a third, centred there; Ctrl+X takes it out again.
       await page.keyboard.press("Control+c");
-      const there = await toPage(page, toPaperMm({ x: 60, y: 20 }));
+      // A whole pixel: the mouse reports no fractions, and half a pixel is 0.3 mm on this page.
+      const at = await toPage(page, toPaperMm({ x: 60, y: 20 }));
+      const there = { x: Math.round(at.x), y: Math.round(at.y) };
       await page.mouse.move(there.x - 1, there.y);
       await page.mouse.move(there.x, there.y);
       const pasted = waitForTrpc(page, "courseMap.saveLayout");
@@ -544,6 +546,8 @@ test.describe("Course editor layout (docs/course-layout.md)", () => {
       })));
       await page.keyboard.press("Control+v");
       await expect(page.getByTestId("editor-error")).toBeVisible({ timeout: 10000 });
+      // K3: the error line is the docked panel's, not a line over the page.
+      await expect(page.getByTestId("editor-layout-panel").getByTestId("editor-error")).toBeVisible();
       expect((await objects()).length).toBe(2);
       // A page image whose graphic is neither the event's nor the club's is refused too.
       await page.evaluate(() => localStorage.setItem("oxygen.editor.clipboard", JSON.stringify({
@@ -1480,12 +1484,22 @@ test.describe("K2: a setter or all-controls map draws what prints", () => {
       await expect.poll(() => inkIn(page, box, "purple"), { timeout: 30_000 }).toBe(0);
       // The selected course is still A for the other modes.
       expect(new URL(page.url()).searchParams.get("course")).toBe(String(f.a.id));
-      // The on-map description sheet lists the group, under the map's name, as the page's block does.
-      if ((await page.getByTestId("description-sheet").count()) === 0) await page.getByTestId("map-toggle-descriptions").click();
-      const onMap = page.getByTestId("description-sheet");
-      await expect(onMap.getByTestId("desc-title")).toHaveText("Setter 1", { timeout: 15_000 });
-      await expect.poll(async () => sorted(await onMap.getByTestId("desc-row-code").evaluateAll((els) => els.map((el) => el.getAttribute("data-code")!))))
-        .toEqual(sorted(print1.sites.filter((s) => s.kind === "control").map((s) => s.code)));
+      // K3: Layout mode has no on-map description sheet and no switch for it (the page's own block is the
+      // description there); the switch's state is kept for the other modes.
+      await expect(page.getByTestId("description-sheet")).toHaveCount(0);
+      await expect(page.getByTestId("map-toggle-descriptions")).toHaveCount(0);
+      await page.getByTestId("editor-mode-course").click();
+      const toggle = page.getByTestId("map-toggle-descriptions");
+      await expect(toggle).toBeVisible();
+      if ((await page.getByTestId("description-sheet").count()) === 0) await toggle.click();
+      await expect(page.getByTestId("description-sheet")).toBeVisible({ timeout: 15_000 });
+      await page.getByTestId("editor-mode-layout").click();
+      await shown(page, f.setters[0].seq);
+      await expect(page.getByTestId("description-sheet")).toHaveCount(0);
+      await page.getByTestId("editor-mode-course").click();
+      await expect(page.getByTestId("description-sheet")).toBeVisible({ timeout: 15_000 });
+      await page.getByTestId("editor-mode-layout").click();
+      await shown(page, f.setters[0].seq);
 
       // A course's setter map prints no course either: its group by code, no legs, no sequence numbers.
       await trpcCall("layout.setterMaps", { courseId: f.a.id, groups: 1 });
@@ -1521,6 +1535,410 @@ test.describe("K2: a setter or all-controls map draws what prints", () => {
       await expect.poll(async () => (await mirrorSites(page)).some((s) => s.id === String(otherStart)), { timeout: 30_000 }).toBe(true);
     } finally {
       if (otherStart !== null) await cleanup("control.delete", { id: otherStart });
+      await f.drop();
+    }
+  });
+});
+
+// K3 (docs/course-layout.md §2 "The rail and the panel"; 11-layout-model §1 item 6): in Layout mode the Maps list, the
+// tool rail and the panel are docked beside the canvas — nothing of the editor's chrome lies over the page.
+test.describe("K3: docked rail and panel", () => {
+  desktopOnly();
+
+  type Box = { x: number; y: number; width: number; height: number };
+  const boxOf = async (page: Page, testId: string): Promise<Box> => (await page.getByTestId(testId).boundingBox())!;
+  const DOCKS = ["editor-maps-list", "editor-layout-rail", "map-viewer", "editor-layout-panel"];
+
+  /** The docks stand side by side in order, without a gap or an overlap, on one top and bottom. */
+  async function expectDocked(page: Page, ids: readonly string[] = DOCKS): Promise<void> {
+    await expect.poll(async () => {
+      const read = await Promise.all(ids.map((id) => page.getByTestId(id).boundingBox()));
+      // A dock that is being laid out again has no box for a moment.
+      if (read.some((b) => b === null)) return Infinity;
+      const boxes = read as Box[];
+      const edges = boxes.map((b, i) => (i === 0 ? 0 : Math.abs(b.x - (boxes[i - 1].x + boxes[i - 1].width))));
+      const tops = boxes.map((b) => Math.abs(b.y - boxes[0].y));
+      const bottoms = boxes.map((b) => Math.abs(b.y + b.height - (boxes[0].y + boxes[0].height)));
+      return Math.max(...edges, ...tops, ...bottoms);
+    }, { message: `${ids.join(", ")} side by side` }).toBeLessThan(1.5);
+  }
+
+  test("nothing overlaps the page: list, rail, canvas and panel side by side; the notices and the inspector in the panel; Course mode as before", async ({ page }) => {
+    await openEditor(page);
+    const nameId = nameIdOf(page);
+    const f = await fixture();
+    try {
+      await page.goto(`/${nameId}/course-editor?course=${f.a.id}&mode=layout`);
+      await editorReady(page);
+      await expect(page.getByTestId("editor-layout-scope")).toHaveAttribute("data-scope", "sheet", { timeout: 30_000 });
+      await expectDocked(page);
+      // The row fills the editor: the list starts at the map panel's left edge, the panel ends at its right.
+      const row = await boxOf(page, "editor-page");
+      const [first, last] = [await boxOf(page, DOCKS[0]), await boxOf(page, DOCKS[3])];
+      expect(first.x - row.x).toBeLessThan(3);
+      expect(row.x + row.width - (last.x + last.width)).toBeLessThan(3);
+      // The inspector is the panel's, docked; nothing of the editor's chrome is inside the map box.
+      const panel = page.getByTestId("editor-layout-panel");
+      await expect(panel.getByTestId("editor-inspector")).toHaveAttribute("data-docked", "true");
+      await expect(page.getByTestId("map-viewer").locator("xpath=..").getByTestId("editor-inspector")).toHaveCount(0);
+      await expect(page.getByTestId("map-viewer").locator("xpath=..").getByTestId("editor-layout-rail")).toHaveCount(0);
+      // The Maps toggle leaves the rail and the panel docked.
+      await page.getByTestId("editor-maps-toggle").click();
+      await expect(page.getByTestId("editor-maps-list")).toHaveCount(0);
+      await expectDocked(page, DOCKS.slice(1));
+      await page.getByTestId("editor-maps-toggle").click();
+      await expectDocked(page);
+
+      // Course mode is unchanged: no panel, and its inspector lies over the viewer as before.
+      await page.getByTestId("editor-mode-course").click();
+      await expect(page.getByTestId("editor-layout-panel")).toHaveCount(0);
+      await expect(page.getByTestId("editor-inspector")).not.toHaveAttribute("data-docked", "true");
+      const [viewer, inspector] = [await boxOf(page, "map-viewer"), await boxOf(page, "editor-inspector")];
+      expect(inspector.x).toBeGreaterThan(viewer.x);
+      expect(inspector.x + inspector.width).toBeLessThan(viewer.x + viewer.width);
+    } finally {
+      await f.drop();
+    }
+  });
+
+  /** The paper's box and the canvas's, both in page px. */
+  async function paperOnScreen(page: Page): Promise<{ paper: Box; canvas: Box }> {
+    const pts = (await page.getByTestId("editor-tool-layer").getByTestId("editor-layout-paper").getAttribute("data-points"))!
+      .split(" ").map((p) => { const [x, y] = p.split(",").map(Number); return { x, y }; });
+    const to = await paperToPageOf(page);
+    const on = pts.map(to);
+    const [xs, ys] = [on.map((p) => p.x), on.map((p) => p.y)];
+    const paper = { x: Math.min(...xs), y: Math.min(...ys), width: Math.max(...xs) - Math.min(...xs), height: Math.max(...ys) - Math.min(...ys) };
+    return { paper, canvas: await boxOf(page, "map-viewer") };
+  }
+
+  /** The whole paper is inside the canvas, centred, and as large as the fit's padding allows on one axis. */
+  async function expectFitted(page: Page, message: string): Promise<void> {
+    await expect.poll(async () => {
+      const { paper, canvas } = await paperOnScreen(page);
+      const inside = paper.x >= canvas.x && paper.y >= canvas.y && paper.x + paper.width <= canvas.x + canvas.width && paper.y + paper.height <= canvas.y + canvas.height;
+      const off = Math.max(Math.abs(paper.x + paper.width / 2 - (canvas.x + canvas.width / 2)), Math.abs(paper.y + paper.height / 2 - (canvas.y + canvas.height / 2)));
+      const fill = Math.max(paper.width / canvas.width, paper.height / canvas.height);
+      return inside && off < 2 && fill > 0.88 ? "fitted" : JSON.stringify({ paper, canvas });
+    }, { message, timeout: 15_000 }).toBe("fitted");
+  }
+
+  test("the view after docking: a landscape page opens whole and centred, follows the canvas while fitted, and a moved view is left alone", async ({ page }) => {
+    await openEditor(page);
+    const nameId = nameIdOf(page);
+    const [a] = await rootCourses();
+    const template = await trpcCall<{ seq: number }>("mapTemplate.create", {
+      name: `K3 landscape ${Date.now() % 100000}`, paper: "A4", orientation: "landscape", printScale: 10000, objects: [],
+      settings: {
+        printMarginMm: 5, mapFrame: { x: 8, y: 8, width: 281, height: 194 }, description: { visible: false, x: 150, y: 12, cellSizeMm: 6 },
+        appearance: { purple: "#a626ff", circleRadiusMm: 2.5, lineWidthMm: 0.35, numberHeightMm: 4 },
+      },
+    });
+    const sheet = await trpcCall<{ seq: number }>("courseMap.create", { kind: "course", courseId: a.id, templateId: template.seq, overrides: {}, objects: [] });
+    const viewer = page.getByTestId("map-viewer");
+    const view = async () => [await viewer.getAttribute("data-px-per-um"), await viewer.getAttribute("data-centre-x"), await viewer.getAttribute("data-centre-y")];
+    try {
+      await page.goto(`/${nameId}/course-editor?mode=layout&sheet=${sheet.seq}`);
+      await editorReady(page);
+      await expect(page.getByTestId("editor-layout-scope")).toHaveAttribute("data-sheet", String(sheet.seq), { timeout: 30_000 });
+      await expectDocked(page);
+      await expectFitted(page, "opened in Layout mode");
+      const handle = (await viewer.elementHandle())!;
+
+      // Entered a second time, from Course mode (where the canvas is wider: the docks mount after the fit was asked).
+      await page.getByTestId("editor-mode-course").click();
+      await expect(page.getByTestId("editor-layout-panel")).toHaveCount(0);
+      await page.getByTestId("editor-mode-layout").click();
+      await expectDocked(page);
+      await expectFitted(page, "entered a second time");
+
+      // Fitted, the page follows the canvas: the list hidden gives it room, the list back takes it again.
+      const [narrow] = await view();
+      await page.getByTestId("editor-maps-toggle").click();
+      await expect(page.getByTestId("editor-maps-list")).toHaveCount(0);
+      await expectFitted(page, "the Maps list hidden");
+      expect(Number((await view())[0])).toBeGreaterThan(Number(narrow));
+      await page.getByTestId("editor-maps-toggle").click();
+      await expectDocked(page);
+      await expectFitted(page, "the Maps list back");
+      await expect.poll(async () => (await view())[0]).toBe(narrow);
+
+      // A view the user moved is theirs: the same centre and zoom whatever the canvas does.
+      const c = await boxOf(page, "map-viewer");
+      await page.mouse.move(c.x + c.width / 2 + 40, c.y + c.height / 2 + 30);
+      await page.mouse.wheel(0, -300);
+      await expect.poll(async () => Number((await view())[0])).toBeGreaterThan(Number(narrow));
+      await viewSettled(page);
+      const moved = await view();
+      await page.getByTestId("editor-maps-toggle").click();
+      await expect(page.getByTestId("editor-maps-list")).toHaveCount(0);
+      await expectDocked(page, DOCKS.slice(1));
+      // Settled first: a refit that fired wrongly would land one effect after the resize.
+      await viewSettled(page);
+      expect(await view()).toEqual(moved);
+      await page.getByTestId("editor-maps-toggle").click();
+      await expectDocked(page);
+      await viewSettled(page);
+      expect(await view()).toEqual(moved);
+
+      // None of it remounted the viewer.
+      expect(await handle.evaluate((el) => el.isConnected)).toBe(true);
+    } finally {
+      await cleanup("courseMap.delete", { id: sheet.seq });
+      await cleanup("mapTemplate.delete", { id: template.seq });
+    }
+  });
+
+  /** A fixture course some class runs, with a sheet (made on the fixture's template when it has none): its map shows *Classes*. */
+  async function classCourse(f: { sheet: (input: Record<string, unknown>) => Promise<number> }): Promise<{ id: number }> {
+    for (const c of await rootCourses()) {
+      const classes = await trpcCall<{ seq: number }[]>("layout.classOverrides", { courseId: c.id }, false);
+      if (classes.length === 0) continue;
+      if (!(await listRows()).some((r) => r.kind === "course" && r.courseId === c.id && r.class === null && r.templateId !== null)) await f.sheet({ kind: "course", courseId: c.id });
+      return c;
+    }
+    throw new Error("no fixture course with a class");
+  }
+
+  const FIVE = ["editor-layout-sheet", "editor-layout-template", "editor-layout-block", "editor-layout-selection-panel", "editor-layout-objects"];
+  /** The panel's sections from the top: those of the inspector that are inside no other section. */
+  const sections = (page: Page): Promise<string[]> => page.getByTestId("editor-layout-panel").getByTestId("editor-inspector")
+    .evaluate((el) => [...el.querySelectorAll("section[data-testid]")].filter((s) => !s.parentElement?.closest("section")).map((s) => s.getAttribute("data-testid")!));
+  const title = (page: Page, id: string): Locator => page.getByTestId(`${id}-toggle`);
+  /** Each of `ids` is inside the section `section`. */
+  async function expectIn(page: Page, section: string, ids: readonly string[]): Promise<void> {
+    for (const id of ids) await expect(page.getByTestId(section).getByTestId(id), `${id} in ${section}`).toHaveCount(1);
+  }
+
+  test("the panel's sections: Paper, Template, Control description, Selection, On this page, each field in its own; a template the same five; no map, Paper alone", async ({ page }) => {
+    await openEditor(page);
+    const nameId = nameIdOf(page);
+    const f = await fixture();
+    try {
+      const shown = await classCourse(f);
+      await page.goto(`/${nameId}/course-editor?course=${shown.id}&mode=layout`);
+      await editorReady(page);
+      await expect(page.getByTestId("editor-layout-scope")).toHaveAttribute("data-scope", "sheet", { timeout: 30_000 });
+      // A course's map: the five, then Classes and Setter maps as before.
+      await expect.poll(() => sections(page)).toEqual([...FIVE, "editor-layout-classes", "editor-layout-setter"]);
+      for (const [id, text] of [[FIVE[0], "Paper"], [FIVE[1], "Template"], [FIVE[2], "Control description"], [FIVE[3], "Selection"], [FIVE[4], "On this page"]] as const) {
+        await expect(title(page, id)).toContainText(text);
+      }
+      await expectIn(page, FIVE[0], ["editor-layout-scope", "editor-layout-sheet-actions", "editor-layout-sheet-name", "editor-layout-print-scale"]);
+      await expectIn(page, FIVE[1], ["editor-layout-edit-template", "editor-layout-template-key", "editor-layout-club"]);
+      await expectIn(page, FIVE[2], ["editor-layout-description-visible", "editor-layout-cell-size"]);
+      await expectIn(page, FIVE[3], ["editor-layout-selected"]);
+      await expectIn(page, FIVE[4], ["editor-layout-issues"]);
+      // The paper is read in the Paper header: the template's, not a field here.
+      await expect(title(page, FIVE[0])).toContainText("A4");
+      await expect(title(page, FIVE[0])).toContainText("Portrait");
+      await expect(page.getByTestId(FIVE[0]).getByTestId("editor-layout-paper-size")).toHaveCount(0);
+      // The block's switch is the Control description section's own.
+      await page.getByTestId("editor-layout-description-visible").check();
+      await expect(page.getByTestId("editor-layout-state")).toHaveAttribute("data-description", /"visible":true/);
+
+      // The template: the same five; paper, margin and sizes under Paper, the name and the actions under Template.
+      await page.getByTestId("editor-layout-edit-template").click();
+      await expect(page.getByTestId("editor-layout-scope")).toHaveAttribute("data-scope", "template", { timeout: 30_000 });
+      await expect.poll(async () => (await sections(page)).slice(0, 5)).toEqual(FIVE);
+      expect(await sections(page)).not.toContain("editor-layout-classes");
+      await expectIn(page, FIVE[0], ["editor-layout-scope", "editor-layout-paper-size", "editor-layout-orientation", "editor-layout-print-scale", "editor-layout-margin", "editor-layout-circle"]);
+      await expectIn(page, FIVE[1], ["editor-layout-template-name", "editor-layout-template-actions", "editor-layout-template-key", "editor-layout-club"]);
+      await expectIn(page, FIVE[2], ["editor-layout-description-visible", "editor-layout-cell-size"]);
+      await expectIn(page, FIVE[4], ["editor-layout-issues"]);
+
+      // A course with no map: Paper alone says so and offers to make one.
+      const rows = await listRows();
+      const bare = (await rootCourses()).find((c) => !rows.some((r) => r.kind === "course" && r.courseId === c.id));
+      expect(bare, "a fixture course without a map").toBeTruthy();
+      await page.goto(`/${nameId}/course-editor?course=${bare!.id}&mode=layout`);
+      await editorReady(page);
+      await expect(page.getByTestId(FIVE[0]).getByTestId("editor-layout-no-sheet")).toBeVisible({ timeout: 30_000 });
+      await expect(title(page, FIVE[0])).toContainText("Paper");
+      for (const id of FIVE.slice(1)) await expect(page.getByTestId(id)).toHaveCount(0);
+    } finally {
+      await f.drop();
+    }
+  });
+
+  test("explanations under info buttons: closed on load and after a reload, one per section; a click opens the text, and a collapsed section with it", async ({ page }) => {
+    await openEditor(page);
+    const nameId = nameIdOf(page);
+    const f = await fixture();
+    const panel = page.getByTestId("editor-layout-panel");
+    const texts = panel.locator('[data-testid$="-info-text"]');
+    const closed = async (ids: readonly string[]) => {
+      for (const id of ids) await expect(page.getByTestId(`${id}-info`), `${id}-info`).toHaveAttribute("aria-expanded", "false");
+      await expect(texts).toHaveCount(0);
+    };
+    try {
+      const shown = await classCourse(f);
+      await page.goto(`/${nameId}/course-editor?course=${shown.id}&mode=layout`);
+      await editorReady(page);
+      await expect(page.getByTestId("editor-layout-scope")).toHaveAttribute("data-scope", "sheet", { timeout: 30_000 });
+      await closed([...FIVE, "editor-layout-classes"]);
+      // No sentence of explanation stands in the panel: the frame's hint is under Selection's button even with the frame selected.
+      await expect(panel).not.toContainText("A class may print");
+      const frame = await pageToPaperOf(page, { x: 8, y: 8, width: 194, height: 281 });
+      await clickMap(page, await toPage(page, frame({ x: 100, y: 150 })));
+      await expect(page.getByTestId("editor-layout-selected")).toHaveAttribute("data-kind", "frame");
+      await expect(page.getByTestId("editor-layout-selected")).toContainText("Map frame");
+      await expect(panel).not.toContainText("drag it");
+
+      // A click opens the text under the header; the button names what it opens.
+      const info = page.getByTestId("editor-layout-selection-panel-info");
+      await info.click();
+      await expect(info).toHaveAttribute("aria-expanded", "true");
+      const text = page.getByTestId("editor-layout-selection-panel-info-text");
+      await expect(text).toContainText("drag it to align the map");
+      expect(await info.getAttribute("aria-controls")).toBe(await text.getAttribute("id"));
+      await info.click();
+      await expect(text).toHaveCount(0);
+
+      // On a collapsed section the button opens the section too.
+      await title(page, FIVE[2]).click();
+      await expect(page.getByTestId(FIVE[2])).toHaveAttribute("data-open", "false");
+      await page.getByTestId(`${FIVE[2]}-info`).click();
+      await expect(page.getByTestId(FIVE[2])).toHaveAttribute("data-open", "true");
+      await expect(page.getByTestId(`${FIVE[2]}-info-text`)).toBeVisible();
+      await expect(page.getByTestId("editor-layout-cell-size")).toBeVisible();
+
+      // Not remembered: a reload shows them closed again.
+      await page.reload();
+      await editorReady(page);
+      await expect(page.getByTestId("editor-layout-scope")).toHaveAttribute("data-scope", "sheet", { timeout: 30_000 });
+      await closed([...FIVE, "editor-layout-classes"]);
+
+      // The template's view: "Previewed with …" is under Paper's button.
+      await page.getByTestId("editor-layout-edit-template").click();
+      await expect(page.getByTestId("editor-layout-scope")).toHaveAttribute("data-scope", "template", { timeout: 30_000 });
+      await closed(FIVE);
+      await expect(panel).not.toContainText("Previewed");
+      await page.getByTestId(`${FIVE[0]}-info`).click();
+      await expect(page.getByTestId(`${FIVE[0]}-info-text`)).toContainText("Previewed with");
+    } finally {
+      await f.drop();
+    }
+  });
+
+  test("a narrow window: under 900 px the open Maps list takes the panel's place, the canvas keeps 288 px, and a notice stands under the list", async ({ page }) => {
+    await openEditor(page);
+    const nameId = nameIdOf(page);
+    const f = await fixture();
+    const canvasWidth = async () => (await boxOf(page, "map-viewer")).width;
+    try {
+      await page.goto(`/${nameId}/course-editor?course=${f.a.id}&mode=layout`);
+      await editorReady(page);
+      await expect(page.getByTestId("editor-layout-scope")).toHaveAttribute("data-scope", "sheet", { timeout: 30_000 });
+      await expectDocked(page);
+      for (const width of [800, 660]) {
+        await page.setViewportSize({ width, height: 720 });
+        // The list open: no panel.
+        await expect(page.getByTestId("editor-layout-panel"), `${width}: no panel beside the list`).toHaveCount(0);
+        await expectDocked(page, DOCKS.slice(0, 3));
+        expect(await canvasWidth(), `${width}: canvas beside the list`).toBeGreaterThanOrEqual(288);
+        // The list hidden: the panel is back.
+        await page.getByTestId("editor-maps-toggle").click();
+        await expect(page.getByTestId("editor-maps-list")).toHaveCount(0);
+        await expectDocked(page, DOCKS.slice(1));
+        expect(await canvasWidth(), `${width}: canvas beside the panel`).toBeGreaterThanOrEqual(288);
+        await page.getByTestId("editor-maps-toggle").click();
+        await expect(page.getByTestId("editor-maps-list")).toBeVisible();
+      }
+      // A refused paste while the panel is away: its line stands under the list, off the page.
+      const c = await boxOf(page, "map-viewer");
+      await clickMap(page, { x: c.x + c.width / 2, y: c.y + c.height / 2 });
+      await page.evaluate(() => localStorage.setItem("oxygen.editor.clipboard", JSON.stringify({
+        v: 1, type: "course", event: "x", object: { kind: "oob_area", geometry: [{ x: 0, y: 0 }, { x: 4, y: 0 }, { x: 4, y: 2 }], props: {}, scope: { all: true }, inCourses: null },
+      })));
+      await page.keyboard.press("Control+v");
+      const error = page.getByTestId("editor-layout-notices").getByTestId("editor-error");
+      await expect(error).toBeVisible({ timeout: 10_000 });
+      const [e, list, viewer] = [(await error.boundingBox())!, await boxOf(page, "editor-maps-list"), await boxOf(page, "map-viewer")];
+      expect(e.y).toBeGreaterThanOrEqual(list.y + list.height - 1);
+      expect(e.x + e.width).toBeLessThanOrEqual(viewer.x + 1);
+      // Wide again: all four.
+      await page.setViewportSize({ width: 1280, height: 720 });
+      await expectDocked(page);
+      await expect(page.getByTestId("editor-layout-panel").getByTestId("editor-error")).toBeVisible();
+    } finally {
+      await page.evaluate(() => localStorage.removeItem("oxygen.editor.clipboard"));
+      await f.drop();
+    }
+  });
+
+  test("fullscreen keeps the docks: the list, the rail and the panel are inside the fullscreen element, side by side", async ({ page }) => {
+    await openEditor(page);
+    const nameId = nameIdOf(page);
+    const f = await fixture();
+    try {
+      await page.goto(`/${nameId}/course-editor?course=${f.a.id}&mode=layout`);
+      await editorReady(page);
+      await expect(page.getByTestId("editor-layout-scope")).toHaveAttribute("data-scope", "sheet", { timeout: 30_000 });
+      const handle = (await page.getByTestId("map-viewer").elementHandle())!;
+      await page.getByTestId("map-panel").getByRole("button", { name: /^(enter )?fullscreen$/i }).first().click();
+      await expect.poll(() => page.evaluate(() => !!document.fullscreenElement), { timeout: 10_000 }).toBe(true);
+      for (const id of DOCKS) {
+        expect(await page.getByTestId(id).evaluate((el) => !!document.fullscreenElement?.contains(el)), `${id} in fullscreen`).toBe(true);
+      }
+      await expectDocked(page);
+      await expectFitted(page, "in fullscreen");
+      expect(await handle.evaluate((el) => el.isConnected)).toBe(true);
+      await page.evaluate(() => document.exitFullscreen());
+      await expect.poll(() => page.evaluate(() => !!document.fullscreenElement)).toBe(false);
+      await expectDocked(page);
+      await expectFitted(page, "out of fullscreen");
+    } finally {
+      await f.drop();
+    }
+  });
+
+  test("the graphics library is a panel section while I is armed: first in the panel, clear of the page, there in fullscreen; under the list in a narrow window", async ({ page }) => {
+    await openEditor(page);
+    const nameId = nameIdOf(page);
+    const f = await fixture();
+    const library = page.getByTestId("editor-layout-graphics");
+    const clearOfPage = async () => {
+      const [g, v] = [(await library.boundingBox())!, await boxOf(page, "map-viewer")];
+      expect(g.x >= v.x + v.width - 1 || g.x + g.width <= v.x + 1, "the library beside the canvas, not over it").toBe(true);
+    };
+    try {
+      await page.goto(`/${nameId}/course-editor?course=${f.a.id}&mode=layout`);
+      await editorReady(page);
+      await expect(page.getByTestId("editor-layout-scope")).toHaveAttribute("data-scope", "sheet", { timeout: 30_000 });
+      await expect(library).toHaveCount(0);
+
+      // `I`: one library, a section of the panel, first in it; the upload and the hint are its own.
+      await page.getByTestId("editor-layout-tool-I").click();
+      await expect(page.getByTestId("editor-layout-panel").locator('section[data-testid="editor-layout-graphics"]')).toBeVisible();
+      await expect(library).toHaveCount(1);
+      expect((await sections(page))[0]).toBe("editor-layout-graphics");
+      await expect(title(page, "editor-layout-graphics")).toContainText("Graphics");
+      await expect(library.getByTestId("editor-layout-image-hint")).toBeVisible();
+      await expect(library.getByTestId("editor-layout-graphic-upload")).toHaveCount(1);
+      await clearOfPage();
+      await expectDocked(page);
+      // Another tool: the section is gone.
+      await page.getByTestId("editor-layout-tool-V").click();
+      await expect(library).toHaveCount(0);
+
+      // In fullscreen it is inside the fullscreen element (a popover on the body was not).
+      await page.getByTestId("map-panel").getByRole("button", { name: /^(enter )?fullscreen$/i }).first().click();
+      await expect.poll(() => page.evaluate(() => !!document.fullscreenElement), { timeout: 10_000 }).toBe(true);
+      await page.getByTestId("editor-layout-tool-I").click();
+      await expect(library).toBeVisible();
+      expect(await library.evaluate((el) => !!document.fullscreenElement?.contains(el))).toBe(true);
+      await clearOfPage();
+      await page.evaluate(() => document.exitFullscreen());
+      await expect.poll(() => page.evaluate(() => !!document.fullscreenElement)).toBe(false);
+
+      // A narrow window with the list open has no panel: the library stands under the list.
+      await page.setViewportSize({ width: 800, height: 720 });
+      await expect(page.getByTestId("editor-layout-panel")).toHaveCount(0);
+      await expect(page.getByTestId("editor-layout-notices").locator('section[data-testid="editor-layout-graphics"]')).toBeVisible();
+      await clearOfPage();
+      expect((await boxOf(page, "map-viewer")).width).toBeGreaterThanOrEqual(288);
+    } finally {
       await f.drop();
     }
   });

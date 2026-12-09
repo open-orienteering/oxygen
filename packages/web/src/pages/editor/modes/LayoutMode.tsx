@@ -39,7 +39,7 @@ import { checkInbound, fetchIfIdle } from "../../../lib/editor/url";
 import { ALL_CONTROLS_KEY, canvasViewOf, entryOf, entryOfSheet, keptPick, mapsListOf, pickOf, setterScopeOfEntry, shownEntryOf, type MapsCourse, type MapsEntry, type MapsGroup, type MapsPick } from "../../../lib/editor/maps-list";
 import { LAYOUT_KEYS, layoutBinding, type LayoutChange, type LayoutGesture, type LayoutSelection, type LayoutTarget, type LayoutTool, type PlaceKind } from "../layout/bindings";
 import { LayoutInspector } from "../layout/LayoutInspector";
-import { LayoutRail } from "../layout/LayoutRail";
+import { GraphicsSection, LayoutRail } from "../layout/LayoutRail";
 import { ClassOverridesSection, ClubTemplatesSection, TemplateKeySection } from "../layout/KeySections";
 import { NoSheetActions, SheetActions, TemplateActions } from "../layout/SheetActions";
 import { SetterSection } from "../layout/SetterSection";
@@ -81,6 +81,8 @@ export interface LayoutMode {
   editor: MapViewerEditorProps;
   rail: ReactNode;
   inspector: ReactNode;
+  /** `I`'s graphics library while the tool is armed, else null: the page puts it first in the panel (K3). */
+  graphics: ReactNode;
   /** The sheet's course only, as it prints (a course sheet); every control on the all-controls sheet. */
   courseOnly: boolean;
   /** Layout's keys; true when handled. */
@@ -559,8 +561,11 @@ export function useLayoutMode(a: LayoutModeArgs): LayoutMode {
   const templateBack = template && listReady ? shownEntryOf(groups, template.from, selectedCourseId) : null;
   const setterScope = setterScopeOfEntry(shownEntry);
 
-  const rail = <LayoutRail tool={tool} onTool={(w) => onTool(w)} snapping={snapping} onSnapping={() => setSnapping((v) => !v)}
-    imagePicker={a.nameId ? { nameId: a.nameId, canEdit, onPick: (id) => onTool("image", id) } : null} />;
+  const rail = <LayoutRail tool={tool} onTool={(w) => onTool(w)} snapping={snapping} onSnapping={() => setSnapping((v) => !v)} imageEnabled={!!a.nameId} />;
+  // `I` armed: the graphics library, a section the page puts first in the panel (K3).
+  const graphics = a.nameId && tool.kind === "place" && tool.what === "image"
+    ? <GraphicsSection nameId={a.nameId} canEdit={canEdit} armed={tool.graphicId ?? null} onPick={(id) => onTool("image", id)} />
+    : null;
 
   const siblings = (sheets.data ?? []).filter((r) => (data?.sheet ? r.courseId === data.sheet.courseSeq && r.kind === data.sheet.kind && (r.class?.seq ?? null) === data.sheet.classSeq : false));
 
@@ -599,22 +604,24 @@ export function useLayoutMode(a: LayoutModeArgs): LayoutMode {
         <SheetActions sheet={data.sheet} templateSeq={data.template.seq} siblings={siblings} courseName={a.course?.name ?? null}
           canEdit={canEdit} versions={versions} writes={writes} client={client} run={run} record={record} onOpen={open} />
       ) : null}
+      templateExtra={data ? (
+        <>
+          <TemplateKeySection template={data.template} sheets={sheets.data ?? []} canEdit={canEdit} writes={writes} run={run} record={record} onOpen={open}
+            sheetCourse={data.sheet?.kind === "course" && data.sheet.classSeq === null ? data.sheet.courseSeq : null} />
+          <ClubTemplatesSection template={data.template} canEdit={canEdit} run={run} onOpen={open} />
+        </>
+      ) : null}
     />
-    {data && (
-      <TemplateKeySection template={data.template} sheets={sheets.data ?? []} canEdit={canEdit} writes={writes} run={run} record={record} onOpen={open}
-        sheetCourse={data.sheet?.kind === "course" && data.sheet.classSeq === null ? data.sheet.courseSeq : null} />
-    )}
     {data?.sheet?.kind === "course" && data.sheet.courseSeq !== null && (
       <ClassOverridesSection courseSeq={data.sheet.courseSeq} canEdit={canEdit} run={run} record={record} />
     )}
     <SetterSection scope={setterScope} scopeName={setterScope === null ? null : a.courses?.find((c) => c.id === setterScope)?.name ?? null}
       rows={sheets.data ?? []} openSheet={data?.sheet?.seq ?? null}
       canEdit={canEdit} versions={versions} writes={writes} run={run} record={record} onOpen={open} />
-    {data && <ClubTemplatesSection template={data.template} canEdit={canEdit} run={run} onOpen={open} />}
     </div>
   );
 
-  return { editor, rail, inspector, courseOnly: data?.sheet?.kind === "course", onKey, open, maps, pickAllControls, sheetKey: snap ? sheetKeyOf(snap) : null, sheetSeq: data?.sheet?.seq ?? null,
+  return { editor, rail, inspector, graphics, courseOnly: data?.sheet?.kind === "course", onKey, open, maps, pickAllControls, sheetKey: snap ? sheetKeyOf(snap) : null, sheetSeq: data?.sheet?.seq ?? null,
     template: template ? { name: snap?.templateName ?? templates.data?.find((r) => r.seq === template.seq)?.name ?? "", back: templateBack } : null,
     // A template is previewed with the selected course.
     canvasView: template ? "course" : canvasViewOf(shownEntry),

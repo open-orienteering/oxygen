@@ -174,7 +174,8 @@ const CHROME = ["editor-inspector", "editor-tool-rail", "editor-layout-rail", "e
 /**
  * Click a page point on the map, failing fast when the editor's floating
  * chrome (the action bar of the current selection, the inspector…) covers
- * it — the click would land there, not on the canvas.
+ * it — the click would land there, not on the canvas. In Layout mode the
+ * rail and the inspector are docked beside the canvas (K3) and cover nothing.
  */
 export async function clickMap(page: Page, p: Pt): Promise<void> {
   const cover = await coveredBy(page, p);

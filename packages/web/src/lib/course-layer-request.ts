@@ -122,13 +122,11 @@ export interface LayoutRequest {
    * course's start or finish). Absent (the template view): the view's own rule.
    */
   sites?: "all" | "course" | readonly string[];
-  /** A group's name (the sheet's block title): the on-map description sheet's title when it lists the group. */
-  sitesTitle?: string;
 }
 
 /**
  * The membership test of a sheet's group (`LayoutRequest.sites` as a list); null when the sheet has none (every
- * control, or the course's). The on-map description sheet lists what the page's block lists through it.
+ * control, or the course's).
  */
 export function layoutSiteFilter(layout: LayoutRequest | null | undefined): ((id: string) => boolean) | null {
   const sites = layout?.sites;

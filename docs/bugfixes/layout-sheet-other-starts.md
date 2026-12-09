@@ -14,7 +14,7 @@ In Layout mode a course's map showed every start and finish of the event, not on
 
 The layout request now says what the sheet prints of the event's controls (`LayoutRequest.sites`, K2). For a sheet of a course it is `"course"`: the request keeps only the sites the course visits (and the crossing and map-issue points, which the layer draws only where the course's legs name them) and never sets `allControls`. The template view passes no `sites` and is unchanged. Course mode is unchanged too, Class view included: its tools are live there, and an armed `S` or `F` reuses another course's start or finish by hit-testing it, which needs it drawn.
 
-The question whether to fix this in K2 or leave it as a known gap was put to the user on a decision card on 2026-12-08, with the fix recommended. It is built as recommended; the user's pick was still pending when this note was written (see the K2 rows of `docs/research/vector-map-pipeline/decisions/slice-k.md` for the outcome).
+The question whether to fix this in K2 or leave it as a known gap was put to the user on a decision card on 2026-12-08; the user picked the fix ("Yes, draw only what prints").
 
 ## Tests
 

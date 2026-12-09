@@ -23,6 +23,8 @@ import {
   type ViewportContext,
   centreOnGeo,
   centreShiftPx,
+  contentOrigin,
+  type AppliedFit,
   fitMm,
   geoToInner,
   geoToMm,
@@ -34,6 +36,7 @@ import {
   mmToInner,
   panBy,
   pxPerMapMm,
+  refitted,
   revealView,
   viewportRotationDeg,
   zoomAt,
@@ -96,7 +99,7 @@ import {
   pillHalfWidth,
 } from "../lib/course-leg-labels";
 import { useMediaQuery } from "../hooks/useMediaQuery";
-import { courseLayerRequest, layoutSiteFilter, PROVISIONAL_SITE_ID, sheetCrossings, sheetExchanges, type LayoutRequest, type ProvisionalVisit } from "../lib/course-layer-request";
+import { courseLayerRequest, PROVISIONAL_SITE_ID, sheetCrossings, sheetExchanges, type LayoutRequest, type ProvisionalVisit } from "../lib/course-layer-request";
 import { course } from "@oxygen/shared";
 import { dragLegShapes, type LegClimbOf } from "../lib/editor/leg-length";
 import { outlinePoints, vertexRule } from "../lib/editor/geometry-edit";
@@ -794,7 +797,7 @@ export function MapViewer({
   const lastCursorRef = useRef<Pt | null>(null);
   /** The cursor in container px, for `dragCursor`. */
   const cursorInContainer = useCallback((clientX: number, clientY: number): Pt | null => {
-    const rect = containerRef.current?.getBoundingClientRect();
+    const rect = containerRef.current ? contentOrigin(containerRef.current) : null;
     return rect ? { x: clientX - rect.left, y: clientY - rect.top } : null;
   }, []);
   // Moves already sent via onMoveEnd but not yet reflected in the
@@ -1369,9 +1372,26 @@ export function MapViewer({
     [containerSize, controlMm],
   );
 
+  /** The last `viewRequest.bounds` fit and the view it gave: a view still on it follows the canvas's size. */
+  const appliedFitRef = useRef<AppliedFit | null>(null);
+
   // Re-fit when container size changes (e.g. fullscreen toggle).
   useEffect(() => {
     if (!viewport || containerSize.w === 0 || containerSize.h === 0) return;
+    // A view the editor asked to fit to bounds stays that fit when the canvas changes size (a dock opens, the Maps
+    // list hides, fullscreen), as long as the user has not moved the view since and no press, drag or pinch is in
+    // flight (docs/course-layout.md §1 "Space"; a fit skipped for a gesture waits for the next size change). The
+    // bearing is left alone.
+    const gesture = isPanningRef.current || mouseDownPosRef.current !== null || toolDragRef.current !== null || editorDragRef.current !== null
+      || editorLabelDragRef.current !== null || legDownRef.current !== null || toolTouchRef.current !== null || toolPinchRef.current !== null;
+    if (editor && !gesture) {
+      const again = refitted(appliedFitRef.current, viewport, containerSize.w, containerSize.h);
+      if (again && appliedFitRef.current) {
+        appliedFitRef.current = { ...appliedFitRef.current, viewport: again };
+        setViewport(again);
+        return;
+      }
+    }
     // Course editing is spatial work: opening a selection menu or wrapping
     // the editor toolbar may resize the map by a few pixels, but must never
     // replace the user's current pan/zoom with an automatic fit.
@@ -1417,7 +1437,9 @@ export function MapViewer({
       if (next) setViewport(next);
     } else if (req.bounds) {
       setUserBearing(0);
-      setViewport(fitMm(req.bounds, containerSize.w, containerSize.h, 0.04));
+      const fitted = fitMm(req.bounds, containerSize.w, containerSize.h, 0.04);
+      appliedFitRef.current = { bounds: req.bounds, padding: 0.04, viewport: fitted };
+      setViewport(fitted);
     } else if (req.fit && req.fit.length > 0) {
       const ids = new Set(req.fit);
       fitToControlBounds(controls.filter((c) => ids.has(c.id)), 0.08);
@@ -1507,7 +1529,7 @@ export function MapViewer({
     (clientX: number, clientY: number): Pt | null => {
       const vp = viewportRef.current;
       if (!vp || !containerRef.current) return null;
-      const rect = containerRef.current.getBoundingClientRect();
+      const rect = contentOrigin(containerRef.current);
       const { ix, iy } = screenToInner(clientX - rect.left, clientY - rect.top);
       return innerToMm(vp, vctxRef.current, ix, iy);
     },
@@ -1570,7 +1592,7 @@ export function MapViewer({
     const onWheel = (e: WheelEvent) => {
       e.preventDefault();
       e.stopPropagation();
-      const rect = el.getBoundingClientRect();
+      const rect = contentOrigin(el);
       const sx = e.clientX - rect.left;
       const sy = e.clientY - rect.top;
       // Transform screen cursor to inner (rotated) coords
@@ -1996,7 +2018,7 @@ export function MapViewer({
         if (!pt) return;
         const placed = editorToolRef.current?.onPointerDrag?.(pt, { shift: false, alt: false });
         setToolDragPos(placed ?? null);
-        const rect = el.getBoundingClientRect();
+        const rect = contentOrigin(el);
         setTouchFinger({ x: t.clientX - rect.left, y: t.clientY - rect.top });
         return;
       }
@@ -2016,7 +2038,7 @@ export function MapViewer({
           const pt = raw && snap ? snap(raw) : raw;
           if (pt) setEditorDragPos({ id: drag.id, x: pt.x, y: pt.y });
           if (lifted) {
-            const rect = el.getBoundingClientRect();
+            const rect = contentOrigin(el);
             setTouchFinger({ x: t.clientX - rect.left, y: t.clientY - rect.top });
           }
         }
@@ -2085,7 +2107,7 @@ export function MapViewer({
             const current = pendingTouchGestureRef.current;
             if (!base || !current) return;
 
-            const rect = el.getBoundingClientRect();
+            const rect = contentOrigin(el);
             const toInner = (clientX: number, clientY: number) => {
               const sx = clientX - rect.left;
               const sy = clientY - rect.top;
@@ -2720,19 +2742,17 @@ export function MapViewer({
     // positioned control; otherwise there is no sheet.
     const allControlsMode = descriptionsAllControls && activeCourses.length === 0;
     if (activeCourses.length === 0 && !allControlsMode) return null;
-    // K2: on a setter map the on-map sheet lists the map's group, as the page's block does.
-    const inGroup = layoutSiteFilter(editorLayout);
     return renderDescriptionSheet(
       symbolScale,
       containerSize.w,
       containerSize.h,
       activeCourses,
-      inGroup ? controls.filter((c) => inGroup(c.id)) : controls,
+      controls,
       allControlsMode,
-      inGroup ? editorLayout?.sitesTitle ?? allControlsTitle : allControlsTitle,
+      allControlsTitle,
       { eventName, mapScale: mapScale ?? null },
     );
-  }, [showDescriptions, editorHideCourse, descriptionsAllControls, allControlsTitle, symbolScale, containerSize, courses, highlightCourseName, controls, eventName, mapScale, editorLayout]);
+  }, [showDescriptions, editorHideCourse, descriptionsAllControls, allControlsTitle, symbolScale, containerSize, courses, highlightCourseName, controls, eventName, mapScale]);
 
   // ─── Scale bar ─────────────────────────────────────────
 

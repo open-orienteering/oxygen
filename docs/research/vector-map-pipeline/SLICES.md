@@ -135,13 +135,12 @@ One list of maps as the only picker, one layout per map, templates as club page 
 
 | Id | Sub-slice | Status |
 |----|-----------|--------|
-| K2 | A setter or all-controls map on the canvas draws what prints | review |
-| K3 | Docked rail and panel in Layout mode | blocked: K2 |
+| K3 | Docked rail and panel in Layout mode | review |
 | K4a | `course_maps.layout`: column, read rule, writers follow the row's form | ready |
 | K4b | `layout` in sync, restore and graphics | blocked: K4a |
 | K5a | `page_objects`: table, router, drawing | blocked: K4a |
 | K5b | `page_objects` in sync, dump and graphics | blocked: K4b, K5a |
-| K6 | *Drawn with* on page objects | blocked: K3, K5b |
+| K6 | *Drawn with* on page objects | blocked: K5b (K3 in review) |
 | K14 | Class print overrides retired (before K7) | blocked: K6 |
 | K7 | The map owns its layout in the UI; rows created flat; second layout; template scope gone | blocked: K14, K16 |
 | K8 | Templates API: `club_page_templates`, `clubTemplate`, load and save | blocked: K5b, K13 |
