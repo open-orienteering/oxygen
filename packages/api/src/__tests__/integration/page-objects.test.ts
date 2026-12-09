@@ -636,4 +636,32 @@ describe("pageObject: two writers on one row, and rows the readers skip", () => 
       expect(await ctx.db.pageObject.count({ where: { eventId: ctx.eventId } })).toBe(0);
     }
   });
+
+  it("a print job built while a share or an unshare commits draws the object once (course-print.md §5, K6a)", async () => {
+    const event = await ctx.db.event.findUniqueOrThrow({ where: { id: ctx.eventId } });
+    /** The ids one job draws on Blå's map when `write` commits right after the job read the sheets. */
+    const racingJob = async (write: () => Promise<unknown>) => {
+      let fired = 0;
+      const db = ctx.db.$extends({
+        query: {
+          courseMap: {
+            async findMany({ args, query }) {
+              const out = await query(args);
+              if (fired++ === 0) await write();
+              return out;
+            },
+          },
+        },
+      });
+      const { job } = await buildPrintJob(db as unknown as PrismaClient, event, { maps: String(sheet.blue) }, { graphicBytes: false });
+      expect(fired).toBeGreaterThan(0);
+      return job.sheets[0].objects.map((o) => o.id);
+    };
+    expect(await racingJob(() => caller.pageObject.share({ map: sheet.blue, objectId: "own", scope: { courses: "all" } }))).toEqual(["title", "own"]);
+    const [row] = await ctx.db.pageObject.findMany({ where: { eventId: ctx.eventId } });
+    expect(row).toBeDefined();
+    expect(await racingJob(() => caller.pageObject.unshare({ id: row.seq, map: sheet.blue }))).toEqual(["title", "own"]);
+    expect((await mapOf(sheet.blue)).objects).toEqual([rect("own")]);
+    expect(await ctx.db.pageObject.count({ where: { eventId: ctx.eventId } })).toBe(0);
+  });
 });

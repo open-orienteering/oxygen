@@ -51,6 +51,7 @@ Notes whose code no longer exists (mostly the raster tile pipeline, deleted in s
 
 | Note | Added |
 | --- | --- |
+| [A shared page object read while it was being shared: drawn twice, or not at all](shared-page-object-half-moved-read.md) | 2026-12-09 |
 | [Course and print correctness: description sheets per variant, setter maps missing new controls, hiding graphics, unplaced control numbers, class course change, `.ppen` XML](course-print-correctness.md) (follow-ups: [course-print-followups.md](course-print-followups.md)) | 2026-11-27 |
 | [Course elevation before PR #254 merges: lease guard for background jobs, one route worker per refresh, clears that journal, contour interval confirmed per map, Eventor course switch](course-elevation-review.md) (follow-ups: [course-elevation-followups.md](course-elevation-followups.md)) | 2026-11-27 |
 | [An empty or wrong course file wiped the event's courses; re-import reset control settings](course-import-safety.md) (follow-ups: [course-import-followups.md](course-import-followups.md)) | 2026-11-26 |

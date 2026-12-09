@@ -32,6 +32,18 @@ export async function loadPageObjects(db: Db, eventId: bigint): Promise<StoredPa
   return rows.flatMap((r) => storedPageObjectOf(r) ?? []);
 }
 
+/**
+ * One read of the sheets and the shared page objects (docs/course-maps.md "Shared page objects";
+ * docs/bugfixes/shared-page-object-half-moved-read.md): `pageObject.share` and `unshare` move an object between
+ * `course_maps` and `page_objects` in one transaction, and a venue box's refresh mirrors both in one, so a read
+ * that takes the two tables in two statements can have the object twice or not at all. `read` runs in one
+ * repeatable-read snapshot instead. A client that is a transaction already reads through it.
+ */
+export function inOneSnapshot<T>(db: Db, read: (tx: Prisma.TransactionClient) => Promise<T>): Promise<T> {
+  if (!("$transaction" in db)) return read(db);
+  return db.$transaction(read, { isolationLevel: "RepeatableRead", maxWait: 10_000, timeout: 30_000 });
+}
+
 /** Course seqs ↔ uuids a page object's scope can name: the event's live root courses. */
 export type PageScopeIds = Pick<ScopeIds, "courseSeq" | "courseUuid">;
 

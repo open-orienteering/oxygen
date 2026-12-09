@@ -9,11 +9,11 @@ import { PRINT_JOB_VERSION, type PrintGraphic, type PrintJob, type PrintJobGraph
 import { printGate, rasteriseSvgInWorker, renderCoursePagesInWorker, resetPrintWorkers } from "./print-worker-host.js";
 import { GRAPHIC_MAX_INPUT_PIXELS, GRAPHIC_THUMB_PX, graphicPixelSize, parseRasterBox, parseRasterWindow, sheetGraphicIds, thumbBox, untrustedImageHeaders } from "./graphics.js";
 import { classesByCourse, loadCourseObjects } from "../course-objects.js";
-import { loadPageObjects } from "../page-objects.js";
+import { inOneSnapshot, loadPageObjects } from "../page-objects.js";
 import { publicControlId } from "../control-id.js";
 import { setterUnassigned } from "./auto-sheets.js";
 
-type Db = ReturnType<typeof prisma>;
+type Db = ReturnType<typeof prisma> | Prisma.TransactionClient;
 
 type MapRow = Prisma.CourseMapGetPayload<{ include: typeof mapRowInclude }>;
 
@@ -363,27 +363,31 @@ export async function buildPrintJob(
   query: PrintQuery,
   options: { graphicBytes?: boolean } = {},
 ): Promise<BuiltPrintJob> {
-  const pages = await selectPrintPages(db, event.id, query);
-  const rows = pages.map((p) => p.row);
-  const allControls = await db.control.findMany({
-    where: { eventId: event.id, removed: false },
-    select: {
-      id: true,
-      seq: true,
-      codes: true,
-      name: true,
-      status: true,
-      kind: true,
-      xpos: true,
-      ypos: true,
-      description: true,
-    },
+  // The sheets and what they draw in one snapshot: a share or an unshare that commits while the job is built
+  // leaves its object on the page once (course-print.md §5 "Shared page objects").
+  const { pages, allControls, courseObjects, byCourse, pageObjects } = await inOneSnapshot(db, async (tx) => {
+    const pages = await selectPrintPages(tx, event.id, query);
+    const allControls = await tx.control.findMany({
+      where: { eventId: event.id, removed: false },
+      select: {
+        id: true,
+        seq: true,
+        codes: true,
+        name: true,
+        status: true,
+        kind: true,
+        xpos: true,
+        ypos: true,
+        description: true,
+      },
+    });
+    return { pages, allControls, courseObjects: await loadCourseObjects(tx, event.id), byCourse: await classesByCourse(tx, event.id), pageObjects: await loadPageObjects(tx, event.id) };
   });
+  const rows = pages.map((p) => p.row);
   // Every event prints through the composer (docs/course-print.md §8.1).
   // No pin is a 400 "No base map uploaded"; a document whose colour stack
   // is not aligned (`CourseStackError`) surfaces when the job is composed.
   const source = await pinnedPrintSource(db, event.id);
-  const [courseObjects, byCourse, pageObjects] = await Promise.all([loadCourseObjects(db, event.id), classesByCourse(db, event.id), loadPageObjects(db, event.id)]);
   const sheets: PrintSheet[] = pages.map(({ row, copies }) => ({
     ...sheetForMapRow(row, {
       event: { name: event.name, date: event.date },

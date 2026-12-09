@@ -38,7 +38,7 @@ import { getBaseMapInfoOrNull } from "../course-maps/map-source.js";
 import { setterUnassigned } from "../course-maps/auto-sheets.js";
 import { displayCode, publicControlId } from "../control-id.js";
 import { classesByCourse, loadCourseObjects, loadScopeIds, nextObjectVersion } from "../course-objects.js";
-import { loadPageObjects, loadPageScopeIds, pageObjectToWire } from "../page-objects.js";
+import { inOneSnapshot, loadPageObjects, loadPageScopeIds, pageObjectToWire } from "../page-objects.js";
 import { baseVersionSchema, versionConflict } from "../version-conflict.js";
 import {
   coursesEditProcedure,
@@ -309,7 +309,10 @@ function notFound(): never {
 }
 
 export const courseMapRouter = router({
-  list: coursesViewProcedure.query(async ({ ctx }): Promise<CourseMapListItem[]> => {
+  // The sheets and the shared page objects in one snapshot (`inOneSnapshot`): a share or an unshare committing
+  // meanwhile is not read half done.
+  list: coursesViewProcedure.query(({ ctx: request }) => inOneSnapshot(request.db, async (db): Promise<CourseMapListItem[]> => {
+    const ctx = { db, event: request.event };
     const [rows, mapInfo, eventRow, pageObjects] = await Promise.all([
       ctx.db.courseMap.findMany({
         where: { eventId: ctx.event.id },
@@ -485,7 +488,7 @@ export const courseMapRouter = router({
         validation,
       };
     });
-  }),
+  })),
 
   /**
    * Layout mode's read (docs/course-layout.md §1; research 08 §4.6
@@ -502,7 +505,9 @@ export const courseMapRouter = router({
         z.object({ classSeq: z.number().int().positive(), variantKey: z.string().min(1).max(64).optional() }),
       ]),
     )
-    .query(async ({ ctx, input }): Promise<EditorSheet> => {
+    // One snapshot for the sheet, its siblings and the shared page objects, as `list`.
+    .query(({ ctx: request, input }) => inOneSnapshot(request.db, async (db): Promise<EditorSheet> => {
+      const ctx = { db, event: request.event };
       const courseInclude = {
         classes: { select: { name: true } },
         courseControls: { orderBy: { position: "asc" as const }, include: { control: true } },
@@ -631,7 +636,7 @@ export const courseMapRouter = router({
         windows: [resolved.layout.window],
         mapScale: mapInfo?.scale ?? null,
       });
-    }),
+    })),
 
   get: coursesViewProcedure
     .input(z.object({ seq: z.number().int().positive() }))

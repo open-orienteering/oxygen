@@ -241,10 +241,12 @@ The table is in the per-event dump (`BACKUP_TABLES`, after
 carries the rows verbatim with their exact tokens, and the lease-time
 refresh mirrors them by id in the transaction that writes the sheets,
 so an object that a share or unshare moved is never on a box in both
-tables or in neither. That is a statement about the tables: a read that
-takes the sheets and the shared objects in two statements can still
-see the move half done (Pending in [`course-print.md`](course-print.md)). A club graphic that only a shared image draws
-travels with the checkout and passes the blob gate; every row counts
+tables or in neither. The reads hold the same: a print job
+(`buildPrintJob`), `courseMap.list` and `courseMap.resolveSheet` take
+the sheets and the shared objects in one repeatable-read snapshot
+(`inOneSnapshot` in `api/page-objects.ts`, K6a), so a move that commits
+while they read is seen whole or not yet, on the cloud and on a box. A
+club graphic that only a shared image draws travels with the checkout and passes the blob gate; every row counts
 for that, whatever its scope or paper. The box draws shared objects by
 the same rule as the cloud and prints the cloud's bytes
 ([`course-print.md`](course-print.md) §8.7). Writes from a box go to
@@ -279,6 +281,11 @@ blob gate, a share and an unshare through the refresh, the forwarded
 writes), `integration/backup-restore-roundtrip.test.ts` (a shared
 image's graphic renumbered) and `integration/page-objects.test.ts` (an
 export racing a share).
+
+Tests (K6a, the one-snapshot read): `integration/page-objects.test.ts`
+(a print job racing a share and an unshare) and
+`integration/page-objects-read.test.ts` (`courseMap.list` and
+`courseMap.resolveSheet` the same).
 
 `Class` carries the print override: `print_scale` and
 `sheet_template_id` (`ON DELETE SET NULL`). Layout data, not journaled.
