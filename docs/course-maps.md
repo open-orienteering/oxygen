@@ -165,7 +165,9 @@ whole document, nothing inherited:
 - **Nothing in the product writes `layout` before K7**: the editor still
   saves the fields form, and the creators (`courseMap.create`,
   `autoSheets`, `setterMaps`, `ensureAllControlsSheet`) still make legacy
-  rows (K7a). The flatten of existing rows is K16.
+  rows (K7a). Existing rows are made flat by `layout-flatten` (K16a;
+  `course-layout.md` §6 "Carrying existing rows over",
+  `docs/migrations/2026-layout-model.md`), which an operator runs once.
 - **Off the cloud** (K4b) the column goes wherever the row goes, as it
   is: the venue checkout and the lease-time refresh carry it verbatim
   (a flat row arrives flat, a legacy row with SQL NULL), and the
@@ -213,7 +215,7 @@ no `event_id`, no `seq` and no version token.
 | `id` | uuid (`uuidv7()`), the template's id on the wire |
 | `name` | text, unique as written, not blank (check) |
 | `payload` | JSONB object (check): `pageTemplateSchema`, camelCase, without scale, overprint sizes or the block's visibility |
-| `legacy_id` | the `club_map_templates.id` the row was converted from (K16), unique, no foreign key; null for a row made in the library. The old row is then hidden from the list and removed with this one |
+| `legacy_id` | the `club_map_templates.id` the row was converted from (K16b), unique, no foreign key; null for a row made in the library. The old row is then hidden from the list and removed with this one |
 | `created_by` | `users.id`, set NULL when the user is deleted; NULL too for a row made with sign-in off |
 | `created_at`, `updated_at` | `updated_at` by trigger |
 
@@ -222,7 +224,7 @@ the API keeps it so, the database does not (a club graphic deleted
 later leaves an image that draws nothing). The table is not in the
 venue snapshot, the lease-time refresh or an event's backup. The old
 `club_map_templates` rows are read as page templates by
-`pageTemplateOfLegacy` until K16 converts them.
+`pageTemplateOfLegacy` until K16b converts them.
 
 Tests (K8a): `packages/shared/src/__tests__/page-template.test.ts`,
 `packages/api/src/__tests__/integration/club-templates.test.ts`.

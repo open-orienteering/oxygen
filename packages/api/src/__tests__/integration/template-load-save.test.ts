@@ -68,6 +68,17 @@ async function drawnOn(seq: number) {
 }
 
 /** The maps as they are before every test: legacy rows on the event's templates. */
+/** With the A3 template (Grön's) at a print scale no map's own layout may have; the template's columns are read as they are. */
+async function withFarScale(run: () => Promise<void>) {
+  const a3 = await ctx.db.mapTemplate.findFirstOrThrow({ where: { eventId: ctx.eventId, name: "A3" } });
+  await ctx.db.mapTemplate.update({ where: { id: a3.id }, data: { printScale: 150_000 } });
+  try {
+    await run();
+  } finally {
+    await ctx.db.mapTemplate.update({ where: { id: a3.id }, data: { printScale: a3.printScale } });
+  }
+}
+
 async function reset() {
   const db = ctx.db;
   await db.pageObject.deleteMany({ where: { eventId: ctx.eventId } });
@@ -208,6 +219,11 @@ describe("`layout.saveAsTemplate` (K8b)", () => {
     await ctx.db.courseMap.update({ where: { id: (await rowOf(sheet.bluePart)).id }, data: { overrides: { printScale: "big" } } });
     await expect(caller.layout.saveAsTemplate({ map: sheet.bluePart, name: named("x") })).rejects.toMatchObject({ code: "PRECONDITION_FAILED", message: expect.stringContaining("Blå del 2") });
     await expect(caller.layout.saveAsTemplate({ map: 99_999, name: named("x") })).rejects.toMatchObject({ code: "NOT_FOUND" });
+    // So is a map whose template gives a layout no map may store (a scale above 1:100 000): it cannot be read as a map's own (§6).
+    await withFarScale(async () => {
+      await expect(caller.layout.saveAsTemplate({ map: sheet.green, name: named("far") })).rejects.toMatchObject({ code: "PRECONDITION_FAILED", message: expect.stringContaining("Grön") });
+    });
+    expect(await ctx.db.clubPageTemplate.count({ where: { name: named("far") } })).toBe(0);
     await expect(caller.layout.saveAsTemplate({ map: sheet.bare, name: named("x") })).rejects.toMatchObject({ code: "PRECONDITION_FAILED" });
     await expect(caller.layout.saveAsTemplate({ map: sheet.blue, name: "   " })).rejects.toMatchObject({ code: "BAD_REQUEST" });
     // A reader of the courses may not save.
@@ -372,6 +388,11 @@ describe("`layout.loadTemplate` onto one map (K8b)", () => {
     await ctx.db.courseMap.update({ where: { id: part.id }, data: { overrides: { printScale: "big" } } });
     await expect(caller.layout.loadTemplate({ template, target: { map: sheet.bluePart }, mode: "add" })).rejects.toMatchObject({ code: "PRECONDITION_FAILED", message: expect.stringContaining("Blå del 2") });
     await ctx.db.courseMap.update({ where: { id: part.id }, data: { overrides: part.overrides as Prisma.InputJsonValue } });
+    // A map whose template gives a layout no map may store is refused the same way, not failed at the write.
+    await withFarScale(async () => {
+      await expect(caller.layout.loadTemplate({ template, target: { map: sheet.green }, mode: "add", changePaper: true })).rejects.toMatchObject({ code: "PRECONDITION_FAILED", message: expect.stringContaining("Grön") });
+    });
+    expect(await rowOf(sheet.green)).toMatchObject({ layout: null });
     await expect(caller.layout.loadTemplate({ template: { source: "club", id: "018f0000-0000-7000-8000-000000000000" }, target: { map: sheet.blue }, mode: "add" })).rejects.toMatchObject({ code: "NOT_FOUND" });
     await expect(caller.layout.loadTemplate({ template, target: { map: 99_999 }, mode: "add" })).rejects.toMatchObject({ code: "NOT_FOUND" });
     expect(await rowOf(sheet.blue)).toEqual(before);

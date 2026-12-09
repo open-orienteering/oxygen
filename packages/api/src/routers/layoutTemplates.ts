@@ -18,22 +18,17 @@ import {
   type PageTemplate,
   type SharedPageObject,
   applyPageTemplate,
-  courseMapLayoutSchema,
-  courseMapOverridesSchema,
-  isFlatRow,
   isFrozenMapRow,
-  layoutSourceOfRow,
-  ownLayoutOfRow,
   pageObjectInScope,
   pageTemplateOfSheet,
   pageTemplatePaperKey,
   paperKeyOf,
-  setterSheetPropsSchema,
   sharedObjectsOfMapRow,
   templateRefSchema,
 } from "@oxygen/shared";
 import { Prisma } from "../generated/prisma/client.js";
 import { clubTemplateItem, findClubTemplate, graphicsOfEvent, promoteGraphics, templateGraphicIds } from "../club-templates.js";
+import { readRowLayout, writeFlatLayout } from "../course-maps/flatten.js";
 import { nextObjectVersion } from "../course-objects.js";
 import { inOneSnapshot, loadPageObjects, loadPageScopeIds, pageObjectToWire, storedPageObjectOf } from "../page-objects.js";
 import { coursesEditProcedure } from "../trpc.js";
@@ -66,19 +61,6 @@ type Tx = Prisma.TransactionClient;
 const noTemplateAssigned = () => new TRPCError({ code: "PRECONDITION_FAILED", message: "No map template is assigned" });
 const unreadable = (name: string) => new TRPCError({ code: "PRECONDITION_FAILED", message: `The stored layout of "${name}" does not parse` });
 
-/**
- * A row's layout as its own (`ownLayoutOfRow`), or why there is none to read: a legacy row without a template,
- * or stored JSON that does not parse (11 §5 risk 1: such a row is reported, never guessed at).
- */
-function layoutOf(row: MapRow): CourseMapLayout | "noLayout" | "unreadable" {
-  if (!isFlatRow(row) && !row.template) return "noLayout";
-  try {
-    return ownLayoutOfRow(row);
-  } catch {
-    return "unreadable";
-  }
-}
-
 /** `lockMap` for a row the caller did not name: one deleted since it was listed is no longer a target. */
 async function lockListed(tx: Tx, eventId: bigint, seq: number): Promise<MapRow | null> {
   try {
@@ -87,21 +69,6 @@ async function lockListed(tx: Tx, eventId: bigint, seq: number): Promise<MapRow 
     if (error instanceof TRPCError && error.code === "NOT_FOUND") return null;
     throw error;
   }
-}
-
-/**
- * Stores a map's layout on the row, which makes a legacy row flat (K4a's read rule then reads nothing else of
- * it). Show names of a legacy setter map moves from `overrides` to `props`, where a flat row keeps it.
- */
-async function writeLayout(tx: Tx, row: MapRow, layout: CourseMapLayout): Promise<string> {
-  const version = nextObjectVersion();
-  const props = !isFlatRow(row) && row.kind === "setter" ? setterSheetPropsSchema.safeParse(row.props) : null;
-  const names = props?.success === true && courseMapOverridesSchema.safeParse(row.overrides).data?.controlNames === true;
-  await tx.courseMap.update({
-    where: { id: row.id },
-    data: { layout: json(courseMapLayoutSchema.parse(layout)), ...(names ? { props: json({ ...(row.props as object), controlNames: true }) } : {}), version },
-  });
-  return version.toString();
 }
 
 export interface SaveAsTemplateResult {
@@ -145,12 +112,11 @@ export const layoutTemplateProcedures = {
         row: await findMap(db, ctx.event.id, input.map),
         pageObjects: await loadPageObjects(db, ctx.event.id),
       }));
-      const layout = layoutOf(row);
-      if (layout === "noLayout") throw noTemplateAssigned();
-      if (layout === "unreadable") throw unreadable(row.name);
+      const read = readRowLayout(row);
+      if (read === "noLayout") throw noTemplateAssigned();
+      if (read === "unreadable") throw unreadable(row.name);
       // A legacy row draws its template's objects under the shared ones; a map with its own layout has none.
-      const under = isFlatRow(row) ? 0 : layout.objects.length - layoutSourceOfRow(row).objects.length;
-      const drawn = pageTemplateOfSheet(layout, sharedObjectsOfMapRow(row, { pageObjects }).map((o) => o.object), under);
+      const drawn = pageTemplateOfSheet(read.layout, sharedObjectsOfMapRow(row, { pageObjects }).map((o) => o.object), read.under);
       try {
         return await ctx.db.$transaction(async (tx) => {
           const { ids, promoted } = await promoteGraphics(tx, templateGraphicIds(drawn), ctx.event.id);
@@ -219,7 +185,7 @@ export const layoutTemplateProcedures = {
         const skip = (row: MapRow, reason: "paper" | "noLayout" | "unreadable", key: string | null = null) => out.skipped.push({ id: row.seq, name: row.name, paper: key, reason });
         const load = async (row: MapRow, layout: CourseMapLayout, place: "own" | "shared") => {
           const applied = applyPageTemplate(layout, place === "own" ? template : { ...template, objects: [] }, { mode, place, newId: randomUUID });
-          out.maps.push({ id: row.seq, version: await writeLayout(tx, row, applied.layout) });
+          out.maps.push({ id: row.seq, version: (await writeFlatLayout(tx, row, applied.layout)).toString() });
           written.push(row);
         };
 
@@ -248,11 +214,11 @@ export const layoutTemplateProcedures = {
           if (isFrozenMapRow(first)) throw frozenRow();
           const targets: { row: MapRow; layout: CourseMapLayout }[] = [];
           for (const row of rows) {
-            const layout = layoutOf(row);
-            if (layout === "noLayout" || layout === "unreadable") {
-              if (row === first) throw layout === "noLayout" ? noTemplateAssigned() : unreadable(row.name);
-              skip(row, layout);
-            } else targets.push({ row, layout });
+            const read = readRowLayout(row);
+            if (read === "noLayout" || read === "unreadable") {
+              if (row === first) throw read === "noLayout" ? noTemplateAssigned() : unreadable(row.name);
+              skip(row, read);
+            } else targets.push({ row, layout: read.layout });
           }
           const elsewhere = targets.filter((t) => paperKeyOf(t.layout) !== paper);
           if (elsewhere.length > 0 && input.changePaper !== true) {
@@ -266,10 +232,10 @@ export const layoutTemplateProcedures = {
           for (const { seq } of found) {
             const row = await lockListed(tx, eventId, seq);
             if (!row) continue;
-            const layout = layoutOf(row);
-            if (layout === "noLayout" || layout === "unreadable") skip(row, layout);
-            else if (paperKeyOf(layout) !== paper) skip(row, "paper", paperKeyOf(layout));
-            else await load(row, layout, "shared");
+            const read = readRowLayout(row);
+            if (read === "noLayout" || read === "unreadable") skip(row, read);
+            else if (paperKeyOf(read.layout) !== paper) skip(row, "paper", paperKeyOf(read.layout));
+            else await load(row, read.layout, "shared");
           }
           if (written.length > 0) {
             if (mode === "replace") {

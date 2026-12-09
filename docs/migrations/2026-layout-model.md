@@ -1,0 +1,232 @@
+# 2026: Every map gets a layout of its own
+
+Slice K (`docs/research/vector-map-pipeline/11-layout-model.md`) replaces
+the layout model of the course maps. A map used to be read through an
+event template, its own overrides and its own objects (a **legacy** row);
+it now has one layout of its own (`course_maps.layout`, a **flat** row),
+and page furniture that several maps draw is a **shared page object**
+(`page_objects`). The specification is `docs/course-layout.md` and
+`docs/course-maps.md`.
+
+Deploying a slice K release rewrites no layout: a legacy row keeps
+reading through its template. Existing maps are carried over by a
+command, `layout-flatten`, that an operator runs once per instance. This
+document is what that operator reads. It is written with row K16a and
+grows with the rows after it: the club's old templates (K16b), the
+release that stops reading the old columns (K18) and the drop (K-drop)
+add their sections.
+
+> **Do not run it for real before the release that carries K7.** The
+> Layout mode of a build before K7 edits legacy rows only: on a flattened
+> database it shows lifted furniture twice on screen and its saves are
+> refused. The maps the run converted print right on any build that has
+> the flatten, but a map *made* on a build before K7 after the run is a
+> legacy row on the old template, and draws furniture that was lifted for
+> every course twice, in print too. Until K7 is in the image that serves
+> the instance, only `--dry-run` is safe.
+
+## What the flatten does
+
+For every legacy map of an event that has a template
+(`docs/course-layout.md` §6 "Carrying existing rows over"):
+
+- The map's layout as it resolves today (the template's paper, frame,
+  margin and block with the map's overrides on them, the print scale) is
+  stored on the row. From then on the row is read from that alone.
+- The template's page objects become **shared page objects** where every
+  map then draws exactly what it drew: maps on one paper whose templates
+  hold the same objects are one group, and the group's objects are stored
+  once, drawn on the group's maps. Where that is not exact, the objects
+  are **copied** into the map as its own. The dry run says which, and why.
+- Overprint sizes a template stored: when every map of the event has the
+  same, they become the event's (`events.overprint`); when the maps
+  differ, each keeps its own. They also stay on the maps when a map the
+  run leaves can still print (as itself, or for a class with a stored
+  scale or template) without those sizes. A
+  template's purple is never kept (it never printed).
+- Show names of a setter map moves from the row's overrides to its props.
+
+It writes `course_maps.layout`, `props` (Show names only) and `version`,
+new `page_objects` rows and `events.overprint`. It never writes the old
+columns (`template_id`, `overrides`, `objects`, `class_id`), a template,
+a class or a club template: those are what the previous image reads, and
+what a rollback goes back to (below).
+
+It leaves alone, and names:
+
+- a map that already has its own layout (never written again, so a second
+  run changes nothing);
+- a map without a template ("no layout yet");
+- a map whose stored values cannot be read: JSON that does not parse, or
+  a template whose columns give a layout no map may store (a print scale
+  above 1:100 000, a custom paper without both sizes). The line names the
+  map and what it fails on. The run exits 1 while there is one. Repair
+  the row or the template, or delete the map, and run again. A map left
+  for its template's columns still prints, exactly as before the run.
+
+**One print changes by design.** A class with a stored print override
+(its own scale or template, from before class layouts were retired) that
+prints its course's maps (it has no map of its own for the course it
+runs, or none that can print) stops getting that override once its
+course's map is flat: it prints its course's map. The dry run names every
+such class.
+
+**One order can change.** A map whose template objects are copied, and
+which already draws shared page objects, had the template's objects
+under the shared ones and has them above afterwards. This only arises
+when someone shared an object between the deploy and the flatten, and
+the dry run names such a map ("order changed"). Running the flatten right
+after the deploy avoids it. Converting such a map and listing it is the
+user's pick (2026-12-09), against leaving the map unconverted and
+stopping its event.
+
+## The steps
+
+On Cloud Run the database is reached through jobs
+(`docs/ops/deploy-gcp-cloud-run.md`); locally the same commands run with
+`pnpm`.
+
+1. **Deploy the release** that carries K7 and the flatten. Its migrations
+   only add tables and columns.
+2. **Preflight** (read-only):
+
+   ```bash
+   cd scripts/gcp && ./db-job.sh jobs/layout-flatten-preflight.js --tag <release>
+   ```
+
+   (`db-job.sh` reads the script relative to `scripts/gcp`, so the path
+   is `jobs/…` whichever directory it is called from.)
+   `k_migrations` must list four applied migrations and
+   `unfinished_migrations` must be empty. `map_json_types`,
+   `template_json_types` and `template_columns` list some of the rows the
+   flatten will leave as unreadable (what SQL can see: JSON of the wrong
+   top-level type, a template's scale or custom sizes out of range); the
+   dry run names every one, with the reason. `active_leases` lists venue
+   boxes that hold an event (step 7).
+3. **Back up** the database (`docs/ops/backup-restore.md`).
+4. **Dry run**, and read it (next section):
+
+   ```bash
+   cd scripts/gcp
+   ./db-job.sh jobs/layout-flatten.js --tag <release>
+   ./db-job.sh jobs/layout-flatten.js --tag <release> --env LAYOUT_FLATTEN_EVENT=<nameId>
+   ```
+
+   `db-job.sh` prints the first 200 lines of the job's log. An instance
+   with many events prints more: read the rest in Cloud Logging (the job
+   `<service>-db-layout-flatten`, that execution), or run one event at a
+   time.
+
+5. **Save one `maps.pdf` per event with maps** (the course editor's
+   Export, or `GET /api/maps/<nameId>/maps.pdf`), to compare after.
+6. **Run it**, right after the deploy and before maps are edited:
+
+   ```bash
+   cd scripts/gcp && ./db-job.sh jobs/layout-flatten.js --tag <release> --env LAYOUT_FLATTEN_WRITE=yes
+   ```
+
+   The Cloud Run job keeps the environment it was last deployed with, so
+   after this step the job `<service>-db-layout-flatten` is defined as a
+   writing run. Run the dry-run command of step 4 once more when done
+   (it redeploys the job without `LAYOUT_FLATTEN_WRITE` and shows that
+   nothing is left), or delete the job, so that nobody executes a write
+   from the console by accident.
+
+   Each event is one transaction. While it runs, the event's maps, its
+   shared page objects and its overprint sizes are locked: an editor's
+   save waits for it. An event that fails is rolled back
+   whole and named, and the run goes on; the exit code is then 1. Run it
+   again after fixing the cause: events already done have nothing left.
+7. **Check.** Run the preflight again: `maps_by_form` shows `legacy: 0`
+   for every event (but for maps named as unreadable or without a
+   template). Print `maps.pdf` per event again and compare with step 5.
+   A venue box that holds an event gets the new rows at its next refresh;
+   a box on an image from before slice K must be checked out again on the
+   new image (11 §5 risk 5).
+
+Locally, and inside the image:
+
+```bash
+pnpm layout:flatten --dry-run
+pnpm layout:flatten --event <nameId>
+docker exec <api> node packages/api/dist/cli/layout-flatten.js --dry-run
+```
+
+Without `--event` the run takes every live event that has maps. A
+removed event is flattened only when it is named. The command refuses to
+run on a venue box (`NODE_ROLE=venue`): a box's rows are the cloud's
+mirror.
+
+## Reading the dry run
+
+One block per event, then a summary line:
+
+```
+event vinterserien "Vinterserien" (dry run)
+  maps: 5 to convert, 1 with a layout of its own already
+  shared set 1: A4-portrait, 3 objects, on every course, All controls; from maps 1, 2, 3, 5
+  copied: map 4 "Blå A3", 1 object: the only map with these objects on its paper
+  would write: 5 maps, 3 shared objects
+layout-flatten dry run: 1 event, nothing written, 0 failed, 0 maps unreadable
+```
+
+| Line | Meaning | What to do |
+|---|---|---|
+| `maps:` | How many maps are converted, already have their own layout, have no template, or cannot be read | Unreadable maps: repair or delete, run again |
+| `shared set n:` | One template's objects become shared page objects: the paper, how many, which maps draw them ("every course" also reaches courses added later), and the maps they came from | Nothing |
+| `copied:` | A map keeps its template's objects as its own, with the reason | Nothing; the objects can be shared by hand later (*Drawn with*) |
+| `order changed:` | A copied map already drew shared objects; its template's objects are now above them | Look at that map's page after the run |
+| `left as it is:` | A map without a template, or one that cannot be read | A map without a template that "holds objects or overrides" is refused by the later guard: give it a layout or delete it |
+| `overprint sizes:` | The sizes became the event's, or the maps differ and each keeps its own, or the converted maps agree but a map that is left can still print without those sizes (as itself, or for a class with a stored scale or template), or the event had sizes already | Mixed sizes: a map that keeps its own says so in Layout mode's Paper section. Held for a left map: repair or delete that map; the sizes stay on the maps until the action that drops them (from K7) |
+| `purple:` | A template had a purple of its own, which is not kept | Nothing: it never printed |
+| `class override stops applying:` | Classes that had their own print scale or template and print their course's maps (no map of their own for the course they run that can print) | Tell the organiser: the class prints its course's map. A course can have a second layout (from K7) |
+| `images:` | The graphics the pages draw. One that is another event's or missing draws nothing today either | Replace the image in Layout mode if it matters |
+| `unused templates with objects` | Templates no map is laid out with. They go with the old tables | Save one to the club's library first if it is worth keeping |
+| `still refused by the guard…` | What the release that stops reading the old columns will refuse to start on | Decide before that release (maps without a template that hold data, unreadable maps, class overrides, class maps) |
+
+Exit codes: 0, every event went through and every map could be read; 1,
+an event failed or a map is unreadable (a dry run too); 2, bad arguments.
+
+## Rollback
+
+Until the old columns are dropped (K-drop), rolling back is deploying the
+previous image. Nothing the flatten writes is read by it, and nothing it
+reads is written by the flatten: every map opens and prints as it did
+before the run. Furniture that was lifted is still on its template, so
+the old image draws it as before. Shared page objects, an event's
+overprint sizes and edits made after the deploy are not seen by an image
+from before the row that added them (11 §5 risk 2).
+
+Rolling the *data* back (making a flat row legacy again) is not a
+command: restore the backup of step 3, or set `layout` to NULL on the
+rows and delete the `page_objects` rows the run made, by hand, which
+loses every edit made since.
+
+## For the release note of the release that carries the flatten
+
+- The flatten is a manual step, run once after the deploy (the steps
+  above), before maps are edited.
+- A class's stored print override stops applying (above); the dry run
+  lists the classes.
+- A venue box is checked out again after the flatten on an image from
+  before slice K.
+- A tab open from before the release must be reloaded.
+
+## Verified path
+
+The flatten is exercised by
+`packages/api/src/__tests__/integration/layout-flatten.test.ts` on events
+with every legacy shape and the reasons for a copy that data can hold
+(all but a map no scope can name and a full `z` range, which the unit
+tests cover): the print job of
+every map is equal before and after (but for the two cases above, which
+are asserted as they are), the
+old columns, templates and classes are byte-equal, a second run changes
+nothing, a dry run writes nothing, an event that fails is rolled back
+alone, and the CLI and the preflight are run as processes.
+`packages/api/src/__tests__/layout-flatten-print.test.ts` carries the plan
+out on 2 000 generated events and compares each map with the print's own
+rules. The production
+survey of 2026-12-08 (11 §5) found only the plain case on the club's
+instance: eleven maps, two or three shared sets, no class override, no
+class map, no setter map of one course, default sizes.

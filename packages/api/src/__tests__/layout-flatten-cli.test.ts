@@ -1,0 +1,110 @@
+/**
+ * `layout-flatten`'s arguments and what it prints (slice K, K16a; docs/migrations/2026-layout-model.md "Reading
+ * the dry run"): the pure half of the CLI.
+ */
+import { describe, expect, it } from "vitest";
+import type { FlattenEventReport, FlattenRun } from "../course-maps/flatten-run.js";
+import { flattenExitCode, formatFlattenEvent, formatFlattenSummary, parseFlattenArgs } from "../cli/layout-flatten-args.js";
+
+const report = (over: Partial<FlattenEventReport> = {}): FlattenEventReport => ({
+  event: { nameId: "vinterserien", name: "Vinterserien", removed: false },
+  dryRun: true,
+  courseNames: { c1: "Blå", c2: "Röd" },
+  plan: {
+    rows: [
+      { id: "m1", seq: 1, name: "Blå", kind: "course", form: "flatten", templateObjects: 2, set: 0 },
+      { id: "m2", seq: 2, name: "Röd", kind: "course", form: "flatten", templateObjects: 2, set: 0 },
+      { id: "m3", seq: 3, name: "Röd A3", kind: "course", form: "flatten", templateObjects: 1, copy: "single", reordered: 2, purpleDropped: true, ownSizes: true },
+      { id: "m4", seq: 4, name: "Alla", kind: "all_controls", form: "flat" },
+      { id: "m5", seq: 5, name: "Utan mall", kind: "course", form: "noTemplate", holdsData: true },
+      { id: "m6", seq: 6, name: "Trasig", kind: "course", form: "unreadable", why: "printScale: Too big: expected number to be <=100000" },
+      { id: "m7", seq: 7, name: "Utsättare 1", kind: "setter", form: "flatten", templateObjects: 0, showNames: true },
+    ],
+    shared: [{ paper: "A4-portrait", scope: { courses: ["c1", "c2"], allControls: true }, objects: [{ object: {} as never, z: -2 }, { object: {} as never, z: -1 }], rows: [1, 2] }],
+    overprint: { outcome: "mixed", set: null },
+  },
+  classOverrides: [{ name: "D21", printScale: 4000, ownTemplate: true }, { name: "H16", printScale: null, ownTemplate: true }],
+  images: [{ graphicId: 12, home: "event", objects: 3 }, { graphicId: 40, home: "otherEvent", objects: 1 }, { graphicId: 41, home: "missing", objects: 1 }, { graphicId: 7, home: "club", objects: 2 }],
+  unusedTemplates: [{ name: "Gammal", objects: 3 }],
+  blocked: { maps: [5, 6], classOverrides: 2, classMaps: 0 },
+  written: { maps: 0, pageObjects: 0, overprint: false },
+  ...over,
+});
+
+describe("layout-flatten arguments", () => {
+  it("reads --dry-run and --event, in either form", () => {
+    expect(parseFlattenArgs([])).toEqual({ ok: true, value: { event: null, dryRun: false } });
+    expect(parseFlattenArgs(["--dry-run", "--event", "vinterserien"])).toEqual({ ok: true, value: { event: "vinterserien", dryRun: true } });
+    expect(parseFlattenArgs(["--event=vinterserien"])).toEqual({ ok: true, value: { event: "vinterserien", dryRun: false } });
+  });
+
+  it("refuses what it does not know and an --event without a name", () => {
+    expect(parseFlattenArgs(["--event"])).toEqual({ ok: false, error: "--event needs an event nameId" });
+    expect(parseFlattenArgs(["--force"])).toEqual({ ok: false, error: "unknown argument: --force" });
+    expect(parseFlattenArgs(["vinterserien"])).toEqual({ ok: false, error: "unknown argument: vinterserien" });
+    // A second event would be dropped silently; the run is for one event or for all.
+    expect(parseFlattenArgs(["--event", "a", "--event=b"])).toEqual({ ok: false, error: "--event may be given once" });
+  });
+});
+
+describe("what layout-flatten prints", () => {
+  it("an event's dry run: every map by what happens to it, each shared set, each copy with its reason, sizes, classes, images, what stays refused", () => {
+    expect(formatFlattenEvent(report())).toEqual([
+      'event vinterserien "Vinterserien" (dry run)',
+      "  maps: 4 to convert, 1 with a layout of its own already, 1 without a template, 1 unreadable",
+      "  shared set 1: A4-portrait, 2 objects, on Blå, Röd, All controls; from maps 1, 2",
+      '  copied: map 3 "Röd A3", 1 object: the only map with these objects on its paper',
+      '  order changed: map 3 "Röd A3": its template\'s objects are now above the 2 shared objects it draws',
+      '  left as it is: map 5 "Utan mall" has no template (it holds objects or overrides)',
+      '  left as it is: map 6 "Trasig": its stored layout cannot be read (printScale: Too big: expected number to be <=100000)',
+      "  overprint sizes: the maps differ; 1 map keeps sizes of its own",
+      "  purple: 1 map had a purple of its own, which is not kept",
+      "  Show names carried on 1 setter map",
+      "  class override stops applying: D21 (scale 1:4000, own template), H16 (own template)",
+      "  images: 2 graphics drawn (1 the event's, 1 the club's); graphic 40 is another event's and draws nothing; graphic 41 is missing and draws nothing",
+      '  unused templates with objects (they go with the old tables): "Gammal" (3)',
+      "  still refused by the guard of the release that stops reading the old columns: maps 5, 6; 2 class overrides",
+      "  would write: 4 maps, 2 shared objects",
+    ]);
+  });
+
+  it("a run that wrote, an event with nothing to do, a failed event", () => {
+    const wrote = formatFlattenEvent(report({ dryRun: false, written: { maps: 4, pageObjects: 2, overprint: true } }));
+    expect(wrote[0]).toBe('event vinterserien "Vinterserien"');
+    expect(wrote.at(-1)).toBe("  written: 4 maps, 2 shared objects, the event's overprint sizes");
+
+    const done = formatFlattenEvent(
+      report({
+        event: { nameId: "gammal", name: "Gammal", removed: true },
+        dryRun: false,
+        plan: { rows: [{ id: "m1", seq: 1, name: "Blå", kind: "course", form: "flat" }], shared: [], overprint: { outcome: "default", set: null } },
+        classOverrides: [],
+        images: [],
+        unusedTemplates: [],
+        blocked: { maps: [], classOverrides: 0, classMaps: 0 },
+      }),
+    );
+    expect(done).toEqual(['event gammal "Gammal" (removed)', "  maps: 0 to convert, 1 with a layout of its own already", "  nothing to do"]);
+
+    const moved = formatFlattenEvent(report({ plan: { rows: [], shared: [{ paper: "A3-landscape", scope: { courses: "all", setter: true }, objects: [{ object: {} as never, z: 0 }], rows: [9] }], overprint: { outcome: "moved", set: { circle: 1.2, number: 1.5 } } } }));
+    expect(moved).toContain("  shared set 1: A3-landscape, 1 object, on every course, the setter maps; from map 9");
+    expect(moved).toContain("  overprint sizes: every map had the same, which become the event's (circle 120 %, line 100 %, number 150 %)");
+
+    expect(formatFlattenEvent(report({ plan: undefined, error: "deadlock detected", dryRun: false }))).toEqual(['event vinterserien "Vinterserien"', "  FAILED, nothing of this event was changed: deadlock detected"]);
+  });
+
+  it("sizes held for a map that is left: the line says why the maps keep them", () => {
+    const base = report();
+    const lines = formatFlattenEvent({ ...base, plan: { ...base.plan!, overprint: { outcome: "leftMap", set: null } } });
+    expect(lines).toContain("  overprint sizes: the converted maps have the same, but a map that is left as it is can still print without them; 1 map keeps sizes of its own");
+  });
+
+  it("the summary and the exit code: 0 clean, 1 when an event failed or a map could not be read", () => {
+    const run = (over: Partial<FlattenRun> = {}): FlattenRun => ({ events: [report({ dryRun: false, written: { maps: 4, pageObjects: 2, overprint: false } }), report({ dryRun: false, written: { maps: 1, pageObjects: 0, overprint: true } })], failed: 0, unreadable: 0, ...over });
+    expect(formatFlattenSummary(run(), false)).toBe("layout-flatten done: 2 events, 5 maps converted, 2 shared objects made, 1 event given overprint sizes, 0 failed, 0 maps unreadable");
+    expect(formatFlattenSummary(run({ failed: 1, unreadable: 2 }), true)).toBe("layout-flatten dry run: 2 events, nothing written, 1 failed, 2 maps unreadable");
+    expect(flattenExitCode(run())).toBe(0);
+    expect(flattenExitCode(run({ failed: 1 }))).toBe(1);
+    expect(flattenExitCode(run({ unreadable: 1 }))).toBe(1);
+  });
+});
