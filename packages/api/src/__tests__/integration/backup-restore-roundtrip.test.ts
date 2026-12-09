@@ -44,6 +44,11 @@ let sourceIngestSeqs: string[];
 
 type Snapshot = Record<string, unknown[]>;
 
+/** A graphic id no database has: a club graphic the backup does not carry. */
+const UNKNOWN_GRAPHIC = 987654321012;
+/** psql's warnings from the first restore's phases. */
+let restoreStderr = "";
+
 /** Columns the restore renumbers from the target's sequences (restore.ts FRESH_COLUMNS, graphics). */
 const RENUMBERED: Record<string, string[]> = { graphics: ["id"], tracks: ["id"], routes: ["id"], journal: ["ingest_seq"], map_files: ["id"] };
 
@@ -76,6 +81,9 @@ async function snapshot(eventId: bigint): Promise<Snapshot> {
       const row: Record<string, unknown> = { ...j };
       for (const c of RENUMBERED[t] ?? []) delete row[c];
       if (t === "map_templates" || t === "course_maps") row.objects = byGraphicName(row.objects, graphicNames);
+      // A sheet's own layout (K4b) draws graphics in `layout.objects`.
+      const layout = t === "course_maps" ? (row.layout as { objects?: unknown } | null) : null;
+      if (layout) row.layout = { ...layout, objects: byGraphicName(layout.objects, graphicNames) };
       if (t === "course_objects") row.props = byGraphicName(row.props, graphicNames);
       return row;
     });
@@ -123,6 +131,21 @@ beforeAll(async () => {
   const klass = await one(`INSERT INTO oxygen.classes (event_id, name, course_id, sheet_template_id) VALUES ($1, 'H21', $2::uuid, $3::uuid) RETURNING id`, e, course.id, template.id);
   await one(`INSERT INTO oxygen.class_course_pools (class_id, course_id) VALUES ($1::uuid, $2::uuid) RETURNING class_id AS id`, klass.id, variant.id);
   await one(`INSERT INTO oxygen.course_maps (event_id, name, course_id, template_id, class_id, objects) VALUES ($1, 'A map', $2::uuid, $3::uuid, $4::uuid, $5::jsonb) RETURNING id`, e, course.id, template.id, klass.id, drawn);
+  // A map with its own layout (`course_maps.layout`, K4b): it keeps its
+  // template as an anchor, and its layout draws the logo, a graphic
+  // nothing else draws, and a club graphic this database does not have.
+  const stamp = await one(`INSERT INTO oxygen.graphics (event_id, name, mime, data, size_bytes) VALUES ($1, 'stamp', 'image/png', '\\x89504e4701'::bytea, 5) RETURNING id::text AS id`, e);
+  const ownLayout = JSON.stringify({
+    paper: "A4",
+    orientation: "portrait",
+    objects: [
+      { kind: "image", graphicId: Number(logo.id), x: 1 },
+      { kind: "image", graphicId: Number(stamp.id), x: 2 },
+      { kind: "image", graphicId: UNKNOWN_GRAPHIC, x: 3 },
+      { kind: "text", text: "graphicId" },
+    ],
+  });
+  await one(`INSERT INTO oxygen.course_maps (event_id, name, course_id, template_id, objects, layout) VALUES ($1, 'Own layout', $2::uuid, $3::uuid, $4::jsonb, $5::jsonb) RETURNING id`, e, variant.id, template.id, drawn, ownLayout);
   const readout = await one(`INSERT INTO oxygen.card_readouts (event_id, card_no, punches) VALUES ($1, 500123, '[{"code":31,"time":3600}]'::jsonb) RETURNING id`, e);
   const card = await one(`INSERT INTO oxygen.cards (event_id, card_no, readout_id) VALUES ($1, 500123, $2::uuid) RETURNING id`, e, readout.id);
   const runner = await one(`INSERT INTO oxygen.runners (event_id, name, club_name, card_id, class_id, course_id) VALUES ($1, 'Anna "A" Berg, jr', $5, $2::uuid, $3::uuid, $4::uuid) RETURNING id`, e, card.id, klass.id, course.id, "OK Linné\n--- runners ---");
@@ -214,7 +237,7 @@ describe("the dump against the schema", () => {
 
 describe("runRestore", () => {
   it("restores every row of the lost event under a new id", async () => {
-    const result = runRestore(dump);
+    const result = runRestore(dump, { onPhase: (_label, stderr) => (restoreStderr += stderr) });
     restoredId = result.eventId;
     expect(restoredId).not.toBe(src.eventId);
     const after = await snapshot(restoredId);
@@ -249,14 +272,38 @@ describe("runRestore", () => {
   });
 
   it("renumbers the graphics, and the layout JSON draws the new ids", async () => {
-    const [g] = await prisma().$queryRawUnsafe<{ id: string }[]>(`SELECT id::text AS id FROM oxygen.graphics WHERE event_id = $1`, restoredId);
+    const [g] = await prisma().$queryRawUnsafe<{ id: string }[]>(`SELECT id::text AS id FROM oxygen.graphics WHERE event_id = $1 AND name = 'logo'`, restoredId);
     const [t] = await prisma().$queryRawUnsafe<{ objects: { graphicId?: number }[] }[]>(`SELECT objects FROM oxygen.map_templates WHERE event_id = $1`, restoredId);
     const [o] = await prisma().$queryRawUnsafe<{ props: { graphicId?: number } }[]>(`SELECT props FROM oxygen.course_objects WHERE event_id = $1 AND kind = 'image'`, restoredId);
     expect(t.objects[0].graphicId).toBe(Number(g.id));
     expect(o.props.graphicId).toBe(Number(g.id));
     // The dumped id is not reused: another database may hold it.
-    const dumped = splitBackupSections(dump).get("graphics")!.split("\n")[1].split(",")[0];
-    expect(g.id).not.toBe(dumped);
+    const dumped = splitBackupSections(dump).get("graphics")!.split("\n").slice(1).map((l) => l.split(",")[0]);
+    expect(dumped).not.toContain(g.id);
+  });
+
+  it("rewrites the graphics a map's own layout draws, and leaves a legacy row's layout NULL (K4b)", async () => {
+    const db = prisma();
+    const graphics = await db.$queryRawUnsafe<{ id: string; name: string }[]>(`SELECT id::text AS id, name FROM oxygen.graphics WHERE event_id = $1`, restoredId);
+    const idOf = (name: string) => Number(graphics.find((g) => g.name === name)!.id);
+    const [own] = await db.$queryRawUnsafe<{ layout: { paper: string; objects: { kind: string; graphicId?: number; text?: string }[] }; objects: { graphicId?: number }[]; template_id: string | null }[]>(
+      `SELECT layout, objects, template_id::text AS template_id FROM oxygen.course_maps WHERE event_id = $1 AND name = 'Own layout'`, restoredId,
+    );
+    expect(own.layout.paper).toBe("A4");
+    expect(own.layout.objects.map((o) => o.graphicId)).toEqual([idOf("logo"), idOf("stamp"), UNKNOWN_GRAPHIC, undefined]);
+    expect(own.layout.objects[3]).toEqual({ kind: "text", text: "graphicId" });
+    // The frozen objects of the same row are rewritten too, and the anchor is kept.
+    expect(own.objects[0].graphicId).toBe(idOf("logo"));
+    expect(own.template_id).not.toBeNull();
+    // The stamp is drawn nowhere else, and got a new id like the logo.
+    const dumped = splitBackupSections(dump).get("graphics")!.split("\n").slice(1).map((l) => l.split(",")[0]);
+    expect(dumped).not.toContain(String(idOf("stamp")));
+    // A legacy row stays one: SQL NULL, not a JSON null.
+    const [{ n }] = await db.$queryRawUnsafe<{ n: number }[]>(`SELECT count(*)::int AS n FROM oxygen.course_maps WHERE event_id = $1 AND name = 'A map' AND layout IS NULL`, restoredId);
+    expect(n).toBe(1);
+    // The dump carries the column, and the restore names the graphic it could not find.
+    expect(splitBackupSections(dump).get("course_maps")!.split("\n")[0].split(",")).toContain("layout");
+    expect(restoreStderr).toMatch(new RegExp(`the layout draws graphics this database does not have[^\\n]*${UNKNOWN_GRAPHIC}`));
   });
 
   it("refuses to restore over the event a second time", () => {
