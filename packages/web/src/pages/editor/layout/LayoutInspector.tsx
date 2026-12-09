@@ -12,7 +12,7 @@
 
 import type { ReactNode } from "react";
 import { useTranslation } from "react-i18next";
-import type { CourseMapObject, MapFillMode, MapTemplateSettings, SharedPageObject } from "@oxygen/shared";
+import type { CourseMapObject, MapFillMode, MapTemplateSettings, PageObjectScope, SharedPageObject } from "@oxygen/shared";
 import { fillModePatch } from "../../../lib/map-layout-editor";
 import { StyleFields } from "../StyleFields";
 import { TransformButtons, type TransformOp } from "../TransformButtons";
@@ -21,7 +21,8 @@ import { InspectorSection } from "../Inspector";
 import type { LayoutSelection, LayoutTarget, LayoutTool } from "./bindings";
 import { FILL_MODES, namesSheet, styleGeometryOf, styleShowOf, type EditorSheet, type LayoutSnapshot } from "./model";
 import { NumberField, TextField } from "./fields";
-import type { DrawnOn, PaperOfMap } from "./shared";
+import { firstShareScope, withAllCourses, withCourse, withMapKind, type DrawnOn, type PaperOfMap, type ScopeMap } from "./shared";
+import { ScopeEditor } from "../ScopeEditor";
 
 type T = ReturnType<typeof useTranslation<"editor">>["t"];
 
@@ -53,6 +54,21 @@ export function LayoutInspector(p: {
   shared: readonly SharedPageObject[];
   /** The selected shared object's maps (`drawnOn`), else null. */
   drawnOn: DrawnOn | null;
+  /**
+   * *Drawn with* for the selected object (K6b, §3): null when it has none (a template's view, a map that shares
+   * nothing, no edit right). `scope`: a shared object's, null for the map's own object.
+   */
+  drawnWith: {
+    map: ScopeMap;
+    scope: PageObjectScope<number> | null;
+    courses: readonly { id: number; name: string }[];
+    /** The scope would leave the object on no map: that box is disabled. */
+    leaves: (scope: PageObjectScope<number>) => boolean;
+    /** A share or an unshare is in flight. */
+    busy: boolean;
+  } | null;
+  /** *This map only* set (`"this"`), or the scope the boxes give. */
+  onDrawnWith: (next: "this" | PageObjectScope<number>) => void;
   lockedCount: number;
   issues: { code: string; message: string; objectId?: string }[];
   coarse: boolean;
@@ -226,6 +242,40 @@ export function LayoutInspector(p: {
           {o && (o.kind === "line" || o.kind === "path") && (
             <TransformButtons testIdPrefix="editor-layout-transform" onTransform={(op) => p.onTransform(o.id, op)} />
           )}
+          {o && p.drawnWith && (() => {
+            const w = p.drawnWith;
+            const scope = w.scope;
+            // An own object's first share: every course, and the map's own kind (`firstShareScope`).
+            const set = (next: PageObjectScope<number>) => p.onDrawnWith(next);
+            return (
+              <ScopeEditor
+                testId="editor-layout-drawn-with" legend={t("scope")} allLabel={t("scopeAll")} disabled={w.busy}
+                hideLists={!scope}
+                all={scope?.courses === "all"}
+                onAll={(on) => scope && set(withAllCourses(scope, on, w.map))}
+                allDisabled={!!scope && scope.courses === "all" && w.leaves(withAllCourses(scope, false, w.map))}
+                courses={w.courses}
+                pickedCourses={scope && scope.courses !== "all" ? scope.courses : []}
+                onCourse={(id) => scope && set(withCourse(scope, id))}
+                courseDisabled={(id) => !!scope && scope.courses !== "all" && scope.courses.includes(id) && w.leaves(withCourse(scope, id))}
+                before={(
+                  <label className="flex items-center gap-1.5 text-slate-600">
+                    <input type="checkbox" data-testid="editor-layout-drawn-with-this" checked={!scope}
+                      onChange={(e) => p.onDrawnWith(e.target.checked ? "this" : firstShareScope(w.map))} />
+                    {t("layoutDrawnWithThis")}
+                  </label>
+                )}
+                after={scope && (["allControls", "setter"] as const).map((kind) => (
+                  <label key={kind} className="flex items-center gap-1.5 text-slate-600">
+                    <input type="checkbox" data-testid={`editor-layout-drawn-with-${kind === "allControls" ? "all-controls" : "setter"}`} checked={scope[kind] === true}
+                      disabled={scope[kind] === true && w.leaves(withMapKind(scope, kind, false))}
+                      onChange={(e) => set(withMapKind(scope, kind, e.target.checked))} />
+                    {t(kind === "allControls" ? "layoutDrawnWithAllControls" : "layoutDrawnWithSetter")}
+                  </label>
+                ))}
+              />
+            );
+          })()}
           {o && p.drawnOn && (
             <p data-testid="editor-layout-drawn-on" data-drawn={p.drawnOn.drawn} data-total={p.drawnOn.total} className="text-[11px] text-slate-500">
               {t("layoutDrawnOn", { drawn: p.drawnOn.drawn, total: p.drawnOn.total })}
