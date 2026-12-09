@@ -5,7 +5,9 @@
  * are planned, the plan is carried out on the rows as data, and each map is resolved before and after with the
  * helpers the print job is built from (`layoutSourceOfRow`, `resolveMapLayout`, `sharedObjectsOfMapRow`,
  * `sheetObjects`, `sheetOverprintSizes`). The page, the objects in draw order, the sizes and Show names must be
- * the same, but for the one order change the plan names (`reordered`).
+ * the same, but for the one order change the plan names (`reordered`). That holds for a map the run leaves
+ * too (one whose layout no row may store still prints), and for a left map as a class with a stored template
+ * of its own prints it (`rowForClass`).
  *
  * The generator is seeded, so a failure names an event that can be made again.
  */
@@ -19,7 +21,9 @@ import {
   defaultMapAppearance,
   layoutSourceOfRow,
   ownLayoutOfRow,
+  paperKeyOf,
   resolveMapLayout,
+  rowForClass,
   sharedObjectsOfMapRow,
   sheetObjects,
   sheetOverprintSizes,
@@ -70,7 +74,9 @@ function printed(row: Row, pageObjects: readonly StoredPageObject[], overprint: 
   };
 }
 
-function randomEvent(seed: number): FlattenEventInput & { rows: Row[] } {
+type ClassTemplate = NonNullable<Parameters<typeof rowForClass>[1]["sheetTemplate"]>;
+
+function randomEvent(seed: number): FlattenEventInput & { rows: Row[]; classes: { courseId: string; template: ClassTemplate }[] } {
   const { next, pick } = random(seed);
   const use = Array.from({ length: 1 + Math.floor(next() * 4) }, () => pick(TEMPLATES));
   const courses = ["c1", "c2", "c3"].slice(0, Math.floor(next() * 4));
@@ -109,14 +115,18 @@ function randomEvent(seed: number): FlattenEventInput & { rows: Row[] } {
     const scope = { courses: next() < 0.4 ? ("all" as const) : courses.filter(() => next() < 0.5), ...(next() < 0.4 ? { allControls: true as const } : {}), ...(next() < 0.4 ? { setter: true as const } : {}) };
     pageObjects.push({ id: `0000-${i}`, seq: 100 + i, object: text(`p${i}`), scope, paper: pick(["A4-portrait", "A4-portrait", "A3-landscape"]), z: pick([0, 0, 1, -5, 999_999, -999_999, -999_998, 3]), version: 1n });
   }
-  return { rows, pageObjects, overprint: pick([{}, {}, {}, { circle: 2 }, null, { circle: 1 }]), courses };
+  const overprint = pick([{}, {}, {}, { circle: 2 }, null, { circle: 1 }]);
+  // Sometimes a class has a stored template of its own: it prints its course's maps that have no layout of their own through it.
+  const classes = courses.length > 0 && next() < 0.3 ? [{ courseId: pick(courses), template: pick(TEMPLATES) as unknown as ClassTemplate }] : [];
+  return { rows, pageObjects, overprint, courses, classes, classPapers: classes.map((c) => ({ courseId: c.courseId, paper: paperKeyOf(c.template) })) };
 }
 
 describe("the flatten's plan, carried out, prints what was printed (the print's own helpers; K16a)", () => {
-  it("2 000 random events: every map's page, objects in order, sizes and Show names are the same; only a map the plan names has another order", () => {
+  it("2 000 random events: every map's page, objects in order, sizes and Show names are the same, a left map's and a class's print of a left map included; only a map the plan names has another order", () => {
     const reasons = new Set<CopyReason>();
     let lifted = 0;
     let unwritable = 0;
+    let classPrints = 0;
     for (let seed = 1; seed <= 2000; seed++) {
       const input = randomEvent(seed);
       const plan = planEventFlatten(input);
@@ -140,13 +150,30 @@ describe("the flatten's plan, carried out, prints what was printed (the print's 
         } catch {
           // The print cannot read it: the plan must leave it.
         }
+        // A map the run leaves, as a class with its own stored template prints it: through that template.
+        if (p.form === "unreadable" || p.form === "noTemplate") {
+          for (const cls of input.classes) {
+            if (row.kind !== "course" || row.classId || row.courseId !== cls.courseId) continue;
+            const forClass = rowForClass(row, { name: "H21", printScale: null, sheetTemplate: cls.template }, false);
+            let classBefore: ReturnType<typeof printed>;
+            try {
+              classBefore = printed(forClass, input.pageObjects, input.overprint);
+            } catch {
+              continue;
+            }
+            expect(printed(forClass, [...input.pageObjects, ...made], overprintAfter), `${at}, for the class`).toEqual(classBefore);
+            classPrints++;
+          }
+        }
         if (before === null || row.template === null) {
           expect(["unreadable", "noTemplate"], at).toContain(p.form);
           continue;
         }
         if (p.form === "unreadable") {
-          // Prints today, but its layout is one no row may store (the template's scale): left and named.
+          // Prints today, but its layout is one no row may store (the template's scale): left and named, and
+          // it prints after the run what it printed before.
           expect(p.why, at).toMatch(/printScale/);
+          expect(printed(row, [...input.pageObjects, ...made], overprintAfter), `${at}, left as it is`).toEqual(before);
           unwritable++;
           continue;
         }
@@ -167,6 +194,7 @@ describe("the flatten's plan, carried out, prints what was printed (the print's 
     // The generator reaches what it is for: sets are made, rows are left for their scale, and every copy rule but the two that never fire.
     expect(lifted).toBeGreaterThan(200);
     expect(unwritable).toBeGreaterThan(20);
-    expect([...reasons].sort()).toEqual(["class", "courseNotNamed", "flatMap", "notShareable", "otherTemplate", "setterMapsDiffer", "setterOfCourse", "single", "unreadableMap", "zRange"]);
+    expect(classPrints).toBeGreaterThan(20);
+    expect([...reasons].sort()).toEqual(["class", "courseNotNamed", "flatMap", "noTemplateMap", "notShareable", "otherTemplate", "setterMapsDiffer", "setterOfCourse", "single", "unreadableMap", "zRange"]);
   });
 });

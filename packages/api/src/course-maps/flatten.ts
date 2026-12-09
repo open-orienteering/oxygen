@@ -141,7 +141,9 @@ export interface FlattenEventInput {
  * - `otherTemplate`: its course (or All controls) has another map on the same paper with other objects;
  * - `flatMap`: a map that already has its own layout, on the same paper, would draw them too;
  * - `setterMapsDiffer`: the event's setter maps are not all on these objects;
- * - `unreadableMap`: a map whose stored layout does not parse is on the same paper and would draw them too;
+ * - `unreadableMap`: a map that cannot be read is on the same paper and would draw them too: by its own
+ *   template's columns, or because a class that runs its course prints it through the class's stored template,
+ *   which is on this paper (a row that fails on its own template reads through the class's);
  * - `noTemplateMap`: a map of its course has no template, and a class that runs the course prints that map
  *   through the class's stored template, which is on this paper: it would draw them too;
  * - `courseNotNamed`: its course is removed or a variant's own, and the objects are not on every course;
@@ -200,7 +202,8 @@ export interface FlattenPlan {
   overprint: {
     /**
      * `default`: every map draws the IOF sizes. `moved`: every map had the same sizes of its own, which become
-     * the event's (`set`). `mixed`: the maps differ, each keeps its own. `eventHasSizes`: the event has sizes
+     * the event's (`set`). `mixed`: the maps differ, each keeps its own; also when a map the run leaves still
+     * prints and would follow the event's value (or a class prints it at sizes the plan does not know). `eventHasSizes`: the event has sizes
      * already (or a value that does not parse), which are left alone; a map with its own keeps them.
      */
     outcome: "default" | "moved" | "mixed" | "eventHasSizes";
@@ -213,8 +216,9 @@ const canonical = (v: unknown): string => JSON.stringify(v, (_k, x: unknown) => 
 
 type Readable = { row: FlattenRow; read: RowLayout; paper: string; flat: boolean };
 /**
- * A row a scope can reach: a readable one, one that does not parse but whose template names its paper, or a
- * course's map without a template, on the paper of the stored template of a class that runs the course.
+ * A row a scope can reach: a readable one, one that cannot be read but whose template names its paper, or a
+ * course's map the run leaves (without a template, or unreadable), on the paper of the stored template of a
+ * class that runs the course.
  */
 type Reachable = { row: FlattenRow; paper: string; why: CopyReason };
 
@@ -270,16 +274,23 @@ export function planEventFlatten(input: FlattenEventInput): FlattenPlan {
     }
   }
   const legacy = readable.filter((r) => !r.flat);
+  // A course's map the run leaves is still printed for a class that has a stored template of its own, through
+  // that template (`findClassRows`, `rowForClass`): on its paper, with its sizes.
+  const classPapers = input.classPapers ?? [];
+  const classCourses = new Set(classPapers.map((c) => c.courseId));
+  const printedByAClass = (row: FlattenRow, form: FlattenRowPlan["form"]) =>
+    (form === "noTemplate" || form === "unreadable") && row.kind === "course" && !row.classId && row.courseId !== null && classCourses.has(row.courseId);
   // A row that does not parse stays as it is; its template's columns still say which paper it is on, and a
   // shared set must not reach it (once repaired it would draw its template's objects and the set).
   const reachable: Reachable[] = [
     ...readable.map((r) => ({ row: r.row, paper: r.paper, why: (r.flat ? "flatMap" : "otherTemplate") as CopyReason })),
     ...input.rows.flatMap((row) => (plans.get(row.id)!.form === "unreadable" && row.template ? [{ row, paper: paperKeyOf(row.template), why: "unreadableMap" as CopyReason }] : [])),
-    ...input.rows.flatMap((row) =>
-      plans.get(row.id)!.form === "noTemplate" && row.kind === "course" && !row.classId
-        ? (input.classPapers ?? []).filter((c) => c.courseId === row.courseId).map((c) => ({ row, paper: c.paper, why: "noTemplateMap" as CopyReason }))
-        : [],
-    ),
+    ...input.rows.flatMap((row) => {
+      const form = plans.get(row.id)!.form;
+      if (!printedByAClass(row, form)) return [];
+      const why: CopyReason = form === "noTemplate" ? "noTemplateMap" : "unreadableMap";
+      return classPapers.filter((c) => c.courseId === row.courseId).map((c) => ({ row, paper: c.paper, why }));
+    }),
   ];
 
   // The courses "every course" is: those a scope can name that have a map of their own, in any form.
@@ -389,10 +400,25 @@ export function planEventFlatten(input: FlattenEventInput): FlattenPlan {
   }
 
   // Overprint sizes (11 §5 "Legacy constructs"; docs/course-layout.md §10).
+  // A map the run leaves can still print, and then its sizes count as any map's: one that follows the event
+  // would change with the event's value. That is a row that resolves today but whose layout no row may store
+  // (its sizes are its template's), and a row a class prints through the class's template (sizes the plan does
+  // not know: the value is then not moved).
   const sizes = readable.map((r) => ownSizesOf(r.read.layout));
+  let unknown = false;
+  for (const row of input.rows) {
+    const form = plans.get(row.id)!.form;
+    if (printedByAClass(row, form)) unknown = true;
+    if (form !== "unreadable" || isFlatRow(row)) continue;
+    try {
+      sizes.push(ownSizesOf(ownLayoutOfRow(row)));
+    } catch {
+      // It does not resolve, so it does not print.
+    }
+  }
   const current = input.overprint === null ? null : normaliseEventOverprint(input.overprint);
   const first = sizes[0] ?? null;
-  const one = legacy.length > 0 && first !== null && sizes.every((s) => s !== null && canonical(s) === canonical(first)) && eventOverprintSchema.safeParse(first).success;
+  const one = legacy.length > 0 && !unknown && first !== null && sizes.every((s) => s !== null && canonical(s) === canonical(first)) && eventOverprintSchema.safeParse(first).success;
   const outcome: FlattenPlan["overprint"]["outcome"] =
     current === null || Object.keys(current).length > 0 ? "eventHasSizes" : one ? "moved" : sizes.every((s) => s === null) ? "default" : "mixed";
   for (const r of legacy) {

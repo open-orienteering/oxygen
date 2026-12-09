@@ -40,8 +40,9 @@ For every legacy map of an event that has a template
   are **copied** into the map as its own. The dry run says which, and why.
 - Overprint sizes a template stored: when every map of the event has the
   same, they become the event's (`events.overprint`); when the maps
-  differ, each keeps its own. A template's purple is never kept (it
-  never printed).
+  differ, each keeps its own. They also stay on the maps when a map the
+  run leaves still prints and would follow the event's value. A
+  template's purple is never kept (it never printed).
 - Show names of a setter map moves from the row's overrides to its props.
 
 It writes `course_maps.layout`, `props` (Show names only) and `version`,
@@ -59,7 +60,8 @@ It leaves alone, and names:
   a template whose columns give a layout no map may store (a print scale
   above 1:100 000, a custom paper without both sizes). The line names the
   map and what it fails on. The run exits 1 while there is one. Repair
-  the row or the template, or delete the map, and run again.
+  the row or the template, or delete the map, and run again. A map left
+  for its template's columns still prints, exactly as before the run.
 
 **One print changes by design.** A class with a stored print override
 (its own scale or template, from before class layouts were retired) that
@@ -174,9 +176,9 @@ layout-flatten dry run: 1 event, nothing written, 0 failed, 0 maps unreadable
 | `copied:` | A map keeps its template's objects as its own, with the reason | Nothing; the objects can be shared by hand later (*Drawn with*) |
 | `order changed:` | A copied map already drew shared objects; its template's objects are now above them | Look at that map's page after the run |
 | `left as it is:` | A map without a template, or one that cannot be read | A map without a template that "holds objects or overrides" is refused by the later guard: give it a layout or delete it |
-| `overprint sizes:` | The sizes became the event's, or the maps differ and each keeps its own, or the event had sizes already | Mixed sizes: a map that keeps its own says so in Layout mode's Paper section |
+| `overprint sizes:` | The sizes became the event's, or the maps differ (or a left map would follow the event) and each keeps its own, or the event had sizes already | Mixed sizes: a map that keeps its own says so in Layout mode's Paper section |
 | `purple:` | A template had a purple of its own, which is not kept | Nothing: it never printed |
-| `class override stops applying:` | Classes that had their own print scale or template and no map of their own | Tell the organiser: the class prints its course's map. A course can have a second layout (from K7) |
+| `class override stops applying:` | Classes that had their own print scale or template and print their course's maps (no map of their own for the course they run that can print) | Tell the organiser: the class prints its course's map. A course can have a second layout (from K7) |
 | `images:` | The graphics the pages draw. One that is another event's or missing draws nothing today either | Replace the image in Layout mode if it matters |
 | `unused templates with objects` | Templates no map is laid out with. They go with the old tables | Save one to the club's library first if it is worth keeping |
 | `still refused by the guard…` | What the release that stops reading the old columns will refuse to start on | Decide before that release (maps without a template that hold data, unreadable maps, class overrides, class maps) |
@@ -213,7 +215,9 @@ loses every edit made since.
 
 The flatten is exercised by
 `packages/api/src/__tests__/integration/layout-flatten.test.ts` on events
-with every legacy shape and every reason for a copy: the print job of
+with every legacy shape and the reasons for a copy that data can hold
+(all but a map no scope can name and a full `z` range, which the unit
+tests cover): the print job of
 every map is equal before and after (but for the two cases above, which
 are asserted as they are), the
 old columns, templates and classes are byte-equal, a second run changes

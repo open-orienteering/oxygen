@@ -42,7 +42,7 @@ const COPY_REASON: Record<CopyReason, string> = {
   otherTemplate: "its course has another map on the same paper with other objects",
   flatMap: "a map that already has a layout of its own, on the same paper, would draw them too",
   setterMapsDiffer: "the event's setter maps do not all have these objects",
-  unreadableMap: "a map that cannot be read is on the same paper and would draw them too",
+  unreadableMap: "a map that cannot be read is on the same paper (its own template's, or a class's it is printed through) and would draw them too",
   noTemplateMap: "its course has a map without a template, which a class prints on this paper through the class's own template",
   courseNotNamed: "its course is removed or a variant, and the objects are not on every course",
   zRange: "no room under the event's shared objects",

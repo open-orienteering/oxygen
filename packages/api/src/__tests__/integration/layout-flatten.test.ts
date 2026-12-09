@@ -82,6 +82,29 @@ async function stored(ctx: TestEventContext) {
   };
 }
 
+// The command and the preflight job, run as processes.
+const api = resolve(__dirname, "../../..");
+const spawn = (command: string, args: string[], role = "") => {
+  const run = spawnSync(command, args, { cwd: api, env: { ...process.env, NODE_ROLE: role }, encoding: "utf8" });
+  return { status: run.status, lines: `${run.stdout}`.split("\n").filter(Boolean), stderr: run.stderr };
+};
+const cli = (...args: string[]) => spawn("npx", ["tsx", "src/cli/layout-flatten.ts", ...args]);
+/** The preflight's lines as label → rows, the rows of this event only where a row names an event. */
+const preflight = (nameId: string) => {
+  const run = spawn("node", [resolve(api, "../../scripts/gcp/jobs/layout-flatten-preflight.js")]);
+  expect(run.status).toBe(0);
+  expect(run.lines.filter((l) => / ERR /.test(l))).toEqual([]);
+  const out: Record<string, Record<string, unknown>[]> = {};
+  for (const line of run.lines) {
+    const at = line.indexOf(" ");
+    if (line.startsWith("──") || at < 0) continue;
+    const rows = JSON.parse(line.slice(at + 1)) as Record<string, unknown>[];
+    out[line.slice(0, at)] = rows.filter((r) => r.name_id === undefined || r.name_id === nameId);
+  }
+  return out;
+};
+
+
 afterAll(async () => {
   for (const ctx of events) await ctx.cleanup();
   await events[0]?.db.graphic.deleteMany({ where: { name: { endsWith: suffix } } });
@@ -303,11 +326,9 @@ describe("layout-flatten: the plain case, sizes, and which events a run takes (K
     // Shared before the run, on Grön alone: the furniture goes under it.
     await db.pageObject.create({ data: { eventId: ctx.eventId, object: text("k6", "shared before") as never, scope: { courses: [f.course("Grön").id] }, paper: "A4-portrait", z: 0 } });
     const seq = Object.fromEntries(Object.entries({ ...rows, redFlat }).map(([k, r]) => [k, r.seq]));
-    // A removed course's map is not printed by number; what it would draw is read from the row.
-    const printable = Object.entries(seq).filter(([k]) => k !== "struck").map(([, n]) => n);
-    const struck = async () => ownLayoutOfRow(await db.courseMap.findUniqueOrThrow({ where: { id: rows.struck.id }, include: { template: true } }));
+    // The removed course's map is printed by number like any map.
+    const printable = Object.values(seq);
     const before = await sheets(ctx, printable);
-    const struckBefore = await struck();
     const run = await runLayoutFlatten(db, { eventIds: [ctx.eventId], dryRun: false });
     expect(run).toMatchObject({ failed: 0, unreadable: 0 });
     const plan = run.events[0]!.plan!;
@@ -329,8 +350,7 @@ describe("layout-flatten: the plain case, sizes, and which events a run takes (K
     expect(drawn(after.get(seq.redFlat)!)).toEqual(["flat own"]);
     expect(drawn(after.get(seq.green)!)).toEqual(["main furniture", "main box", "shared before", "green own"]);
     expect(drawn(after.get(seq.setter2)!)).toEqual(["other furniture"]);
-    expect(await struck()).toEqual(struckBefore);
-    expect(texts(struckBefore.objects)).toEqual(["main furniture", "main box"]);
+    expect(drawn(after.get(seq.struck)!)).toEqual(["main furniture", "main box"]);
     // The map that had its own layout is as it was stored.
     expect((await db.courseMap.findUniqueOrThrow({ where: { id: redFlat.id } })).version).toBe(redFlat.version);
   }, 180_000);
@@ -380,6 +400,109 @@ describe("layout-flatten: the plain case, sizes, and which events a run takes (K
     expect(dry.events[0]!.plan).toEqual(run.events[0]!.plan);
     expect(run.events[0]!.written).toEqual({ maps: 1, pageObjects: 0, overprint: false });
     expect((await db.courseMap.findUniqueOrThrow({ where: { id: blue.id } })).layout).toBeNull();
+    // The preflight lists the template, so the operator sees it before the dry run does.
+    expect(preflight(ctx.event.nameId).template_columns).toEqual([{ name_id: ctx.event.nameId, name: "Far", print_scale: 150_000, paper: "A4", paper_width_mm: null, paper_height_mm: null }]);
+  }, 120_000);
+
+  it("a map the run leaves prints as before: the others' sizes are not made the event's while it would follow them", async () => {
+    const f = await fixture("left_sizes", ["Blå", "Röd"]);
+    const { db, ctx } = f;
+    const sized = await f.template("Sized", [text("title")], { settings: { ...settings, appearance: big } });
+    const far = await f.template("Far", [text("far")], { printScale: 150_000 });
+    const blue = await f.map("Blå", sized.id, { courseId: f.course("Blå").id });
+    const red = await f.map("Röd", far.id, { courseId: f.course("Röd").id });
+    const before = await sheets(ctx, [blue.seq, red.seq]);
+    const run = await runLayoutFlatten(db, { eventIds: [ctx.eventId], dryRun: false });
+    expect(run.events[0]!.plan!.rows.map((p) => p.form)).toEqual(["flatten", "unreadable"]);
+    expect(run.events[0]!.plan!.overprint).toEqual({ outcome: "mixed", set: null });
+    expect((await db.event.findUniqueOrThrow({ where: { id: ctx.eventId } })).overprint).toEqual({});
+    const after = await sheets(ctx, [blue.seq, red.seq]);
+    expect(after.get(blue.seq)).toBe(before.get(blue.seq));
+    expect(after.get(red.seq)).toBe(before.get(red.seq));
+  }, 120_000);
+
+  it("classes with a stored template: a left map they print keeps its page (no set names its course there), and the report names a class by the print's rule", async () => {
+    const f = await fixture("class_prints", ["Blå", "Röd", "Gul"]);
+    const { db, ctx } = f;
+    const main = await f.template("Main", [text("title", "main furniture")]);
+    const own = await f.template("Class", [text("k", "class furniture")]);
+    // On A3, so that it is the class's template (A4) that puts Röd's unreadable map on Main's paper.
+    const far = await f.template("Far", [text("far", "far furniture")], { printScale: 150_000, paper: "A3", orientation: "landscape", settings: { ...settings, mapFrame: { x: 8, y: 8, width: 404, height: 281 } } });
+    const blue = await f.map("Blå", main.id, { courseId: f.course("Blå").id });
+    await f.map("Blå utan mall", null, { courseId: f.course("Blå").id, sortOrder: 3 });
+    const red = await f.map("Röd", main.id, { courseId: f.course("Röd").id });
+    await f.map("Röd trasig", far.id, { courseId: f.course("Röd").id, sortOrder: 3 });
+    const yellow = await f.map("Gul", main.id, { courseId: f.course("Gul").id });
+    const cls = (name: string, course: string, data: Record<string, unknown>) => db.class.create({ data: { eventId: ctx.eventId, name, courseId: f.course(course).id, ...data } });
+    // H21 runs Blå and D21 runs Röd, each with a stored template of its own on A4: they print their course's left map through it.
+    const h21 = await cls("H21", "Blå", { sheetTemplateId: own.id });
+    const d21 = await cls("D21", "Röd", { sheetTemplateId: own.id });
+    // H16 runs Gul with a stored scale and has an old row, but for Blå: the print does not use it. D16 runs Gul and has an old row for Gul that cannot print.
+    const h16 = await cls("H16", "Gul", { printScale: 5000 });
+    const d16 = await cls("D16", "Gul", { printScale: 4000 });
+    await f.map("Blå H16", main.id, { courseId: f.course("Blå").id, classId: h16.id });
+    await f.map("Gul D16", null, { courseId: f.course("Gul").id, classId: d16.id });
+    // D10 runs Gul with a stored scale and an old row of its own for Gul that prints: its override is not what the flatten ends.
+    const d10 = await cls("D10", "Gul", { printScale: 3000 });
+    await f.map("Gul D10", main.id, { courseId: f.course("Gul").id, classId: d10.id });
+    /** Every sheet a class prints, as what each draws. */
+    const classSheets = async (classSeq: number) => {
+      const event = await db.event.findUniqueOrThrow({ where: { id: ctx.eventId } });
+      const { job } = await buildPrintJob(db, event, { classes: String(classSeq) }, { graphicBytes: false });
+      return (job.sheets as { objects: CourseMapObject[] }[]).map((s) => texts(s.objects));
+    };
+    const before = { h21: await classSheets(h21.seq), d21: await classSheets(d21.seq) };
+    // Through the class's template both of the course's maps print, the left one too.
+    expect(before.h21).toEqual([["class furniture"], ["class furniture"]]);
+    expect(before.d21).toEqual([["class furniture"], ["class furniture"]]);
+    const pre = preflight(ctx.event.nameId);
+    expect(pre.class_overrides_without_map!.map((c) => c.class)).toEqual(["D16", "D21", "H16", "H21"]);
+
+    const run = await runLayoutFlatten(db, { eventIds: [ctx.eventId], dryRun: false });
+    const plan = run.events[0]!.plan!;
+    const of = (name: string) => plan.rows.find((p) => p.name === name)!;
+    // Main's furniture would be on every course; Blå and Röd each have a left map a class prints on A4, so only Gul's is left, alone.
+    expect(plan.shared).toEqual([]);
+    expect(["Blå", "Blå utan mall", "Röd", "Röd trasig", "Gul"].map((n) => [of(n).form, of(n).copy ?? null])).toEqual([
+      ["flatten", "noTemplateMap"], ["noTemplate", null], ["flatten", "unreadableMap"], ["unreadable", null], ["flatten", "single"],
+    ]);
+    // The left maps print for their classes what they printed; the converted map prints as the course's (the override stops applying, as reported).
+    expect((await classSheets(h21.seq))[1]).toEqual(before.h21[1]);
+    expect((await classSheets(d21.seq))[1]).toEqual(before.d21[1]);
+    expect((await classSheets(h21.seq))[0]).toEqual(["main furniture"]);
+    expect(run.events[0]!.classOverrides.map((c) => c.name)).toEqual(["H21", "D21", "H16", "D16"]);
+    expect([blue.seq, red.seq, yellow.seq].every((n) => plan.rows.find((p) => p.seq === n)!.form === "flatten")).toBe(true);
+  }, 180_000);
+
+  it("the event's sizes are read under a lock: a change of them that is being saved is waited for, and kept", async () => {
+    const f = await fixture("sizes_lock", ["Blå", "Röd"]);
+    const { db, ctx } = f;
+    const sized = await f.template("Sized", [text("title")], { settings: { ...settings, appearance: big } });
+    await f.map("Blå", sized.id, { courseId: f.course("Blå").id });
+    await f.map("Röd", sized.id, { courseId: f.course("Röd").id });
+    // Someone sets the event's sizes; the transaction is open while the flatten starts.
+    let saved!: () => void;
+    const holding = new Promise<void>((done) => (saved = done));
+    let commit!: () => void;
+    const gate = new Promise<void>((go) => (commit = go));
+    const other = db.$transaction(
+      async (tx) => {
+        await tx.event.update({ where: { id: ctx.eventId }, data: { overprint: { circle: 2 } } });
+        saved();
+        await gate;
+      },
+      { timeout: 30_000 },
+    );
+    await holding;
+    const flatten = runLayoutFlatten(db, { eventIds: [ctx.eventId], dryRun: false });
+    const first = await Promise.race([flatten.then(() => "done"), new Promise((r) => setTimeout(() => r("waiting"), 1500))]);
+    expect(first).toBe("waiting");
+    commit();
+    await other;
+    const run = await flatten;
+    // It planned with the value that was saved: the event has sizes, so nothing is moved over them.
+    expect(run.events[0]!.plan!.overprint).toEqual({ outcome: "eventHasSizes", set: null });
+    expect((await db.event.findUniqueOrThrow({ where: { id: ctx.eventId } })).overprint).toEqual({ circle: 2 });
   }, 120_000);
 
   it("an event that fails is rolled back whole and the run goes on with the next", async () => {
@@ -435,27 +558,6 @@ describe("layout-flatten: the plain case, sizes, and which events a run takes (K
 });
 
 describe("layout-flatten as it is run: the CLI and the preflight job (K16a)", () => {
-  const api = resolve(__dirname, "../../..");
-  const spawn = (command: string, args: string[], role = "") => {
-    const run = spawnSync(command, args, { cwd: api, env: { ...process.env, NODE_ROLE: role }, encoding: "utf8" });
-    return { status: run.status, lines: `${run.stdout}`.split("\n").filter(Boolean), stderr: run.stderr };
-  };
-  const cli = (...args: string[]) => spawn("npx", ["tsx", "src/cli/layout-flatten.ts", ...args]);
-  /** The preflight's lines as label → rows, the rows of this event only where a row names an event. */
-  const preflight = (nameId: string) => {
-    const run = spawn("node", [resolve(api, "../../scripts/gcp/jobs/layout-flatten-preflight.js")]);
-    expect(run.status).toBe(0);
-    expect(run.lines.filter((l) => / ERR /.test(l))).toEqual([]);
-    const out: Record<string, Record<string, unknown>[]> = {};
-    for (const line of run.lines) {
-      const at = line.indexOf(" ");
-      if (line.startsWith("──") || at < 0) continue;
-      const rows = JSON.parse(line.slice(at + 1)) as Record<string, unknown>[];
-      out[line.slice(0, at)] = rows.filter((r) => r.name_id === undefined || r.name_id === nameId);
-    }
-    return out;
-  };
-
   it("the preflight before and after, a dry run, the run, and a run with nothing left", async () => {
     const f = await fixture("cli", ["Blå", "Röd"]);
     const { db, ctx } = f;
@@ -528,7 +630,7 @@ describe("layout-flatten as it is run: the CLI and the preflight job (K16a)", ()
     expect(last.blocked_for_k18_class_overrides).toEqual([{ name_id: nameId, classes: 1 }]);
   }, 240_000);
 
-  it("refuses before it reads anything: on a venue box, an event that is not there, an argument it does not know (exit 2)", async () => {
+  it("refuses and writes nothing: on a venue box, an event that is not there, an argument it does not know (exit 2)", async () => {
     const f = await fixture("refused", ["Blå"]);
     const main = await f.template("Main", [text("title")]);
     await f.map("Blå", main.id, { courseId: f.course("Blå").id });

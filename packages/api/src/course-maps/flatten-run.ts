@@ -154,7 +154,7 @@ export interface FlattenRun {
   events: FlattenEventReport[];
   /** Events whose transaction failed. */
   failed: number;
-  /** Maps left as they are because their stored JSON does not parse. */
+  /** Maps left as they are because their stored values cannot be read (JSON that does not parse, a layout no row may store). */
   unreadable: number;
 }
 
