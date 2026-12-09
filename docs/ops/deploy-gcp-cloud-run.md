@@ -234,6 +234,10 @@ scripts/gcp/db-job.sh my-script.js --env KEY=VALUE   # extra env for the script
 
 It prints the script's output from this execution's log. Scripts in
 `scripts/gcp/jobs/` are read-only unless they say otherwise.
+`jobs/layout-flatten.js` is the one that writes: it runs the image's
+`layout-flatten` command, as a dry run unless it is given
+`--env LAYOUT_FLATTEN_WRITE=yes`
+(`docs/migrations/2026-layout-model.md`).
 
 ## Competition runbook
 

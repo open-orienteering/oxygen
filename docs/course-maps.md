@@ -165,7 +165,9 @@ whole document, nothing inherited:
 - **Nothing in the product writes `layout` before K7**: the editor still
   saves the fields form, and the creators (`courseMap.create`,
   `autoSheets`, `setterMaps`, `ensureAllControlsSheet`) still make legacy
-  rows (K7a). The flatten of existing rows is K16.
+  rows (K7a). Existing rows are made flat by `layout-flatten` (K16a;
+  `course-layout.md` §6 "Carrying existing rows over",
+  `docs/migrations/2026-layout-model.md`), which an operator runs once.
 - **Off the cloud** (K4b) the column goes wherever the row goes, as it
   is: the venue checkout and the lease-time refresh carry it verbatim
   (a flat row arrives flat, a legacy row with SQL NULL), and the

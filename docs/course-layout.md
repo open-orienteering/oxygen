@@ -506,9 +506,10 @@ edited. `editor-layout-scope` has `data-frozen="true"`, and:
   class layout without a template: it cannot be shown or printed, only
   deleted") and *Delete this sheet*. *Create sheet* is not offered: it
   would give the course's own rows a template and leave this one as it
-  is. (The web reads "without a template" from `templateId` alone. No
-  writer makes an old class row flat today; if the flatten, K16, ever
-  does, this line and `noLayout` must follow the read rule.) An old row
+  is. (The web reads "without a template" from `templateId` alone. The
+  flatten, K16a, makes an old class row flat only when it has a
+  template, and never writes `template_id`, so the reading holds for a
+  flat old row too.) An old row
   that has a template and whose read failed shows the ordinary line and
   *Delete this sheet*, not this one.
 
@@ -998,6 +999,10 @@ overview ("Where sheets and templates are managed") and club templates.
 
 ## 5. Templates by key
 
+Templates by key are how a legacy row is laid out. A row with its own
+layout reads none of this, and existing rows get one through the flatten
+(§6 "Carrying existing rows over").
+
 Research 08 §4.6: the common case ("every A4 portrait 1:10 000 course
 looks the same") is one template, created when first needed; the
 uncommon case is an explicit extra template.
@@ -1180,8 +1185,8 @@ still read, because rows and columns made then stay until the drop:
   template's. On a course sheet with its own layout (a flat row, K4a)
   nothing of the class is applied: only the header and `{classes}` are
   narrowed (research `11-layout-model.md` §5 interim rules). After the
-  flatten (K16) every course row is flat and the stored overrides are
-  read by nothing.
+  flatten (K16a, "Carrying existing rows over") every course row that
+  could be read is flat and the stored overrides are read by nothing.
 
 **Old class rows** (K14; `isFrozenMapRow`, `sheet-rows.ts`: a
 `course_maps` row with a class). Nothing makes one any more, and one
@@ -1246,6 +1251,114 @@ in the top bar is pending (decision log, "K14: Class view").
 The map's own scale is not in the popover since P6: it is the
 map-info dialog's (`course-editor.md` §2); the phone's peek line shows it
 when no sheet is shown.
+
+### Carrying existing rows over
+
+Slice K, K16a; research `11-layout-model.md` §5 "The flatten job", "The
+lift". A row made before K7 is a legacy row and stays one until
+something makes it flat (`course-maps.md` "A map's own layout"). The
+command `layout-flatten` does that for every map of an event at once; an
+operator runs it once per instance, after the release that carries K7
+(`docs/migrations/2026-layout-model.md` has the steps).
+`packages/api/src/course-maps/flatten.ts` is the plan, pure;
+`flatten-run.ts` reads an event and writes the plan;
+`packages/api/src/cli/layout-flatten.ts` is the command.
+
+**What a row gets.** Its layout as it resolves today (`ownLayoutOfRow`,
+§9 "Loading a template"): the same function a template load uses, so a
+row made flat by either is the same row. Show names of a setter map
+moves from `overrides` to `props`. A flat row is never written. A legacy
+row without a template stays as it is ("no layout yet"), and so does a
+row whose stored JSON does not parse; both are named, and nothing is
+guessed.
+
+**The lift: template objects become shared page objects where that is
+exact** (`planEventFlatten`). The event's legacy rows are grouped by the
+paper they print on (`paperKeyOf`) and their template's object list as
+stored. A group with objects becomes one set of shared page objects (§3)
+when it has two or more maps, or when it holds every course that has a
+map (so that a one-course event's next course gets the furniture):
+
+- one `page_objects` row per object, on the group's paper, the body and
+  its `id` as the template has them, `z` the object's index placed under
+  every shared object the event has already (so a map that draws shared
+  objects keeps its order: a legacy row draws its template's objects
+  under them);
+- the scope is exactly the group: `courses: "all"` when the group holds
+  every course that has a map (the live root courses; a course added
+  later then gets the furniture, as the busiest template gives it
+  today), else the group's courses; `allControls` when the all-controls
+  map is in the group; `setter` only when every setter map of the event
+  is;
+- the template's objects are left out of each such map's
+  `layout.objects`; the map's own objects stay.
+
+**Otherwise the objects are copied** into the map's layout, as a load
+does. A map gets copies when a scope that holds it would draw on a map
+outside the group, and the rest of the group is still lifted:
+
+| Copied when | Why |
+|---|---|
+| the map is a class's, or a setter map of one course | no scope names it (§3) |
+| the group is one map and not every course | 11 §5: a set of one is the map's own |
+| its course (or All controls) has another map on the same paper with other objects | a scope names a course, not a map |
+| a map that is flat already is on the same paper and in the scope | the flat map does not draw them today |
+| a map that does not parse is on the same paper (by its template's columns) and in the scope | repaired later, it would draw its template's objects and the set |
+| the event's setter maps are not all in the group | `setter` names them all |
+| its course is removed or a variant's own, and the scope lists courses | a list cannot name it; `all` reaches it |
+
+The plan is checked before it is used: every map's page objects are
+drawn before and after (`flattenDraws`), and a set that would change any
+map is given up for copies. The lifted objects stay on their template,
+which no flat row reads: the previous image draws them from there.
+
+**One order can change.** A map whose template objects are copied and
+which already draws shared objects (made through *Drawn with* before the
+run) had the template's objects under them and has them above
+afterwards: a flat row draws shared objects first (§3). The plan and the
+dry run name such a map (`reordered`). This is what a load does to a
+legacy row too (§9). Built as recommended: the user was asked on
+2026-12-09 whether such a map should be converted and named, left
+unconverted, or stop its event, and has not answered.
+
+**Overprint sizes** (§10 "Which sizes a map draws"). When every readable
+map of the event has the same sizes of its own and the event has none,
+they become the event's (`events.overprint`, as multipliers) and no
+layout carries them. When the maps differ, or the event has a value
+already, each map that has sizes keeps them as `layout.appearance`; the
+action that drops them is K7's. A template's purple is never kept.
+
+**Classes.** A class's old row (K14) is flattened as any row, with
+copies. `classes.print_scale` and `sheet_template_id` are not written
+and nothing is made from them: a stored override without a class row
+stops applying when its course's row becomes flat ("Printing a class"
+above), and the run names each such class. Whether an instance's class
+rows and overrides are converted or dropped is decided at the gate (Q14).
+
+**One transaction per event.** The event's maps are locked in seq order
+and then its shared page objects (the order of §9), everything is read
+under the locks, planned and written. An event that fails is rolled back
+whole and reported, and the run goes on with the next. Running it again
+writes nothing: no token moves and no shared object is made. A dry run
+reads each event in one snapshot and writes nothing.
+
+**What it never writes:** `course_maps.template_id`, `overrides`,
+`objects`, `class_id`, `window_center`, the name and the order; any
+`map_templates` row; any `classes` column; any club template. They are
+the anchor the previous image reads until the drop (11 §4, §5 risk 2).
+
+**What it reports** (`FlattenEventReport`, printed by the CLI): the maps
+by what happens to them, each shared set and each copy with its reason,
+the sizes, the classes whose override stops applying, where the graphic
+of every image lives (the event's, the club's, another event's, missing),
+the event's unused templates that hold objects (reported, not saved
+anywhere), and what the guard of the release that stops reading the old
+columns (K18) would still refuse. Exit code 1 when an event failed or a
+map could not be read.
+
+**Which events.** Every live event that has maps; a removed event only
+when it is named (`--event`). Not on a venue box: its rows are the
+cloud's mirror and follow at the next refresh.
 
 ## 7. Export
 
@@ -1907,6 +2020,13 @@ stays at 10 (`course-print.md` §8.4). The print job
 (`buildPrintJob`), the editor's read (`courseMap.resolveSheet`, sheet
 and template view) and every venue-box print go through the one rule.
 
+The flatten of existing rows (K16a, §6 "Carrying existing rows over")
+keeps what each map draws: when every readable map of an event has the
+same sizes of its own and the event's value is `{}`, that value becomes
+the event's and the maps carry none; otherwise a map with sizes of its
+own keeps them in `layout.appearance` (with the default purple), and an
+event that has a value already keeps it.
+
 ### On screen
 
 Every map panel that draws courses follows the event's value: the
@@ -2059,6 +2179,8 @@ the line nor the link.
 | unit (shared) | `packages/shared/src/__tests__/page-template.test.ts` "a template copied into a layout", "a map's page as a template"; `sheet-rows.test.ts` "ownLayoutOfRow…" (K8b) | §9 "Loading a template": add and replace as own and as a shared set, new ids, the frame, margin and spot per Q1, the block's visibility per Q20, the scale and sizes kept, another paper, a custom paper, every built-in onto every paper; "Saving a map as a template": what is kept and dropped, the shared objects first on a map with its own layout and a legacy row's template objects under them (`under`), an id made unique, the round trip; a legacy row's own layout printing the same sheet (course, All controls, a setter map) |
 | integration | `packages/api/src/__tests__/integration/template-load-save.test.ts` (K8b); `lease.test.ts` "forwards layout.loadTemplate and layout.saveAsTemplate…"; unit (api) `map-refresh.test.ts` | §9 "Saving a map as a template": the stored page, the event's graphic copied once and reused, a missing and another event's graphic left out, a taken name leaving no copy, `replace` (also under a name another template holds), the order compared with the print job's, the refusals (a map whose stored layout does not parse, by name), a viewer refused, a flat map, All controls and a setter map, through a forwarded call (a new one saved, `replace` refused). "Loading a template" onto one map: add and replace, the row flat and its legacy columns as they were, the print job's objects, the part of the course, the frame and a hidden block, another paper refused and then confirmed, the same layout of every part and second layouts left alone, a part on another paper refused by name and changed with the confirm, a part without a layout or with one that does not parse skipped and named, a built-in and an old template, Show names kept, images kept and left out, the refusals writing nothing (an unreadable named map among them), four loads onto two parts at once. Onto all courses: one shared set on top, the maps' own kept, the skipped maps, All controls, the setter map, the class's row and the A3 map untouched; replace taking shared objects off the courses (deleted, or kept for All controls) and leaving other papers; no map on the paper; a removed course; a load that changes nothing printing the same sheet, a second set on maps with their own layout, an unreadable map named. A save and a load that run out of time answering `TIMEOUT` and leaving nothing. "On a venue box": both forwarded with their body and the event, the typed 412 offline, the box's rows refreshed after |
 | integration | `packages/api/src/__tests__/integration/club-templates.test.ts` (K8a); `router-auth-sweep.test.ts`; `lease.test.ts` "forwards every clubTemplate write…" | §9 "The library": the table (defaults, the two checks, the unique name and `legacy_id`, `updated_at`, `created_by` nulled with its user); any member reaches every procedure and an anonymous caller none; the list's order, an old row as a template, a converted and an unparseable one not listed; each write, the name conflict, an event's graphic refused, `duplicate` from each source with `skippedImages`, `remove` of a converted row taking its old row; the old procedures untouched. the bounds (500 objects, the size, NUL) and a name unique as written; an unparseable club row not listed, not renamed, removable; eight removes of one row at once. "On a venue box": a forwarded caller on the real router reads the list and is refused every write; a box forwards each write with its body (a request that names no event), does not forward the list, and answers the typed 412 offline |
+| unit (api) | `packages/api/src/__tests__/layout-flatten.test.ts`, `layout-flatten-cli.test.ts` (K16a) | §6 "Carrying existing rows over": a row's own layout and how many of its objects are its template's; the lift (every course and All controls, `z` under existing shared objects, a one-course event, two templates on one paper, a course on both, parts, a flat map, setter maps, a class's map and a setter map of one course, a removed course, rows that cannot be read), each copy reason, the order change of a copied map that draws shared objects, a second plan having nothing to do, every map drawing the same before and after (`flattenDraws`); the sizes (default, one value moved, mixed, an event with sizes, the purple). The CLI's arguments, every line it prints, the summary and the exit code |
+| integration | `packages/api/src/__tests__/integration/layout-flatten.test.ts` (K16a) | §6 "Carrying existing rows over": on an event with every legacy shape the print job of every map equal before and after (the copied map above a shared object asserted as it is), the old columns, templates and classes as stored, what is written, the report (classes, images, unused templates, the guard), a class with a stored override printing its course's map after, a second run changing nothing, a dry run writing nothing and saying what the run does; the plain case with sizes moved to the event and a course added after drawing the furniture once; an event that fails rolled back alone; which events a run takes and a removed event by name; the CLI and the preflight job run as processes before and after |
 
 ## Pending in this chapter
 
@@ -2071,7 +2193,12 @@ the line nor the link.
 - **A save with many large images can run out of time** (K8b): the copies are made in the save's transaction (a minute). Measured in the cloud thread: four 16 MiB graphics in about 3 s. A save or a load that runs out on the cloud answers `TIMEOUT` and leaves nothing.
 - **A load is not undone** (K8b): `layout.loadTemplate` writes several maps and shared objects in one call and there is no inverse call. The screen that calls it (K9) decides what undo means for it; a *replace* cannot be taken back by the API.
 - **A load onto all courses changes each map's frame and spot** (K8b): with a template that carries them, every course map on that paper gets the template's frame, margin and block spot, also with `add`. A map whose frame was set by hand loses it.
-- **A map made flat by a load draws its old template's objects above the shared ones** (K8b, §9): on a legacy row they were under them. K16's conversion has the same question for every row and its own rule (11 §5).
+- **A map made flat by a load draws its old template's objects above the shared ones** (K8b, §9): on a legacy row they were under them. The flatten (K16a, §6) lifts a template's objects under the shared ones where it can, and has the same order change for a map it must copy into; that rule is the user's pick, pending (below).
+- **The flatten is not run by anything** (K16a, §6 "Carrying existing rows over"): an operator runs `layout-flatten` once per instance after the release that carries K7 (`docs/migrations/2026-layout-model.md`). **Before K7 is in the serving image only its dry run is safe**: today's Layout mode edits legacy rows only, shows lifted furniture twice on a flattened event and has its saves refused. `mapTemplate.delete` must refuse from the release the flatten runs in (K7a), or a deleted template takes a flat row's anchor.
+- **A copied map that already draws shared objects changes its draw order** (K16a, §6): built as recommended (converted and named); the user's pick between that, leaving the map unconverted and stopping its event is pending. Asked 2026-12-09.
+- **The club's old templates are not converted yet** (K16b): `layout-flatten` handles events only.
+- **A venue box is not flattened in place** (K16a): the command refuses there; the box's rows follow the cloud at its next refresh, and a box on an image from before slice K must be checked out again (11 §5 risk 5). Nothing tells a box that its cloud was flattened.
+- **The flatten's report is text** (K16a): the CLI prints lines; there is no machine-readable output and no record of a run in the database.
 - **The copy of a graphic made by a save is never removed by the library** (K8b): deleting the template leaves the club graphic; club graphics are deleted where they are listed (`graphics.delete`). The old club templates are converted by K16; until then they are listed through the reading rule and each can be duplicated into the new table by hand. The `legacy` reference and the reading rule must be removed a release before `club_map_templates` is dropped (K17, K-drop).
 - **An old club template's event images are not carried** (K8a, §9 "The library"): `duplicate` leaves out an image that is not a club graphic. Copying such a graphic into the club's needs an event the caller may read (the save, K8b) or an operator (the conversion, K16).
 - **A venue box does not show the club's library and cannot change it** (K8a, §9 "On a venue box"): its list is the built-ins, and the cloud refuses a write a box forwards. The refusal is this row's choice (the default the user accepted was "any signed-in user", and a box's forward is no person); the user is asked whether a box should be let through (asked 2026-12-09). Whether a box should read the cloud's library when it has its cloud is for the rows that put the library on a screen (K9, K10). No test sends a forward that names an event through a real box for this router.
@@ -2113,7 +2240,7 @@ the line nor the link.
   in the split); ClassesPage shows no override fields.
 - **What is left of class layouts** (K14, §6): the columns
   `classes.print_scale` / `classes.sheet_template_id`, the old class rows
-  and `layout.setClassOverride` (refusing) stay until the drop (K16
+  and `layout.setClassOverride` (refusing) stay until the drop (K16a
   flattens the course rows, after which a stored override is read by
   nothing; the refusing procedure goes with the leftovers, K17; K18 and
   K-drop remove the read and the columns, `class_id` among them; whether

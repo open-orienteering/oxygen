@@ -34,7 +34,7 @@ Older course notes that share the prefix: [course-maps.md](course-maps.md), [cou
 | [releases/](releases/) | Release policy, image tags, and one runbook per release |
 | [dev/](dev/) | Test infrastructure and tooling: E2E sharding, Eventor stub, fixtures, lint policy, [route cost model calibration](dev/route-calibration.md) |
 | [bugfixes/](bugfixes/) | One note per fixed bug, indexed by area in [bugfixes/README.md](bugfixes/README.md) |
-| [migrations/](migrations/) | Data and dependency migrations (MeOS drop, vector pipeline, dependency sweeps) |
+| [migrations/](migrations/) | Data and dependency migrations (MeOS drop, vector pipeline, the layout model, dependency sweeps) |
 | [history/](history/) | Superseded notes and finished plans, kept for the record |
 | [si-protocol/](si-protocol/) | SPORTident protocol notes and captures: [card memory layouts](si-protocol/card-layouts.md), [readout-station backup format](si-protocol/readout-backup-format.md), [Reader BT](si-protocol/reader-bt.md) |
 | [research/vector-map-pipeline/](research/vector-map-pipeline/) | Frozen research record, decision logs, and the [work queue](research/vector-map-pipeline/SLICES.md) |
