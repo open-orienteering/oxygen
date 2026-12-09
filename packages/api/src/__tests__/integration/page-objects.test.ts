@@ -7,12 +7,14 @@ import { readFileSync } from "node:fs";
 import { resolve } from "node:path";
 import sharp from "sharp";
 import { afterAll, beforeAll, describe, expect, it } from "vitest";
-import { type CourseMapObject, type PageObjectScope, defaultMapAppearance, storedLayoutOf } from "@oxygen/shared";
+import type { TRPCError } from "@trpc/server";
+import { type CourseMapObject, type PageObjectScope, type VersionConflictData, defaultMapAppearance, storedLayoutOf, versionConflictOf } from "@oxygen/shared";
 import { buildPrintJob } from "../../course-maps/routes.js";
 import { applyEventMap } from "../../event-map.js";
 import { clearEventDocumentCaches } from "../../map-store/event-document.js";
 import { createTestEvent, disconnect, type TestEventContext } from "../helpers/test-db.js";
 import { makeCaller } from "../helpers/caller.js";
+import { VersionConflictError } from "../../version-conflict.js";
 
 const fixture = resolve(__dirname, "../../../../../e2e/test.ocd");
 
@@ -87,6 +89,20 @@ const clear = () => ctx.db.pageObject.deleteMany({ where: { eventId: ctx.eventId
 async function printed(query: Record<string, string>) {
   const event = await ctx.db.event.findUniqueOrThrow({ where: { id: ctx.eventId } });
   return JSON.parse(JSON.stringify((await buildPrintJob(ctx.db, event, query, { graphicBytes: false })).job)) as { sheets: { objects: { id: string }[] }[]; graphics: { id: number }[] };
+}
+/** The data of the version `CONFLICT` a call is refused with. */
+async function conflictOf(p: Promise<unknown>): Promise<VersionConflictData> {
+  try {
+    await p;
+  } catch (e) {
+    const err = e as TRPCError;
+    expect(err.code).toBe("CONFLICT");
+    expect(err.cause).toBeInstanceOf(VersionConflictError);
+    const data = versionConflictOf((err.cause as VersionConflictError).data);
+    expect(data).not.toBeNull();
+    return data!;
+  }
+  throw new Error("expected a CONFLICT");
 }
 /** The ids of the page objects one map's sheet draws, in draw order. */
 const drawnOn = async (seq: number) => (await printed({ maps: String(seq) })).sheets[0].objects.map((o) => o.id);
@@ -216,6 +232,103 @@ describe("print and the editor's read draw shared objects (course-print.md §5 \
     expect(redMap.validation.issues.filter((i) => i.code === "object_outside_page")).toEqual([]);
     await clear();
     expect((await caller.courseMap.list()).find((m) => m.seq === sheet.blue)!.validation.issues.filter((i) => i.code === "object_outside_page")).toEqual([]);
+  });
+});
+
+describe("pageObject: list, create, update, remove (course-maps.md API)", () => {
+  const suffix = randomBytes(4).toString("hex");
+  const count = () => ctx.db.pageObject.count({ where: { eventId: ctx.eventId } });
+
+  it("create places an object on a map's paper and answers the row; list is in draw order", async () => {
+    const a = await caller.pageObject.create({ map: sheet.blue, object: rect("A"), scope: { courses: [blue.seq, red.seq], allControls: true } });
+    expect(a).toEqual({ id: expect.any(Number), object: rect("A"), scope: { courses: [blue.seq, red.seq], allControls: true }, paper: "A4-portrait", z: 1, version: expect.stringMatching(/^\d+$/) });
+    expect(BigInt(a.version)).toBeGreaterThan(0n);
+    // The next one goes on top of the shared ones; a z of its own is kept.
+    const b = await caller.pageObject.create({ map: sheet.all, object: rect("B"), scope: { courses: "all" } });
+    const under = await caller.pageObject.create({ map: sheet.blue, object: rect("under"), scope: { courses: [] }, z: -5 });
+    expect([b.z, under.z]).toEqual([2, -5]);
+    expect((await caller.pageObject.list()).map((o) => o.object.id)).toEqual(["under", "A", "B"]);
+    // The row holds course uuids; print draws it.
+    const row = await ctx.db.pageObject.findFirstOrThrow({ where: { eventId: ctx.eventId, seq: a.id } });
+    expect(row.scope).toEqual({ courses: [blue.id, red.id], allControls: true });
+    expect(await drawnOn(sheet.red)).toEqual(["title", "A", "B"]);
+    expect(await drawnOn(sheet.all)).toEqual(["title", "A"]);
+    await clear();
+  });
+
+  it("refuses an unknown course, an object that is not a page object, and a map that never draws shared objects", async () => {
+    await expect(caller.pageObject.create({ map: sheet.blue, object: rect("A"), scope: { courses: [blue.seq, 99999] } })).rejects.toMatchObject({ code: "BAD_REQUEST", message: expect.stringContaining("course 99999") });
+    await expect(caller.pageObject.create({ map: sheet.blue, object: { ...rect("A"), anchor: "map" } as never, scope: { courses: "all" } })).rejects.toMatchObject({ code: "BAD_REQUEST" });
+    await expect(caller.pageObject.create({ map: sheet.blue, object: rect("A"), scope: { courses: "all", classes: [] } as never })).rejects.toMatchObject({ code: "BAD_REQUEST" });
+    for (const map of [sheet.classOwn, sheet.courseSetter]) {
+      await expect(caller.pageObject.create({ map, object: rect("A"), scope: { courses: "all" } }), `map ${map}`).rejects.toMatchObject({ code: "PRECONDITION_FAILED" });
+    }
+    await expect(caller.pageObject.create({ map: 99999, object: rect("A"), scope: { courses: "all" } })).rejects.toMatchObject({ code: "NOT_FOUND" });
+    expect(await count()).toBe(0);
+  });
+
+  it("update replaces the object, the scope or z and advances the token; a stale token is a CONFLICT with the row now", async () => {
+    const a = await caller.pageObject.create({ map: sheet.blue, object: rect("A"), scope: { courses: [blue.seq] } });
+    const moved = await caller.pageObject.update({ id: a.id, baseVersion: a.version, object: rect("A", 60) });
+    expect(moved).toMatchObject({ id: a.id, object: rect("A", 60), scope: { courses: [blue.seq] }, z: a.z, paper: "A4-portrait" });
+    expect(BigInt(moved.version)).toBeGreaterThan(BigInt(a.version));
+    const wider = await caller.pageObject.update({ id: a.id, baseVersion: moved.version, scope: { courses: "all", setter: true }, z: 7 });
+    expect(wider).toMatchObject({ object: rect("A", 60), scope: { courses: "all", setter: true }, z: 7 });
+
+    // The first token is stale now: refused, with the row as it is, and nothing written.
+    const data = await conflictOf(caller.pageObject.update({ id: a.id, baseVersion: a.version, object: rect("A", 90) }));
+    expect(data).toEqual({ kind: "pageObject", id: a.id, version: wider.version, current: wider, differing: null });
+    expect((await caller.pageObject.list())[0]).toEqual(wider);
+    const gone = await conflictOf(caller.pageObject.remove({ id: a.id, baseVersion: a.version }));
+    expect(gone.version).toBe(wider.version);
+    expect(await count()).toBe(1);
+
+    // Without a token the last writer wins.
+    const last = await caller.pageObject.update({ id: a.id, object: rect("A", 90) });
+    expect(last.object).toEqual(rect("A", 90));
+    await expect(caller.pageObject.update({ id: a.id, object: { ...rect("A"), width: -1 } as never })).rejects.toMatchObject({ code: "BAD_REQUEST" });
+    await expect(caller.pageObject.update({ id: a.id, scope: { courses: [99999] } })).rejects.toMatchObject({ code: "BAD_REQUEST" });
+    expect((await caller.pageObject.list())[0]).toEqual(last);
+
+    expect(await caller.pageObject.remove({ id: a.id, baseVersion: last.version })).toEqual({ id: a.id });
+    expect(await count()).toBe(0);
+    await expect(caller.pageObject.update({ id: a.id, z: 1 })).rejects.toMatchObject({ code: "NOT_FOUND" });
+    await expect(caller.pageObject.remove({ id: a.id })).rejects.toMatchObject({ code: "NOT_FOUND" });
+  });
+
+  it("a viewer lists and cannot write", async () => {
+    const a = await caller.pageObject.create({ map: sheet.blue, object: rect("A"), scope: { courses: "all" } });
+    const viewer = await ctx.db.user.create({ data: { email: `viewer@k5a-page-objects-${suffix}.example`, displayName: "Viewer", isAdmin: false, active: true } });
+    const group = await ctx.db.permissionGroup.create({ data: { name: `Viewer ${suffix}`, capabilities: ["event.view", "courses.view"] } });
+    await ctx.db.eventPermission.create({ data: { eventId: ctx.eventId, userId: viewer.id, groupId: group.id } });
+    const asViewer = makeCaller(ctx.event, { user: viewer, authEnabled: true, identityEmail: viewer.email });
+    expect(await asViewer.pageObject.list()).toEqual([a]);
+    await expect(asViewer.pageObject.create({ map: sheet.blue, object: rect("B"), scope: { courses: "all" } })).rejects.toMatchObject({ code: "FORBIDDEN" });
+    await expect(asViewer.pageObject.update({ id: a.id, z: 3 })).rejects.toMatchObject({ code: "FORBIDDEN" });
+    await expect(asViewer.pageObject.remove({ id: a.id })).rejects.toMatchObject({ code: "FORBIDDEN" });
+    await ctx.db.eventPermission.deleteMany({ where: { groupId: group.id } });
+    await ctx.db.permissionGroup.delete({ where: { id: group.id } });
+    await ctx.db.user.delete({ where: { id: viewer.id } });
+    expect(await caller.pageObject.list()).toEqual([a]);
+    await clear();
+  });
+
+  it("on a venue box every write is refused and nothing is written (until the writes are forwarded, K5b)", async () => {
+    const a = await caller.pageObject.create({ map: sheet.blue, object: rect("A"), scope: { courses: "all" } });
+    const previous = process.env.NODE_ROLE;
+    process.env.NODE_ROLE = "venue";
+    try {
+      const refused = { code: "PRECONDITION_FAILED", message: expect.stringContaining("venue") };
+      await expect(caller.pageObject.create({ map: sheet.blue, object: rect("B"), scope: { courses: "all" } })).rejects.toMatchObject(refused);
+      await expect(caller.pageObject.update({ id: a.id, z: 3 })).rejects.toMatchObject(refused);
+      await expect(caller.pageObject.remove({ id: a.id })).rejects.toMatchObject(refused);
+      // Reading is not a write.
+      expect(await caller.pageObject.list()).toEqual([a]);
+    } finally {
+      if (previous === undefined) delete process.env.NODE_ROLE;
+      else process.env.NODE_ROLE = previous;
+    }
+    await clear();
   });
 });
 

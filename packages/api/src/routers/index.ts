@@ -28,6 +28,7 @@ import { classPresetRouter } from "./classPreset.js";
 import { mapTemplateRouter } from "./mapTemplate.js";
 import { courseMapRouter } from "./courseMap.js";
 import { courseObjectRouter } from "./courseObject.js";
+import { pageObjectRouter } from "./pageObject.js";
 import { legRouteRouter } from "./legRoute.js";
 import { mapPatchRouter } from "./mapPatch.js";
 import { mapTrackRouter } from "./mapTrack.js";
@@ -71,6 +72,7 @@ export const appRouter = router({
   mapTemplate: mapTemplateRouter,
   courseMap: courseMapRouter,
   courseObject: courseObjectRouter,
+  pageObject: pageObjectRouter,
   legRoute: legRouteRouter,
   mapPatch: mapPatchRouter,
   mapTrack: mapTrackRouter,

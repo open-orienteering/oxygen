@@ -413,6 +413,40 @@ Event-scoped tRPC routers:
   `version`, the bytes' version for content-keyed URLs),
   upload (base64, ≤ 16 MiB, prepared as in Data model), saveToClub,
   delete
+- `pageObject` — the shared page objects (K5a; below)
+
+**`pageObject`** (K5a; "Shared page objects" in Data model;
+`routers/pageObject.ts`). Reads need `courses.view`, writes
+`courses.edit`; the writes are not lease-guarded (cloud-owned layout
+data, as `courseObject`). An object on the wire is `SharedPageObject`:
+`{ id, object, scope, paper, z, version }`, where `id` is the row's
+`seq`, the scope's courses are course seqs and `version` is the row's
+token as a decimal string.
+
+| Procedure | Input | Does |
+|---|---|---|
+| `list` | | the event's shared objects in draw order (`z`, then the row id) |
+| `create` | `{ map, object, scope, z? }` | a new row on the paper of the map `map` (its seq): the server takes the paper key from the map, a client never writes one. Without `z` the object goes on top of the event's shared objects (highest `z` + 1) |
+| `update` | `{ id, baseVersion?, object?, scope?, z? }` | replaces what is sent; the paper is fixed |
+| `remove` | `{ id, baseVersion? }` | deletes the row; answers `{ id }` |
+
+- `object` is a layout object (`courseMapObjectSchema`); anything else,
+  an `anchor` other than `"page"` included, is `BAD_REQUEST`. A scope
+  naming a course the event does not have is `BAD_REQUEST` naming it; a
+  course removed later simply drops out of the scope on the wire.
+- `create` on a map that never draws shared objects (a class's map, a
+  setter map of one course) and on a legacy map without a template is
+  `PRECONDITION_FAILED`; an unknown map or object is `NOT_FOUND`.
+- **Tokens**: every write mints a new `version`. `update` and `remove`
+  with a stale `baseVersion` are `CONFLICT` with
+  `VersionConflictData { kind: "pageObject", id, version, current,
+  differing: null }`, `current` being the row now, and write nothing;
+  without `baseVersion` the last writer wins, as for a course object
+  ([`course-layer.md`](course-layer.md) §8.4).
+- **On a venue box every write is `PRECONDITION_FAILED`** and nothing
+  is written. The table does not travel to a box and the prefix is not
+  forwarded to the cloud before row K5b, so a write there would be lost
+  at check-in. `list` answers (an empty list on a box).
 
 **`saveLayout` and `update` by the row's form** (K4a; "A map's own
 layout" in Data model). `courseMap.saveLayout` takes one of two inputs:
