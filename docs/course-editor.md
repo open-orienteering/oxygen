@@ -1787,6 +1787,10 @@ item yet); a held key does not repeat. Copy and cut leave a text selection on th
 - In Layout mode a **shared page object** (`course-layout.md` §3 "In
   Layout mode", K6a) copies, pastes and duplicates as an own object of
   the shown map; cut also deletes it on every map that draws it.
+- *Drawn with* is one component for both modes (`pages/editor/ScopeEditor.tsx`,
+  K6b): a course object's boxes name courses and classes (above), a
+  page object's the maps that draw it (`course-layout.md` §3 "Drawn
+  with").
 - **`Ctrl+D`**: a copy of the selected object **as shown** (an attached
   object at its drawn place, a drag's geometry or props draft included, else the props last sent), 3 mm right and
   3 mm down on paper (`duplicateBody`), the same scope; an attached object

@@ -1539,6 +1539,10 @@ box's `CLOUD_UNREACHABLE`, §8.7), so the ensuring entries print offline.
 
 What is printed offline is the event **as stored**: a sheet, template or
 course edited since prints as it was; the notice's time says how old.
+The same holds for a shared page object and for the maps it is drawn with
+(K6a, K6b): an edit, a share, an unshare or a scope change does not store
+the jobs again; the next silent run does (Layout mode opening with a copy
+over its age limit), or the explicit action.
 Identity (above) is unchanged: the stored job is the server's job, with
 its patch inline (§8.5, G14), composed by the same worker with the same
 faces, document and `print.png` bytes.
