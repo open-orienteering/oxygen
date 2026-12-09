@@ -19,6 +19,11 @@ export interface CourseOverlayControl extends MapPoint {
   name?: string;
   /** How the site is drawn; an all-controls sheet types its sites by kind (crossing and map-issue points, course-layer.md §10.3). */
   type: "start" | "control" | "finish" | "crossing_point" | "map_issue";
+  /**
+   * A course sheet's `map_exchange` control (course-layer.md §11): drawn as a control (`type`),
+   * but the course layer's site keeps the kind, so a part sheet splits the course there.
+   */
+  exchange?: true;
   cuts?: CircleCut[];
   labelPosition?: MapPoint;
 }

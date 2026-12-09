@@ -23,7 +23,7 @@ export type { AngularGap, FractionGap };
 /**
  * A site's kind (`controls.kind`, 08 §4.2). `crossing_point` and
  * `map_issue` are never items (course-layer.md §10.3); a `map_exchange`
- * is an item drawn as a control until sections arrive (F5).
+ * is an item drawn as a control that splits the course into parts (§11).
  */
 export type CourseSiteKind = "control" | "start" | "finish" | "crossing_point" | "map_issue" | "map_exchange";
 

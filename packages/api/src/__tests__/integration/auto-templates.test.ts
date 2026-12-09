@@ -10,8 +10,9 @@ import { resolve } from "node:path";
 import Fastify, { type FastifyInstance } from "fastify";
 import { PDFDocument } from "pdf-lib";
 import { afterAll, beforeAll, describe, expect, it } from "vitest";
-import { defaultMapAppearance, versionConflictOf } from "@oxygen/shared";
-import { registerCourseMapRoutes } from "../../course-maps/routes.js";
+import { course as courseShared, defaultMapAppearance, versionConflictOf } from "@oxygen/shared";
+import { buildPrintJob, registerCourseMapRoutes } from "../../course-maps/routes.js";
+import { legacySizeContext } from "../../course-geometry.js";
 import { createTestEvent, disconnect, type TestEventContext } from "../helpers/test-db.js";
 import { makeCaller } from "../helpers/caller.js";
 import { applyEventMap } from "../../event-map.js";
@@ -332,6 +333,7 @@ describe("part sheets of a map exchange (course-layout.md §6, course-layer.md �
     const allControls = (await t.db.control.findMany({ where: { eventId: t.eventId, removed: false } })).map((c) => ({ ...c, name: c.name ?? "" }));
     const resolved = resolveSheet(sheetInputForMapRow(row, { event: { name: "E", date: new Date(0) }, allControls, mapInfo: { scale: 10000, meridianTiltDeg: null } }));
     expect(resolved.sheet.course.viewOptions.section).toBe(1);
+    expect(resolved.sheet.course.sites.find((s) => s.id === exchange.id)?.kind).toBe("map_exchange");
   });
 
   it("maps.pdf?courses= prints one page per part", async () => {
@@ -339,6 +341,26 @@ describe("part sheets of a map exchange (course-layout.md §6, course-layer.md �
     const res = await server.inject({ method: "GET", url: pdfUrl(`?courses=${course.seq}`) });
     expect(res.statusCode).toBe(200);
     expect((await PDFDocument.load(res.rawPayload)).getPageCount()).toBe(2);
+  }, 60_000);
+
+  it("each part's printed page draws only its part: part 1 start → 42, part 2 42 → finish (docs/bugfixes/part-sheet-whole-course.md)", async () => {
+    // 42 is a map_exchange since the first test of this block. What maps.pdf composes, through the course layer the composer runs.
+    const event = await t.db.event.findUniqueOrThrow({ where: { id: t.eventId } });
+    const { job } = await buildPrintJob(t.db, event, { courses: String(course.seq) }, { graphicBytes: false });
+    expect(job.sheets).toHaveLength(2);
+    const drawn = job.sheets.map((sheet) => {
+      const { derivation } = courseShared.courseLayer({ ...sheet.course, objects: [], document: legacySizeContext() });
+      const site = new Map(sheet.course.sites.map((s) => [s.id, s]));
+      return {
+        section: derivation.courses[0].section,
+        kinds: sheet.course.sites.filter((s) => s.code === "42").map((s) => s.kind),
+        sites: derivation.sites.map((d) => (d.role === "control" ? `${site.get(d.id)!.code}:${d.label?.text}` : d.role)),
+      };
+    });
+    expect(drawn).toEqual([
+      { section: { index: 0, count: 2 }, kinds: ["map_exchange"], sites: ["41:1", "42:2"] },
+      { section: { index: 1, count: 2 }, kinds: ["map_exchange"], sites: ["42:2", "43:3"] },
+    ]);
   }, 60_000);
 
   it("a deleted part sheet comes back on the next autoSheets only; removing the exchange keeps the part sheet", async () => {

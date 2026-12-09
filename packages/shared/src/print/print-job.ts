@@ -39,7 +39,7 @@ import { type PrintPatch, prepareDocument } from "./prepared-document.js";
  * all-controls sheet may label its controls "<code> <name>"
  * (`viewOptions.controlNames`) — a version-8 host would print the codes alone.
  */
-export const PRINT_JOB_VERSION = 9;
+export const PRINT_JOB_VERSION = 10;
 
 export type PrintJobGraphicMime = "image/png" | "image/svg+xml";
 

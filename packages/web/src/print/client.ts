@@ -48,7 +48,7 @@ import type { PrintFace, PrintWorkerNeed, PrintWorkerRequest, PrintWorkerRespons
  * job is `notStored` likewise. 9 (control names): a sheet may label its
  * controls "<code> <name>"; a version-8 job is `notStored` likewise.
  */
-export const DEVICE_PRINT_JOB_VERSION = 9;
+export const DEVICE_PRINT_JOB_VERSION = 10;
 /** An idle print worker is terminated after this long (its decoded document is large). */
 export const PRINT_WORKER_IDLE_MS = 60_000;
 /**
