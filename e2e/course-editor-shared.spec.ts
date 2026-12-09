@@ -27,7 +27,28 @@ const stamp: Rect = { id: "k6-stamp", anchor: "page", kind: "rectangle", x: 30, 
 const GREEN = [0, 160, 0];
 
 const sharedList = () => trpcCall<Shared[]>("pageObject.list", undefined, false);
-const ownObjects = async (seq: number) => (await trpcCall<{ objects: Rect[] }>("courseMap.get", { seq }, false)).objects;
+/** The map's own objects: its layout's once it stores one (K7a: Layout mode's first write), the older row's own before. */
+const ownObjects = async (seq: number) => {
+  const row = await trpcCall<{ objects: Rect[]; layout: { objects: Rect[] } | null }>("courseMap.get", { seq }, false);
+  return row.layout?.objects ?? row.objects;
+};
+/** What the older columns of a map hold; Layout mode never writes them (K7a). */
+const frozenOf = async (seq: number) => {
+  const row = await trpcCall<{ templateId: number | null; overrides: unknown; objects: unknown }>("courseMap.get", { seq }, false);
+  return JSON.stringify([row.templateId, row.overrides, row.objects]);
+};
+const storesLayout = async (seq: number) => (await trpcCall<{ layout: unknown }>("courseMap.get", { seq }, false)).layout !== null;
+/**
+ * Stores the map's layout on the map, as Layout mode's first write of an older map does (K7a): what the map
+ * resolves to, whole. A test that counts the writes of a share runs on such a map; on an older one a share is
+ * preceded by this save ("an older map's template object…" below).
+ */
+async function storeLayout(seq: number) {
+  const read = await trpcCall<{ document: Record<string, unknown> }>("courseMap.resolveSheet", { seq }, false);
+  const { appearance: _sizes, ...layout } = read.document;
+  await trpcCall("courseMap.saveLayout", { id: seq, layout, windowCenter: null });
+  expect(await storesLayout(seq)).toBe(true);
+}
 const rows = (page: Page) => page.getByTestId("editor-layout-object-row");
 const sharedRow = (page: Page, id: number) => page.locator(`[data-testid="editor-layout-object-row"][data-shared="${id}"]`);
 const selected = (page: Page) => page.getByTestId("editor-layout-selected");
@@ -383,6 +404,7 @@ test.describe("K6b: Drawn with on a page object", () => {
     await openEditor(page);
     const f = await fixture([other, stamp]);
     try {
+      await storeLayout(f.sheet.a);
       await openMap(page, f.a.id, f.sheet.a);
       const sent = mutations(page);
       await ownRow(page, stamp.id).click();
@@ -621,6 +643,7 @@ test.describe("K6b: Drawn with on a page object", () => {
     const f = await fixture([other, stamp]);
     const UNSHARE = /\/trpc\/[^?]*pageObject\.unshare/, UPDATE = /\/trpc\/[^?]*pageObject\.update/;
     try {
+      await storeLayout(f.sheet.a);
       await openMap(page, f.a.id, f.sheet.a);
       const sent = mutations(page);
       const count = (proc: string) => sent.filter((p) => p === proc).length;
@@ -706,22 +729,49 @@ test.describe("K6b: Drawn with on a page object", () => {
     }
   });
 
-  test("no boxes on a template's object; a first share from All controls keeps that map; a share behind another setter's change is refused and read again", async ({ page }) => {
+  test("an older map's template object is the map's own: sharing it stores the map's layout first; a first share from All controls keeps that map; a share behind another setter's change is refused and read again", async ({ page }) => {
     await openEditor(page);
     const onTemplate: Rect = { ...other, id: "k6-template", x: 160 };
     const onAll: Rect = { ...stamp, id: "k6-all" };
     const f = await fixture([stamp], [onTemplate]);
     const all = await trpcCall<{ seq: number }>("courseMap.create", { kind: "all_controls", templateId: f.templates.a4, overrides: {}, objects: [onAll] });
     try {
-      // The template's view: its objects follow the template, no map to share from.
+      // K7a: no template view. On an older map the template's object is listed as the map's own, with the boxes.
+      // Sharing it stores the map's whole layout first (the older columns are never written), then shares on
+      // this page's own token; the other map on that template keeps its copy.
       await openMap(page, f.a.id, f.sheet.a);
-      await ownRow(page, stamp.id).click();
-      await expect(page.getByTestId("editor-layout-drawn-with")).toBeVisible();
-      await page.getByTestId("editor-layout-edit-template").click();
-      await expect(page.getByTestId("editor-layout-scope")).toHaveAttribute("data-scope", "template", { timeout: 30_000 });
+      await expect(page.getByTestId("editor-layout-edit-template")).toHaveCount(0);
+      await expect(page.getByTestId("editor-layout-scope")).toHaveAttribute("data-own", "false");
+      expect(await storesLayout(f.sheet.a)).toBe(false);
+      const frozen = await frozenOf(f.sheet.a);
       await ownRow(page, onTemplate.id).click();
       await expect(selected(page)).toHaveAttribute("data-kind", "object");
-      await expect(page.getByTestId("editor-layout-drawn-with")).toHaveCount(0);
+      await expect(page.getByTestId("editor-layout-drawn-with")).toBeVisible();
+      await expect(box(page, "this")).toBeChecked();
+      await viewSettled(page);
+      const sent = mutations(page);
+      let first = waitForTrpc(page, "pageObject.share");
+      await box(page, "this").uncheck();
+      await first;
+      expect(sent.filter((m) => m === "courseMap.saveLayout" || m === "pageObject.share")).toEqual(["courseMap.saveLayout", "pageObject.share"]);
+      await expect(page.getByTestId("editor-conflict")).toHaveCount(0);
+      await expect(page.getByTestId("editor-layout-scope")).toHaveAttribute("data-own", "true");
+      expect(await frozenOf(f.sheet.a)).toBe(frozen);
+      expect(await ids(f.sheet.a)).toEqual([stamp.id]);
+      await expect.poll(async () => (await sharedList()).map((r) => r.object.id)).toEqual([onTemplate.id]);
+      await expect(sharedRow(page, (await sharedList())[0].id)).toHaveCount(1);
+      // Its undo takes it back as the map's own (unshare), on the same chain of tokens: no refresh notice.
+      first = waitForTrpc(page, "pageObject.unshare");
+      await page.keyboard.press("Control+z");
+      await first;
+      await expect(page.getByTestId("editor-conflict")).toHaveCount(0);
+      await expect.poll(async () => (await sharedList()).length).toBe(0);
+      expect((await ids(f.sheet.a)).sort()).toEqual([onTemplate.id, stamp.id].sort());
+      expect(await frozenOf(f.sheet.a)).toBe(frozen);
+      // Map B, still on the template, draws the template's object as before.
+      await openMap(page, f.b.id, f.sheet.b);
+      await expect(ownRow(page, onTemplate.id)).toHaveCount(1);
+      expect(await storesLayout(f.sheet.b)).toBe(false);
 
       // All controls: the first share is every course and All controls (`firstShareScope`), so this map keeps it.
       await openMap(page, f.a.id, all.seq);
@@ -744,13 +794,14 @@ test.describe("K6b: Drawn with on a page object", () => {
       await ownRow(page, stamp.id).click();
       await expect(box(page, "this")).toBeChecked();
       await viewSettled(page);
+      const held = await ids(f.sheet.a);
       await trpcCall("courseMap.update", { id: f.sheet.a, name: "Renamed elsewhere" });
       const refused = page.waitForResponse((r) => trpcProcedures(r.url()).includes("pageObject.share") && r.request().method() === "POST");
       await box(page, "this").uncheck();
       await refused;
       await expect(page.getByTestId("editor-conflict")).toHaveAttribute("data-kind", "refresh", { timeout: 15_000 });
       await expect(box(page, "this")).toBeChecked();
-      expect(await ids(f.sheet.a)).toEqual([stamp.id]);
+      expect(await ids(f.sheet.a)).toEqual(held);
       expect((await sharedList()).map((r) => r.object.id)).toEqual([onAll.id]);
     } finally {
       for (const o of await sharedList().catch(() => [])) await cleanup("pageObject.remove", { id: o.id });
@@ -763,6 +814,7 @@ test.describe("K6b: Drawn with on a page object", () => {
     await openEditor(page);
     const f = await fixture([other, stamp]);
     try {
+      await storeLayout(f.sheet.a);
       await openMap(page, f.a.id, f.sheet.a);
       const sent = mutations(page);
       // The box's forwarder answers a cloud-owned write with its typed refusal (venueForwarder.ts): a stand-in here,
@@ -823,6 +875,8 @@ test.describe("K6b: Drawn with on a page object", () => {
       await page.route(/\/trpc\/[^?]*pageObject\.update/, async (route) => {
         const error = { message: "This action requires connectivity to the cloud.", code: -32603, data: { code: "PRECONDITION_FAILED", httpStatus: 412, path: "pageObject.update", reason: "CLOUD_UNREACHABLE" } };
         const calls = trpcProcedures(route.request().url()).length;
+        // A round trip's worth of time, so the box is seen as asked before the refusal puts it back (`uncheck` checks it).
+        await new Promise((r) => setTimeout(r, 300));
         await route.fulfill({ status: 412, contentType: "application/json", body: JSON.stringify(route.request().url().includes("batch=1") ? Array.from({ length: calls }, () => ({ error })) : { error }) });
       });
       await sharedRow(page, row.id).click();

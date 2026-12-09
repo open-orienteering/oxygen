@@ -189,21 +189,21 @@ test.describe("conflicts (two contexts)", () => {
       expect(kept).toEqual(theirs);
       await page.getByTestId("editor-conflict-dismiss").click();
 
-      // The template: both open its scope; B turns it landscape, then A (its token from before) writes the paper
-      // size — refused too, the whole snapshot is never merged (course-layout.md §2).
-      await page.getByTestId("editor-layout-edit-template").click();
-      await expect(page.getByTestId("editor-layout-scope")).toHaveAttribute("data-scope", "template");
-      await b.page.getByTestId("editor-layout-edit-template").click();
-      await expect(b.page.getByTestId("editor-layout-scope")).toHaveAttribute("data-scope", "template");
-      const bTemplate = waitForTrpc(b.page, "mapTemplate.update");
+      // The map's paper (K7a: on the map, one token): B turns it landscape, then A (its token from before) writes
+      // the paper size — refused too, the whole layout is never merged (course-layout.md §2).
+      await expect(notice).toHaveCount(0);
+      const bPaper = waitForTrpc(b.page, "courseMap.saveLayout");
       await b.page.getByTestId("editor-layout-orientation").selectOption("landscape");
-      await bTemplate;
+      await bPaper;
       await expect(page.getByTestId("editor-layout-orientation")).toHaveValue("portrait");
       await page.getByTestId("editor-layout-paper-size").selectOption("A3");
       await expect(notice).toHaveAttribute("data-kind", "refresh", { timeout: 15000 });
-      const stored = (await trpcCall<{ seq: number; orientation: string; paper: string }[]>("mapTemplate.list", undefined, false)).find((t) => t.seq === template.seq)!;
+      const stored = (await trpcCall<{ layout: { orientation: string; paper: string } | null }>("courseMap.get", { seq: sheet.seq }, false)).layout;
       expect(stored).toMatchObject({ orientation: "landscape", paper: "A4" });
       await expect(page.getByTestId("editor-layout-orientation")).toHaveValue("landscape", { timeout: 15000 });
+      // The template the older map was made on is not written by any of it.
+      const tpl = (await trpcCall<{ seq: number; orientation: string; paper: string }[]>("mapTemplate.list", undefined, false)).find((t) => t.seq === template.seq)!;
+      expect(tpl).toMatchObject({ orientation: "portrait", paper: "A4" });
     } finally {
       await b.close();
       await cleanup("courseMap.delete", { id: sheet.seq });

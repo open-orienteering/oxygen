@@ -6,7 +6,7 @@ import {
   expectA4Pages,
   expectSamePdf,
   openTab,
-  pickers,
+  layoutCells,
   seedBaseMap,
   selectEvent,
   trpc,
@@ -100,7 +100,7 @@ test.describe("offline print from the production bundle (G29)", () => {
     // A new page: nothing of the store's run is left in memory — no worker, no document,
     // no faces. Still controlled (a reload keeps the service worker).
     await page.reload();
-    await expect(pickers(page).first()).toBeVisible();
+    await expect(layoutCells(page).first()).toBeVisible();
     expect(await page.evaluate(() => navigator.serviceWorker.controller !== null)).toBe(true);
 
     await context.setOffline(true);

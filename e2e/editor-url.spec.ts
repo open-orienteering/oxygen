@@ -161,50 +161,23 @@ test.describe("Editor URL (F31)", () => {
       await expect(entry(`course:${courseId}`)).toHaveAttribute("aria-current", "true", { timeout: 30_000 });
       await expect.poll(() => query(page)).toBe(`course=${courseId}&mode=layout&sheet=${sheet.seq}`);
 
-      // A template link without a course: Back has no map to return to, and says so.
+      // An old template link (K7a: no template view): the parameter is dropped, the course's map is shown.
+      await page.goto(`/${nameId}/course-editor?course=${courseId}&mode=layout&template=${template.seq}`);
+      await editorReady(page);
+      await expect(entry(`course:${courseId}`)).toHaveAttribute("aria-current", "true", { timeout: 30_000 });
+      await expect(page.getByTestId("editor-layout-scope")).toHaveAttribute("data-scope", "sheet");
+      await expect(page.getByTestId("editor-map-name")).toHaveAttribute("data-kind", "map");
+      await expect.poll(() => query(page)).toBe(`course=${courseId}&mode=layout&sheet=${sheet.seq}`);
+      // Without a course there is no map: the name says so, and the parameter is gone.
       await page.goto(`/${nameId}/course-editor?mode=layout&template=${template.seq}`);
       await editorReady(page);
-      await expect(page.getByTestId("editor-map-name")).toHaveAttribute("data-kind", "template", { timeout: 30_000 });
-      await expect(page.getByTestId("editor-map-name")).toHaveText(/^Template: URL K1 \d+$/);
+      await expect(page.getByTestId("editor-map-name")).toHaveAttribute("data-kind", "none", { timeout: 30_000 });
       await expect(page.locator('[data-testid="editor-maps-entry"][aria-current="true"]')).toHaveCount(0);
-      await page.getByTestId("editor-layout-template-back").click();
-      await expect(page.getByTestId("editor-map-name")).toHaveAttribute("data-kind", "none");
       await expect(page.getByTestId("editor-layout-no-map")).toBeVisible();
+      await expect(page.getByTestId("editor-layout-template-back")).toHaveCount(0);
       await expect.poll(() => query(page)).toBe("mode=layout");
     } finally {
       await cleanup("courseMap.delete", { id: sheet.seq });
-      await cleanup("mapTemplate.delete", { id: template.seq });
-    }
-  });
-
-  test("a template from the URL reloads; an extra template made there opens and is the URL's", async ({ page }) => {
-    await openEditor(page);
-    const nameId = nameIdOf(page);
-    const template = await probeTemplate("URL template");
-    let extra: number | null = null;
-    try {
-      await page.goto(`/${nameId}/course-editor?mode=layout&template=${template.seq}`);
-      await editorReady(page);
-      const scope = page.getByTestId("editor-layout-scope");
-      await expect(scope).toHaveAttribute("data-template", String(template.seq), { timeout: 30_000 });
-      await expect(scope).toHaveAttribute("data-scope", "template");
-      await expect.poll(() => query(page)).toBe(`mode=layout&template=${template.seq}`);
-      await page.reload();
-      await editorReady(page);
-      await expect(scope).toHaveAttribute("data-template", String(template.seq), { timeout: 30_000 });
-
-      // Template scope: the new template opens (its list refetched first, so Layout's check keeps it).
-      await page.getByTestId("editor-layout-create-extra").click();
-      await expect(scope).not.toHaveAttribute("data-template", String(template.seq), { timeout: 15_000 });
-      await expect(scope).toHaveAttribute("data-scope", "template");
-      extra = Number(await scope.getAttribute("data-template"));
-      expect(extra).toBeGreaterThan(template.seq);
-      await expect.poll(() => query(page)).toBe(`mode=layout&template=${extra}`);
-      // And it stays open.
-      await page.waitForTimeout(1000);
-      await expect(scope).toHaveAttribute("data-template", String(extra));
-    } finally {
-      if (extra) await cleanup("mapTemplate.delete", { id: extra });
       await cleanup("mapTemplate.delete", { id: template.seq });
     }
   });
