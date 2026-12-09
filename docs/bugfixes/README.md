@@ -151,6 +151,7 @@ Notes whose code no longer exists (mostly the raster tile pipeline, deleted in s
 
 | Note | Added |
 | --- | --- |
+| [`print/client.test.ts`: a PDF's size follows the second it is written (dates in a deflated object stream)](print-client-test-size-by-the-second.md) | 2026-12-09 |
 | [`events-push.test.ts`: a refused registration answered `CARD_TAKEN` (random cards from overlapping ranges)](events-push-test-card-collision.md) | 2026-12-09 |
 | [`course-editor-tools.spec.ts`: the gap test read the finish's leg where it ran back over the gap](e2e-gap-test-finish-leg-over-gap.md) | 2026-12-09 |
 | [webserial.spec readout tests held by the readout guard (SI6 card, no finish)](webserial-spec-held-by-readout-guard.md) | 2026-11-25 |
