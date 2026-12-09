@@ -213,6 +213,10 @@ describe("`layout.saveAsTemplate` (K8b)", () => {
     expect(flat.template.template.printMarginMm).toBe(5);
     await expect(caller.layout.saveAsTemplate({ map: sheet.all, name: named("from all controls") })).resolves.toMatchObject({ template: { paper: A4 } });
     await expect(caller.layout.saveAsTemplate({ map: sheet.setter, name: named("from a setter map") })).resolves.toMatchObject({ template: { paper: A4 } });
+    // An old class row can be saved too (it is only read); the shared objects are not its to draw.
+    await shared(text("s", "shared"), { courses: "all" });
+    const old = await caller.layout.saveAsTemplate({ map: sheet.classOwn, name: named("from an old class row") });
+    expect(texts(old.template.template.objects)).toEqual(["{event}"]);
   });
 
   it("through a venue box (a forwarded call on an event checked out to it): a new template is saved, an existing one is not replaced", async () => {
