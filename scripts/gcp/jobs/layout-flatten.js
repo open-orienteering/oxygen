@@ -3,6 +3,8 @@
 //   ./db-job.sh jobs/layout-flatten.js --tag <release>                                   # dry run, every live event
 //   ./db-job.sh jobs/layout-flatten.js --tag <release> --env LAYOUT_FLATTEN_EVENT=<nameId>  # dry run, one event
 //   ./db-job.sh jobs/layout-flatten.js --tag <release> --env LAYOUT_FLATTEN_WRITE=yes       # the run
+// A Cloud Run job keeps the environment of its last deploy: after the run, call the dry run once more (or delete
+// the job) so that it is not left defined as a writing run.
 // The CLI prints what happens to each event; its exit code is this job's (1: an event failed or a map could
 // not be read; 2: bad arguments). The image must be one that has the CLI (the release that carries K16a).
 const { spawnSync } = require("node:child_process");

@@ -19,8 +19,11 @@ add their sections.
 > **Do not run it for real before the release that carries K7.** The
 > Layout mode of a build before K7 edits legacy rows only: on a flattened
 > database it shows lifted furniture twice on screen and its saves are
-> refused. Print is right on any build that has the flatten. Until K7 is
-> in the image that serves the instance, only `--dry-run` is safe.
+> refused. The maps the run converted print right on any build that has
+> the flatten, but a map *made* on a build before K7 after the run is a
+> legacy row on the old template, and draws furniture that was lifted for
+> every course twice, in print too. Until K7 is in the image that serves
+> the instance, only `--dry-run` is safe.
 
 ## What the flatten does
 
@@ -52,13 +55,18 @@ It leaves alone, and names:
 - a map that already has its own layout (never written again, so a second
   run changes nothing);
 - a map without a template ("no layout yet");
-- a map whose stored JSON does not parse. The run exits 1 while there is
-  one. Repair the row, or delete the map, and run again.
+- a map whose stored values cannot be read: JSON that does not parse, or
+  a template whose columns give a layout no map may store (a print scale
+  above 1:100 000, a custom paper without both sizes). The line names the
+  map and what it fails on. The run exits 1 while there is one. Repair
+  the row or the template, or delete the map, and run again.
 
 **One print changes by design.** A class with a stored print override
-(its own scale or template, from before class layouts were retired) and
-no map of its own stops getting that override once its course's map is
-flat: it prints its course's map. The dry run names every such class.
+(its own scale or template, from before class layouts were retired) that
+prints its course's maps (it has no map of its own for the course it
+runs, or none that can print) stops getting that override once its
+course's map is flat: it prints its course's map. The dry run names every
+such class.
 
 **One order can change.** A map whose template objects are copied, and
 which already draws shared page objects, had the template's objects
@@ -80,31 +88,50 @@ On Cloud Run the database is reached through jobs
 2. **Preflight** (read-only):
 
    ```bash
-   scripts/gcp/db-job.sh scripts/gcp/jobs/layout-flatten-preflight.js --tag <release>
+   cd scripts/gcp && ./db-job.sh jobs/layout-flatten-preflight.js --tag <release>
    ```
 
+   (`db-job.sh` reads the script relative to `scripts/gcp`, so the path
+   is `jobs/…` whichever directory it is called from.)
    `k_migrations` must list four applied migrations and
-   `unfinished_migrations` must be empty. `map_json_types` and
-   `template_json_types` list rows the flatten will leave as unreadable:
-   look at them first. `active_leases` lists venue boxes that hold an
-   event (step 7).
+   `unfinished_migrations` must be empty. `map_json_types`,
+   `template_json_types` and `template_columns` list some of the rows the
+   flatten will leave as unreadable (what SQL can see: JSON of the wrong
+   top-level type, a template's scale or custom sizes out of range); the
+   dry run names every one, with the reason. `active_leases` lists venue
+   boxes that hold an event (step 7).
 3. **Back up** the database (`docs/ops/backup-restore.md`).
 4. **Dry run**, and read it (next section):
 
    ```bash
-   scripts/gcp/db-job.sh scripts/gcp/jobs/layout-flatten.js --tag <release>
-   scripts/gcp/db-job.sh scripts/gcp/jobs/layout-flatten.js --tag <release> --env LAYOUT_FLATTEN_EVENT=<nameId>
+   cd scripts/gcp
+   ./db-job.sh jobs/layout-flatten.js --tag <release>
+   ./db-job.sh jobs/layout-flatten.js --tag <release> --env LAYOUT_FLATTEN_EVENT=<nameId>
    ```
+
+   `db-job.sh` prints the first 200 lines of the job's log. An instance
+   with many events prints more: read the rest in Cloud Logging (the job
+   `<service>-db-layout-flatten`, that execution), or run one event at a
+   time.
 
 5. **Save one `maps.pdf` per event with maps** (the course editor's
    Export, or `GET /api/maps/<nameId>/maps.pdf`), to compare after.
 6. **Run it**, right after the deploy and before maps are edited:
 
    ```bash
-   scripts/gcp/db-job.sh scripts/gcp/jobs/layout-flatten.js --tag <release> --env LAYOUT_FLATTEN_WRITE=yes
+   cd scripts/gcp && ./db-job.sh jobs/layout-flatten.js --tag <release> --env LAYOUT_FLATTEN_WRITE=yes
    ```
 
-   Each event is one transaction. An event that fails is rolled back
+   The Cloud Run job keeps the environment it was last deployed with, so
+   after this step the job `<service>-db-layout-flatten` is defined as a
+   writing run. Run the dry-run command of step 4 once more when done
+   (it redeploys the job without `LAYOUT_FLATTEN_WRITE` and shows that
+   nothing is left), or delete the job, so that nobody executes a write
+   from the console by accident.
+
+   Each event is one transaction. While it runs, the event's maps, its
+   shared page objects and its overprint sizes are locked: an editor's
+   save waits for it. An event that fails is rolled back
    whole and named, and the run goes on; the exit code is then 1. Run it
    again after fixing the cause: events already done have nothing left.
 7. **Check.** Run the preflight again: `maps_by_form` shows `legacy: 0`
@@ -186,11 +213,15 @@ loses every edit made since.
 
 The flatten is exercised by
 `packages/api/src/__tests__/integration/layout-flatten.test.ts` on events
-with every legacy shape: the print job of every map is equal before and
-after (but for the two cases above, which are asserted as they are), the
+with every legacy shape and every reason for a copy: the print job of
+every map is equal before and after (but for the two cases above, which
+are asserted as they are), the
 old columns, templates and classes are byte-equal, a second run changes
 nothing, a dry run writes nothing, an event that fails is rolled back
-alone, and the CLI and the preflight are run as processes. The production
+alone, and the CLI and the preflight are run as processes.
+`packages/api/src/__tests__/layout-flatten-print.test.ts` carries the plan
+out on 2 000 generated events and compares each map with the print's own
+rules. The production
 survey of 2026-12-08 (11 §5) found only the plain case on the club's
 instance: eleven maps, two or three shared sets, no class override, no
 class map, no setter map of one course, default sizes.

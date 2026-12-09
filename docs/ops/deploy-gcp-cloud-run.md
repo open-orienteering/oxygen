@@ -228,11 +228,14 @@ release preflight, an instance flag in `oxygen.settings`), run a small Node
 script as a job with the service's secret and the image's `pg` client:
 
 ```bash
-scripts/gcp/db-job.sh scripts/gcp/jobs/map-survey.js --tag v0.5.0
-scripts/gcp/db-job.sh my-script.js --env KEY=VALUE   # extra env for the script
+cd scripts/gcp
+./db-job.sh jobs/map-survey.js --tag v0.5.0
+./db-job.sh my-script.js --env KEY=VALUE   # extra env for the script
 ```
 
-It prints the script's output from this execution's log. Scripts in
+The script's path is read relative to `scripts/gcp` (the wrapper changes
+to its own directory first). It prints the script's output from this
+execution's log, the first 200 lines; the rest is in Cloud Logging. Scripts in
 `scripts/gcp/jobs/` are read-only unless they say otherwise.
 `jobs/layout-flatten.js` is the one that writes: it runs the image's
 `layout-flatten` command, as a dry run unless it is given
