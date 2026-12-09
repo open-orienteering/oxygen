@@ -141,19 +141,18 @@ whole document, nothing inherited:
   `courseMap.update` refuses a new `templateId` on a flat row ("API").
 - The legacy columns of a flat row are frozen for the layout: the read
   rule does not read them, and `saveLayout`, `courseMap.update` and
-  *Recalculate* do not write them. Until their rows land, four paths
+  *Recalculate* do not write them. Until their rows land, three paths
   still touch them, none of which a flat row meets in the product before
   K7: `mapTemplate.applyToCourses` re-points `template_id` and
-  `mapTemplate.delete` nulls it (K7a); `autoSheets` step 2 copies a flat
-  course sheet's `overrides` and `objects` into a class's sheets, so a
-  class with an override would print the layout the course sheet had
-  before it was made flat (K14); and the web editor builds its model
-  from `sheet.overrides`, `sheet.objects` and the template (K7). The API
+  `mapTemplate.delete` nulls it (K7a); and the web editor builds its model
+  from `sheet.overrides`, `sheet.objects` and the template (K7). (The
+  fourth, `autoSheets` copying a flat course sheet's frozen columns into
+  a class's sheets, went with class sheets in K14.) The API
   still answers the columns as stored.
 - **Nothing in the product writes `layout` before K7**: the editor still
   saves the fields form, and the creators (`courseMap.create`,
   `autoSheets`, `setterMaps`, `ensureAllControlsSheet`) still make legacy
-  rows (K7a, K14). The flatten of existing rows is K16.
+  rows (K7a). The flatten of existing rows is K16.
 - **Off the cloud** (K4b) the column goes wherever the row goes, as it
   is: the venue checkout and the lease-time refresh carry it verbatim
   (a flat row arrives flat, a legacy row with SQL NULL), and the
@@ -434,8 +433,10 @@ Event-scoped tRPC routers:
 - `layout` — `autoSheets { courseId?, allControls? }` (`allControls:
   true` also ensures the event's all-controls sheet; alone it runs only
   that part; the answer's `allControlsSheet` is its seq),
-  `classOverrides { courseId }`,
-  `setClassOverride { classId, printScale?, sheetTemplateId? }`
+  `classOverrides { courseId }` (a course's classes, what is stored of
+  their retired print overrides, their old class rows),
+  `setClassOverride { classId, printScale?, sheetTemplateId? }` (retired
+  in K14: `PRECONDITION_FAILED` for every input, nothing written)
   (`course-layout.md` §5–§6); `setterMaps { courseId?, groups }`,
   `moveToSetter { controlId, sheet }`, `recalculateSheet { sheet }`
   (F10, `course-layout.md` §6, §8)

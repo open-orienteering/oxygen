@@ -1,8 +1,10 @@
 /**
- * Templates by key, sheets and class overrides (docs/course-layout.md §5–§6;
- * research 08 §4.4, §4.6, §6 `layout.autoSheets`). Layout data is
- * cloud-owned and not journaled (08 §4.8); the class override columns are
- * left out of `class.upserted` (`referenceJournal.ts`).
+ * Templates by key and sheets (docs/course-layout.md §5–§6; research 08
+ * §4.4, §4.6, §6 `layout.autoSheets`). Layout data is cloud-owned and not
+ * journaled (08 §4.8). Class print overrides are retired (slice K, K14):
+ * `setClassOverride` refuses, `classOverrides` still reads what is stored,
+ * and the override columns stay out of `class.upserted`
+ * (`referenceJournal.ts`) until they are dropped.
  */
 
 import { TRPCError } from "@trpc/server";
@@ -37,9 +39,9 @@ export interface ClassOverrideRow {
 
 export const layoutRouter = router({
   /**
-   * Ensure a course's first sheet on its key's auto template and its
-   * overriding classes' sheets (`autoSheets`); without `courseId`, every
-   * course of the event (Export ▾ "all courses"). `allControls: true` also
+   * Ensure a course's first sheet on its key's auto template and its part
+   * sheets (`autoSheets`; no class sheets since K14); without `courseId`,
+   * every course of the event (Export ▾ "all courses"). `allControls: true` also
    * ensures the event's all-controls sheet (`ensureAllControlsSheet`);
    * alone (`{ allControls: true }`) it runs only that part. Idempotent.
    */
@@ -57,13 +59,12 @@ export const layoutRouter = router({
           });
       if (input.courseId !== undefined && courses.length === 0) throw new TRPCError({ code: "NOT_FOUND", message: "Course not found" });
       return ctx.db.$transaction(async (tx) => {
-        const out: AutoSheetsResult = { createdSheets: [], createdTemplates: [], courseSheets: [], classSheets: {}, allControlsSheet: null };
+        const out: AutoSheetsResult = { createdSheets: [], createdTemplates: [], courseSheets: [], allControlsSheet: null };
         for (const c of courses) {
           const r = await autoSheets(tx, ctx.event.id, c.id);
           out.createdSheets.push(...r.createdSheets);
           out.createdTemplates.push(...r.createdTemplates);
           out.courseSheets.push(...r.courseSheets);
-          Object.assign(out.classSheets, r.classSheets);
         }
         if (input.allControls) {
           const a = await ensureAllControlsSheet(tx, ctx.event.id);
@@ -122,7 +123,7 @@ export const layoutRouter = router({
       ctx.db.$transaction((tx) => recalculateSheet(tx, ctx.event.id, input.sheet)),
     ),
 
-  /** A course's classes with their print overrides and sheets (the Layout inspector, Class view). */
+  /** A course's classes with what is stored of their retired print overrides and their old class rows (Export ▾'s class list). */
   classOverrides: coursesViewProcedure
     .input(z.object({ courseId: z.number().int().positive() }))
     .query(async ({ ctx, input }): Promise<ClassOverrideRow[]> => {
@@ -147,8 +148,10 @@ export const layoutRouter = router({
     }),
 
   /**
-   * Set or clear a class's print override (`print_scale`, `sheet_template_id`;
-   * null clears) and bring its course's class sheets in line (`autoSheets`).
+   * Retired (slice K, K14; docs/course-layout.md §6): every class prints its
+   * course's map, so nothing sets or clears a class's print override any
+   * more. The procedure stays, with its input, until the old client is gone
+   * (K17), so a caller gets a typed refusal instead of an unknown procedure.
    */
   setClassOverride: coursesEditProcedure
     .input(
@@ -158,23 +161,7 @@ export const layoutRouter = router({
         sheetTemplateId: z.number().int().positive().nullable().optional(),
       }),
     )
-    .mutation(async ({ ctx, input }): Promise<AutoSheetsResult | null> => {
-      const cls = await ctx.db.class.findFirst({ where: { eventId: ctx.event.id, seq: input.classId, removed: false } });
-      if (!cls) throw new TRPCError({ code: "NOT_FOUND", message: "Class not found" });
-      const template =
-        input.sheetTemplateId === undefined || input.sheetTemplateId === null
-          ? null
-          : await ctx.db.mapTemplate.findFirst({ where: { eventId: ctx.event.id, seq: input.sheetTemplateId }, select: { id: true } });
-      if (input.sheetTemplateId && !template) throw new TRPCError({ code: "NOT_FOUND", message: "Map template not found" });
-      return ctx.db.$transaction(async (tx) => {
-        await tx.class.update({
-          where: { id: cls.id },
-          data: {
-            ...(input.printScale !== undefined ? { printScale: input.printScale } : {}),
-            ...(input.sheetTemplateId !== undefined ? { sheetTemplateId: template?.id ?? null } : {}),
-          },
-        });
-        return cls.courseId ? autoSheets(tx, ctx.event.id, cls.courseId) : null;
-      }, AUTO_SHEETS_TX);
+    .mutation((): never => {
+      throw new TRPCError({ code: "PRECONDITION_FAILED", message: "Class print overrides are retired: every class prints its course's map" });
     }),
 });

@@ -1020,7 +1020,7 @@ and one undo entry.
 
 **Sheet rows** (`course_maps`, 08 §4.6) gain `section_index` (the part
 of a course split by map exchanges the sheet prints, `course-layer.md`
-§11; 0 for every sheet of a one-part course), `class_id` (a class sheet, below; `ON DELETE
+§11; 0 for every sheet of a one-part course), `class_id` (an old class row, below; `ON DELETE
 CASCADE`) and `props` (a setter sheet's group, §8). A course's **own** sheets have
 `class_id` NULL.
 
@@ -1059,19 +1059,17 @@ in one transaction (60 s timeout); without `courseId` every course of the event:
    deletes it. *Add a sheet* (E-pages) and `courseMap.create` write
    `section_index` 0. (Decided on the user's standing instruction
    2026-11-07, for review.)
-2. *Class sheets.* Every class of the course with `print_scale` or
-   `sheet_template_id` gets sheet rows keyed by `class_id`: one per course
-   sheet (name `<sheet> · <class>`; window centre, objects, block, sort
-   order and `section_index` copied) when the class has none; when it
-   has some, one per course sheet of a part the class has no sheet of
-   (F5: a new exchange gives every overriding class its part sheet). Its template is `sheet_template_id`, else the auto
-   template of the course template's paper and orientation at the class's
-   scale (created from the course template). With both set and the scales
-   different, the sheet's `overrides.printScale` is the class's. Existing
-   class sheets are re-pointed, not recreated (their own edits stay); a
-   class sheet whose class no longer overrides, or runs another course, is
-   deleted. Two classes sharing a course and an override each get their
-   own rows.
+
+There is no step 2 any more. **Class sheets are retired** (slice K, K14;
+research `11-layout-model.md` §2 item 10: every class of a course prints
+the same map). Until K14 every class with `print_scale` or
+`sheet_template_id` got sheet rows keyed by `class_id`, re-pointed when
+the override changed and deleted when the class stopped overriding or
+ran another course. Now `autoSheets` makes no class row and no template
+at a class's scale, adds no part row for a class, and neither re-points
+nor deletes an existing class row, whatever its class does: the rows
+that exist are frozen ("Old class rows" below) and go when the user
+deletes them. The answer has no `classSheets`.
 
 **The all-controls sheet** (`autoSheets { allControls: true }`; E-pages):
 the event's one `kind = 'all_controls'` sheet (named *All controls*,
@@ -1109,16 +1107,19 @@ point and the map-issue points (702), on screen in Layout mode and in
 print; a course or class sheet draws only the crossing points its legs
 run through.
 
-**Class overrides** (`classes.print_scale`, `classes.sheet_template_id`
-`ON DELETE SET NULL`; 08 §4.4) are written by `layout.setClassOverride
-{ classId, printScale?, sheetTemplateId? }` (`courses.edit`; null clears),
-which runs `autoSheets` for the class's course in the same transaction —
-not by `class.update` (`manageRace`): they are layout data. They are
-cloud-owned and **not journaled**: `class.upserted` leaves both columns
-out (`referenceJournal.ts`), since a peer may not hold the template row.
-A venue checkout carries them with the class rows and the templates
-(G18, `map-storage.md` §7.2; NULL when the exporter sent no templates),
-and `layout.` writes on a box are forwarded to the cloud.
+**Class overrides are retired** (K14). The columns
+(`classes.print_scale`, `classes.sheet_template_id` `ON DELETE SET NULL`;
+08 §4.4) stay until the drop, and nothing writes them:
+`layout.setClassOverride { classId, printScale?, sheetTemplateId? }`
+(`courses.edit`) answers `PRECONDITION_FAILED` for every input, a clear
+(null) included, and writes nothing. The procedure stays so that a
+caller gets a typed refusal; `class.update` (`manageRace`) never wrote
+them. What is stored is still read where "Printing a class" says. They
+are cloud-owned and **not journaled**: `class.upserted` leaves both
+columns out (`referenceJournal.ts`), since a peer may not hold the
+template row. A venue checkout carries them with the class rows and the
+templates (G18, `map-storage.md` §7.2; NULL when the exporter sent no
+templates).
 The Layout inspector's *Classes* section (`editor-layout-classes`,
 `editor-layout-class-<seq>` with `data-sheets`) edits them per class of
 the sheet's course — scale (`…-class-scale-<seq>`, blank = none),
