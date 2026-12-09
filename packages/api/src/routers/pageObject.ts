@@ -21,9 +21,11 @@ import {
   courseMapObjectSchema,
   isFlatRow,
   layoutSourceOfRow,
+  leftOnAnotherPaper,
   pageObjectInScope,
   pageObjectScopeSchemaOf,
   paperKeyOf,
+  paperKeySchema,
 } from "@oxygen/shared";
 import { Prisma } from "../generated/prisma/client.js";
 import { nextObjectVersion } from "../course-objects.js";
@@ -37,6 +39,9 @@ const scopeWireSchema = pageObjectScopeSchemaOf(seqSchema);
 export const Z_MAX = 1_000_000;
 const zSchema = z.number().int().min(-Z_MAX).max(Z_MAX);
 const objectsSchema = z.array(courseMapObjectSchema);
+/** The most objects one move names: the bound of a club template's objects. */
+export const MOVE_MAX = 500;
+const distinct = (rows: readonly { id: number }[]) => new Set(rows.map((r) => r.id)).size === rows.length;
 const json = (v: unknown) => v as Prisma.InputJsonValue;
 
 type Db = Parameters<typeof loadPageObjects>[0];
@@ -107,6 +112,32 @@ export async function lockMap(db: Db, eventId: bigint, seq: number, mapBaseVersi
 
 type MapRow = Awaited<ReturnType<typeof lockMap>>;
 
+/** The paper a map prints on by the read rule, or null for a row that has none to read (no template, values that do not parse). */
+function paperOrNull(row: Awaited<ReturnType<typeof findMap>>): string | null {
+  try {
+    return paperKeyOf(layoutSourceOfRow(row).template);
+  } catch {
+    return null;
+  }
+}
+
+/** The named rows in ascending seq, each locked and read under its lock (one lock order for every multi-row write). */
+async function lockObjects(db: Db, eventId: bigint, named: ReadonlyArray<{ id: number; baseVersion?: string }>, ids: PageScopeIds): Promise<StoredPageObject[]> {
+  const rows: StoredPageObject[] = [];
+  for (const n of [...named].sort((a, b) => a.id - b.id)) rows.push(await lockObject(db, eventId, n.id, ids, n.baseVersion));
+  return rows;
+}
+
+/** Sets each row's paper, each with a token of its own; answers them in draw order with the paper they came from. */
+async function setPaper(db: Db, rows: readonly StoredPageObject[], paperOf: (o: StoredPageObject) => string, ids: PageScopeIds) {
+  const moved: { object: SharedPageObject; from: string }[] = [];
+  for (const o of [...rows].sort((a, b) => a.z - b.z || (a.id < b.id ? -1 : a.id > b.id ? 1 : 0))) {
+    const row = await db.pageObject.update({ where: { id: o.id }, data: { paper: paperOf(o), version: nextObjectVersion() } });
+    moved.push({ object: pageObjectToWire(storedPageObjectOf(row)!, ids), from: o.paper });
+  }
+  return { moved };
+}
+
 /** The objects that are the map's own: `layout.objects` of a map with its own layout, the `objects` column of a legacy row. */
 function ownObjectsOf(row: MapRow): CourseMapObject[] {
   return isFlatRow(row) ? courseMapLayoutSchema.parse(row.layout).objects : objectsSchema.parse(row.objects);
@@ -153,7 +184,7 @@ export const pageObjectRouter = router({
       });
     }),
 
-  /** Replace the object, the scope or `z`; the paper is fixed. */
+  /** Replace the object, the scope or `z`; the paper is not changed here (`moveToPaper` moves an object no map draws, K7c). */
   update: coursesEditProcedure
     .input(z.object({ id: seqSchema, baseVersion: baseVersionSchema.optional(), object: courseMapObjectSchema.optional(), scope: scopeWireSchema.optional(), z: zSchema.optional() }))
     .mutation(async ({ ctx, input }): Promise<SharedPageObject> => {
@@ -238,5 +269,55 @@ export const pageObjectRouter = router({
         await tx.pageObject.delete({ where: { id: o.id } });
         return { id: input.id, objectId: object.id, map: { id: input.map, version } };
       });
+    }),
+
+  /**
+   * Q12's move (K7c; docs/course-layout.md §3 "Left on another paper"; research 11 §7 Q12): shared objects that
+   * name `map`, lie on another paper and are drawn by no map of the event are put on the map's paper, so the
+   * map (and every other map on that paper in their scope) draws them again. Only `paper` and the token of
+   * each row change: body, scope, `z` and ids are kept, so an object is where it was on the page. The map row
+   * is read under its lock for its paper and is not written. All or nothing: one named object that is not left
+   * behind for this map (a map still draws it, its scope does not name the map, it is on the map's paper
+   * already) refuses the call, as a stale token does.
+   */
+  moveToPaper: coursesEditProcedure
+    .input(z.object({ map: seqSchema, objects: z.array(z.object({ id: seqSchema, baseVersion: baseVersionSchema.optional() })).min(1).max(MOVE_MAX) }))
+    .mutation(async ({ ctx, input }): Promise<{ moved: { object: SharedPageObject; from: string }[] }> => {
+      if (!distinct(input.objects)) throw new TRPCError({ code: "BAD_REQUEST", message: "A page object is named twice" });
+      const ids = await loadPageScopeIds(ctx.db, ctx.event.id);
+      return ctx.db.$transaction(async (tx) => {
+        // Lock order: the sheet row, then the page object rows by seq.
+        const map = await lockMap(tx, ctx.event.id, input.map, undefined);
+        const paper = paperOfSharingMap(map);
+        const rows = await lockObjects(tx, ctx.event.id, input.objects, ids);
+        const maps = (await tx.courseMap.findMany({ where: { eventId: ctx.event.id }, include: { template: true }, orderBy: { seq: "asc" } })).map((m) => ({
+          name: m.name, kind: m.kind, courseId: m.courseId, classId: m.classId, paper: m.id === map.id ? paper : paperOrNull(m),
+        }));
+        const self = { kind: map.kind, courseId: map.courseId, classId: map.classId, paper };
+        const left = new Set(leftOnAnotherPaper(rows, self, maps));
+        for (const o of rows) {
+          if (left.has(o)) continue;
+          const holder = maps.find((m) => m.paper === o.paper && pageObjectInScope(o.scope, m));
+          const why = o.paper === paper ? `is on the paper of "${map.name}" already`
+            : !pageObjectInScope(o.scope, map) ? `is not drawn with "${map.name}"`
+            : `is still drawn on "${holder?.name ?? "another map"}"`;
+          throw new TRPCError({ code: "PRECONDITION_FAILED", message: `Page object ${o.seq} ${why}, so it is not moved` });
+        }
+        return setPaper(tx, rows, () => paper, ids);
+      });
+    }),
+
+  /**
+   * The undo of `moveToPaper`: each row back on the paper it came from (the key `moveToPaper` answered as
+   * `from`), in one transaction, on the rows' tokens. The one write that takes a paper key from a client: no
+   * map need be left on the old paper to name it by. Only `paper` and the token change.
+   */
+  moveBack: coursesEditProcedure
+    .input(z.object({ objects: z.array(z.object({ id: seqSchema, baseVersion: baseVersionSchema.optional(), paper: paperKeySchema })).min(1).max(MOVE_MAX) }))
+    .mutation(async ({ ctx, input }): Promise<{ moved: { object: SharedPageObject; from: string }[] }> => {
+      if (!distinct(input.objects)) throw new TRPCError({ code: "BAD_REQUEST", message: "A page object is named twice" });
+      const ids = await loadPageScopeIds(ctx.db, ctx.event.id);
+      const paperOf = new Map(input.objects.map((o) => [o.id, o.paper]));
+      return ctx.db.$transaction(async (tx) => setPaper(tx, await lockObjects(tx, ctx.event.id, input.objects, ids), (o) => paperOf.get(o.seq)!, ids));
     }),
 });
