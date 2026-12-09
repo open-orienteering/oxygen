@@ -797,6 +797,11 @@ export const courseMapRouter = router({
         if (legacyField && isFlatRow(current)) {
           throw new TRPCError({ code: "CONFLICT", message: `This map has a layout of its own: ${legacyField} cannot be written. Save its layout instead.` });
         }
+        // No write takes a map's template away (K7b; 11 §4 "the anchor rule"): an older map without one has
+        // nothing to be read from and could not print.
+        if (templateId === null) {
+          throw new TRPCError({ code: "PRECONDITION_FAILED", message: "A map's template is not removed: the map could not be read without it" });
+        }
         return parseMap(
         await tx.courseMap.update({
           where: { id: existing.id },

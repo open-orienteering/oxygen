@@ -99,11 +99,6 @@ export async function syncTemplateKey(db: Db, templateId: string): Promise<MapTe
   return updated;
 }
 
-/** After a template is deleted: its key promotes one of its extras. */
-export async function afterTemplateDeleted(db: Db, eventId: bigint, autoKey: string | null, wasExtra: boolean): Promise<void> {
-  if (autoKey && !wasExtra) await promoteAuto(db, eventId, autoKey);
-}
-
 /** A free template name: `base`, `base (2)`, … (names are unique per event). */
 export async function freeTemplateName(db: Db, eventId: bigint, base: string): Promise<string> {
   const taken = new Set(
