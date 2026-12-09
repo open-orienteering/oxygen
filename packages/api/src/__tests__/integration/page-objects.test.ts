@@ -2,16 +2,94 @@
  * Shared page objects (`page_objects`, slice K row K5a; docs/course-maps.md "Shared page objects";
  * docs/course-print.md §5; docs/course-layout.md §3): the table.
  */
+import { randomBytes } from "node:crypto";
+import { readFileSync } from "node:fs";
+import { resolve } from "node:path";
+import sharp from "sharp";
 import { afterAll, beforeAll, describe, expect, it } from "vitest";
+import { type CourseMapObject, type PageObjectScope, defaultMapAppearance, storedLayoutOf } from "@oxygen/shared";
+import { buildPrintJob } from "../../course-maps/routes.js";
+import { applyEventMap } from "../../event-map.js";
+import { clearEventDocumentCaches } from "../../map-store/event-document.js";
 import { createTestEvent, disconnect, type TestEventContext } from "../helpers/test-db.js";
+import { makeCaller } from "../helpers/caller.js";
+
+const fixture = resolve(__dirname, "../../../../../e2e/test.ocd");
 
 let ctx: TestEventContext;
 let other: TestEventContext;
+let caller: ReturnType<typeof makeCaller>;
+/** The fixture: two courses with a map each, the all-controls map, an event setter map, a class with its own map, a setter map of one course. */
+let blue: { id: string; seq: number };
+let red: { id: string; seq: number };
+let sheet: { blue: number; red: number; all: number; setter: number; classOwn: number; courseSetter: number };
+let templateSeq: number;
+let logo: number;
+
+const settings = {
+  printMarginMm: 3,
+  mapFrame: { x: 8, y: 8, width: 194, height: 281 },
+  description: { visible: true, x: 150, y: 12, cellSizeMm: 6 },
+  appearance: defaultMapAppearance,
+};
+const rect = (id: string, x = 30): CourseMapObject => ({ id, anchor: "page", kind: "rectangle", x, y: 200, width: 40, height: 20, fillMode: "none" }) as CourseMapObject;
 
 beforeAll(async () => {
   ctx = await createTestEvent("page_objects");
   other = await createTestEvent("page_objects_b");
-}, 60_000);
+  caller = makeCaller(ctx.event);
+  const db = ctx.db;
+  const bytes = Buffer.concat([readFileSync(fixture), Buffer.from(`page-objects-${randomBytes(4).toString("hex")}`)]);
+  await applyEventMap(db, ctx.eventId, "test.ocd", bytes);
+  clearEventDocumentCaches();
+  const png = await sharp({ create: { width: 4, height: 2, channels: 4, background: "#00a000" } }).png().toBuffer();
+  logo = Number((await db.graphic.create({ data: { eventId: ctx.eventId, name: "logo.png", mime: "image/png", data: png, sizeBytes: png.length } })).id);
+  const mk = (codes: string, xpos: number, ypos: number, extra: Record<string, unknown> = {}) => db.control.create({ data: { eventId: ctx.eventId, codes, xpos, ypos, ...extra } });
+  const c31 = await mk("31", -80, 0);
+  const c32 = await mk("32", -60, 15);
+  await mk("", -95, -10, { status: "start" });
+  await mk("", -55, 30, { status: "finish" });
+  const template = await db.mapTemplate.create({
+    data: {
+      eventId: ctx.eventId,
+      name: "A4 with a title",
+      printScale: 10000,
+      settings,
+      objects: [{ id: "title", anchor: "page", kind: "text", x: 12, y: 284, text: "{event}", fontSizeMm: 5, color: "#000000" }],
+    },
+  });
+  templateSeq = template.seq;
+  const course = (name: string) =>
+    db.course.create({ data: { eventId: ctx.eventId, name, lengthM: 2300, climbM: 45, courseControls: { create: [{ position: 1, controlId: c31.id }, { position: 2, controlId: c32.id }] } } });
+  blue = await course("Blå");
+  red = await course("Röd");
+  const h21 = await caller.class.create({ name: "H21", courseId: blue.seq });
+  const h21Id = (await db.class.findFirstOrThrow({ where: { eventId: ctx.eventId, seq: h21.id } })).id;
+  const group = { setter: 1, controlIds: [c31.id, c32.id] };
+  const map = (data: Record<string, unknown>) => db.courseMap.create({ data: { eventId: ctx.eventId, templateId: template.id, ...data } as never });
+  const rows = [
+    await map({ name: "Blå", kind: "course", courseId: blue.id, objects: [rect("own")] }),
+    await map({ name: "Röd", kind: "course", courseId: red.id }),
+    await map({ name: "Alla", kind: "all_controls" }),
+    await map({ name: "Utsättare 1", kind: "setter", props: group }),
+    await map({ name: "Blå H21", kind: "course", courseId: blue.id, classId: h21Id }),
+    await map({ name: "Blå utsättare 1", kind: "setter", courseId: blue.id, props: group }),
+  ];
+  sheet = { blue: rows[0].seq, red: rows[1].seq, all: rows[2].seq, setter: rows[3].seq, classOwn: rows[4].seq, courseSetter: rows[5].seq };
+}, 120_000);
+
+/** A `page_objects` row written straight to the table. */
+async function stored(object: CourseMapObject, scope: PageObjectScope<string>, over: { paper?: string; z?: number } = {}) {
+  return ctx.db.pageObject.create({ data: { eventId: ctx.eventId, object: object as never, scope: scope as never, paper: over.paper ?? "A4-portrait", z: over.z ?? 0 } });
+}
+const clear = () => ctx.db.pageObject.deleteMany({ where: { eventId: ctx.eventId } });
+/** The print job for a selection (what `maps.pdf` composes and a print host reads, course-print.md §8.5), as JSON. */
+async function printed(query: Record<string, string>) {
+  const event = await ctx.db.event.findUniqueOrThrow({ where: { id: ctx.eventId } });
+  return JSON.parse(JSON.stringify((await buildPrintJob(ctx.db, event, query, { graphicBytes: false })).job)) as { sheets: { objects: { id: string }[] }[]; graphics: { id: number }[] };
+}
+/** The ids of the page objects one map's sheet draws, in draw order. */
+const drawnOn = async (seq: number) => (await printed({ maps: String(seq) })).sheets[0].objects.map((o) => o.id);
 
 afterAll(async () => {
   await ctx.cleanup();
@@ -62,5 +140,82 @@ describe("the table (migration 20261209130000_page_objects)", () => {
     expect(await other.db.pageObject.count({ where: { eventId: other.eventId } })).toBe(1);
     await other.db.event.delete({ where: { id: other.eventId } });
     expect(await ctx.db.pageObject.count({ where: { eventId: other.eventId } })).toBe(0);
+    await clear();
   });
 });
+
+describe("print and the editor's read draw shared objects (course-print.md §5 \"Shared page objects\", §8.5)", () => {
+  it("the job draws them below a map's own objects, by z then id; on a flat row without the template's", async () => {
+    const before = await printed({ maps: String(sheet.blue) });
+    expect(before.sheets[0].objects.map((o) => o.id)).toEqual(["title", "own"]);
+    await stored(rect("A"), { courses: "all" }, { z: 1 });
+    await stored(rect("B"), { courses: [blue.id] }, { z: 0 });
+    expect(await drawnOn(sheet.blue)).toEqual(["title", "B", "A", "own"]);
+    // The other course is in the scope of the one shared with every course only.
+    expect(await drawnOn(sheet.red)).toEqual(["title", "A"]);
+
+    // The same map with a layout of its own: the layout's objects, the shared ones below them.
+    const doc = (await caller.courseMap.list()).find((m) => m.seq === sheet.blue)!.resolved!.document;
+    await ctx.db.courseMap.updateMany({ where: { eventId: ctx.eventId, seq: sheet.blue }, data: { layout: JSON.parse(JSON.stringify(storedLayoutOf(doc))) } });
+    expect(await drawnOn(sheet.blue)).toEqual(["B", "A", "title", "own"]);
+    await ctx.db.$executeRawUnsafe(`UPDATE "oxygen"."course_maps" SET "layout" = NULL WHERE "event_id" = ${ctx.eventId} AND "seq" = ${sheet.blue}`);
+
+    // Without the rows the job is what it was.
+    await clear();
+    expect(await printed({ maps: String(sheet.blue) })).toEqual(before);
+  });
+
+  it("All controls and the event's setter maps by their flags; never a class's map or a setter map of one course; same paper only", async () => {
+    await stored(rect("courses"), { courses: "all" });
+    await stored(rect("all"), { courses: [], allControls: true });
+    await stored(rect("setters"), { courses: [], setter: true });
+    await stored(rect("everywhere-a3"), { courses: "all", allControls: true, setter: true }, { paper: "A3-portrait" });
+    await stored(rect("everywhere"), { courses: "all", allControls: true, setter: true }, { z: 5 });
+    expect(await drawnOn(sheet.blue)).toEqual(["title", "courses", "everywhere", "own"]);
+    expect(await drawnOn(sheet.all)).toEqual(["title", "all", "everywhere"]);
+    expect(await drawnOn(sheet.setter)).toEqual(["title", "setters", "everywhere"]);
+    expect(await drawnOn(sheet.classOwn)).toEqual(["title"]);
+    expect(await drawnOn(sheet.courseSetter)).toEqual(["title"]);
+    // A class's print of its course's map (the class has a map of its own here, so by the course's selection).
+    expect((await printed({ courses: String(blue.seq) })).sheets[0].objects.map((o) => o.id)).toEqual(["title", "courses", "everywhere", "own"]);
+    await clear();
+  });
+
+  it("a shared image's graphic is among the job's graphics", async () => {
+    expect((await printed({ maps: String(sheet.red) })).graphics).toEqual([]);
+    await stored({ id: "logo", anchor: "page", kind: "image", graphicId: logo, x: 12, y: 260, width: 20, height: 10 } as CourseMapObject, { courses: [red.id] });
+    expect((await printed({ maps: String(sheet.red) })).graphics).toEqual([{ id: logo, mime: "image/png" }]);
+    expect((await printed({ maps: String(sheet.blue) })).graphics).toEqual([]);
+    await clear();
+  });
+
+  it("courseMap.resolveSheet answers the page with them, the map's own document without, and the rows it drew", async () => {
+    const b = await stored(rect("B"), { courses: [blue.id, red.id], setter: true }, { z: 2 });
+    await stored(rect("elsewhere"), { courses: [red.id] });
+    const read = await caller.courseMap.resolveSheet({ seq: sheet.blue });
+    expect(read.page.objects.map((o) => o.id)).toEqual(["title", "B", "own"]);
+    expect(read.document.objects.map((o) => o.id)).toEqual(["title", "own"]);
+    expect(read.sharedObjects).toEqual([
+      { id: b.seq, object: rect("B"), scope: { courses: [blue.seq, red.seq], setter: true }, paper: "A4-portrait", z: 2, version: b.version.toString() },
+    ]);
+    // A class's own map draws none; a template's preview draws none either, whatever course it previews.
+    expect((await caller.courseMap.resolveSheet({ seq: sheet.classOwn })).sharedObjects).toEqual([]);
+    const preview = await caller.courseMap.resolveSheet({ templateSeq, courseSeq: blue.seq });
+    expect(preview.sharedObjects).toEqual([]);
+    expect(preview.page.objects.map((o) => o.id)).toEqual(["title"]);
+    await clear();
+  });
+
+  it("courseMap.list keeps the map's own document and validates what the map draws", async () => {
+    await stored(rect("off", 400), { courses: [blue.id] });
+    const listed = await caller.courseMap.list();
+    const blueMap = listed.find((m) => m.seq === sheet.blue)!;
+    expect(blueMap.resolved!.document.objects.map((o) => o.id)).toEqual(["title", "own"]);
+    expect(blueMap.validation.issues).toContainEqual(expect.objectContaining({ code: "object_outside_page", objectId: "off" }));
+    const redMap = listed.find((m) => m.seq === sheet.red)!;
+    expect(redMap.validation.issues.filter((i) => i.code === "object_outside_page")).toEqual([]);
+    await clear();
+    expect((await caller.courseMap.list()).find((m) => m.seq === sheet.blue)!.validation.issues.filter((i) => i.code === "object_outside_page")).toEqual([]);
+  });
+});
+

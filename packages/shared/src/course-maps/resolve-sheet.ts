@@ -228,7 +228,7 @@ function circleGapsOf(controls: readonly { id: string; circleGaps?: unknown }[])
  * map's own `own` last ones) with the shared ones between the two. Without shared objects it is the document's
  * list itself.
  */
-function sheetObjects(document: CourseMapObject[], own: number, shared: readonly CourseMapObject[] | undefined): CourseMapObject[] {
+export function sheetObjects(document: CourseMapObject[], own: number, shared: readonly CourseMapObject[] | undefined): CourseMapObject[] {
   if (!shared?.length) return document;
   const split = Math.max(0, document.length - own);
   return [...document.slice(0, split), ...shared, ...document.slice(split)];

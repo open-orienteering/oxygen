@@ -404,7 +404,11 @@ Event-scoped tRPC routers:
   one is `CONFLICT` with the row now; omitted, last writer wins) and
   answer the new `version`. `list`, `get`, `resolveSheet`'s `sheet` and
   the `current` row of a version conflict carry `layout` (the map's own
-  layout, null on a legacy row)
+  layout, null on a legacy row). `resolveSheet` also answers
+  `sharedObjects`, the shared page objects the map draws, and its `page`
+  has them in draw order; `list` validates what each map draws, shared
+  objects included, while `resolved.document` stays the map's own
+  (K5a, `course-layout.md` §1)
 - `graphics` — list (event + club, each with `widthPx` / `heightPx` and
   `version`, the bytes' version for content-keyed URLs),
   upload (base64, ≤ 16 MiB, prepared as in Data model), saveToClub,

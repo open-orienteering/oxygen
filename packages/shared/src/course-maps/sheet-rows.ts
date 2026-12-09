@@ -147,7 +147,10 @@ function sharedObjectsFor(row: Pick<PrintMapRow, "kind" | "courseId" | "classId"
  * paper compared is the one the row prints on by the read rule: a flat row's own, a legacy row's template's
  * (after `rowForClass`, the class's).
  */
-export function sharedObjectsOfMapRow(row: PrintMapRow, ctx: Pick<MapRowContext, "pageObjects">): StoredPageObject[] {
+export function sharedObjectsOfMapRow(
+  row: Pick<PrintMapRow, "name" | "kind" | "props" | "overrides" | "objects" | "layout" | "template" | "courseId" | "classId">,
+  ctx: Pick<MapRowContext, "pageObjects">,
+): StoredPageObject[] {
   if (!ctx.pageObjects?.length) return [];
   return sharedObjectsFor(row, paperKeyOf(layoutSourceOfRow(row).template), ctx.pageObjects);
 }

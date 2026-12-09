@@ -129,11 +129,22 @@ the row mapping `maps.pdf` uses (`sheetInputForMapRow`; both in
   hidden), `appearance`, `labelMode`, `windows` (this
   sheet's and the course's other sheets', for validation), `controls`,
   the block's row counts and `mapScale`.
+- Shared page objects (K5a, §3 "Shared page objects"): `sharedObjects`
+  are the `page_objects` rows this map draws, in draw order, each as
+  `{ id (the row's seq), object, scope (courses by seq), paper, z,
+  version }`. They are in `page.objects`, between the template's
+  objects and the map's own, and in neither `document` nor
+  `sheet.objects` / `sheet.layout`: those stay the map's own, so what
+  the editor writes back never copies a shared object into a map. A
+  class's own map and a template's preview answer `[]`.
 
 `courseMap.list` validates a root's sheet per variant (F8): every
 variant's placed sites against the course's windows, an outside control
 named by its key (`CourseMapValidationIssue.variantKey`), and a NULL
-centre resolves to the shared one (`sharedWindowCentre`).
+centre resolves to the shared one (`sharedWindowCentre`). Its
+`resolved.document` is the map's own; the validation runs over what the
+map draws, so a shared page object off the page is an
+`object_outside_page` issue of every map that draws it (K5a).
 
 The editor builds the page request from its snapshot and this read
 (`pages/editor/layout/model.ts` `layoutRequestOf`): objects of both

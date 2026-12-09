@@ -9,6 +9,7 @@ import { PRINT_JOB_VERSION, type PrintGraphic, type PrintJob, type PrintJobGraph
 import { printGate, rasteriseSvgInWorker, renderCoursePagesInWorker, resetPrintWorkers } from "./print-worker-host.js";
 import { GRAPHIC_MAX_INPUT_PIXELS, GRAPHIC_THUMB_PX, graphicPixelSize, parseRasterBox, parseRasterWindow, sheetGraphicIds, thumbBox, untrustedImageHeaders } from "./graphics.js";
 import { classesByCourse, loadCourseObjects } from "../course-objects.js";
+import { loadPageObjects } from "../page-objects.js";
 import { publicControlId } from "../control-id.js";
 import { setterUnassigned } from "./auto-sheets.js";
 
@@ -382,7 +383,7 @@ export async function buildPrintJob(
   // No pin is a 400 "No base map uploaded"; a document whose colour stack
   // is not aligned (`CourseStackError`) surfaces when the job is composed.
   const source = await pinnedPrintSource(db, event.id);
-  const [courseObjects, byCourse] = await Promise.all([loadCourseObjects(db, event.id), classesByCourse(db, event.id)]);
+  const [courseObjects, byCourse, pageObjects] = await Promise.all([loadCourseObjects(db, event.id), classesByCourse(db, event.id), loadPageObjects(db, event.id)]);
   const sheets: PrintSheet[] = pages.map(({ row, copies }) => ({
     ...sheetForMapRow(row, {
       event: { name: event.name, date: event.date },
@@ -391,6 +392,8 @@ export async function buildPrintJob(
       courseObjects,
       classesByCourse: byCourse,
       autoCuts: event.autoOverprintCuts,
+      // The shared page objects in scope of each map and on its paper (K5a, course-print.md §5).
+      pageObjects,
     }),
     ...(copies !== 1 ? { copies } : {}),
   }));
