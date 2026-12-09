@@ -135,7 +135,7 @@ One list of maps as the only picker, one layout per map, templates as club page 
 
 | Id | Sub-slice | Status |
 |----|-----------|--------|
-| K7c | The two Paper actions: *Use the event's sizes*, the offer to move shared objects to a new paper | in progress: Rethink layout mode and sheets UX |
+| K7c | The two Paper actions: *Use the event's sizes*, the offer to move shared objects to a new paper | review |
 | K9 | *Load template* gallery | blocked: K7c |
 | K10 | The club's *Map templates* page | blocked: K7c |
 | K11 | Setter maps for the event only, in the list | blocked: K9 |

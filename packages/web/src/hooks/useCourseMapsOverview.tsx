@@ -117,7 +117,7 @@ export function useCourseMapsOverview(nameId: string, canEdit: boolean) {
       await download(query);
     });
 
-  /** One course's maps; a course without a sheet gets one on its key's auto template first. */
+  /** One course's maps; a course without a sheet gets one first, with a layout of its own (K7b: the event's most common page). */
   const exportCourse = (courseId: number) => ensureThenDownload({ courseId }, `?courses=${courseId}`);
   /** One variant of a root, on the root's sheets (F8; course-print.md §4.6): the root's sheets are ensured first. */
   const exportVariant = (rootId: number, key: string) =>

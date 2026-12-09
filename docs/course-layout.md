@@ -397,8 +397,39 @@ form (`overrides`, `objects`, a print scale alone), and never calls
   computed from `pageObject.list`: the objects whose scope names the map
   (`pageObjectInScope`) and whose paper is not the page's
   (`onOtherPaper`). It is shown whenever that is true, not only right
-  after a paper change (the row's own choice). The offer to move them to
-  the new paper is K7c's.
+  after a paper change (the row's own choice). The rows are the list's
+  as this client last wrote them (`sharedListed`), so the count follows
+  a move before the list is read again.
+- **Move to this paper** (K7c; `editor-layout-move-shared`,
+  `data-count`; *Move n objects to this paper*). Under that line, with
+  `courses.edit`, for the objects of the count that **no map draws where
+  they are** (§3 "Left on another paper"; `movableToPaper`, the shown
+  map read at the page's paper, the others from `courseMap.list`). An
+  object another map still draws on the old paper is counted and not
+  offered: moving it would take it off that map. One click is one
+  `pageObject.moveToPaper` for all of them, no `saveLayout`, and no
+  confirm (it is undone). The objects are on the page at once, each
+  where it was on the old one in page millimetres, and in *On this
+  page*; one that is outside the new page is the issue
+  `object_outside_page` of §3. The button is disabled while the write is
+  on its way; the page is not held. **One undo entry of its own**:
+  `Ctrl+Z` is one `pageObject.moveBack` (each object back on the paper
+  it was on), a second `Ctrl+Z` undoes the paper change before it, and
+  redo moves them again. Refused (a venue box without its cloud, another
+  setter's change to one of them): the error line or the refresh notice
+  says so, nothing is moved, and the list is read again.
+- **Use the event's sizes** (K7c, §10; `editor-layout-use-event-sizes`).
+  Under the line *Own overprint sizes: …* (`editor-layout-own-sizes`),
+  with `courses.edit`, on a map that keeps sizes of its own; never on an
+  old class row. A confirm (*Use the event's overprint sizes on <name>?
+  Its own sizes are removed. This cannot be undone.*), then one
+  `courseMap.useEventSizes` on the map's token, queued with the map's
+  other writes; the page reads again, the line goes and the canvas and
+  the print draw the event's sizes. **It is not an undo entry** and
+  leaves the undo stack as it was: an earlier step still goes through
+  (a whole-layout save does not write the sizes). On an older map this
+  is its first write (below). Refused (no cloud, a stale token): the
+  error line or the notice, and nothing changes.
 - **The map's actions** (`editor-layout-sheet-actions`, `courses.edit`):
   its **name** (`editor-layout-sheet-name`, `courseMap.update
   { id, name, baseVersion }`, one undo entry); **Add a second layout**
@@ -476,9 +507,13 @@ for it and `true` for a map that stores its layout.
   row's `objects` column and refuses its template's objects, so the
   client saves the whole layout, then shares on the token that write
   answered. The same for an unshare onto an older map.
-- **Recalculate** on an older all-controls or setter map is the legacy
-  path of §6, unchanged: it re-points the row's template and leaves the
-  row a legacy one.
+- **Recalculate** on an older all-controls or setter map stores its
+  layout too (K7b, §6 "Recalculate"): the row is read as its own layout,
+  refitted and stored in one write.
+- ***Use the event's sizes*** on an older map (K7c, §10) is a first
+  write too: the server stores the layout the map resolves to, less its
+  sizes, with the two exceptions above. *Move to this paper* is not: it
+  writes the objects' rows and never the map's.
 
 **Course edits are locked** (08 §5.4): the layout binding is exclusive,
 so the course layer's targets are off, and the keys are Layout's own.
@@ -495,7 +530,7 @@ row with its own undo entry (K6a, §3 "In Layout mode").
 are the G1 token for rows that are not journaled: an HLC minted by the
 node clock on every write (`reorder` included), as `course_objects` (`course-layer.md` §8.4).
 `courseMap.saveLayout`, `courseMap.update` (E-pages: the sheet's name),
-and `courseMap.addLayout` (K7a) take an optional `baseVersion`
+`courseMap.addLayout` (K7a) and `courseMap.useEventSizes` (K7c) take an optional `baseVersion`
 (`mapTemplate.update` took one until K7b; it refuses every input now, §5); the row is locked (`FOR UPDATE`) and a stale token is tRPC
 `CONFLICT` with `VersionConflictData { kind: "sheet" | "template", id
 (seq), version, current (the row now), differing: null }`. Layout mode
@@ -513,7 +548,7 @@ before. Each gesture is sent on the end of this client's own chain from
 the token its snapshot was built on, so a gesture built on one that was
 refused is refused too rather than sent on the newer token the refusal
 brought (which would overwrite the other setter's change).
-`recalculateSheet` and `addLayout` queue with them. An undo or redo of a
+`recalculateSheet`, `addLayout` and `useEventSizes` queue with them. An undo or redo of a
 sheet follows D6 (`course-editor.md` §3 "Undo after another editor's
 change"): it goes through only while the sheet is as this client left
 it, else it is skipped with the notice. Paper, orientation, scale and
@@ -529,6 +564,19 @@ the reply before it, and an edit is sent on the end of this client's own
 chain from the token its body was built on, as a sheet's. A body is
 never merged: a stale token is the refresh notice, and inside an undo
 the step is skipped (D6 per object).
+
+A move to a map's paper (K7c, `EditorWrites.movePageObjects`,
+`movePageObjectsBack`) is one write of several rows: it names each row
+with that row's token and waits in every one of their queues (entered in
+ascending id order), so an edit of one of them asked for meanwhile goes
+on the token the move answered. The move also waits behind the map's
+own writes, because the server reads the map's paper: a paper change
+still in flight is stored first. It sends no token of the map and gets
+none back (the map's row is not written). The tokens of the event's
+shared rows are seeded from `pageObject.list` too, since a move names
+rows the shown map's read does not have. One stale token refuses the
+whole move (the refresh notice for that row; inside an undo or a redo
+the step is skipped, D6), and every reply token is this client's own.
 
 **Keys** (08 §5.3 Layout column): `V` select, `H` header, `T` text, `D`
 description block, `W` white-out, `L` line, `R` rectangle, `P` polygon
@@ -567,7 +615,7 @@ club's library comes back as *Load template* in K9, §9):
 
 | Section | `data-testid` | What it holds |
 |---|---|---|
-| **Paper** | `editor-layout-sheet` (kept from before K3; `editor-layout-paper` is the paper's shape on the canvas) | the paper and orientation read in the header; `editor-layout-scope` (`data-scope="sheet"`, `data-sheet`, `data-section`, `data-own`: whether the map stores its layout, "An older map" above); the map's name and actions (`editor-layout-sheet-actions`: name, *Add a second layout*, *Recalculate*, *Delete*, §6); the page's own fields (K7a, "The map owns its layout" above): `editor-layout-paper-size`, `editor-layout-orientation`, `editor-layout-print-scale`, `editor-layout-margin`; *Show names* on a setter map (`editor-layout-control-names`, §8, until K11); the shared objects left on another paper (`editor-layout-other-paper`). No size fields since K13 (§10): *Own overprint sizes: circle n %, line n %, number n %* (`editor-layout-own-sizes`) when the map keeps sizes of its own, and in Paper's info a link to the event's setting (`editor-layout-overprint-link`). Without a map: `editor-layout-no-sheet` (or `editor-layout-loading`), and none of the other three (Setter maps follows as before) |
+| **Paper** | `editor-layout-sheet` (kept from before K3; `editor-layout-paper` is the paper's shape on the canvas) | the paper and orientation read in the header; `editor-layout-scope` (`data-scope="sheet"`, `data-sheet`, `data-section`, `data-own`: whether the map stores its layout, "An older map" above); the map's name and actions (`editor-layout-sheet-actions`: name, *Add a second layout*, *Recalculate*, *Delete*, §6); the page's own fields (K7a, "The map owns its layout" above): `editor-layout-paper-size`, `editor-layout-orientation`, `editor-layout-print-scale`, `editor-layout-margin`; *Show names* on a setter map (`editor-layout-control-names`, §8, until K11); the shared objects left on another paper (`editor-layout-other-paper`) and, for the ones no map draws there, *Move n objects to this paper* (`editor-layout-move-shared`, K7c). No size fields since K13 (§10): *Own overprint sizes: circle n %, line n %, number n %* (`editor-layout-own-sizes`) when the map keeps sizes of its own, with *Use the event's sizes* under it (`editor-layout-use-event-sizes`, K7c), and in Paper's info a link to the event's setting (`editor-layout-overprint-link`), a paragraph on a map's own sizes only when it has them (`editor-layout-own-sizes-info`) and one on the objects of another paper only when the count shows (`editor-layout-other-paper-info`). Without a map: `editor-layout-no-sheet` (or `editor-layout-loading`), and none of the other three (Setter maps follows as before) |
 | **Control description** | `editor-layout-block` | shown on the page or not (`editor-layout-description-visible`), the cell size (`editor-layout-cell-size`); its place is dragged on the page |
 | **Selection** | `editor-layout-selection-panel` | `editor-layout-selected` (`data-kind`, `data-object-id`; for a shared page object `data-kind="shared"` and `data-shared`, its row): *Map frame* or *Control description* named, or the object's properties (text, size, align, colour; fill mode, line colour, width), its style fields (`editor-layout-style-*`, J8, §3 "Style fields"), the transform buttons and *Delete*. A page object on a map that can share has *Drawn with* (`editor-layout-drawn-with`, K6b, §3 "Drawn with"). A shared page object (K6a) has the same fields, the line *Drawn on n of m maps* (`editor-layout-drawn-on`, `data-drawn`, `data-total`; the maps on another paper named in `editor-layout-drawn-on-skipped`) and *Delete on all maps* |
 | **On this page** | `editor-layout-objects` | the map's objects (`editor-layout-object-row`), every one selectable (none is locked, K7a), then the shared page objects the map draws (the same row with `data-shared`, marked *shared*; K6a), and the validation issues (`editor-layout-issues`, `editor-layout-issue`, `validate.ts`'s codes, computed live from the snapshot and the shared objects) |
@@ -935,6 +983,17 @@ with* chooses which maps draw an object (K6b, "Drawn with" below).
   cached read of another map from before an edit does not bring the old
   body back; a removed row is gone on every page (`sharedShown`,
   `layout/shared.ts`).
+- **Only the rows on the page's paper** (K7c). The page shows a shared
+  row only while its paper is the page's, as the snapshot has it
+  (`sharedShown`'s `paper`). So when the paper or the orientation is
+  changed the shared objects leave the page with the change, before the
+  write and the next read, as they leave the print; and an undo of the
+  change shows them again.
+- **Moved to this paper** (K7c, "Left on another paper" below): the
+  rows *Move to this paper* moved are shown from the write's reply, on
+  the page they were moved from, until a read taken after it has
+  answered (as a row this client made). Its undo's reply has them on the
+  old paper again, so they leave at once.
 - **Maps stored on a device for offline printing** follow the rule they
   have for every layout edit (§7 "Offline"): they print as stored and
   are refreshed when Layout mode is opened and the copy is older than
@@ -999,8 +1058,9 @@ map's own in Layout mode.
   map keeps its own layout. When the save is refused (a stale token:
   another setter changed the map) nothing is stored, the move is not
   sent and the page reads again. When the save lands and the move is
-  then refused (a venue box without its cloud: `pageObject.` is
-  cloud-owned, `courseMap.` is not) the layout stays stored, as after
+  then refused (a venue box that lost its cloud between the two: both
+  `courseMap.` and `pageObject.` writes are cloud-owned; or the
+  object's row changed elsewhere) the layout stays stored, as after
   any first edit, the object is the map's own where it was and nothing
   is shared.
 - **Undo**, one entry each:
@@ -1087,6 +1147,62 @@ transaction (`pageObject.share`, `pageObject.unshare`;
   lock, with or without a token: an unshare that waited for another
   writer's edit of the object takes back the edited body, and one that
   waited for its removal is `NOT_FOUND`.
+
+#### Left on another paper
+
+Row K7c (research `11-layout-model.md` §7 Q12). A shared object is drawn
+on the paper it was placed on, so a map that changes paper stops drawing
+the ones in its scope. An object is **left on another paper** for a map
+when (`leftOnAnotherPaper`, `shared/course-maps/sheet-rows.ts`, the one
+rule for the server and the editor):
+
+1. its scope names the map (`pageObjectInScope`: a class's map and a
+   setter map of one course are never named);
+2. its paper is not the map's;
+3. **no map of the event in its scope is on its paper.** Nobody draws
+   it where it is.
+
+The third is per object, not per paper (the row's reading of Q12's "no
+map of the old paper is left"; decision log): an A4 portrait title for
+courses 1 and 2 stays while course 2's map is A4 portrait, and a logo
+for course 1 alone can go with course 1's map although other maps are
+still on A4 portrait. A map without a layout to read is on no paper and
+holds no object.
+
+`pageObject.moveToPaper { map, objects: [{ id, baseVersion? }] }`
+(`courses.edit`, 1 to 500 distinct ids) moves the named objects to the
+map's paper: each row's `paper` becomes the map's paper key and it gets
+a new token. Nothing else of the row changes (body, scope, `z`), so the
+object keeps its place in page millimetres from the top left corner,
+and the maps on that paper in its scope draw it, in `z` order below
+their own objects. **The map's row is not written**, an older map's
+neither: the move is not a first write. The answer is `{ moved:
+[{ object, from }] }` in draw order, `from` the paper each was on.
+
+- **Checked under lock, all or nothing.** The map's row is locked
+  first and its paper read under the lock, then the named rows in
+  ascending seq, each read under its lock, then the rule above on the
+  event's maps as stored. A named object that is not left behind for
+  this map refuses the whole move (`PRECONDITION_FAILED`, naming the
+  object and why: it is on the map's paper already, the map does not
+  draw it, or the map that still draws it); so does a stale
+  `baseVersion` (`CONFLICT`, kind `pageObject`), an unknown map or
+  object (`NOT_FOUND`), a map that never draws shared objects or an
+  older map without a template (`PRECONDITION_FAILED`), and an id named
+  twice (`BAD_REQUEST`). The client names the rows; the server decides.
+- **`pageObject.moveBack { objects: [{ id, baseVersion?, paper }] }`**
+  is the undo: each row back on the paper given, in one transaction,
+  new tokens, the same answer. The paper is a paper key (`BAD_REQUEST`
+  otherwise). It is the one procedure that takes a paper from the
+  client; `create` and `share` still read it from the map, and `update`
+  cannot change it.
+- **In Layout mode**: §2 "Move to this paper". On a venue box both are
+  forwarded as every `pageObject.` write and refused without the cloud.
+
+The rule reads the maps as stored, which is off in two cases (Pending):
+a class with a stored template of its own that prints its course's
+older map on the old paper is not counted as drawing, and a map of a
+removed course on the old paper is, although nobody prints it.
 
 ## 4. Align map and entry points
 
@@ -1660,7 +1776,7 @@ none, they become the event's (`events.overprint`, as multipliers) and no
 converted layout carries them. A map that had its own layout already
 with those sizes counts for "the same" and is not written: it keeps them
 in `layout.appearance`, draws what it drew, and does not follow a later
-change of the event's sizes until K7c's action drops them. A map the run
+change of the event's sizes until *Use the event's sizes* (§10) drops them. A map the run
 leaves can still print, and counts: one whose layout no row may store
 prints through its template, so at the default sizes (or at other sizes
 of its own) it would not print what it printed under the event's new
@@ -1677,8 +1793,8 @@ class. That is wider than the cases where the print would change (a
 class that has a map of its own, a map that is unreadable through the
 class's template too): holding the value is always safe, each map draws
 what it drew. When the maps differ, or the event has a value
-already, each map that has sizes keeps them as `layout.appearance`; the
-action that drops them is K7c's. A template's purple is never kept.
+already, each map that has sizes keeps them as `layout.appearance`
+until *Use the event's sizes* (§10, K7c) drops them. A template's purple is never kept.
 
 **Classes.** A class's old row (K14) is flattened as any row, with
 copies. `classes.print_scale` and `sheet_template_id` are not written
@@ -2534,7 +2650,9 @@ its own** (`PRECONDITION_FAILED`, "… has no overprint sizes of its own:
 it draws the event's"), another purple alone included, so an older map
 is not made the map's own for nothing and a caller is not answered with
 a token for a write that did not happen. It is not undone: no procedure
-writes a map's own sizes (Pending).
+writes a map's own sizes (Pending), so Layout mode asks before it sends
+(§2). Final behind a confirm is built as recommended; the user's pick
+between that and an undo with `Ctrl+Z` is pending (decision log, K7c).
 
 The flatten of existing rows (K16a, §6 "Carrying existing rows over")
 keeps what each map draws: when every map of an event that prints has
@@ -2606,8 +2724,10 @@ with a link to the setting (`editor-layout-overprint-link`,
 `/…/event#map-print`, which opens the section and scrolls to it). A map
 or template with sizes of its own reads *Own overprint sizes: circle
 n %, line n %, number n %* in Paper (`editor-layout-own-sizes`), in per
-cent of the IOF size to one decimal; it cannot be changed there
-(Pending). Whether a map has sizes of its own is an exact comparison
+cent of the IOF size to one decimal. They cannot be changed there, only
+dropped: ***Use the event's sizes*** under the line
+(`editor-layout-use-event-sizes`, K7c; §2, and "Which sizes a map
+draws" above) asks first and is final. Whether a map has sizes of its own is an exact comparison
 with the default, so a template a hair off it (2.51 mm) keeps its sizes
 and reads *circle 100.4 %*: the print of an older map does not change
 by a rounding. An old class row's read-only panel (§6) shows neither
@@ -2712,6 +2832,11 @@ the line nor the link.
 | integration | `packages/api/src/__tests__/integration/flat-creators.test.ts` (K7b) | §5 (the anchor), §6 "A new map's layout", §8: every creator leaves `layout` set, a valid `template_id`, `overrides` `{}` and `objects` `[]`. `layout.autoSheets`: the event's first map, the next course on the most common layout without its objects or sizes, a page turned to fit, older maps counted as they read, a removed course's maps, old class rows and unreadable maps not counted; parts as copies of part 1 under new object ids, an older part 1 stored as its own layout with its frozen columns unwritten and the new part printing what it prints (through the print job: the same page and the same objects in the same order, also with a shared object on the page, where part 1's template objects end above it); an older map without a template given the page and its layout in one write, an unreadable one left, a map that lost its anchor given one back unwritten. All controls made on the common layout, and both repairs; a made map's print job drawing nothing of an anchor that holds the busiest template's objects and sizes; setter maps on A4 with the common margin and 5 mm cells and their block shown where the courses hide theirs, Show names carried in `props` from both row forms. *Recalculate* on an older All controls and setter map: its own layout after, frozen columns byte-equal, no template made or re-pointed; refused without a template or when unreadable. `courseMap.create` with and without a template, `applyToCourses`' create branch, its `BAD_REQUEST` for a template that makes no layout, its refusal whole over an older, a mapless and a flat course handled in that order (a re-pointing and a new map both rolled back), and a course's setter maps left out of it. And an event with older maps and maps with their own layout: neither `autoSheets` over what exists nor the calls that make maps (a first map, `courseMap.create`, `setterMaps`, `applyToCourses`) change a print job or write an existing row |
 | unit (api) | `packages/api/src/__tests__/club-template-conversion.test.ts`; `layout-flatten-cli.test.ts` "…the club's old templates (K16b)" | §9 "Converting the old templates": a row becomes a club template with its name, the page it reads as and who saved it; a taken name gets `(old)`, `(old 2)`, names given in the run counted, compared as written; a long name cut with its suffix and never inside a character, a blank one read as `Template`; a payload that does not read, or with a graphic id no key holds, left with the reason and taking no name, and one of 501 objects converted; images of a club graphic, an event's (copied once per picture over templates and events), the club's same picture (oldest, same type and size) and a missing one. `--club`, refused with `--event`, a flag with a value refused; the club block's lines, the summary and the exit code; the job script run as a process: `LAYOUT_FLATTEN_CLUB` with any value but `yes` exits 2 before anything runs, and the command line each setting gives |
 | integration | `packages/api/src/__tests__/integration/layout-flatten-club.test.ts` (K16b) | §9 "Converting the old templates": on the suite's database with the file's own old rows (`ids`): the dry run writes nothing and its plan is the run's; each row's `legacy_id`, name and `created_by`; a row of the taken name and a hand duplicate untouched; one club copy per picture with the source's bytes, the club's own graphic used, a gone graphic's image left out, the events' graphics kept; the old table byte-equal; **before and after through the library, not the plan**: `clubTemplate.list` shows each template once with the same page picture by picture, and `layout.loadTemplate` into a map of each of two events gives the same page but for the other event's pictures, which are drawn after; the old reference `NOT_FOUND`; a second run writes nothing; `mapTemplate.listClub` still lists the old rows and `remove` of the converted row takes its old row; a name taken, a row removed, a row converted and a graphic deleted after the plan (an event's to copy, the club's to name) each fail their row alone, and the next run converts it; a copy made for a row that then fails is rolled back with it; a removal under way is waited for (the row lock); two runs at once convert no row twice and name the lost rows in a line, and a twin or the name committed while the row's transaction runs fails it in one line; a template of 501 objects converted, listed, loaded, renamed and duplicated whole, and `update` with its own template refused; a connection whose search path lacks the schema; `--club --dry-run` as a process writes nothing, the plain dry run prints the events, their summary, the club block and its summary in that order and `--event` runs no club half, `--club` with `--event` and a venue box exit 2; the preflight's club lines with `club_long_names` and the graphics to copy counted and sized against an independent query |
+| unit (shared) | `packages/shared/src/__tests__/sheet-rows.test.ts` "shared page objects left on another paper (K7c, Q12)" | §3 "Left on another paper": the three conditions; another map in scope on the old paper holds an object, one out of scope does not; a class's map, a course's setter map and a map without a paper never hold one; the two flags; uuids and public ids; a custom paper key |
+| unit (api, web) | `packages/api/src/__tests__/venueForwarder.test.ts`, `map-refresh.test.ts` (K7c); `packages/web/src/lib/editor/__tests__/write-client.test.ts` "shared page objects moved to a map's paper"; `packages/web/src/pages/editor/__tests__/layout-shared.test.ts` "shared objects and the page's paper" | `courseMap.useEventSizes`, `pageObject.moveToPaper` and `moveBack` are cloud-owned and refresh the box's layout rows; §2 "Version tokens" for a move (every row's token in one write, ascending, behind the sheet's writes and in each row's queue, no sheet token, a stale token a refresh of that row, the way back with each row's paper, undo and redo on this client's own chain and skipped once a row changed elsewhere, a row made again moved as the row it is now); §3 "Only the rows on the page's paper" and "Moved to this paper" (shown ahead of the read, gone at once when undone, shown again when redone), the list's rows as this client last wrote them, and which objects *Move to this paper* offers (the shown map at the page's paper, another map in scope, the maps that never hold one, a map that draws no shared objects) |
+| integration | `packages/api/src/__tests__/integration/event-overprint.test.ts` "courseMap.useEventSizes (K7c…)" | §10 "Use the event's sizes": a map's own layout stored without `appearance`, the rest and the frozen columns byte-equal, the job at the event's sizes; an older map made the map's own with the layout it read as less the sizes, its template untouched; Show names of an older setter map carried; the refusals (stale token, old class row, no template, unreadable, unknown, a viewer) with nothing written; a map without sizes of its own, another purple alone included, refused and left a legacy row |
+| integration | `packages/api/src/__tests__/integration/page-objects.test.ts` "pageObject: moveToPaper and moveBack (K7c…)", "moveToPaper waits for a writer on a row…" | §3 "Left on another paper": only `paper` and the token change and the map's row is not written (an older map's neither); the maps on the new paper draw the objects below their own; all or nothing for an object on the map's paper already, out of the map's scope, still drawn on another map, a stale token, an unknown map or object, an id named twice, a map that draws no shared objects; a viewer refused; the round trip with `moveBack` gives the print jobs it started with, a paper that is not a key refused; a move behind another writer's edit of a row reads the row under its lock |
+| E2E | `e2e/overprint-sizes.spec.ts` "Use the event's sizes: …" (two tests); `e2e/course-editor-layout.spec.ts` "K7c: shared objects left on another paper…" (K7c) | §2 "Use the event's sizes": a dismissed confirm writes nothing, an accepted one is one write, the line and the button go, Layout's `data-overprint` and the print job are the event's, an older map becomes the map's own, no undo entry; refused without the cloud (a routed 412) with the line and the sizes kept. §2 "Move to this paper": the count of two and the offer of one after the page is turned, the rows off the page at once; refused without the cloud; one click one `moveToPaper` and no `saveLayout`, the object on the page and in the print where it was, the map's token unchanged, the object another course's map still draws not offered and still printed there; `Ctrl+Z` one `moveBack` and the offer back, a second undoing the paper change, redo twice |
 
 ## Pending in this chapter
 
@@ -2725,8 +2850,10 @@ the line nor the link.
 - **Two creating calls at once can make two maps, or fail one of them untyped** (older than K7b and unchanged by it; found in its review). `layout.autoSheets` reads a course's maps and then writes without a lock on the course, so two exports of a course without a map at the same moment can each make its first map (the second is then a second layout nobody asked for; delete it). Two `{ allControls: true }` at the same moment end with one map: the index `course_maps_one_all_controls_per_event` refuses the second, which answers an untyped 500 and succeeds when called again. The repair of a course none of whose maps has a template is not under a row lock either. No test runs two creators at once.
 - **A base map beyond 1:100 000 gives a first map that cannot be read** (as before K7b, where it gave an auto template no row could resolve on). The first layout of an event is at the map's scale, a stored layout takes a print scale up to 1:100 000, and `autoSheets` (a course's first map and All controls) stores what the rule gives without parsing it, so on such a map the row it makes is listed as unreadable and prints nothing until it is deleted. A setter map is not affected (its scale is one of the standard five), and `courseMap.create` without a template refuses instead (`BAD_REQUEST`). `setterMaps` stores without parsing too, which cannot fail on scale. No orienteering map has such a scale; `autoSheets` should refuse the same way if one ever does.
 
-- **A map with sizes of its own cannot be moved to the event's from Layout mode** (K13, §10; K7c): the line `editor-layout-own-sizes` says so and has no action yet. *Use the event's sizes* is K7c's.
-- **Nothing offers to move shared objects to a map's new paper** (K7c; research 11 §7 Q12): the Paper section counts the ones left behind (§2) and that is all. The count does not name them, and they are changed only from a map that still prints on the old paper.
+- **A map's own sizes cannot be brought back** (K7c, §10): *Use the event's sizes* is final behind a confirm, since no procedure writes a map's own sizes. Built as recommended; the user's pick between this and an undo with `Ctrl+Z` (a procedure that restores the sizes it dropped) is pending.
+- **The count of shared objects on another paper does not name them** (K7a, K7c; §2): the Paper section says how many, and offers to move the ones no map draws. One that another map still draws on the old paper is changed only from that map, and nothing says which map that is.
+- **What "still drawn on the old paper" does not see** (K7c, §3 "Left on another paper"): the rule reads the event's maps as stored. A class with a stored template of its own (from before K14) that prints its course's older map on the old paper is not counted, so an object can be moved away from that class's print; production holds no such class. And a map of a removed course on the old paper still counts as drawing (it stays listed until it is deleted): an *All courses* object is then not offered, and one whose scope lists the removed course is offered and refused by the server, which names the map (a removed course drops out of a scope on the wire). Delete that map first.
+- **A move is not offered across maps** (K7c): *Move to this paper* moves objects to the shown map's paper only, and only whole (every offered object). To move one of several, narrow the others' *Drawn with* first or undo and place it again.
 - **The map frame has no handles** (K7a, §2): it follows the margin and the paper. A frame of another size (a title strip above the map, say) is made by loading a template that has one (K9) or through the API.
 - **A custom paper size cannot be entered** (K7a): the Paper field lists A3, A4 and A5, and a custom size only when the map already has it.
 - **The order of an older map's objects changes at its first write, and nothing says so** (K7a, §2 "An older map"): an object its template drew under a shared object is over it afterwards. Since K7b two server calls are such a first write too: *Recalculate* on an older All controls or setter map, and `layout.autoSheets` adding a part to a course whose part 1 is an older map (Export ▾ runs it), which changes part 1 without the setter having opened it (§6). Maps flattened by the command are lifted instead where every map of the template agrees (§6), so this is for a map edited before the flatten is run: the release note says to run the flatten right after the deploy.
@@ -2758,7 +2885,7 @@ the line nor the link.
 - **A venue box is not flattened in place** (K16a): the command refuses there; the box's rows follow the cloud at its next refresh, and a box on an image from before slice K must be checked out again (11 §5 risk 5). Nothing tells a box that its cloud was flattened.
 - **A map made while its event is being flattened is not in the plan** (K16a, §6): the locks hold the rows that exist. The next run has nothing to convert on it: a map made since K7b has its own layout. It draws the furniture the run lifted for every course of its paper, once, as any map of that paper (`layout-flatten.test.ts` makes one through `layout.autoSheets` after a run).
 - **A left map that does not print today follows the event's sizes once repaired** (K16a, §6, §10): the sizes rule counts the maps that print. A map that cannot be read at all, at the default sizes, draws a moved value after it is repaired, where its template had the default. The lift does guard a repaired map (no set reaches it).
-- **A map that was flat before the run keeps sizes of its own** (K16a, §6, §10) even when the same value moves to the event: it is not written, draws what it drew, and does not follow a later change of the event's sizes until K7c's action drops them.
+- **A map that was flat before the run keeps sizes of its own** (K16a, §6, §10) even when the same value moves to the event: it is not written, draws what it drew, and does not follow a later change of the event's sizes until *Use the event's sizes* (K7c, §10) drops them, map by map.
 - **Show names on a setter map whose `props` do not parse is not carried** (K16a): such a map draws no controls, so its page is the same.
 - **The flatten's report is text** (K16a): the CLI prints lines; there is no machine-readable output and no record of a run in the database.
 - **The copy of a graphic made by a save is never removed by the library** (K8b): deleting the template leaves the club graphic; club graphics are deleted where they are listed (`graphics.delete`). The old club templates are converted by K16b's run (§9 "Converting the old templates"); until it is run they are listed through the reading rule and each can be duplicated into the new table by hand. The `legacy` reference and the reading rule must be removed a release before `club_map_templates` is dropped (K17, K-drop).
@@ -2773,7 +2900,7 @@ the line nor the link.
 - **MTBO and ski maps are not at their IOF sizes** (K13, §10 "The default"): Oxygen draws the ISOM or ISSprOM course symbols on them, and ISMTBOM 2022 and ISSkiOM 2019 ask for a larger circle and a wider line at 1:15 000 and enlarge in steps, not proportionally. A course symbol set per specification is not built and not planned: the user chose to leave it and keep it noted (2026-12-09). The event's setting can bring one scale nearer. The figures of both documents were read from extracted text and should be read from the drawings before a set is built.
 - **A changed size reaches another device late** (K13, §10 "On screen"): no push; a canvas open elsewhere follows on its next mount, focus or reconnect after a minute.
 - **No browser test for a course setter without event rights** (K13): that the section shows and saves with `courses.edit` alone is covered by the integration test of the procedures, not in a browser.
-- **A shared object's paper is fixed** (§3). Nothing changes an object's paper after it is placed: when a map changes paper (K7a, §2), its shared objects stay on the old one and stop being drawn on it; the Paper section counts them (Q12), and the offer to move them is K7c's.
+- **A shared object's paper follows no map by itself** (§3). When a map changes paper (K7a, §2), its shared objects stay on the old one and stop being drawn on it; the Paper section counts them (Q12) and *Move to this paper* (K7c) moves the ones no map draws there. Nothing moves them automatically, and `pageObject.update` cannot change a paper.
 - **No mark on the canvas for a shared object** (K6a, K6b): the panel says it (the *shared* mark in On this page, *Drawn with*, *Drawn on n of m maps*, *Delete on all maps*); the handles are the same as an own object's.
 - **The page waits for a share or an unshare** (K6b, §3 "Drawn with"): a gesture, a field or a key of the page made before it has answered is dropped, not queued, where every other gesture is shown at once and queued. On a venue box that is the round trip to the cloud.
 - **A failed second write of an undo** (K6b): undo of a share is an unshare and then, when needed, a `saveLayout`; undo of an unshare is a share and then, when needed, an update of `z`. If the second write is refused the first has happened: the object is the map's own but first in its order, or shared but on top of the shared objects. The page shows which (it follows the first write). The step is gone from the stack, with the older steps of the map and the object (below).
