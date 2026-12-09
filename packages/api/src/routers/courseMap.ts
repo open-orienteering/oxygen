@@ -36,6 +36,7 @@ import { z } from "zod";
 import { Prisma } from "../generated/prisma/client.js";
 import { getBaseMapInfoOrNull } from "../course-maps/map-source.js";
 import { setterUnassigned } from "../course-maps/auto-sheets.js";
+import { carriesShowNames } from "../course-maps/flatten.js";
 import { readEventOverprint } from "../course-maps/overprint.js";
 import { displayCode, publicControlId } from "../control-id.js";
 import { classesByCourse, loadScopeIds, nextObjectVersion, readCourseObjects, traceOutlines, withOutlines } from "../course-objects.js";
@@ -865,7 +866,7 @@ export const courseMapRouter = router({
             : legacyAppearanceOf(mapTemplateSettingsSchema.parse(template.settings).appearance);
           // Show names of a setter map lives in `props` on a flat row; the first whole-layout save carries it over from `overrides`.
           const props = row.kind === "setter" ? setterSheetPropsSchema.safeParse(row.props) : null;
-          const names = input.controlNames ?? (isFlatRow(row) ? props?.data?.controlNames === true : overrides.controlNames === true);
+          const names = input.controlNames ?? (isFlatRow(row) ? props?.data?.controlNames === true : carriesShowNames(row));
           await tx.courseMap.update({
             where: { id: map.id },
             data: {
