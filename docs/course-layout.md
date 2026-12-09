@@ -148,7 +148,9 @@ map draws, so a shared page object off the page is an
 
 The editor builds the page request from its snapshot and this read
 (`pages/editor/layout/model.ts` `layoutRequestOf`): objects of both
-scopes, the scale's text value at the snapshot's print scale, the block
+scopes with the shared page objects between them (the template's,
+shared, the map's own, as `page.objects`; K6a, §3 "In Layout mode"),
+the scale's text value at the snapshot's print scale, the block
 where the snapshot puts it, and a course sheet's part (`section`, from
 `sheet.sectionIndex`; `course-layer.md` §11) — so Layout mode and Class
 view draw a part sheet's part as it prints. `courseMap.list` items carry
@@ -385,7 +387,9 @@ so the course layer's targets are off, and the keys are Layout's own.
 the editor's shared stack, whose undo writes back the snapshot it
 replaced (`course-editor.md` §3); numeric fields commit on blur / Enter;
 there is no debounce. The save state is the editor's (the top bar's save
-indicator, `course-editor.md` §2).
+indicator, `course-editor.md` §2). A gesture on a shared page object is
+not a snapshot write: it is one `pageObject.update` of that object's
+row with its own undo entry (K6a, §3 "In Layout mode").
 
 **Version tokens** (D8). `course_maps.version` and `map_templates.version`
 are the G1 token for rows that are not journaled: an HLC minted by the
@@ -415,13 +419,25 @@ change"): it goes through only while the sheet (or the template, for a
 template gesture) is as this client left it, else it is skipped with the
 notice.
 
+A shared page object has a token of its own (`page_objects.version`,
+conflict kind `pageObject`; [`course-maps.md`](course-maps.md) "Shared
+page objects"), kept in the same book. Its writes
+(`EditorWrites.createPageObject`, `updatePageObject`,
+`removePageObject`, K6a) go one per row in flight, each on the token of
+the reply before it, and an edit is sent on the end of this client's own
+chain from the token its body was built on, as a sheet's. A body is
+never merged: a stale token is the refresh notice, and inside an undo
+the step is skipped (D6 per object).
+
 **Keys** (08 §5.3 Layout column): `V` select, `H` header, `T` text, `D`
 description block, `W` white-out, `L` line, `R` rectangle, `P` polygon
 `I` image (opens the graphics library as the panel's first section, K3; a click on
 the page before a graphic is picked places nothing; there is no key for
 white-out outside, see §3),
-`F` fit page, `Tab` / `Shift+Tab` next / previous object, `Delete` the
-selected path's focused vertex (§3), else the selected object (or hides
+`F` fit page, `Tab` / `Shift+Tab` next / previous object (the map's own,
+then the shared ones, the order of *On this page*), `Delete` the
+selected path's focused vertex (§3), else the selected object (a shared
+one on every map that draws it, §3 "In Layout mode"; or hides
 the block), `Enter` closes the polygon being drawn (from three vertices),
 `Escape` first cancels a mouse drag in flight — a move, resize, align
 map, vertex, rotate or crop drag ends with nothing written and its
@@ -438,7 +454,9 @@ for a setter who may edit). The clipboard is the editor's
 does not paste here (*The clipboard holds a course object: paste it in Course mode.*), nor an image
 whose graphic is neither the event's nor the club's. The grid toggle
 (`editor-snapping`) moves in 1 mm steps; a polygon's vertices are placed
-on the 1 mm page grid with it.
+on the 1 mm page grid with it. Duplicate, copy and paste of a shared
+page object give the shown map an own copy, and cut also deletes the
+shared object (§3 "In Layout mode").
 
 **Inspector** (`layout/LayoutInspector.tsx`; K3). The panel has the same
 five sections for a map and for a template, in this order, each an
@@ -450,8 +468,8 @@ five sections for a map and for a template, in this order, each an
 | **Template** | `editor-layout-template` | the way into the template (`editor-layout-edit-template`) and the count of its objects locked here (`editor-layout-locked`, `data-count`) | the name (`editor-layout-template-name`) and the actions (`editor-layout-template-actions`: *New template*, *Delete this template*) |
 | | | nested in both: the template's key (`editor-layout-template-key`, §5) and **Club templates** (`editor-layout-club`, collapsed) | |
 | **Control description** | `editor-layout-block` | shown on the page or not (`editor-layout-description-visible`), the cell size (`editor-layout-cell-size`); its place is dragged on the page | the same, as the template's defaults |
-| **Selection** | `editor-layout-selection-panel` | `editor-layout-selected` (`data-kind`, `data-object-id`): *Map frame* or *Control description* named, or the object's properties (text, size, align, colour; fill mode, line colour, width), its style fields (`editor-layout-style-*`, J8, §3 "Style fields"), the transform buttons and *Delete* | the same |
-| **On this page** | `editor-layout-objects` | the scope's objects (`editor-layout-object-row`) and the validation issues (`editor-layout-issues`, `editor-layout-issue`, `validate.ts`'s codes, computed live from the snapshot) | the template's objects |
+| **Selection** | `editor-layout-selection-panel` | `editor-layout-selected` (`data-kind`, `data-object-id`; for a shared page object `data-kind="shared"` and `data-shared`, its row): *Map frame* or *Control description* named, or the object's properties (text, size, align, colour; fill mode, line colour, width), its style fields (`editor-layout-style-*`, J8, §3 "Style fields"), the transform buttons and *Delete*. A shared page object (K6a) has the same fields, the line *Drawn on n of m maps* (`editor-layout-drawn-on`, `data-drawn`, `data-total`; the maps on another paper named in `editor-layout-drawn-on-skipped`) and *Delete on all maps* | the same, without shared objects |
+| **On this page** | `editor-layout-objects` | the scope's objects (`editor-layout-object-row`), then the shared page objects the map draws (the same row with `data-shared`, marked *shared*; K6a), and the validation issues (`editor-layout-issues`, `editor-layout-issue`, `validate.ts`'s codes, computed live from the snapshot and the shared objects) | the template's objects |
 
 After the five, as before K3: **Classes** (`editor-layout-classes`, §6,
 on a course's map; until K14) and **Setter maps** (`editor-layout-setter`,
@@ -711,6 +729,79 @@ The rule is one filter in `shared/course-maps/sheet-rows.ts`
 (`course-print.md` §5 "Shared page objects"): print and the print job
 reach it through `sheetInputForMapRow`, `courseMap.resolveSheet` and
 `courseMap.list` through `sharedObjectsOfMapRow`.
+
+#### In Layout mode
+
+Row K6a. Layout mode shows a map's shared page objects and edits them
+where they are; choosing which maps draw an object (*Drawn with*) is
+K6b.
+
+- **Drawn**: the canvas draws the template's objects, the shared ones
+  in their order, then the map's own (`layoutRequestOf`), which is what
+  prints. Class view draws them too (the same request). A template's
+  view draws none.
+- **Listed and checked**: *On this page* lists them after the map's own
+  objects, marked *shared*. Layout's own issue list reads them, so a
+  shared object off the page is an issue here as it is in the Maps
+  list.
+- **Selected by its row.** A shared object is selected by its
+  `page_objects` row (the seq), not by its body's id: a body keeps its
+  id when it is shared and `autoSheets` copies ids, so one page can
+  hold a shared and an own object with the same id
+  (`LayoutSelection` `{ kind: "shared", id }`). A press on the page
+  takes the map's own objects first where they overlap (they are drawn
+  on top), then the shared ones; the list's row and `Tab` select too.
+- **Edited where it is.** Everything that edits an own object edits a
+  selected shared one: a move, the handles, the knob, crop mode, a
+  path's vertices, the panel's fields and style fields, the transform
+  buttons. Each is **one** `pageObject.update` carrying the whole body,
+  no `saveLayout`, and one undo entry that writes the body it replaced.
+  The edit is on every map in the object's scope: after each
+  `pageObject` write `courseMap.resolveSheet` (every input) and
+  `courseMap.list` are refetched.
+- **Tokens** (§2 "Version tokens"): a body is never merged. A stale
+  token is the editor's refresh notice and the row is read again; an
+  undo of an object changed elsewhere is skipped (D6).
+- **Delete** (Q16) removes the object from every map that draws it:
+  one `pageObject.remove`; the button reads *Delete on all maps*. Undo
+  makes it again with `pageObject.create` on the map it was deleted on:
+  the same body, scope and `z`, in a new row (a new seq). Earlier undo
+  steps of the object follow the new row (`EditorWrites.rowNow`), under
+  D6 as any other: each is checked and sent on the token the new row
+  was made with, or one this client's own writes reached from it, so a
+  step is skipped once anybody else changed the new row, or changed
+  the row it replaced before its delete (the new row has their body),
+  and the skipped row's other steps go with it. The new row is shown on the
+  page it was made on until a read taken after it was made has
+  answered; a later read that lacks it is believed (somebody deleted
+  it).
+- **A refused write** that is not a stale token (the row is gone:
+  another setter deleted it) shows the server's message, and the page
+  reads again, so the row leaves the page.
+- **Copy, paste, duplicate** (Q17): `Ctrl+C` then `Ctrl+V`, and
+  `Ctrl+D`, give the shown map an own object (one `saveLayout`); the
+  shared row is not touched. `Ctrl+X` is the copy and then the delete
+  above.
+- **Drawn on n of m maps** (11 §2 item 7): the Selection section says
+  on how many of the maps the object's scope names it is drawn
+  (`drawnOn`, over `courseMap.list`), and names the maps on another
+  paper with their paper, at most three and the rest as a count. It
+  counts maps, not courses: a second layout, a part, All controls and a
+  setter map each count. A map of the scope without a layout counts as
+  not drawn.
+- **Ahead of the read**: until a read has this client's write, the page
+  shows the write's reply over the read's row, compared by token, so a
+  cached read of another map from before an edit does not bring the old
+  body back; a removed row is gone on every page (`sharedShown`,
+  `layout/shared.ts`).
+- **Maps stored on a device for offline printing** follow the rule they
+  have for every layout edit (§7 "Offline"): they print as stored and
+  are refreshed when Layout mode is opened and the copy is older than
+  30 minutes. An edit of a shared object does not refresh them at once.
+- **On a venue box** the writes are forwarded to the cloud
+  ([`course-maps.md`](course-maps.md) "Off the cloud"); offline they
+  are refused with the box's `CLOUD_UNREACHABLE`, shown on the editor's
+  error line, and nothing changes.
 
 #### Share and unshare
 
@@ -1317,12 +1408,16 @@ of the event, course seq (the event's last), sort order, seq.
 | E2E | `e2e/field-mode.spec.ts` "Field mode on a desktop" "the setter-map picker…" | `course-editor.md` §9 |
 | E2E | `e2e/course-editor-status.spec.ts` "F5: map exchange" | §6, §7: map exchange parts as own sheets, `EXCHANGE_WITHOUT_SHEET` |
 | unit (shared) | `packages/shared/src/__tests__/course-maps.test.ts` "shared page objects: scope and paper key", `sheet-rows.test.ts` "shared page objects: scope, paper, order", `resolve-sheet.test.ts` "shared page objects on the sheet" (K5a) | §3 "Shared page objects": the scope's shape, the paper key, which maps draw an object, the order, text filled per map |
+| unit (web) | `packages/web/src/pages/editor/__tests__/layout-shared.test.ts`, `layout-model.test.ts` "shared page objects are drawn between…", `layout-bindings.test.ts` "shared page objects on the page", `packages/web/src/lib/editor/__tests__/write-client.test.ts` "shared page objects" (with "a row made again by an undone delete…"), `undo-guard.test.ts` "an entry of a page object deleted and made again…"; `packages/shared/src/__tests__/sheet-rows.test.ts` "the rule reads public ids…" (K6a) | §3 "In Layout mode": what the page shows ahead of the read, "Drawn on n of m"; the draw order of the request; a press, a drag, the knob, a crop edge and a vertex on a shared object, one id on both lists; §2 "Version tokens" for a shared row; undo steps of a deleted row sent to the row made in its place on that row's own chain, skipped once it changed elsewhere; a made row shown until a later read lacks it |
+| E2E | `e2e/course-editor-shared.spec.ts` (K6a) | §3 "In Layout mode": drawn and listed on the maps in scope on the same paper, the line naming the skipped map, an off-page shared object as an issue, `Tab`; a drag as one `pageObject.update` shown on another map and in its print job, one undo step, a stale token as the refresh notice; copy, paste and duplicate as own copies, Delete on every map, undo and redo through a new row; a panel field as one `pageObject.update` and no `saveLayout`, its undo on the row made again, skipped (the `undoSkipped` notice) once another setter changed that row; `Ctrl+X`; a row deleted elsewhere leaves the page after the refused write |
 | integration | `packages/api/src/__tests__/integration/page-objects.test.ts` (K5a) | §1 the read's `sharedObjects` and what the sheet draws (the template read has none; a shared object off the page is the map's `object_outside_page`); §3 "Shared page objects" through the print job; "Share and unshare": from a legacy row and from a map with its own layout, a template's object refused, the returning object first and with a new id when the map uses its id, both tokens, the stale tokens writing nothing, the round trip giving the starting job; "two writers on one row": an unshare that waits for another writer takes back the body that writer saved, a row deleted first is `NOT_FOUND` and the map is not written (`course-maps.md` API for the router's own rules) |
 
 ## Pending in this chapter
 
 - **Layout mode on the simpler model (slice K).** One layout per map with nothing inherited or locked, templates as club page furniture that is copied in, shared page objects, setter maps for the event only, no class layouts, event-wide overprint sizes: decided by the user on 2026-12-07 and not built, except the Maps list as the only picker (K1, §2) and the canvas drawing what a setter or all-controls map prints (K2, §1). §2, §5, §6 and §8 describe what runs today until the K rows rewrite them (`docs/research/vector-map-pipeline/11-layout-model.md`, `SLICES.md` "Slice K"). Until then the list shows today's rows: class sheets and a course's setter maps are entries, and a template is a separate view with a Back link. The rail and the panel are docked and the panel has the model's five sections (K3, §2), still on today's sheet and template scopes: a map's paper and orientation are read, not edited (K7), the overprint sizes are the template's (K13), *Classes* and *Setter maps* follow the five (K14, K11). The data side has a map's own layout (K4a: the `course_maps.layout` column, the read rule, `saveLayout`'s whole-layout form; `course-maps.md` "A map's own layout"), but nothing in the product writes one before K7, so every row is still a legacy row.
-- **Shared page objects are data and API only** (K5a, §3). Print, the print job and `resolveSheet`'s `page` draw them, and the `pageObject` router creates, edits, shares and unshares them, but nothing in the product calls it yet: Layout mode's canvas does not draw or select a shared object and has no *Drawn with* for a page object before K6 (`sharedObjects` in the read is what it will draw from). Nothing changes an object's paper after it is placed: when a map changes paper (K7), its shared objects stay on the old one.
+- **No *Drawn with* for a page object yet** (K6b, §3). Layout mode draws, selects, edits and deletes shared page objects (K6a), but nothing on screen shares an object, takes one back or changes its scope: `pageObject.share`, `unshare` and `update { scope }` are called by no screen before K6b, so an event has shared objects only when they were made through the API. Nothing changes an object's paper after it is placed: when a map changes paper (K7), its shared objects stay on the old one.
+- **A shared object's colour field writes on every step** (K6a, §3 "In Layout mode"): a colour picker dragged through its values sends one `pageObject.update` per value, as an own object sends one `saveLayout` per value. The writes queue per row; no debounce.
+- **Undo after a delete on another map** (K6a): undo of a shared object's delete makes the row through the map it was deleted on. If that map was deleted meanwhile the undo fails with the server's error and the object stays deleted. The same when a course its scope named was deleted meanwhile: the undo sends the scope the object had, and the server refuses a scope that names a course that is gone.
 - **Recalculate on a map with its own layout: where the block goes** (K4a, §6): built as recommended (the page's standard spot); the user's pick is pending. Objects are not moved when Recalculate turns the page.
 - **The viewer's own controls over the canvas** (K3): the zoom, fit and measure buttons and the scale bar sit in the canvas's corners, over the page when it is zoomed under them. Not moved.
 - **The showcase shot `course-editor-layout`** shows Layout mode before K1 to K3; retaken at the next showcase run on the user's machine, at the latest K17.

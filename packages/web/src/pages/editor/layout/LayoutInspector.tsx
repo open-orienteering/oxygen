@@ -3,15 +3,16 @@
  * template: **Paper** (a map: its name and actions, the print scale; a template: paper, orientation, scale, margin
  * and the overprint sizes), **Template** (the way into the map's template and the count of its locked objects; a
  * template: its name and actions; nested in both, the template key and the club's templates), **Control
- * description** (shown or not, the cell size), **Selection** (the selected object's properties) and **On this
- * page** (the scope's objects and the sheet's validation issues, `validate.ts` codes). Which map is shown is the
+ * description** (shown or not, the cell size), **Selection** (the selected object's properties; for a shared page
+ * object also the maps that draw it, K6a) and **On this page** (the scope's objects, the shared page objects the
+ * map draws, marked, and the sheet's validation issues, `validate.ts` codes). Which map is shown is the
  * Maps list's to choose (K1). Each section's explanation is behind its info button (`InspectorSection` `info`).
  * The graphics library is a section of its own while `I` is armed (`GraphicsSection`, `LayoutRail.tsx`).
  */
 
 import type { ReactNode } from "react";
 import { useTranslation } from "react-i18next";
-import type { CourseMapObject, MapFillMode, MapTemplateSettings } from "@oxygen/shared";
+import type { CourseMapObject, MapFillMode, MapTemplateSettings, SharedPageObject } from "@oxygen/shared";
 import { fillModePatch } from "../../../lib/map-layout-editor";
 import { StyleFields } from "../StyleFields";
 import { TransformButtons, type TransformOp } from "../TransformButtons";
@@ -20,6 +21,7 @@ import { InspectorSection } from "../Inspector";
 import type { LayoutSelection, LayoutTarget, LayoutTool } from "./bindings";
 import { FILL_MODES, namesSheet, styleGeometryOf, styleShowOf, type EditorSheet, type LayoutSnapshot } from "./model";
 import { NumberField, TextField } from "./fields";
+import type { DrawnOn, PaperOfMap } from "./shared";
 
 type T = ReturnType<typeof useTranslation<"editor">>["t"];
 
@@ -28,6 +30,15 @@ function objectLabel(o: CourseMapObject, t: T): string {
   if ((o.kind === "rectangle" || o.kind === "path") && o.fillMode !== "none" && o.fillMode !== "solid") return t(`layoutFill_${o.fillMode}`);
   return t(`layoutKind_${o.kind}`);
 }
+
+/** A paper as the "Drawn on" line names it: `A3 · Landscape`. */
+function paperName(p: PaperOfMap, t: T): string {
+  const size = p.paper === "custom" ? `${Math.round(p.paperWidthMm ?? 0)}×${Math.round(p.paperHeightMm ?? 0)} mm` : p.paper;
+  return `${size} · ${t(p.orientation === "landscape" ? "layoutLandscape" : "layoutPortrait")}`;
+}
+
+/** At most this many skipped maps are named on the "Drawn on" line; the rest are a count. */
+const DRAWN_ON_NAMED = 3;
 
 export function LayoutInspector(p: {
   loading: boolean;
@@ -38,6 +49,10 @@ export function LayoutInspector(p: {
   selection: LayoutSelection;
   selectedObject: CourseMapObject | null;
   editable: CourseMapObject[];
+  /** The shared page objects the map draws, in draw order (K6a); none in a template's view. */
+  shared: readonly SharedPageObject[];
+  /** The selected shared object's maps (`drawnOn`), else null. */
+  drawnOn: DrawnOn | null;
   lockedCount: number;
   issues: { code: string; message: string; objectId?: string }[];
   coarse: boolean;
@@ -187,7 +202,8 @@ export function LayoutInspector(p: {
       </InspectorSection>
       <InspectorSection title={t("selection")} testId="editor-layout-selection-panel"
         info={<><p>{template ? t("layoutFrameTemplate") : t("layoutFrameHint")}</p><p>{t("layoutDescription")}</p></>}>
-        <div className="px-2.5 pb-2 space-y-1.5" data-testid="editor-layout-selected" data-kind={p.selection?.kind ?? ""} data-object-id={o?.id ?? ""}>
+        <div className="px-2.5 pb-2 space-y-1.5" data-testid="editor-layout-selected" data-kind={p.selection?.kind ?? ""} data-object-id={o?.id ?? ""}
+          data-shared={p.selection?.kind === "shared" ? p.selection.id : ""}>
           {p.selection?.kind === "frame" && <p className="text-[11px] font-medium text-slate-600">{t("layoutSelFrame")}</p>}
           {p.selection?.kind === "description" && <p className="text-[11px] font-medium text-slate-600">{t("layoutSelBlock")}</p>}
           {!p.selection && <p className="text-[11px] text-slate-400">{t("nothingSelected")}</p>}
@@ -210,16 +226,30 @@ export function LayoutInspector(p: {
           {o && (o.kind === "line" || o.kind === "path") && (
             <TransformButtons testIdPrefix="editor-layout-transform" onTransform={(op) => p.onTransform(o.id, op)} />
           )}
+          {o && p.drawnOn && (
+            <p data-testid="editor-layout-drawn-on" data-drawn={p.drawnOn.drawn} data-total={p.drawnOn.total} className="text-[11px] text-slate-500">
+              {t("layoutDrawnOn", { drawn: p.drawnOn.drawn, total: p.drawnOn.total })}
+              {p.drawnOn.skipped.length > 0 && (
+                <span data-testid="editor-layout-drawn-on-skipped" className="block text-amber-700">
+                  {t("layoutDrawnOnSkipped", {
+                    maps: p.drawnOn.skipped.slice(0, DRAWN_ON_NAMED).map((m) => `${m.name} (${m.paper ? paperName(m.paper, t) : t("layoutDrawnOnNoPaper")})`).join(", "),
+                  })}
+                  {p.drawnOn.skipped.length > DRAWN_ON_NAMED && ` ${t("layoutDrawnOnMore", { count: p.drawnOn.skipped.length - DRAWN_ON_NAMED })}`}
+                </span>
+              )}
+            </p>
+          )}
           {(o || p.selection?.kind === "description") && (
             <button type="button" data-testid="editor-layout-delete" onClick={p.onDelete} className="text-[11px] text-red-600 hover:underline cursor-pointer">
-              {o ? t("layoutDelete") : t("layoutHideDescription")}
+              {o ? t(p.selection?.kind === "shared" ? "layoutDeleteShared" : "layoutDelete") : t("layoutHideDescription")}
             </button>
           )}
         </div>
       </InspectorSection>
-      <InspectorSection title={t("layoutOnPage")} testId="editor-layout-objects" aside={String(p.editable.length)} info={<p>{t("layoutOnPageInfo")}</p>}>
+      <InspectorSection title={t("layoutOnPage")} testId="editor-layout-objects" aside={String(p.editable.length + p.shared.length)}
+        info={<><p>{t("layoutOnPageInfo")}</p>{p.shared.length > 0 && <p>{t("layoutSharedInfo")}</p>}</>}>
         <ul className="px-2.5 pb-2 space-y-0.5">
-          {p.editable.length === 0 && <li className="text-[11px] text-slate-400">{t("layoutNoObjects")}</li>}
+          {p.editable.length + p.shared.length === 0 && <li className="text-[11px] text-slate-400">{t("layoutNoObjects")}</li>}
           {p.editable.map((obj) => (
             <li key={obj.id}>
               <button type="button" data-testid="editor-layout-object-row" data-object-id={obj.id} data-kind={obj.kind}
@@ -227,6 +257,18 @@ export function LayoutInspector(p: {
                 onClick={() => p.onSelect({ kind: "object", id: obj.id })}
                 className={`w-full text-left truncate text-[11px] px-1 py-0.5 rounded cursor-pointer ${p.selection?.kind === "object" && p.selection.id === obj.id ? "bg-purple-50 text-purple-700" : "text-slate-600 hover:bg-slate-50"}`}>
                 {objectLabel(obj, t)}
+              </button>
+            </li>
+          ))}
+          {/* The shared page objects the map draws (K6a): rows of their own, named by their seq. */}
+          {p.shared.map((row) => (
+            <li key={`shared-${row.id}`}>
+              <button type="button" data-testid="editor-layout-object-row" data-shared={row.id} data-object-id={row.object.id} data-kind={row.object.kind}
+                data-geometry={JSON.stringify(row.object)}
+                onClick={() => p.onSelect({ kind: "shared", id: row.id })}
+                className={`w-full flex items-baseline justify-between gap-2 text-left text-[11px] px-1 py-0.5 rounded cursor-pointer ${p.selection?.kind === "shared" && p.selection.id === row.id ? "bg-purple-50 text-purple-700" : "text-slate-600 hover:bg-slate-50"}`}>
+                <span className="min-w-0 truncate">{objectLabel(row.object, t)}</span>
+                <span className="shrink-0 text-[10px] text-slate-400">{t("layoutSharedMark")}</span>
               </button>
             </li>
           ))}

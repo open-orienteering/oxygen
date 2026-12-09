@@ -1,7 +1,7 @@
 // Helpers shared by the course editor's spec files (e2e/course-editor*.spec.ts): the editor's spec was one file
 // until it was split along its describes for the CI shards (docs/dev/e2e-sharding.md "CI").
-import { expect, test, type Page } from "@playwright/test";
-import { clickMap, controlRows, coveredBy, drag, emptyPoint, labelOf, legBetween, legMidpoint, legPieces, newCourse, openEditor, regularCodes, select, site, sites, toPage, viewSettled, type Site } from "./editor";
+import { expect, test, type Locator, type Page } from "@playwright/test";
+import { clickMap, controlRows, coveredBy, drag, emptyPoint, labelOf, legBetween, legMidpoint, legPieces, newCourse, openEditor, regularCodes, select, site, sites, toPage, trpcCall, viewSettled, type Site } from "./editor";
 import { waitForTrpc } from "./trpc";
 
 export type Pt = { x: number; y: number };
@@ -169,3 +169,16 @@ export async function selectLeg(page: Page, name: string, a: Site, b: Site): Pro
   }).toPass({ timeout: 30000 });
   return mid;
 }
+
+// ─── Layout mode's Maps list (K1), shared by the layout specs ────────────────
+
+export type MapRow = {
+  seq: number; name: string; kind: string; courseId: number | null; class: { seq: number } | null; templateId: number | null;
+  setter: { index: number; controls: number[] } | null;
+  resolved: { document: { paper: string; orientation: string } } | null;
+};
+export const listRows = () => trpcCall<MapRow[]>("courseMap.list", undefined, false);
+export const rootCourses = async () => (await trpcCall<{ id: number; name: string; parentCourseId?: number | null }[]>("course.list", undefined, false)).filter((c) => c.parentCourseId == null);
+/** The Maps list's entry by its key (`course:<seq>`, `sheet:<seq>`, …). */
+export const entry = (page: Page, key: string): Locator => page.locator(`[data-testid="editor-maps-entry"][data-key="${key}"]`);
+export const entryOfSheet = (page: Page, seq: number): Locator => page.locator(`[data-testid="editor-maps-entry"][data-sheet="${seq}"]`);

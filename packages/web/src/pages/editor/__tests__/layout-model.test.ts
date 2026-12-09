@@ -81,6 +81,19 @@ describe("Layout model (docs/course-layout.md §2)", () => {
     expect(r.appearance).toEqual({ circle: 1, line: 1, number: 1 });
   });
 
+  it("shared page objects are drawn between the template's objects and the map's own: the read's, or the ones Layout mode shows (K6a)", () => {
+    const stamp = { id: "stamp", kind: "rectangle" as const, anchor: "page" as const, x: 5, y: 5, width: 20, height: 10, fillMode: "none" as const };
+    const s = { ...sheet(), sharedObjects: [{ id: 7, object: stamp, scope: { courses: "all" as const }, paper: "A4-portrait", z: 0, version: "9" }] };
+    const snap = snapshotOf(s);
+    expect(layoutRequestOf(s, snap, geometryOf(s, snap)).page.objects).toEqual([templateText, stamp, sheetText]);
+    // The page's own state wins: a body mid-drag, a row removed.
+    const moved = { ...stamp, x: 50 };
+    expect(layoutRequestOf(s, snap, geometryOf(s, snap), [moved]).page.objects).toEqual([templateText, moved, sheetText]);
+    expect(layoutRequestOf(s, snap, geometryOf(s, snap), []).page.objects).toEqual([templateText, sheetText]);
+    // Never part of what a gesture stores.
+    expect(snap.sheetObjects).toEqual([sheetText]);
+  });
+
   it("a course sheet's part reaches the layer request (course-layer.md §11, F5); a template has none", () => {
     const s = sheet();
     const part = { ...s, sheet: { ...s.sheet!, sectionIndex: 1 } };

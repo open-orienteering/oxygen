@@ -25,6 +25,11 @@ function fakeClient() {
       update: { mutate: vi.fn(respond("objUpdate")) },
       delete: { mutate: vi.fn(respond("objDelete")) },
     },
+    pageObject: {
+      create: { mutate: vi.fn(respond("pageCreate")) },
+      update: { mutate: vi.fn(respond("pageUpdate")) },
+      remove: { mutate: vi.fn(respond("pageRemove")) },
+    },
     mapPatch: {
       applyChange: { mutate: vi.fn(respond("patchApply")) },
       setEnabled: { mutate: vi.fn(respond("patchEnabled")) },
@@ -644,5 +649,168 @@ describe("EditorWrites: Layout rows and map patches one at a time (CRS-053, MAP-
     await a;
     await b;
     expect(order).toEqual(["a:start", "a:end", "b"]);
+  });
+});
+
+describe("EditorWrites: shared page objects (docs/course-layout.md §2 \"Version tokens\", K6a)", () => {
+  const deferred = <T,>() => { let resolve!: (v: T) => void; const p = new Promise<T>((r) => { resolve = r; }); return { p, resolve }; };
+  const rect = { id: "a", anchor: "page", kind: "rectangle", x: 1, y: 2, width: 3, height: 4 } as never;
+  const stale = (version: string) => conflictError({ kind: "pageObject", id: 7, version, current: null, differing: null });
+
+  it("create seeds the token; two updates go one at a time, the second on the first reply's token", async () => {
+    const f = fakeClient();
+    const w = new EditorWrites(f.client);
+    f.ok({ id: 7, version: "40" });
+    expect(await w.createPageObject({ map: 3, object: rect, scope: { courses: "all" } })).toMatchObject({ id: 7 });
+    expect(f.calls[0]).toMatchObject({ proc: "pageCreate", input: { map: 3 } });
+    expect(w.versions.get("pageObject", 7)).toBe("40");
+    const first = deferred<{ id: number; version: string }>();
+    f.ok(first.p);
+    f.ok({ id: 7, version: "42" });
+    const one = w.updatePageObject({ id: 7, object: rect });
+    const two = w.updatePageObject({ id: 7, z: 3 });
+    await Promise.resolve();
+    await Promise.resolve();
+    expect(f.calls.slice(1).map((c) => c.input.baseVersion)).toEqual(["40"]);
+    first.resolve({ id: 7, version: "41" });
+    await one;
+    await two;
+    expect(f.calls.slice(1).map((c) => [c.proc, c.input.baseVersion])).toEqual([["pageUpdate", "40"], ["pageUpdate", "41"]]);
+    expect(w.stillMine("pageObject", 7, "40")).toBe(true);
+  });
+
+  it("a row made again by an undone delete: writes of the old id go to the new row, on this client's own chain (D6)", async () => {
+    const f = fakeClient();
+    const w = new EditorWrites(f.client);
+    w.versions.seed("pageObject", 5, "10");
+    f.ok({ id: 5, version: "11" });
+    const { rows: edit } = await w.collect(() => w.updatePageObject({ id: 5, object: rect }));
+    expect(edit).toEqual([{ kind: "pageObject", id: 5, version: "11" }]);
+    f.ok({ id: 5 });
+    await w.removePageObject(5);
+    f.ok({ id: 9, version: "20" });
+    expect(await w.remakePageObject(5, { map: 3, object: rect, scope: { courses: "all" } })).toMatchObject({ id: 9 });
+    expect(w.rowNow("pageObject", 5)).toBe(9);
+    expect(w.rowNow("pageObject", 9)).toBe(9);
+    expect(w.rowNow("object", 5)).toBe(5);
+
+    // The earlier edit's undo goes to row 9 on the token it was made with, and the entry names row 9 from then on.
+    f.ok({ id: 9, version: "21" });
+    const after = await w.guarded(edit, () => w.updatePageObject({ id: 5, object: rect }));
+    expect(f.calls.at(-1)).toMatchObject({ proc: "pageUpdate", input: { id: 9, baseVersion: "20" } });
+    expect(after).toContainEqual({ kind: "pageObject", id: 9, version: "21" });
+
+    // Changed by another setter since (a read seeded their token): skipped, nothing sent.
+    w.versions.seed("pageObject", 9, "150");
+    const sent = f.calls.length;
+    const skipped = await w.guarded(edit, () => w.updatePageObject({ id: 5, object: rect })).catch((e: unknown) => e);
+    expect(skipped).toBeInstanceOf(UndoSkipped);
+    expect(skipped).toMatchObject({ kind: "pageObject", id: 9 });
+    expect(f.calls).toHaveLength(sent);
+  });
+
+  it("a remade row changed elsewhere that no read has shown yet: the server's refusal is a skipped undo", async () => {
+    const f = fakeClient();
+    const w = new EditorWrites(f.client);
+    w.versions.seed("pageObject", 5, "11");
+    f.ok({ id: 9, version: "20" });
+    await w.remakePageObject(5, { map: 3, object: rect, scope: { courses: "all" } });
+    f.fail(conflictError({ kind: "pageObject", id: 9, version: "150", current: null, differing: null }));
+    const skipped = await w.guarded([{ kind: "pageObject", id: 5, version: "11" }], () => w.updatePageObject({ id: 5, object: rect })).catch((e: unknown) => e);
+    expect(skipped).toBeInstanceOf(UndoSkipped);
+    expect(f.calls.at(-1)).toMatchObject({ proc: "pageUpdate", input: { id: 9, baseVersion: "20" } });
+
+  });
+
+  it("a second delete and undo extend the chain: steps of either earlier row go to the newest", async () => {
+    const f = fakeClient();
+    const w = new EditorWrites(f.client);
+    w.versions.seed("pageObject", 5, "11");
+    f.ok({ id: 9, version: "20" });
+    await w.remakePageObject(5, { map: 3, object: rect, scope: { courses: "all" } });
+    f.ok({ id: 9 });
+    await w.removePageObject(5);
+    expect(f.calls.at(-1)).toMatchObject({ proc: "pageRemove", input: { id: 9, baseVersion: "20" } });
+    f.ok({ id: 12, version: "30" });
+    await w.remakePageObject(5, { map: 3, object: rect, scope: { courses: "all" } });
+    expect(w.rowNow("pageObject", 5)).toBe(12);
+    expect(w.rowNow("pageObject", 9)).toBe(12);
+    f.ok({ id: 12, version: "31" });
+    await w.guarded([{ kind: "pageObject", id: 5, version: "11" }, { kind: "pageObject", id: 9, version: "20" }], () => w.updatePageObject({ id: 9, object: rect }));
+    expect(f.calls.at(-1)).toMatchObject({ proc: "pageUpdate", input: { id: 12, baseVersion: "30" } });
+  });
+
+  it("a row changed elsewhere before this client deleted it: an earlier step is skipped after the remake too (D6)", async () => {
+    const f = fakeClient();
+    const w = new EditorWrites(f.client);
+    w.versions.seed("pageObject", 5, "10");
+    f.ok({ id: 5, version: "11" });
+    const { rows: edit } = await w.collect(() => w.updatePageObject({ id: 5, object: rect }));
+    // Another setter's edit, shown by a read; then this client's delete (sent on their token) and its undo.
+    w.versions.seed("pageObject", 5, "100");
+    expect(w.stillMine("pageObject", 5, "11")).toBe(false);
+    f.ok({ id: 5 });
+    await w.removePageObject(5);
+    expect(f.calls.at(-1)).toMatchObject({ proc: "pageRemove", input: { id: 5, baseVersion: "100" } });
+    f.ok({ id: 9, version: "20" });
+    await w.remakePageObject(5, { map: 3, object: rect, scope: { courses: "all" } });
+    const sent = f.calls.length;
+    const skipped = await w.guarded(edit, () => w.updatePageObject({ id: 5, object: rect })).catch((e: unknown) => e);
+    expect(skipped).toBeInstanceOf(UndoSkipped);
+    // Named as the row it is now, so the entries of both rows go.
+    expect(skipped).toMatchObject({ kind: "pageObject", id: 9 });
+    expect(f.calls).toHaveLength(sent);
+
+    // The same one hop on: an entry of row 9, changed elsewhere, deleted and made again as 12.
+    f.ok({ id: 9, version: "21" });
+    const { rows: second } = await w.collect(() => w.updatePageObject({ id: 9, object: rect }));
+    w.versions.seed("pageObject", 9, "200");
+    f.ok({ id: 9 });
+    await w.removePageObject(9);
+    f.ok({ id: 12, version: "30" });
+    await w.remakePageObject(9, { map: 3, object: rect, scope: { courses: "all" } });
+    const again = await w.guarded(second, () => w.updatePageObject({ id: 9, object: rect })).catch((e: unknown) => e);
+    expect(again).toBeInstanceOf(UndoSkipped);
+    expect(again).toMatchObject({ kind: "pageObject", id: 12 });
+  });
+
+  it("a stale token is a refresh of kind pageObject, never re-sent; remove sends the token too", async () => {
+    const f = fakeClient();
+    const w = new EditorWrites(f.client);
+    w.versions.seed("pageObject", 7, "40");
+    f.fail(stale("50"));
+    const refused = await w.updatePageObject({ id: 7, object: rect }).catch((e: unknown) => e);
+    expect(refused).toBeInstanceOf(EditorConflict);
+    expect(refused).toMatchObject({ kind: "pageObject", id: 7, decision: { kind: "refresh" } });
+    expect(f.calls).toHaveLength(1);
+    expect(w.versions.get("pageObject", 7)).toBe("50");
+    f.ok({ id: 7 });
+    await w.removePageObject(7);
+    expect(f.calls[1]).toMatchObject({ proc: "pageRemove", input: { id: 7, baseVersion: "50" } });
+  });
+
+  it("an edit built on a refused edit is refused too (since)", async () => {
+    const f = fakeClient();
+    const w = new EditorWrites(f.client);
+    w.versions.seed("pageObject", 7, "40");
+    f.fail(stale("50"));
+    f.fail(stale("50"));
+    const one = w.updatePageObject({ id: 7, object: rect }, "40");
+    const two = w.updatePageObject({ id: 7, object: rect }, "40");
+    await expect(one).rejects.toBeInstanceOf(EditorConflict);
+    await expect(two).rejects.toBeInstanceOf(EditorConflict);
+    // The second went on the token its body was built on, not on the one the refusal brought.
+    expect(f.calls.map((c) => c.input.baseVersion)).toEqual(["40", "40"]);
+  });
+
+  it("inside an undo a stale token is UndoSkipped, and an object changed elsewhere is not written at all (D6)", async () => {
+    const f = fakeClient();
+    const w = new EditorWrites(f.client);
+    w.versions.seed("pageObject", 7, "40");
+    f.fail(stale("41"));
+    await expect(w.guarded([{ kind: "pageObject", id: 7, version: "40" }], () => w.updatePageObject({ id: 7, object: rect }))).rejects.toBeInstanceOf(UndoSkipped);
+    expect(f.calls).toHaveLength(1);
+    await expect(w.guarded([{ kind: "pageObject", id: 7, version: "40" }], () => w.updatePageObject({ id: 7, object: rect }))).rejects.toBeInstanceOf(UndoSkipped);
+    expect(f.calls).toHaveLength(1);
   });
 });

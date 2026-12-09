@@ -489,3 +489,77 @@ function toPageOf(p: { x: number; y: number }) {
   const o = toView({ x: 0, y: 0 }, g), one = toView({ x: 1, y: 1 }, g);
   return { x: (p.x - o.x) / (one.x - o.x), y: (p.y - o.y) / (one.y - o.y) };
 }
+
+describe("shared page objects on the page (K6a, docs/course-layout.md §3 \"In Layout mode\")", () => {
+  // Under the map's own box, partly: (40..70, 40..60) against the box at (50..80, 50..70).
+  const stamp: CourseMapObject = { id: "stamp", kind: "rectangle", anchor: "page", x: 40, y: 40, width: 30, height: 20, fillMode: "none" };
+  const shared = [{ id: 7, object: stamp }];
+
+  it("a press on a shared object selects it by its row and moves it: the change names the row, not the map's objects", () => {
+    const c = ctx({ shared });
+    const b = layoutBinding(c);
+    expect(b.onPointerDown!(at(40, 50))).toBe(true);
+    expect(c.onSelect).toHaveBeenCalledWith({ kind: "shared", id: 7 });
+    b.onPointerDrag!(view(45, 53));
+    const moved = (change: { shared: { id: number; object: { x: number; y: number } } }) => {
+      expect(Object.keys(change)).toEqual(["shared"]);
+      expect(change.shared.id).toBe(7);
+      expect(change.shared.object).toMatchObject({ id: "stamp", width: 30, height: 20 });
+      expect(change.shared.object.x).toBeCloseTo(45, 6);
+      expect(change.shared.object.y).toBeCloseTo(43, 6);
+    };
+    moved(c.onPreview.mock.calls[0][0]);
+    b.onPointerUp!(view(45, 53));
+    expect(c.onCommit).toHaveBeenCalledTimes(1);
+    moved(c.onCommit.mock.calls[0][0]);
+  });
+
+  it("the map's own object is above: where they overlap the press takes the own one", () => {
+    const c = ctx({ shared });
+    expect(layoutBinding(c).onPointerDown!(at(50, 55))).toBe(true);
+    expect(c.onSelect).toHaveBeenCalledWith({ kind: "object", id: "box" });
+  });
+
+  it("one id on both lists: each is selected and moved on its own", () => {
+    const twin = [{ id: 7, object: { ...stamp, id: "box" } as CourseMapObject }];
+    const own = ctx({ shared: twin, selection: { kind: "object", id: "box" } });
+    const b = layoutBinding(own);
+    b.onPointerDown!(at(80, 60));
+    b.onPointerDrag!(view(81, 60));
+    expect(own.onPreview.mock.calls[0][0]).toHaveProperty("objects");
+    expect(own.onPreview.mock.calls[0][0]).not.toHaveProperty("shared");
+    const row = ctx({ shared: twin, selection: { kind: "shared", id: 7 } });
+    const b2 = layoutBinding(row);
+    // The selection's handles are the shared object's: its top-left corner.
+    expect(b2.onPointerDown!(at(40, 40))).toBe(true);
+    b2.onPointerDrag!(view(38, 38));
+    const change = row.onPreview.mock.calls[0][0];
+    expect(change).not.toHaveProperty("objects");
+    expect(change.shared.id).toBe(7);
+    expect(change.shared.object.id).toBe("box");
+    for (const [k, v] of Object.entries({ x: 38, y: 38, width: 32, height: 22 })) expect(change.shared.object[k], k).toBeCloseTo(v, 6);
+  });
+
+  it("the selected shared object takes the knob, a crop edge and a path's vertices as an own one does", () => {
+    const turned = ctx({ shared, selection: { kind: "shared", id: 7 } });
+    const shapes = layoutBinding(turned).shapes!;
+    expect(shapes.some((s) => "testId" in s && s.testId === "editor-layout-rotate")).toBe(true);
+    const path: CourseMapObject = { id: "p", kind: "path", anchor: "page", closed: true, fillMode: "none", points: [{ x: 20, y: 100 }, { x: 40, y: 100 }, { x: 30, y: 120 }] };
+    const c = ctx({ shared: [{ id: 8, object: path }], selection: { kind: "shared", id: 8 } });
+    const b = layoutBinding(c);
+    expect(b.onPointerDown!(at(20, 100))).toBe(true);
+    b.onPointerDrag!(view(22, 103));
+    b.onPointerUp!(view(22, 103));
+    const committed = c.onCommit.mock.calls[0][0];
+    expect(committed.shared.id).toBe(8);
+    expect(committed.shared.object.points[0].x).toBeCloseTo(22, 6);
+    expect(committed.shared.object.points[0].y).toBeCloseTo(103, 6);
+    const pic: CourseMapObject = { id: "pic", kind: "image", anchor: "page", graphicId: 9, x: 100, y: 100, width: 40, height: 20 };
+    const crop = ctx({ shared: [{ id: 9, object: pic }], selection: { kind: "shared", id: 9 }, cropMode: "pic" });
+    const b3 = layoutBinding(crop);
+    // The right edge's middle.
+    expect(b3.onPointerDown!(at(140, 110))).toBe(true);
+    b3.onPointerDrag!(view(130, 110));
+    expect(crop.onPreview.mock.calls[0][0].shared.id).toBe(9);
+  });
+});

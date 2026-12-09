@@ -142,11 +142,13 @@ export function withEditable(s: EditorSheet, snap: LayoutSnapshot, objects: Cour
 
 /**
  * The sheet as the course layer and the page part draw it (the composer's
- * input, `resolveSheet`): layout objects of both scopes, the scale's text
- * value and overprint, the block where the snapshot puts it, and a course
- * sheet's part (`section_index`, course-layer.md §11).
+ * input, `resolveSheet`): layout objects of both scopes with the shared
+ * page objects between them (template, shared, own: course-print.md §5;
+ * `shared` is the read's unless Layout mode gives what it shows, K6a), the
+ * scale's text value and overprint, the block where the snapshot puts it,
+ * and a course sheet's part (`section_index`, course-layer.md §11).
  */
-export function layoutRequestOf(s: EditorSheet, snap: LayoutSnapshot, g: SheetGeometry): LayoutRequest {
+export function layoutRequestOf(s: EditorSheet, snap: LayoutSnapshot, g: SheetGeometry, shared: readonly CourseMapObject[] = s.sharedObjects.map((o) => o.object)): LayoutRequest {
   const d = snap.description;
   const sites = sheetSitesOf(s);
   return {
@@ -154,7 +156,7 @@ export function layoutRequestOf(s: EditorSheet, snap: LayoutSnapshot, g: SheetGe
       paper: { heightMm: g.paper.heightMm },
       frame: g.frame,
       window: g.window,
-      objects: [...snap.templateObjects, ...snap.sheetObjects],
+      objects: [...snap.templateObjects, ...shared, ...snap.sheetObjects],
       textValues: { ...s.page.textValues, scale: `1:${snap.printScale}` },
       description: d.visible ? { x: d.x, y: d.y, cellSizeMm: d.cellSizeMm, rows: s.block.rows, header: s.block.header, title: s.block.title } : null,
     },

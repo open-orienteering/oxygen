@@ -385,7 +385,7 @@ export function EditorPage() {
   /** An undo / redo refused under D6: its row's entries go, and the notice says who changed it and when. */
   const undoSkipped = useCallback((e: UndoSkipped) => {
     const row = { kind: e.kind, id: e.id };
-    undoStack.remove((entry) => writesRow(entry, row));
+    undoStack.remove((entry) => writesRow(entry, row, (r) => (r.kind === "pageObject" ? writes.rowNow("pageObject", r.id) : r.id)));
     bumpHistory();
     const { courses: list, coords } = latestNames.current;
     const name = e.kind === "course" ? list.find((c) => c.id === e.id)?.name ?? null : e.kind === "control" ? coords.get(e.id)?.code ?? String(e.id) : null;
@@ -394,7 +394,7 @@ export function EditorPage() {
     const by = e.kind === "course" ? client.course.lastChange.query({ courseId: e.id })
       : e.kind === "control" ? client.control.lastChange.query({ id: e.id }) : null;
     void by?.then((who) => setNotice((n) => (same(n) ? { ...(n as Extract<Notice, { kind: "undoSkipped" }>), by: who } : n)), () => undefined);
-  }, [undoStack, bumpHistory, client]);
+  }, [undoStack, bumpHistory, client, writes]);
 
   /**
    * One write (or an undo / redo): pending count, the conflict notice or the error, then a reload. A success clears
