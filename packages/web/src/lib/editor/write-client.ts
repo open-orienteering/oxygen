@@ -13,7 +13,7 @@
  * tRPC; the page passes `utils.client`.
  */
 
-import type { course, CourseDescriptionInstructions, gpsTrack, mapDocument } from "@oxygen/shared";
+import type { course, CourseDescriptionInstructions, CourseMapObject, gpsTrack, mapDocument, PageObjectScope, SharedPageObject } from "@oxygen/shared";
 import { VersionBook, publicIdAfterCodes, versionConflictOfError, type VersionedKind } from "../version-book";
 import { conflictDecision, MOVE_FIELDS, type ConflictDecision } from "./conflict";
 
@@ -40,6 +40,22 @@ export interface ObjectUpdateInput {
 }
 
 export type ObjectCreateInput = Pick<course.CourseObject, "kind" | "geometry" | "props" | "scope"> & { attach?: course.CourseObjectAttach<number> | null };
+
+/** A new shared page object (`pageObject.create`, docs/course-maps.md "Shared page objects"): on the paper of `map`, on top unless `z` says. */
+export interface PageObjectCreateInput {
+  map: number;
+  object: CourseMapObject;
+  scope: PageObjectScope<number>;
+  z?: number;
+}
+
+/** A shared page object's writable fields (`pageObject.update`): the whole body, the scope, the order. */
+export interface PageObjectUpdateInput {
+  id: number;
+  object?: CourseMapObject;
+  scope?: PageObjectScope<number>;
+  z?: number;
+}
 
 /** What a `mapPatch.` write answers (docs/map-patches.md §3.2): the row's version and the delivered patch. */
 export interface PatchWriteResult {
@@ -98,6 +114,12 @@ export interface EditorClient {
     // eslint-disable-next-line @typescript-eslint/no-explicit-any -- as above
     update: { mutate(input: any): Promise<course.CourseObject> };
     delete: { mutate(input: { id: number; baseVersion?: string }): Promise<unknown> };
+  };
+  /** Layout mode's shared page objects (docs/course-layout.md §3; K6a). */
+  pageObject?: {
+    create: { mutate(input: PageObjectCreateInput): Promise<SharedPageObject> };
+    update: { mutate(input: PageObjectUpdateInput & { baseVersion?: string }): Promise<SharedPageObject> };
+    remove: { mutate(input: { id: number; baseVersion?: string }): Promise<unknown> };
   };
   /** Map mode's corrections (docs/course-editor.md §13; docs/map-patches.md §3.2). */
   mapPatch?: {
@@ -599,6 +621,42 @@ export class EditorWrites {
   deleteObject(id: number): Promise<void> {
     return this.serialRow("object", id, async () => {
       await this.withToken("object", id, { fields: ["delete"] }, (baseVersion) => this.objects().delete.mutate({ id, baseVersion }));
+    });
+  }
+
+  private pageObjects(): NonNullable<EditorClient["pageObject"]> {
+    if (!this.client.pageObject) throw new Error("page object writes are not available");
+    return this.client.pageObject;
+  }
+
+  /** `pageObject.create` (no token in; the row's out, this client's own). */
+  async createPageObject(input: PageObjectCreateInput): Promise<SharedPageObject> {
+    const res = await this.pageObjects().create.mutate(input);
+    this.noteOwn("pageObject", res.id, undefined, res.version);
+    return res;
+  }
+
+  /**
+   * `pageObject.update` with the row's token (docs/course-layout.md §2 "Version tokens"): one write per row in
+   * flight, each on its predecessor's reply. A body is never merged, so a stale token is a `refresh` (inside an undo,
+   * `UndoSkipped`). `since`: the token the written body was built on; the write goes on the end of this client's own
+   * chain from it, so an edit built on a refused edit is refused too (as `writeRow`).
+   */
+  updatePageObject(input: PageObjectUpdateInput, since?: string): Promise<SharedPageObject> {
+    const fields = Object.keys(input).filter((k) => k !== "id");
+    return this.serialRow("pageObject", input.id, async () => {
+      const guardedRow = this.guard?.has(rowKey("pageObject", input.id)) === true;
+      const from = !guardedRow && since !== undefined ? this.chainEnd("pageObject", input.id, since) : undefined;
+      const { value: res, base } = await this.withToken("pageObject", input.id, { fields }, (baseVersion) => this.pageObjects().update.mutate({ ...input, baseVersion }), from);
+      this.noteOwn("pageObject", res.id, base, res.version);
+      return res;
+    });
+  }
+
+  /** `pageObject.remove` with the row's token: the object leaves every map that draws it. */
+  removePageObject(id: number): Promise<void> {
+    return this.serialRow("pageObject", id, async () => {
+      await this.withToken("pageObject", id, { fields: ["remove"] }, (baseVersion) => this.pageObjects().remove.mutate({ id, baseVersion }));
     });
   }
 

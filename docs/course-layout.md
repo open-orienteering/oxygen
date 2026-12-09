@@ -415,6 +415,16 @@ change"): it goes through only while the sheet (or the template, for a
 template gesture) is as this client left it, else it is skipped with the
 notice.
 
+A shared page object has a token of its own (`page_objects.version`,
+conflict kind `pageObject`; [`course-maps.md`](course-maps.md) "Shared
+page objects"), kept in the same book. Its writes
+(`EditorWrites.createPageObject`, `updatePageObject`,
+`removePageObject`, K6a) go one per row in flight, each on the token of
+the reply before it, and an edit is sent on the end of this client's own
+chain from the token its body was built on, as a sheet's. A body is
+never merged: a stale token is the refresh notice, and inside an undo
+the step is skipped (D6 per object).
+
 **Keys** (08 §5.3 Layout column): `V` select, `H` header, `T` text, `D`
 description block, `W` white-out, `L` line, `R` rectangle, `P` polygon
 `I` image (opens the graphics library as the panel's first section, K3; a click on
