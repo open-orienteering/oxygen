@@ -253,28 +253,51 @@ export const mapTemplateSettingsSchema = z.object({
 });
 export type MapTemplateSettings = z.infer<typeof mapTemplateSettingsSchema>;
 
-export const courseMapSchema = z
-  .object({
-    paper: paperSizeSchema,
-    orientation: paperOrientationSchema,
-    paperWidthMm: z.number().finite().positive().max(2_000).optional(),
-    paperHeightMm: z.number().finite().positive().max(2_000).optional(),
-    printScale: z.number().int().positive().max(100_000),
-    ...mapTemplateSettingsSchema.shape,
-    objects: z.array(courseMapObjectSchema),
-  })
-  .superRefine((value, ctx) => {
-    if (
-      value.paper === "custom" &&
-      (value.paperWidthMm === undefined || value.paperHeightMm === undefined)
-    ) {
-      ctx.addIssue({
-        code: "custom",
-        message: "Custom paper requires paperWidthMm and paperHeightMm",
-      });
-    }
-  });
+/** The fields of a whole map document: the resolved one (`courseMapSchema`) and a map's own stored layout share them. */
+const courseMapFields = {
+  paper: paperSizeSchema,
+  orientation: paperOrientationSchema,
+  paperWidthMm: z.number().finite().positive().max(2_000).optional(),
+  paperHeightMm: z.number().finite().positive().max(2_000).optional(),
+  printScale: z.number().int().positive().max(100_000),
+  ...mapTemplateSettingsSchema.shape,
+  objects: z.array(courseMapObjectSchema),
+};
+
+function customPaperNeedsSize(value: { paper: PaperSize; paperWidthMm?: number; paperHeightMm?: number }, ctx: z.RefinementCtx): void {
+  if (value.paper === "custom" && (value.paperWidthMm === undefined || value.paperHeightMm === undefined)) {
+    ctx.addIssue({ code: "custom", message: "Custom paper requires paperWidthMm and paperHeightMm" });
+  }
+}
+
+export const courseMapSchema = z.object(courseMapFields).superRefine(customPaperNeedsSize);
 export type CourseMapDocument = z.infer<typeof courseMapSchema>;
+
+/**
+ * A map's own layout, `course_maps.layout` (slice K, K4a; docs/course-maps.md "Data model"; research
+ * 11-layout-model §4): a whole document, nothing inherited. Built from the fields, not `courseMapSchema.omit()`
+ * (zod refuses `.omit()` on a refined object).
+ *
+ * - `appearance` is optional: a layout carries it only as a legacy value (a template's own symbol sizes, copied
+ *   in when the row was made flat); without it the sizes are the defaults, and the event's from K13.
+ * - `objects` are the map's own, in page mm. Shared page objects (K5a) are not stored here.
+ * - Not in it: the window centre (`course_maps.window_center`), the name, the section, `props` (a setter map's
+ *   group and its Show names).
+ *
+ * Unknown keys are stripped on parse; keys are camelCase; there is no version tag.
+ */
+export const courseMapLayoutSchema = z
+  .object({ ...courseMapFields, appearance: mapAppearanceSchema.optional() })
+  .superRefine(customPaperNeedsSize);
+export type CourseMapLayout = z.infer<typeof courseMapLayoutSchema>;
+
+const { appearance: _legacySizes, ...courseMapLayoutInputFields } = courseMapFields;
+/**
+ * The layout a client saves (`courseMap.saveLayout`'s whole-layout form): the stored layout without
+ * `appearance`, which the server carries (sizes are not edited per map).
+ */
+export const courseMapLayoutInputSchema = z.object(courseMapLayoutInputFields).superRefine(customPaperNeedsSize);
+export type CourseMapLayoutInput = z.infer<typeof courseMapLayoutInputSchema>;
 
 export const courseMapOverridesSchema = z.object({
   printScale: z.number().int().positive().max(100_000).optional(),
@@ -288,11 +311,14 @@ export type CourseMapOverrides = z.infer<typeof courseMapOverridesSchema>;
 /**
  * `course_maps.props` of a `kind = 'setter'` sheet (docs/course-layout.md
  * §8; 08 §4.6): its number among the scope's setter maps (1 …) and the
- * control sites of its group (`controls.id` uuids).
+ * control sites of its group (`controls.id` uuids); on a flat row also
+ * Show names.
  */
 export const setterSheetPropsSchema = z.object({
   setter: z.number().int().positive(),
   controlIds: z.array(z.string()),
+  /** Show names (docs/course-layout.md §8) on a flat row, which has no `overrides` to keep it in (K4a). A legacy row keeps it in `overrides.controlNames`. */
+  controlNames: z.boolean().optional(),
 });
 export type SetterSheetProps = z.infer<typeof setterSheetPropsSchema>;
 

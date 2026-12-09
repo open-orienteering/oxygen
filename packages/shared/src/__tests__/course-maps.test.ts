@@ -1,6 +1,9 @@
 import { describe, expect, it } from "vitest";
 import {
+  courseMapLayoutInputSchema,
+  courseMapLayoutSchema,
   courseMapSchema,
+  setterSheetPropsSchema,
   courseMapObjectPageBounds,
   courseMapObjectSchema,
   clipLine,
@@ -488,3 +491,47 @@ describe("rotated map windows", () => {
     expect(pointInWindow({ x: 1, y: 1 }, window)).toBe(false);
   });
 });
+
+describe("a map's own layout: `course_maps.layout` (K4a, docs/course-maps.md \"Data model\")", () => {
+  const { appearance, ...own } = document;
+
+  it("is a resolved document whose appearance is optional", () => {
+    expect(courseMapLayoutSchema.parse(document)).toEqual(document);
+    expect(courseMapLayoutSchema.parse(own)).toEqual(own);
+    expect(courseMapLayoutSchema.parse(own)).not.toHaveProperty("appearance");
+    // Every other field is required: a layout is whole, nothing is inherited.
+    for (const key of ["paper", "orientation", "printScale", "mapFrame", "description", "objects"] as const) {
+      const { [key]: _gone, ...rest } = own;
+      expect(courseMapLayoutSchema.safeParse(rest).success, key).toBe(false);
+    }
+    expect(courseMapLayoutSchema.safeParse({ ...own, description: { visible: true, x: 1, y: 2 } }).success).toBe(false);
+  });
+
+  it("needs both sizes of a custom paper, as a document does", () => {
+    expect(courseMapLayoutSchema.safeParse({ ...own, paper: "custom" }).success).toBe(false);
+    expect(courseMapLayoutSchema.safeParse({ ...own, paper: "custom", paperWidthMm: 300 }).success).toBe(false);
+    expect(courseMapLayoutSchema.parse({ ...own, paper: "custom", paperWidthMm: 300, paperHeightMm: 500 })).toMatchObject({ paperWidthMm: 300, paperHeightMm: 500 });
+    expect(courseMapLayoutInputSchema.safeParse({ ...own, paper: "custom" }).success).toBe(false);
+  });
+
+  it("strips what is not the layout's (the window centre, the name, the setter group) and normalises a legacy white-out", () => {
+    const parsed = courseMapLayoutSchema.parse({
+      ...own, windowCenter: { x: 1, y: 2 }, name: "A", controlNames: true,
+      objects: [{ id: "w", anchor: "page", kind: "whiteoutRect", x: 10, y: 10, width: 20, height: 10 }],
+    });
+    expect(Object.keys(parsed).sort()).toEqual(Object.keys(own).sort());
+    expect(parsed.objects[0]).toMatchObject({ kind: "rectangle", fillMode: "whiteout" });
+    expect(isWhiteoutObject(parsed.objects[0])).toBe(true);
+  });
+
+  it("the input form is the layout without appearance: sent sizes are dropped, the server carries them", () => {
+    expect(courseMapLayoutInputSchema.parse(document)).toEqual(own);
+    expect(courseMapLayoutInputSchema.parse(own)).toEqual(own);
+  });
+
+  it("a setter map's props may carry Show names (a flat row has no overrides to keep it in)", () => {
+    expect(setterSheetPropsSchema.parse({ setter: 1, controlIds: ["a"], controlNames: true })).toEqual({ setter: 1, controlIds: ["a"], controlNames: true });
+    expect(setterSheetPropsSchema.parse({ setter: 1, controlIds: ["a"] })).toEqual({ setter: 1, controlIds: ["a"] });
+  });
+});
+
