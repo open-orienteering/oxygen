@@ -1241,9 +1241,9 @@ does not. The view, its chooser in the top bar, the `class` action and
 all-variations`. An old link `view=class&class=<seq>` opens Course view
 of its course and both params leave the URL (`course-editor.md` §1
 "URL"). A class's map is printed from Export ▾, which lists the
-selected course's classes (§7). Listing them there is built as
-recommended; the user's pick between that and keeping a Class chooser
-in the top bar is pending (decision log, "K14: Class view").
+selected course's classes (§7). Listing them there is the user's pick
+(2026-12-09, against keeping a Class chooser in the top bar; decision
+log, "K14: Class view").
 
 **The sheet key** in the top bar's course-info popover (`editor-stats-sheet`,
 `data-key`, `course-editor.md` §2; 08 §5.2 put it in a status bar, P2 moved it):
@@ -1317,9 +1317,9 @@ which already draws shared objects (made through *Drawn with* before the
 run) had the template's objects under them and has them above
 afterwards: a flat row draws shared objects first (§3). The plan and the
 dry run name such a map (`reordered`). This is what a load does to a
-legacy row too (§9). Built as recommended: the user was asked on
-2026-12-09 whether such a map should be converted and named, left
-unconverted, or stop its event, and has not answered.
+legacy row too (§9). **Converting such a map and naming it is the
+user's pick** (2026-12-09, "Convert it and list it", against leaving the
+map unconverted and stopping its event's conversion).
 
 **Overprint sizes** (§10 "Which sizes a map draws"). When every readable
 map of the event has the same sizes of its own and the event has none,
@@ -1880,9 +1880,9 @@ too.
   courses**: one drawn only on courses is deleted, one that All
   controls or the setter maps also draw keeps its row with no course in
   its scope. Their ids are in `removedShared`. Shared objects on other
-  papers are not touched. **This rule is built as recommended; the
-  user's pick is pending** (asked 2026-12-09: the alternatives are
-  "only each map's own objects" and "everything the maps draw").
+  papers are not touched. **This rule is the user's pick** (2026-12-09,
+  "Depends on where it is loaded"; the alternatives were "only each
+  map's own objects" and "everything the maps draw").
 - When no course map is on the template's paper, nothing is written,
   made or removed.
 
@@ -1915,9 +1915,11 @@ forward carries the box's credentials and no person, and with sign-in
 off at the box it stands for every device on the box's network
 (`system/authentication.md` "What a node may and may not do on the
 cloud"). So the refusal holds whether or not the box holds a lease and
-whoever is signed in at the box. Built so as this row's choice, against
-`11-layout-model.md` §4, which had a box's library writes forwarded and
-accepted; the user is asked (Pending).
+whoever is signed in at the box. This is against `11-layout-model.md`
+§4, which had a box's library writes forwarded and accepted. Built as
+K8a's choice and then **the user's pick** (2026-12-09, "No, only on the
+cloud", against letting a box through when someone is signed in there,
+or always).
 
 Before the cloud is asked, the box's own rules for a forward apply
 (`localForwardGate`): with sign-in on at the box the caller must be
@@ -1994,8 +1996,9 @@ tied to their symbols with certainty):
 
 So on an MTBO or a ski map the default is smaller than its
 specification asks at 1:15 000 and larger at the big scales. The
-event's setting is the only way to move it until those sets exist
-(Pending; the question is with the user).
+event's setting is the only way to move it. Course symbol sets of their
+own for MTBO and ski maps are not planned: the user chose to leave it
+and keep it noted (2026-12-09; Pending).
 
 ### Which sizes a map draws
 
@@ -2186,22 +2189,21 @@ the line nor the link.
 
 - **Layout mode on the simpler model (slice K).** One layout per map with nothing inherited or locked, templates as club page furniture that is copied in, shared page objects, setter maps for the event only, no class layouts, event-wide overprint sizes: decided by the user on 2026-12-07 and not built, except the Maps list as the only picker (K1, §2), the canvas drawing what a setter or all-controls map prints (K2, §1), shared page objects (K5a to K6b, §3), no class layouts (K14, §6), the event's overprint sizes (K13, §10) and the club's template library without a screen (K8a, §9). §2, §5, §6 and §8 describe what runs today until the K rows rewrite them (`docs/research/vector-map-pipeline/11-layout-model.md`, `SLICES.md` "Slice K"). Until then the list shows today's rows: a course's setter maps are entries (old class rows too, read-only since K14), and a template is a separate view with a Back link. The rail and the panel are docked and the panel has the model's five sections (K3, §2), still on today's sheet and template scopes: a map's paper and orientation are read, not edited (K7), *Setter maps* follows the five (K11). Class print overrides, class sheets, the *Classes* section and Class view are retired (K14, §6). The data side has a map's own layout (K4a: the `course_maps.layout` column, the read rule, `saveLayout`'s whole-layout form; `course-maps.md` "A map's own layout"), but nothing in the product writes one before K7, so every row is still a legacy row.
 - **Club page templates: the API only** (K8a, K8b, §9). The gallery is K9 and the club's page K10, so until then the library, the save and the load are reached through the API only. **No screen may call `layout.loadTemplate` before K7**: it gives a map its own layout, and the Layout mode of today edits legacy rows only (its saves are refused on a flat row).
-- **What *Replace* removes is the user's pick, pending** (K8b, §9 "Loading a template"): built as recommended (one map: the map's own objects; all courses: also the shared objects on that paper leave the courses). Asked 2026-12-09.
 - **Which maps *Use on A* writes when a course has parts and second layouts** (K8b, §9 "Loading a template"): the same layout of every part, by the rows' places. That every part is written is Q10's answer and the confirm for the named map Q2's; **which layout of a part is written and the confirm for a part on another paper are K8b's own rules, not asked of the user**. Nothing links one part's layouts to another's, so they are paired by place: a course whose parts have different numbers of layouts loads the parts that have a row at that place, which can be a layout the user thinks of as another one, and one part cannot be loaded alone while another is on a different paper. No screen shows this yet; the gallery (K9) shows which maps a load will write.
 - **A load can meet `layout.autoSheets` or `mapTemplate.applyToCourses` on the same maps** (K8b): those lock the sheets in course order, a load in seq order. Postgres then ends one of the two with an error and nothing of it is written; it is not retried.
 - **A load or a save through a venue box has half the time** (K8b): the box's forward gives up after 30 s, the cloud's transaction has 60. On a very large event the box can answer a timeout for a load the cloud then finishes; the box's next refresh shows it. A save the cloud finishes after the box gave up has stored the template, and saving again under that name is then a name conflict.
 - **A save with many large images can run out of time** (K8b): the copies are made in the save's transaction (a minute). Measured in the cloud thread: four 16 MiB graphics in about 3 s. A save or a load that runs out on the cloud answers `TIMEOUT` and leaves nothing.
 - **A load is not undone** (K8b): `layout.loadTemplate` writes several maps and shared objects in one call and there is no inverse call. The screen that calls it (K9) decides what undo means for it; a *replace* cannot be taken back by the API.
 - **A load onto all courses changes each map's frame and spot** (K8b): with a template that carries them, every course map on that paper gets the template's frame, margin and block spot, also with `add`. A map whose frame was set by hand loses it.
-- **A map made flat by a load draws its old template's objects above the shared ones** (K8b, §9): on a legacy row they were under them. The flatten (K16a, §6) lifts a template's objects under the shared ones where it can, and has the same order change for a map it must copy into; that rule is the user's pick, pending (below).
+- **A map made flat by a load draws its old template's objects above the shared ones** (K8b, §9): on a legacy row they were under them. The flatten (K16a, §6) lifts a template's objects under the shared ones where it can, and has the same order change for a map it must copy into, which it names (the user's pick, 2026-12-09, §6 "Carrying existing rows over").
 - **The flatten is not run by anything** (K16a, §6 "Carrying existing rows over"): an operator runs `layout-flatten` once per instance after the release that carries K7 (`docs/migrations/2026-layout-model.md`). **Before K7 is in the serving image only its dry run is safe**: today's Layout mode edits legacy rows only, shows lifted furniture twice on a flattened event and has its saves refused. `mapTemplate.delete` must refuse from the release the flatten runs in (K7a), or a deleted template takes a flat row's anchor.
-- **A copied map that already draws shared objects changes its draw order** (K16a, §6): built as recommended (converted and named); the user's pick between that, leaving the map unconverted and stopping its event is pending. Asked 2026-12-09.
+- **A copied map that already draws shared objects changes its draw order** (K16a, §6): the map is converted and named in the report (the user's pick, 2026-12-09, "Convert it and list it"). Nothing restores the old order; running the flatten right after the deploy avoids the case.
 - **The club's old templates are not converted yet** (K16b): `layout-flatten` handles events only.
 - **A venue box is not flattened in place** (K16a): the command refuses there; the box's rows follow the cloud at its next refresh, and a box on an image from before slice K must be checked out again (11 §5 risk 5). Nothing tells a box that its cloud was flattened.
 - **The flatten's report is text** (K16a): the CLI prints lines; there is no machine-readable output and no record of a run in the database.
 - **The copy of a graphic made by a save is never removed by the library** (K8b): deleting the template leaves the club graphic; club graphics are deleted where they are listed (`graphics.delete`). The old club templates are converted by K16; until then they are listed through the reading rule and each can be duplicated into the new table by hand. The `legacy` reference and the reading rule must be removed a release before `club_map_templates` is dropped (K17, K-drop).
 - **An old club template's event images are not carried** (K8a, §9 "The library"): `duplicate` leaves out an image that is not a club graphic. Copying such a graphic into the club's needs an event the caller may read (the save, K8b) or an operator (the conversion, K16).
-- **A venue box does not show the club's library and cannot change it** (K8a, §9 "On a venue box"): its list is the built-ins, and the cloud refuses a write a box forwards. The refusal is this row's choice (the default the user accepted was "any signed-in user", and a box's forward is no person); the user is asked whether a box should be let through (asked 2026-12-09). Whether a box should read the cloud's library when it has its cloud is for the rows that put the library on a screen (K9, K10). No test sends a forward that names an event through a real box for this router.
+- **A venue box does not show the club's library and cannot change it** (K8a, §9 "On a venue box"): its list is the built-ins, and the cloud refuses a write a box forwards. The refusal is the user's pick (2026-12-09, "No, only on the cloud"). Whether a box should read the cloud's library when it has its cloud is for the rows that put the library on a screen (K9, K10). No test sends a forward that names an event through a real box for this router.
 - **A club graphic deleted after a template names it** (K8a): the stored template keeps the image, which draws nothing; `duplicate` drops it, and an `update` that still holds it is refused whole, so an editor (K10) must take it out or show it.
 - **No route reads a club graphic without an event** (K8a): the graphic routes and `graphics.list` are an event's (`courses.view`), so a page outside an event (K10) cannot show a template's images, nor can a member without a grant on some event.
 - **The built-ins' names are English constants** (K8a, §9 "Built-in templates"): a screen translates them by id (K9).
@@ -2209,7 +2211,7 @@ the line nor the link.
 - **A map with sizes of its own cannot be moved to the event's** (K13, §10): a map on an older template that stores overprint sizes keeps them and Layout mode only says so. The action that drops them (*use the event's sizes*, `11-layout-model.md` §5's mixed case) is K7's, with the rest of a map's own layout; until then the sizes change only through the API (`mapTemplate.update`).
 - **Exports and stored lengths do not follow the setting** (K13): the course exports (IOF XML, OCAD, Purple Pen) carry no overprint sizes, and a course's stored length is measured between control centres, so neither changes with it.
 - **No size in millimetres beside the per cent** (K13, §10 "Where it is set"): the setting shows per cent of the IOF size only; what that is in mm depends on each map's scale.
-- **MTBO and ski maps are not at their IOF sizes** (K13, §10 "The default"): Oxygen draws the ISOM or ISSprOM course symbols on them, and ISMTBOM 2022 and ISSkiOM 2019 ask for a larger circle and a wider line at 1:15 000 and enlarge in steps, not proportionally. A course symbol set per specification is not built; whether one is wanted is the user's (asked 2026-12-09). Until then the event's setting can bring one scale nearer. The figures of both documents were read from extracted text and should be read from the drawings before a set is built.
+- **MTBO and ski maps are not at their IOF sizes** (K13, §10 "The default"): Oxygen draws the ISOM or ISSprOM course symbols on them, and ISMTBOM 2022 and ISSkiOM 2019 ask for a larger circle and a wider line at 1:15 000 and enlarge in steps, not proportionally. A course symbol set per specification is not built and not planned: the user chose to leave it and keep it noted (2026-12-09). The event's setting can bring one scale nearer. The figures of both documents were read from extracted text and should be read from the drawings before a set is built.
 - **A changed size reaches another device late** (K13, §10 "On screen"): no push; a canvas open elsewhere follows on its next mount, focus or reconnect after a minute.
 - **No browser test for a course setter without event rights** (K13): that the section shows and saves with `courses.edit` alone is covered by the integration test of the procedures, not in a browser.
 - **A shared object's paper is fixed** (§3). Nothing changes an object's paper after it is placed: when a map changes paper (K7), its shared objects stay on the old one and stop being drawn on it (Q12's line in the Paper section and its offer to move them are K7's).
@@ -2253,8 +2255,7 @@ the line nor the link.
   shared page objects; the old row of a removed class or course stays
   listed until someone deletes it (nothing cleans up after a removal).
 - **Where a class is picked for printing** (K14, §7): Export ▾ lists the
-  selected course's classes, built as recommended; the user's pick
-  between that and a Class chooser in the top bar is pending. A course
+  selected course's classes (the user's pick, 2026-12-09). A course
   with many classes makes the menu long; no grouping is built.
 - **Print-preview toggle** (05 §5.12): waits for print profiles.
 - **Canvas editing beyond move / resize / rotate and the path gestures**:

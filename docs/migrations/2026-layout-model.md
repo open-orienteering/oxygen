@@ -65,9 +65,9 @@ which already draws shared page objects, had the template's objects
 under the shared ones and has them above afterwards. This only arises
 when someone shared an object between the deploy and the flatten, and
 the dry run names such a map ("order changed"). Running the flatten right
-after the deploy avoids it. (Built as recommended; the user's pick
-between this, leaving such a map unconverted and stopping the event is
-pending, asked 2026-12-09.)
+after the deploy avoids it. Converting such a map and listing it is the
+user's pick (2026-12-09), against leaving the map unconverted and
+stopping its event.
 
 ## The steps
 
