@@ -135,8 +135,7 @@ One list of maps as the only picker, one layout per map, templates as club page 
 
 | Id | Sub-slice | Status |
 |----|-----------|--------|
-| K6a | Shared page objects on the page (draw, select, edit, delete, paste; the one-snapshot read) | review |
-| K6b | *Drawn with* on page objects (share, unshare, scope) | blocked: K6a |
+| K6b | *Drawn with* on page objects (share, unshare, scope) | in progress: project-thread-7cy2b9 |
 | K14 | Class print overrides retired (before K7) | blocked: K6b |
 | K7 | The map owns its layout in the UI; rows created flat; second layout; template scope gone | blocked: K14, K16 |
 | K8 | Templates API: `club_page_templates`, `clubTemplate`, load and save | blocked: K13 |
