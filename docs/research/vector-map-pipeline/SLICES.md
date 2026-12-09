@@ -135,7 +135,7 @@ One list of maps as the only picker, one layout per map, templates as club page 
 
 | Id | Sub-slice | Status |
 |----|-----------|--------|
-| K7 | The map owns its layout in the UI; rows created flat; second layout; template scope gone | ready |
+| K7 | The map owns its layout in the UI; rows created flat; second layout; template scope gone | in progress: project-thread-7cy2b9 |
 | K9 | *Load template* gallery | blocked: K7 |
 | K10 | The club's *Map templates* page | blocked: K7 |
 | K11 | Setter maps for the event only, in the list | blocked: K9 |
