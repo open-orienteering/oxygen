@@ -1743,8 +1743,10 @@ lease, and the event is not checked out. A re-checkout replaces the
 (cascade) and leaves the blobs and held club graphics alone.
 
 **Writes during a lease.** Layout and print data stay cloud-owned:
-`courseMap.`, `mapTemplate.`, `layout.`, `graphics.`, `courseObject.`
-and `pageObject.` (K5b) mutations on a box are forwarded to the cloud, and offline answer the
+`courseMap.`, `mapTemplate.`, `layout.`, `graphics.`, `courseObject.`,
+`pageObject.` (K5b) and `clubTemplate.` (K8a: the club's page templates,
+which are no event's; the cloud refuses a box's forward of one,
+`course-layout.md` §9 "On a venue box") mutations on a box are forwarded to the cloud, and offline answer the
 typed 412 (`docs/system/offline-architecture.md` "Non-critical data"), so
 nothing edited on a box is lost at checkin. Their reads (`courseMap.list`,
 `resolveSheet`, `courseObject.list`, `pageObject.list`, the print routes) answer from the
@@ -1759,7 +1761,8 @@ out; the result still counts them as `skipped` for older nodes);
 (a cache; the box derives its own on the first request, §4.7);
 `club_maps` / `club_map_versions`; `map_import_jobs`, uploads; the club
 template library (`club_map_templates`; `mapTemplate.listClub` is empty on
-a box) and club graphics no layout row references; the event's GPS tracks
+a box) and the club's page templates (`club_page_templates`, K8a; a box's
+`clubTemplate.list` answers the built-ins, `course-layout.md` §9) and club graphics no layout row references; the event's GPS tracks
 (`map_gps_tracks`, `docs/map-gps-tracks.md` §1.3: a box holds none, its
 `mapTrack.list` is empty during a lease, and `mapTrack.` writes are
 forwarded).

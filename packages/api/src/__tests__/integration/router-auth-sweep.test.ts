@@ -38,8 +38,9 @@ const MEMBER_REACHABLE: Array<string | RegExp> = [
   "competition.list",
   "competition.create",
   "competition.delete",
-  // The club's map library, class presets and control series: club-wide data for any member.
+  // The club's map library, page templates, class presets and control series: club-wide data for any member.
   /^clubMap\./,
+  /^clubTemplate\./, // K8a: any signed-in user edits the club's page templates (11 §7)
   /^classPreset\./,
   /^controlSeries\./,
   // Map import steps a member drives on their own uploads; each checks the document or job inside.

@@ -264,7 +264,8 @@ const courseMapFields = {
   objects: z.array(courseMapObjectSchema),
 };
 
-function customPaperNeedsSize(value: { paper: PaperSize; paperWidthMm?: number; paperHeightMm?: number }, ctx: z.RefinementCtx): void {
+/** A custom paper carries both of its sizes (the layout's rule, and a page template's: `template.ts`). */
+export function customPaperNeedsSize(value: { paper: PaperSize; paperWidthMm?: number; paperHeightMm?: number }, ctx: z.RefinementCtx): void {
   if (value.paper === "custom" && (value.paperWidthMm === undefined || value.paperHeightMm === undefined)) {
     ctx.addIssue({ code: "custom", message: "Custom paper requires paperWidthMm and paperHeightMm" });
   }

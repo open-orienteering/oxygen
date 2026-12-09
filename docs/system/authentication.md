@@ -213,6 +213,10 @@ without calling the cloud: the cloud would treat it as itself.
 creates, imports or deletes events (`event.create`, `eventor.importEvent`,
 `event.delete` answer `FORBIDDEN` "Do this on the cloud": no ownerless events,
 and the checked-out event cannot be removed from under its own lease),
+it never changes the club's page template library (`clubTemplate.create`,
+`update`, `duplicate`, `remove` answer `FORBIDDEN` "Do this on the cloud",
+[course-layout.md](../course-layout.md) §9 "On a venue box": the library is no
+event's, so no lease could bound the write),
 `event.list` shows it only the events whose lease it holds, and a forward that
 names no node, or names the cloud's own `NODE_ID`, is anonymous. The node id is
 not proof of identity: with one instance-wide `SYNC_SHARED_SECRET`, a box that
@@ -226,7 +230,8 @@ back as `CLOUD_AUTH`.
 forward with the right secret and a node id is `ctx.nodeForward`, which
 `authedProcedure` admits whether or not that node holds any lease, so it can call
 what only needs a signed-in user: `classPreset`, `controlSeries`, the club map
-rename and Eventor browsing. Event capabilities are never granted without the
+rename, Eventor browsing and `clubTemplate.list` (the library's writes refuse
+it, above). Event capabilities are never granted without the
 lease. This is by design for the node-owned cloud data; narrowing it needs
 per-procedure review
 ([proxy-auth-followups](../bugfixes/proxy-auth-followups.md)).

@@ -20,7 +20,7 @@ Most sections are filtered to the event's id. `course_controls` and `class_cours
 Left out:
 
 - Other events on the same server.
-- Global and shared rows: users, user groups and permission groups, club maps and their versions, `runner_directory`, `club_directory`, `eventor_event_meta`, `settings`.
+- Global and shared rows: users, user groups and permission groups, club maps and their versions, the club's template libraries (`club_map_templates`, `club_page_templates`), `runner_directory`, `club_directory`, `eventor_event_meta`, `settings`.
 - Event-scoped tables in `BACKUP_EXCLUDED`: `event_lease` and `journal_sync_state` (per-node sync state; a restore would misstate which node holds the event and what was shipped), `course_presence` (ephemeral editor presence), `map_uploads` and `map_import_jobs` (transient upload and import plumbing).
 - Caches: `map_previews`, `map_heightfields` and `map_dem_jobs`, regenerated on demand.
 

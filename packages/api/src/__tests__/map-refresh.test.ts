@@ -237,6 +237,8 @@ describe("helpers", () => {
       expect(refreshesMapRows([p])).toBe(true);
     }
     expect(refreshesMapRows(["club.update", "eventor.sync"])).toBe(false);
+    // The club's page templates (K8a) are no row of an event: nothing on the box changes with them.
+    expect(refreshesMapRows(["clubTemplate.create", "clubTemplate.update", "clubTemplate.remove"])).toBe(false);
     expect(refreshesMapRows(["club.update", "courseMap.update"])).toBe(true);
   });
 

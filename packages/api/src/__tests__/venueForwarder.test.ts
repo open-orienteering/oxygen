@@ -17,6 +17,7 @@ import {
   requestEventName,
 } from "../sync/venueForwarder.js";
 import { isCloudOwnedMutation } from "../sync/ownership.js";
+import { CLOUD_OWNED_MUTATION_PREFIXES } from "@oxygen/shared";
 
 describe("trpcProcedurePaths", () => {
   it("parses a single procedure", () => {
@@ -104,10 +105,22 @@ describe("shouldForwardToCloud", () => {
     ["courseObject", "update", "list"],
     // The page objects several maps share (K5b).
     ["pageObject", "share", "list"],
+    // The club's page templates (K8a): the box has no library of its own, the list is the box's (built-ins).
+    ["clubTemplate", "create", "list"],
   ])("forwards %s.%s and serves %s locally (G18, map-storage.md §7.2)", (router, mutation, query) => {
     expect(isCloudOwnedMutation(`${router}.${mutation}`)).toBe(true);
     expect(shouldForwardToCloud("POST", `/trpc/${router}.${mutation}`)).toBe(true);
     expect(shouldForwardToCloud("GET", `/trpc/${router}.${query}`)).toBe(false);
+  });
+
+  it("`clubTemplate.` is a prefix of its own: every write is the cloud's, `club.` does not cover it and `clubMap.` stays local (K8a)", () => {
+    for (const name of ["create", "update", "duplicate", "remove"]) expect(isCloudOwnedMutation(`clubTemplate.${name}`), name).toBe(true);
+    expect(CLOUD_OWNED_MUTATION_PREFIXES).toContain("clubTemplate.");
+    expect("clubTemplate.create".startsWith("club.")).toBe(false);
+    expect(isCloudOwnedMutation("clubMap.rename")).toBe(false);
+    expect(isCloudOwnedMutation("clubTemplates.create")).toBe(false);
+    expect(isMixedCloudBatch("POST", "/trpc/course.presence,clubTemplate.create?batch=1")).toBe(true);
+    expect(isMixedCloudBatch("POST", "/trpc/clubTemplate.create,clubTemplate.remove?batch=1")).toBe(false);
   });
 
   it("keeps course and class writes local: `course.` is not `courseMap.` / `courseObject.`", () => {

@@ -13,7 +13,12 @@ the same geometry.
 - **Course map / karta** — one printable sheet in `course_maps`. A course can
   own several maps (for example, two map-exchange parts).
 - **Club map template** — a template payload in `club_map_templates` that can
-  be copied into another event.
+  be copied into another event. The old club library: it is read as page
+  templates too, and goes at the drop (K17, K-drop).
+- **Club page template** — page furniture in `club_page_templates` (slice K,
+  row K8a): a paper with objects and, optionally, the block's spot, the frame
+  and the margin; no scale and no overprint sizes
+  ([`course-layout.md`](course-layout.md) §9).
 
 An all-controls sheet is a `course_maps` row with
 `kind = 'all_controls'` and no course. A partial unique index allows one such
@@ -197,6 +202,30 @@ exporter without the column; the refresh makes a sheet flat and legacy
 again), `integration/backup-restore-roundtrip.test.ts` (a flat map lost
 and restored) and `integration/course-map-layout.test.ts` (the print
 job's graphics by the read rule).
+
+**Club page templates** (`club_page_templates`, slice K row K8a; research
+`11-layout-model.md` §4; [`course-layout.md`](course-layout.md) §9). The
+club's library of page furniture. The table belongs to no event: it has
+no `event_id`, no `seq` and no version token.
+
+| Column | |
+|---|---|
+| `id` | uuid (`uuidv7()`), the template's id on the wire |
+| `name` | text, unique as written, not blank (check) |
+| `payload` | JSONB object (check): `pageTemplateSchema`, camelCase, without scale, overprint sizes or the block's visibility |
+| `legacy_id` | the `club_map_templates.id` the row was converted from (K16), unique, no foreign key; null for a row made in the library. The old row is then hidden from the list and removed with this one |
+| `created_by` | `users.id`, set NULL when the user is deleted; NULL too for a row made with sign-in off |
+| `created_at`, `updated_at` | `updated_at` by trigger |
+
+The payload's images name club graphics (`graphics.event_id IS NULL`);
+the API keeps it so, the database does not (a club graphic deleted
+later leaves an image that draws nothing). The table is not in the
+venue snapshot, the lease-time refresh or an event's backup. The old
+`club_map_templates` rows are read as page templates by
+`pageTemplateOfLegacy` until K16 converts them.
+
+Tests (K8a): `packages/shared/src/__tests__/page-template.test.ts`,
+`packages/api/src/__tests__/integration/club-templates.test.ts`.
 
 **Shared page objects** (`page_objects`, slice K row K5a; research
 `11-layout-model.md` §4). A page object that several maps draw is a row
@@ -475,6 +504,11 @@ Event-scoped tRPC routers:
   upload (base64, ≤ 16 MiB, prepared as in Data model), saveToClub,
   delete
 - `pageObject` — the shared page objects (K5a; below)
+- `clubTemplate` — the club's page template library (K8a). Not
+  event-scoped, listed here with the layout routers: `list`, `create`,
+  `update`, `duplicate`, `remove`, for any signed-in user, with no
+  event; cloud-owned, and a write a venue box forwards is refused by
+  the cloud ([`course-layout.md`](course-layout.md) §9)
 
 **`pageObject`** (K5a; "Shared page objects" in Data model;
 `routers/pageObject.ts`). Reads need `courses.view`, writes
@@ -797,7 +831,11 @@ frames to the template's print margin (3 mm by default).
 
 Templates can also be copied to and from the club library. A club template is
 a snapshot: changing it later does not mutate templates already copied into
-events.
+events. This is the old library (`club_map_templates`,
+`mapTemplate.listClub` / `saveToClub` / `loadFromClub` / `deleteClub`),
+which runs until K17; the club's page templates
+([`course-layout.md`](course-layout.md) §9, K8a) list its rows beside
+their own.
 
 ## Validation
 

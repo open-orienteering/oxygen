@@ -23,6 +23,7 @@ import { registrationTrendsRouter } from "./registrationTrends.js";
 import { usersRouter } from "./users.js";
 import { permissionRouter } from "./permission.js";
 import { clubMapRouter } from "./clubMap.js";
+import { clubTemplateRouter } from "./clubTemplate.js";
 import { controlSeriesRouter } from "./controlSeries.js";
 import { classPresetRouter } from "./classPreset.js";
 import { mapTemplateRouter } from "./mapTemplate.js";
@@ -65,6 +66,7 @@ export const appRouter = router({
   users: usersRouter,
   permission: permissionRouter,
   clubMap: clubMapRouter,
+  clubTemplate: clubTemplateRouter,
   mapImport: mapImportRouter,
   mapStorage: mapStorageRouter,
   controlSeries: controlSeriesRouter,
