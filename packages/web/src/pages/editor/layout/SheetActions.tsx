@@ -13,6 +13,10 @@
  *   *No map selected*. An old class row whose template was deleted (K14) has nothing to show and no *Create
  *   sheet*: one line and *Delete this sheet*.
  *
+ * - **Own sizes** (`UseEventSizes`, K7c, §10 "Which sizes a map draws"): beside the line that says a map keeps
+ *   overprint sizes of its own, the button that drops them (`courseMap.useEventSizes`). It asks first and is
+ *   not an undo entry: nothing writes a map's own sizes back.
+ *
  * Every write goes through the page's `run` (pending count, error line, the refresh notice on a stale token).
  */
 
@@ -140,6 +144,36 @@ export function SheetActions(p: {
         </button>
       </div>
     </div>
+  );
+}
+
+/**
+ * *Use the event's sizes* (K7c): one `courseMap.useEventSizes` on the sheet's token, queued with the sheet's
+ * writes (an older map is stored as its own layout by the call, and the token that answers is this client's
+ * own, so the map's earlier undo steps still go through). The read is fetched again: the own-sizes line goes
+ * and the page draws the event's sizes.
+ */
+export function UseEventSizes(p: { sheet: NonNullable<EditorSheet["sheet"]>; writes: EditorWrites; client: EventClient; run: Run }) {
+  const { t } = useTranslation("editor");
+  const refresh = useRefresh();
+  const { sheet, writes, client } = p;
+  const drop = async () => {
+    if (!window.confirm(t("layoutUseEventSizesConfirm", { name: sheet.name }))) return;
+    await p.run(async () => {
+      try {
+        await writes.writeRow("sheet", sheet.seq, (baseVersion) => client.courseMap.useEventSizes.mutate({ id: sheet.seq, baseVersion }));
+      } catch (e) {
+        if (e instanceof EditorConflict) void refresh();
+        throw e;
+      }
+      await refresh();
+      return true;
+    });
+  };
+  return (
+    <button type="button" data-testid="editor-layout-use-event-sizes" onClick={() => void drop()} className={LINK}>
+      {t("layoutUseEventSizes")}
+    </button>
   );
 }
 

@@ -97,6 +97,8 @@ export function LayoutInspector(p: {
   noSheet: ReactNode;
   /** The map's name and actions: rename, a second layout, recalculate, delete (`SheetActions`). */
   sheetActions: ReactNode;
+  /** *Use the event's sizes* (K7c), shown under the own-sizes line; null without `courses.edit`. */
+  ownSizesAction: ReactNode;
   canEdit: boolean;
   /** An old class row (K14, §6 "Old class rows"): the Paper section only, with what the row is and *Delete*. */
   frozen?: boolean;
@@ -154,7 +156,7 @@ export function LayoutInspector(p: {
     <>
       {/* Paper: the map's own page (K7a). A change of paper or orientation puts the frame and the block on the new page's standard spots. */}
       <InspectorSection title={t("layoutPaper")} testId="editor-layout-sheet" aside={paperLine}
-        info={<><p>{t("layoutPaperInfo")}</p>{overprintInfo}</>}>
+        info={<><p>{t("layoutPaperInfo")}</p>{overprintInfo}{ownSizes && <p data-testid="editor-layout-own-sizes-info">{t("layoutOwnSizesInfo")}</p>}</>}>
         <div className="px-2.5 pb-2 space-y-1.5" {...scope}>
           {p.sheetActions}
           <label className="flex items-center justify-between gap-2 text-[11px] text-slate-500">
@@ -195,6 +197,7 @@ export function LayoutInspector(p: {
               {t("layoutOwnSizes", { circle: pct(ownSizes.circle), line: pct(ownSizes.line), number: pct(ownSizes.number) })}
             </p>
           )}
+          {ownSizes && p.ownSizesAction}
           {p.otherPaper > 0 && (
             <p data-testid="editor-layout-other-paper" data-count={p.otherPaper} className="text-[11px] text-amber-700">
               {t("layoutOtherPaper", { count: p.otherPaper, paper: paperLine })}

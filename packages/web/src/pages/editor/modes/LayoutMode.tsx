@@ -43,7 +43,7 @@ import { ALL_CONTROLS_KEY, canvasViewOf, entryOf, entryOfSheet, keptPick, mapsLi
 import { LAYOUT_KEYS, layoutBinding, type LayoutChange, type LayoutGesture, type LayoutSelection, type LayoutTarget, type LayoutTool, type PlaceKind } from "../layout/bindings";
 import { LayoutInspector } from "../layout/LayoutInspector";
 import { GraphicsSection, LayoutRail } from "../layout/LayoutRail";
-import { NoSheetActions, SheetActions } from "../layout/SheetActions";
+import { NoSheetActions, SheetActions, UseEventSizes } from "../layout/SheetActions";
 import { SetterSection } from "../layout/SetterSection";
 import { useCapabilities } from "../../../context/CapabilitiesContext";
 import { NO_OVERLAY, canShare, drawnOn, leavesNoMap, sharedShown, withAdded, withPending, withRemoved, withReply, withoutPending, type ScopeMap, type SharedOverlay } from "../layout/shared";
@@ -945,6 +945,7 @@ export function useLayoutMode(a: LayoutModeArgs): LayoutMode {
         <SheetActions sheet={data.sheet}
           canEdit={canEdit} versions={versions} writes={writes} client={client} run={run} record={record} onOpen={open} />
       ) : null}
+      ownSizesAction={data?.sheet && canEdit && data.sheet.classSeq === null ? <UseEventSizes sheet={data.sheet} writes={writes} client={client} run={run} /> : null}
     />
     {!frozen && <SetterSection scope={setterScope} scopeName={setterScope === null ? null : a.courses?.find((c) => c.id === setterScope)?.name ?? null}
       rows={sheets.data ?? []} openSheet={data?.sheet?.seq ?? null}
