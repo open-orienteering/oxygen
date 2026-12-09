@@ -3262,10 +3262,13 @@ export function EditorPage() {
   ) : undefined;
   const leftDock = docked ? (
     <div className="flex min-h-0 shrink-0">
-      {panelShown || !(notices || errorLine || layoutMode.graphics) ? mapsList : (
-        <div data-testid="editor-layout-notices" className="w-56 shrink-0 min-h-0 flex flex-col border-r border-slate-200 bg-white text-xs [&>nav]:flex-1 [&>nav]:border-r-0">
+      {/* The list keeps its place in the tree whether or not something stands under it (no remount, its scroll and focus stay). */}
+      {mapsList && (
+        <div className="shrink-0 min-h-0 flex flex-col bg-white text-xs [&>nav]:flex-1">
           {mapsList}
-          <div className="shrink min-h-0 max-h-[60%] overflow-y-auto flex flex-col border-t border-slate-200">{notices}{errorLine}{layoutMode.graphics}</div>
+          {!panelShown && (notices || errorLine || layoutMode.graphics) && (
+            <div data-testid="editor-layout-notices" className="w-56 shrink min-h-0 max-h-[60%] overflow-y-auto flex flex-col border-t border-r border-slate-200">{notices}{errorLine}{layoutMode.graphics}</div>
+          )}
         </div>
       )}
       {layoutMode.rail}
