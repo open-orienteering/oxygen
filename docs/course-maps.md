@@ -132,15 +132,24 @@ whole document, nothing inherited:
 - The column takes SQL NULL or a JSON object: the constraint
   `course_maps_layout_check` (`layout IS NULL OR jsonb_typeof(layout) =
   'object'`) refuses a JSON `null`, an array and a scalar, so "no
-  layout" has one spelling. The venue checkout's import writes an absent
-  value as SQL NULL (`NULLABLE_JSON_SHEET_FIELDS` in `sync/lease.ts`).
+  layout" has one spelling. The venue checkout's import writes a null
+  as SQL NULL (`NULLABLE_JSON_SHEET_FIELDS` in `sync/lease.ts`).
 - **The anchor rule**: a flat row keeps its `template_id`. The template
   is no longer read for the layout; it is what the legacy columns still
   belong to until they are dropped (K18, K-drop). `saveLayout`'s
   whole-layout form refuses a row without a template, and
   `courseMap.update` refuses a new `templateId` on a flat row ("API").
-- The legacy columns of a flat row are frozen: nothing reads them and
-  nothing writes them.
+- The legacy columns of a flat row are frozen for the layout: the read
+  rule does not read them, and `saveLayout`, `courseMap.update` and
+  *Recalculate* do not write them. Until their rows land, four paths
+  still touch them, none of which a flat row meets in the product before
+  K7: `mapTemplate.applyToCourses` re-points `template_id` and
+  `mapTemplate.delete` nulls it (K7a); `autoSheets` step 2 copies a flat
+  course sheet's `overrides` and `objects` into a class's sheets, so a
+  class with an override would print the layout the course sheet had
+  before it was made flat (K14); and the web editor builds its model
+  from `sheet.overrides`, `sheet.objects` and the template (K7). The API
+  still answers the columns as stored.
 - **Nothing in the product writes `layout` before K7**: the editor still
   saves the fields form, and the creators (`courseMap.create`,
   `autoSheets`, `setterMaps`, `ensureAllControlsSheet`) still make legacy
@@ -349,7 +358,9 @@ layout" in Data model). `courseMap.saveLayout` takes one of two inputs:
   template (`PRECONDITION_FAILED`, the anchor rule); the fields form on a
   flat row (`CONFLICT` as a version conflict whatever the token, so a
   client that has not read the row's layout reloads it); custom paper
-  without both sizes, or a map-anchored object (`BAD_REQUEST`).
+  without both sizes, or a map-anchored object (`BAD_REQUEST`). An input
+  with a `layout` key is never read as the fields form: when the layout
+  does not validate the save is `BAD_REQUEST`, whatever else it carries.
 - `courseMap.update` on a flat row refuses `templateId` (a value or
   null), `overrides` and `objects`, each with `CONFLICT` and a message
   naming the field; `name`, `sortOrder` and `windowCenter` are written as

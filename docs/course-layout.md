@@ -121,7 +121,8 @@ the row mapping `maps.pdf` uses (`sheetInputForMapRow`; both in
   review: no error while the editor is ahead of the server).
 - Returns `scope`, the raw `sheet` (seq, name, kind, course, class,
   `sectionIndex` — the part it prints, F5 —, window centre, overrides,
-  objects) and `template` (page settings, objects) the
+  objects, and `layout`, the map's own layout, null on a legacy row,
+  K4a) and `template` (page settings, objects) the
   editor writes back, the resolved `document` and `window`, `page` (the
   composer's page input: paper, frame, window, the layout objects,
   text values, the block), `block` (rows, header, title, also when

@@ -817,6 +817,8 @@ export const courseMapRouter = router({
         }),
         z.object({
           id: z.number().int().positive(),
+          /** Not this form's: an input with a `layout` the first form refused is refused, not saved as fields. */
+          layout: z.undefined().optional(),
           windowCenter: windowCenterSchema,
           printScale: z.number().int().positive().max(100_000),
           description: mapTemplateSettingsSchema.shape.description,
@@ -845,7 +847,7 @@ export const courseMapRouter = router({
         const conflict = () => versionConflict({ kind: "sheet", id: map.seq, version: (now ?? row.version).toString(), current: parseMap(row), differing: null });
         if (input.baseVersion !== undefined && now !== undefined && now !== BigInt(input.baseVersion)) throw conflict();
         const overrides = courseMapOverridesSchema.parse(row.overrides);
-        if ("layout" in input) {
+        if (input.layout !== undefined) {
           if (!template) throw new TRPCError({ code: "PRECONDITION_FAILED", message: "No map template is assigned" });
           const appearance = isFlatRow(row)
             ? courseMapLayoutSchema.parse(row.layout).appearance

@@ -238,6 +238,9 @@ describe("the read rule: a flat row is read from its own layout (K4a, course-pri
     expect(layoutTemplateSource(storedLayoutOf(plain))).toMatchObject({ paper: "A4", paperWidthMm: null, paperHeightMm: null, printScale: 10000, objects: [] });
     expect((layoutTemplateSource(storedLayoutOf(plain)).settings as { appearance: unknown }).appearance).toEqual(defaultMapAppearance);
     expect(layoutSourceOfRow(flatOf(legacy()))).toMatchObject({ overrides: {}, objects: stored.objects });
+    // A purple of its own alone is kept too (K16 drops it at the flatten); its spelling's case alone is not a difference.
+    expect(storedLayoutOf({ ...plain, appearance: { ...defaultMapAppearance, purple: "#aa00ff" } }).appearance).toEqual({ ...defaultMapAppearance, purple: "#aa00ff" });
+    expect(storedLayoutOf({ ...plain, appearance: { ...defaultMapAppearance, purple: defaultMapAppearance.purple.toUpperCase() } })).not.toHaveProperty("appearance");
   });
 
   it("rowForClass leaves a flat row's layout alone: the header names the class, no template or scale is swapped (course-layout.md §6)", () => {

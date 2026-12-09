@@ -343,6 +343,16 @@ describe("courseMap.saveLayout, the whole-layout form (course-maps.md API; cours
     await expect(caller.courseMap.saveLayout({ id: 999_999, layout, windowCenter: null })).rejects.toMatchObject({ code: "NOT_FOUND" });
   });
 
+  it("an input with a layout that does not validate is refused, not saved as fields, even when it carries the fields too", async () => {
+    const made = await caller.courseMap.create({ kind: "course", courseId: courseSeq, templateId: templateSeq });
+    const was = await rowOf(made.seq);
+    const { paperWidthMm: _w, ...layout } = { ...(await inputOf(made.seq)), paper: "custom" as const, paperWidthMm: 300, paperHeightMm: 400 };
+    const mixed = { id: made.seq, layout, windowCenter: { x: 1, y: 2 }, printScale: 5000, description: { visible: true, x: 1, y: 1, cellSizeMm: 6 }, objects: [own] };
+    await expect(caller.courseMap.saveLayout(mixed as unknown as Parameters<typeof caller.courseMap.saveLayout>[0])).rejects.toMatchObject({ code: "BAD_REQUEST" });
+    expect(await rowOf(made.seq)).toEqual(was);
+    await caller.courseMap.delete({ id: made.seq });
+  });
+
   it("today's input still writes a legacy row as before", async () => {
     const made = await caller.courseMap.create({ kind: "course", courseId: courseSeq, templateId: templateSeq });
     await caller.courseMap.saveLayout({ id: made.seq, windowCenter: { x: 1, y: 2 }, printScale: 5000, description: { visible: true, x: 1, y: 1, cellSizeMm: 6 }, objects: [own] });
