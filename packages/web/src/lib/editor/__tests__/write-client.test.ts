@@ -29,6 +29,8 @@ function fakeClient() {
       create: { mutate: vi.fn(respond("pageCreate")) },
       update: { mutate: vi.fn(respond("pageUpdate")) },
       remove: { mutate: vi.fn(respond("pageRemove")) },
+      share: { mutate: vi.fn(respond("pageShare")) },
+      unshare: { mutate: vi.fn(respond("pageUnshare")) },
     },
     mapPatch: {
       applyChange: { mutate: vi.fn(respond("patchApply")) },
@@ -814,3 +816,105 @@ describe("EditorWrites: shared page objects (docs/course-layout.md §2 \"Version
     expect(f.calls).toHaveLength(1);
   });
 });
+
+describe("EditorWrites: share and unshare (docs/course-layout.md §3 \"Drawn with\", K6b)", () => {
+  const deferred = <T,>() => { let resolve!: (v: T) => void; const p = new Promise<T>((r) => { resolve = r; }); return { p, resolve }; };
+  const scope = { courses: "all" as const };
+  const shared = (id: number, version: string) => ({ id, version, z: 1, paper: "A4-portrait", scope, object: { id: "o" } });
+
+  it("a share goes on the sheet's token and gives both rows a token of this client's; a sheet write behind it waits and goes on the share's", async () => {
+    const f = fakeClient();
+    const w = new EditorWrites(f.client);
+    w.versions.seed("sheet", 3, "10");
+    const held = deferred<unknown>();
+    f.ok(held.p);
+    f.ok({ version: "12" });
+    const share = w.collect(() => w.sharePageObject({ map: 3, objectId: "o", scope }, { since: "10" }));
+    const saves: (string | undefined)[] = [];
+    const save = w.writeRow("sheet", 3, async (baseVersion) => { saves.push(baseVersion); return (await (f.client as never as { course: { update: { mutate(i: unknown): Promise<{ version: string }> } } }).course.update.mutate({})); }, "10");
+    await Promise.resolve();
+    await Promise.resolve();
+    expect(f.calls.map((c) => c.proc)).toEqual(["pageShare"]);
+    expect(f.calls[0].input).toEqual({ map: 3, objectId: "o", scope, mapBaseVersion: "10" });
+    held.resolve({ object: shared(7, "40"), map: { id: 3, version: "11" } });
+    const { value, rows } = await share;
+    expect(value.object.id).toBe(7);
+    await save;
+    // Built on token 10, sent on the end of this client's own chain from it: the share's token.
+    expect(saves).toEqual(["11"]);
+    expect(rows).toEqual(expect.arrayContaining([{ kind: "sheet", id: 3, version: "11" }, { kind: "pageObject", id: 7, version: "40" }]));
+    expect(w.stillMine("sheet", 3, "10")).toBe(true);
+    expect(w.versions.get("pageObject", 7)).toBe("40");
+  });
+
+  it("an unshare sends both tokens, one write per row in flight; the sheet's new token is this client's", async () => {
+    const f = fakeClient();
+    const w = new EditorWrites(f.client);
+    w.versions.seed("sheet", 3, "10");
+    w.versions.seed("pageObject", 7, "40");
+    f.ok({ id: 7, objectId: "o", map: { id: 3, version: "11" } });
+    expect(await w.unsharePageObject({ id: 7, map: 3 })).toMatchObject({ objectId: "o" });
+    expect(f.calls[0]).toEqual({ proc: "pageUnshare", input: { id: 7, baseVersion: "40", map: 3, mapBaseVersion: "10" } });
+    expect(w.stillMine("sheet", 3, "10")).toBe(true);
+  });
+
+  it("a stale sheet or object token is a refresh of that row, never re-sent; inside an undo it is skipped", async () => {
+    const f = fakeClient();
+    const w = new EditorWrites(f.client);
+    w.versions.seed("sheet", 3, "10");
+    f.fail(conflictError({ kind: "sheet", id: 3, version: "50", current: null, differing: null }));
+    const refused = await w.sharePageObject({ map: 3, objectId: "o", scope }).catch((e: unknown) => e);
+    expect(refused).toBeInstanceOf(EditorConflict);
+    expect(refused).toMatchObject({ kind: "sheet", id: 3, decision: { kind: "refresh" } });
+    expect(w.versions.get("sheet", 3)).toBe("50");
+    expect(f.calls).toHaveLength(1);
+
+    w.versions.seed("pageObject", 7, "40");
+    f.fail(conflictError({ kind: "pageObject", id: 7, version: "60", current: null, differing: null }));
+    const skipped = await w.guarded([{ kind: "sheet", id: 3, version: "50" }, { kind: "pageObject", id: 7, version: "40" }], () => w.unsharePageObject({ id: 7, map: 3 })).catch((e: unknown) => e);
+    expect(skipped).toBeInstanceOf(UndoSkipped);
+    expect(skipped).toMatchObject({ kind: "pageObject", id: 7 });
+    expect(w.versions.get("pageObject", 7)).toBe("60");
+  });
+
+  it("a share that undoes an unshare: the old row's steps go to the new row; the rows of a share or an unshare are tied to their sheet", async () => {
+    const f = fakeClient();
+    const w = new EditorWrites(f.client);
+    w.versions.seed("sheet", 3, "10");
+    w.versions.seed("pageObject", 7, "40");
+    f.ok({ id: 7, objectId: "o", map: { id: 3, version: "11" } });
+    await w.unsharePageObject({ id: 7, map: 3 });
+    f.ok({ object: shared(9, "60"), map: { id: 3, version: "12" } });
+    await w.sharePageObject({ map: 3, objectId: "o", scope }, { was: 7 });
+    expect(w.rowNow("pageObject", 7)).toBe(9);
+    f.ok({ id: 9, version: "61" });
+    await w.updatePageObject({ id: 7, z: 4 });
+    expect(f.calls.at(-1)).toMatchObject({ proc: "pageUpdate", input: { id: 9, baseVersion: "60" } });
+    // A skipped undo of either takes the other's entries with it (an older layout step would bring the object back as the map's own).
+    expect(w.tiedRows("pageObject", 9)).toEqual([{ kind: "sheet", id: 3 }]);
+    expect(w.tiedRows("pageObject", 7)).toEqual([{ kind: "sheet", id: 3 }]);
+    expect(w.tiedRows("sheet", 3)).toEqual([{ kind: "pageObject", id: 9 }]);
+    expect(w.tiedRows("sheet", 4)).toEqual([]);
+  });
+
+  it("ties reach through the object: shared from one map and taken back onto another, each map's steps go with the other's", async () => {
+    const f = fakeClient();
+    const w = new EditorWrites(f.client);
+    w.versions.seed("sheet", 3, "10");
+    w.versions.seed("sheet", 4, "20");
+    f.ok({ object: shared(7, "40"), map: { id: 3, version: "11" } });
+    await w.sharePageObject({ map: 3, objectId: "o", scope });
+    f.ok({ id: 7, objectId: "o", map: { id: 4, version: "21" } });
+    await w.unsharePageObject({ id: 7, map: 4 });
+    // The unshare undone: a new row, shared from map 4.
+    f.ok({ object: shared(9, "60"), map: { id: 4, version: "22" } });
+    await w.sharePageObject({ map: 4, objectId: "o", scope }, { was: 7 });
+    const rows = (l: { kind: string; id: number }[]) => l.map((r) => `${r.kind}:${r.id}`).sort();
+    // An older layout step of map 3 holds the object as its own: it goes when a step of map 4 or of the row is skipped.
+    expect(rows(w.tiedRows("sheet", 4))).toEqual(["pageObject:9", "sheet:3"]);
+    expect(rows(w.tiedRows("sheet", 3))).toEqual(["pageObject:9", "sheet:4"]);
+    expect(rows(w.tiedRows("pageObject", 7))).toEqual(["sheet:3", "sheet:4"]);
+    expect(w.tiedRows("sheet", 5)).toEqual([]);
+  });
+});
+

@@ -1,6 +1,6 @@
 import { describe, expect, it } from "vitest";
 import type { CourseMapObject, SharedPageObject } from "@oxygen/shared";
-import { NO_OVERLAY, drawnOn, sharedShown, withAdded, withPending, withRemoved, withReply, withoutPending, type DrawnOnRow } from "../layout/shared";
+import { NO_OVERLAY, canShare, drawnOn, firstShareScope, leavesNoMap, sharedShown, withAllCourses, withCourse, withMapKind, withAdded, withPending, withRemoved, withReply, withoutPending, type DrawnOnRow } from "../layout/shared";
 
 const rect = (id: string, x = 10): CourseMapObject => ({ id, anchor: "page", kind: "rectangle", x, y: 20, width: 30, height: 10, fillMode: "none" }) as CourseMapObject;
 const row = (id: number, version: string, over: Partial<SharedPageObject> = {}): SharedPageObject => ({ id, object: rect(`o${id}`), scope: { courses: "all" }, paper: "A4-portrait", z: 0, version, ...over });
@@ -56,6 +56,17 @@ describe("Layout mode's shared page objects: what the page shows (docs/course-la
   });
 });
 
+describe("a scope change of this client's own takes the row off the page at once (K6b)", () => {
+  const row = (id: number, version: string, courses: "all" | number[]) => ({ id, version, z: 0, paper: "A4-portrait", scope: { courses }, object: { id: `o${id}`, anchor: "page", kind: "rectangle", x: 0, y: 0, width: 1, height: 1, fillMode: "none" } }) as never;
+  it("the reply names another course only: not shown on this map, still shown on that one", () => {
+    const read = [row(1, "10", "all")];
+    const overlay = withReply(NO_OVERLAY, row(1, "11", [2]));
+    expect(sharedShown(read, overlay, "k", 0, { kind: "course", courseId: 1 })).toEqual([]);
+    expect(sharedShown(read, overlay, "k", 0, { kind: "course", courseId: 2 })).toHaveLength(1);
+    expect(sharedShown(read, overlay, "k", 0)).toHaveLength(1);
+  });
+});
+
 describe("\"Drawn on n of m maps\" (docs/course-layout.md §3, research 11 §2 item 7)", () => {
   const paper = (p: string, orientation = "portrait") => ({ document: { paper: p, orientation, paperWidthMm: null, paperHeightMm: null } });
   const map = (seq: number, name: string, over: Partial<DrawnOnRow> = {}): DrawnOnRow => ({ seq, name, kind: "course", courseId: seq, class: null, resolved: paper("A4"), ...over });
@@ -91,3 +102,49 @@ describe("\"Drawn on n of m maps\" (docs/course-layout.md §3, research 11 §2 i
     expect(drawnOn({ courses: [] }, "A4-portrait", rows)).toEqual({ drawn: 0, total: 0, skipped: [] });
   });
 });
+
+describe("Drawn with: a page object's scope from the panel's boxes (docs/course-layout.md §3, Q6)", () => {
+  const paper = (p: string) => ({ document: { paper: p, orientation: "portrait", paperWidthMm: null, paperHeightMm: null } });
+  const course = { kind: "course", courseId: 1 };
+  const allControls = { kind: "all_controls", courseId: null };
+  const setter = { kind: "setter", courseId: null };
+
+  it("a class's map and a setter map of one course share nothing; the others can", () => {
+    expect([course, allControls, setter].map(canShare)).toEqual([true, true, true]);
+    expect(canShare({ kind: "course", courseId: 1, classId: 7 })).toBe(false);
+    expect(canShare({ kind: "setter", courseId: 1 })).toBe(false);
+  });
+
+  it("the first share is every course, and the map's own kind when it is not a course's", () => {
+    expect(firstShareScope(course)).toEqual({ courses: "all" });
+    expect(firstShareScope(allControls)).toEqual({ courses: "all", allControls: true });
+    expect(firstShareScope(setter)).toEqual({ courses: "all", setter: true });
+  });
+
+  it("All courses off starts the list from the map's own course; a course box toggles; the two map kinds are flags of their own", () => {
+    expect(withAllCourses({ courses: "all", setter: true }, false, course)).toEqual({ courses: [1], setter: true });
+    expect(withAllCourses({ courses: "all", allControls: true }, false, allControls)).toEqual({ courses: [], allControls: true });
+    expect(withAllCourses({ courses: [1, 2] }, true, course)).toEqual({ courses: "all" });
+    expect(withCourse({ courses: [1] }, 2)).toEqual({ courses: [1, 2] });
+    expect(withCourse({ courses: [1, 2], allControls: true }, 1)).toEqual({ courses: [2], allControls: true });
+    expect(withCourse({ courses: "all" }, 1)).toEqual({ courses: "all" });
+    expect(withMapKind({ courses: [1] }, "allControls", true)).toEqual({ courses: [1], allControls: true });
+    expect(withMapKind({ courses: [1], allControls: true, setter: true }, "allControls", false)).toEqual({ courses: [1], setter: true });
+    expect(withMapKind({ courses: "all" }, "setter", true)).toEqual({ courses: "all", setter: true });
+  });
+
+  it("a scope that no map on the object's paper is in leaves it on no map", () => {
+    const rows: DrawnOnRow[] = [
+      { seq: 1, name: "Blå", kind: "course", courseId: 1, class: null, resolved: paper("A4") },
+      { seq: 2, name: "Gul", kind: "course", courseId: 2, class: null, resolved: paper("A3") },
+      { seq: 3, name: "Alla", kind: "all_controls", courseId: null, class: null, resolved: paper("A4") },
+    ];
+    expect(leavesNoMap({ courses: [1] }, "A4-portrait", rows)).toBe(false);
+    expect(leavesNoMap({ courses: [] }, "A4-portrait", rows)).toBe(true);
+    // Named, but on another paper: drawn nowhere.
+    expect(leavesNoMap({ courses: [2] }, "A4-portrait", rows)).toBe(true);
+    expect(leavesNoMap({ courses: [], allControls: true }, "A4-portrait", rows)).toBe(false);
+    expect(leavesNoMap({ courses: [], setter: true }, "A4-portrait", rows)).toBe(true);
+  });
+});
+

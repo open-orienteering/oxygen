@@ -468,7 +468,7 @@ five sections for a map and for a template, in this order, each an
 | **Template** | `editor-layout-template` | the way into the template (`editor-layout-edit-template`) and the count of its objects locked here (`editor-layout-locked`, `data-count`) | the name (`editor-layout-template-name`) and the actions (`editor-layout-template-actions`: *New template*, *Delete this template*) |
 | | | nested in both: the template's key (`editor-layout-template-key`, §5) and **Club templates** (`editor-layout-club`, collapsed) | |
 | **Control description** | `editor-layout-block` | shown on the page or not (`editor-layout-description-visible`), the cell size (`editor-layout-cell-size`); its place is dragged on the page | the same, as the template's defaults |
-| **Selection** | `editor-layout-selection-panel` | `editor-layout-selected` (`data-kind`, `data-object-id`; for a shared page object `data-kind="shared"` and `data-shared`, its row): *Map frame* or *Control description* named, or the object's properties (text, size, align, colour; fill mode, line colour, width), its style fields (`editor-layout-style-*`, J8, §3 "Style fields"), the transform buttons and *Delete*. A shared page object (K6a) has the same fields, the line *Drawn on n of m maps* (`editor-layout-drawn-on`, `data-drawn`, `data-total`; the maps on another paper named in `editor-layout-drawn-on-skipped`) and *Delete on all maps* | the same, without shared objects |
+| **Selection** | `editor-layout-selection-panel` | `editor-layout-selected` (`data-kind`, `data-object-id`; for a shared page object `data-kind="shared"` and `data-shared`, its row): *Map frame* or *Control description* named, or the object's properties (text, size, align, colour; fill mode, line colour, width), its style fields (`editor-layout-style-*`, J8, §3 "Style fields"), the transform buttons and *Delete*. A page object on a map that can share has *Drawn with* (`editor-layout-drawn-with`, K6b, §3 "Drawn with"). A shared page object (K6a) has the same fields, the line *Drawn on n of m maps* (`editor-layout-drawn-on`, `data-drawn`, `data-total`; the maps on another paper named in `editor-layout-drawn-on-skipped`) and *Delete on all maps* | the same, without shared objects |
 | **On this page** | `editor-layout-objects` | the scope's objects (`editor-layout-object-row`), then the shared page objects the map draws (the same row with `data-shared`, marked *shared*; K6a), and the validation issues (`editor-layout-issues`, `editor-layout-issue`, `validate.ts`'s codes, computed live from the snapshot and the shared objects) | the template's objects |
 
 After the five, as before K3: **Classes** (`editor-layout-classes`, §6,
@@ -732,9 +732,9 @@ reach it through `sheetInputForMapRow`, `courseMap.resolveSheet` and
 
 #### In Layout mode
 
-Row K6a. Layout mode shows a map's shared page objects and edits them
-where they are; choosing which maps draw an object (*Drawn with*) is
-K6b.
+Rows K6a and K6b. Layout mode shows a map's shared page objects and
+edits them where they are (K6a), and the Selection section's *Drawn
+with* chooses which maps draw an object (K6b, "Drawn with" below).
 
 - **Drawn**: the canvas draws the template's objects, the shared ones
   in their order, then the map's own (`layoutRequestOf`), which is what
@@ -802,6 +802,93 @@ K6b.
   ([`course-maps.md`](course-maps.md) "Off the cloud"); offline they
   are refused with the box's `CLOUD_UNREACHABLE`, shown on the editor's
   error line, and nothing changes.
+
+#### Drawn with
+
+Row K6b. The Selection section of a page object has the boxes Course
+mode has for a course object (`ScopeEditor`, one component for both),
+without classes (`editor-layout-drawn-with`). They show on a map that
+can draw shared objects (not a class's map, not a setter map of one
+course, not a template's view) for a user who may edit.
+
+- ***This map only*** (`editor-layout-drawn-with-this`) is set for one
+  of the map's own objects and clear for a shared one.
+  - **Cleared** on an own object: one `pageObject.share`. The scope is
+    every course, plus the map's own kind when the shown map is All
+    controls or a setter map (`firstShareScope`), so the map it was
+    made on still draws it. The object keeps its place on the page and
+    stays selected, now as a shared row.
+  - **Set** on a shared object: one `pageObject.unshare` onto the shown
+    map. The other maps no longer draw it; it is the first of this
+    map's own objects and stays selected.
+- **The scope's boxes** show for a shared object and each writes one
+  `pageObject.update { scope }`:
+  *All courses* (`-all`); with it clear, a box per course (`-course-<id>`,
+  the event's root courses), the list starting from the shown map's own
+  course; and, as flags of their own (Q6), *All controls*
+  (`-all-controls`) and *Setter maps* (`-setter`).
+- **Never on no map**: a box whose clearing would leave the object
+  drawn on no map of its paper is disabled (`leavesNoMap`). Delete is
+  how an object is removed.
+- **Off this map**: clearing the shown map's own course while another
+  map still draws the object takes it off this page (Q16); the
+  selection goes with it. The page drops the row at once, from this
+  client's own reply (`sharedShown`), before the next read.
+- **At once**: a box shows what was asked for while its write is on its
+  way, and the stored scope again if the write is refused.
+- **A share or an unshare holds the page**: until it has answered, no
+  gesture, field or key of the page writes (a drag shows and is
+  dropped), and the boxes are disabled. Both move an object between
+  the map's own objects and the shared rows; a layout write built on
+  the page as it was before would put the object back beside the
+  shared row, or drop it, if it went out behind the move. In the write
+  client both are queued with the sheet's writes
+  (`sharePageObject`, `unsharePageObject`), so a `saveLayout` asked for
+  right after waits and goes on the token the move returned.
+- **Undo**, one entry each:
+  - of a share: `unshare`, and, when the object was not the bottom one
+    of the map's own (or came back under another id), one `saveLayout`
+    of the layout as it was, so it is where it was;
+  - of an unshare: `share` from the same map with the scope it had, and
+    one `pageObject.update { z }` back to its place among the shared
+    objects when the share put it elsewhere. The row is a new one; the
+    old row's earlier steps follow it (`rowNow`, as after an undone
+    delete);
+  - of a scope change: the scope it had.
+- **A skipped undo** (D6) of a share or an unshare, or of any step of
+  the object since, also drops the undo steps of the sheet the object
+  was shared from or taken back onto, and the other way round
+  (`EditorWrites.tiedRows`). An older layout step of that sheet holds
+  the object as the map's own, and undoing it past a share that was
+  not undone would write the object back beside the shared row. The
+  ties reach as far as the object went: shared from one map and taken
+  back onto another, both maps' steps go together.
+- **An undo or redo of a share or an unshare that fails** for any other
+  reason (no network, a box without its cloud, a conflict, the row
+  deleted elsewhere) drops the same steps (`UndoLost`): the stack drops
+  a step that throws, and the older steps were made on the other side
+  of the move. The error line or the notice shows the cause; the undo
+  history of that map and that object starts again from there.
+- **Built before a move, dropped after it**: a layout write, a share
+  and an unshare are built on the page as it was shown. One built
+  before a share or an unshare went through (a gesture or a box waiting
+  behind an undo of one, a paste waiting for its graphics list) is not
+  sent; the box goes back. The count of moves is the page's, not one
+  map's, so a write on another map waiting behind such an undo is
+  dropped too.
+- **The page follows the first write of an undo**: an undo of an
+  unshare shows the object as a shared row as soon as the share has
+  answered, before the write of its place, so a gesture made if that
+  second write fails is built on what the server holds.
+- **One scope change at a time from the panel**: the boxes wait for a
+  scope write to answer, so two ticks never overlap. (A box ticked
+  while an undo of a scope change is on its way is made on the scope
+  the box showed.)
+- **Ctrl+Z from a box**: a tick box holds no text, so undo and redo
+  work while one has the focus (`course-editor.md` §3).
+- **On a venue box without the cloud** every one of these writes is
+  refused (`CLOUD_UNREACHABLE`): the error line says so, the box goes
+  back to what is stored, and nothing changes.
 
 #### Share and unshare
 
@@ -1409,13 +1496,21 @@ of the event, course seq (the event's last), sort order, seq.
 | E2E | `e2e/course-editor-status.spec.ts` "F5: map exchange" | §6, §7: map exchange parts as own sheets, `EXCHANGE_WITHOUT_SHEET` |
 | unit (shared) | `packages/shared/src/__tests__/course-maps.test.ts` "shared page objects: scope and paper key", `sheet-rows.test.ts` "shared page objects: scope, paper, order", `resolve-sheet.test.ts` "shared page objects on the sheet" (K5a) | §3 "Shared page objects": the scope's shape, the paper key, which maps draw an object, the order, text filled per map |
 | unit (web) | `packages/web/src/pages/editor/__tests__/layout-shared.test.ts`, `layout-model.test.ts` "shared page objects are drawn between…", `layout-bindings.test.ts` "shared page objects on the page", `packages/web/src/lib/editor/__tests__/write-client.test.ts` "shared page objects" (with "a row made again by an undone delete…"), `undo-guard.test.ts` "an entry of a page object deleted and made again…"; `packages/shared/src/__tests__/sheet-rows.test.ts` "the rule reads public ids…" (K6a) | §3 "In Layout mode": what the page shows ahead of the read, "Drawn on n of m"; the draw order of the request; a press, a drag, the knob, a crop edge and a vertex on a shared object, one id on both lists; §2 "Version tokens" for a shared row; undo steps of a deleted row sent to the row made in its place on that row's own chain, skipped once it changed elsewhere; a made row shown until a later read lacks it |
+| unit (web) | `layout-shared.test.ts` "Drawn with: a page object's scope from the panel's boxes", "a scope change of this client's own takes the row off the page at once"; `write-client.test.ts` "share and unshare" (K6b) | §3 "Drawn with": the first share's scope, the boxes' scopes, the box that would leave no map; a share on the sheet's token with a sheet write behind it waiting for its token, an unshare on both tokens, a stale token as a refresh or a skipped undo, the new row after an undone unshare, the rows tied to their sheet, ties across two maps |
+| E2E | `e2e/course-editor-shared.spec.ts` "K6b: Drawn with on a page object"; `e2e/course-editor-tools.spec.ts` "Drawn with: one object's scope" (the Course-mode boxes, written before `ScopeEditor` was extracted) | §3 "Drawn with": *This map only* cleared and set, the scope's boxes, the disabled last box, the object leaving the page with its map's course, undo and redo of each; undo of a share putting the object back in its place, a skipped undo taking the sheet's older step with it; a routed `CLOUD_UNREACHABLE` on a share and on a scope change changing nothing; a held share during which a drag writes nothing and after which a drag is one accepted `saveLayout`; a refused undo of a share and of an unshare (routed 412) after which the older layout step is gone and nothing is written, with Ctrl+Z pressed from a box; no boxes on a template's object; a first share from All controls and the *Setter maps* box; a share behind another setter's change of the sheet refused as a refresh; a drag and a share asked while an undo of a share is held, neither sent; an undo of an unshare whose `update { z }` is refused, the object a shared row once and the next drag accepted |
 | E2E | `e2e/course-editor-shared.spec.ts` (K6a) | §3 "In Layout mode": drawn and listed on the maps in scope on the same paper, the line naming the skipped map, an off-page shared object as an issue, `Tab`; a drag as one `pageObject.update` shown on another map and in its print job, one undo step, a stale token as the refresh notice; copy, paste and duplicate as own copies, Delete on every map, undo and redo through a new row; a panel field as one `pageObject.update` and no `saveLayout`, its undo on the row made again, skipped (the `undoSkipped` notice) once another setter changed that row; `Ctrl+X`; a row deleted elsewhere leaves the page after the refused write |
 | integration | `packages/api/src/__tests__/integration/page-objects.test.ts` (K5a) | §1 the read's `sharedObjects` and what the sheet draws (the template read has none; a shared object off the page is the map's `object_outside_page`); §3 "Shared page objects" through the print job; "Share and unshare": from a legacy row and from a map with its own layout, a template's object refused, the returning object first and with a new id when the map uses its id, both tokens, the stale tokens writing nothing, the round trip giving the starting job; "two writers on one row": an unshare that waits for another writer takes back the body that writer saved, a row deleted first is `NOT_FOUND` and the map is not written (`course-maps.md` API for the router's own rules) |
 
 ## Pending in this chapter
 
 - **Layout mode on the simpler model (slice K).** One layout per map with nothing inherited or locked, templates as club page furniture that is copied in, shared page objects, setter maps for the event only, no class layouts, event-wide overprint sizes: decided by the user on 2026-12-07 and not built, except the Maps list as the only picker (K1, §2) and the canvas drawing what a setter or all-controls map prints (K2, §1). §2, §5, §6 and §8 describe what runs today until the K rows rewrite them (`docs/research/vector-map-pipeline/11-layout-model.md`, `SLICES.md` "Slice K"). Until then the list shows today's rows: class sheets and a course's setter maps are entries, and a template is a separate view with a Back link. The rail and the panel are docked and the panel has the model's five sections (K3, §2), still on today's sheet and template scopes: a map's paper and orientation are read, not edited (K7), the overprint sizes are the template's (K13), *Classes* and *Setter maps* follow the five (K14, K11). The data side has a map's own layout (K4a: the `course_maps.layout` column, the read rule, `saveLayout`'s whole-layout form; `course-maps.md` "A map's own layout"), but nothing in the product writes one before K7, so every row is still a legacy row.
-- **No *Drawn with* for a page object yet** (K6b, §3). Layout mode draws, selects, edits and deletes shared page objects (K6a), but nothing on screen shares an object, takes one back or changes its scope: `pageObject.share`, `unshare` and `update { scope }` are called by no screen before K6b, so an event has shared objects only when they were made through the API. Nothing changes an object's paper after it is placed: when a map changes paper (K7), its shared objects stay on the old one.
+- **A shared object's paper is fixed** (§3). Nothing changes an object's paper after it is placed: when a map changes paper (K7), its shared objects stay on the old one and stop being drawn on it (Q12's line in the Paper section and its offer to move them are K7's).
+- **No mark on the canvas for a shared object** (K6a, K6b): the panel says it (the *shared* mark in On this page, *Drawn with*, *Drawn on n of m maps*, *Delete on all maps*); the handles are the same as an own object's.
+- **The page waits for a share or an unshare** (K6b, §3 "Drawn with"): a gesture, a field or a key of the page made before it has answered is dropped, not queued, where every other gesture is shown at once and queued. On a venue box that is the round trip to the cloud.
+- **A failed second write of an undo** (K6b): undo of a share is an unshare and then, when needed, a `saveLayout`; undo of an unshare is a share and then, when needed, an update of `z`. If the second write is refused the first has happened: the object is the map's own but first in its order, or shared but on top of the shared objects. The page shows which (it follows the first write). The step is gone from the stack, with the older steps of the map and the object (below).
+- **A share or an unshare clicked behind an undo of a plain gesture** (K6b): the count that drops a stale write counts shares and unshares only. A box cleared or set while an undo of a layout or body gesture is on its way is sent after it, and the page then shows the layout from before that undo without or with the object; nothing is duplicated or lost, but the next gesture can store what the undo took back.
+- **The boxes lose the keyboard's place during a scope write** (K6b; not checked in a browser): the set is disabled until the write has answered, and a disabled box cannot keep the focus.
+- **A failed undo of a share or an unshare costs the map's undo history** (K6b, §3 "Drawn with"): the steps of the sheet and the object are dropped whatever the failure was, also when nothing was written (a box without its cloud). Keeping the step for a retry needs an undo stack that can tell a write that did not happen from one whose answer was lost.
 - **A shared object's colour field writes on every step** (K6a, §3 "In Layout mode"): a colour picker dragged through its values sends one `pageObject.update` per value, as an own object sends one `saveLayout` per value. The writes queue per row; no debounce.
 - **Undo after a delete on another map** (K6a): undo of a shared object's delete makes the row through the map it was deleted on. If that map was deleted meanwhile the undo fails with the server's error and the object stays deleted. The same when a course its scope named was deleted meanwhile: the undo sends the scope the object had, and the server refuses a scope that names a course that is gone.
 - **Recalculate on a map with its own layout: where the block goes** (K4a, §6): built as recommended (the page's standard spot); the user's pick is pending. Objects are not moved when Recalculate turns the page.

@@ -41,6 +41,29 @@ export interface ObjectUpdateInput {
 
 export type ObjectCreateInput = Pick<course.CourseObject, "kind" | "geometry" | "props" | "scope"> & { attach?: course.CourseObjectAttach<number> | null };
 
+/** `pageObject.share`: one of a map's own objects becomes a shared row. */
+export interface PageObjectShareInput {
+  map: number;
+  objectId: string;
+  scope: PageObjectScope<number>;
+}
+export interface PageObjectShared {
+  object: SharedPageObject;
+  map: { id: number; version: string };
+}
+
+/** `pageObject.unshare`: a shared row becomes the first of one map's own objects. */
+export interface PageObjectUnshareInput {
+  id: number;
+  map: number;
+}
+export interface PageObjectUnshared {
+  id: number;
+  /** The body's id among the map's own objects (a new one when its id was taken there). */
+  objectId: string;
+  map: { id: number; version: string };
+}
+
 /** A new shared page object (`pageObject.create`, docs/course-maps.md "Shared page objects"): on the paper of `map`, on top unless `z` says. */
 export interface PageObjectCreateInput {
   map: number;
@@ -120,6 +143,8 @@ export interface EditorClient {
     create: { mutate(input: PageObjectCreateInput): Promise<SharedPageObject> };
     update: { mutate(input: PageObjectUpdateInput & { baseVersion?: string }): Promise<SharedPageObject> };
     remove: { mutate(input: { id: number; baseVersion?: string }): Promise<unknown> };
+    share: { mutate(input: PageObjectShareInput & { mapBaseVersion?: string }): Promise<PageObjectShared> };
+    unshare: { mutate(input: PageObjectUnshareInput & { baseVersion?: string; mapBaseVersion?: string }): Promise<PageObjectUnshared> };
   };
   /** Map mode's corrections (docs/course-editor.md §13; docs/map-patches.md §3.2). */
   mapPatch?: {
@@ -161,6 +186,24 @@ export class UndoSkipped extends Error {
     super("undo skipped: changed elsewhere");
     this.kind = kind;
     this.id = id;
+  }
+}
+
+/**
+ * An undo or redo of a share or an unshare (K6b, docs/course-layout.md §3 "Drawn with") that failed for another
+ * reason than D6: a network error, a venue box without its cloud, a conflict, a row deleted elsewhere. The stack
+ * drops a step that throws, and the older steps of `rows` (the sheet and the page object) were made on the other
+ * side of the move: a layout step would write the object back as the map's own beside its shared row, or without the
+ * body of a row that is gone. The page drops their entries, and those of the rows tied to them, and shows `cause`.
+ */
+export class UndoLost extends Error {
+  readonly rows: { kind: VersionedKind; id: number }[];
+  readonly cause: unknown;
+
+  constructor(rows: { kind: VersionedKind; id: number }[], cause: unknown) {
+    super(cause instanceof Error ? cause.message : String(cause));
+    this.rows = rows;
+    this.cause = cause;
   }
 }
 
@@ -208,6 +251,13 @@ export class EditorWrites {
    * of the new one, on this client's own chain from that token (`rowNow`, `guarded`).
    */
   private readonly continued = new Map<string, { id: number; version: string }>();
+
+  /**
+   * Rows a share or an unshare moved an object between (K6b): a page object and the sheet it came from or went to.
+   * An undo entry of either that is dropped without being undone takes the other's entries with it (`tiedRows`):
+   * an older layout step of the sheet holds the object as the map's own, and would bring it back beside the shared row.
+   */
+  private readonly ties: { object: number; sheet: number }[] = [];
 
   /** Open `collect` calls: every own write's row and result token goes to each (an undo entry's rows, D6). */
   private readonly collectors = new Set<WrittenRow[]>();
@@ -273,6 +323,26 @@ export class EditorWrites {
   /** The row a write of `id` goes to now: the row itself, or the one an undone delete made in its place. */
   rowNow(kind: VersionedKind, id: number): number {
     return this.asNow({ kind, id, version: "" }).id;
+  }
+
+  /**
+   * The rows whose undo entries go with a skipped undo of this row (`ties`), as they are now: every sheet and page
+   * object reached from it through a share or an unshare, however many steps away (an object shared from one map
+   * and taken back onto another ties both maps).
+   */
+  tiedRows(kind: VersionedKind, id: number): { kind: VersionedKind; id: number }[] {
+    const start = { kind, id: kind === "pageObject" ? this.rowNow("pageObject", id) : id };
+    const seen = new Map<string, { kind: VersionedKind; id: number }>([[rowKey(start.kind, start.id), start]]);
+    const ties = this.ties.map((t) => ({ object: this.rowNow("pageObject", t.object), sheet: t.sheet }));
+    for (const from of seen.values()) {
+      for (const t of ties) {
+        const other = from.kind === "pageObject" && t.object === from.id ? { kind: "sheet" as const, id: t.sheet }
+          : from.kind === "sheet" && t.sheet === from.id ? { kind: "pageObject" as const, id: t.object } : null;
+        if (other && !seen.has(rowKey(other.kind, other.id))) seen.set(rowKey(other.kind, other.id), other);
+      }
+    }
+    seen.delete(rowKey(start.kind, start.id));
+    return [...seen.values()];
   }
 
   /** An undo entry's row as it is now: itself, or the row made in its place with the token that row was made with. */
@@ -700,6 +770,66 @@ export class EditorWrites {
       this.noteOwn("pageObject", res.id, base, res.version);
       return res;
     });
+  }
+
+  /** The sheet token a share or an unshare is sent on: as `writeRow`'s. */
+  private sheetBase(map: number, since: string | undefined): string | undefined {
+    const guardedRow = this.guard?.has(rowKey("sheet", map)) === true;
+    return !guardedRow && since !== undefined ? this.chainEnd("sheet", map, since) : this.baseFor("sheet", map, undefined);
+  }
+
+  /** A share's or an unshare's refusal: a stale token of the sheet or the object is a `refresh` of that row; inside an undo, skipped. */
+  private movedElsewhere(e: unknown): never {
+    const conflict = versionConflictOfError(e);
+    if (!conflict) throw e;
+    this.versions.seed(conflict.kind, conflict.id, conflict.version);
+    if (this.guard) throw new UndoSkipped(conflict.kind, conflict.id);
+    throw new EditorConflict({ kind: "refresh", differing: null }, conflict.kind, conflict.id);
+  }
+
+  /**
+   * `pageObject.share` (docs/course-layout.md §3 "Drawn with"): one of the map's own objects becomes a shared row.
+   * It writes the sheet, so it is queued with the sheet's writes: a `saveLayout` asked for behind it waits and
+   * goes on the token it returns. Both new tokens are this client's own. `since`: the sheet token the page was
+   * built on (as `writeRow`). `was`: the row an unshare deleted, when this share undoes it: that row's earlier
+   * undo steps are writes of the new one (`remakePageObject`).
+   */
+  sharePageObject(input: PageObjectShareInput, opts?: { since?: string; was?: number }): Promise<PageObjectShared> {
+    return this.serialRow("sheet", input.map, async () => {
+      const base = this.sheetBase(input.map, opts?.since);
+      let res: PageObjectShared;
+      try {
+        res = await this.pageObjects().share.mutate({ ...input, mapBaseVersion: base });
+      } catch (e) {
+        this.movedElsewhere(e);
+      }
+      this.noteOwn("sheet", input.map, base, res.map.version);
+      this.noteOwn("pageObject", res.object.id, undefined, res.object.version);
+      if (opts?.was !== undefined) this.continued.set(rowKey("pageObject", this.rowNow("pageObject", opts.was)), { id: res.object.id, version: res.object.version });
+      this.ties.push({ object: res.object.id, sheet: input.map });
+      return res;
+    });
+  }
+
+  /**
+   * `pageObject.unshare`: the row is deleted and its body becomes the first of the map's own objects. Queued with
+   * the sheet's writes and the row's, sent on both tokens; the sheet's new token is this client's own.
+   */
+  unsharePageObject(input: PageObjectUnshareInput, opts?: { since?: string }): Promise<PageObjectUnshared> {
+    const id = this.rowNow("pageObject", input.id);
+    return this.serialRow("sheet", input.map, () => this.serialRow("pageObject", id, async () => {
+      const mapBase = this.sheetBase(input.map, opts?.since);
+      const baseVersion = this.baseFor("pageObject", id, undefined);
+      let res: PageObjectUnshared;
+      try {
+        res = await this.pageObjects().unshare.mutate({ id, baseVersion, map: input.map, mapBaseVersion: mapBase });
+      } catch (e) {
+        this.movedElsewhere(e);
+      }
+      this.noteOwn("sheet", input.map, mapBase, res.map.version);
+      this.ties.push({ object: id, sheet: input.map });
+      return res;
+    }));
   }
 
   /** `pageObject.remove` with the row's token: the object leaves every map that draws it. */

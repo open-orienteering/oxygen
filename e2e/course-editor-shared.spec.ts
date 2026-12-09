@@ -43,25 +43,25 @@ function mutations(page: Page): string[] {
 }
 
 /** Three courses: A and B with a map on one A4 template, C with a map on A3. */
-async function fixture() {
+async function fixture(ownOnA: Rect[] = [], onA4Template: Rect[] = []) {
   const courses = await rootCourses();
   expect(courses.length, "three courses in the fixture event").toBeGreaterThanOrEqual(3);
   const [a, b, c] = courses;
   const stampName = `K6a ${Date.now() % 100000}`;
   const a4 = await trpcCall<{ seq: number }>("mapTemplate.create", {
-    name: `${stampName} A4`, paper: "A4", orientation: "portrait", printScale: 10000, objects: [],
+    name: `${stampName} A4`, paper: "A4", orientation: "portrait", printScale: 10000, objects: onA4Template,
     settings: { printMarginMm: 5, mapFrame: frame, description: { visible: false, x: 150, y: 12, cellSizeMm: 6 }, appearance: { purple: "#a626ff", circleRadiusMm: 2.5, lineWidthMm: 0.35, numberHeightMm: 4 } },
   });
   const a3 = await trpcCall<{ seq: number }>("mapTemplate.create", {
     name: `${stampName} A3`, paper: "A3", orientation: "portrait", printScale: 10000, objects: [],
     settings: { printMarginMm: 5, mapFrame: { x: 10, y: 40, width: 277, height: 370 }, description: { visible: false, x: 150, y: 12, cellSizeMm: 6 }, appearance: { purple: "#a626ff", circleRadiusMm: 2.5, lineWidthMm: 0.35, numberHeightMm: 4 } },
   });
-  const map = async (courseId: number, templateId: number, name: string) =>
-    (await trpcCall<{ seq: number }>("courseMap.create", { kind: "course", courseId, templateId, name, overrides: {}, objects: [] })).seq;
-  const sheet = { a: await map(a.id, a4.seq, `${stampName} A`), b: await map(b.id, a4.seq, `${stampName} B`), c: await map(c.id, a3.seq, `${stampName} C`) };
+  const map = async (courseId: number, templateId: number, name: string, objects: Rect[] = []) =>
+    (await trpcCall<{ seq: number }>("courseMap.create", { kind: "course", courseId, templateId, name, overrides: {}, objects })).seq;
+  const sheet = { a: await map(a.id, a4.seq, `${stampName} A`, ownOnA), b: await map(b.id, a4.seq, `${stampName} B`), c: await map(c.id, a3.seq, `${stampName} C`) };
   const scope = { courses: [a.id, b.id, c.id] };
   return {
-    a, b, c, sheet, scope, names: { c: `${stampName} C` },
+    a, b, c, sheet, scope, names: { c: `${stampName} C` }, templates: { a4: a4.seq, a3: a3.seq },
     drop: async () => {
       for (const o of await sharedList().catch(() => [])) await cleanup("pageObject.remove", { id: o.id });
       for (const seq of Object.values(sheet)) await cleanup("courseMap.delete", { id: seq });
@@ -364,6 +364,475 @@ test.describe("K6a: shared page objects on the page", () => {
       expect((await refused).ok()).toBe(false);
       await expect(sharedRow(page, other.id)).toHaveCount(0, { timeout: 15_000 });
     } finally {
+      await f.drop();
+    }
+  });
+});
+
+test.describe("K6b: Drawn with on a page object", () => {
+  desktopOnly();
+
+  /** Under the stamp in the map's own list, so the stamp is not the bottom object. */
+  const other: Rect = { id: "k6-other", anchor: "page", kind: "rectangle", x: 120, y: 12, width: 30, height: 16, fillMode: "none" };
+  const ownRow = (page: Page, id: string) => page.locator(`[data-testid="editor-layout-object-row"][data-object-id="${id}"]:not([data-shared])`);
+  const box = (page: Page, name: string) => page.getByTestId(`editor-layout-drawn-with-${name}`);
+  const printJobOf = async (page: Page, seq: number) => ((await (await page.request.get(`/api/maps/${nameIdOf(page)}/print-job?maps=${seq}`)).json()) as Job).sheets[0].objects.map((o) => o.id);
+  const ids = async (seq: number) => (await ownObjects(seq)).map((o) => o.id);
+
+  test("This map only cleared shares with every course; the boxes narrow the scope; set again, the object is the map's own; each is one undo step", async ({ page }) => {
+    await openEditor(page);
+    const f = await fixture([other, stamp]);
+    try {
+      await openMap(page, f.a.id, f.sheet.a);
+      const sent = mutations(page);
+      await ownRow(page, stamp.id).click();
+      await expect(selected(page)).toHaveAttribute("data-kind", "object");
+      await expect(page.getByTestId("editor-layout-drawn-with")).toBeVisible();
+      await expect(box(page, "this")).toBeChecked();
+      await expect(box(page, "all")).toHaveCount(0);
+
+      // Cleared: one `pageObject.share`, every course; the object leaves the map's own and stays selected, as a row.
+      let wrote = waitForTrpc(page, "pageObject.share");
+      await box(page, "this").uncheck();
+      await wrote;
+      await expect.poll(async () => (await sharedList()).length).toBe(1);
+      const row = (await sharedList())[0];
+      expect(row.scope).toEqual({ courses: "all" });
+      expect(row.object).toMatchObject({ id: stamp.id, x: stamp.x });
+      expect(await ids(f.sheet.a)).toEqual([other.id]);
+      await expect(selected(page)).toHaveAttribute("data-shared", String(row.id));
+      await expect(box(page, "this")).not.toBeChecked();
+      await expect(box(page, "all")).toBeChecked();
+      await expect(page.getByTestId("editor-layout-drawn-on")).toHaveAttribute("data-drawn", "2");
+      expect(await printJobOf(page, f.sheet.b)).toContain(stamp.id);
+      expect(sent).not.toContain("courseMap.saveLayout");
+
+      // All courses off: the list starts from this map's course, whose box cannot be cleared while it is the only one.
+      const scopeOf = async () => (await sharedList())[0]?.scope;
+      wrote = waitForTrpc(page, "pageObject.update");
+      await box(page, "all").uncheck();
+      await wrote;
+      await expect.poll(scopeOf).toEqual({ courses: [f.a.id] });
+      await expect(box(page, `course-${f.a.id}`)).toBeChecked();
+      await expect(box(page, `course-${f.a.id}`)).toBeDisabled();
+      await expect(box(page, `course-${f.b.id}`)).not.toBeChecked();
+      expect(await printJobOf(page, f.sheet.b)).not.toContain(stamp.id);
+      wrote = waitForTrpc(page, "pageObject.update");
+      await box(page, `course-${f.b.id}`).check();
+      await wrote;
+      await expect.poll(scopeOf).toEqual({ courses: [f.a.id, f.b.id] });
+      await expect(box(page, `course-${f.a.id}`)).toBeEnabled();
+      // All controls and Setter maps are flags of their own (Q6).
+      wrote = waitForTrpc(page, "pageObject.update");
+      await box(page, "all-controls").check();
+      await wrote;
+      await expect.poll(scopeOf).toEqual({ courses: [f.a.id, f.b.id], allControls: true });
+      // Ctrl+Z: the scope as it was, one write.
+      await sharedRow(page, row.id).click();
+      wrote = waitForTrpc(page, "pageObject.update");
+      await page.keyboard.press("Control+z");
+      await wrote;
+      await expect.poll(scopeOf).toEqual({ courses: [f.a.id, f.b.id] });
+      await expect(box(page, "all-controls")).not.toBeChecked();
+
+      // This map's own course cleared: the object leaves this page and stays on the other map; undo brings it back.
+      wrote = waitForTrpc(page, "pageObject.update");
+      await box(page, `course-${f.a.id}`).uncheck();
+      await wrote;
+      await expect.poll(scopeOf).toEqual({ courses: [f.b.id] });
+      await expect(sharedRow(page, row.id)).toHaveCount(0);
+      await expect(selected(page)).toHaveAttribute("data-object-id", "");
+      expect(await printJobOf(page, f.sheet.a)).not.toContain(stamp.id);
+      expect(await printJobOf(page, f.sheet.b)).toContain(stamp.id);
+      await ownRow(page, other.id).click();
+      wrote = waitForTrpc(page, "pageObject.update");
+      await page.keyboard.press("Control+z");
+      await wrote;
+      await expect.poll(scopeOf).toEqual({ courses: [f.a.id, f.b.id] });
+      await expect(sharedRow(page, row.id)).toHaveCount(1);
+
+      // This map only set: one `pageObject.unshare`; the body is the first of the map's own, the other map loses it.
+      await sharedRow(page, row.id).click();
+      wrote = waitForTrpc(page, "pageObject.unshare");
+      await box(page, "this").check();
+      await wrote;
+      await expect.poll(async () => (await sharedList()).length).toBe(0);
+      expect(await ids(f.sheet.a)).toEqual([stamp.id, other.id]);
+      await expect(selected(page)).toHaveAttribute("data-kind", "object");
+      await expect(selected(page)).toHaveAttribute("data-object-id", stamp.id);
+      await expect(box(page, "this")).toBeChecked();
+      expect(await printJobOf(page, f.sheet.b)).not.toContain(stamp.id);
+
+      // Ctrl+Z: shared again from this map, the scope and the place in the order it had, as a new row; Ctrl+Y takes it back.
+      await ownRow(page, other.id).click();
+      wrote = waitForTrpc(page, "pageObject.share");
+      await page.keyboard.press("Control+z");
+      await wrote;
+      await expect.poll(async () => (await sharedList()).length).toBe(1);
+      await expect.poll(async () => (await sharedList())[0].z).toBe(row.z);
+      const again = (await sharedList())[0];
+      expect(again.id).not.toBe(row.id);
+      expect(again.scope).toEqual({ courses: [f.a.id, f.b.id] });
+      expect(await ids(f.sheet.a)).toEqual([other.id]);
+      await expect(sharedRow(page, again.id)).toHaveCount(1);
+      wrote = waitForTrpc(page, "pageObject.unshare");
+      await page.keyboard.press("Control+y");
+      await wrote;
+      await expect.poll(async () => (await sharedList()).length).toBe(0);
+      expect(await ids(f.sheet.a)).toEqual([stamp.id, other.id]);
+    } finally {
+      await f.drop();
+    }
+  });
+
+  test("undo of a share puts the object back where it was among the map's own; a skipped undo takes the map's older steps with it", async ({ page }) => {
+    await openEditor(page);
+    const f = await fixture([other, stamp]);
+    try {
+      await openMap(page, f.a.id, f.sheet.a);
+      const sent = mutations(page);
+      // An older layout step that holds the stamp as the map's own.
+      await ownRow(page, stamp.id).click();
+      let wrote = waitForTrpc(page, "courseMap.saveLayout");
+      await page.getByTestId("editor-layout-stroke-width").fill("1.5");
+      await page.getByTestId("editor-layout-stroke-width").press("Enter");
+      await wrote;
+      await ownRow(page, stamp.id).click();
+      wrote = waitForTrpc(page, "pageObject.share");
+      await box(page, "this").uncheck();
+      await wrote;
+      await expect.poll(async () => (await sharedList()).length).toBe(1);
+      const first = (await sharedList())[0];
+      expect(await ids(f.sheet.a)).toEqual([other.id]);
+
+      // Ctrl+Z: unshared, and the layout written as it was: the stamp second again.
+      await sharedRow(page, first.id).click();
+      let saved = waitForTrpc(page, "courseMap.saveLayout");
+      await page.keyboard.press("Control+z");
+      await saved;
+      expect(await sharedList()).toEqual([]);
+      expect(await ids(f.sheet.a)).toEqual([other.id, stamp.id]);
+      await expect(ownRow(page, stamp.id)).toHaveCount(1);
+      // Ctrl+Y: shared again, a new row.
+      wrote = waitForTrpc(page, "pageObject.share");
+      await page.keyboard.press("Control+y");
+      await wrote;
+      await expect.poll(async () => (await sharedList()).length).toBe(1);
+      const second = (await sharedList())[0];
+      expect(second.id).not.toBe(first.id);
+      expect(await ids(f.sheet.a)).toEqual([other.id]);
+
+      // Another setter moves the shared object: the share's undo is skipped, and the stroke step before it goes too.
+      // Left on the stack, that step would write the stamp back as the map's own, beside the shared row.
+      await viewSettled(page);
+      const theirs = await trpcCall<Shared>("pageObject.update", { id: second.id, object: { ...second.object, y: 14 } });
+      const before = sent.filter((p) => p === "courseMap.saveLayout").length;
+      await page.keyboard.press("Control+z");
+      await expect(page.getByTestId("editor-conflict")).toHaveAttribute("data-kind", "undoSkipped", { timeout: 15_000 });
+      await expect.poll(async () => (await bodyOf(page, second.id)).y).toBe(14);
+      await page.keyboard.press("Control+z");
+      await page.waitForTimeout(1500);
+      expect(sent.filter((p) => p === "courseMap.saveLayout")).toHaveLength(before);
+      expect(await ids(f.sheet.a)).toEqual([other.id]);
+      expect((await sharedList()).map((r) => [r.id, r.version])).toEqual([[second.id, theirs.version]]);
+    } finally {
+      await f.drop();
+    }
+  });
+
+  test("an undo of a share or an unshare that fails takes the older steps of the map with it: nothing is written back beside the shared row, and no body is lost", async ({ page }) => {
+    await openEditor(page);
+    const f = await fixture([other, stamp]);
+    const refuse = (proc: string) => async (route: import("@playwright/test").Route) => {
+      const error = { message: "This action requires connectivity to the cloud.", code: -32603, data: { code: "PRECONDITION_FAILED", httpStatus: 412, path: proc, reason: "CLOUD_UNREACHABLE" } };
+      const calls = trpcProcedures(route.request().url()).length;
+      await route.fulfill({ status: 412, contentType: "application/json", body: JSON.stringify(route.request().url().includes("batch=1") ? Array.from({ length: calls }, () => ({ error })) : { error }) });
+    };
+    const UNSHARE = /\/trpc\/[^?]*pageObject\.unshare/, SHARE = /\/trpc\/[^?]*pageObject\.share/;
+    try {
+      await openMap(page, f.a.id, f.sheet.a);
+      const sent = mutations(page);
+      const count = (proc: string) => sent.filter((p) => p === proc).length;
+      // An older layout step that holds the stamp as the map's own, then the share.
+      await ownRow(page, stamp.id).click();
+      let wrote = waitForTrpc(page, "courseMap.saveLayout");
+      await page.getByTestId("editor-layout-stroke-width").fill("1.5");
+      await page.getByTestId("editor-layout-stroke-width").press("Enter");
+      await wrote;
+      await ownRow(page, stamp.id).click();
+      wrote = waitForTrpc(page, "pageObject.share");
+      await box(page, "this").uncheck();
+      await wrote;
+      await expect.poll(async () => (await sharedList()).length).toBe(1);
+      const row = (await sharedList())[0];
+      await expect(page.getByTestId("editor-undo")).toBeEnabled();
+
+      // Ctrl+Z straight from the box (a tick box holds no text), refused without the cloud: the step is gone from
+      // the stack, and the stroke step goes with it. Left there, the next Ctrl+Z would write the stamp back as the
+      // map's own beside its shared row.
+      await page.route(UNSHARE, refuse("pageObject.unshare"));
+      await box(page, "all-controls").focus();
+      const refused = page.waitForResponse((r) => trpcProcedures(r.url()).includes("pageObject.unshare"));
+      await page.keyboard.press("Control+z");
+      await refused;
+      await expect(page.getByTestId("editor-error")).toBeVisible({ timeout: 15_000 });
+      await page.unroute(UNSHARE);
+      await expect(page.getByTestId("editor-undo")).toBeDisabled();
+      const saves = count("courseMap.saveLayout");
+      await page.keyboard.press("Control+z");
+      await expect(page.getByTestId("editor-undo")).toBeDisabled();
+      expect(count("courseMap.saveLayout")).toBe(saves);
+      expect(await ids(f.sheet.a)).toEqual([other.id]);
+      expect((await sharedList()).map((r) => [r.id, r.version])).toEqual([[row.id, row.version]]);
+
+      // The other way: a step on the map's own object, the shared one taken back, and its undo refused. The older
+      // step holds a layout without the stamp's body, and the row is gone: left there, it would lose the stamp.
+      await viewSettled(page);
+      const from = { x: other.x + 2, y: other.y + other.height / 2 };
+      wrote = waitForTrpc(page, "courseMap.saveLayout");
+      await drag(page, await onScreen(page, from), await onScreen(page, { x: from.x + 20, y: from.y }));
+      await wrote;
+      await sharedRow(page, row.id).click();
+      wrote = waitForTrpc(page, "pageObject.unshare");
+      await box(page, "this").check();
+      await wrote;
+      await expect.poll(async () => (await sharedList()).length).toBe(0);
+      expect(await ids(f.sheet.a)).toEqual([stamp.id, other.id]);
+      await page.route(SHARE, refuse("pageObject.share"));
+      const again = page.waitForResponse((r) => trpcProcedures(r.url()).includes("pageObject.share"));
+      await page.keyboard.press("Control+z");
+      await again;
+      await expect(page.getByTestId("editor-error")).toBeVisible({ timeout: 15_000 });
+      await page.unroute(SHARE);
+      await expect(page.getByTestId("editor-undo")).toBeDisabled();
+      const after = count("courseMap.saveLayout");
+      await page.keyboard.press("Control+z");
+      await expect(page.getByTestId("editor-undo")).toBeDisabled();
+      expect(count("courseMap.saveLayout")).toBe(after);
+      expect(await ids(f.sheet.a)).toEqual([stamp.id, other.id]);
+      expect(await sharedList()).toEqual([]);
+    } finally {
+      await f.drop();
+    }
+  });
+
+  test("asked while an undo of a share is on its way, a gesture and another share are not sent; an undo of an unshare whose second write fails leaves the object shared, once", async ({ page }) => {
+    await openEditor(page);
+    const f = await fixture([other, stamp]);
+    const UNSHARE = /\/trpc\/[^?]*pageObject\.unshare/, UPDATE = /\/trpc\/[^?]*pageObject\.update/;
+    try {
+      await openMap(page, f.a.id, f.sheet.a);
+      const sent = mutations(page);
+      const count = (proc: string) => sent.filter((p) => p === proc).length;
+      await ownRow(page, stamp.id).click();
+      let wrote = waitForTrpc(page, "pageObject.share");
+      await box(page, "this").uncheck();
+      await wrote;
+      await expect.poll(async () => (await sharedList()).length).toBe(1);
+      const first = (await sharedList())[0];
+      await viewSettled(page);
+
+      // The undo's unshare held. A drag of the other object and a share of it, both built on the page before the undo:
+      // sent after it, the drag would store a layout without the stamp, and the share's own undo would too.
+      let release!: () => void;
+      const held = new Promise<void>((r) => { release = r; });
+      await page.route(UNSHARE, async (route) => { await held; await route.continue(); });
+      await sharedRow(page, first.id).click();
+      const asked = page.waitForRequest((r) => trpcProcedures(r.url()).includes("pageObject.unshare"));
+      await page.keyboard.press("Control+z");
+      await asked;
+      const from = { x: other.x + 2, y: other.y + other.height / 2 };
+      await drag(page, await onScreen(page, from), await onScreen(page, { x: from.x + 20, y: from.y }));
+      await ownRow(page, other.id).click();
+      await box(page, "this").uncheck();
+      // The undo ends with its own `saveLayout` (the stamp back in its place): the one write of the layout.
+      const undone = waitForTrpc(page, "courseMap.saveLayout");
+      release();
+      await undone;
+      await page.unroute(UNSHARE);
+      await expect(box(page, "this")).toBeChecked({ timeout: 15_000 });
+      await expect(box(page, "this")).toBeEnabled();
+      expect(count("pageObject.share")).toBe(1);
+      expect(count("courseMap.saveLayout")).toBe(1);
+      expect(await sharedList()).toEqual([]);
+      expect(await ownObjects(f.sheet.a)).toEqual([other, stamp]);
+      await expect(ownRow(page, stamp.id)).toHaveCount(1);
+
+      // Shared again (redo), and a second shared object above it, so an unshare's undo has a place to put it back to.
+      wrote = waitForTrpc(page, "pageObject.share");
+      await page.keyboard.press("Control+y");
+      await wrote;
+      await expect.poll(async () => (await sharedList()).length).toBe(1);
+      const again = (await sharedList())[0];
+      const above = await trpcCall<Shared>("pageObject.create", { map: f.sheet.a, object: { ...other, id: "k6-above", x: 160 }, scope: { courses: "all" } });
+      expect(above.z).toBeGreaterThan(again.z);
+      // Made by another setter: this page reads it when it opens the map again.
+      await openMap(page, f.a.id, f.sheet.a);
+      await expect(sharedRow(page, above.id)).toHaveCount(1, { timeout: 15_000 });
+      await sharedRow(page, again.id).click();
+      wrote = waitForTrpc(page, "pageObject.unshare");
+      await box(page, "this").check();
+      await wrote;
+      await expect.poll(async () => (await sharedList()).map((r) => r.id)).toEqual([above.id]);
+
+      // Its undo: the share goes through, the write of its place is refused. The object is a shared row (on top),
+      // the page shows it so at once, and the next gesture stores a layout without it.
+      await page.route(UPDATE, async (route) => {
+        const error = { message: "This action requires connectivity to the cloud.", code: -32603, data: { code: "PRECONDITION_FAILED", httpStatus: 412, path: "pageObject.update", reason: "CLOUD_UNREACHABLE" } };
+        const calls = trpcProcedures(route.request().url()).length;
+        await route.fulfill({ status: 412, contentType: "application/json", body: JSON.stringify(route.request().url().includes("batch=1") ? Array.from({ length: calls }, () => ({ error })) : { error }) });
+      });
+      const refused = page.waitForResponse((r) => trpcProcedures(r.url()).includes("pageObject.update"));
+      await page.keyboard.press("Control+z");
+      await refused;
+      await expect(page.getByTestId("editor-error")).toBeVisible({ timeout: 15_000 });
+      await page.unroute(UPDATE);
+      await expect(page.getByTestId("editor-undo")).toBeDisabled();
+      const rows = await sharedList();
+      expect(rows.map((r) => r.object.id).sort()).toEqual(["k6-above", stamp.id]);
+      const now = rows.find((r) => r.object.id === stamp.id)!;
+      expect(now.z).toBeGreaterThan(above.z);
+      await expect(sharedRow(page, now.id)).toHaveCount(1);
+      await expect(ownRow(page, stamp.id)).toHaveCount(0);
+      await viewSettled(page);
+      const saved = waitForTrpc(page, "courseMap.saveLayout");
+      await drag(page, await onScreen(page, from), await onScreen(page, { x: from.x + 20, y: from.y }));
+      await saved;
+      await expect(page.getByTestId("editor-conflict")).toHaveCount(0);
+      expect(await ids(f.sheet.a)).toEqual([other.id]);
+      expect((await sharedList()).map((r) => r.object.id).sort()).toEqual(["k6-above", stamp.id]);
+    } finally {
+      await f.drop();
+    }
+  });
+
+  test("no boxes on a template's object; a first share from All controls keeps that map; a share behind another setter's change is refused and read again", async ({ page }) => {
+    await openEditor(page);
+    const onTemplate: Rect = { ...other, id: "k6-template", x: 160 };
+    const onAll: Rect = { ...stamp, id: "k6-all" };
+    const f = await fixture([stamp], [onTemplate]);
+    const all = await trpcCall<{ seq: number }>("courseMap.create", { kind: "all_controls", templateId: f.templates.a4, overrides: {}, objects: [onAll] });
+    try {
+      // The template's view: its objects follow the template, no map to share from.
+      await openMap(page, f.a.id, f.sheet.a);
+      await ownRow(page, stamp.id).click();
+      await expect(page.getByTestId("editor-layout-drawn-with")).toBeVisible();
+      await page.getByTestId("editor-layout-edit-template").click();
+      await expect(page.getByTestId("editor-layout-scope")).toHaveAttribute("data-scope", "template", { timeout: 30_000 });
+      await ownRow(page, onTemplate.id).click();
+      await expect(selected(page)).toHaveAttribute("data-kind", "object");
+      await expect(page.getByTestId("editor-layout-drawn-with")).toHaveCount(0);
+
+      // All controls: the first share is every course and All controls (`firstShareScope`), so this map keeps it.
+      await openMap(page, f.a.id, all.seq);
+      await ownRow(page, onAll.id).click();
+      await expect(box(page, "this")).toBeChecked();
+      let wrote = waitForTrpc(page, "pageObject.share");
+      await box(page, "this").uncheck();
+      await wrote;
+      await expect.poll(async () => (await sharedList()).map((r) => r.scope)).toEqual([{ courses: "all", allControls: true }]);
+      await expect(box(page, "all-controls")).toBeChecked();
+      await expect(box(page, "setter")).not.toBeChecked();
+      await expect(page.getByTestId("editor-layout-drawn-on")).toHaveAttribute("data-drawn", "3");
+      wrote = waitForTrpc(page, "pageObject.update");
+      await box(page, "setter").check();
+      await wrote;
+      await expect.poll(async () => (await sharedList())[0].scope).toEqual({ courses: "all", allControls: true, setter: true });
+
+      // Another setter changed map A since this page read it: the share is refused, nothing moves, the page reads again.
+      await openMap(page, f.a.id, f.sheet.a);
+      await ownRow(page, stamp.id).click();
+      await expect(box(page, "this")).toBeChecked();
+      await viewSettled(page);
+      await trpcCall("courseMap.update", { id: f.sheet.a, name: "Renamed elsewhere" });
+      const refused = page.waitForResponse((r) => trpcProcedures(r.url()).includes("pageObject.share") && r.request().method() === "POST");
+      await box(page, "this").uncheck();
+      await refused;
+      await expect(page.getByTestId("editor-conflict")).toHaveAttribute("data-kind", "refresh", { timeout: 15_000 });
+      await expect(box(page, "this")).toBeChecked();
+      expect(await ids(f.sheet.a)).toEqual([stamp.id]);
+      expect((await sharedList()).map((r) => r.object.id)).toEqual([onAll.id]);
+    } finally {
+      for (const o of await sharedList().catch(() => [])) await cleanup("pageObject.remove", { id: o.id });
+      await cleanup("courseMap.delete", { id: all.seq });
+      await f.drop();
+    }
+  });
+
+  test("a venue box without the cloud: a share changes nothing; while a share is on its way the page takes no gesture, and the next one writes on its token", async ({ page }) => {
+    await openEditor(page);
+    const f = await fixture([other, stamp]);
+    try {
+      await openMap(page, f.a.id, f.sheet.a);
+      const sent = mutations(page);
+      // The box's forwarder answers a cloud-owned write with its typed refusal (venueForwarder.ts): a stand-in here,
+      // this suite runs one server on one database.
+      // The share may travel in a batch with other calls: every call of that request gets the answer.
+      const SHARE = /\/trpc\/[^?]*pageObject\.share/;
+      await page.route(SHARE, async (route) => {
+        const error = {
+          message: "This action requires connectivity to the cloud (cloud-owned data is not editable at an offline venue).",
+          code: -32603,
+          data: { code: "PRECONDITION_FAILED", httpStatus: 412, path: "pageObject.share", reason: "CLOUD_UNREACHABLE" },
+        };
+        const calls = trpcProcedures(route.request().url()).length;
+        await route.fulfill({ status: 412, contentType: "application/json", body: JSON.stringify(route.request().url().includes("batch=1") ? Array.from({ length: calls }, () => ({ error })) : { error }) });
+      });
+      await ownRow(page, stamp.id).click();
+      await box(page, "this").uncheck();
+      await expect(page.getByTestId("editor-error")).toBeVisible({ timeout: 15_000 });
+      await expect(box(page, "this")).toBeChecked();
+      await expect(selected(page)).toHaveAttribute("data-kind", "object");
+      expect(await sharedList()).toEqual([]);
+      expect(await ids(f.sheet.a)).toEqual([other.id, stamp.id]);
+      await page.unroute(SHARE);
+
+      // The share held for a second and a half: a drag on the other object meanwhile is not taken.
+      let release!: () => void;
+      const held = new Promise<void>((r) => { release = r; });
+      await page.route(SHARE, async (route) => { await held; await route.continue(); });
+      const asked = page.waitForRequest((r) => trpcProcedures(r.url()).includes("pageObject.share"));
+      await box(page, "this").uncheck();
+      await asked;
+      await expect(box(page, "this")).toBeDisabled();
+      const from = { x: other.x + 2, y: other.y + other.height / 2 };
+      await drag(page, await onScreen(page, from), await onScreen(page, { x: from.x + 20, y: from.y }));
+      await page.waitForTimeout(1500);
+      expect(sent).not.toContain("courseMap.saveLayout");
+      const answered = waitForTrpc(page, "pageObject.share");
+      release();
+      await answered;
+      await page.unroute(SHARE);
+      await expect.poll(async () => (await sharedList()).length).toBe(1);
+      expect(await ownObjects(f.sheet.a)).toEqual([other]);
+
+      // Now the drag is one `saveLayout` on the share's token: accepted, the shared object neither back nor gone.
+      await expect(box(page, "this")).toBeEnabled();
+      await viewSettled(page);
+      const saved = waitForTrpc(page, "courseMap.saveLayout");
+      await drag(page, await onScreen(page, from), await onScreen(page, { x: from.x + 20, y: from.y }));
+      await saved;
+      await expect(page.getByTestId("editor-conflict")).toHaveCount(0);
+      const own = await ownObjects(f.sheet.a);
+      expect(own.map((o) => o.id)).toEqual([other.id]);
+      expect(Math.abs(own[0].x - (other.x + 20))).toBeLessThan(1);
+      expect((await sharedList()).map((r) => r.object.id)).toEqual([stamp.id]);
+
+      // A scope change without the cloud: the box goes back, the scope is as it was.
+      const row = (await sharedList())[0];
+      await page.route(/\/trpc\/[^?]*pageObject\.update/, async (route) => {
+        const error = { message: "This action requires connectivity to the cloud.", code: -32603, data: { code: "PRECONDITION_FAILED", httpStatus: 412, path: "pageObject.update", reason: "CLOUD_UNREACHABLE" } };
+        const calls = trpcProcedures(route.request().url()).length;
+        await route.fulfill({ status: 412, contentType: "application/json", body: JSON.stringify(route.request().url().includes("batch=1") ? Array.from({ length: calls }, () => ({ error })) : { error }) });
+      });
+      await sharedRow(page, row.id).click();
+      await expect(box(page, "all")).toBeChecked();
+      await box(page, "all").uncheck();
+      await expect(page.getByTestId("editor-error")).toBeVisible({ timeout: 15_000 });
+      await expect(box(page, "all")).toBeChecked();
+      expect((await sharedList())[0]).toMatchObject({ id: row.id, version: row.version, scope: { courses: "all" } });
+    } finally {
+      await page.unrouteAll({ behavior: "ignoreErrors" });
       await f.drop();
     }
   });

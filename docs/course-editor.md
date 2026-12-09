@@ -291,6 +291,10 @@ change switches it off with the course.
 
 **One gesture, one write, one undo entry.** `UndoStack(50)` of inverse
 pairs; an entry whose undo / redo fails is dropped and the error shown.
+The undo and redo keys are the page's unless the focus is in a field that
+holds text (an input, a text area, a select, editable text), where they
+are the field's; a tick box or a radio button holds none, so the page's
+undo works from it (K6b: a *Drawn with* box, then Ctrl+Z).
 Undo and redo run one at a time in the order they were pressed (CRS-050):
 a held or double Ctrl+Z queues the second step behind the first, which
 picks its entry only once the first has settled, so the redo branch keeps
@@ -1787,6 +1791,10 @@ item yet); a held key does not repeat. Copy and cut leave a text selection on th
 - In Layout mode a **shared page object** (`course-layout.md` §3 "In
   Layout mode", K6a) copies, pastes and duplicates as an own object of
   the shown map; cut also deletes it on every map that draws it.
+- *Drawn with* is one component for both modes (`pages/editor/ScopeEditor.tsx`,
+  K6b): a course object's boxes name courses and classes (above), a
+  page object's the maps that draw it (`course-layout.md` §3 "Drawn
+  with").
 - **`Ctrl+D`**: a copy of the selected object **as shown** (an attached
   object at its drawn place, a drag's geometry or props draft included, else the props last sent), 3 mm right and
   3 mm down on paper (`duplicateBody`), the same scope; an attached object

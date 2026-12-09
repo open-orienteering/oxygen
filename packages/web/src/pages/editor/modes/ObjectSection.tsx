@@ -16,6 +16,7 @@ import { TONER_MARGIN_MM } from "../tools/toner-saver";
 import { render, type course, type mapDocument, type MapWindow } from "@oxygen/shared";
 import { filterGroups, groupState, toggleGroup, type SymbolGroup } from "../../../lib/editor/symbol-groups";
 import { StyleFields } from "../StyleFields";
+import { ScopeEditor } from "../ScopeEditor";
 import { stylePatch } from "../../../lib/editor/style-fields";
 import { allState, entryState, toggleAll, toggleEntry, type Scope, type ScopeKey, type TriState } from "../../../lib/editor/multi-scope";
 
@@ -115,7 +116,7 @@ export function ObjectSection(props: ObjectSectionProps) {
       {p.onTransform && <TransformButtons testIdPrefix="editor-object-transform" onTransform={p.onTransform} />}
       {p.attach && <AttachBlock a={p.attach} hides={o.kind === "image" && p.attach.code ? { props: o.props, onProps: (next) => p.onProps(next as Props) } : undefined} />}
       {vertexRule(o.kind).curves && <p data-testid="editor-geometry-hint" className="text-[10px] text-slate-400">{t("geometryHint")}</p>}
-      <ScopeEditor scope={o.scope} courses={p.courses} classes={p.classes} onScope={p.onScope} />
+      <ObjectScope scope={o.scope} courses={p.courses} classes={p.classes} onScope={p.onScope} />
     </div>
   );
 }
@@ -373,7 +374,8 @@ function FilterProps({ props, document, filter, onProps }: { props: FilterProps;
   );
 }
 
-function ScopeEditor({ scope, courses, classes, onScope }: {
+/** A course object's *Drawn with*: every course, or the courses and classes named (an empty list parks it). */
+function ObjectScope({ scope, courses, classes, onScope }: {
   scope: Obj["scope"]; courses: ObjectSectionProps["courses"]; classes: ObjectSectionProps["classes"]; onScope: (s: Obj["scope"]) => void;
 }) {
   const { t } = useTranslation("editor");
@@ -384,32 +386,11 @@ function ScopeEditor({ scope, courses, classes, onScope }: {
     onScope({ ...named, [key]: list });
   };
   return (
-    <fieldset data-testid="editor-scope" className="space-y-1">
-      <legend className="text-[11px] text-slate-500">{t("scope")}</legend>
-      <label className="flex items-center gap-1.5 text-slate-600">
-        <input type="checkbox" data-testid="editor-scope-all" checked={all}
-          onChange={(e) => onScope(e.target.checked ? { all: true } : { courses: [], classes: [] })} />
-        {t("scopeAll")}
-      </label>
-      {!all && (
-        <div className="max-h-32 overflow-y-auto border border-slate-100 rounded-md px-1.5 py-0.5">
-          {courses.map((c) => (
-            <label key={`c${c.id}`} className="flex items-center gap-1.5">
-              <input type="checkbox" data-testid={`editor-scope-course-${c.id}`} checked={named.courses.includes(c.id)} onChange={() => toggle("courses", c.id)} />
-              {c.name}
-            </label>
-          ))}
-          {classes.length > 0 && <div className="text-[10px] text-slate-400 mt-1">{t("scopeClasses")}</div>}
-          {classes.map((c) => (
-            <label key={`k${c.id}`} className="flex items-center gap-1.5">
-              <input type="checkbox" data-testid={`editor-scope-class-${c.id}`} checked={named.classes.includes(c.id)} onChange={() => toggle("classes", c.id)} />
-              {c.name}
-            </label>
-          ))}
-          {named.courses.length === 0 && named.classes.length === 0 && <p className="text-[10px] text-amber-700">{t("scopeParked")}</p>}
-        </div>
-      )}
-    </fieldset>
+    <ScopeEditor testId="editor-scope" legend={t("scope")} allLabel={t("scopeAll")} all={all}
+      onAll={(on) => onScope(on ? { all: true } : { courses: [], classes: [] })}
+      courses={courses} pickedCourses={named.courses} onCourse={(id) => toggle("courses", id)}
+      classes={classes} classesLabel={t("scopeClasses")} pickedClasses={named.classes} onClass={(id) => toggle("classes", id)}
+      note={named.courses.length === 0 && named.classes.length === 0 ? t("scopeParked") : null} />
   );
 }
 

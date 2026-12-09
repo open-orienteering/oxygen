@@ -137,7 +137,8 @@ Restoring the pre-upgrade dump: [backup-restore.md](backup-restore.md#before-an-
    failed has no document: upload it again (or run
    `pnpm map:rematch --event <name_id>` on the cloud) before checking
    out, or the box gets no map. The snapshot also carries the print
-   layout — sheets, templates, course objects and their logos — so the
+   layout — sheets, templates, course objects, page objects shared between
+   maps and their logos — so the
    box prints maps and description sheets itself, with or without
    internet. While the box is online it follows the cloud: a map
    re-uploaded there, and sheets, templates or logos edited there, reach
@@ -211,12 +212,12 @@ instead.
   secret, not as the person using it), and fails with a clear
   "requires connectivity" error when it doesn't. Don't fight it — nothing
   in that set affects results. Course-map layout is in that set too:
-  edit sheets, templates, course objects and logos **on the cloud**
-  during a lease, not on the box. The box forwards such edits to the
-  cloud (and needs internet for it), but its own copy does not follow
-  them yet, so a second edit there conflicts and a new logo is missing
-  from its prints. Printing needs no internet: **Export ▾** on the box
-  prints from its copy.
+  sheets, templates, course objects, page objects shared between maps
+  and logos. An edit made on the box is forwarded to the cloud, so it
+  needs internet, and the box's own copy takes it over at once; without
+  internet the edit is refused and nothing changes (in Layout mode a
+  *Drawn with* box goes back to what it was). Printing needs no
+  internet: **Export ▾** on the box prints from its copy.
 - After upgrading the box, reload the station and admin tabs that use it:
   a tab still running the previous web bundle can send a layout edit in
   one request with other calls, which the box now refuses ("batched with
