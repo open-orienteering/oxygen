@@ -1,5 +1,5 @@
 /**
- * `course_maps.layout` (slice K, K4a; docs/course-maps.md "Data model", "API"; docs/course-print.md §5): the
+ * `course_maps.layout` (slice K, K4a; docs/course-maps.md "Data model", "API"; docs/course-print.md §5; K4b: §8.5): the
  * column, the read rule (a flat row is read from `layout` alone, a legacy row as before), the whole-layout form of
  * `courseMap.saveLayout`, what a flat row refuses, and that a row made flat prints what it printed before.
  */
