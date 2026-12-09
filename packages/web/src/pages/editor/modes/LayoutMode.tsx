@@ -412,7 +412,7 @@ export function useLayoutMode(a: LayoutModeArgs): LayoutMode {
     };
     if ((await run(remove)) === undefined) return;
     record(remake, remove);
-  }, [data, key, writes, sharedWritten, run, record, setOverlay]);
+  }, [data, key, writes, sharedWritten, run, record, setOverlay, frozen]);
 
   // ─── Drawn with (K6b, §3): share, unshare, the scope ─────────────────────
   /** The page after a share: the object is a row, and no longer one of the map's own (`own`: the snapshot without it). */
@@ -654,7 +654,7 @@ export function useLayoutMode(a: LayoutModeArgs): LayoutMode {
         onCancel: () => setTool({ kind: "select" }),
       } : undefined,
     });
-  }, [a.enabled, geometry, snap, scoped, sharedDrawn, block, data?.scope, selection, tool, snapping, aspectLock, cropMode, setCropMode, stored, apply, change, place, drawHover, finishPath, focusedVertex, onVertexFocus, paperLine]);
+  }, [a.enabled, geometry, snap, scoped, sharedDrawn, block, data?.scope, selection, tool, snapping, aspectLock, cropMode, setCropMode, stored, apply, change, place, drawHover, finishPath, focusedVertex, onVertexFocus, paperLine, frozen]);
 
   const sharedBodies = useMemo(() => sharedDrawn.map((r) => r.object), [sharedDrawn]);
   const layoutRequest = useMemo(() => (a.enabled && data && snap && geometry ? layoutRequestOf(data, snap, geometry, sharedBodies) : null), [a.enabled, data, snap, geometry, sharedBodies]);
