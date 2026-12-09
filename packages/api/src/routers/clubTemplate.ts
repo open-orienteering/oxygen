@@ -17,8 +17,8 @@ import { prisma } from "../db.js";
 import { Prisma } from "../generated/prisma/client.js";
 import { clubTemplateItem, findClubTemplate, listClubTemplates, notClubGraphics, storedTemplateSchema, templateGraphicIds, templateNameSchema } from "../club-templates.js";
 
-// The bounds of a stored template and its name are the library's own (`club-templates.ts`): the conversion of
-// the old templates (K16b) keeps them too.
+// The bounds of a template a caller sends and of its name are the library's own (`club-templates.ts`): the
+// conversion of the old templates (K16b) keeps the name's, and converts a template that reads whatever its size.
 export { storedTemplateSchema, templateNameSchema };
 
 /**

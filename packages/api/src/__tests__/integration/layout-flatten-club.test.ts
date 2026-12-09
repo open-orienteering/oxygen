@@ -396,7 +396,7 @@ describe("convertLegacyClubTemplates (K16b)", () => {
     expect(failed.length).toBe(runs[0].plan.rows.length + runs[1].plan.rows.length - 6);
     for (const f of failed) {
       expect(f.error).not.toContain("\n");
-      expect(f.error).toMatch(/since the run began|by another run at the same time/);
+      expect(f.error).toMatch(/since the run began|at the same time/);
     }
     // Every converted template names a club graphic that holds the picture (each run may have made its own copy).
     const club = (await graphics()).filter((r) => r.eventId === null && sha(r.data) === sha(bytes)).map((r) => Number(r.id));
@@ -405,10 +405,11 @@ describe("convertLegacyClubTemplates (K16b)", () => {
     for (const id of own) expect(club).toContain((((await twinOf(id))!.payload as unknown as PageTemplate).objects[0] as { graphicId: number }).graphicId);
   });
 
-  it("a template larger than a caller may send is converted: the library listed and loaded it before, and does after", async () => {
+  it("a template larger than a caller may send is converted: the library listed and loaded it before, and does after; it is copied whole, and only replaced by a smaller one", async () => {
     const a = await oldRow("Large", oldPayload(Array.from({ length: 501 }, (_, i) => text(`t${i}`, `${i}`))));
     const was = mine(await library.clubTemplate.list()).find((i) => i.ref.source === "legacy" && i.ref.id === String(a.id))!;
     expect(was.template.objects).toHaveLength(501);
+    expect((await loaded(e1, inE1, was.ref)).page.objects).toHaveLength(501);
     const run = await convertLegacyClubTemplates(e1.db, { dryRun: false, ids: [a.id] });
     expect(run).toMatchObject({ failed: [], unreadable: 0, written: { templates: 1, graphics: 0 } });
     const now = mine(await library.clubTemplate.list()).filter((i) => i.name === a.name);
@@ -416,6 +417,45 @@ describe("convertLegacyClubTemplates (K16b)", () => {
     expect(now[0]!.template).toEqual(was.template);
     const page = await loaded(e1, inE1, now[0]!.ref);
     expect(page.page.objects).toHaveLength(501);
+    // The bounds are for what a caller sends: its own page sent back is refused, a rename and a copy are not.
+    const id = now[0]!.ref.id;
+    await expect(library.clubTemplate.update({ id, template: now[0]!.template })).rejects.toMatchObject({ code: "BAD_REQUEST", message: expect.stringContaining("at most 500 objects") });
+    expect((await library.clubTemplate.update({ id, name: named("Large renamed") })).template.template.objects).toHaveLength(501);
+    const copy = await library.clubTemplate.duplicate({ from: { source: "club", id }, name: named("Large copy") });
+    expect(copy.template.template.objects).toHaveLength(501);
+    expect(copy.skippedImages).toBe(0);
+  });
+
+  it("a twin or the name committed while a row's transaction runs fails the row in one line", async () => {
+    const page = { paper: "A4", orientation: "portrait", objects: [] };
+    const line = "the old template was converted, or its name taken, at the same time";
+    /** Carries the row's plan out while another transaction holds `insert` uncommitted: the row's own checks do not see it, the unique index waits for it. */
+    const during = async (row: { id: bigint; name: string }, insert: { name: string; legacyId?: bigint }) => {
+      const plan = planClubConversion(await readClubConversion(e1.db, [row.id]));
+      let started!: () => void;
+      let release!: () => void;
+      const begun = new Promise<void>((r) => (started = r));
+      const gate = new Promise<void>((r) => (release = r));
+      const other = e1.db.$transaction(async (tx) => {
+        await tx.clubPageTemplate.create({ data: { payload: page, ...insert } });
+        started();
+        await gate;
+      }, { timeout: 20_000 });
+      await begun;
+      const applying = applyClubConversion(e1.db, plan);
+      await new Promise((r) => setTimeout(r, 500));
+      release();
+      await other;
+      return applying;
+    };
+    const a = await oldRow("Same moment A");
+    expect(await during(a, { name: named("Same moment A, by another"), legacyId: a.id })).toEqual({ written: { templates: 0, graphics: 0 }, failed: [{ id: a.id, name: a.name, error: line }] });
+    const b = await oldRow("Same moment B");
+    expect(await during(b, { name: b.name })).toEqual({ written: { templates: 0, graphics: 0 }, failed: [{ id: b.id, name: b.name, error: line }] });
+    // The next run gives the second its "(old)" name; the first has its twin.
+    const next = await convertLegacyClubTemplates(e1.db, { dryRun: false, ids: [a.id, b.id] });
+    expect(next.plan.rows.map((p) => p.newName)).toEqual([`${b.name} (old)`]);
+    expect(next.written.templates).toBe(1);
   });
 
   it("the run names its tables with their schema: a connection whose search path does not hold it converts as well", async () => {

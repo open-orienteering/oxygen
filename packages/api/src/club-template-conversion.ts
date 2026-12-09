@@ -218,7 +218,8 @@ const ROW_TX = { timeout: 120_000, maxWait: 30_000 };
 
 /** Why a row's transaction failed, in a line: the report is read in a job's log. */
 function failure(error: unknown): string {
-  if (error instanceof Prisma.PrismaClientKnownRequestError && error.code === "P2002") return "the old template was converted, or its name taken, by another run at the same time";
+  // The checks in the transaction saw neither: a twin or the name was committed while it ran (another run, or a save in the library).
+  if (error instanceof Prisma.PrismaClientKnownRequestError && error.code === "P2002") return "the old template was converted, or its name taken, at the same time";
   const text = error instanceof Error ? error.message : String(error);
   // A Prisma error's message is a source excerpt and then the reason: the last line that says something.
   return text.split("\n").map((l) => l.trim()).filter(Boolean).at(-1) ?? "unknown error";

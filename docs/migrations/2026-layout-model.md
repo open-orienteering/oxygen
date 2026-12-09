@@ -288,7 +288,7 @@ layout-flatten club templates dry run: 3 to convert, nothing written, 0 failed, 
 | `renamed:` | The converted template gets another name than the old one: the library has a template of its name (it gets `(old)`), or the name had spaces at its ends or was longer than 120 characters | After the run, rename or delete the one that is not wanted |
 | `images of …:` | What happens to each image that is not a club graphic already: copied into the club's graphics, the club's same picture used, the same picture as another graphic (one copy), or missing and left out | Nothing; a missing image drew nothing before |
 | `left as it is:` | An old template that cannot be read, with what it fails on | Delete it in the old library, or leave it: it goes with the old table |
-| `FAILED, nothing of it was kept:` | A template's transaction failed (the run only): its name was taken, it was removed or converted, or a graphic it draws was deleted, since the run began; another run converted it at the same time; or the database refused | Run again |
+| `FAILED, nothing of it was kept:` | A template's transaction failed (the run only): its name was taken, it was removed or converted, or a graphic it draws was deleted, since the run began; it was converted, or its name taken, at the same moment (another run, or a save in the library); or the database refused | Run again |
 
 Exit codes: 0, every event and every old template went through and
 could be read; 1, an event or a template failed, or a map or an old
