@@ -1744,8 +1744,9 @@ lease, and the event is not checked out. A re-checkout replaces the
 
 **Writes during a lease.** Layout and print data stay cloud-owned:
 `courseMap.`, `mapTemplate.`, `layout.`, `graphics.`, `courseObject.`,
-`pageObject.` (K5b) and `clubTemplate.` (K8a, the club's page templates,
-which name no event) mutations on a box are forwarded to the cloud, and offline answer the
+`pageObject.` (K5b) and `clubTemplate.` (K8a: the club's page templates,
+which are no event's; the cloud refuses a box's forward of one,
+`course-layout.md` §9 "On a venue box") mutations on a box are forwarded to the cloud, and offline answer the
 typed 412 (`docs/system/offline-architecture.md` "Non-critical data"), so
 nothing edited on a box is lost at checkin. Their reads (`courseMap.list`,
 `resolveSheet`, `courseObject.list`, `pageObject.list`, the print routes) answer from the

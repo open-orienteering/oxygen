@@ -214,7 +214,7 @@ no `event_id`, no `seq` and no version token.
 | `name` | text, unique as written, not blank (check) |
 | `payload` | JSONB object (check): `pageTemplateSchema`, camelCase, without scale, overprint sizes or the block's visibility |
 | `legacy_id` | the `club_map_templates.id` the row was converted from (K16), unique, no foreign key; null for a row made in the library. The old row is then hidden from the list and removed with this one |
-| `created_by` | `users.id`, set NULL when the user is deleted |
+| `created_by` | `users.id`, set NULL when the user is deleted; NULL too for a row made with sign-in off |
 | `created_at`, `updated_at` | `updated_at` by trigger |
 
 The payload's images name club graphics (`graphics.event_id IS NULL`);
@@ -504,10 +504,11 @@ Event-scoped tRPC routers:
   upload (base64, ≤ 16 MiB, prepared as in Data model), saveToClub,
   delete
 - `pageObject` — the shared page objects (K5a; below)
-- `clubTemplate` — the club's page template library (K8a): `list`,
-  `create`, `update`, `duplicate`, `remove`, for any signed-in user, with
-  no event; cloud-owned, forwarded from a venue box
-  ([`course-layout.md`](course-layout.md) §9 "The library")
+- `clubTemplate` — the club's page template library (K8a). Not
+  event-scoped, listed here with the layout routers: `list`, `create`,
+  `update`, `duplicate`, `remove`, for any signed-in user, with no
+  event; cloud-owned, and a write a venue box forwards is refused by
+  the cloud ([`course-layout.md`](course-layout.md) §9)
 
 **`pageObject`** (K5a; "Shared page objects" in Data model;
 `routers/pageObject.ts`). Reads need `courses.view`, writes

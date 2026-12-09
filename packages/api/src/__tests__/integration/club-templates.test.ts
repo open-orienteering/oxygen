@@ -5,7 +5,7 @@
  */
 import { randomBytes } from "node:crypto";
 import { afterAll, beforeAll, describe, expect, it } from "vitest";
-import { BUILTIN_PAGE_TEMPLATES, type ClubTemplateItem, type PageTemplate } from "@oxygen/shared";
+import { ALL_CAPABILITIES, BUILTIN_PAGE_TEMPLATES, defaultTemplateSettings, type ClubTemplateItem, type PageTemplate } from "@oxygen/shared";
 import { createTestEvent, disconnect, type TestEventContext } from "../helpers/test-db.js";
 import { makeCaller } from "../helpers/caller.js";
 
@@ -239,10 +239,67 @@ describe("`clubTemplate`: the library (K8a)", () => {
   it("the old club library's own procedures still read and write `club_map_templates` only", async () => {
     const event = makeCaller(t.event);
     const old = await oldRow("old api");
-    const listed = await event.mapTemplate.listClub();
-    expect(listed.some((r) => r.id === old.id)).toBe(true);
+    expect((await event.mapTemplate.listClub()).some((r) => r.id === old.id)).toBe(true);
     const { template: made } = await caller.clubTemplate.create({ name: named("new api"), template: plain() });
-    expect(listed.some((r) => r.name === made.name)).toBe(false);
     expect((await event.mapTemplate.listClub()).some((r) => r.name === made.name)).toBe(false);
+
+    // A write of the old library makes an old row and no new one.
+    const before = await t.db.clubPageTemplate.count();
+    const template = await event.mapTemplate.create({ name: named("event template"), paper: "A4", orientation: "portrait", printScale: 10000, settings: defaultTemplateSettings({ width: 210, height: 297 }), objects: [] });
+    const saved = await event.mapTemplate.saveToClub({ templateId: template.seq, name: named("saved the old way") });
+    expect(await t.db.clubMapTemplate.count({ where: { name: named("saved the old way") } })).toBe(1);
+    expect(await t.db.clubPageTemplate.count()).toBe(before);
+    // It is listed by the new library through the reading rule, and deleted by the old procedure.
+    expect(mine(await caller.clubTemplate.list()).some((i) => i.ref.source === "legacy" && i.name === named("saved the old way"))).toBe(true);
+    await event.mapTemplate.deleteClub({ id: saved.id });
+    expect(mine(await caller.clubTemplate.list()).some((i) => i.name === named("saved the old way"))).toBe(false);
+  });
+
+  it("bounds: 500 objects, a million characters, no NUL; a name is unique exactly as written", async () => {
+    const many = (n: number) => plain(Array.from({ length: n }, (_, i) => text(`o${i}`)));
+    await expect(caller.clubTemplate.create({ name: named("full"), template: many(500) })).resolves.toBeTruthy();
+    await expect(caller.clubTemplate.create({ name: named("over"), template: many(501) })).rejects.toMatchObject({ code: "BAD_REQUEST" });
+    await expect(caller.clubTemplate.create({ name: named("long"), template: plain([text("a", "x".repeat(1_000_000))]) })).rejects.toMatchObject({ code: "BAD_REQUEST" });
+    await expect(caller.clubTemplate.create({ name: named("nul"), template: plain([text("a", "a\u0000b")]) })).rejects.toMatchObject({ code: "BAD_REQUEST" });
+    await expect(caller.clubTemplate.create({ name: named("nul\u0000name"), template: plain() })).rejects.toMatchObject({ code: "BAD_REQUEST" });
+
+    await caller.clubTemplate.create({ name: named("Sprint"), template: plain() });
+    await expect(caller.clubTemplate.create({ name: `sprint ${suffix}`, template: plain() })).resolves.toBeTruthy();
+    await expect(caller.clubTemplate.create({ name: `  ${named("Sprint")}  `, template: plain() })).rejects.toMatchObject({ code: "CONFLICT" });
+  });
+
+  it("a club row whose stored payload does not parse is not listed and not renamed; it can be removed", async () => {
+    const bad = await t.db.clubPageTemplate.create({ data: { name: named("unreadable"), payload: { paper: "A9" } } });
+    expect(mine(await caller.clubTemplate.list()).some((i) => i.name === bad.name)).toBe(false);
+    await expect(caller.clubTemplate.update({ id: bad.id, name: named("renamed unreadable") })).rejects.toMatchObject({ code: "INTERNAL_SERVER_ERROR" });
+    expect((await t.db.clubPageTemplate.findUniqueOrThrow({ where: { id: bad.id } })).name).toBe(bad.name);
+    // It still holds its name, and a new payload makes it a template again.
+    await expect(caller.clubTemplate.create({ name: bad.name, template: plain() })).rejects.toMatchObject({ code: "CONFLICT" });
+    await expect(caller.clubTemplate.update({ id: bad.id, template: plain() })).resolves.toBeTruthy();
+    const again = await t.db.clubPageTemplate.create({ data: { name: named("unreadable 2"), payload: { paper: "A9" } } });
+    await expect(caller.clubTemplate.remove({ ref: { source: "club", id: again.id } })).resolves.toEqual({ ok: true });
+  });
+
+  it("removes of one row at once: one succeeds, the others find nothing (never a server error)", async () => {
+    for (const converted of [false, true]) {
+      const old = converted ? await oldRow(`raced old ${converted}`) : null;
+      const row = await t.db.clubPageTemplate.create({ data: { name: named(`raced ${converted}`), payload: plain(), legacyId: old?.id ?? null } });
+      const results = await Promise.allSettled(Array.from({ length: 8 }, () => caller.clubTemplate.remove({ ref: { source: "club", id: row.id } })));
+      expect(results.filter((r) => r.status === "fulfilled")).toHaveLength(1);
+      expect(results.filter((r) => r.status === "rejected").map((r) => code((r as PromiseRejectedResult).reason))).toEqual(Array(7).fill("NOT_FOUND"));
+      if (old) expect(await t.db.clubMapTemplate.count({ where: { id: old.id } })).toBe(0);
+    }
+  });
+
+  it("a venue box's forwarded call (the box, no person) reads the list and changes nothing, with or without a lease", async () => {
+    const { template: kept } = await caller.clubTemplate.create({ name: named("not the box's"), template: plain() });
+    const box = makeCaller(null, { user: null, identityEmail: null, authEnabled: true, authMode: "proxy", nodeForward: { nodeId: `box-${suffix}` }, forwardedCaps: new Set(ALL_CAPABILITIES) });
+    expect(mine(await box.clubTemplate.list()).some((i) => i.name === kept.name)).toBe(true);
+    const refused = { code: "FORBIDDEN", message: expect.stringContaining("on the cloud") };
+    await expect(box.clubTemplate.create({ name: named("from a box"), template: plain() })).rejects.toMatchObject(refused);
+    await expect(box.clubTemplate.update({ id: kept.ref.id, name: named("renamed by a box") })).rejects.toMatchObject(refused);
+    await expect(box.clubTemplate.duplicate({ from: kept.ref, name: named("copied by a box") })).rejects.toMatchObject(refused);
+    await expect(box.clubTemplate.remove({ ref: { source: "club", id: kept.ref.id } })).rejects.toMatchObject(refused);
+    expect(mine(await caller.clubTemplate.list()).filter((i) => i.name.includes("box")).map((i) => i.name)).toEqual([kept.name]);
   });
 });

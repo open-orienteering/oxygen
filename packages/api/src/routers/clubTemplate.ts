@@ -1,8 +1,9 @@
 /**
  * `clubTemplate`: the club's page template library (slice K, K8a; docs/course-layout.md §9; research
  * 11-layout-model §4). Any signed-in user reads and edits it, as the club's maps (`clubMap`): there is no
- * event in these calls. Cloud-owned (`clubTemplate.` in `CLOUD_OWNED_PREFIXES`): a venue box forwards every
- * write and has no library of its own.
+ * event in these calls. Cloud-owned (`clubTemplate.` in `CLOUD_OWNED_MUTATION_PREFIXES`): a venue box has no
+ * library of its own and forwards every write, and the cloud refuses a forwarded one (`clubWriteProcedure`):
+ * the library is changed on the cloud, by a person signed in there.
  *
  * Loading a template into a map and saving a map as one are `layout.loadTemplate` / `layout.saveAsTemplate`
  * (K8b); the old library's `mapTemplate.listClub` / `saveToClub` / `loadFromClub` / `deleteClub` stay on
@@ -16,10 +17,34 @@ import { prisma } from "../db.js";
 import { Prisma } from "../generated/prisma/client.js";
 import { clubTemplateItem, findClubTemplate, listClubTemplates, notClubGraphics, templateGraphicIds } from "../club-templates.js";
 
-const nameSchema = z.string().trim().min(1).max(120);
-/** More objects than any page holds; keeps one row from growing without bound. */
+/** Postgres stores no NUL in text or JSONB: refused here as bad input, not answered as a server error. */
+const NUL = "\u0000";
+const hasNul = (v: unknown): boolean =>
+  typeof v === "string" ? v.includes(NUL) : Array.isArray(v) ? v.some(hasNul) : v !== null && typeof v === "object" ? Object.values(v).some(hasNul) : false;
+const nameSchema = z.string().trim().min(1).max(120).refine((n) => !n.includes(NUL), { message: "A name holds no NUL character" });
+/** More objects than any page holds. */
 const MAX_TEMPLATE_OBJECTS = 500;
-const templateSchema = pageTemplateSchema.refine((t) => t.objects.length <= MAX_TEMPLATE_OBJECTS, { message: `A template holds at most ${MAX_TEMPLATE_OBJECTS} objects` });
+/** The stored payload's size as JSON text: the list answers every payload whole to every caller. */
+const MAX_TEMPLATE_CHARS = 1_000_000;
+const templateSchema = pageTemplateSchema
+  .refine((t) => t.objects.length <= MAX_TEMPLATE_OBJECTS, { message: `A template holds at most ${MAX_TEMPLATE_OBJECTS} objects` })
+  .superRefine((t, ctx) => {
+    const text = JSON.stringify(t);
+    if (text.length > MAX_TEMPLATE_CHARS) ctx.addIssue({ code: "custom", message: "The template is too large" });
+    if (hasNul(t)) ctx.addIssue({ code: "custom", message: "A template holds no NUL character" });
+  });
+
+/**
+ * A write of the library: a signed-in user, not a venue box. A forwarded call carries the box's credentials
+ * and no person (`ctx.nodeForward`), and `authedProcedure` admits it with or without a lease; with sign-in off
+ * at the box that is any device on its network. The club's library is not a box's to change.
+ */
+const clubWriteProcedure = authedProcedure.use(({ ctx, next }) => {
+  if (!ctx.user && ctx.nodeForward) {
+    throw new TRPCError({ code: "FORBIDDEN", message: "Do this on the cloud: a venue box may not change the club's templates" });
+  }
+  return next();
+});
 
 const json = (value: unknown) => value as Prisma.InputJsonValue;
 
@@ -50,7 +75,7 @@ export const clubTemplateRouter = router({
   /** The library: the club's templates by name, the old club templates not yet converted, the built-ins. */
   list: authedProcedure.query(() => listClubTemplates(prisma())),
 
-  create: authedProcedure
+  create: clubWriteProcedure
     .input(z.object({ name: nameSchema, template: templateSchema }))
     .mutation(async ({ ctx, input }) => {
       await requireClubGraphics(input.template);
@@ -63,16 +88,19 @@ export const clubTemplateRouter = router({
     }),
 
   /** The name, the template or both. Last writer wins: the library has no version token. */
-  update: authedProcedure
+  update: clubWriteProcedure
     .input(z.object({ id: z.string().uuid(), name: nameSchema.optional(), template: templateSchema.optional() }).refine((v) => v.name !== undefined || v.template !== undefined, { message: "Nothing to change" }))
     .mutation(async ({ input }) => {
       if (input.template) await requireClubGraphics(input.template);
       try {
-        const row = await prisma().clubPageTemplate.update({
-          where: { id: input.id },
-          data: { ...(input.name !== undefined ? { name: input.name } : {}), ...(input.template ? { payload: json(input.template) } : {}) },
+        // In one transaction: a row whose stored payload does not parse is refused whole, not renamed and then answered as an error.
+        return await prisma().$transaction(async (tx) => {
+          const row = await tx.clubPageTemplate.update({
+            where: { id: input.id },
+            data: { ...(input.name !== undefined ? { name: input.name } : {}), ...(input.template ? { payload: json(input.template) } : {}) },
+          });
+          return { template: itemOrThrow(row) };
         });
-        return { template: itemOrThrow(row) };
       } catch (error) {
         if (error instanceof Prisma.PrismaClientKnownRequestError && error.code === "P2025") throw notFound();
         nameConflict(error, input.name ?? "");
@@ -84,7 +112,7 @@ export const clubTemplateRouter = router({
    * (an event's, or one that is gone) is left out and counted: the copy must not carry into other events an
    * id they cannot read, and nothing here may copy an event's graphic for a caller who holds no grant on it.
    */
-  duplicate: authedProcedure
+  duplicate: clubWriteProcedure
     .input(z.object({ from: templateRefSchema, name: nameSchema }))
     .mutation(async ({ ctx, input }) => {
       const source = await findClubTemplate(prisma(), input.from);
@@ -104,15 +132,16 @@ export const clubTemplateRouter = router({
    * Removes a club template, or an old one that has not been converted. A converted template takes the old
    * row it came from with it, so the old one does not come back into the list. A built-in cannot be named.
    */
-  remove: authedProcedure
+  remove: clubWriteProcedure
     .input(z.object({ ref: z.discriminatedUnion("source", [templateRefSchema.options[0], templateRefSchema.options[1]]) }))
     .mutation(async ({ input }) => {
       const { ref } = input;
       await prisma().$transaction(async (tx) => {
         if (ref.source === "club") {
           const row = await tx.clubPageTemplate.findUnique({ where: { id: ref.id }, select: { legacyId: true } });
-          if (!row) throw notFound();
-          await tx.clubPageTemplate.delete({ where: { id: ref.id } });
+          // `deleteMany` and its count: a second remove of the same row finds none, where `delete` would throw.
+          const gone = await tx.clubPageTemplate.deleteMany({ where: { id: ref.id } });
+          if (!row || gone.count === 0) throw notFound();
           if (row.legacyId !== null) await tx.clubMapTemplate.deleteMany({ where: { id: row.legacyId } });
           return;
         }
