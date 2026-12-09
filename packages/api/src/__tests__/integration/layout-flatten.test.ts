@@ -9,6 +9,7 @@
  * event would rewrite what other files left behind. Which events a run without `--event` takes is tested as
  * a read (`flattenTargets`).
  */
+import { spawnSync } from "node:child_process";
 import { randomBytes } from "node:crypto";
 import { readFileSync } from "node:fs";
 import { resolve } from "node:path";
@@ -18,6 +19,7 @@ import { type CourseMapObject, courseMapLayoutSchema, defaultMapAppearance, ownL
 import { flattenTargets, runLayoutFlatten } from "../../course-maps/flatten-run.js";
 import { buildPrintJob } from "../../course-maps/routes.js";
 import { applyEventMap } from "../../event-map.js";
+import { Prisma } from "../../generated/prisma/client.js";
 import { clearEventDocumentCaches } from "../../map-store/event-document.js";
 import { createTestEvent, disconnect, type TestEventContext } from "../helpers/test-db.js";
 
@@ -328,4 +330,104 @@ describe("layout-flatten: the plain case, sizes, and which events a run takes (K
     const row = await removed.db.courseMap.findFirstOrThrow({ where: { eventId: removed.ctx.eventId }, include: { template: true } });
     expect(ownLayoutOfRow(row).objects).toEqual([]);
   }, 120_000);
+});
+
+describe("layout-flatten as it is run: the CLI and the preflight job (K16a)", () => {
+  const api = resolve(__dirname, "../../..");
+  const spawn = (command: string, args: string[]) => {
+    const run = spawnSync(command, args, { cwd: api, env: { ...process.env, NODE_ROLE: "" }, encoding: "utf8" });
+    return { status: run.status, lines: `${run.stdout}`.split("\n").filter(Boolean), stderr: run.stderr };
+  };
+  const cli = (...args: string[]) => spawn("npx", ["tsx", "src/cli/layout-flatten.ts", ...args]);
+  /** The preflight's lines as label → rows, the rows of this event only where a row names an event. */
+  const preflight = (nameId: string) => {
+    const run = spawn("node", [resolve(api, "../../scripts/gcp/jobs/layout-flatten-preflight.js")]);
+    expect(run.status).toBe(0);
+    expect(run.lines.filter((l) => / ERR /.test(l))).toEqual([]);
+    const out: Record<string, Record<string, unknown>[]> = {};
+    for (const line of run.lines) {
+      const at = line.indexOf(" ");
+      if (line.startsWith("──") || at < 0) continue;
+      const rows = JSON.parse(line.slice(at + 1)) as Record<string, unknown>[];
+      out[line.slice(0, at)] = rows.filter((r) => r.name_id === undefined || r.name_id === nameId);
+    }
+    return out;
+  };
+
+  it("the preflight before and after, a dry run, the run, and a run with nothing left", async () => {
+    const f = await fixture("cli", ["Blå", "Röd"]);
+    const { db, ctx } = f;
+    const nameId = ctx.event.nameId;
+    const main = await f.template("Main", [text("title", "{event}"), image("gone", 2_000_000_000)], { settings: { ...settings, appearance: big } });
+    const other = await f.template("Other", [text("other")], { settings: { ...settings, appearance: big } });
+    const h21 = await db.class.create({ data: { eventId: ctx.eventId, name: "H21", courseId: f.course("Blå").id } });
+    await db.class.create({ data: { eventId: ctx.eventId, name: "D21", courseId: f.course("Röd").id, printScale: 4000 } });
+    await f.map("Blå", main.id, { courseId: f.course("Blå").id });
+    await f.map("Blå 2", other.id, { courseId: f.course("Blå").id, sortOrder: 3 });
+    await f.map("Röd", main.id, { courseId: f.course("Röd").id });
+    await f.map("Blå H21", main.id, { courseId: f.course("Blå").id, classId: h21.id });
+    await f.map("Blå · Utsättare", main.id, { kind: "setter", courseId: f.course("Blå").id, props: f.group });
+    const broken = await f.map("Trasig", main.id, { courseId: f.course("Röd").id, sortOrder: 4, objects: {} });
+    await db.pageObject.create({ data: { eventId: ctx.eventId, object: text("k6") as never, scope: { courses: "all" }, paper: "A4-portrait", z: 2 } });
+    await db.eventLease.create({ data: { eventId: ctx.eventId, holderNodeId: `box-${suffix}` } });
+
+    const pre = preflight(nameId);
+    expect(pre.k_migrations!.map((m) => m.applied)).toEqual([true, true, true, true]);
+    expect(pre.unfinished_migrations).toEqual([]);
+    expect(pre.maps_by_form).toEqual([{ name_id: nameId, flat: 0, legacy: 6, without_template: 0 }]);
+    expect(pre.map_json_types).toEqual([{ name_id: nameId, seq: broken.seq, name: "Trasig", overrides: "object", objects: "object" }]);
+    expect(pre.class_maps).toEqual([{ name_id: nameId, maps: 1 }]);
+    expect(pre.setter_maps_of_one_course).toEqual([{ name_id: nameId, maps: 1 }]);
+    expect(pre.class_overrides_without_map).toEqual([{ name_id: nameId, class: "D21", print_scale: 4000, own_template: false }]);
+    expect(pre.sizes_by_event).toMatchObject([{ name_id: nameId, distinct_sizes: 1 }]);
+    expect(pre.page_objects).toEqual([{ name_id: nameId, paper: "A4-portrait", objects: 1, min_z: 2 }]);
+    expect(pre.same_paper_templates).toMatchObject([{ name_id: nameId, map: "Blå", paper: "A4-portrait", templates: 2, distinct_object_lists: 2 }]);
+    expect(pre.images).toEqual([{ name_id: nameId, the_events: 0, the_clubs: 0, another_events: 0, missing: 1 }]);
+    expect(pre.active_leases).toMatchObject([{ name_id: nameId, holder_node_id: `box-${suffix}` }]);
+    expect(pre.blocked_for_k18_maps).toEqual([{ name_id: nameId, legacy_maps: 6, class_maps: 1 }]);
+    expect(pre.blocked_for_k18_class_overrides).toEqual([{ name_id: nameId, classes: 1 }]);
+
+    const dry = cli("--event", nameId, "--dry-run");
+    // An unreadable map: the exit code says so, also for a dry run.
+    expect(dry.status).toBe(1);
+    expect(dry.lines[0]).toBe(`event ${nameId} "${(await db.event.findUniqueOrThrow({ where: { id: ctx.eventId } })).name}" (dry run)`);
+    expect(dry.lines).toContain("  maps: 5 to convert, 1 unreadable");
+    expect(dry.lines).toContain("  images: 0 graphics drawn (0 the event's, 0 the club's); graphic 2000000000 is missing and draws nothing");
+    expect(dry.lines.at(-1)).toBe("layout-flatten dry run: 1 event, nothing written, 0 failed, 1 map unreadable");
+    expect((await db.courseMap.findMany({ where: { eventId: ctx.eventId, NOT: { layout: { equals: Prisma.DbNull } } } })).length).toBe(0);
+
+    const run = cli(`--event=${nameId}`);
+    expect(run.status).toBe(1);
+    // The run says what the dry run said. Blå has a second map on the same paper and Röd one that cannot be read,
+    // so the furniture is copied; every readable map had the same sizes, which become the event's.
+    expect(run.lines.slice(1, -2)).toEqual(dry.lines.slice(1, -2));
+    expect(dry.lines.at(-2)).toBe("  would write: 5 maps, 0 shared objects, the event's overprint sizes");
+    expect(run.lines.at(-2)).toBe("  written: 5 maps, 0 shared objects, the event's overprint sizes");
+    expect(run.lines.at(-1)).toBe("layout-flatten done: 1 event, 5 maps converted, 0 shared objects made, 1 event given overprint sizes, 0 failed, 1 map unreadable");
+
+    const post = preflight(nameId);
+    expect(post.maps_by_form).toEqual([{ name_id: nameId, flat: 5, legacy: 1, without_template: 0 }]);
+    expect(post.events_with_overprint).toEqual([{ name_id: nameId, overprint: { circle: 1.2, number: 1.5 } }]);
+    // The unreadable map is what still reads its template's sizes.
+    expect(post.sizes_by_event).toMatchObject([{ name_id: nameId, distinct_sizes: 1 }]);
+    expect(post.blocked_for_k18_maps).toEqual([{ name_id: nameId, legacy_maps: 1, class_maps: 1 }]);
+
+    // Repaired, the last map is converted by the next run, which then exits clean; its furniture is copied.
+    await db.courseMap.update({ where: { id: broken.id }, data: { objects: [] } });
+    const again = cli("--event", nameId);
+    expect(again.status).toBe(0);
+    expect(again.lines).toContain("  maps: 1 to convert, 5 with a layout of its own already");
+    expect(cli("--event", nameId).lines.slice(-2)).toEqual(["  nothing to do", "layout-flatten done: 1 event, 0 maps converted, 0 shared objects made, 0 events given overprint sizes, 0 failed, 0 maps unreadable"]);
+    const last = preflight(nameId);
+    expect(last.maps_by_form).toEqual([{ name_id: nameId, flat: 6, legacy: 0, without_template: 0 }]);
+    // The class's map and the class's override are still there: the flatten decides neither.
+    expect(last.blocked_for_k18_maps).toEqual([{ name_id: nameId, legacy_maps: 0, class_maps: 1 }]);
+    expect(last.blocked_for_k18_class_overrides).toEqual([{ name_id: nameId, classes: 1 }]);
+  }, 240_000);
+
+  it("the run job passes the CLI's arguments and is a dry run unless told to write", () => {
+    const job = readFileSync(resolve(api, "../../scripts/gcp/jobs/layout-flatten.js"), "utf8");
+    expect(job).toContain('if (process.env.LAYOUT_FLATTEN_WRITE !== "yes") args.push("--dry-run");');
+    expect(job).toContain('"dist/cli/layout-flatten.js"');
+  });
 });
