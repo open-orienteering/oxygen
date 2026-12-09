@@ -46,8 +46,8 @@ after its snapshot; `courseMap.resolveSheet` traces before it opens
 snapshot a second tracer that committed first would fail the store
 ("could not serialize access due to concurrent update") and the read
 with it, and a trace that waits for the print worker could outlive the
-snapshot's 30 s limit. A graphic that loses its outline between the two
-steps is cut by its box in that one read.
+snapshot's 30 s limit. A knockout image added between the two steps,
+with a graphic not traced yet, is cut by its box in that one read.
 
 ## Tests
 

@@ -371,7 +371,8 @@ export function useLayoutMode(a: LayoutModeArgs): LayoutMode {
     const remake = async () => {
       // Earlier undo steps of the object follow the new row, under D6 (`remakePageObject`).
       const made = await writes.remakePageObject(row.id, body);
-      setOverlay((o) => withAdded(o, made, pageKey, Date.now()));
+      const at = Date.now();
+      setOverlay((o) => withAdded(o, made, pageKey, at));
       sharedWritten();
       return true;
     };

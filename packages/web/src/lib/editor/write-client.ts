@@ -331,10 +331,22 @@ export class EditorWrites {
    * and nothing is written. While `fn` runs, each write of one of the rows is sent on the row's own-chain token,
    * never on a newer one the book holds, and a version conflict is `UndoSkipped`, never a rebase — but a control
    * move undo whose control was changed elsewhere in anything but its position still goes through (`updateControl`).
-   * A row deleted and made again since the entry was recorded is checked and written as the row it is now (`asNow`).
+   * A row deleted and made again since the entry was recorded is checked and written as the row it is now (`asNow`),
+   * and only when the row it replaced was still at the entry's own chain when it was deleted: the new row has the
+   * body of that moment, another setter's change included (the book keeps a deleted row's last token).
    * @returns the entry's rows as they are now: each one's token after this write, for the redo (or the next undo).
    */
   async guarded(entry: readonly WrittenRow[], fn: () => Promise<unknown>): Promise<WrittenRow[]> {
+    for (const r of entry) {
+      let at = r;
+      for (let i = 0; i < 10_000; i++) {
+        const next = this.continued.get(rowKey(at.kind, at.id));
+        if (next === undefined) break;
+        // Named as the row it is now, so the skipped undo drops the entries of every row in the chain.
+        if (!this.stillMine(at.kind, at.id, at.version)) throw new UndoSkipped(r.kind, this.rowNow(r.kind, r.id));
+        at = { kind: r.kind, id: next.id, version: next.version };
+      }
+    }
     const rows = lastPerRow(entry.map((r) => this.asNow(r)));
     for (const r of rows) {
       if (r.kind !== "control" && !this.stillMine(r.kind, r.id, r.version)) throw new UndoSkipped(r.kind, r.id);

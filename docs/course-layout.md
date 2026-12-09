@@ -769,8 +769,9 @@ K6b.
   steps of the object follow the new row (`EditorWrites.rowNow`), under
   D6 as any other: each is checked and sent on the token the new row
   was made with, or one this client's own writes reached from it, so a
-  step is skipped once anybody else changed the new row, and the
-  skipped row's other steps go with it. The new row is shown on the
+  step is skipped once anybody else changed the new row, or changed
+  the row it replaced before its delete (the new row has their body),
+  and the skipped row's other steps go with it. The new row is shown on the
   page it was made on until a read taken after it was made has
   answered; a later read that lacks it is believed (somebody deleted
   it).
