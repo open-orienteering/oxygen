@@ -2184,7 +2184,9 @@ drawing — 08 §7's fixture had numbering restart per section.
   names no section marker). The layer splits its positioned sequence
   (unplaced sites split nothing), `autoSheets` counts the placed exchange
   visits of the course mirror (`partCountOf`), `resolveMapLayout` splits
-  the layout's placed controls, `courseChecks` the positioned visits —
+  the layout's placed controls (at those marked `exchange`, which
+  `courseInputOfLayout` hands the layer as `map_exchange` sites,
+  `course-print.md` §5.2), `courseChecks` the positioned visits —
   the same parts everywhere.
 - **`viewOptions.section`** draws one part of a **single** structure with
   ≥ 2 parts: that part's sites, legs and numbers. Part 1 has the start,
@@ -2633,7 +2635,8 @@ label.
 | integration | `packages/api/src/__tests__/integration/course-checks.test.ts` | §9.4 over the pinned `e2e/test.ocd`; §6.3 `description_source` / `DESCRIPTION_STALE` |
 | unit | `structure.test.ts` "sectionsOf (F5)", `derive.test.ts` "sections (§11, F5)", `checks.test.ts` "map exchange parts (§11, F5)" | §11 |
 | pass stream + golden | `scenes.test.ts` "course-exchange", `e2e/__golden__/map-gl/course-exchange.png` | §11: part 2 alone — the exchange circle numbered 2, 33 numbered 3, no start, legs 32 → 33 → F |
-| integration | `auto-templates.test.ts` "part sheets of a map exchange (F5)", `course-maps` print | §11, `course-layout.md` §6 |
+| integration | `auto-templates.test.ts` "part sheets of a map exchange (F5)" ("each part's printed page draws only its part": the course layer over `buildPrintJob`'s sheets), `course-maps` print | §11, `course-layout.md` §6 |
+| unit | `resolve-sheet.test.ts` "part sheets of a map exchange" | §11 on the print path: the exchange reaches the layer as a `map_exchange` site (`course-print.md` §5.2) |
 | unit (web) | `course-layer-request.test.ts` "map exchange (F5)" | an exchange control is a `map_exchange` site, still on course; a sheet's `section` reaches `viewOptions`; `sheetExchanges` |
 | unit | `packages/api/src/__tests__/control-id.test.ts` | §6.3 (F32) |
 | integration | `packages/api/src/__tests__/integration/start-finish-codes.test.ts` | §6.3, §6.4 (F32) |

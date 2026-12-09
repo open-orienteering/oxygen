@@ -355,6 +355,8 @@ export function resolveMapLayout(
       code,
       ...(control.name ? { name: control.name } : {}),
       type,
+      // §11: the layer cuts a part sheet at a `map_exchange` site (`courseInputOfLayout`).
+      ...(!everySite && control.kind === "map_exchange" ? { exchange: true as const } : {}),
       x,
       y,
       description: control.description,
@@ -469,9 +471,8 @@ export function resolveMapLayout(
   let section: number | undefined;
   let centred = controls;
   if (input.kind === "course" && input.section !== undefined) {
-    const exchange = new Set(rawControls.filter((c) => c.kind === "map_exchange").map((c) => c.id));
     const placed = controls.filter((c) => c.x !== 0 || c.y !== 0);
-    const parts = sectionsOf(placed, (c) => c.type === "control" && exchange.has(c.id));
+    const parts = sectionsOf(placed, (c) => !!c.exchange);
     const part = parts[input.section];
     if (parts.length >= 2 && part) {
       section = input.section;

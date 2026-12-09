@@ -102,7 +102,7 @@ export function courseInputOfLayout(
     if (seen.has(c.id)) continue;
     seen.add(c.id);
     const gaps = opts.circleGaps?.get(c.id);
-    sites.push({ id: c.id, code: c.code, ...(c.name ? { name: c.name } : {}), kind: c.type, x: c.x, y: c.y, ...(gaps?.length ? { circleGaps: gaps } : {}) });
+    sites.push({ id: c.id, code: c.code, ...(c.name ? { name: c.name } : {}), kind: c.exchange ? "map_exchange" : c.type, x: c.x, y: c.y, ...(gaps?.length ? { circleGaps: gaps } : {}) });
   }
   if (opts.kind !== "course") return { structure: null, sites };
 

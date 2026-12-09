@@ -8,6 +8,8 @@
 import { describe, expect, it } from "vitest";
 import { defaultMapAppearance } from "../course-maps/schema.js";
 import { resolveSheet, type ResolveSheetInput } from "../course-maps/resolve-sheet.js";
+import { courseLayer } from "../course/layer.js";
+import { isomContext } from "../course/__tests__/helpers.js";
 
 const template = {
   paper: "A4",
@@ -173,6 +175,63 @@ describe("resolveSheet", () => {
     const { sheet } = resolveSheet(base({ course: { ...base().course!, orderMode: "free_order" } }));
     expect((sheet.course.structure as { orderMode: string }).orderMode).toBe("free_order");
     expect(sheet.course.viewOptions.labelMode).toBe("code");
+  });
+
+  describe("part sheets of a map exchange (course-layer.md §11, docs/bugfixes/part-sheet-whole-course.md)", () => {
+    // S → 41 → 42 (exchange) → 43 → F.
+    const exchangeControls = [
+      { id: "c41", codes: "41", xpos: -20, ypos: 0 },
+      { id: "c42", codes: "42", kind: "map_exchange", xpos: 0, ypos: 5 },
+      { id: "c43", codes: "43", xpos: 20, ypos: 10 },
+    ];
+    const part = (section?: number, ctrls = exchangeControls) => {
+      const resolved = resolveSheet(base({ course: { ...base().course!, controls: ctrls }, ...(section === undefined ? {} : { section }) }));
+      const layer = courseLayer({ ...resolved.sheet.course, objects: resolved.sheet.course.objects ?? [], document: isomContext() });
+      return { ...resolved, derivation: layer.derivation };
+    };
+    const codesOf = (d: { sites: { id: string; label?: { text: string } }[] }) => d.sites.map((s) => [s.id, s.label?.text ?? null]);
+
+    it("the exchange reaches the layer as a map_exchange site; the layout still types it a control", () => {
+      const { sheet, layout } = part(1);
+      expect(sheet.course.sites.find((s) => s.id === "c42")?.kind).toBe("map_exchange");
+      expect(layout.controls.find((c) => c.id === "c42")).toMatchObject({ type: "control", exchange: true });
+      expect(layout.controls.filter((c) => c.exchange).map((c) => c.id)).toEqual(["c42"]);
+    });
+
+    it("part 1 draws the start up to the exchange; part 2 the exchange, with its own number, to the finish", () => {
+      const one = part(0).derivation;
+      expect(one.courses[0].section).toEqual({ index: 0, count: 2 });
+      expect(one.courses[0].sequence.map((e) => e.siteId)).toEqual(["S1", "c41", "c42"]);
+      expect(codesOf(one)).toEqual([["S1", null], ["c41", "1"], ["c42", "2"]]);
+      const two = part(1).derivation;
+      expect(two.courses[0].section).toEqual({ index: 1, count: 2 });
+      expect(two.courses[0].sequence.map((e) => e.siteId)).toEqual(["c42", "c43", "F1"]);
+      expect(codesOf(two)).toEqual([["c42", "2"], ["c43", "3"], ["F1", null]]);
+    });
+
+    it("the block stays the whole course's with the 13.5 row on both parts", () => {
+      for (const i of [0, 1]) {
+        const rows = part(i).layout.descriptionRows.map((r) => (r.kind === "special" ? r.symbolKey : r.kind === "control" ? r.code : r.kind));
+        expect(rows).toEqual(["start", "41", "42", "13.5", "43", "finish"]);
+      }
+    });
+
+    it("no section, or a course without an exchange: the whole course, as before", () => {
+      const whole = part().derivation;
+      expect(whole.courses[0].section).toBeUndefined();
+      expect(whole.courses[0].sequence.map((e) => e.siteId)).toEqual(["S1", "c41", "c42", "c43", "F1"]);
+      const plain = exchangeControls.map(({ kind: _kind, ...c }) => c);
+      // A whole-course sheet draws an exchange exactly as a plain control.
+      expect(whole).toEqual(part(undefined, plain).derivation);
+      expect(part(1, plain).derivation).toEqual(part(undefined, plain).derivation);
+      expect(part(1, plain).sheet.course.sites.every((s) => s.kind !== "map_exchange")).toBe(true);
+    });
+
+    it("an all-controls sheet draws an exchange as a control, as before (§10.3)", () => {
+      const { sheet, layout } = resolveSheet(base({ kind: "all_controls", course: null, allControls: exchangeControls }));
+      expect(sheet.course.sites.find((s) => s.id === "c42")?.kind).toBe("control");
+      expect(layout.controls.find((c) => c.id === "c42")?.exchange).toBeUndefined();
+    });
   });
 });
 
