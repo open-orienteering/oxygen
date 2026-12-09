@@ -12,6 +12,7 @@ import { reseed } from "./helpers/reseed";
 import { allControlsSheet, arm, cleanup, clickMap, controlRows, coveredBy, drag, dragHold, dragMm, editorReady, emptyPoint, geometryOf, inkIn, legBetween, legMidpoint, legPieces, nameIdOf, objectRow, openEditor, place, pressInside, pressOnEdge, printed, probeTemplate, regularCodes, select, selectedCode, siteCuts, site, sitePoint, sites, toolShapes, toPage, toPaper, trpcCall, newCourse, mapScale, type Site } from "./helpers/editor";
 import { waitForTrpc } from "./helpers/trpc";
 import { type Pt, desktopOnly, dropSelection, dragTarget } from "./helpers/course-editor-spec";
+import { dropTemplate } from "./helpers/legacy-map";
 
 test.beforeAll(async () => {
   await reseed();
@@ -716,7 +717,7 @@ test.describe("tools", () => {
     } finally {
       if (id) await cleanup("courseObject.delete", { id: Number(id) });
       await cleanup("courseMap.delete", { id: sheet.seq });
-      await cleanup("mapTemplate.delete", { id: template.seq });
+      await dropTemplate(template.seq);
     }
   });
 });

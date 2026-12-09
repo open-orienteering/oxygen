@@ -36,12 +36,13 @@ import {
 import { z } from "zod";
 import { Prisma } from "../generated/prisma/client.js";
 import { getBaseMapInfoOrNull } from "../course-maps/map-source.js";
-import { setterUnassigned } from "../course-maps/auto-sheets.js";
+import { anchorFor, layoutOnPage, newMapPageFor, setterUnassigned } from "../course-maps/auto-sheets.js";
 import { carriesShowNames, readRowLayoutOrWhy, writeFlatLayout } from "../course-maps/flatten.js";
 import { readEventOverprint } from "../course-maps/overprint.js";
 import { displayCode, publicControlId } from "../control-id.js";
 import { classesByCourse, loadScopeIds, nextObjectVersion, readCourseObjects, traceOutlines, withOutlines } from "../course-objects.js";
 import { inOneSnapshot, loadPageObjects, loadPageScopeIds, pageObjectToWire } from "../page-objects.js";
+import { whyUnreadable } from "../unreadable.js";
 import { baseVersionSchema, versionConflict } from "../version-conflict.js";
 import {
   coursesEditProcedure,
@@ -677,7 +678,6 @@ export const courseMapRouter = router({
         input.templateId
           ? ctx.db.mapTemplate.findFirst({
               where: { seq: input.templateId, eventId: ctx.event.id },
-              select: { id: true },
             })
           : null,
         ctx.db.courseMap.findFirst({
@@ -696,29 +696,34 @@ export const courseMapRouter = router({
         throw new TRPCError({ code: "NOT_FOUND", message: "Map template not found" });
       }
       try {
-        return parseMap(
-          await ctx.db.courseMap.create({
-            data: {
-              eventId: ctx.event.id,
-              name:
-                input.name ??
-                (input.kind === "all_controls"
-                  ? "All controls"
-                  : course?.name ?? "Map"),
-              kind: input.kind,
-              courseId: course?.id,
-              templateId: template?.id,
-              windowCenter:
-                input.windowCenter === undefined || input.windowCenter === null
-                  ? undefined
-                  : json(input.windowCenter),
-              overrides: json(input.overrides),
-              objects: json(input.objects),
-              sortOrder: (last?.sortOrder ?? -1) + 1,
-              version: nextObjectVersion(),
-            },
-          }),
-        );
+        // A map is made with its own layout (slice K, K7b; docs/course-layout.md §6 "A new map's layout"): the
+        // named template's page and sizes without its objects, or the page a new map of the event gets, with the
+        // input's overrides and objects on it. The template (else the auto template of the layout's key) is only
+        // the row's anchor; `overrides` and `objects` of the row stay empty.
+        return await ctx.db.$transaction(async (tx) => {
+          let layout: CourseMapLayout;
+          try {
+            layout = layoutOnPage(template ?? (await newMapPageFor(tx, ctx.event.id, course?.id ?? null)), input.kind, input.overrides, input.objects);
+          } catch (error) {
+            throw new TRPCError({ code: "BAD_REQUEST", message: `These values do not make a layout: ${whyUnreadable(error)}` });
+          }
+          const anchor = template ?? (await anchorFor(tx, ctx.event.id, layout)).template;
+          return parseMap(
+            await tx.courseMap.create({
+              data: {
+                eventId: ctx.event.id,
+                name: input.name ?? (input.kind === "all_controls" ? "All controls" : course?.name ?? "Map"),
+                kind: input.kind,
+                courseId: course?.id,
+                templateId: anchor.id,
+                layout: json(layout),
+                windowCenter: input.windowCenter === undefined || input.windowCenter === null ? undefined : json(input.windowCenter),
+                sortOrder: (last?.sortOrder ?? -1) + 1,
+                version: nextObjectVersion(),
+              },
+            }),
+          );
+        });
       } catch (error) {
         if (
           error instanceof Prisma.PrismaClientKnownRequestError &&
@@ -791,6 +796,11 @@ export const courseMapRouter = router({
         const legacyField = templateId !== undefined ? "templateId" : overrides !== undefined ? "overrides" : objects !== undefined ? "objects" : null;
         if (legacyField && isFlatRow(current)) {
           throw new TRPCError({ code: "CONFLICT", message: `This map has a layout of its own: ${legacyField} cannot be written. Save its layout instead.` });
+        }
+        // No write takes a map's template away (K7b; 11 §4 "the anchor rule"): an older map without one has
+        // nothing to be read from and could not print.
+        if (templateId === null) {
+          throw new TRPCError({ code: "PRECONDITION_FAILED", message: "A map's template is not removed: the map could not be read without it" });
         }
         return parseMap(
         await tx.courseMap.update({

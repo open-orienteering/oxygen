@@ -7,6 +7,7 @@
 import { test, expect, devices, type Page } from "@playwright/test";
 import { reseed } from "./helpers/reseed";
 import { cleanup, clickTab, editorReady, ensureCoursesAndMap, ensureFixtureFromDesktop, nameIdOf, openEditor, probeTemplate, selectCompetition, selectedCode, trpcCall } from "./helpers/editor";
+import { dropTemplate } from "./helpers/legacy-map";
 
 test.beforeAll(reseed);
 test.setTimeout(120_000);
@@ -83,7 +84,7 @@ test.describe("Editor URL (F31)", () => {
       await expect(page).toHaveURL(new RegExp(`/${nameId}/courses$`));
     } finally {
       await cleanup("courseMap.delete", { id: sheet.seq });
-      await cleanup("mapTemplate.delete", { id: template.seq });
+      await dropTemplate(template.seq);
     }
   });
 
@@ -178,7 +179,7 @@ test.describe("Editor URL (F31)", () => {
       await expect.poll(() => query(page)).toBe("mode=layout");
     } finally {
       await cleanup("courseMap.delete", { id: sheet.seq });
-      await cleanup("mapTemplate.delete", { id: template.seq });
+      await dropTemplate(template.seq);
     }
   });
 

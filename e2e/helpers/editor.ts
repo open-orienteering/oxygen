@@ -13,6 +13,7 @@ import { resolve } from "node:path";
 import { devices, expect, type Browser, type BrowserContext, type Locator, type Page, type TestInfo } from "@playwright/test";
 import { API_BASE as API } from "./api-base";
 import { trpcProcedures, waitForTrpc } from "./trpc";
+import { insertTemplate, dropTemplate } from "./legacy-map";
 
 type Pt = { x: number; y: number };
 
@@ -878,7 +879,7 @@ export async function ownObjectsOf<T = Record<string, unknown>>(seq: number): Pr
 
 /** An A4 portrait template at 1:10 000 with the given map frame (page mm). */
 export async function probeTemplate(name: string, frame: Frame = { x: 8, y: 8, width: 194, height: 281 }, printMarginMm = 3): Promise<{ seq: number }> {
-  return trpcCall<{ seq: number }>("mapTemplate.create", {
+  return insertTemplate({
     name: `${name} ${Date.now() % 100000}`, paper: "A4", orientation: "portrait", printScale: 10000, objects: [],
     settings: {
       printMarginMm, mapFrame: frame, description: { visible: false, x: 150, y: 12, cellSizeMm: 6 },
@@ -894,7 +895,7 @@ export async function allControlsSheet(): Promise<{ drop: () => Promise<void> }>
   return {
     drop: async () => {
       await cleanup("courseMap.delete", { id: sheet.seq });
-      await cleanup("mapTemplate.delete", { id: template.seq });
+      await dropTemplate(template.seq);
     },
   };
 }

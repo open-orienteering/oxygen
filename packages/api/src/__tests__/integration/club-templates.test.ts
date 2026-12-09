@@ -245,7 +245,7 @@ describe("`clubTemplate`: the library (K8a)", () => {
 
     // A write of the old library makes an old row and no new one.
     const before = await t.db.clubPageTemplate.count();
-    const template = await event.mapTemplate.create({ name: named("event template"), paper: "A4", orientation: "portrait", printScale: 10000, settings: defaultTemplateSettings({ width: 210, height: 297 }), objects: [] });
+    const template = await t.db.mapTemplate.create({ data: { eventId: t.eventId, name: named("event template"), printScale: 10000, settings: defaultTemplateSettings({ width: 210, height: 297 }), objects: [] } });
     const saved = await event.mapTemplate.saveToClub({ templateId: template.seq, name: named("saved the old way") });
     expect(await t.db.clubMapTemplate.count({ where: { name: named("saved the old way") } })).toBe(1);
     expect(await t.db.clubPageTemplate.count()).toBe(before);

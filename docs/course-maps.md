@@ -154,10 +154,14 @@ whole document, nothing inherited:
   `courseMap.update` refuses a new `templateId` on a flat row ("API").
 - The legacy columns of a flat row are frozen for the layout: the read
   rule does not read them, and `saveLayout`, `courseMap.update` and
-  *Recalculate* do not write them. Until K7b two paths still touch
-  them: `mapTemplate.applyToCourses` re-points `template_id` and
-  `mapTemplate.delete` nulls it. No screen calls either since K7a; the
-  API still serves them. (The web editor built its model from
+  *Recalculate* do not write them. Until K7b two paths still touched
+  them: `mapTemplate.applyToCourses` re-pointed `template_id` and
+  `mapTemplate.delete` nulled it. Since K7b the first refuses a course
+  that has a map with its own layout and the second refuses always
+  (`course-layout.md` §5 "The template writes"), so a flat row's anchor
+  is lost only to an older image or a restore, and `layout.autoSheets`
+  gives a course none of whose maps has one its anchors back
+  (`course-layout.md` §6). (The web editor built its model from
   `sheet.overrides`, `sheet.objects` and the template until K7a; now it
   reads the resolved document alone, `course-layout.md` §2. A fourth
   path, `autoSheets` copying a flat course sheet's frozen columns into a
@@ -170,9 +174,16 @@ whole document, nothing inherited:
   creates); `layout.loadTemplate` (K8b); and `layout-flatten` (K16a; the
   club's old templates by the same command, K16b; `course-layout.md` §6
   "Carrying existing rows over", `docs/migrations/2026-layout-model.md`),
-  which an operator runs once. **The creators still make legacy rows**
-  (`courseMap.create`, `autoSheets`, `setterMaps`,
-  `ensureAllControlsSheet`, `applyToCourses`) until K7b.
+  which an operator runs once. **Every creator writes it too** (K7b):
+  `courseMap.create`, `layout.autoSheets` (a course's first map, its
+  parts, the all-controls map), `layout.setterMaps` and
+  `mapTemplate.applyToCourses` make a row with its own layout and an
+  anchor, `overrides` `{}` and `objects` `[]`
+  (`course-layout.md` §6 "A new map's layout"); `autoSheets` also
+  stores the layout of an older part 1 when it adds a part, and of an
+  older map that has no template; *Recalculate* stores an older
+  all-controls or setter map's. No procedure makes a legacy row any
+  more: one is a row from before K7b's release.
 - **Off the cloud** (K4b) the column goes wherever the row goes, as it
   is: the venue checkout and the lease-time refresh carry it verbatim
   (a flat row arrives flat, a legacy row with SQL NULL), and the
@@ -197,6 +208,20 @@ form, a setter's props); `sheet-rows.test.ts` "the read rule…";
 column and its check; the reads; `saveLayout`'s whole-layout form;
 `courseMap.update` on a flat row; Recalculate and the setter-map writers);
 `integration/lease.test.ts` (the import with the column).
+
+Tests (K7b): `packages/shared/src/__tests__/new-layout.test.ts` (the
+most common layout's two votes and ties, what is taken, the turn, a
+setter map's page); `integration/flat-creators.test.ts` (every creator
+leaves a row with its own layout, an anchor and empty older columns;
+parts; rows without a template; Recalculate on an older map;
+`courseMap.create` and `applyToCourses`, its refusals and a course's
+setter maps left out of it; a made map's print job without its
+anchor's furniture; no existing map's print job changes, neither when
+nothing is made nor when maps are); `integration/course-maps.test.ts` (the four template writes
+refuse and write nothing; `applyToCourses` refused for a map with its
+own layout; `templateId: null` refused); `integration/layout-flatten.test.ts`
+(a course made through `layout.autoSheets` after a run draws the lifted
+furniture once).
 
 Tests (K4b): `packages/api/src/__tests__/snapshot-graphics.test.ts`
 (the images in `layout.objects`), `known-fields.test.ts` and
@@ -474,11 +499,28 @@ the CI runner only (`course-print.md` §9.4).
 
 Event-scoped tRPC routers:
 
-- `mapTemplate` — list, create, update, duplicate, delete, apply to courses,
-  save/load/delete club templates
+- `mapTemplate` — list, apply to courses, save/load/delete club
+  templates. `create`, `update`, `duplicate` and `delete` are refused
+  since K7b (`PRECONDITION_FAILED`, nothing read or written): an event's
+  templates are not edited any more (`course-layout.md` §5 "The template
+  writes"). `applyToCourses` gives a course without a map one with its
+  own layout on the template's page (`BAD_REQUEST` when the template
+  makes no layout a row may store), re-points a course's older maps,
+  and is `CONFLICT` as a whole when a named course has a map with its
+  own layout. It reads a course's maps only: a setter map made for the
+  course is neither re-pointed nor a reason to refuse.
 - `mapTemplate.list` returns `autoKey`, `isExtra`, `version` and
-  `sheetCount`; `update` takes an optional `baseVersion`
-  (`course-layout.md` §2)
+  `sheetCount`
+- `courseMap.create { name?, kind, courseId?, templateId?,
+  windowCenter?, overrides?, objects? }` makes a map **with its own
+  layout** (K7b; `course-layout.md` §6 "A new map's layout"): the
+  template's page and sizes without its objects, or without a template
+  the page a new map of the event gets, with the input's `overrides`
+  and `objects` resolved onto it. The answer is the row: `layout` set,
+  `overrides` `{}`, `objects` `[]`, `templateId` the template (else the
+  auto template of the layout's key) as its anchor. Values that make no
+  layout a row may store are `BAD_REQUEST`; a second all-controls map
+  is `CONFLICT`.
 - `layout` — `autoSheets { courseId?, allControls? }` (`allControls:
   true` also ensures the event's all-controls sheet; alone it runs only
   that part; the answer's `allControlsSheet` is its seq),
@@ -634,7 +676,10 @@ layout" in Data model). `courseMap.saveLayout` takes one of two inputs:
 - `courseMap.update` on a flat row refuses `templateId` (a value or
   null), `overrides` and `objects`, each with `CONFLICT` and a message
   naming the field; `name`, `sortOrder` and `windowCenter` are written as
-  before. On a legacy row nothing changes.
+  before. On a legacy row `overrides`, `objects` and another template
+  are written as before; `templateId: null` is refused
+  (`PRECONDITION_FAILED`, K7b: no write takes a map's template away),
+  and nothing of that call is written.
 - Both read the row's form inside the transaction, after the row lock
   (`SELECT … FOR UPDATE`), so a row made flat by another writer in
   between is seen.

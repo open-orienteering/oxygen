@@ -15,3 +15,4 @@ export * from "./resolve-layout.js";
 export * from "./resolve-sheet.js";
 export * from "./sheet-rows.js";
 export * from "./template.js";
+export * from "./new-layout.js";

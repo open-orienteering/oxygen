@@ -42,8 +42,9 @@ export const layoutRouter = router({
   // `saveAsTemplate`, `loadTemplate` (K8b; docs/course-layout.md §9).
   ...layoutTemplateProcedures,
   /**
-   * Ensure a course's first sheet on its key's auto template and its part
-   * sheets (`autoSheets`; no class sheets since K14); without `courseId`,
+   * Ensure a course's first map, made with its own layout (K7b;
+   * docs/course-layout.md §6 "A new map's layout"), and its part maps
+   * (`autoSheets`; no class sheets since K14); without `courseId`,
    * every course of the event (Export ▾ "all courses"). `allControls: true` also
    * ensures the event's all-controls sheet (`ensureAllControlsSheet`);
    * alone (`{ allControls: true }`) it runs only that part. Idempotent.
@@ -83,7 +84,7 @@ export const layoutRouter = router({
    * Setter maps (docs/course-layout.md §8; 08 §4.6, §6 `layout.setterMaps`):
    * the scope's — the event's, or with `courseId` that course's — setter
    * sheets replaced by `groups` sheets of geographically grouped controls,
-   * each on the A4 auto template fitted to its group. Regenerating replaces
+   * each with its own A4 layout fitted to its group (K7b). Regenerating replaces
    * them (edits on the old ones are lost).
    */
   setterMaps: coursesEditProcedure

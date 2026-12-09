@@ -209,6 +209,8 @@ test.describe("the Courses page and Layout mode (E-pages)", () => {
     await layoutReady(page);
     const scope = page.getByTestId("editor-layout-scope");
     await expect(scope).toHaveAttribute("data-sheet", String(sheetSeq), { timeout: 30_000 });
+    // K7b: the map *Create sheet* made is the map's own layout from its first row, not read from a template.
+    await expect(scope).toHaveAttribute("data-own", "true");
 
     // Rename the sheet: one courseMap.update with the sheet's token.
     const renamed = waitForTrpc(page, "courseMap.update");
@@ -377,14 +379,21 @@ test.describe("auto templates (docs/course-layout.md §5–§7)", () => {
     const png = "iVBORw0KGgoAAAANSUhEUgAAAAEAAAABCAYAAAAfFcSJAAAADUlEQVR42mP8z8BQDwAEhQGAhKmMIQAAAABJRU5ErkJggg==";
     const svgId = (await trpc<{ id: number }>("graphics.upload", { name: "g16-logo.svg", fileDataBase64: Buffer.from(svg).toString("base64") })).id;
     const pngId = (await trpc<{ id: number }>("graphics.upload", { name: "g16-logo.png", fileDataBase64: png })).id;
-    const sheets = (await (await page.request.get("/trpc/courseMap.list", { headers: { "x-competition-id": "itest" } })).json()) as { result: { data: { seq: number; courseId: number | null; kind: string }[] } };
-    const sheetSeq = sheets.result.data.find((m) => m.kind === "course" && m.courseId === courseId)!.seq;
-    await trpc("courseMap.update", {
+    const sheets = (await (await page.request.get("/trpc/courseMap.list", { headers: { "x-competition-id": "itest" } })).json()) as { result: { data: { seq: number; courseId: number | null; kind: string; layout: Record<string, unknown> | null }[] } };
+    const sheet = sheets.result.data.find((m) => m.kind === "course" && m.courseId === courseId)!;
+    const sheetSeq = sheet.seq;
+    // A made map has its own layout (K7b): its objects are saved with the whole layout.
+    expect(sheet.layout).not.toBeNull();
+    await trpc("courseMap.saveLayout", {
       id: sheetSeq,
-      objects: [
-        { id: "g16-svg", anchor: "page", kind: "image", graphicId: svgId, x: 12, y: 12, width: 30, height: 15 },
-        { id: "g16-png", anchor: "page", kind: "image", graphicId: pngId, x: 50, y: 12, width: 10, height: 10 },
-      ],
+      windowCenter: null,
+      layout: {
+        ...sheet.layout,
+        objects: [
+          { id: "g16-svg", anchor: "page", kind: "image", graphicId: svgId, x: 12, y: 12, width: 30, height: 15 },
+          { id: "g16-png", anchor: "page", kind: "image", graphicId: pngId, x: 50, y: 12, width: 10, height: 10 },
+        ],
+      },
     });
     requests.length = 0;
     const withLogos = await download(page, () => page.getByTestId(`export-course-${courseId}`).click());
@@ -520,14 +529,21 @@ test.describe("offline print: the job kept on the device (G17, course-print.md �
     const png = "iVBORw0KGgoAAAANSUhEUgAAAAEAAAABCAYAAAAfFcSJAAAADUlEQVR42mP8z8BQDwAEhQGAhKmMIQAAAABJRU5ErkJggg==";
     const svgId = (await trpc<{ id: number }>("graphics.upload", { name: "g17-logo.svg", fileDataBase64: Buffer.from(svg).toString("base64") })).id;
     const pngId = (await trpc<{ id: number }>("graphics.upload", { name: "g17-logo.png", fileDataBase64: png })).id;
-    const sheets = (await (await page.request.get("/trpc/courseMap.list", { headers: { "x-competition-id": "itest" } })).json()) as { result: { data: { seq: number; courseId: number | null; kind: string }[] } };
-    const sheetSeq = sheets.result.data.find((m) => m.kind === "course" && m.courseId === courseId)!.seq;
-    await trpc("courseMap.update", {
+    const sheets = (await (await page.request.get("/trpc/courseMap.list", { headers: { "x-competition-id": "itest" } })).json()) as { result: { data: { seq: number; courseId: number | null; kind: string; layout: Record<string, unknown> | null }[] } };
+    const sheet = sheets.result.data.find((m) => m.kind === "course" && m.courseId === courseId)!;
+    const sheetSeq = sheet.seq;
+    // A made map has its own layout (K7b): its objects are saved with the whole layout.
+    expect(sheet.layout).not.toBeNull();
+    await trpc("courseMap.saveLayout", {
       id: sheetSeq,
-      objects: [
-        { id: "g17-svg", anchor: "page", kind: "image", graphicId: svgId, x: 12, y: 12, width: 30, height: 15 },
-        { id: "g17-png", anchor: "page", kind: "image", graphicId: pngId, x: 50, y: 12, width: 10, height: 10 },
-      ],
+      windowCenter: null,
+      layout: {
+        ...sheet.layout,
+        objects: [
+          { id: "g17-svg", anchor: "page", kind: "image", graphicId: svgId, x: 12, y: 12, width: 30, height: 15 },
+          { id: "g17-png", anchor: "page", kind: "image", graphicId: pngId, x: 50, y: 12, width: 10, height: 10 },
+        ],
+      },
     });
 
     // Make maps available offline (the Courses page's export menu): every export's job, its graphics, the document.

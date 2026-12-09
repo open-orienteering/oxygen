@@ -55,14 +55,17 @@ beforeAll(async () => {
   // A second course whose template has sizes of its own (a 3 mm circle radius: 1.2 times the default).
   const own = await seedCourse("Egen");
   ownSeq = own.seq;
-  const template = await caller.mapTemplate.create({
-    name: "Own sizes", paper: "A4", orientation: "portrait", printScale: 7500, objects: [],
-    settings: {
-      printMarginMm: 3, mapFrame: { x: 8, y: 8, width: 194, height: 281 }, description: { visible: true, x: 150, y: 12, cellSizeMm: 6 },
-      appearance: { ...defaultMapAppearance, circleRadiusMm: 3 },
+  // An older map on that template, written as rows (K7b: no procedure makes a template or a map read from one).
+  const template = await t.db.mapTemplate.create({
+    data: {
+      eventId: t.eventId, name: "Own sizes", printScale: 7500, objects: [],
+      settings: {
+        printMarginMm: 3, mapFrame: { x: 8, y: 8, width: 194, height: 281 }, description: { visible: true, x: 150, y: 12, cellSizeMm: 6 },
+        appearance: { ...defaultMapAppearance, circleRadiusMm: 3 },
+      },
     },
   });
-  await caller.mapTemplate.applyToCourses({ templateId: template.seq, courseIds: [own.seq] });
+  await t.db.courseMap.create({ data: { eventId: t.eventId, name: own.name, kind: "course", courseId: own.id, templateId: template.id } });
 }, 120_000);
 
 afterAll(async () => {
