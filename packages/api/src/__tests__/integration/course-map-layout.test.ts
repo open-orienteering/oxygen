@@ -569,6 +569,12 @@ describe("Layout mode's first write of a legacy row, every shape (K7a)", () => {
     expect(drawn(before.all!)).toEqual([["furniture", "shared on all"]]);
     expect(drawn(before.plain!)).toEqual([["shared", "own"]]);
 
+    // Layout mode's read says how the document is drawn until then, and Show names whatever form the row has.
+    const read = async (s: number) => (({ under, controlNames }) => ({ under, controlNames }))((await call.courseMap.resolveSheet({ seq: s })).sheet!);
+    expect(await read(seq.blue)).toEqual({ under: 1, controlNames: false });
+    expect(await read(seq.plain)).toEqual({ under: 0, controlNames: false });
+    expect(await read(seq.setter)).toEqual({ under: 1, controlNames: true });
+
     for (const s of Object.values(seq)) {
       const was = await list(s);
       expect(was.layout).toBeNull();
@@ -582,6 +588,8 @@ describe("Layout mode's first write of a legacy row, every shape (K7a)", () => {
       expect((await list(s)).resolved, `map ${s}`).toEqual(resolved[s]);
     }
 
+    expect(await read(seq.blue)).toEqual({ under: 0, controlNames: false });
+    expect(await read(seq.setter)).toEqual({ under: 0, controlNames: true });
     const after = Object.fromEntries(await Promise.all(Object.entries(selections).map(async ([k, q]) => [k, await job(q)] as const)));
     // No template objects: the job is equal.
     expect(after.plain).toEqual(before.plain);

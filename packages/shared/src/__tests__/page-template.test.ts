@@ -8,6 +8,8 @@ import {
   pageTemplateOfSheet,
   type CourseMapLayout,
   getPaperDimensions,
+  layoutOnPaper,
+  standardDescriptionSpot,
   pageTemplateOfLegacy,
   pageTemplatePaperKey,
   pageTemplateSchema,
@@ -302,5 +304,51 @@ describe("a map's page as a template (`pageTemplateOfSheet`, K8b)", () => {
     expect(pageTemplateOfSheet(custom, [])).toMatchObject({ paper: "custom", paperWidthMm: 300, paperHeightMm: 200 });
     const round = applyPageTemplate(layout, pageTemplateOfSheet(layout, []), { mode: "replace", place: "own", newId: (() => { let n = 0; return () => `n${++n}`; })() }).layout;
     expect({ ...round, objects: round.objects.map((o) => ({ ...o, id: "" })) }).toEqual({ ...layout, objects: layout.objects.map((o) => ({ ...o, id: "" })) });
+  });
+});
+
+// Slice K, K7a (docs/course-layout.md §2 "Paper"): a map changes its own paper.
+describe("a layout on another paper (`layoutOnPaper`, K7a)", () => {
+  const layout: CourseMapLayout = courseMapLayoutSchema.parse({
+    paper: "A4", orientation: "portrait", printScale: 7500, printMarginMm: 5,
+    mapFrame: { x: 10, y: 30, width: 190, height: 250 }, description: { visible: false, x: 20, y: 40, cellSizeMm: 5 },
+    objects: [text("a", 180, 280)],
+  });
+
+  it("the same paper and orientation gives the layout itself", () => {
+    expect(layoutOnPaper(layout, { paper: "A4", orientation: "portrait" })).toBe(layout);
+    const custom = { ...layout, paper: "custom" as const, paperWidthMm: 300, paperHeightMm: 200 };
+    expect(layoutOnPaper(custom, { paper: "custom", orientation: "portrait", paperWidthMm: 300, paperHeightMm: 200 })).toBe(custom);
+  });
+
+  it("another paper: the frame is the standard one inside the margin, the block is on the standard spot; the rest stays", () => {
+    const a3 = layoutOnPaper(layout, { paper: "A3", orientation: "landscape" });
+    const page = getPaperDimensions("A3", "landscape");
+    expect(a3).toEqual({
+      ...layout, paper: "A3", orientation: "landscape",
+      mapFrame: { x: 5, y: 5, width: page.width - 10, height: page.height - 10 },
+      description: { visible: false, ...standardDescriptionSpot(page, 5), cellSizeMm: 5 },
+    });
+    // The objects are where they were: one off the new page is the map's validation issue, not moved here.
+    expect(a3.objects).toBe(layout.objects);
+    expect(courseMapLayoutSchema.parse(a3)).toEqual(a3);
+  });
+
+  it("turning the page is a paper change too", () => {
+    const turned = layoutOnPaper(layout, { paper: "A4", orientation: "landscape" });
+    expect(turned.mapFrame).toEqual({ x: 5, y: 5, width: 287, height: 200 });
+    expect(turned.description).toMatchObject({ x: 297 - 5 - 48, y: 9 });
+  });
+
+  it("a custom paper carries its sizes in; a standard paper drops them; a layout without sizes of its own stays without", () => {
+    const custom = layoutOnPaper(layout, { paper: "custom", orientation: "landscape", paperWidthMm: 300, paperHeightMm: 200 });
+    expect(custom).toMatchObject({ paper: "custom", paperWidthMm: 300, paperHeightMm: 200, mapFrame: { x: 5, y: 5, width: 290, height: 190 } });
+    const back = layoutOnPaper(custom, { paper: "A5", orientation: "portrait" });
+    expect(back).not.toHaveProperty("paperWidthMm");
+    expect(back).not.toHaveProperty("paperHeightMm");
+    expect(courseMapLayoutSchema.parse(back)).toEqual(back);
+    expect(back).not.toHaveProperty("appearance");
+    // A margin that leaves no page: the whole page, never a throw.
+    expect(layoutOnPaper({ ...layout, printMarginMm: 200 }, { paper: "A5", orientation: "portrait" }).mapFrame).toEqual({ x: 0, y: 0, width: 148, height: 210 });
   });
 });

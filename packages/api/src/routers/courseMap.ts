@@ -1,3 +1,4 @@
+import { randomUUID } from "node:crypto";
 import { TRPCError } from "@trpc/server";
 import {
   course,
@@ -36,7 +37,7 @@ import { z } from "zod";
 import { Prisma } from "../generated/prisma/client.js";
 import { getBaseMapInfoOrNull } from "../course-maps/map-source.js";
 import { setterUnassigned } from "../course-maps/auto-sheets.js";
-import { carriesShowNames } from "../course-maps/flatten.js";
+import { carriesShowNames, readRowLayoutOrWhy, writeFlatLayout } from "../course-maps/flatten.js";
 import { readEventOverprint } from "../course-maps/overprint.js";
 import { displayCode, publicControlId } from "../control-id.js";
 import { classesByCourse, loadScopeIds, nextObjectVersion, readCourseObjects, traceOutlines, withOutlines } from "../course-objects.js";
@@ -151,6 +152,14 @@ export interface EditorSheet {
     objects: CourseMapObject[];
     /** The map's own layout (K4a): on a flat row the document is this alone, and `overrides` / `objects` are not read. */
     layout: CourseMapLayout | null;
+    /** Show names as the map prints it (§8), whichever form the row has: a flat row's `props.controlNames`, a legacy row's override. False on any map but a setter's. */
+    controlNames: boolean;
+    /**
+     * On a legacy row, how many of `document.objects`, from the bottom, are its template's (they are drawn under
+     * the shared page objects, the row's own above them); 0 on a flat row. Layout mode edits the document as the
+     * map's own layout (K7a) and draws it in this order until its first write.
+     */
+    under: number;
   } | null;
   template: {
     seq: number;
@@ -570,6 +579,7 @@ export const courseMapRouter = router({
             ...siblings.map((s) => resolveMapLayout(sheetInputForMapRow({ ...s, ...variantOf, course: sheetRow.course }, rowCtx)).window),
           ];
           const parsed = parseMap(row);
+          const source = layoutSourceOfRow(row);
           return editorSheet("sheet", resolved, {
             sheet: {
               seq: row.seq,
@@ -584,6 +594,8 @@ export const courseMapRouter = router({
               overrides: parsed.overrides,
               objects: parsed.objects,
               layout: parsed.layout,
+              controlNames: row.kind === "setter" && source.overrides.controlNames === true,
+              under: isFlatRow(row) ? 0 : resolved.layout.document.objects.length - source.objects.length,
             },
             template: row.template,
             courseSeq: row.course?.seq ?? null,
@@ -897,6 +909,65 @@ export const courseMapRouter = router({
         });
       });
       return { ok: true as const, version: version.toString() };
+    }),
+
+  /**
+   * *Add a second layout* (K7a; docs/course-layout.md §6 "A second layout of a course"): a new map of the same
+   * course and part with a copy of the map's layout, each object under a new id, and the same window centre.
+   * The new row is flat, keeps the source's template as its anchor and sorts after the course's maps. A legacy
+   * source is made flat in the same transaction (its layout is what the copy is of), with a new token; its
+   * `template_id`, `overrides` and `objects` are not written. A course's own maps only: not *All controls*, a
+   * setter map or an old class row. Not an undo entry (as a map's create and delete).
+   */
+  addLayout: coursesEditProcedure
+    .input(z.object({
+      id: z.number().int().positive(),
+      /** The new map's name; without one, the course's name and the first free number. */
+      name: z.string().trim().min(1).max(120).optional(),
+      /** The source's `version` the client copies from; omitted: the row as it is. */
+      baseVersion: baseVersionSchema.optional(),
+    }))
+    .mutation(async ({ ctx, input }) => {
+      const map = await ctx.db.courseMap.findFirst({ where: { eventId: ctx.event.id, seq: input.id }, select: { id: true, seq: true } });
+      if (!map) notFound();
+      return ctx.db.$transaction(async (tx) => {
+        const rows = await tx.$queryRaw<{ version: bigint }[]>`
+          SELECT "version" FROM "oxygen"."course_maps" WHERE "id" = ${map.id}::uuid FOR UPDATE`;
+        const row = await tx.courseMap.findUniqueOrThrow({ where: { id: map.id }, include: { template: true, course: { select: { name: true } } } });
+        if (isFrozenMapRow(row)) throw frozenRow();
+        if (row.kind !== "course" || !row.courseId) throw new TRPCError({ code: "BAD_REQUEST", message: "Only a course's map takes a second layout" });
+        const now = rows[0]?.version ?? row.version;
+        if (input.baseVersion !== undefined && now !== BigInt(input.baseVersion)) {
+          const { template: _t, course: _c, ...plain } = row;
+          throw versionConflict({ kind: "sheet", id: map.seq, version: now.toString(), current: parseMap(plain), differing: null });
+        }
+        // The anchor rule (K4a): a row keeps a template until the legacy columns go.
+        if (!row.template) throw new TRPCError({ code: "PRECONDITION_FAILED", message: "No map template is assigned" });
+        const read = readRowLayoutOrWhy(row);
+        if (typeof read !== "object") throw new TRPCError({ code: "PRECONDITION_FAILED", message: "No map template is assigned" });
+        if ("unreadable" in read) throw new TRPCError({ code: "PRECONDITION_FAILED", message: `The map's layout cannot be read: ${read.unreadable}` });
+        const sourceVersion = isFlatRow(row) ? now : await writeFlatLayout(tx, row, read.layout);
+        const siblings = await tx.courseMap.findMany({ where: { eventId: ctx.event.id, courseId: row.courseId }, select: { name: true, sortOrder: true } });
+        const taken = new Set(siblings.map((s) => s.name));
+        const base = row.course?.name ?? row.name;
+        let name = input.name;
+        for (let i = Math.max(2, siblings.length + 1); name === undefined; i += 1) if (!taken.has(`${base} ${i}`)) name = `${base} ${i}`;
+        const made = await tx.courseMap.create({
+          data: {
+            eventId: ctx.event.id,
+            name,
+            kind: "course",
+            courseId: row.courseId,
+            sectionIndex: row.sectionIndex,
+            templateId: row.templateId,
+            windowCenter: row.windowCenter === null ? undefined : json(row.windowCenter),
+            layout: json(courseMapLayoutSchema.parse({ ...read.layout, objects: read.layout.objects.map((o) => ({ ...o, id: randomUUID() })) })),
+            sortOrder: Math.max(...siblings.map((s) => s.sortOrder)) + 1,
+            version: nextObjectVersion(),
+          },
+        });
+        return { seq: made.seq, version: made.version.toString(), source: { id: map.seq, version: sourceVersion.toString() } };
+      });
     }),
 
   delete: coursesEditProcedure
