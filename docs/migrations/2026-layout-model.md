@@ -114,18 +114,21 @@ reading rule. The conversion makes it a real row there:
   **This changes what an event sees:** an old template loaded into
   another event than the one its picture was uploaded to drew no picture
   there, and the converted template draws it in every event.
-- An old template that cannot be read (its stored values do not parse,
-  or it is larger than the library stores) is left and named, with what
-  it fails on. The run exits 1 while there is one. It never showed in
-  the new library and cannot be loaded there; delete it in the old
-  library (*Templates* of an event, club list) or leave it for the drop.
+- An old template that cannot be read (its stored values do not parse)
+  is left and named, with what it fails on. The run exits 1 while there
+  is one. Such a template never showed in the new library and cannot be
+  loaded there; delete it in the old library (*Templates* of an event,
+  club list) or leave it for the drop. Every template the new library
+  lists is converted, also one with more objects than the library takes
+  from a user (500): it stays as usable as it was.
 
 It writes new `club_page_templates` rows and the club copies in
 `graphics`. It never writes `club_map_templates`: the old library's own
 procedures still list, load and delete the old rows until the release
 that removes them (K17). Each old template is one transaction; one that
 fails is rolled back alone, named, and converted by the next run. A
-second run converts nothing twice.
+second run converts nothing twice. Two runs at the same time convert no
+template twice either: the later one names the template as failed.
 
 After the conversion the new library shows each template once, as the
 converted row; removing that row there removes the old row with it. The
@@ -159,12 +162,14 @@ On Cloud Run the database is reached through jobs
    dry run names every one, with the reason. `active_leases` lists venue
    boxes that hold an event (step 7). The club's lines:
    `club_old_templates` (how many old templates there are, converted and
-   still to convert), `club_name_taken` (old templates that will get the
-   `(old)` name), `club_payload_types` and `club_long_names` (some of
-   the rows that will be left as unreadable, or have their name cut) and
+   still to convert), `club_name_taken` (some of the old templates that
+   will get the `(old)` name: the dry run names every one),
+   `club_payload_types` and `club_long_names` (some of the rows that
+   will be left as unreadable, or have their name cut) and
    `club_images` (the images of the templates still to convert, by where
    their graphic lives; `event_graphics` is at most how many club
-   graphics the run adds, `event_graphic_bytes_at_most` their size).
+   graphics the run adds, `event_graphic_bytes_at_most` the size of
+   those graphics together).
 3. **Back up** the database (`docs/ops/backup-restore.md`).
 4. **Dry run**, and read it (next section):
 
@@ -177,7 +182,9 @@ On Cloud Run the database is reached through jobs
 
    The first is every live event and then the club's old templates; the
    second one event's maps only; the third the club's old templates
-   only. An event and the club together are refused (exit 2).
+   only. An event and the club together are refused (exit 2), and so is
+   `LAYOUT_FLATTEN_CLUB` with any value but `yes`: a mistyped value must
+   not run the events.
 
    `db-job.sh` prints the first 200 lines of the job's log. An instance
    with many events prints more: read the rest in Cloud Logging (the job
@@ -262,8 +269,8 @@ layout-flatten dry run: 1 event, nothing written, 0 failed, 0 maps unreadable
 | `unused templates with objects` | Templates no map is laid out with. They go with the old tables | Save one to the club's library first if it is worth keeping |
 | `still refused by the guard…` | What the release that stops reading the old columns will refuse to start on | Decide before that release (maps without a template that hold data, unreadable maps, class overrides, class maps) |
 
-After the events, one block for the club's old templates and its own
-summary line (with `--club`, only these):
+After the events and their summary line, one block for the club's old
+templates and its own summary line (with `--club`, only these):
 
 ```
 club templates (dry run)
@@ -281,7 +288,7 @@ layout-flatten club templates dry run: 3 to convert, nothing written, 0 failed, 
 | `renamed:` | The converted template gets another name than the old one: the library has a template of its name (it gets `(old)`), or the name had spaces at its ends or was longer than 120 characters | After the run, rename or delete the one that is not wanted |
 | `images of …:` | What happens to each image that is not a club graphic already: copied into the club's graphics, the club's same picture used, the same picture as another graphic (one copy), or missing and left out | Nothing; a missing image drew nothing before |
 | `left as it is:` | An old template that cannot be read, with what it fails on | Delete it in the old library, or leave it: it goes with the old table |
-| `FAILED, nothing of it was kept:` | A template's transaction failed (the run only): its name was taken, or it was removed or converted, since the run began, or the database refused | Run again |
+| `FAILED, nothing of it was kept:` | A template's transaction failed (the run only): its name was taken, it was removed or converted, or a graphic it draws was deleted, since the run began; another run converted it at the same time; or the database refused | Run again |
 
 Exit codes: 0, every event and every old template went through and
 could be read; 1, an event or a template failed, or a map or an old
@@ -353,6 +360,10 @@ compared before and after, picture by picture, read from the tables and
 not from the conversion's plan; the dry run writes nothing and plans
 what the run does; the old table is byte-equal; a second run converts
 nothing; a row whose name was taken, that was removed or converted, or
-whose graphic was deleted after the plan fails alone; `--club --dry-run`
-and the preflight are run as processes. The command is never run for
-real by the suite (the library is the database's, not an event's).
+whose graphic (an event's or the club's) was deleted after the plan
+fails alone, and a copy made for it is rolled back with it; a removal
+under way is waited for; two runs at once convert no row twice; a
+template of 501 objects is converted; the run works on a connection
+whose search path lacks the schema; `--club --dry-run`, the plain dry
+run and the preflight are run as processes. The command is never run
+for real by the suite (the library is the database's, not an event's).

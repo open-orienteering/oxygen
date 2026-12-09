@@ -10,9 +10,11 @@
 import { spawnSync } from "node:child_process";
 import { createHash, randomBytes } from "node:crypto";
 import { resolve } from "node:path";
+import { PrismaPg } from "@prisma/adapter-pg";
 import { afterAll, beforeAll, describe, expect, it } from "vitest";
 import { type ClubTemplateItem, type CourseMapObject, type PageTemplate, courseMapLayoutSchema, defaultMapAppearance } from "@oxygen/shared";
 import { applyClubConversion, convertLegacyClubTemplates, planClubConversion, readClubConversion } from "../../club-template-conversion.js";
+import { PrismaClient } from "../../generated/prisma/client.js";
 import { createTestEvent, disconnect, type TestEventContext } from "../helpers/test-db.js";
 import { makeCaller } from "../helpers/caller.js";
 
@@ -273,7 +275,7 @@ describe("convertLegacyClubTemplates (K16b)", () => {
     expect((await graphics()).filter((r) => r.eventId === null)).toHaveLength(3);
   });
 
-  it("a row that fails is rolled back alone, its graphic copy too; the next row makes the copy, and the next run converts the row", async () => {
+  it("a row that fails is left alone and the run goes on; the next row makes the copy it needs, and the next run converts the row", async () => {
     const a = await oldRow("Stale A", oldPayload([image("s1", g.e2Late)]));
     const b = await oldRow("Stale B", oldPayload([image("s2", g.e2Late)]));
     const c = await oldRow("Stale C");
@@ -321,6 +323,115 @@ describe("convertLegacyClubTemplates (K16b)", () => {
     expect(next.written).toEqual({ templates: 1, graphics: 0 });
     expect(((await twinOf(a.id))!.payload as unknown as PageTemplate).objects).toEqual([]);
   });
+  it("a copy made for a row that then fails is rolled back with it: no picture is left in the club's graphics for nothing", async () => {
+    const [first, second] = [randomBytes(21), randomBytes(22)];
+    const mk = async (name: string, data: Buffer) => Number((await e1.db.graphic.create({ data: { eventId: e2.eventId, name: named(name), mime: "image/png", data, sizeBytes: data.length, widthPx: 1, heightPx: 1 } })).id);
+    const [g1, g2] = [await mk("first", first), await mk("second", second)];
+    const a = await oldRow("Two A", oldPayload([image("t1", g1), image("t2", g2)]));
+    const b = await oldRow("Two B", oldPayload([image("t3", g1)]));
+    const plan = planClubConversion(await readClubConversion(e1.db, [a.id, b.id]));
+    expect(plan.copies).toEqual([g1, g2]);
+    // The first row copies the first picture, then finds the second gone.
+    await e1.db.graphic.delete({ where: { id: BigInt(g2) } });
+    const out = await applyClubConversion(e1.db, plan);
+    expect(out).toEqual({ written: { templates: 1, graphics: 1 }, failed: [{ id: a.id, name: a.name, error: `graphic ${g2} was deleted since the run began` }] });
+    const copies = (await graphics()).filter((r) => r.eventId === null && sha(r.data) === sha(first));
+    expect(copies).toHaveLength(1);
+    // The one copy is the second row's own: the first row's went with its transaction.
+    expect(((await twinOf(b.id))!.payload as unknown as PageTemplate).objects).toEqual([image("t3", Number(copies[0]!.id))]);
+  });
+
+  it("a club graphic the plan counted on, deleted since, fails the row: no template is stored that names a graphic that is gone while the event still has the picture", async () => {
+    const bytes = randomBytes(27);
+    const mk = async (eventId: bigint | null, name: string) => Number((await e1.db.graphic.create({ data: { eventId, name: named(name), mime: "image/png", data: bytes, sizeBytes: bytes.length, widthPx: 1, heightPx: 1 } })).id);
+    const [club, own] = [await mk(null, "club twin"), await mk(e1.eventId, "its picture")];
+    const a = await oldRow("Twin gone", oldPayload([image("w1", own)]));
+    const plan = planClubConversion(await readClubConversion(e1.db, [a.id]));
+    expect(plan.rows[0]!.images).toEqual([{ graphicId: own, objects: 1, to: "twin", clubId: club }]);
+    await e1.db.graphic.delete({ where: { id: BigInt(club) } });
+    expect(await applyClubConversion(e1.db, plan)).toEqual({ written: { templates: 0, graphics: 0 }, failed: [{ id: a.id, name: a.name, error: `club graphic ${club} was deleted since the run began` }] });
+    expect(await twinOf(a.id)).toBeNull();
+    // The next run copies the event's picture.
+    const next = await convertLegacyClubTemplates(e1.db, { dryRun: false, ids: [a.id] });
+    expect(next.written).toEqual({ templates: 1, graphics: 1 });
+  });
+
+  it("the old row is held while it is converted: a removal under way is waited for, and the row then fails as removed", async () => {
+    const a = await oldRow("Held");
+    const plan = planClubConversion(await readClubConversion(e1.db, [a.id]));
+    let started!: () => void;
+    let release!: () => void;
+    const begun = new Promise<void>((r) => (started = r));
+    const gate = new Promise<void>((r) => (release = r));
+    const removing = e1.db.$transaction(async (tx) => {
+      await tx.clubMapTemplate.delete({ where: { id: a.id } });
+      started();
+      await gate;
+    }, { timeout: 20_000 });
+    await begun;
+    let settled = false;
+    const applying = applyClubConversion(e1.db, plan).then((out) => {
+      settled = true;
+      return out;
+    });
+    await new Promise((r) => setTimeout(r, 500));
+    // Without the lock the row would still be seen (the removal is not committed) and a twin made of a row that is then gone.
+    expect(settled).toBe(false);
+    release();
+    await removing;
+    expect(await applying).toEqual({ written: { templates: 0, graphics: 0 }, failed: [{ id: a.id, name: a.name, error: "the old template was removed since the run began" }] });
+    expect(await twinOf(a.id)).toBeNull();
+  });
+
+  it("two runs at once convert no row twice; the one that loses a row names it in a line", async () => {
+    const bytes = randomBytes(29);
+    const pic = Number((await e1.db.graphic.create({ data: { eventId: e2.eventId, name: named("raced"), mime: "image/png", data: bytes, sizeBytes: bytes.length, widthPx: 1, heightPx: 1 } })).id);
+    const rows = [];
+    for (let i = 0; i < 6; i++) rows.push(await oldRow(`Raced ${i}`, oldPayload([image("r", pic)])));
+    const own = rows.map((r) => r.id);
+    const runs = await Promise.all([convertLegacyClubTemplates(e1.db, { dryRun: false, ids: own }), convertLegacyClubTemplates(e1.db, { dryRun: false, ids: own })]);
+    expect(runs[0].written.templates + runs[1].written.templates).toBe(6);
+    expect(await e1.db.clubPageTemplate.count({ where: { legacyId: { in: own } } })).toBe(6);
+    const failed = runs.flatMap((r) => r.failed);
+    expect(failed.length).toBe(runs[0].plan.rows.length + runs[1].plan.rows.length - 6);
+    for (const f of failed) {
+      expect(f.error).not.toContain("\n");
+      expect(f.error).toMatch(/since the run began|by another run at the same time/);
+    }
+    // Every converted template names a club graphic that holds the picture (each run may have made its own copy).
+    const club = (await graphics()).filter((r) => r.eventId === null && sha(r.data) === sha(bytes)).map((r) => Number(r.id));
+    expect(club.length).toBeGreaterThanOrEqual(1);
+    expect(club.length).toBe(runs[0].written.graphics + runs[1].written.graphics);
+    for (const id of own) expect(club).toContain((((await twinOf(id))!.payload as unknown as PageTemplate).objects[0] as { graphicId: number }).graphicId);
+  });
+
+  it("a template larger than a caller may send is converted: the library listed and loaded it before, and does after", async () => {
+    const a = await oldRow("Large", oldPayload(Array.from({ length: 501 }, (_, i) => text(`t${i}`, `${i}`))));
+    const was = mine(await library.clubTemplate.list()).find((i) => i.ref.source === "legacy" && i.ref.id === String(a.id))!;
+    expect(was.template.objects).toHaveLength(501);
+    const run = await convertLegacyClubTemplates(e1.db, { dryRun: false, ids: [a.id] });
+    expect(run).toMatchObject({ failed: [], unreadable: 0, written: { templates: 1, graphics: 0 } });
+    const now = mine(await library.clubTemplate.list()).filter((i) => i.name === a.name);
+    expect(now.map((i) => i.ref.source)).toEqual(["club"]);
+    expect(now[0]!.template).toEqual(was.template);
+    const page = await loaded(e1, inE1, now[0]!.ref);
+    expect(page.page.objects).toHaveLength(501);
+  });
+
+  it("the run names its tables with their schema: a connection whose search path does not hold it converts as well", async () => {
+    const url = new URL(process.env.DATABASE_URL!);
+    url.searchParams.set("options", "-c search_path=public");
+    const elsewhere = new PrismaClient({ adapter: new PrismaPg({ connectionString: url.toString(), max: 2 }) });
+    try {
+      expect(await elsewhere.$queryRaw<{ search_path: string }[]>`SHOW search_path`).toEqual([{ search_path: "public" }]);
+      const a = await oldRow("Elsewhere");
+      const run = await convertLegacyClubTemplates(elsewhere, { dryRun: false, ids: [a.id] });
+      expect(run).toMatchObject({ failed: [], written: { templates: 1, graphics: 0 } });
+      expect((await twinOf(a.id))?.name).toBe(a.name);
+    } finally {
+      await elsewhere.$disconnect();
+    }
+  });
 });
 
 describe("`layout-flatten --club` and the preflight's club lines (K16b)", () => {
@@ -346,6 +457,20 @@ describe("`layout-flatten --club` and the preflight's club lines (K16b)", () => 
     expect(await oldTable()).toEqual(table);
   }, 60_000);
 
+  it("without a flag the dry run is the events and then the club's old templates, each with its summary line; with --event the club is not run", () => {
+    const run = cli("--dry-run");
+    // This file's row that cannot be read is still there.
+    expect(run.status).toBe(1);
+    const at = (start: string) => run.lines.findIndex((l) => l.startsWith(start));
+    expect(at(`event ${e1.nameId} `)).toBeGreaterThanOrEqual(0);
+    expect(at("layout-flatten dry run: ")).toBeGreaterThan(at(`event ${e1.nameId} `));
+    expect(at("club templates (dry run)")).toBe(at("layout-flatten dry run: ") + 1);
+    expect(run.lines.at(-1)).toMatch(/^layout-flatten club templates dry run: /);
+    const one = cli("--event", e1.nameId, "--dry-run");
+    expect(one.lines.some((l) => l.startsWith("club templates"))).toBe(false);
+    expect(one.lines.at(-1)).toMatch(/^layout-flatten dry run: 1 event, /);
+  }, 180_000);
+
   it("refuses --club with --event, and a venue box", () => {
     const both = cli("--club", "--event", e1.nameId, "--dry-run");
     expect(both.status).toBe(2);
@@ -356,6 +481,18 @@ describe("`layout-flatten --club` and the preflight's club lines (K16b)", () => 
 
   it("the preflight counts the old templates, names a taken name and a payload of the wrong type, and counts the images by where their graphic lives", async () => {
     await oldRow("Typed", [1, 2]);
+    const long = await oldRow("x".repeat(130));
+    // Two pictures of one size, in two events, each drawn twice: two graphics to copy, and their sizes added.
+    const mk = async (ctx: TestEventContext, name: string) => Number((await e1.db.graphic.create({ data: { eventId: ctx.eventId, name: named(name), mime: "image/png", data: randomBytes(7919), sizeBytes: 7919, widthPx: 1, heightPx: 1 } })).id);
+    const [p1, p2] = [await mk(e1, "same size 1"), await mk(e2, "same size 2")];
+    await oldRow("Sized", oldPayload([image("z1", p1), image("z2", p2), image("z3", p1), image("z4", p2)]));
+    const numberOf = async (sql: string) => Number((await e1.db.$queryRawUnsafe<{ n: bigint }[]>(sql))[0]!.n);
+    // What the run would copy, counted another way: the event graphics the unconverted old templates' images name.
+    const toCopy = `SELECT DISTINCT g.id, g.size_bytes FROM oxygen.graphics g WHERE g.event_id IS NOT NULL AND EXISTS (
+        SELECT 1 FROM oxygen.club_map_templates t, jsonb_array_elements(CASE WHEN jsonb_typeof(t.payload->'objects') = 'array' THEN t.payload->'objects' ELSE '[]'::jsonb END) o
+        WHERE o->>'kind' = 'image' AND o->>'graphicId' = g.id::text AND NOT EXISTS (SELECT 1 FROM oxygen.club_page_templates p WHERE p.legacy_id = t.id))`;
+    const expected = { graphics: await numberOf(`SELECT count(*) AS n FROM (${toCopy}) d`), bytes: await numberOf(`SELECT coalesce(sum(size_bytes), 0) AS n FROM (${toCopy}) d`) };
+    expect(expected.graphics).toBeGreaterThanOrEqual(2);
     await e1.db.clubPageTemplate.create({ data: { name: named("Named twice"), payload: { paper: "A4", orientation: "portrait", objects: [] } } });
     const twice = await oldRow("Named twice");
     const run = spawn("node", [resolve(api, "../../scripts/gcp/jobs/layout-flatten-preflight.js")]);
@@ -368,9 +505,13 @@ describe("`layout-flatten --club` and the preflight's club lines (K16b)", () => 
     expect(count!.to_convert).toBeGreaterThanOrEqual(3);
     expect(rowsOf<{ id: string; name: string }>("club_name_taken").filter((r) => r.name.includes(suffix))).toEqual([{ id: String(twice.id), name: twice.name }]);
     expect(rowsOf<{ name: string; payload: string }>("club_payload_types").filter((r) => r.name.includes(suffix))).toEqual([expect.objectContaining({ name: named("Typed"), payload: "array" })]);
-    const [images] = rowsOf<{ the_clubs: number; an_events: number; event_graphics: number; missing: number }>("club_images");
-    // The row "Cli" above: an event's graphic and a missing one.
-    expect(images!.an_events).toBeGreaterThanOrEqual(1);
+    expect(rowsOf<{ id: string; length: number }>("club_long_names")).toContainEqual({ id: String(long.id), length: long.name.length });
+    const [images] = rowsOf<{ the_clubs: number; an_events: number; event_graphics: number; event_graphic_bytes_at_most: string; missing: number }>("club_images");
+    // The row "Cli" above: an event's graphic and a missing one. "Sized": four images of two graphics.
+    expect(images!.an_events).toBeGreaterThanOrEqual(5);
     expect(images!.missing).toBeGreaterThanOrEqual(1);
+    expect(images!.event_graphics).toBe(expected.graphics);
+    expect(Number(images!.event_graphic_bytes_at_most)).toBe(expected.bytes);
+    expect(expected.bytes).toBeGreaterThanOrEqual(2 * 7919);
   }, 60_000);
 });

@@ -2,6 +2,9 @@
  * `layout-flatten`'s arguments and what it prints (slice K, K16a; docs/migrations/2026-layout-model.md "Reading
  * the dry run"): the pure half of the CLI.
  */
+import { spawnSync } from "node:child_process";
+import { tmpdir } from "node:os";
+import { resolve } from "node:path";
 import { describe, expect, it } from "vitest";
 import type { FlattenEventReport, FlattenRun } from "../course-maps/flatten-run.js";
 import type { ClubConversionRun } from "../club-template-conversion.js";
@@ -174,5 +177,27 @@ describe("what layout-flatten prints for the club's old templates (K16b)", () =>
     expect(flattenExitCode(events, club({ unreadable: 0, failed: [{ id: 4n, name: "Standard", error: "x" }] }))).toBe(1);
     expect(flattenExitCode({ failed: 1, unreadable: 0 }, club({ unreadable: 0 }))).toBe(1);
     expect(flattenExitCode(events, null)).toBe(0);
+  });
+});
+
+describe("the job script `scripts/gcp/jobs/layout-flatten.js` (K16b)", () => {
+  const job = (env: Record<string, string>) => spawnSync(process.execPath, [resolve(__dirname, "../../../../scripts/gcp/jobs/layout-flatten.js")], { cwd: tmpdir(), env: { PATH: process.env.PATH ?? "", ...env }, encoding: "utf8" });
+
+  it("refuses LAYOUT_FLATTEN_CLUB with any value but \"yes\" before it runs anything: a mistyped value would run the events too", () => {
+    for (const value of ["true", "1", "YES", "no"]) {
+      const run = job({ LAYOUT_FLATTEN_CLUB: value, LAYOUT_FLATTEN_WRITE: "yes" });
+      expect(run.status).toBe(2);
+      expect(run.stderr).toContain('LAYOUT_FLATTEN_CLUB must be "yes" or not set');
+      // The command line it would have run is printed first when it runs anything.
+      expect(run.stdout).toBe("");
+    }
+  });
+
+  it("passes --club for \"yes\", and --dry-run unless LAYOUT_FLATTEN_WRITE is \"yes\"", () => {
+    // In an empty directory there is no dist/cli to run: the line it prints is what it asked for.
+    expect(job({ LAYOUT_FLATTEN_CLUB: "yes" }).stdout.split("\n")[0]).toBe("layout-flatten --club --dry-run");
+    expect(job({ LAYOUT_FLATTEN_CLUB: "yes", LAYOUT_FLATTEN_WRITE: "true" }).stdout.split("\n")[0]).toBe("layout-flatten --club --dry-run");
+    expect(job({ LAYOUT_FLATTEN_CLUB: "", LAYOUT_FLATTEN_EVENT: "vinterserien" }).stdout.split("\n")[0]).toBe("layout-flatten --event vinterserien --dry-run");
+    expect(job({ LAYOUT_FLATTEN_CLUB: "yes", LAYOUT_FLATTEN_WRITE: "yes" }).stdout.split("\n")[0]).toBe("layout-flatten --club");
   });
 });

@@ -56,15 +56,22 @@ describe("planClubConversion: which old templates become club templates, and the
     expect(plan.rows[1]!.newName).toBe(`${"x".repeat(114)} (old)`);
     expect(plan.rows[1]!.newName).toHaveLength(120);
     expect(plan.rows[2]!.newName).toBe("Rak");
+    // Never cut inside a character: the name ends before a character that does not fit whole.
+    const emoji = planClubConversion(input({ old: [old(`${"y".repeat(119)}🗺️`)] })).rows[0]!.newName!;
+    expect(emoji).toBe("y".repeat(119));
+    // A blank name (no API wrote one) becomes one the library holds.
+    expect(planClubConversion(input({ old: [old("   "), old("")], clubNames: ["Template"] })).rows.map((p) => [p.newName, p.nameTaken])).toEqual([["Template (old)", true], ["Template (old 2)", true]]);
   });
 
-  it("a payload that does not read as a page template, or that the library could not store, is left and named with what it fails on", () => {
+  it("a payload that does not read as a page template is left and named with what it fails on; every row the library lists is converted, a large one too", () => {
     const broken = { ...old("Trasig"), payload: { paper: "A9" } };
+    // More objects than `create` takes from a caller: the library lists and loads this old template today.
     const many = old("Stor", Array.from({ length: 501 }, (_, i) => text(`t${i}`)));
     const plan = planClubConversion(input({ old: [broken, many, old("Hel")] }));
-    expect(plan.rows.map((p) => [p.name, p.form])).toEqual([["Trasig", "unreadable"], ["Stor", "unreadable"], ["Hel", "convert"]]);
+    expect(plan.rows.map((p) => [p.name, p.form])).toEqual([["Trasig", "unreadable"], ["Stor", "convert"], ["Hel", "convert"]]);
     expect(plan.rows[0]!.why).toMatch(/paper/);
-    expect(plan.rows[1]!.why).toMatch(/at most 500 objects/);
+    expect(plan.rows[1]!.template).toEqual(pageTemplateOfLegacy(many.payload));
+    expect(plan.rows[1]!.template!.objects).toHaveLength(501);
     expect(plan.rows[0]).not.toHaveProperty("template");
     // An unreadable row takes no name.
     expect(planClubConversion(input({ old: [{ ...old("Hel"), payload: 3 }, old("Hel")] })).rows.map((p) => p.newName)).toEqual([undefined, "Hel"]);

@@ -10,9 +10,9 @@
  * out. The old table is never written: the old library's procedures read it until K17.
  */
 import { createHash } from "node:crypto";
-import { type CourseMapObject, type PageTemplate, readLegacyPageTemplate } from "@oxygen/shared";
-import type { Prisma, PrismaClient } from "./generated/prisma/client.js";
-import { MAX_TEMPLATE_NAME, storedTemplateSchema, templateGraphicIds } from "./club-templates.js";
+import { type CourseMapObject, type PageTemplate, pageTemplateSchema, readLegacyPageTemplate } from "@oxygen/shared";
+import { Prisma, type PrismaClient } from "./generated/prisma/client.js";
+import { MAX_TEMPLATE_NAME, templateGraphicIds } from "./club-templates.js";
 import { whyUnreadable } from "./unreadable.js";
 
 /** A graphic as the plan reads it: whose it is, and what tells two of the same picture apart from two pictures. */
@@ -72,10 +72,22 @@ export interface ClubConversionPlan {
   copies: number[];
 }
 
-/** The old name as the library holds one: no spaces at the ends, at most `MAX_TEMPLATE_NAME` characters. */
-const fit = (name: string, room = MAX_TEMPLATE_NAME) => name.trim().slice(0, room).trim();
+/**
+ * The old name as the library holds one: no spaces at the ends, at most `MAX_TEMPLATE_NAME` characters (as the
+ * library counts them: UTF-16 units), never cut inside a character.
+ */
+const fit = (name: string, room = MAX_TEMPLATE_NAME) =>
+  name
+    .trim()
+    .slice(0, room)
+    .replace(/[\uD800-\uDBFF]$/, "")
+    .trim();
 
-/** The name a converted row gets: its own when free, else "<name> (old)", "(old 2)", … cut to fit. */
+/**
+ * The name a converted row gets: its own when free, else "<name> (old)", "(old 2)", … cut to fit. An old name
+ * that is blank (the old library never wrote one; a row edited by hand) is "Template": the library holds no
+ * blank name.
+ */
 function freeName(name: string, taken: Set<string>): { newName: string; nameTaken?: true } {
   const own = fit(name) || "Template";
   if (!taken.has(own)) return { newName: own };
@@ -89,13 +101,15 @@ function freeName(name: string, taken: Set<string>): { newName: string; nameTake
 /**
  * What the conversion does (pure): rows in, what to write out.
  *
- * - An old row that reads as a page template, within what the library stores, becomes a club template. Nothing
- *   is skipped for looking like a template the library has, and nothing in the library is adopted: a copy made
- *   by hand (`clubTemplate.duplicate`) is left alone and the old row is converted beside it.
+ * - An old row that reads as a page template becomes a club template: every row the library lists today
+ *   (`pageTemplateOfLegacy`), also one larger than `create` and `update` would take (their bounds are for what
+ *   a caller sends; this is the club's own stored template, listed and loaded whole already). Nothing is
+ *   skipped for looking like a template the library has, and nothing in the library is adopted: a copy made by
+ *   hand (`clubTemplate.duplicate`) is left alone and the old row is converted beside it.
  * - Its name is the old name; when the library has that name, "<name> (old)", then "(old 2)", and so on.
  *   Names are compared as written (the table's unique index).
  * - Each image: see `ImagePlan`.
- * - A row that does not read, or that the library could not store, is left and named.
+ * - A row that does not read (it is not listed today either) is left and named.
  */
 export function planClubConversion(input: ClubConversionInput): ClubConversionPlan {
   const taken = new Set(input.clubNames);
@@ -112,12 +126,11 @@ export function planClubConversion(input: ClubConversionInput): ClubConversionPl
   for (const old of input.old) {
     const base = { id: old.id, name: old.name };
     const read = readLegacyPageTemplate(old.payload);
-    const stored = read.success ? storedTemplateSchema.safeParse(read.data) : read;
-    if (!stored.success) {
-      rows.push({ ...base, form: "unreadable", why: whyUnreadable(stored.error) });
+    if (!read.success) {
+      rows.push({ ...base, form: "unreadable", why: whyUnreadable(read.error) });
       continue;
     }
-    const template = stored.data;
+    const template = read.data;
     const counts = new Map<number, number>();
     for (const o of template.objects) if (o.kind === "image") counts.set(o.graphicId, (counts.get(o.graphicId) ?? 0) + 1);
     const images = templateGraphicIds(template).map((graphicId): ImagePlan => {
@@ -200,11 +213,23 @@ export async function readClubConversion(db: PrismaClient | Prisma.TransactionCl
   return { old, converted: all.length - old.length, clubNames, graphics };
 }
 
+/** A row's transaction may copy several pictures of up to 16 MB each; Prisma's default of 5 s is for a request. */
+const ROW_TX = { timeout: 120_000, maxWait: 30_000 };
+
+/** Why a row's transaction failed, in a line: the report is read in a job's log. */
+function failure(error: unknown): string {
+  if (error instanceof Prisma.PrismaClientKnownRequestError && error.code === "P2002") return "the old template was converted, or its name taken, by another run at the same time";
+  const text = error instanceof Error ? error.message : String(error);
+  // A Prisma error's message is a source excerpt and then the reason: the last line that says something.
+  return text.split("\n").map((l) => l.trim()).filter(Boolean).at(-1) ?? "unknown error";
+}
+
 /**
  * Carries a plan out. Each old row is one transaction: the club copies of its images that are not made yet,
  * then the club template with `legacy_id`. A row that fails is rolled back whole (a copy made for it too: the
  * next row that draws the picture makes it) and reported, and the run goes on. A row that was converted or
- * removed since the plan was made fails by name; the next run reads the rows afresh.
+ * removed since the plan was made, whose name was taken or one of whose graphics was deleted, fails by that;
+ * the next run reads the rows afresh.
  */
 export async function applyClubConversion(db: PrismaClient, plan: ClubConversionPlan): Promise<Pick<ClubConversionRun, "failed" | "written">> {
   const out: Pick<ClubConversionRun, "failed" | "written"> = { failed: [], written: { templates: 0, graphics: 0 } };
@@ -214,8 +239,8 @@ export async function applyClubConversion(db: PrismaClient, plan: ClubConversion
     if (row.form !== "convert") continue;
     try {
       const made = await db.$transaction(async (tx) => {
-        // The old row is held against a removal until the twin is in.
-        const held = await tx.$queryRaw<{ id: bigint }[]>`SELECT id FROM club_map_templates WHERE id = ${row.id} FOR KEY SHARE`;
+        // The old row is held against a removal until the twin is in: a delete of it waits, one under way is waited for.
+        const held = await tx.$queryRaw<{ id: bigint }[]>`SELECT "id" FROM "oxygen"."club_map_templates" WHERE "id" = ${row.id} FOR KEY SHARE`;
         if (held.length === 0) throw new Error("the old template was removed since the run began");
         if (await tx.clubPageTemplate.findUnique({ where: { legacyId: row.id }, select: { id: true } })) throw new Error("the old template was converted since the run began");
         if (await tx.clubPageTemplate.findUnique({ where: { name: row.newName! }, select: { id: true } })) throw new Error(`the name "${row.newName}" was taken since the run began`);
@@ -227,16 +252,22 @@ export async function applyClubConversion(db: PrismaClient, plan: ClubConversion
           const copy = await tx.graphic.create({ data: { eventId: null, ...source }, select: { id: true } });
           fresh.set(image.of, Number(copy.id));
         }
-        const objects = convertedObjects(row.template!, row.images!, new Map([...copyOf, ...fresh]));
-        const payload = storedTemplateSchema.parse({ ...row.template!, objects });
+        const copies = new Map([...copyOf, ...fresh]);
+        const objects = convertedObjects(row.template!, row.images!, copies);
+        // Every club graphic the template names is still there: one the plan counted on, or a copy an earlier row made.
+        const club = templateGraphicIds({ objects });
+        const there = new Set((await tx.graphic.findMany({ where: { id: { in: club.map((id) => BigInt(id)) }, eventId: null }, select: { id: true } })).map((g) => Number(g.id)));
+        const lost = club.find((id) => !there.has(id));
+        if (lost !== undefined) throw new Error(`club graphic ${lost} was deleted since the run began`);
+        const payload = pageTemplateSchema.parse({ ...row.template!, objects });
         await tx.clubPageTemplate.create({ data: { name: row.newName!, payload: json(payload), legacyId: row.id, createdBy: row.uploadedBy ?? null } });
         return fresh;
-      });
+      }, ROW_TX);
       for (const [from, to] of made) copyOf.set(from, to);
       out.written.templates++;
       out.written.graphics += made.size;
     } catch (error) {
-      out.failed.push({ id: row.id, name: row.name, error: error instanceof Error ? error.message : String(error) });
+      out.failed.push({ id: row.id, name: row.name, error: failure(error) });
     }
   }
   return out;

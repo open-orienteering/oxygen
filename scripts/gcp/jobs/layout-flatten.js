@@ -12,7 +12,13 @@
 const { spawnSync } = require("node:child_process");
 const args = [];
 if (process.env.LAYOUT_FLATTEN_EVENT) args.push("--event", process.env.LAYOUT_FLATTEN_EVENT);
-if (process.env.LAYOUT_FLATTEN_CLUB === "yes") args.push("--club");
+// "yes" or not set: any other value would have run the events too, for real with LAYOUT_FLATTEN_WRITE.
+const club = process.env.LAYOUT_FLATTEN_CLUB;
+if (club !== undefined && club !== "" && club !== "yes") {
+  console.error('LAYOUT_FLATTEN_CLUB must be "yes" or not set; nothing was run');
+  process.exit(2);
+}
+if (club === "yes") args.push("--club");
 if (process.env.LAYOUT_FLATTEN_WRITE !== "yes") args.push("--dry-run");
 console.log("layout-flatten " + args.join(" "));
 const run = spawnSync(process.execPath, ["dist/cli/layout-flatten.js", ...args], { stdio: "inherit", env: process.env });

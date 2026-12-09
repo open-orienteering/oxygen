@@ -56,9 +56,12 @@ const run = args.club
         for (const line of formatFlattenEvent(report)) console.log(line);
       },
     });
-const club = args.event ? null : await convertLegacyClubTemplates(db, { dryRun: args.dryRun });
-if (club) for (const line of formatClubConversion(club)) console.log(line);
+// The events' summary before the club's half: a real run of the events is on record whatever the club's half does.
 if (run) console.log(formatFlattenSummary(run, args.dryRun));
-if (club) console.log(formatClubSummary(club));
+const club = args.event ? null : await convertLegacyClubTemplates(db, { dryRun: args.dryRun });
+if (club) {
+  for (const line of formatClubConversion(club)) console.log(line);
+  console.log(formatClubSummary(club));
+}
 await db.$disconnect();
 process.exit(flattenExitCode(run, club));
