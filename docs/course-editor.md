@@ -1784,6 +1784,9 @@ keeps the memory copy (this tab still pastes). The keys work with `V`, in
 Course mode, for a setter who may edit, on `keydown` only (no context-menu
 item yet); a held key does not repeat. Copy and cut leave a text selection on the page to the browser. A stored entry a paste could not read (a course entry without valid points, props or scope, a page entry that does not parse) is empty.
 
+- In Layout mode a **shared page object** (`course-layout.md` §3 "In
+  Layout mode", K6a) copies, pastes and duplicates as an own object of
+  the shown map; cut also deletes it on every map that draws it.
 - **`Ctrl+D`**: a copy of the selected object **as shown** (an attached
   object at its drawn place, a drag's geometry or props draft included, else the props last sent), 3 mm right and
   3 mm down on paper (`duplicateBody`), the same scope; an attached object

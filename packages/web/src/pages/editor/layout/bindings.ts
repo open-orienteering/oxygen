@@ -34,7 +34,8 @@ import { mapVertices, type Vertex } from "../../../lib/editor/geometry-edit";
 type Pt = { x: number; y: number };
 type PathObject = Extract<CourseMapObject, { kind: "path" }>;
 
-export type LayoutSelection = { kind: "object"; id: string } | { kind: "frame" } | { kind: "description" } | null;
+/** `shared`: a shared page object by its row (seq): body ids are not unique on a page (K6a, docs/course-layout.md §3). */
+export type LayoutSelection = { kind: "object"; id: string } | { kind: "shared"; id: number } | { kind: "frame" } | { kind: "description" } | null;
 
 /** What the rail arms (08 §5.2 Layout tools; `L` / `R` / `P` added, `O` removed again, docs/course-layout.md §3). */
 export type PlaceKind = "header" | "text" | "image" | "whiteout" | "line" | "rectangle" | "path" | "description";
@@ -49,26 +50,39 @@ export const LAYOUT_KEYS: Record<string, PlaceKind | "select"> = {
 /** What Layout mode shows: a sheet, or a template previewed with the selected course. */
 export type LayoutTarget = { sheet: number } | { template: number };
 
+/** A gesture on an object: `shared` when the object is a shared page object's (its row's seq), else the scope's own by `id`. */
+type OnObject = { id: string; shared?: number };
+
 export type LayoutGesture =
-  | { kind: "move"; id: string; from: Pt; base: CourseMapObject; moved: boolean }
-  | { kind: "resize"; id: string; handle: ResizeHandle; from: Pt; base: CourseMapObject; moved: boolean }
+  | ({ kind: "move"; from: Pt; base: CourseMapObject; moved: boolean } & OnObject)
+  | ({ kind: "resize"; handle: ResizeHandle; from: Pt; base: CourseMapObject; moved: boolean } & OnObject)
   /** A rectangle's or image's corner in its own frame (J9): the opposite drawn corner fixed; `lock` the press's, Shift live. */
-  | { kind: "box"; id: string; corner: number; base: Extract<CourseMapObject, { kind: "rectangle" | "image" }>; lock: boolean; shift: boolean; to: Pt; moved: boolean }
+  | ({ kind: "box"; corner: number; base: Extract<CourseMapObject, { kind: "rectangle" | "image" }>; lock: boolean; shift: boolean; to: Pt; moved: boolean } & OnObject)
   /** The rotate knob (J9): the pointer's turn about the pivot from `press` (page mm), Shift snapping to 15°. */
-  | { kind: "rotate"; id: string; base: TurnedObject; press: Pt; shift: boolean; to: Pt; moved: boolean }
+  | ({ kind: "rotate"; base: TurnedObject; press: Pt; shift: boolean; to: Pt; moved: boolean } & OnObject)
   /** A crop edge of the image in crop mode (J9). */
-  | { kind: "crop"; id: string; edge: BoxEdge; base: Extract<CourseMapObject, { kind: "image" }>; to: Pt; moved: boolean }
+  | ({ kind: "crop"; edge: BoxEdge; base: Extract<CourseMapObject, { kind: "image" }>; to: Pt; moved: boolean } & OnObject)
   | { kind: "description"; from: Pt; base: DescriptionBlockSettings; moved: boolean }
   | { kind: "align"; from: Pt; base: Pt; moved: boolean }
   /** A vertex or a handle grip of the selected path, in page mm (`geometry-gestures.ts`). */
-  | { kind: "geometry"; id: string; base: PathObject; drag: GeometryDrag }
+  | ({ kind: "geometry"; base: PathObject; drag: GeometryDrag } & OnObject)
   | null;
 
-/** What one gesture changes: the scope's objects, the block's settings, the window centre. */
+/**
+ * What one gesture changes: the scope's objects, the block's settings, the window centre; or one shared page
+ * object's body (`shared`, K6a), which is a write of its own row and never part of the map's snapshot.
+ */
 export interface LayoutChange {
   objects?: CourseMapObject[];
   description?: DescriptionBlockSettings;
   centre?: Pt;
+  shared?: { id: number; object: CourseMapObject };
+}
+
+/** A shared page object the page draws: its row's seq and its body. */
+export interface SharedOnPage {
+  id: number;
+  object: CourseMapObject;
 }
 
 export interface LayoutBindingContext {
@@ -77,6 +91,8 @@ export interface LayoutBindingContext {
   editable: readonly CourseMapObject[];
   /** Drawn, never selected (the template's objects in sheet scope). */
   locked: readonly CourseMapObject[];
+  /** The shared page objects the map draws, in draw order (K6a): under the scope's own, selected and edited by row. */
+  shared?: readonly SharedOnPage[];
   description: DescriptionBlockSettings;
   /** The block on the page while it is shown. */
   block: MapRect | null;
@@ -117,16 +133,19 @@ export interface LayoutBindingContext {
 const inRect = (p: Pt, r: MapRect) => p.x >= r.x && p.x <= r.x + r.width && p.y >= r.y && p.y <= r.y + r.height;
 const step = (d: Pt, on: boolean): Pt => (on ? { x: Math.round(d.x), y: Math.round(d.y) } : d);
 
+/** The change that puts `next` in the place of the object a gesture is on: its shared row, or the scope's objects. */
+function put(c: Pick<LayoutBindingContext, "editable">, on: OnObject, next: CourseMapObject): LayoutChange {
+  if (on.shared !== undefined) return { shared: { id: on.shared, object: next } };
+  return { objects: c.editable.map((o) => (o.id === on.id ? next : o)) };
+}
+
 /** What a drag from `g.from` to `to` changes. */
 export function gestureChange(c: Pick<LayoutBindingContext, "geometry" | "editable" | "block" | "snapping">, g: NonNullable<LayoutGesture>, to: Pt): LayoutChange {
   const { printable } = c.geometry;
   if (g.kind === "align") return { centre: alignedCentre(g.base, g.from, to) };
   // The drag's own state (`dragGeometry` updates it with the keys held); `to` is already in it.
-  if (g.kind === "geometry") return g.drag.moved ? pathChange(c, g.base, draggedGeometry(g.drag), movedVertex(g.drag)) : {};
-  if (g.kind === "box" || g.kind === "rotate" || g.kind === "crop") {
-    const next = transformed(c, g);
-    return { objects: c.editable.map((o) => (o.id === g.id ? next : o)) };
-  }
+  if (g.kind === "geometry") return g.drag.moved ? pathChange(c, g, g.base, draggedGeometry(g.drag), movedVertex(g.drag)) : {};
+  if (g.kind === "box" || g.kind === "rotate" || g.kind === "crop") return put(c, g, transformed(c, g));
   const d = step(pageDelta(g.from, to, c.geometry), c.snapping);
   if (g.kind === "description") {
     const b = c.block;
@@ -138,7 +157,7 @@ export function gestureChange(c: Pick<LayoutBindingContext, "geometry" | "editab
   const next = g.kind === "move"
     ? constrainMapObjectExtent(translateMapObject(g.base, d.x, d.y), printable)
     : resizeMapObject(g.base, g.handle, ...turnedDelta(g.base, d), turnedText ? {} : { printable });
-  return { objects: c.editable.map((o) => (o.id === g.id ? next : o)) };
+  return put(c, g, next);
 }
 
 /** A drag's page offset in a turned text's own frame (its handles sit on the turned corners, J9). */
@@ -214,11 +233,10 @@ function geometryPoint(c: Pick<LayoutBindingContext, "geometry" | "snapping">, d
 /** The vertex a drag moves (Alt or not, F18), −1 for none. */
 const movedVertex = (d: GeometryDrag): number => (d.kind === "object" && d.vertex !== null ? d.vertex : -1);
 
-/** The scope's objects with the path's page points stored; the `moved` vertex kept on the printable area. */
-function pathChange(c: Pick<LayoutBindingContext, "geometry" | "editable">, base: PathObject, points: readonly Vertex[], moved = -1): LayoutChange {
+/** The path's page points stored, in its shared row or among the scope's objects; the `moved` vertex kept on the printable area. */
+function pathChange(c: Pick<LayoutBindingContext, "geometry" | "editable">, on: OnObject, base: PathObject, points: readonly Vertex[], moved = -1): LayoutChange {
   const page = points.map((v, i) => (i === moved ? { ...v, ...clampPagePoint(v, c.geometry.printable) } : v));
-  const next: PathObject = { ...base, points: page };
-  return { objects: c.editable.map((o) => (o.id === base.id ? next : o)) };
+  return put(c, on, { ...base, points: page });
 }
 
 const PATH_IDS = { outline: "editor-layout-selection", handle: "editor-layout-handle", grip: "editor-layout-grip" };
@@ -228,7 +246,11 @@ const tolerance = (p: ToolPointer, g: SheetGeometry) => HANDLE_PX * p.mmPerPx * 
 
 export function layoutBinding(c: LayoutBindingContext): EditorToolBinding {
   const g = c.geometry;
-  const selected = c.selection?.kind === "object" ? c.editable.find((o) => o.id === (c.selection as { id: string }).id) ?? null : null;
+  const sel = c.selection;
+  const sharedRow = sel?.kind === "shared" ? c.shared?.find((r) => r.id === sel.id) ?? null : null;
+  const selected = sel?.kind === "object" ? c.editable.find((o) => o.id === sel.id) ?? null : sharedRow?.object ?? null;
+  /** Where a gesture on the selected object writes. */
+  const on: OnObject | null = selected ? { id: selected.id, ...(sharedRow ? { shared: sharedRow.id } : {}) } : null;
 
   // Images are drawn by the map engine with the page layer (J6), not on the UI layer.
   const shapes: ToolShape[] = [...sheetShapes(g, c.selection?.kind === "frame", c.paperLine)];
@@ -273,7 +295,7 @@ export function layoutBinding(c: LayoutBindingContext): EditorToolBinding {
         // A vertex or a grip; the edge falls through to the move below (topmost first, kept on the printable area).
         const d = pressGeometry(selected.points, pathRule(selected), { pt: page, reach: tol, alt: p.alt, shift: p.shift }, false);
         if (d && !(d.kind === "object" && d.vertex === null)) {
-          c.gesture.current = { kind: "geometry", id: selected.id, base: selected, drag: d };
+          c.gesture.current = { kind: "geometry", ...on!, base: selected, drag: d };
           return true;
         }
       } else if (selected && selected.kind === "image" && c.cropMode === selected.id) {
@@ -282,7 +304,7 @@ export function layoutBinding(c: LayoutBindingContext): EditorToolBinding {
         const up = upOf(page);
         const e = edgeHandles(ring).find((h) => Math.hypot(h.at.x - up.x, h.at.y - up.y) <= tol);
         if (e) {
-          c.gesture.current = { kind: "crop", id: selected.id, edge: e.edge, base: selected, to: page, moved: false };
+          c.gesture.current = { kind: "crop", ...on!, edge: e.edge, base: selected, to: page, moved: false };
           return true;
         }
       } else if (selected) {
@@ -292,7 +314,7 @@ export function layoutBinding(c: LayoutBindingContext): EditorToolBinding {
           const stem = ROTATE_STEM_PX * p.mmPerPx * pagePerView(g);
           const knob = upOf({ x: k.at.x + k.normal.x * stem, y: k.at.y + k.normal.y * stem });
           if (Math.hypot(knob.x - page.x, knob.y - page.y) <= tol) {
-            c.gesture.current = { kind: "rotate", id: selected.id, base: selected, press: page, shift: !!p.shift, to: page, moved: false };
+            c.gesture.current = { kind: "rotate", ...on!, base: selected, press: page, shift: !!p.shift, to: page, moved: false };
             return true;
           }
         }
@@ -302,9 +324,9 @@ export function layoutBinding(c: LayoutBindingContext): EditorToolBinding {
           if ((selected.kind === "rectangle" || selected.kind === "image") && corner !== undefined) {
             // The aspect lock is the image's (on by default); a rectangle has none, so Shift alone keeps its ratio.
             const lock = selected.kind === "image" ? c.aspectLock ?? false : false;
-            c.gesture.current = { kind: "box", id: selected.id, corner, base: selected, lock, shift: !!p.shift, to: page, moved: false };
+            c.gesture.current = { kind: "box", ...on!, corner, base: selected, lock, shift: !!p.shift, to: page, moved: false };
           } else {
-            c.gesture.current = { kind: "resize", id: selected.id, handle: h, from: p.pt, base: selected, moved: false };
+            c.gesture.current = { kind: "resize", ...on!, handle: h, from: p.pt, base: selected, moved: false };
           }
           return true;
         }
@@ -314,6 +336,15 @@ export function layoutBinding(c: LayoutBindingContext): EditorToolBinding {
         const o = c.editable[i];
         c.onSelect({ kind: "object", id: o.id });
         c.gesture.current = { kind: "move", id: o.id, from: p.pt, base: o, moved: false };
+        return true;
+      }
+      // Then the shared page objects, which are drawn under the map's own (K6a).
+      const rows = c.shared ?? [];
+      const j = layoutObjectAt(page, rows.map((r) => r.object), tol);
+      if (j >= 0) {
+        const r = rows[j];
+        c.onSelect({ kind: "shared", id: r.id });
+        c.gesture.current = { kind: "move", id: r.object.id, shared: r.id, from: p.pt, base: r.object, moved: false };
         return true;
       }
       if (c.block && inRect(page, c.block)) {
@@ -350,7 +381,7 @@ export function layoutBinding(c: LayoutBindingContext): EditorToolBinding {
       if (gst?.kind === "geometry") {
         // A drag writes; a click focuses the vertex, Alt-click toggles it corner / smooth (§7 "Editing geometry").
         const r = releaseGeometry(gst.drag, pt ? geometryPoint(c, gst.drag, pt) : null, pathRule(gst.base));
-        if (r?.kind === "commit") c.onCommit(pathChange(c, gst.base, r.geometry, movedVertex(gst.drag)));
+        if (r?.kind === "commit") c.onCommit(pathChange(c, gst, gst.base, r.geometry, movedVertex(gst.drag)));
         else if (r?.kind === "focus") c.onVertexFocus?.(r.index);
         return;
       }
@@ -373,7 +404,7 @@ export function layoutBinding(c: LayoutBindingContext): EditorToolBinding {
       const inserted = insertAtEdge(selected.points, pathRule(selected), toPage(p.pt, g), tolerance(p, g), !!p.alt);
       if (!inserted) return;
       c.onVertexFocus?.(inserted.index);
-      c.onCommit(pathChange(c, selected, inserted.geometry));
+      c.onCommit(pathChange(c, on!, selected, inserted.geometry));
     },
     onClick: (p) => {
       const page = toPage(p.pt, g);

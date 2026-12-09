@@ -313,35 +313,34 @@ export const courseMapRouter = router({
   // meanwhile is not read half done.
   list: coursesViewProcedure.query(({ ctx: request }) => inOneSnapshot(request.db, async (db): Promise<CourseMapListItem[]> => {
     const ctx = { db, event: request.event };
-    const [rows, mapInfo, eventRow, pageObjects] = await Promise.all([
-      ctx.db.courseMap.findMany({
-        where: { eventId: ctx.event.id },
-        include: {
-          template: true,
-          class: { select: { seq: true, name: true } },
-          course: {
-            include: {
-              classes: { select: { name: true } },
-              courseControls: {
-                orderBy: { position: "asc" },
-                include: { control: true },
-              },
+    // One after another: a transaction has one connection.
+    const rows = await ctx.db.courseMap.findMany({
+      where: { eventId: ctx.event.id },
+      include: {
+        template: true,
+        class: { select: { seq: true, name: true } },
+        course: {
+          include: {
+            classes: { select: { name: true } },
+            courseControls: {
+              orderBy: { position: "asc" },
+              include: { control: true },
             },
           },
         },
-        orderBy: [
-          { course: { seq: "asc" } },
-          { sortOrder: "asc" },
-          { seq: "asc" },
-        ],
-      }),
-      getBaseMapInfoOrNull(ctx.db, ctx.event.id),
-      ctx.db.event.findUnique({
-        where: { id: ctx.event.id },
-        select: { name: true, date: true },
-      }),
-      loadPageObjects(ctx.db, ctx.event.id),
-    ]);
+      },
+      orderBy: [
+        { course: { seq: "asc" } },
+        { sortOrder: "asc" },
+        { seq: "asc" },
+      ],
+    });
+    const mapInfo = await getBaseMapInfoOrNull(ctx.db, ctx.event.id);
+    const eventRow = await ctx.db.event.findUnique({
+      where: { id: ctx.event.id },
+      select: { name: true, date: true },
+    });
+    const pageObjects = await loadPageObjects(ctx.db, ctx.event.id);
 
     const controlsForAll = await ctx.db.control.findMany({
       where: { eventId: ctx.event.id, removed: false },
@@ -512,17 +511,16 @@ export const courseMapRouter = router({
         classes: { select: { name: true } },
         courseControls: { orderBy: { position: "asc" as const }, include: { control: true } },
       };
-      const [mapInfo, eventRow, allControls, courseObjects, byCourse, pageObjects] = await Promise.all([
-        getBaseMapInfoOrNull(ctx.db, ctx.event.id),
-        ctx.db.event.findUnique({ where: { id: ctx.event.id }, select: { name: true, date: true, autoOverprintCuts: true } }),
-        ctx.db.control.findMany({
-          where: { eventId: ctx.event.id, removed: false },
-          select: { id: true, seq: true, codes: true, name: true, status: true, kind: true, xpos: true, ypos: true, description: true },
-        }),
-        loadCourseObjects(ctx.db, ctx.event.id),
-        classesByCourse(ctx.db, ctx.event.id),
-        loadPageObjects(ctx.db, ctx.event.id),
-      ]);
+      // One after another: a transaction has one connection.
+      const mapInfo = await getBaseMapInfoOrNull(ctx.db, ctx.event.id);
+      const eventRow = await ctx.db.event.findUnique({ where: { id: ctx.event.id }, select: { name: true, date: true, autoOverprintCuts: true } });
+      const allControls = await ctx.db.control.findMany({
+        where: { eventId: ctx.event.id, removed: false },
+        select: { id: true, seq: true, codes: true, name: true, status: true, kind: true, xpos: true, ypos: true, description: true },
+      });
+      const courseObjects = await loadCourseObjects(ctx.db, ctx.event.id);
+      const byCourse = await classesByCourse(ctx.db, ctx.event.id);
+      const pageObjects = await loadPageObjects(ctx.db, ctx.event.id);
       const event = { name: eventRow?.name ?? "", date: eventRow?.date ?? new Date(0) };
       const rowCtx: MapRowContext = {
         event,

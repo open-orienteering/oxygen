@@ -251,10 +251,9 @@ export async function writeCourseObject(
  * for the scope rule: an object scoped to a class is drawn with them.
  */
 export async function classesByCourse(db: Db, eventId: bigint): Promise<Map<string, string[]>> {
-  const [classes, pools] = await Promise.all([
-    db.class.findMany({ where: { eventId, courseId: { not: null } }, select: { id: true, courseId: true } }),
-    db.classCoursePool.findMany({ where: { class: { eventId } }, select: { classId: true, courseId: true } }),
-  ]);
+  // One after the other: `db` may be a transaction (one connection), as in the one-snapshot reads of `page-objects.ts`.
+  const classes = await db.class.findMany({ where: { eventId, courseId: { not: null } }, select: { id: true, courseId: true } });
+  const pools = await db.classCoursePool.findMany({ where: { class: { eventId } }, select: { classId: true, courseId: true } });
   const out = new Map<string, string[]>();
   const add = (courseId: string, classId: string) => {
     const list = out.get(courseId) ?? [];

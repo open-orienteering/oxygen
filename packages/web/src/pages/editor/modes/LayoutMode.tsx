@@ -17,13 +17,17 @@
  *   `courseMap.saveLayout` in sheet scope, `mapTemplate.update` in
  *   template scope — whole snapshots sent with the row's version token;
  *   a stale one is the refresh notice (docs/course-layout.md §2).
+ * - Shared page objects (K6a, docs/course-layout.md §3 "In Layout mode"): a
+ *   map draws the ones in its scope and on its paper under its own objects.
+ *   Each is a row of its own: a gesture on one is one `pageObject.update`
+ *   with its own undo entry, never part of the map's snapshot.
  * - Course edits are locked: the binding is exclusive and the keys are
  *   Layout's own.
  */
 
 import { useCallback, useEffect, useMemo, useRef, useState, type ReactNode } from "react";
 import { useTranslation } from "react-i18next";
-import { validateCourseMap, type CourseMapDocument, type CourseMapObject } from "@oxygen/shared";
+import { validateCourseMap, type CourseMapDocument, type CourseMapObject, type SharedPageObject } from "@oxygen/shared";
 import { trpc } from "../../../lib/trpc";
 import { EditorConflict, UndoSkipped, type EditorWrites } from "../../../lib/editor/write-client";
 import type { EventClient } from "../../../lib/trpc";
@@ -44,6 +48,7 @@ import { ClassOverridesSection, ClubTemplatesSection, TemplateKeySection } from 
 import { NoSheetActions, SheetActions, TemplateActions } from "../layout/SheetActions";
 import { SetterSection } from "../layout/SetterSection";
 import { useCapabilities } from "../../../context/CapabilitiesContext";
+import { NO_OVERLAY, drawnOn, sharedShown, withAdded, withPending, withRemoved, withReply, withoutPending, type SharedOverlay } from "../layout/shared";
 import { duplicatePageObject, geometryOf, layoutRequestOf, pastePageObject, pathObject, placeObject, scopeObjects, sheetKeyOf, snapshotOf, styleChangeOf, templateWriteOf, transformPathOf, withEditable, type EditorSheet, type PathTransform, type LayoutSnapshot } from "../layout/model";
 
 type Pt = { x: number; y: number };
@@ -194,18 +199,40 @@ export function useLayoutMode(a: LayoutModeArgs): LayoutMode {
   const geometry: SheetGeometry | null = useMemo(() => (data && snap ? geometryOf(data, snap) : null), [data, snap]);
   const scoped = useMemo(() => (data && snap ? scopeObjects(data, snap) : { editable: [], locked: [] }), [data, snap]);
 
+  // ─── Shared page objects (K6a): the read's rows, under what this client wrote since ──
+  const [overlay, setOverlay] = useState<SharedOverlay>(NO_OVERLAY);
+  /** A drag's preview of one shared object. */
+  const [sharedDraft, setSharedDraft] = useState<{ id: number; object: CourseMapObject } | null>(null);
+  /** The seq of the row an undone delete made, by the seq it replaced (undo of a delete makes a new row). */
+  const sharedAlias = useRef(new Map<number, number>());
+  useEffect(() => { setOverlay(NO_OVERLAY); sharedAlias.current = new Map(); }, [a.nameId]);
+  /** The shared rows the page has: what a commit is built on. A template's view draws none. */
+  const sharedStored = useMemo(() => (data?.scope === "sheet" ? sharedShown(data.sharedObjects, overlay, key) : []), [data, overlay, key]);
+  /** As drawn: with a drag's preview. */
+  const sharedDrawn = useMemo(
+    () => (sharedDraft ? sharedStored.map((r) => (r.id === sharedDraft.id ? { ...r, object: sharedDraft.object } : r)) : sharedStored),
+    [sharedStored, sharedDraft],
+  );
+
   const [selection, setSelection] = useState<LayoutSelection>(null);
-  /** The selected path's focused vertex (a click on its handle), keyed by the object so a selection change drops it. */
-  const [focus, setFocus] = useState<{ id: string; index: number } | null>(null);
+  /** The selection as a key: an own object by its id, a shared one by its row (their ids may be equal). */
+  const selKey = selection?.kind === "object" ? `o:${selection.id}` : selection?.kind === "shared" ? `s:${selection.id}` : null;
+  /** The selected object's body as drawn: the scope's own, or a shared row's. */
+  const selectedObject = selection?.kind === "object" ? scoped.editable.find((o) => o.id === selection.id) ?? null
+    : selection?.kind === "shared" ? sharedDrawn.find((r) => r.id === selection.id)?.object ?? null : null;
+  /** The selected path's focused vertex (a click on its handle), keyed by the selection so a selection change drops it. */
+  const [focus, setFocus] = useState<{ key: string; index: number } | null>(null);
   const [tool, setTool] = useState<LayoutTool>({ kind: "select" });
   const [snapping, setSnapping] = useState(false);
   /** The image size lock (J8): the style fields' size and an image corner drag (Shift inverts); Layout's own, on by default. */
   const [aspectLock, setAspectLock] = useState(true);
-  /** The image in crop mode (J9), keyed by its id: a selection or tool change ends it. Page state, not an undo step. */
-  const [cropModeOf, setCropMode] = useState<string | null>(null);
-  const cropMode = cropModeOf !== null && selection?.kind === "object" && selection.id === cropModeOf && tool.kind === "select" ? cropModeOf : null;
+  /** The image in crop mode (J9), keyed by the selection: a selection or tool change ends it. Page state, not an undo step. */
+  const [cropModeOf, setCropModeOf] = useState<string | null>(null);
+  /** The id of the image in crop mode, as the binding and the panel name it. */
+  const cropMode = cropModeOf !== null && cropModeOf === selKey && tool.kind === "select" && selectedObject ? selectedObject.id : null;
+  const setCropMode = useCallback((id: string | null) => setCropModeOf(id === null ? null : selKey), [selKey]);
   // Another selection, a tool or a delete leaves crop mode for good (J9 review (2)), not until the image is reselected.
-  useEffect(() => { if (cropModeOf !== null && cropMode === null) setCropMode(null); }, [cropModeOf, cropMode]);
+  useEffect(() => { if (cropModeOf !== null && cropMode === null) setCropModeOf(null); }, [cropModeOf, cropMode]);
   // The graphics' pixel sizes, for a placed image's aspect (the picker's query, cached).
   const graphicsList = trpc.graphics.list.useQuery(undefined, { enabled: a.enabled });
   const gesture = useRef<LayoutGesture>(null);
@@ -213,7 +240,7 @@ export function useLayoutMode(a: LayoutModeArgs): LayoutMode {
   const drawGesture = useRef<Gesture>(null);
   const [drawHover, setDrawHover] = useState<Pt | null>(null);
   const [viewRequest, setViewRequest] = useState<MapViewerEditorProps["viewRequest"]>(null);
-  useEffect(() => { setSelection(null); setTool({ kind: "select" }); setDraft(null); }, [key]);
+  useEffect(() => { setSelection(null); setTool({ kind: "select" }); setDraft(null); setSharedDraft(null); }, [key]);
 
   const fit = useCallback(() => {
     if (geometry) setViewRequest((v) => ({ key: (v?.key ?? 0) + 1, bounds: pageBounds(geometry) }));
@@ -234,6 +261,7 @@ export function useLayoutMode(a: LayoutModeArgs): LayoutMode {
     if (!data) return;
     if (data.sheet) versions.seed("sheet", data.sheet.seq, data.sheet.version);
     versions.seed("template", data.template.seq, data.template.version);
+    for (const r of data.sharedObjects) versions.seed("pageObject", r.id, r.version);
   }, [data, versions]);
   const writeTarget: WriteTarget | null = data
     ? { key, scope: data.scope, sheetSeq: data.sheet?.seq ?? null, templateSeq: data.template.seq }
@@ -287,7 +315,79 @@ export function useLayoutMode(a: LayoutModeArgs): LayoutMode {
     if (c.objects && data) next = withEditable(data, next, c.objects);
     return next;
   }, [data]);
-  const change = useCallback((c: LayoutChange) => { if (stored) void commit(apply(stored, c)); }, [stored, commit, apply]);
+  // ─── Shared page objects' writes (K6a): one row, one write, one undo entry ──
+  /** The row a seq names now: an undone delete made a new one. */
+  const aliasOf = useCallback((id: number) => {
+    let v = id;
+    for (let i = 0; i < 1000; i++) {
+      const next = sharedAlias.current.get(v);
+      if (next === undefined) break;
+      v = next;
+    }
+    return v;
+  }, []);
+  /** Every map in the object's scope draws the new state: their reads and the list's issues are refetched. */
+  const sharedWritten = useCallback(() => {
+    void utils.courseMap.resolveSheet.invalidate();
+    void utils.courseMap.list.invalidate();
+  }, [utils]);
+  const saveShared = useCallback(async (row: number, object: CourseMapObject, gesture?: number, since?: string) => {
+    let wrote: SharedPageObject;
+    try {
+      wrote = await writes.updatePageObject({ id: aliasOf(row), object }, since);
+    } catch (e) {
+      // Changed on another map or by another setter: refresh and redo (a body is never merged), or the undo is skipped (D6).
+      if (e instanceof EditorConflict || e instanceof UndoSkipped) void utils.courseMap.resolveSheet.invalidate();
+      throw e;
+    }
+    setOverlay((o) => withReply(o, wrote, gesture ?? ++localSeq.current));
+    sharedWritten();
+    return true;
+  }, [writes, utils, aliasOf, sharedWritten]);
+  /** One gesture on a shared object: its body written, one undo entry writing back the one it replaced. */
+  const commitShared = useCallback(async (id: number, next: CourseMapObject) => {
+    const row = sharedStored.find((r) => r.id === id);
+    if (!row) return;
+    // The row's token is the one its shown body was built on (a body in flight keeps the confirmed one).
+    const prev = row.object, since = row.version;
+    const seq = ++localSeq.current;
+    setOverlay((o) => withPending(o, id, next, seq));
+    const first = () => saveShared(id, next, seq, since);
+    if ((await run(first)) === undefined) { setOverlay((o) => withoutPending(o, id, seq)); return; }
+    record(() => saveShared(id, prev), () => saveShared(id, next), first);
+  }, [sharedStored, saveShared, run, record]);
+  /** Delete on a shared object (Q16): the row goes, from every map that draws it; undo makes it again (a new row). */
+  const removeShared = useCallback(async (row: SharedPageObject) => {
+    if (!data?.sheet) return;
+    const pageKey = key, body = { map: data.sheet.seq, object: row.object, scope: row.scope, z: row.z };
+    const remove = async () => {
+      const id = aliasOf(row.id);
+      try {
+        await writes.removePageObject(id);
+      } catch (e) {
+        if (e instanceof EditorConflict || e instanceof UndoSkipped) void utils.courseMap.resolveSheet.invalidate();
+        throw e;
+      }
+      setOverlay((o) => withRemoved(o, id));
+      sharedWritten();
+      // `run` answers undefined for a write that failed.
+      return true;
+    };
+    const remake = async () => {
+      const made = await writes.createPageObject(body);
+      sharedAlias.current.set(aliasOf(row.id), made.id);
+      setOverlay((o) => withAdded(o, made, pageKey));
+      sharedWritten();
+      return true;
+    };
+    if ((await run(remove)) === undefined) return;
+    record(remake, remove);
+  }, [data, key, writes, utils, aliasOf, sharedWritten, run, record]);
+
+  const change = useCallback((c: LayoutChange) => {
+    if (c.shared) { void commitShared(c.shared.id, c.shared.object); return; }
+    if (stored) void commit(apply(stored, c));
+  }, [stored, commit, apply, commitShared]);
   const patchSnapshot = useCallback((p: Partial<LayoutSnapshot>) => { if (stored) void commit({ ...stored, ...p }); }, [stored, commit]);
 
   const block = useMemo(
@@ -322,12 +422,12 @@ export function useLayoutMode(a: LayoutModeArgs): LayoutMode {
     setSelection({ kind: "object", id: o.id });
   }, [stored, geometry, data, change]);
 
-  const selectedPath = selection?.kind === "object" ? scoped.editable.find((o) => o.id === selection.id && o.kind === "path") : undefined;
+  const selectedPath = selectedObject?.kind === "path" ? selectedObject : undefined;
   // Undo / redo may leave the index past the end: no focus then.
-  const focusedVertex = focus && selectedPath?.kind === "path" && focus.id === selectedPath.id && focus.index < selectedPath.points.length ? focus.index : null;
+  const focusedVertex = focus && selectedPath && focus.key === selKey && focus.index < selectedPath.points.length ? focus.index : null;
   const onVertexFocus = useCallback((index: number | null) => {
-    setFocus(index === null || selection?.kind !== "object" ? null : { id: selection.id, index });
-  }, [selection]);
+    setFocus(index === null || selKey === null ? null : { key: selKey, index });
+  }, [selKey]);
 
   // K1 (§2): what the page is, above its top-left corner — a template's name first, so its view cannot pass for a map's.
   const paperLine = useMemo(() => {
@@ -340,11 +440,14 @@ export function useLayoutMode(a: LayoutModeArgs): LayoutMode {
   const binding = useMemo(() => {
     if (!a.enabled || !geometry || !snap) return null;
     return layoutBinding({
-      geometry, editable: scoped.editable, locked: scoped.locked, description: snap.description, block, centre: snap.centre,
+      geometry, editable: scoped.editable, locked: scoped.locked, shared: sharedDrawn, description: snap.description, block, centre: snap.centre,
       // Align map stores a sheet's window; a template has none (its preview follows the course).
       selection: data?.scope === "template" && selection?.kind === "frame" ? null : selection,
       tool, snapping, gesture, aspectLock, cropMode, onCropMode: setCropMode, paperLine,
-      onPreview: (c) => setDraft(c && stored ? apply(stored, c) : null),
+      onPreview: (c) => {
+        setSharedDraft(c?.shared ?? null);
+        setDraft(c && !c.shared && stored ? apply(stored, c) : null);
+      },
       onCommit: change,
       onSelect: setSelection,
       onPlace: place,
@@ -357,35 +460,51 @@ export function useLayoutMode(a: LayoutModeArgs): LayoutMode {
         onCancel: () => setTool({ kind: "select" }),
       } : undefined,
     });
-  }, [a.enabled, geometry, snap, scoped, block, data?.scope, selection, tool, snapping, aspectLock, cropMode, stored, apply, change, place, drawHover, finishPath, focusedVertex, onVertexFocus, paperLine]);
+  }, [a.enabled, geometry, snap, scoped, sharedDrawn, block, data?.scope, selection, tool, snapping, aspectLock, cropMode, setCropMode, stored, apply, change, place, drawHover, finishPath, focusedVertex, onVertexFocus, paperLine]);
 
-  const layoutRequest = useMemo(() => (a.enabled && data && snap && geometry ? layoutRequestOf(data, snap, geometry) : null), [a.enabled, data, snap, geometry]);
+  const sharedBodies = useMemo(() => sharedDrawn.map((r) => r.object), [sharedDrawn]);
+  const layoutRequest = useMemo(() => (a.enabled && data && snap && geometry ? layoutRequestOf(data, snap, geometry, sharedBodies) : null), [a.enabled, data, snap, geometry, sharedBodies]);
 
   // ─── Selection helpers, keys ─────────────────────────────
-  const selectedObject = selection?.kind === "object" ? scoped.editable.find((o) => o.id === selection.id) ?? null : null;
-  const updateObject = useCallback((id: string, patch: Partial<CourseMapObject>) => {
+  /**
+   * The selected object's next body, one write: a shared object's own row (`id` is not asked: body ids are not
+   * unique across shared and own objects), else the scope's objects with object `id` replaced. Null from `make`: no write.
+   */
+  const putObject = useCallback((id: string, make: (o: CourseMapObject) => CourseMapObject | null) => {
     if (!data || !stored) return;
-    change({ objects: scopeObjects(data, stored).editable.map((o) => (o.id === id ? ({ ...o, ...patch } as CourseMapObject) : o)) });
-  }, [data, stored, change]);
-  /** A line's or path's turn or flip from the inspector (J9): baked into its vertices, one write. */
-  const transformObject = useCallback((id: string, op: PathTransform) => {
-    if (!data || !stored || !geometry) return;
+    if (selection?.kind === "shared") {
+      const row = sharedStored.find((r) => r.id === selection.id);
+      const next = row ? make(row.object) : null;
+      if (row && next) void commitShared(row.id, next);
+      return;
+    }
     const editable = scopeObjects(data, stored).editable;
     const o = editable.find((x) => x.id === id);
-    const next = o ? transformPathOf(o, op, geometry.printable) : null;
+    const next = o ? make(o) : null;
     if (next) change({ objects: editable.map((x) => (x.id === id ? next : x)) });
-  }, [data, stored, geometry, change]);
+  }, [data, stored, selection, sharedStored, commitShared, change]);
+  const updateObject = useCallback((id: string, patch: Partial<CourseMapObject>) => {
+    putObject(id, (o) => ({ ...o, ...patch }) as CourseMapObject);
+  }, [putObject]);
+  /** A line's or path's turn or flip from the inspector (J9): baked into its vertices, one write. */
+  const transformObject = useCallback((id: string, op: PathTransform) => {
+    if (geometry) putObject(id, (o) => transformPathOf(o, op, geometry.printable));
+  }, [geometry, putObject]);
   /** A style field's commit (J8): the whole next object (default values removed), one write, one undo entry. */
   const styleObject = useCallback((id: string, next: { props?: CourseMapObject; geometry?: readonly Pt[] }) => {
-    if (!data || !stored || !geometry) return;
-    change({ objects: scopeObjects(data, stored).editable.map((o) => (o.id === id ? styleChangeOf(o, next, geometry.printable) : o)) });
-  }, [data, stored, geometry, change]);
+    if (geometry) putObject(id, (o) => styleChangeOf(o, next, geometry.printable));
+  }, [geometry, putObject]);
   const deleteSelected = useCallback(() => {
     if (!data || !stored) return;
     if (selection?.kind === "object") change({ objects: scopeObjects(data, stored).editable.filter((o) => o.id !== selection.id) });
+    else if (selection?.kind === "shared") {
+      // Q16: a shared object is deleted on every map that draws it.
+      const row = sharedStored.find((r) => r.id === selection.id);
+      if (row) void removeShared(row);
+    }
     else if (selection?.kind === "description") change({ description: { ...stored.description, visible: false } });
     setSelection(null);
-  }, [data, stored, selection, change]);
+  }, [data, stored, selection, sharedStored, removeShared, change]);
 
   // ─── J12: duplicate, copy, cut, paste (docs/course-layout.md §2 "Keys") ──
   /** The pointer's last place on the map (paper mm), where a paste lands; null off the map. */
@@ -467,11 +586,15 @@ export function useLayoutMode(a: LayoutModeArgs): LayoutMode {
     }
     if (e.key === "Tab" && plain) {
       e.preventDefault();
-      const list = scoped.editable;
+      // The page's list order (*On this page*): the map's own objects, then the shared ones.
+      const list: Extract<LayoutSelection, { kind: "object" | "shared" }>[] = [
+        ...scoped.editable.map((o) => ({ kind: "object" as const, id: o.id })),
+        ...sharedDrawn.map((r) => ({ kind: "shared" as const, id: r.id })),
+      ];
       if (list.length === 0) return true;
-      const at = selection?.kind === "object" ? list.findIndex((o) => o.id === selection.id) : -1;
-      const n = list.length, next = list[at < 0 ? (e.shiftKey ? n - 1 : 0) : (at + (e.shiftKey ? -1 : 1) + n) % n];
-      setSelection({ kind: "object", id: next.id });
+      const at = selection?.kind === "object" || selection?.kind === "shared" ? list.findIndex((s) => s.kind === selection.kind && s.id === selection.id) : -1;
+      const n = list.length;
+      setSelection(list[at < 0 ? (e.shiftKey ? n - 1 : 0) : (at + (e.shiftKey ? -1 : 1) + n) % n]);
       return true;
     }
     if ((e.ctrlKey || e.metaKey) && !e.shiftKey && !e.altKey && ["D", "C", "X", "V"].includes(key) && canEdit && tool.kind === "select") {
@@ -497,7 +620,7 @@ export function useLayoutMode(a: LayoutModeArgs): LayoutMode {
       return true;
     }
     return false;
-  }, [tool, selection, cropMode, deleteSelected, scoped, fit, onTool, geometry, finishPath, selectedPath, focusedVertex, updateObject, a.nameId, canEdit, selectedObject, duplicateObject, pasteObject]);
+  }, [tool, selection, cropMode, setCropMode, deleteSelected, scoped, sharedDrawn, fit, onTool, geometry, finishPath, selectedPath, focusedVertex, updateObject, a.nameId, canEdit, selectedObject, duplicateObject, pasteObject]);
 
   // ─── Validation (validate.ts, unchanged codes) ───────────
   const issues = useMemo(() => {
@@ -506,13 +629,18 @@ export function useLayoutMode(a: LayoutModeArgs): LayoutMode {
       ...data.document,
       paper: snap.paper as CourseMapDocument["paper"], orientation: snap.orientation as CourseMapDocument["orientation"], printScale: snap.printScale,
       printMarginMm: snap.settings.printMarginMm, mapFrame: geometry.frame, description: snap.description, appearance: snap.settings.appearance,
-      objects: [...snap.templateObjects, ...snap.sheetObjects],
+      // As the Maps list validates it: a shared object off the page is this map's issue too.
+      objects: [...snap.templateObjects, ...sharedBodies, ...snap.sheetObjects],
     };
     return validateCourseMap({
       document, mapScale: data.mapScale, window: geometry.window, windows: [geometry.window, ...data.windows.slice(1)],
       variants: [{ key: "", controls: data.controls }], descriptionRowCount: data.descriptionRowCount, descriptionHeaderRows: data.descriptionHeaderRows,
     }).issues;
-  }, [data, snap, geometry]);
+  }, [data, snap, geometry, sharedBodies]);
+
+  /** The selected shared object's row, and the maps that draw it (the panel's "Drawn on" line). */
+  const sharedSelected = selection?.kind === "shared" ? sharedDrawn.find((r) => r.id === selection.id) ?? null : null;
+  const drawn = useMemo(() => (sharedSelected ? drawnOn(sharedSelected.scope, sharedSelected.paper, sheets.data ?? []) : null), [sharedSelected, sheets.data]);
 
   const editor: MapViewerEditorProps = useMemo(() => ({
     actionLayout: "bar",
@@ -581,6 +709,8 @@ export function useLayoutMode(a: LayoutModeArgs): LayoutMode {
       selection={selection}
       selectedObject={selectedObject}
       editable={scoped.editable}
+      shared={sharedDrawn}
+      drawnOn={drawn}
       lockedCount={scoped.locked.length}
       issues={issues}
       coarse={coarse}

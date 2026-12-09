@@ -14,7 +14,7 @@ import { reseed } from "./helpers/reseed";
 import { analysePdf, canvasColourAt, cleanup, clickMap, drag, dragHold, editorReady, geometryOf, inkIn, nameIdOf, openEditor, pageToPaperOf, paperToPageOf, printed, probeTemplate, toPage, toPaper, trpcCall, viewCentre, viewSettled, statsRow, type Frame } from "./helpers/editor";
 import { migrateLegacySheetObjects } from "./helpers/legacy-objects";
 import { waitForTrpc } from "./helpers/trpc";
-import { type Pt, desktopOnly, courseIdByName } from "./helpers/course-editor-spec";
+import { type Pt, desktopOnly, courseIdByName, entry, entryOfSheet, listRows, rootCourses } from "./helpers/course-editor-spec";
 
 test.beforeAll(async () => {
   await reseed();
@@ -1079,11 +1079,6 @@ test.describe("F12: a legacy map-anchored white-out is a course object (docs/cou
 // list is the only chooser of what Layout shows. Its own describe at the end of the file.
 // ─── K1, K2: the Maps list and what its maps draw ────────────────────────────
 
-type MapRow = { seq: number; kind: string; courseId: number | null; class: { seq: number } | null; templateId: number | null; setter: { index: number; controls: number[] } | null };
-const listRows = () => trpcCall<MapRow[]>("courseMap.list", undefined, false);
-const rootCourses = async () => (await trpcCall<{ id: number; name: string; parentCourseId?: number | null }[]>("course.list", undefined, false)).filter((c) => c.parentCourseId == null);
-const entry = (page: Page, key: string): Locator => page.locator(`[data-testid="editor-maps-entry"][data-key="${key}"]`);
-const entryOfSheet = (page: Page, seq: number): Locator => page.locator(`[data-testid="editor-maps-entry"][data-sheet="${seq}"]`);
 
 /** Two courses with a sheet each on one template, the event's two setter maps, the all-controls sheet. */
 async function fixture() {
