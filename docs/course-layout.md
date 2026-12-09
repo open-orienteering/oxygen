@@ -1645,8 +1645,9 @@ forward carries the box's credentials and no person, and with sign-in
 off at the box it stands for every device on the box's network
 (`system/authentication.md` "What a node may and may not do on the
 cloud"). So the refusal holds whether or not the box holds a lease and
-whoever is signed in at the box. Built so as this row's choice; the
-user is asked (Pending).
+whoever is signed in at the box. Built so as this row's choice, against
+`11-layout-model.md` §4, which had a box's library writes forwarded and
+accepted; the user is asked (Pending).
 
 Before the cloud is asked, the box's own rules for a forward apply
 (`localForwardGate`): with sign-in on at the box the caller must be
