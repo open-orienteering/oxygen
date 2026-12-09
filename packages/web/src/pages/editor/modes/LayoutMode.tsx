@@ -200,12 +200,17 @@ export function useLayoutMode(a: LayoutModeArgs): LayoutMode {
   const scoped = useMemo(() => (data && snap ? scopeObjects(data, snap) : { editable: [], locked: [] }), [data, snap]);
 
   // ─── Shared page objects (K6a): the read's rows, under what this client wrote since ──
-  const [overlay, setOverlay] = useState<SharedOverlay>(NO_OVERLAY);
+  // Seqs are an event's: what this client wrote is kept with the event it wrote it in.
+  const [overlayOf, setOverlayOf] = useState<{ event: string; overlay: SharedOverlay }>({ event: a.nameId, overlay: NO_OVERLAY });
+  const overlay = overlayOf.event === a.nameId ? overlayOf.overlay : NO_OVERLAY;
+  const { nameId } = a;
+  const setOverlay = useCallback((next: (o: SharedOverlay) => SharedOverlay) => {
+    setOverlayOf((s) => ({ event: nameId, overlay: next(s.event === nameId ? s.overlay : NO_OVERLAY) }));
+  }, [nameId]);
   /** A drag's preview of one shared object. */
   const [sharedDraft, setSharedDraft] = useState<{ id: number; object: CourseMapObject } | null>(null);
-  /** The seq of the row an undone delete made, by the seq it replaced (undo of a delete makes a new row). */
-  const sharedAlias = useRef(new Map<number, number>());
-  useEffect(() => { setOverlay(NO_OVERLAY); sharedAlias.current = new Map(); }, [a.nameId]);
+  /** The seq of the row an undone delete made, by the seq it replaced (undo of a delete makes a new row); per event. */
+  const sharedAlias = useRef({ event: a.nameId, rows: new Map<number, number>() });
   /** The shared rows the page has: what a commit is built on. A template's view draws none. */
   const sharedStored = useMemo(() => (data?.scope === "sheet" ? sharedShown(data.sharedObjects, overlay, key) : []), [data, overlay, key]);
   /** As drawn: with a drag's preview. */
@@ -317,15 +322,20 @@ export function useLayoutMode(a: LayoutModeArgs): LayoutMode {
   }, [data]);
   // ─── Shared page objects' writes (K6a): one row, one write, one undo entry ──
   /** The row a seq names now: an undone delete made a new one. */
+  const aliases = useCallback(() => {
+    if (sharedAlias.current.event !== nameId) sharedAlias.current = { event: nameId, rows: new Map() };
+    return sharedAlias.current.rows;
+  }, [nameId]);
   const aliasOf = useCallback((id: number) => {
+    const rows = aliases();
     let v = id;
     for (let i = 0; i < 1000; i++) {
-      const next = sharedAlias.current.get(v);
+      const next = rows.get(v);
       if (next === undefined) break;
       v = next;
     }
     return v;
-  }, []);
+  }, [aliases]);
   /** Every map in the object's scope draws the new state: their reads and the list's issues are refetched. */
   const sharedWritten = useCallback(() => {
     void utils.courseMap.resolveSheet.invalidate();
@@ -343,7 +353,7 @@ export function useLayoutMode(a: LayoutModeArgs): LayoutMode {
     setOverlay((o) => withReply(o, wrote, gesture ?? ++localSeq.current));
     sharedWritten();
     return true;
-  }, [writes, utils, aliasOf, sharedWritten]);
+  }, [writes, utils, aliasOf, sharedWritten, setOverlay]);
   /** One gesture on a shared object: its body written, one undo entry writing back the one it replaced. */
   const commitShared = useCallback(async (id: number, next: CourseMapObject) => {
     const row = sharedStored.find((r) => r.id === id);
@@ -355,7 +365,7 @@ export function useLayoutMode(a: LayoutModeArgs): LayoutMode {
     const first = () => saveShared(id, next, seq, since);
     if ((await run(first)) === undefined) { setOverlay((o) => withoutPending(o, id, seq)); return; }
     record(() => saveShared(id, prev), () => saveShared(id, next), first);
-  }, [sharedStored, saveShared, run, record]);
+  }, [sharedStored, saveShared, run, record, setOverlay]);
   /** Delete on a shared object (Q16): the row goes, from every map that draws it; undo makes it again (a new row). */
   const removeShared = useCallback(async (row: SharedPageObject) => {
     if (!data?.sheet) return;
@@ -375,14 +385,14 @@ export function useLayoutMode(a: LayoutModeArgs): LayoutMode {
     };
     const remake = async () => {
       const made = await writes.createPageObject(body);
-      sharedAlias.current.set(aliasOf(row.id), made.id);
+      aliases().set(aliasOf(row.id), made.id);
       setOverlay((o) => withAdded(o, made, pageKey));
       sharedWritten();
       return true;
     };
     if ((await run(remove)) === undefined) return;
     record(remake, remove);
-  }, [data, key, writes, utils, aliasOf, sharedWritten, run, record]);
+  }, [data, key, writes, utils, aliases, aliasOf, sharedWritten, run, record, setOverlay]);
 
   const change = useCallback((c: LayoutChange) => {
     if (c.shared) { void commitShared(c.shared.id, c.shared.object); return; }
