@@ -12,7 +12,7 @@ import { resolve } from "node:path";
 import Fastify, { type FastifyInstance } from "fastify";
 import { PDFDocument } from "pdf-lib";
 import { afterAll, beforeAll, describe, expect, it } from "vitest";
-import { STANDARD_PRINT_SCALES, setterSheetPropsSchema, resolveSheet, sheetInputForMapRow } from "@oxygen/shared";
+import { STANDARD_PRINT_SCALES, courseMapLayoutSchema, defaultTemplateSettings, getPaperDimensions, setterSheetPropsSchema, resolveSheet, sheetInputForMapRow, templateAutoKey } from "@oxygen/shared";
 import { registerCourseMapRoutes } from "../../course-maps/routes.js";
 import { createTestEvent, disconnect, type TestEventContext } from "../helpers/test-db.js";
 import { makeCaller } from "../helpers/caller.js";
@@ -89,7 +89,7 @@ describe("setter maps (course-layout.md §8, F10)", () => {
     await expect(t.db.courseMap.create({ data: { eventId: t.eventId, kind: "all_controls", name: "x", courseId: course.id } })).rejects.toThrow();
   });
 
-  it("groups the event's placed sites into n deterministic sheets on fitted A4 templates; 5 mm cells, centred", async () => {
+  it("groups the event's placed sites into n deterministic maps, each with its own fitted A4 layout; 5 mm cells, centred", async () => {
     const r = await caller.layout.setterMaps({ groups: 2 });
     const rows = await setterRows();
     expect(rows.map((s) => [s.name, s.courseId, s.windowCenter, setterSheetPropsSchema.parse(s.props).setter])).toEqual([
@@ -102,9 +102,13 @@ describe("setter maps (course-layout.md §8, F10)", () => {
     expect(r.sheets.map((s) => s.setter)).toEqual([1, 2]);
     expect(r.sheets[1].controls.sort()).toEqual([41, 42, 43].sort());
     for (const row of rows) {
-      expect(row.template?.paper).toBe("A4");
-      expect(STANDARD_PRINT_SCALES as readonly number[]).toContain(row.template?.printScale);
-      expect(row.overrides).toEqual({ description: { cellSizeMm: 5 } });
+      // A made map has its own layout (K7b); its template is only the anchor of that layout's key.
+      const layout = courseMapLayoutSchema.parse(row.layout);
+      expect(layout).toMatchObject({ paper: "A4", objects: [] });
+      expect(STANDARD_PRINT_SCALES as readonly number[]).toContain(layout.printScale);
+      expect(layout.description.cellSizeMm).toBe(5);
+      expect([row.overrides, row.objects]).toEqual([{}, []]);
+      expect(row.template?.autoKey).toBe(templateAutoKey(layout));
     }
     // Setter sheets come after the event's other course-less sheets.
     const others = await t.db.courseMap.findMany({ where: { eventId: t.eventId, courseId: null, kind: { not: "setter" } } });
@@ -193,19 +197,18 @@ describe("setter maps (course-layout.md §8, F10)", () => {
     expect((await errorOf(caller.layout.moveToSetter({ controlId: 33, sheet: courseSheet.seq }))).code).toBe("NOT_FOUND");
   });
 
-  it("Show names (overrides.controlNames, course-layer.md §3.5): saveLayout stores and drops it, print labels \"<code> - <name>\", regeneration carries it over", async () => {
+  it("Show names (course-layer.md §3.5): saveLayout stores and drops it, print labels \"<code> - <name>\", regeneration carries it over", async () => {
     await t.db.control.update({ where: { id: c.c31.id }, data: { name: "K" } });
     const [west] = await setterRows();
-    const save = (controlNames?: boolean) => caller.courseMap.saveLayout({
-      id: west.seq, windowCenter: { x: -55, y: 3 }, printScale: 10000,
-      description: { visible: true, x: 20, y: 20, cellSizeMm: 5 }, objects: [], ...(controlNames === undefined ? {} : { controlNames }),
-    });
-    const overrides = async () => (await t.db.courseMap.findUniqueOrThrow({ where: { id: west.id } })).overrides as Record<string, unknown>;
-    await save(true);
-    expect((await overrides()).controlNames).toBe(true);
-    expect((await caller.courseMap.resolveSheet({ seq: west.seq })).sheet?.overrides.controlNames).toBe(true);
-    await save();
-    expect((await overrides()).controlNames).toBe(true);
+    const props = async (id = west.id) => (await t.db.courseMap.findUniqueOrThrow({ where: { id } })).props as Record<string, unknown>;
+    /** The whole-layout save of a map with its own layout; Show names is kept in `props` (K4a). */
+    const save = (row: { seq: number; layout: unknown }, controlNames?: boolean) =>
+      caller.courseMap.saveLayout({ id: row.seq, windowCenter: null, layout: courseMapLayoutSchema.parse(row.layout), ...(controlNames === undefined ? {} : { controlNames }) });
+    await save(west, true);
+    expect((await props()).controlNames).toBe(true);
+    expect((await caller.courseMap.resolveSheet({ seq: west.seq })).sheet?.controlNames).toBe(true);
+    await save(west);
+    expect((await props()).controlNames).toBe(true);
 
     // The print path: the view option on, the name on its site.
     const row = await t.db.courseMap.findUniqueOrThrow({ where: { id: west.id }, include: { template: true, course: { include: { classes: { select: { name: true } }, courseControls: { orderBy: { position: "asc" }, include: { control: true } } } } } });
@@ -217,62 +220,86 @@ describe("setter maps (course-layout.md §8, F10)", () => {
     // Regenerating keeps the option; unticking drops the key.
     await caller.layout.setterMaps({ groups: 2 });
     const regenerated = await setterRows();
-    expect(regenerated.map((r) => (r.overrides as Record<string, unknown>).controlNames)).toEqual([true, true]);
+    expect(regenerated.map((r) => (r.props as Record<string, unknown>).controlNames)).toEqual([true, true]);
     for (const r of regenerated) {
-      await caller.courseMap.saveLayout({ id: r.seq, windowCenter: { x: 0, y: 0 }, printScale: 10000, description: { visible: true, x: 20, y: 20, cellSizeMm: 5 }, objects: [], controlNames: false });
-      expect("controlNames" in ((await t.db.courseMap.findUniqueOrThrow({ where: { id: r.id } })).overrides as object)).toBe(false);
+      await save(r, false);
+      expect("controlNames" in (await props(r.id))).toBe(false);
     }
     await caller.layout.setterMaps({ groups: 2 });
-    expect((await setterRows()).every((r) => !("controlNames" in (r.overrides as object)))).toBe(true);
+    expect((await setterRows()).every((r) => !("controlNames" in (r.props as object)))).toBe(true);
 
-    // Recalculate keeps it on a setter sheet; the all-controls and course sheets never store it.
+    // Recalculate keeps it on a setter map; the all-controls and course maps never store it.
     const all = (await caller.layout.autoSheets({ allControls: true })).allControlsSheet!;
     const allRow = () => t.db.courseMap.findFirstOrThrow({ where: { eventId: t.eventId, seq: all } });
-    const saveAll = (controlNames: boolean) => caller.courseMap.saveLayout({ id: all, windowCenter: { x: 0, y: 0 }, printScale: 10000, description: { visible: true, x: 20, y: 20, cellSizeMm: 6 }, objects: [], controlNames });
     const [first] = await setterRows();
-    await caller.courseMap.saveLayout({ id: first.seq, windowCenter: { x: 0, y: 0 }, printScale: 10000, description: { visible: true, x: 20, y: 20, cellSizeMm: 5 }, objects: [], controlNames: true });
+    await save(first, true);
     await caller.layout.recalculateSheet({ sheet: first.seq });
-    expect(((await t.db.courseMap.findUniqueOrThrow({ where: { id: first.id } })).overrides as Record<string, unknown>).controlNames).toBe(true);
-    await caller.courseMap.saveLayout({ id: first.seq, windowCenter: { x: 0, y: 0 }, printScale: 10000, description: { visible: true, x: 20, y: 20, cellSizeMm: 5 }, objects: [], controlNames: false });
+    expect((await props(first.id)).controlNames).toBe(true);
     await caller.layout.setterMaps({ groups: 2 }); // fresh rows for the tests after this one
-    await saveAll(true);
-    expect("controlNames" in ((await allRow()).overrides as object)).toBe(false);
+    await save(await allRow(), true);
+    expect("controlNames" in ((await allRow()).props as object)).toBe(false);
     const courseSheet = await t.db.courseMap.findFirstOrThrow({ where: { eventId: t.eventId, kind: "course" } });
-    await caller.courseMap.saveLayout({ id: courseSheet.seq, windowCenter: { x: 0, y: 0 }, printScale: 10000, description: { visible: true, x: 20, y: 20, cellSizeMm: 6 }, objects: [], controlNames: true });
-    expect("controlNames" in ((await t.db.courseMap.findUniqueOrThrow({ where: { id: courseSheet.id } })).overrides as object)).toBe(false);
+    await save(courseSheet, true);
+    expect("controlNames" in ((await t.db.courseMap.findUniqueOrThrow({ where: { id: courseSheet.id } })).props as object)).toBe(false);
     await t.db.control.update({ where: { id: c.c31.id }, data: { name: "" } });
   });
 
-  it("recalculateSheet refits the all-controls sheet: a standard scale, centred, no scale override, the block on the template's spot", async () => {
+  it("Show names of an older setter map (overrides.controlNames): the fields form of saveLayout stores and keeps it, and a regeneration carries it into the new maps", async () => {
+    // An older map is a row read from its template; no procedure makes one any more (K7b), so the row is written as one.
+    const [west] = await setterRows();
+    await t.db.$executeRawUnsafe(`UPDATE "oxygen"."course_maps" SET "layout" = NULL, "overrides" = '{"description":{"cellSizeMm":5}}'::jsonb WHERE "id" = '${west.id}'::uuid`);
+    const save = (controlNames?: boolean) => caller.courseMap.saveLayout({
+      id: west.seq, windowCenter: { x: -55, y: 3 }, printScale: 10000,
+      description: { visible: true, x: 20, y: 20, cellSizeMm: 5 }, objects: [], ...(controlNames === undefined ? {} : { controlNames }),
+    });
+    const overrides = async () => (await t.db.courseMap.findUniqueOrThrow({ where: { id: west.id } })).overrides as Record<string, unknown>;
+    await save(true);
+    expect((await overrides()).controlNames).toBe(true);
+    expect((await caller.courseMap.resolveSheet({ seq: west.seq })).sheet?.overrides.controlNames).toBe(true);
+    await save();
+    expect((await overrides()).controlNames).toBe(true);
+    await caller.layout.setterMaps({ groups: 2 });
+    const regenerated = await setterRows();
+    expect(regenerated.map((r) => [r.layout !== null, (r.props as Record<string, unknown>).controlNames, r.overrides])).toEqual([[true, true, {}], [true, true, {}]]);
+    await caller.layout.setterMaps({ groups: 2 });
+    // Still on: unticked on each, then generated again, it is gone.
+    for (const r of await setterRows()) await caller.courseMap.saveLayout({ id: r.seq, windowCenter: null, layout: courseMapLayoutSchema.parse(r.layout), controlNames: false });
+    await caller.layout.setterMaps({ groups: 2 });
+    expect((await setterRows()).every((r) => !("controlNames" in (r.props as object)))).toBe(true);
+  });
+
+  it("recalculateSheet refits the all-controls map in its own layout: a standard scale, centred, the block on the standard spot; its template is not re-pointed", async () => {
     const a = await caller.layout.autoSheets({ allControls: true });
     const seq = a.allControlsSheet!;
     const before = await t.db.courseMap.findFirstOrThrow({ where: { eventId: t.eventId, seq }, include: { template: true } });
+    const was = courseMapLayoutSchema.parse(before.layout);
     await caller.courseMap.saveLayout({
       id: seq,
       windowCenter: { x: 30, y: 30 },
-      printScale: 12345,
-      description: { visible: true, x: 20, y: 20, cellSizeMm: 7 },
-      objects: [],
+      layout: { ...was, printScale: 12345, description: { visible: true, x: 20, y: 20, cellSizeMm: 7 } },
     });
+    const templates = await t.db.mapTemplate.count({ where: { eventId: t.eventId } });
     const r = await caller.layout.recalculateSheet({ sheet: seq });
     const after = await t.db.courseMap.findFirstOrThrow({ where: { eventId: t.eventId, seq }, include: { template: true } });
+    const layout = courseMapLayoutSchema.parse(after.layout);
     expect(after.windowCenter).toBeNull();
-    expect(after.overrides).toEqual({ description: { visible: true, cellSizeMm: 7 } });
-    expect(after.template?.paper).toBe(before.template?.paper);
-    expect(STANDARD_PRINT_SCALES as readonly number[]).toContain(after.template?.printScale);
-    expect(r).toMatchObject({ seq, version: after.version.toString(), templateSeq: after.template?.seq });
-    const listed = (await caller.courseMap.list()).find((m) => m.seq === seq)!;
-    expect(listed.template?.autoKey).toBe(`${after.template!.paper}-${after.template!.orientation}-${after.template!.printScale}`);
+    expect([after.overrides, after.objects, after.templateId]).toEqual([{}, [], before.templateId]);
+    expect(layout.paper).toBe(was.paper);
+    expect(STANDARD_PRINT_SCALES as readonly number[]).toContain(layout.printScale);
+    const spot = defaultTemplateSettings(getPaperDimensions(layout.paper, layout.orientation), layout.printMarginMm).description;
+    expect(layout.description).toEqual({ visible: true, x: spot.x, y: spot.y, cellSizeMm: 7 });
+    expect(r).toEqual({ seq, version: after.version.toString(), templateSeq: before.template!.seq, createdTemplate: null });
+    expect(await t.db.mapTemplate.count({ where: { eventId: t.eventId } })).toBe(templates);
   });
 
-  it("recalculateSheet refits a setter sheet to its group; a course sheet is refused", async () => {
+  it("recalculateSheet refits a setter map to its group; a course map is refused", async () => {
     const [west] = await setterRows();
     await t.db.courseMap.update({ where: { id: west.id }, data: { windowCenter: { x: 1, y: 1 } } });
     await caller.layout.recalculateSheet({ sheet: west.seq });
     const after = (await setterRows())[0];
     expect(after.windowCenter).toBeNull();
-    expect(after.template?.paper).toBe("A4");
-    expect(after.overrides).toEqual({ description: { cellSizeMm: 5 } });
+    expect(courseMapLayoutSchema.parse(after.layout)).toMatchObject({ paper: "A4", description: { cellSizeMm: 5 }, objects: [] });
+    expect([after.overrides, after.templateId]).toEqual([{}, west.templateId]);
     const courseSheet = await t.db.courseMap.findFirstOrThrow({ where: { eventId: t.eventId, kind: "course" } });
     expect((await errorOf(caller.layout.recalculateSheet({ sheet: courseSheet.seq }))).code).toBe("BAD_REQUEST");
   });

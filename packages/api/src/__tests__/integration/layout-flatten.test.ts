@@ -21,6 +21,7 @@ import { buildPrintJob } from "../../course-maps/routes.js";
 import { applyEventMap } from "../../event-map.js";
 import { Prisma } from "../../generated/prisma/client.js";
 import { clearEventDocumentCaches } from "../../map-store/event-document.js";
+import { makeCaller } from "../helpers/caller.js";
 import { createTestEvent, disconnect, type TestEventContext } from "../helpers/test-db.js";
 
 const suffix = randomBytes(4).toString("hex");
@@ -293,11 +294,15 @@ describe("layout-flatten: the plain case, sizes, and which events a run takes (K
     for (const s of seqs) expect(after.get(s), `map ${s}`).toBe(before.get(s));
     for (const row of await db.courseMap.findMany({ where: { eventId: ctx.eventId } })) expect(courseMapLayoutSchema.parse(row.layout)).not.toHaveProperty("appearance");
 
-    // A course made after the run, with a map of its own on that paper (as K7 creates them): the furniture once.
+    // A course made after the run gets its map from the product's own creator (`layout.autoSheets`, K7b): the
+    // event's most common layout, so the same paper, and the lifted furniture drawn once.
     const c31 = await db.control.findFirstOrThrow({ where: { eventId: ctx.eventId, codes: "31" } });
     const green = await db.course.create({ data: { eventId: ctx.eventId, name: "Grön", lengthM: 1000, climbM: 10, courseControls: { create: [{ position: 1, controlId: c31.id }] } } });
-    const flat = await db.courseMap.findFirstOrThrow({ where: { eventId: ctx.eventId, seq: red.seq } });
-    const added = await db.courseMap.create({ data: { eventId: ctx.eventId, name: "Grön", courseId: green.id, templateId: main.id, layout: flat.layout as never } });
+    const made = await makeCaller(ctx.event).layout.autoSheets({ courseId: green.seq });
+    expect(made.createdSheets).toHaveLength(1);
+    const added = await db.courseMap.findFirstOrThrow({ where: { eventId: ctx.eventId, seq: made.createdSheets[0] } });
+    expect(added).toMatchObject({ overrides: {}, objects: [] });
+    expect(courseMapLayoutSchema.parse(added.layout).objects).toEqual([]);
     expect(drawn((await sheets(ctx, [added.seq])).get(added.seq)!)).toEqual(["{event}", "{scale}"]);
     // And the run has nothing more to do, the new row included.
     expect((await runLayoutFlatten(db, { eventIds: [ctx.eventId], dryRun: false })).events[0]!.written).toEqual({ maps: 0, pageObjects: 0, overprint: false });

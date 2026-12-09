@@ -142,34 +142,28 @@ describe("templates by key (course-layout.md §5)", () => {
     await t?.cleanup();
   });
 
-  it("a write keeps the key; a second template of a key is extra; a duplicate is extra; a key change and a delete promote", async () => {
-    const base = { paper: "A4" as const, orientation: "portrait" as const, printScale: 7500, settings, objects: [] };
-    const first = await caller.mapTemplate.create({ name: "Club A4", ...base });
-    expect(first).toMatchObject({ autoKey: "A4-portrait-7500", isExtra: false });
-    const second = await caller.mapTemplate.create({ name: "Other A4", ...base });
-    expect(second).toMatchObject({ autoKey: "A4-portrait-7500", isExtra: true });
-    const copy = await caller.mapTemplate.duplicate({ id: first.seq, name: "Copy" });
-    expect(copy).toMatchObject({ autoKey: "A4-portrait-7500", isExtra: true });
-
-    // The auto template moves to another key: it is that key's auto, and its old key promotes the busiest extra.
-    const course = await seedCourse(t, "K");
-    await caller.mapTemplate.applyToCourses({ templateId: copy.seq, courseIds: [course.seq] });
-    const moved = await caller.mapTemplate.update({ id: first.seq, printScale: 10000 });
-    expect(moved).toMatchObject({ autoKey: "A4-portrait-10000", isExtra: false, name: "Club A4" });
-    let list = await caller.mapTemplate.list();
-    const bySeq = (seq: number) => list.find((r) => r.seq === seq)!;
-    expect(bySeq(copy.seq)).toMatchObject({ isExtra: false, sheetCount: 1 });
-    expect(bySeq(second.seq)).toMatchObject({ isExtra: true });
-
-    // Moving onto a key that has its auto template makes the moved one extra.
-    const back = await caller.mapTemplate.update({ id: first.seq, printScale: 7500 });
-    expect(back).toMatchObject({ autoKey: "A4-portrait-7500", isExtra: true });
-
-    // Deleting the auto template promotes one of its extras (oldest of the idle ones).
-    await caller.mapTemplate.delete({ id: copy.seq });
-    list = await caller.mapTemplate.list();
-    const autos = list.filter((r) => r.autoKey === "A4-portrait-7500" && !r.isExtra);
-    expect(autos.map((r) => r.seq)).toEqual([second.seq < first.seq ? second.seq : first.seq]);
+  // An event's templates are not written by create, update, duplicate or delete any more (K7b: they refuse,
+  // course-maps.test.ts). The one write left that makes a template by hand is a load from the club's old
+  // library, which still keys the row; `pickAutoTemplate` (which of a key's templates is the auto one) has its
+  // unit test in shared.
+  it("a template loaded from the club gets its key; a second one of that key is extra", async () => {
+    const payload = { paper: "A4", paperWidthMm: null, paperHeightMm: null, orientation: "portrait", printScale: 7500, settings, objects: [] };
+    const club = await t.db.clubMapTemplate.create({ data: { name: `auto-key-${randomBytes(4).toString("hex")}`, payload } });
+    try {
+      const first = await caller.mapTemplate.loadFromClub({ clubTemplateId: club.id.toString(), name: "Club A4" });
+      expect(first.template).toMatchObject({ autoKey: "A4-portrait-7500", isExtra: false });
+      const second = await caller.mapTemplate.loadFromClub({ clubTemplateId: club.id.toString(), name: "Other A4" });
+      expect(second.template).toMatchObject({ autoKey: "A4-portrait-7500", isExtra: true });
+      // A course's first map with that page takes the key's auto template as its anchor, not the extra one.
+      const course = await seedCourse(t, "K");
+      const made = await caller.mapTemplate.applyToCourses({ templateId: first.template.seq, courseIds: [course.seq] });
+      expect(made).toMatchObject({ created: 1, updated: 0 });
+      const list = await caller.mapTemplate.list();
+      expect(list.find((r) => r.seq === first.template.seq)).toMatchObject({ isExtra: false, sheetCount: 1 });
+      expect(list.find((r) => r.seq === second.template.seq)).toMatchObject({ isExtra: true, sheetCount: 0 });
+    } finally {
+      await t.db.clubMapTemplate.delete({ where: { id: club.id } });
+    }
   });
 });
 
@@ -196,30 +190,33 @@ describe("autoSheets and class overrides (course-layout.md §6)", () => {
     await t?.cleanup();
   });
 
-  it("a course without a sheet gets one on its key's auto template, centred on the course; a second call creates nothing", async () => {
+  // What a new map's layout is, row by row, is flat-creators.test.ts; here the calls as the editor makes them.
+  it("a course without a map gets one with its own layout, centred on the course, its key's auto template as its anchor; a second call creates nothing", async () => {
     const r = await caller.layout.autoSheets({ courseId: course.seq });
     expect(r.createdSheets).toHaveLength(1);
     expect(r.createdTemplates).toHaveLength(1);
     const templates = await caller.mapTemplate.list();
-    // No template yet: A4 portrait at the map's scale (the fixture's).
+    // No map yet: A4 portrait at the map's scale (10 000 without a pinned document, as here).
     const auto = templates.find((x) => x.seq === r.createdTemplates[0])!;
     expect(auto).toMatchObject({ paper: "A4", orientation: "portrait", isExtra: false });
     expect(auto.name).toBe(`A4 portrait 1:${auto.printScale}`);
     expect(auto.autoKey).toBe(`A4-portrait-${auto.printScale}`);
     const sheet = await caller.courseMap.get({ seq: r.createdSheets[0] });
-    expect(sheet).toMatchObject({ kind: "course", classId: null, sectionIndex: 0, windowCenter: null, name: "Blå" });
+    expect(sheet).toMatchObject({ kind: "course", classId: null, sectionIndex: 0, windowCenter: null, name: "Blå", overrides: {}, objects: [] });
+    expect(sheet.layout).toMatchObject({ paper: "A4", orientation: "portrait", printScale: auto.printScale, objects: [] });
 
     const again = await caller.layout.autoSheets({ courseId: course.seq });
     expect(again).toMatchObject({ createdSheets: [], createdTemplates: [], courseSheets: r.createdSheets });
   });
 
-  it("the next course reuses the event's template look and turns the sheet when only landscape holds it", async () => {
-    const first = (await caller.mapTemplate.list())[0];
+  it("the next course takes the event's most common layout and turns the page when only landscape holds it", async () => {
+    const first = (await caller.courseMap.list())[0].layout!;
     const r = await caller.layout.autoSheets({ courseId: wide.seq });
-    const created = (await caller.mapTemplate.list()).find((x) => x.seq === r.createdTemplates[0])!;
-    expect(created).toMatchObject({ paper: "A4", orientation: "landscape", printScale: first.printScale, autoKey: `A4-landscape-${first.printScale}` });
-    expect(created.settings.printMarginMm).toBe(first.settings.printMarginMm);
-    expect(created.settings.mapFrame.width).toBeGreaterThan(created.settings.mapFrame.height);
+    const made = (await caller.courseMap.get({ seq: r.createdSheets[0] })).layout!;
+    expect(made).toMatchObject({ paper: "A4", orientation: "landscape", printScale: first.printScale, printMarginMm: first.printMarginMm, objects: [] });
+    expect(made.mapFrame.width).toBeGreaterThan(made.mapFrame.height);
+    const anchor = (await caller.mapTemplate.list()).find((x) => x.seq === r.createdTemplates[0])!;
+    expect(anchor).toMatchObject({ autoKey: `A4-landscape-${first.printScale}`, isExtra: false });
   });
 
   it("setClassOverride is retired: a scale, a template and a clear are refused, and nothing is written (K14)", async () => {
@@ -318,13 +315,15 @@ describe("part sheets of a map exchange (course-layout.md §6, course-layer.md �
     await t?.cleanup();
   });
 
-  it("an exchange gives the course one own sheet per part on its template; an old class row gets no part row (K14); idempotent", async () => {
+  it("an exchange gives the course one own map per part, the new part a copy of part 1's layout; an old class row gets no part row (K14); idempotent", async () => {
     await t.db.control.update({ where: { id: exchange.id }, data: { kind: "map_exchange" } });
     const r = await caller.layout.autoSheets({ courseId: course.seq });
     expect(r.createdSheets).toHaveLength(1);
     const sheets = await own();
     expect(sheets.map((s) => [s.name, s.sectionIndex, s.windowCenter])).toEqual([["Blå", 0, null], ["Blå · part 2", 1, null]]);
     expect(new Set(sheets.map((s) => s.templateId)).size).toBe(1);
+    expect(sheets[1].layout).not.toBeNull();
+    expect(sheets[1].layout).toEqual(sheets[0].layout);
     expect(sheets[1].sortOrder).toBeGreaterThan(sheets[0].sortOrder);
     // The class keeps its one row: no part row is added for a class any more.
     const classSheets = await t.db.courseMap.findMany({ where: { classId: h21.id }, orderBy: { sectionIndex: "asc" } });
@@ -419,7 +418,7 @@ describe("the all-controls sheet on demand (course-layout.md §6, E-pages)", () 
     expect(await t.db.courseMap.count({ where: { eventId: t.eventId, kind: "all_controls" } })).toBe(0);
   });
 
-  it("{ allControls: true } creates the sheet once on the busiest template's key, turned to fit every control; idempotent", async () => {
+  it("{ allControls: true } creates the map once with the most common course layout, turned to fit every control; idempotent", async () => {
     const portrait = (await caller.mapTemplate.list())[0];
     expect(portrait.orientation).toBe("portrait");
     const r = await caller.layout.autoSheets({ allControls: true });
@@ -429,6 +428,8 @@ describe("the all-controls sheet on demand (course-layout.md §6, E-pages)", () 
     expect(r.courseSheets).toEqual([]);
     const sheet = await t.db.courseMap.findFirstOrThrow({ where: { eventId: t.eventId, kind: "all_controls" }, include: { template: true } });
     expect(sheet).toMatchObject({ seq: r.allControlsSheet, name: "All controls", courseId: null, classId: null, windowCenter: null });
+    expect(sheet.layout).toMatchObject({ paper: "A4", orientation: "landscape", printScale: portrait.printScale, objects: [] });
+    // Its anchor is the auto template of that key.
     expect(sheet.template).toMatchObject({ paper: "A4", orientation: "landscape", printScale: portrait.printScale, autoKey: `A4-landscape-${portrait.printScale}`, isExtra: false });
     expect(r.createdTemplates).toEqual([sheet.template!.seq]);
 
@@ -438,7 +439,7 @@ describe("the all-controls sheet on demand (course-layout.md §6, E-pages)", () 
     expect(listed.filter((m) => m.kind === "all_controls")).toHaveLength(1);
   });
 
-  it("an all-controls sheet without a template gets one; with { courseId } both parts run", async () => {
+  it("an all-controls map that lost its anchor gets one back; with { courseId } both parts run", async () => {
     await t.db.courseMap.updateMany({ where: { eventId: t.eventId, kind: "all_controls" }, data: { templateId: null } });
     const r = await caller.layout.autoSheets({ courseId: course.seq, allControls: true });
     expect(r.createdSheets).toEqual([]);
@@ -449,7 +450,7 @@ describe("the all-controls sheet on demand (course-layout.md §6, E-pages)", () 
   });
 });
 
-describe("sheet and template version tokens (course-layout.md §2)", () => {
+describe("sheet version tokens (course-layout.md §2)", () => {
   let t: TestEventContext;
   let caller: ReturnType<typeof makeCaller>;
   beforeAll(async () => {
@@ -462,9 +463,11 @@ describe("sheet and template version tokens (course-layout.md §2)", () => {
     await t?.cleanup();
   });
 
-  it("saveLayout and mapTemplate.update refuse a stale baseVersion with CONFLICT and the row now; no token keeps last-writer-wins", async () => {
+  it("saveLayout's fields form on an older map refuses a stale baseVersion with CONFLICT and the row now; no token keeps last-writer-wins", async () => {
     const course = await seedCourse(t, "V");
     const r = await caller.layout.autoSheets({ courseId: course.seq });
+    // The fields form is an older map's (a row read from its template): the made map is written as one.
+    await t.db.$executeRawUnsafe(`UPDATE "oxygen"."course_maps" SET "layout" = NULL WHERE "event_id" = ${t.eventId} AND "seq" = ${r.courseSheets[0]}`);
     const read = await caller.courseMap.resolveSheet({ seq: r.courseSheets[0] });
     const sheetBase = read.sheet!.version;
     expect(sheetBase).not.toBe("0");
@@ -478,12 +481,8 @@ describe("sheet and template version tokens (course-layout.md §2)", () => {
     expect((await caller.courseMap.get({ seq: read.sheet!.seq })).windowCenter).toEqual({ x: 1, y: 2 });
     await caller.courseMap.saveLayout({ ...write, windowCenter: { x: 3, y: 3 } });
     expect((await caller.courseMap.get({ seq: read.sheet!.seq })).windowCenter).toEqual({ x: 3, y: 3 });
-
-    const tplBase = read.template.version;
-    const updated = await caller.mapTemplate.update({ id: read.template.seq, objects: [], baseVersion: tplBase });
-    const staleTpl = await errorOf(caller.mapTemplate.update({ id: read.template.seq, objects: [], baseVersion: tplBase }));
-    expect(staleTpl.code).toBe("CONFLICT");
-    expect(versionConflictOf((staleTpl.cause as { data?: unknown }).data)).toMatchObject({ kind: "template", id: read.template.seq, version: updated.version });
+    // A template has no write left to carry a token (K7b): `mapTemplate.update` refuses before it reads one.
+    expect((await errorOf(caller.mapTemplate.update({ id: read.template.seq, objects: [], baseVersion: read.template.version }))).code).toBe("PRECONDITION_FAILED");
   });
 });
 
@@ -508,6 +507,9 @@ describe("maps.pdf?classes= (course-layout.md §7)", () => {
     h21Seq = h21.seq;
     d21Seq = d21.seq;
     await caller.layout.autoSheets({ courseId: course.seq });
+    // These tests are about older maps (rows read from their template), which no procedure makes any more
+    // (K7b): the made map is written as one. Its anchor has the same page, so it prints the same.
+    await t.db.$executeRawUnsafe(`UPDATE "oxygen"."course_maps" SET "layout" = NULL WHERE "event_id" = ${t.eventId}`);
     // H21 has an old class row at its stored scale (K14: made by hand); D21 has none.
     await t.db.class.update({ where: { id: h21.id }, data: { printScale: 10000 } });
     const own = await t.db.courseMap.findFirstOrThrow({ where: { courseId: course.id, classId: null } });

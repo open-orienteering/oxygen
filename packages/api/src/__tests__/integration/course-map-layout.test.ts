@@ -393,10 +393,16 @@ describe("courseMap.update on a flat row (course-maps.md API)", () => {
     await caller.courseMap.update({ id: sheet.course, name: was.name, sortOrder: was.sortOrder, windowCenter: was.windowCenter as { x: number; y: number } });
   });
 
-  it("a legacy row takes all three as before", async () => {
+  it("a legacy row takes a template, overrides and objects as before; its template is not removed (K7b)", async () => {
     const made = await legacyRow();
-    await expect(caller.courseMap.update({ id: made.seq, templateId: null, overrides: { printScale: 4000 }, objects: [own] })).resolves.toMatchObject({ templateId: null, overrides: { printScale: 4000 }, objects: [own], layout: null });
+    const other = await plainTemplate("Another page");
+    await expect(caller.courseMap.update({ id: made.seq, templateId: other.seq, overrides: { printScale: 4000 }, objects: [own] })).resolves.toMatchObject({ templateId: other.id, overrides: { printScale: 4000 }, objects: [own], layout: null });
+    // No write takes a map's template away: an older map could not be read without it. Nothing of the call is written.
+    const before = await rowOf(made.seq);
+    await expect(caller.courseMap.update({ id: made.seq, templateId: null, name: "Bare" })).rejects.toMatchObject({ code: "PRECONDITION_FAILED" });
+    expect(await rowOf(made.seq)).toMatchObject({ templateId: other.id, name: before.name, version: before.version });
     await caller.courseMap.delete({ id: made.seq });
+    await dropTemplate(other.seq);
   });
 });
 
@@ -442,17 +448,18 @@ describe("Recalculate and the setter-map writers on a flat row (course-layout.md
     await caller.courseMap.saveLayout({ id: sheet.setter, layout: await inputOf(sheet.setter), windowCenter: null, controlNames: false });
     expect((await rowOf(sheet.setter)).overrides).toMatchObject({ controlNames: true });
     let made = await caller.layout.setterMaps({ groups: 1 });
-    expect((await rowOf(made.sheets[0].seq)).overrides).not.toHaveProperty("controlNames");
+    // A made map has its own layout (K7b): Show names would be in its props, and its older columns are empty.
+    expect(await rowOf(made.sheets[0].seq)).toMatchObject({ overrides: {}, objects: [] });
+    expect((await rowOf(made.sheets[0].seq)).props).not.toHaveProperty("controlNames");
     expect(await ctx.db.courseMap.count({ where: { id } })).toBe(0);
     // A flat row with the key in props and none in its legacy overrides: the new maps show names.
     await caller.courseMap.saveLayout({ id: made.sheets[0].seq, layout: await inputOf(made.sheets[0].seq), windowCenter: null, controlNames: true });
     expect(await rowOf(made.sheets[0].seq)).toMatchObject({ props: { controlNames: true } });
     expect((await rowOf(made.sheets[0].seq)).overrides).not.toHaveProperty("controlNames");
     made = await caller.layout.setterMaps({ groups: 2 });
-    for (const s of made.sheets) expect((await rowOf(s.seq)).overrides).toMatchObject({ controlNames: true });
+    for (const s of made.sheets) expect(await rowOf(s.seq)).toMatchObject({ props: { controlNames: true }, overrides: {} });
 
-    // Both made flat (the first whole-layout save carries Show names to props), then a control moves between them.
-    for (const s of made.sheets) await caller.courseMap.saveLayout({ id: s.seq, layout: await inputOf(s.seq), windowCenter: null });
+    // A control moves between them.
     const [a, b] = made.sheets;
     await caller.layout.moveToSetter({ controlId: a.controls[0], sheet: b.seq });
     for (const s of made.sheets) expect((await rowOf(s.seq)).props, `setter ${s.setter}`).toMatchObject({ setter: s.setter, controlNames: true });
