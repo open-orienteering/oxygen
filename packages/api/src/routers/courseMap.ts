@@ -18,14 +18,17 @@ import {
   type MapPoint,
   type MapTemplateSettings,
   type MapWindow,
+  type SharedPageObject,
   layoutControlsFromCourseControls,
   layoutCourseEnds,
   resolveMapLayout,
   resolveSheet,
   type MapRowContext,
   setterControlIds,
+  sharedObjectsOfMapRow,
   sharedWindowCentre,
   sheetInputForMapRow,
+  sheetObjects,
   rowForClass,
   rowForVariant,
 } from "@oxygen/shared";
@@ -34,7 +37,8 @@ import { Prisma } from "../generated/prisma/client.js";
 import { getBaseMapInfoOrNull } from "../course-maps/map-source.js";
 import { setterUnassigned } from "../course-maps/auto-sheets.js";
 import { displayCode, publicControlId } from "../control-id.js";
-import { classesByCourse, loadCourseObjects, nextObjectVersion } from "../course-objects.js";
+import { classesByCourse, loadCourseObjects, loadScopeIds, nextObjectVersion } from "../course-objects.js";
+import { loadPageObjects, loadPageScopeIds, pageObjectToWire } from "../page-objects.js";
 import { baseVersionSchema, versionConflict } from "../version-conflict.js";
 import {
   coursesEditProcedure,
@@ -175,7 +179,13 @@ export interface EditorSheet {
   courseSeq: number | null;
   document: CourseMapDocument;
   window: MapWindow;
-  /** The page part of the composer's input: paper, frame, window, the (page-anchored) layout objects, text values, the description block. */
+  /**
+   * The shared page objects this map draws (`page_objects` in scope and on its paper, K5a; docs/course-layout.md
+   * §3 "Shared page objects"), in draw order. They are in `page.objects` (between the template's objects and the
+   * map's own) and not in `document`, `sheet.objects` or `sheet.layout`. Empty in template scope.
+   */
+  sharedObjects: SharedPageObject[];
+  /** The page part of the composer's input: paper, frame, window, the (page-anchored) layout objects, shared ones included, text values, the description block. */
   page: Omit<course.PageLayerInput, "context" | "paper"> & { paper: { widthMm: number; heightMm: number } };
   /** The description block's content whether shown or not (the editor toggles it): rows, header, title. */
   block: Pick<NonNullable<course.PageLayerInput["description"]>, "rows" | "header" | "title">;
@@ -215,7 +225,7 @@ function json(value: unknown): Prisma.InputJsonValue {
   return value as Prisma.InputJsonValue;
 }
 
-type ParsedMap<T> = Omit<T, "version" | "windowCenter" | "overrides" | "objects" | "layout"> & {
+export type ParsedMap<T> = Omit<T, "version" | "windowCenter" | "overrides" | "objects" | "layout"> & {
   version: string;
   windowCenter: MapPoint | null;
   overrides: CourseMapOverrides;
@@ -223,7 +233,8 @@ type ParsedMap<T> = Omit<T, "version" | "windowCenter" | "overrides" | "objects"
   layout: CourseMapLayout | null;
 };
 
-function parseMap<T extends {
+/** A sheet row on the wire; also the `current` of a sheet `CONFLICT` (`pageObject.share` / `unshare` raise one too). */
+export function parseMap<T extends {
   windowCenter: unknown;
   overrides: unknown;
   objects: unknown;
@@ -252,6 +263,7 @@ function editorSheet(
     courseSeq: number | null;
     classView?: EditorSheet["classView"];
     variantKey?: string | null;
+    sharedObjects?: SharedPageObject[];
     windows: MapWindow[];
     mapScale: number | null;
   },
@@ -279,6 +291,7 @@ function editorSheet(
     courseSeq: rest.courseSeq,
     document: layout.document,
     window: layout.window,
+    sharedObjects: rest.sharedObjects ?? [],
     page: { paper: sheet.paper, frame: sheet.frame, window: sheet.window, objects: sheet.objects, textValues: sheet.textValues, description: sheet.description },
     block: { rows: layout.descriptionRows, header: layout.descriptionHeader, title: sheet.label },
     appearance: sheet.course.appearance,
@@ -297,7 +310,7 @@ function notFound(): never {
 
 export const courseMapRouter = router({
   list: coursesViewProcedure.query(async ({ ctx }): Promise<CourseMapListItem[]> => {
-    const [rows, mapInfo, eventRow] = await Promise.all([
+    const [rows, mapInfo, eventRow, pageObjects] = await Promise.all([
       ctx.db.courseMap.findMany({
         where: { eventId: ctx.event.id },
         include: {
@@ -324,6 +337,7 @@ export const courseMapRouter = router({
         where: { id: ctx.event.id },
         select: { name: true, date: true },
       }),
+      loadPageObjects(ctx.db, ctx.event.id),
     ]);
 
     const controlsForAll = await ctx.db.control.findMany({
@@ -370,9 +384,10 @@ export const courseMapRouter = router({
       // A root's sheet is shared by its variants (F8): a NULL centre centres on every alternative, as it prints.
       const ends = row.course && !group ? layoutCourseEnds(row.course, row.course.courseControls.map((cc) => cc.control.id), controlsForAll) : null;
       const shared = !row.windowCenter && row.kind === "course" && row.course ? sharedWindowCentre(row.course.structure, ends, controlsForAll) : null;
+      const source = layoutSourceOfRow(row);
       const layout = resolveMapLayout({
         kind: row.kind,
-        ...layoutSourceOfRow(row),
+        ...source,
         course: row.course && !group
           ? {
               name: row.course.name,
@@ -403,6 +418,8 @@ export const courseMapRouter = router({
       return {
         ...row,
         resolved: { document: layout.document, window: layout.window },
+        // What the map draws: its document's objects with the shared page objects in scope (K5a), for validation.
+        drawnObjects: sheetObjects(layout.document.objects, source.objects.length, sharedObjectsOfMapRow(row, { pageObjects }).map((o) => o.object)),
         controls: layout.controls,
         descriptionRowCount: layout.descriptionRows.length,
         descriptionHeaderRows: layout.descriptionHeader ? 3 : 1,
@@ -415,7 +432,8 @@ export const courseMapRouter = router({
       const checked =
         "resolved" in row && "controls" in row
           ? validateCourseMap({
-              document: row.resolved.document,
+              // The map's own document stays as it is (`resolved`); a shared object off the page is this map's issue too.
+              document: { ...row.resolved.document, objects: row.drawnObjects },
               mapScale: mapInfo?.scale ?? null,
               window: row.resolved.window,
               windows: windowsByCourse.get(windowsKey(row)),
@@ -489,7 +507,7 @@ export const courseMapRouter = router({
         classes: { select: { name: true } },
         courseControls: { orderBy: { position: "asc" as const }, include: { control: true } },
       };
-      const [mapInfo, eventRow, allControls, courseObjects, byCourse] = await Promise.all([
+      const [mapInfo, eventRow, allControls, courseObjects, byCourse, pageObjects] = await Promise.all([
         getBaseMapInfoOrNull(ctx.db, ctx.event.id),
         ctx.db.event.findUnique({ where: { id: ctx.event.id }, select: { name: true, date: true, autoOverprintCuts: true } }),
         ctx.db.control.findMany({
@@ -498,6 +516,7 @@ export const courseMapRouter = router({
         }),
         loadCourseObjects(ctx.db, ctx.event.id),
         classesByCourse(ctx.db, ctx.event.id),
+        loadPageObjects(ctx.db, ctx.event.id),
       ]);
       const event = { name: eventRow?.name ?? "", date: eventRow?.date ?? new Date(0) };
       const rowCtx: MapRowContext = {
@@ -507,6 +526,7 @@ export const courseMapRouter = router({
         courseObjects,
         classesByCourse: byCourse,
         autoCuts: eventRow?.autoOverprintCuts ?? true,
+        pageObjects,
       };
       const sheetInclude = { template: true, class: { select: { seq: true } }, course: { include: courseInclude } } as const;
 
@@ -550,6 +570,9 @@ export const courseMapRouter = router({
         // The course's other sheets as this variant prints them (the shared window, `rowForVariant`).
         const variantOf = child && row.course ? { variantKey: child.variantKey ?? "", rootStructure: row.course.structure } : {};
         const resolved = resolveSheet(sheetInputForMapRow(sheetRow, rowCtx));
+        // The shared page objects on this page (K5a), as rows the editor can name; the ids only when there are any.
+        const shared = sharedObjectsOfMapRow(sheetRow, rowCtx);
+        const scopeIds = shared.length > 0 ? await loadPageScopeIds(ctx.db, ctx.event.id) : null;
         // Windows of the same set's other sheets (the course's, or the class's), for the "outside every sheet" check.
         // A setter sheet stands alone: its controls are its group's (§8).
         // A sibling counts when it resolves: a flat row, or a legacy row with a template.
@@ -581,6 +604,7 @@ export const courseMapRouter = router({
           courseSeq: row.course?.seq ?? null,
           classView,
           variantKey,
+          sharedObjects: scopeIds ? shared.map((o) => pageObjectToWire(o, scopeIds)) : [],
           windows,
           mapScale: mapInfo?.scale ?? null,
         });
@@ -596,7 +620,8 @@ export const courseMapRouter = router({
       const resolved = resolveSheet(
         sheetInputForMapRow(
           { name: template.name, kind: "course", overrides: {}, objects: [], windowCenter: null, template, course: previewCourse },
-          rowCtx,
+          // A template's preview is no map: it draws no shared page object.
+          { ...rowCtx, pageObjects: undefined },
         ),
       );
       return editorSheet("template", resolved, {

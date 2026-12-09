@@ -1,9 +1,14 @@
 import { describe, expect, it } from "vitest";
+import { z } from "zod";
 import {
   courseMapLayoutInputSchema,
   courseMapLayoutSchema,
   courseMapSchema,
+  pageObjectScopeSchemaOf,
+  paperKeyOf,
+  paperKeySchema,
   setterSheetPropsSchema,
+  templateAutoKey,
   courseMapObjectPageBounds,
   courseMapObjectSchema,
   clipLine,
@@ -535,3 +540,48 @@ describe("a map's own layout: `course_maps.layout` (K4a, docs/course-maps.md \"D
   });
 });
 
+describe("shared page objects: scope and paper key (K5a, docs/course-maps.md \"Shared page objects\")", () => {
+  const uuid = "0193a1b2-c3d4-7e5f-8a9b-0c1d2e3f4a5b";
+  const stored = pageObjectScopeSchemaOf(z.string().uuid());
+
+  it("a scope names every course or a list of them, and All controls and the setter maps each by a flag", () => {
+    expect(stored.parse({ courses: "all" })).toEqual({ courses: "all" });
+    expect(stored.parse({ courses: [uuid], allControls: true, setter: true })).toEqual({ courses: [uuid], allControls: true, setter: true });
+    // An object on no map at all is a scope too (parked, as a course object's empty scope).
+    expect(stored.parse({ courses: [] })).toEqual({ courses: [] });
+    // On the wire the courses are seqs.
+    expect(pageObjectScopeSchemaOf(z.number().int().positive()).parse({ courses: [3, 4], setter: true })).toEqual({ courses: [3, 4], setter: true });
+  });
+
+  it("refuses classes, a false flag, a missing course list, another word than all, and unknown keys", () => {
+    for (const bad of [
+      { courses: [uuid], classes: [] },
+      { courses: "all", allControls: false },
+      { courses: "all", setter: false },
+      { allControls: true },
+      { courses: "every" },
+      { courses: ["not-a-uuid"] },
+      { courses: "all", all: true },
+      { all: true },
+    ]) {
+      expect(stored.safeParse(bad).success, JSON.stringify(bad)).toBe(false);
+    }
+  });
+
+  it("the paper key is the template key without its scale, a custom size in whole millimetres", () => {
+    expect(paperKeyOf({ paper: "A4", orientation: "portrait" })).toBe("A4-portrait");
+    expect(paperKeyOf({ paper: "A3", orientation: "landscape", paperWidthMm: null, paperHeightMm: null })).toBe("A3-landscape");
+    expect(paperKeyOf({ paper: "custom", orientation: "portrait", paperWidthMm: 210.4, paperHeightMm: 296.6 })).toBe("custom210x297-portrait");
+    for (const t of [
+      { paper: "A4", orientation: "portrait", printScale: 10000 },
+      { paper: "A5", orientation: "landscape", printScale: 7500 },
+      { paper: "custom", orientation: "landscape", printScale: 4000, paperWidthMm: 300, paperHeightMm: 420 },
+    ]) {
+      expect(templateAutoKey(t)).toBe(`${paperKeyOf(t)}-${t.printScale}`);
+      expect(paperKeySchema.safeParse(paperKeyOf(t)).success).toBe(true);
+    }
+    for (const bad of ["", "A4", "A4-portrait-10000", "A6-portrait", "custom-portrait", "custom210x297", "A4-sideways"]) {
+      expect(paperKeySchema.safeParse(bad).success, bad).toBe(false);
+    }
+  });
+});

@@ -15,7 +15,16 @@ import { type StoredCourseObject, objectsInScope } from "../course/objects.js";
 import { rowKind } from "../course/sequence.js";
 import { type LayoutControlSource, type LayoutTemplateSource, centerOfControls, layoutControlsFromCourseControls, layoutCourseEnds, layoutCrossings, layoutTemplateSource } from "./resolve-layout.js";
 import { type ResolveSheetInput, type SheetInput, allVariationNumbers, resolveSheet } from "./resolve-sheet.js";
-import { type CourseMapObject, type CourseMapOverrides, courseMapLayoutSchema, courseMapObjectSchema, courseMapOverridesSchema, setterSheetPropsSchema } from "./schema.js";
+import {
+  type CourseMapObject,
+  type CourseMapOverrides,
+  type PageObjectScope,
+  courseMapLayoutSchema,
+  courseMapObjectSchema,
+  courseMapOverridesSchema,
+  paperKeyOf,
+  setterSheetPropsSchema,
+} from "./schema.js";
 
 const mapObjectsSchema = z.array(courseMapObjectSchema);
 
@@ -35,6 +44,13 @@ export interface PrintMapRow {
    */
   layout?: unknown;
   windowCenter: unknown;
+  /**
+   * `course_maps.course_id` and `class_id` (uuids), as the row has them: what the scope of a shared page object
+   * is read against (`pageObjectInScope`, K5a). Absent (a hand-built row, a template's preview) = the row draws
+   * no shared object.
+   */
+  courseId?: string | null;
+  classId?: string | null;
   /** F8: the variant this page prints (`rowForVariant`; `{variant}`, course-print.md §4.6). */
   variantKey?: string;
   /** F8: a variant page's root structure (`rowForVariant`): the shared window centres on every alternative. */
@@ -90,6 +106,53 @@ export function layoutSourceOfRow(row: Pick<PrintMapRow, "name" | "kind" | "prop
   }
   if (!row.template) throw new Error(`Map "${row.name}" has no template`);
   return { template: row.template, overrides: courseMapOverridesSchema.parse(row.overrides), objects: mapObjectsSchema.parse(row.objects) };
+}
+
+/** A `page_objects` row as the sheets read it (K5a; docs/course-maps.md "Shared page objects"): the scope's courses are uuids. */
+export interface StoredPageObject {
+  id: string;
+  seq: number;
+  object: CourseMapObject;
+  scope: PageObjectScope<string>;
+  /** `paperKeyOf` of the paper it was placed on. */
+  paper: string;
+  z: number;
+  version: bigint;
+}
+
+/**
+ * Whether a shared page object's scope names this map (docs/course-layout.md §3; research 11 §4). A course map
+ * (`kind = 'course'` with its course) by `courses`, the all-controls map by `allControls`, a setter map of the
+ * event by `setter`. Never a class's map (`class_id`), a setter map of one course (`course_id`), or a row whose
+ * ids are not given: those keep what they have.
+ */
+export function pageObjectInScope(scope: PageObjectScope<string>, row: Pick<PrintMapRow, "kind" | "courseId" | "classId">): boolean {
+  if (row.classId) return false;
+  if (row.kind === "course") return typeof row.courseId === "string" && (scope.courses === "all" || scope.courses.includes(row.courseId));
+  if (row.kind === "all_controls") return scope.allControls === true;
+  if (row.kind === "setter") return scope.setter === true && row.courseId === null;
+  return false;
+}
+
+/** The shared page objects a map with this paper draws: in scope, on the same paper, by `z` then `id`. */
+function sharedObjectsFor(row: Pick<PrintMapRow, "kind" | "courseId" | "classId">, paper: string, pageObjects: readonly StoredPageObject[] | undefined): StoredPageObject[] {
+  if (!pageObjects?.length) return [];
+  return pageObjects
+    .filter((o) => o.paper === paper && pageObjectInScope(o.scope, row))
+    .sort((a, b) => a.z - b.z || (a.id < b.id ? -1 : a.id > b.id ? 1 : 0));
+}
+
+/**
+ * The shared page objects a map draws (docs/course-print.md §5 "Shared page objects"), in draw order. The
+ * paper compared is the one the row prints on by the read rule: a flat row's own, a legacy row's template's
+ * (after `rowForClass`, the class's).
+ */
+export function sharedObjectsOfMapRow(
+  row: Pick<PrintMapRow, "name" | "kind" | "props" | "overrides" | "objects" | "layout" | "template" | "courseId" | "classId">,
+  ctx: Pick<MapRowContext, "pageObjects">,
+): StoredPageObject[] {
+  if (!ctx.pageObjects?.length) return [];
+  return sharedObjectsFor(row, paperKeyOf(layoutSourceOfRow(row).template), ctx.pageObjects);
 }
 
 /** A class's print override (docs/course-layout.md §6; 08 §4.4). */
@@ -244,6 +307,14 @@ export interface MapRowContext {
   classesByCourse?: ReadonlyMap<string, string[]>;
   /** `Event.autoOverprintCuts`; `false` = no automatic cuts on the sheet (course-layer.md §3.4). Absent = on. */
   autoCuts?: boolean;
+  /** The event's shared page objects (`loadPageObjects`, K5a); the sheet takes those in scope and on its paper. Absent = none. */
+  pageObjects?: readonly StoredPageObject[];
+}
+
+/** `sharedObjects` of the `resolveSheet` input: the bodies, or no key when the map draws none. */
+function sharedInput(row: PrintMapRow, ctx: MapRowContext, source: ReturnType<typeof layoutSourceOfRow>): { sharedObjects?: CourseMapObject[] } {
+  const shared = sharedObjectsFor(row, paperKeyOf(source.template), ctx.pageObjects);
+  return shared.length ? { sharedObjects: shared.map((o) => o.object) } : {};
 }
 
 /**
@@ -273,6 +344,7 @@ export function sheetInputForMapRow(row: PrintMapRow, ctx: MapRowContext): Resol
   return {
     kind: row.kind,
     ...source,
+    ...sharedInput(row, ctx, source),
     course: row.course
       ? {
           name: row.course.name,
@@ -323,6 +395,7 @@ function setterSheetInput(row: PrintMapRow, ctx: MapRowContext, source: ReturnTy
   return {
     kind: "setter",
     ...source,
+    ...sharedInput(row, ctx, source),
     course: null,
     allControls: ctx.allControls.filter((c) => group.has(c.id)),
     windowCenter: row.windowCenter && typeof row.windowCenter === "object" ? z.object({ x: z.number(), y: z.number() }).parse(row.windowCenter) : null,

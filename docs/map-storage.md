@@ -1910,7 +1910,9 @@ and `map_heightfields` are omitted (caches; §4.5, §4.7). The `map_files` secti
 only the pins; the blob sections carry the file.
 
 The event's `course_objects` rows (`docs/course-layer.md` §8.5) are a
-plain event-scoped section after `class_course_pools`. Its
+plain event-scoped section after `class_course_pools`, and its shared
+page objects (`page_objects`, `docs/course-maps.md` "Shared page
+objects"; K5a) one after `course_maps`. Its
 `map_patches` row (`docs/map-patches.md` §3.5) is one directly after
 `map_files`, restored with `event_id` rewritten like the other plain
 sections; the `map_documents` and `map_sources` sections also carry the

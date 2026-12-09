@@ -213,6 +213,7 @@ model Event {
   mapTemplates       MapTemplate[]
   courseMaps         CourseMap[]
   courseObjects      CourseObject[]
+  pageObjects        PageObject[]
   legRoutes          LegRoute[]
   mapPatch           MapPatch?
   mapColourSettings  MapColourSetting[]
@@ -666,6 +667,30 @@ model CourseObject {
   @@unique([eventId, seq])
   @@index([eventId, z, seq])
   @@map("course_objects")
+  @@schema("oxygen")
+}
+
+/// A page object several maps draw (slice K, K5a; docs/course-maps.md "Shared page objects"): `object` is a
+/// layout object in page mm, `scope` the maps ({ courses: "all" | [uuid], allControls?, setter? }), `paper` the
+/// paper it was placed on ("A4-portrait"); a map draws it only in scope and on the same paper. No foreign key
+/// to courses or graphics (JSON). Checks: object and scope are JSON objects, paper is not empty.
+model PageObject {
+  id        String   @id @default(dbgenerated("uuidv7()")) @db.Uuid
+  eventId   BigInt   @map("event_id")
+  seq       Int      @default(0)
+  object    Json
+  scope     Json
+  paper     String
+  z         Int      @default(0)
+  version   BigInt   @default(0)
+  createdAt DateTime @default(now()) @map("created_at") @db.Timestamptz(6)
+  updatedAt DateTime @default(now()) @updatedAt @map("updated_at") @db.Timestamptz(6)
+
+  event Event @relation(fields: [eventId], references: [id], onDelete: Cascade)
+
+  @@unique([eventId, seq])
+  @@index([eventId, z, id])
+  @@map("page_objects")
   @@schema("oxygen")
 }
 

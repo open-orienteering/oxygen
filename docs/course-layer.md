@@ -1534,6 +1534,10 @@ image only; it is the cut's footprint (§3.6, map-rendering.md §4.11).
 
 ### 8.2 Scope
 
+(A page object shared between maps has a scope of its own, without
+classes: `page_objects.scope`, [`course-maps.md`](course-maps.md)
+"Shared page objects".)
+
 An object is drawn with a course when its scope is `{ all: true }`, or
 names the course, or names a class that runs it — the class's own
 course or a course of its forking pool (`classes.course_id`,

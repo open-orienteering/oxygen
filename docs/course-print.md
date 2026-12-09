@@ -474,6 +474,36 @@ column), `courseMap.list` and `courseMap.resolveSheet`. A class's print
 the header of a flat row: the class's template and scale are not applied
 to it.
 
+**Shared page objects** (slice K, K5a; `sharedObjectsOfMapRow` and
+`pageObjectInScope` in `course-maps/sheet-rows.ts`). A map also draws
+the event's shared page objects (`page_objects`,
+[`course-maps.md`](course-maps.md) "Shared page objects") that are in
+scope and on its paper, from `MapRowContext.pageObjects`:
+
+- **Scope**, read against the row's own `course_id` and `class_id`
+  (`PrintMapRow.courseId`, `classId`): a course map (`kind = 'course'`)
+  when `scope.courses` is `"all"` or lists its course; the all-controls
+  map when `scope.allControls`; a setter map of the event when
+  `scope.setter`. Never a class's map (`class_id`), a setter map of one
+  course (`course_id`), or a row given without its ids (a template's
+  preview): those keep what they have. A variant's page and a class's
+  print of a course map are the course map's row, so they draw what it
+  draws.
+- **Same paper only**: the object's `paper` equals `paperKeyOf` of the
+  paper the page prints on by the read rule: a flat row's own, a legacy
+  row's template's (for a class with a print template of its own, that
+  template's).
+- **Order**: by `z`, then the row's `id`; below the map's own objects.
+  On a legacy row that is template objects, shared, own; on a flat row
+  shared, own.
+
+They reach `resolveSheet` as `sharedObjects` (the bodies) and are put on
+the sheet only (`sheet.objects`); `layout.document` stays the map's own
+document, so storing it (`storedLayoutOf`) never copies a shared object
+into a map. Placeholders in a shared text are filled per sheet
+(`textValues`), so one `{course}` names each map's course. Without
+`pageObjects`, or with none in scope, the sheet is exactly what it was.
+
 ### 5.1 Fields
 
 | Page input | From |
@@ -482,7 +512,7 @@ to it.
 | `frame`, `window` | `document.mapFrame`, `layout.window` (`mapScale` and `meridianTiltDeg` from `getBaseMapInfo`) |
 | `course.appearance` | `appearanceFromTemplate(document.appearance)` — multipliers of the library sizes (`docs/course-layer.md` §2) |
 | `course.viewOptions` | `allControls` = `kind` is `"all_controls"` or `"setter"` (F10), `setterMarks` likewise (F4: the map-issue points and every crossing point among the sheet's sites, `course-layer.md` §10.3), `labelMode` from the layout; `controlNames` = `layout.controlNames` (a setter sheet with `overrides.controlNames`, or `props.controlNames` on a flat row, §5 "The read rule"; no key otherwise; each site then carries its `name`, `course-layer.md` §3.5); `autoCuts: false` when the event's **Auto cuts** toggle is off (`ResolveSheetInput.autoCuts` from `MapRowContext.autoCuts`; no key when on — `docs/course-layer.md` §3.4, D17); `section` = the row's `section_index` when the course has ≥ 2 parts and it is in range (`layout.section`, F5 — `course-layer.md` §11; no key otherwise, so a one-part course's stream is unchanged) |
-| `objects`, `textValues` | `document.objects` (template + sheet; a flat row's `layout.objects` alone), `layout.textValues` |
+| `objects`, `textValues` | `document.objects` (template + sheet; a flat row's `layout.objects` alone), with `input.sharedObjects` put in before the map's own objects (§5 "Shared page objects"; the list itself when there are none); `layout.textValues` |
 | `description` | `document.description` position and cell size, `layout.descriptionRows` / `descriptionHeader`, title = course name, else map name; null when the template hides the block |
 | `label` | course name, else map name (page label and outline title, §7.2) |
 
@@ -837,6 +867,7 @@ lines drawn by the library; images DeviceRGB in `cmyk`.
 | `print/__tests__/course-pages.test.ts` (G13) | §4.5, §8.2 (G13): `renderCoursePages`, determinism, copies, yielding |
 | `print/__tests__/prepared-document.test.ts` (G13) | `prepareDocument`: decode once per key, the last two kept, a concurrent decode shared, a failed one forgotten; `objectsNear` by extent plus margin |
 | `packages/shared/src/__tests__/sheet-rows.test.ts` (G13) | §4.6, §5 (G13): print rows per class, variant and setter sheet |
+| `sheet-rows.test.ts` "shared page objects: scope, paper, order" and `resolve-sheet.test.ts` "shared page objects on the sheet" (K5a) | §5 "Shared page objects": the scope table by kind of map; never a class's map, a course's setter map or a row without its ids; same paper only, a legacy row's key from its template and a flat row's from its layout; order by `z` then `id`, below own objects and above a legacy row's template objects; the sheet unchanged without objects in scope; one shared `{course}` text filled per map; a variant's page and a class's print of a course map (another paper for a class's template: none); the document's objects stay the map's own |
 | `sheet-rows.test.ts` "the read rule: a flat row is read from its own layout" (K4a) | §5 "The read rule": NULL and absent are legacy; a row made flat resolves to the sheet it had (a course sheet, a part, the all-controls sheet, a setter map with names from `props`); a flat row reads neither template nor legacy columns and needs no template, a legacy row without one throws; an unparsable layout throws; `storedLayoutOf` / `layoutTemplateSource`; `rowForClass` on a flat row |
 | `packages/shared/src/__tests__/resolve-sheet.test.ts` (in the API as `course-print-sheet.test.ts` until G13) | `resolveSheet`: paper / frame / window / tilt, structure and roles, unique sites, label offsets, extras, authored gaps from the structure only (start and finish rows, no GeoJSON, E6), description block / hidden, all-controls, free order, the event's auto cuts off on the view options (D17) |
 | `packages/shared/src/__tests__/resolve-layout.test.ts` "course sites", "layoutCourseEnds" (E6; the API's `course-map-layout.test.ts` until G13) | §5.2 (E6): course sites and ends from the structure |
@@ -1119,12 +1150,18 @@ interface PrintJob {
   `print.png`. Since G15 `maps.pdf` loads the same set (it read the
   sheet rows' and templates' objects only, so an `image` course object
   printed as `IMAGE_MISSING`; `docs/bugfixes/course-object-image-print.md`).
-  The set is read off the resolved sheets (`sheetGraphicIds`), so it
+  The set is read off the resolved sheets (`sheetGraphicIds`), so a
+  shared page object's image (§5 "Shared page objects", K5a) is in it
+  like any other object of the sheet, and it
   follows §5's read rule with no rule of its own (K4b): a map with its
   own layout needs the graphics its `layout.objects` draws, and not the
   ones only its template or its earlier `objects` column draws. (What
   *travels* to a venue box is wider on purpose: the union of the
   columns, `map-storage.md` §7.2 "Graphics".)
+- **Shared page objects need no new job version** (K5a): they are
+  ordinary entries of `sheet.objects`, in the place the draw order gives
+  them, so a host of the current version draws them, and a job for an
+  event without `page_objects` rows is the job it was.
 - **No pixel box in the job**: an SVG's box depends on the composed page
   (the placed rectangle, `scaleRatio` for a map-layer image, the crop;
   §6.3), so the host composes with the shared `svgRasterBox` and asks
@@ -1602,6 +1639,7 @@ back to the box's `maps.pdf`.
 | `packages/api/src/__tests__/print-worker.test.ts` | the worker on `e2e/test.ocd`: bytes equal in-process; with a patch (G14): equal to the in-process bytes over the patched document and unlike the unpatched ones, the blob read once per hash + version and again for a new version (which shows), a disabled patch the unpatched bytes; a `raster` request equals the in-process `rasteriseSvgGraphic` at the exact box (G15); the blob read and sent once per worker; `page` order; an error keeps the worker usable; `CourseStackError` re-created (a document with palette ids stripped); a reset rejects the request in flight and the next call recovers; the main thread's event-loop delay stays under 25 ms (or half a page) during a 10-page A3 print; `PRINT_WORKERS` parsing |
 | `packages/api/src/__tests__/integration/print-job.test.ts` (G15) | §8.5: the job's shape (version, document hash and rotation, sheets in print order, graphics ascending with the image course object's and without another event's, `cmyk`, `info`, file name), JSON-safe, `no-store`; `buildPrintJob`'s in-memory job holds no `undefined`, non-finite number, `Map`, `Date` or typed array and equals its JSON round trip and the route's body; composed over HTTP through `renderPrintJob` (document from `/api/map-documents/:hash`, graphics from `print.png`, the bundled faces) it equals `maps.pdf`'s bytes (both `deterministic`) for every sheet, one sheet, `allControls`, `classes`, `copies=runners&spare=1`, and on a butterfly root `courses`, `variants` and `allVariations` (labels `Long AB` / `Long BA`, `_Long_A4_AB_BA.pdf`), the SVG fetched at `svgRasterBox`'s box and only the foreign graphic `IMAGE_MISSING`; the caps and selection 400s word for word `maps.pdf`'s (201 sheets, `spare=501`, `spare` alone, two selections, unknown map, `copies=all`); no pin 400, unknown event 404; `print.png`: SVG = `rasteriseSvgGraphic` at w × h, PNG as stored, the `w`/`h` 400s, `crop` = `rasteriseSvgGraphic` over that window (unlike the whole raster) and its 400s, a PNG ignoring it, club graphic 200, another event's / unknown 404, bad id 400; 401 / 403 / 200 under `AUTH_MODE=proxy` on the job and `print.png` |
 | `packages/api/src/__tests__/course-map-graphics.test.ts` (G15 part) | §6.3 (G15): `parseRasterBox`, `sheetGraphicIds`; regression for `docs/bugfixes/course-object-image-print.md`; K4b: over `sheetForMapRow` a legacy row needs its template's and its own objects' graphics, the same row with a layout of its own only what the layout draws |
+| `packages/api/src/__tests__/integration/page-objects.test.ts` (K5a) | §5 "Shared page objects" through the print job and the editor's read: below a map's own objects by `z` then id, above a legacy row's template objects, on a flat row with the layout's objects alone; All controls and the event's setter maps by their flags, never a class's map or a setter map of one course, same paper only; a shared image's graphic in `job.graphics`; the job unchanged once the rows are gone; `courseMap.resolveSheet`'s `page`, `document` and `sharedObjects`, none for a template's preview; `courseMap.list`'s document and an off-page shared object |
 | `packages/api/src/__tests__/integration/venue-print.test.ts` (G18) | §8.7 (G14); K4b: with the all-controls map a flat row whose layout draws a club graphic nothing else names |
 | `e2e/course-maps.spec.ts` "export on a venue box whose cloud is unreachable" (G18) | §8.7 |
 | `packages/shared/src/print/__tests__/course-pages.test.ts` (CRS-010) | a hiding attached image without bytes (PNG, and SVG without a rasteriser) throws `PrintGraphicMissingError` naming the control; the same image without hide flags, a page logo and a free image with the flags still warn |

@@ -175,3 +175,24 @@ describe("resolveSheet", () => {
     expect(sheet.course.viewOptions.labelMode).toBe("code");
   });
 });
+
+describe("shared page objects on the sheet (K5a, course-print.md §5)", () => {
+  const rect = (id: string) => ({ id, anchor: "page" as const, kind: "rectangle" as const, x: 10, y: 10, width: 20, height: 10, fillMode: "none" as const });
+  const ids = (input: ResolveSheetInput) => resolveSheet(input).sheet.objects.map((o) => o.id);
+
+  it("are drawn between the template's objects and the map's own, and are not part of the map's document", () => {
+    const input = base({ objects: [rect("own")], sharedObjects: [rect("s1"), rect("s2")] });
+    expect(ids(input)).toEqual(["t", "s1", "s2", "own"]);
+    expect(resolveSheet(input).layout.document.objects.map((o) => o.id)).toEqual(["t", "own"]);
+    // Without own objects they come last; without a template's, first.
+    expect(ids(base({ sharedObjects: [rect("s1")] }))).toEqual(["t", "s1"]);
+    expect(ids(base({ template: { ...template, objects: [] }, objects: [rect("own")], sharedObjects: [rect("s1")] }))).toEqual(["s1", "own"]);
+  });
+
+  it("none, or an empty list, leaves the sheet as it was", () => {
+    const plain = resolveSheet(base({ objects: [rect("own")] }));
+    expect(resolveSheet(base({ objects: [rect("own")], sharedObjects: [] })).sheet).toEqual(plain.sheet);
+    expect(plain.sheet.objects).toBe(plain.layout.document.objects);
+  });
+});
+

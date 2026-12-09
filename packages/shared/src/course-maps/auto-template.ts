@@ -7,7 +7,7 @@
  */
 
 import { defaultMapFrame, getPaperDimensions, type PaperDimensions } from "./geometry.js";
-import { defaultMapAppearance, type CourseMapLayout, type MapAppearance, type MapTemplateSettings, type PaperOrientation, type PaperSize } from "./schema.js";
+import { defaultMapAppearance, paperKeyOf, type CourseMapLayout, type MapAppearance, type MapTemplateSettings, type PaperOrientation, type PaperSize } from "./schema.js";
 
 export interface TemplateKeyFields {
   paper: PaperSize | string;
@@ -23,11 +23,7 @@ export interface TemplateKeyFields {
  * two custom sizes never share a key.
  */
 export function templateAutoKey(t: TemplateKeyFields): string {
-  const paper =
-    t.paper === "custom"
-      ? `custom${Math.round(t.paperWidthMm ?? 0)}x${Math.round(t.paperHeightMm ?? 0)}`
-      : t.paper;
-  return `${paper}-${t.orientation}-${Math.round(t.printScale)}`;
+  return `${paperKeyOf(t)}-${Math.round(t.printScale)}`;
 }
 
 /** An auto template's name: the key in words, `A4 portrait 1:10000`. */

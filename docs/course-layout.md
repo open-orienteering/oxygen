@@ -129,11 +129,22 @@ the row mapping `maps.pdf` uses (`sheetInputForMapRow`; both in
   hidden), `appearance`, `labelMode`, `windows` (this
   sheet's and the course's other sheets', for validation), `controls`,
   the block's row counts and `mapScale`.
+- Shared page objects (K5a, §3 "Shared page objects"): `sharedObjects`
+  are the `page_objects` rows this map draws, in draw order, each as
+  `{ id (the row's seq), object, scope (courses by seq), paper, z,
+  version }`. They are in `page.objects`, between the template's
+  objects and the map's own, and in neither `document` nor
+  `sheet.objects` / `sheet.layout`: those stay the map's own, so what
+  the editor writes back never copies a shared object into a map. A
+  class's own map and a template's preview answer `[]`.
 
 `courseMap.list` validates a root's sheet per variant (F8): every
 variant's placed sites against the course's windows, an outside control
 named by its key (`CourseMapValidationIssue.variantKey`), and a NULL
-centre resolves to the shared one (`sharedWindowCentre`).
+centre resolves to the shared one (`sharedWindowCentre`). Its
+`resolved.document` is the map's own; the validation runs over what the
+map draws, so a shared page object off the page is an
+`object_outside_page` issue of every map that draws it (K5a).
 
 The editor builds the page request from its snapshot and this read
 (`pages/editor/layout/model.ts` `layoutRequestOf`): objects of both
@@ -673,6 +684,70 @@ editor's `insertPolygonVertex` is not used.
 
 Not in D7 / D16 (Pending): Shift-click multi-select, the frame's own
 resize handles in template scope, edge snapping.
+
+### Shared page objects
+
+A page object can belong to several maps at once (slice K, row K5a;
+research `11-layout-model.md` §4; the user's model of 2026-12-07: mark a
+page object with the maps it is drawn on, as *Drawn with* marks a course
+object). Such an object is a `page_objects` row
+([`course-maps.md`](course-maps.md) "Shared page objects"), not a copy
+in each map: moving it moves it on every map that draws it.
+
+- **Where it is drawn**: on the maps its scope names (every course or a
+  list of courses, the all-controls map, the event's setter maps) that
+  print on the paper it was placed on: same size and orientation. A
+  title placed on an A4 portrait map is not on an A3 map of a course in
+  its scope.
+- **Never** on a class's map or on a setter map of one course: those
+  keep their own objects.
+- **Order**: shared objects are drawn below a map's own objects, among
+  themselves by `z` and then by row id. On a map that still reads a
+  template (a legacy row), the template's objects are below them.
+- **Text** is filled per map: one shared `{course}` shows each map's
+  course name.
+
+The rule is one filter in `shared/course-maps/sheet-rows.ts`
+(`course-print.md` §5 "Shared page objects"): print and the print job
+reach it through `sheetInputForMapRow`, `courseMap.resolveSheet` and
+`courseMap.list` through `sharedObjectsOfMapRow`.
+
+#### Share and unshare
+
+An object changes hands between a map and the shared table in one
+transaction (`pageObject.share`, `pageObject.unshare`;
+[`course-maps.md`](course-maps.md) API):
+
+- **Share** takes one of a map's *own* objects: out of `layout.objects`
+  on a map with its own layout, out of the `objects` column on a legacy
+  row. It becomes a row on that map's paper with the scope given, on
+  top of the event's shared objects (highest `z` + 1). The body keeps
+  its id. The map keeps its form: a legacy row keeps `layout` NULL, its
+  template and its overrides; a map with its own layout keeps the rest
+  of the layout and its frozen legacy columns.
+- An object of a legacy row's **template** is the template's, not the
+  map's, and cannot be shared (`PRECONDITION_FAILED`). Once the map has
+  its own layout the object is its own and can.
+- **Unshare** names one map that draws the object. The row is deleted
+  and the body becomes the *first* of that map's own objects; the
+  other maps no longer draw it. If the map's own objects (or, on a
+  legacy row, its template's) already use the body's id, the returning
+  object gets a new id, which the answer carries.
+- **Order on the page**: shared objects are below a map's own, so
+  sharing an object puts it below the map's other own objects, and
+  unsharing gives it the bottom place among them. Sharing the bottom
+  own object of a map with its own layout and taking it back gives the
+  print job the map started with.
+- **Tokens**: the map gets a new `version` and so does the page
+  object row a share makes (an unshare deletes the row). A stale
+  `mapBaseVersion`
+  is the sheet's `CONFLICT` (`kind: "sheet"`, the map now), a stale
+  `baseVersion` of the object is the page object's
+  (`kind: "pageObject"`); either way neither table changes. The map row
+  is locked first, then the page object row, and each is read under its
+  lock, with or without a token: an unshare that waited for another
+  writer's edit of the object takes back the edited body, and one that
+  waited for its removal is `NOT_FOUND`.
 
 ## 4. Align map and entry points
 
@@ -1241,10 +1316,13 @@ of the event, course seq (the event's last), sort order, seq.
 | E2E | `e2e/course-editor-layout.spec.ts` "F10: setter maps" | §8 |
 | E2E | `e2e/field-mode.spec.ts` "Field mode on a desktop" "the setter-map picker…" | `course-editor.md` §9 |
 | E2E | `e2e/course-editor-status.spec.ts` "F5: map exchange" | §6, §7: map exchange parts as own sheets, `EXCHANGE_WITHOUT_SHEET` |
+| unit (shared) | `packages/shared/src/__tests__/course-maps.test.ts` "shared page objects: scope and paper key", `sheet-rows.test.ts` "shared page objects: scope, paper, order", `resolve-sheet.test.ts` "shared page objects on the sheet" (K5a) | §3 "Shared page objects": the scope's shape, the paper key, which maps draw an object, the order, text filled per map |
+| integration | `packages/api/src/__tests__/integration/page-objects.test.ts` (K5a) | §1 the read's `sharedObjects` and what the sheet draws (the template read has none; a shared object off the page is the map's `object_outside_page`); §3 "Shared page objects" through the print job; "Share and unshare": from a legacy row and from a map with its own layout, a template's object refused, the returning object first and with a new id when the map uses its id, both tokens, the stale tokens writing nothing, the round trip giving the starting job; "two writers on one row": an unshare that waits for another writer takes back the body that writer saved, a row deleted first is `NOT_FOUND` and the map is not written (`course-maps.md` API for the router's own rules) |
 
 ## Pending in this chapter
 
 - **Layout mode on the simpler model (slice K).** One layout per map with nothing inherited or locked, templates as club page furniture that is copied in, shared page objects, setter maps for the event only, no class layouts, event-wide overprint sizes: decided by the user on 2026-12-07 and not built, except the Maps list as the only picker (K1, §2) and the canvas drawing what a setter or all-controls map prints (K2, §1). §2, §5, §6 and §8 describe what runs today until the K rows rewrite them (`docs/research/vector-map-pipeline/11-layout-model.md`, `SLICES.md` "Slice K"). Until then the list shows today's rows: class sheets and a course's setter maps are entries, and a template is a separate view with a Back link. The rail and the panel are docked and the panel has the model's five sections (K3, §2), still on today's sheet and template scopes: a map's paper and orientation are read, not edited (K7), the overprint sizes are the template's (K13), *Classes* and *Setter maps* follow the five (K14, K11). The data side has a map's own layout (K4a: the `course_maps.layout` column, the read rule, `saveLayout`'s whole-layout form; `course-maps.md` "A map's own layout"), but nothing in the product writes one before K7, so every row is still a legacy row.
+- **Shared page objects are data and API only** (K5a, §3). Print, the print job and `resolveSheet`'s `page` draw them, and the `pageObject` router creates, edits, shares and unshares them, but nothing in the product calls it yet: Layout mode's canvas does not draw or select a shared object and has no *Drawn with* for a page object before K6 (`sharedObjects` in the read is what it will draw from). They do not travel to a venue box, and every `pageObject` write is refused there, before K5b. Nothing changes an object's paper after it is placed: when a map changes paper (K7), its shared objects stay on the old one.
 - **Recalculate on a map with its own layout: where the block goes** (K4a, §6): built as recommended (the page's standard spot); the user's pick is pending. Objects are not moved when Recalculate turns the page.
 - **The viewer's own controls over the canvas** (K3): the zoom, fit and measure buttons and the scale bar sit in the canvas's corners, over the page when it is zoomed under them. Not moved.
 - **The showcase shot `course-editor-layout`** shows Layout mode before K1 to K3; retaken at the next showcase run on the user's machine, at the latest K17.

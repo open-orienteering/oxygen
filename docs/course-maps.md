@@ -191,6 +191,65 @@ again), `integration/backup-restore-roundtrip.test.ts` (a flat map lost
 and restored) and `integration/course-map-layout.test.ts` (the print
 job's graphics by the read rule).
 
+**Shared page objects** (`page_objects`, slice K row K5a; research
+`11-layout-model.md` §4). A page object that several maps draw is a row
+of its own, not a copy in each map. Two values say where it is drawn:
+
+- `scope` is `{ courses: "all" | uuid[], allControls?: true, setter?:
+  true }` (`pageObjectScopeSchemaOf`, strict, camelCase): every course
+  (courses added later included) or a list of them, the all-controls
+  map by its flag, every setter map of the event by its flag. It is the
+  Course-mode scope ([`course-layer.md`](course-layer.md) §8.2) without
+  classes. A flag is `true` or absent, never `false`; an empty course
+  list without flags is a parked object, drawn nowhere. Course ids are
+  uuids in the row and seqs on the wire.
+- `paper` is the paper the object was placed on, as a key: size and
+  orientation, a custom size in whole millimetres (`paperKeyOf`,
+  `paperKeySchema`: `A4-portrait`, `custom210x297-portrait`). It is
+  `templateAutoKey` without the scale. A map draws a shared object only
+  when its own key is the same ("same paper only", the user's decision
+  of 2026-12-07): a logo placed for A4 portrait is not on an A3 map.
+
+| Column | |
+|---|---|
+| `id` | uuid (`uuidv7()`); the draw order's tie-break |
+| `event_id` | the event, `ON DELETE CASCADE` |
+| `seq` | per event, from `allocate_event_seq()`; what tRPC inputs and the wire name the row by |
+| `object` | a layout object (`courseMapObjectSchema`), page millimetres |
+| `scope` | above |
+| `paper` | above |
+| `z` | draw order among a map's shared objects, then `id` |
+| `version` | the row's token, as a course object's ([`course-layer.md`](course-layer.md) §8.5) |
+| `created_at`, `updated_at` | |
+
+Migration `20261209130000_page_objects`; unique `(event_id, seq)`, an
+index on `(event_id, z, id)`. Three checks keep what a reader relies on:
+`object` and `scope` are JSON objects (a JSON `null`, an array and a
+scalar are refused: `page_objects_object_check`,
+`page_objects_scope_check`) and `paper` is not empty
+(`page_objects_paper_check`). No foreign key to a course, a map or a
+graphic: the scope and an image's `graphicId` are JSON, and a removed
+course simply matches nothing. The table is additive: an older image
+never reads it, so an image rollback is safe (it then prints without
+the shared objects).
+
+The table is in the per-event dump (`BACKUP_TABLES`, after
+`course_maps`) and restores as a plain event-scoped section. Not yet
+(row K5b): the venue checkout and refresh, the graphics that travel with
+them, and the rewrite of a shared image's graphic id at restore.
+
+Tests (K5a): `packages/shared/src/__tests__/course-maps.test.ts` "shared
+page objects: scope and paper key", `sheet-rows.test.ts` "shared page
+objects: scope, paper, order", `resolve-sheet.test.ts` "shared page
+objects on the sheet"; `packages/api/src/__tests__/backup.test.ts` (the
+table's place in the dump);
+`integration/page-objects.test.ts` (the table's defaults, checks, seq
+and cascade; the print job and the editor's read; the router's list,
+create, update and remove with tokens, rights and the venue refusal;
+share and unshare; two writers on one row, a row that does not parse,
+the courses a scope can name, the bound of `z`) and `integration/backup-restore-roundtrip.test.ts`
+(a shared object lost and restored).
+
 `Class` carries the print override: `print_scale` and
 `sheet_template_id` (`ON DELETE SET NULL`). Layout data, not journaled.
 
@@ -357,11 +416,76 @@ Event-scoped tRPC routers:
   one is `CONFLICT` with the row now; omitted, last writer wins) and
   answer the new `version`. `list`, `get`, `resolveSheet`'s `sheet` and
   the `current` row of a version conflict carry `layout` (the map's own
-  layout, null on a legacy row)
+  layout, null on a legacy row). `resolveSheet` also answers
+  `sharedObjects`, the shared page objects the map draws, and its `page`
+  has them in draw order; `list` validates what each map draws, shared
+  objects included, while `resolved.document` stays the map's own
+  (K5a, `course-layout.md` §1)
 - `graphics` — list (event + club, each with `widthPx` / `heightPx` and
   `version`, the bytes' version for content-keyed URLs),
   upload (base64, ≤ 16 MiB, prepared as in Data model), saveToClub,
   delete
+- `pageObject` — the shared page objects (K5a; below)
+
+**`pageObject`** (K5a; "Shared page objects" in Data model;
+`routers/pageObject.ts`). Reads need `courses.view`, writes
+`courses.edit`; the writes are not lease-guarded (cloud-owned layout
+data, as `courseObject`). An object on the wire is `SharedPageObject`:
+`{ id, object, scope, paper, z, version }`, where `id` is the row's
+`seq`, the scope's courses are course seqs and `version` is the row's
+token as a decimal string.
+
+| Procedure | Input | Does |
+|---|---|---|
+| `list` | | the event's shared objects in draw order (`z`, then the row id) |
+| `create` | `{ map, object, scope, z? }` | a new row on the paper of the map `map` (its seq): the server takes the paper key from the map, a client never writes one. Without `z` the object goes on top of the event's shared objects (highest `z` + 1) |
+| `update` | `{ id, baseVersion?, object?, scope?, z? }` | replaces what is sent; the paper is fixed |
+| `remove` | `{ id, baseVersion? }` | deletes the row; answers `{ id }` |
+| `share` | `{ map, objectId, scope, mapBaseVersion? }` | moves the map's own object `objectId` into the table, on the map's paper and on top (highest `z` + 1); answers `{ object, map: { id, version } }` with the map's new token ([`course-layout.md`](course-layout.md) §3 "Share and unshare") |
+| `unshare` | `{ id, baseVersion?, map, mapBaseVersion? }` | deletes the row and puts its body first among the own objects of the map `map`, which must draw it; answers `{ id, objectId, map: { id, version } }`, `objectId` being the body's id on the map (a new one when the map already used it) |
+
+- `object` is a layout object (`courseMapObjectSchema`); anything else,
+  an `anchor` other than `"page"` included, is `BAD_REQUEST`. A scope
+  naming a course the event does not have is `BAD_REQUEST` naming it. A scope names the event's live root courses: a removed
+  course (`course.delete` keeps the row) and a variant's own row (its
+  page is its root's map) drop out of a stored scope on the wire and
+  are unknown in an input (`loadPageScopeIds`).
+- `create` and `share` on a map that never draws shared objects (a
+  class's map, a setter map of one course) and on a legacy map without
+  a template are `PRECONDITION_FAILED`; an unknown map or object is
+  `NOT_FOUND`.
+- `share` of an object of a legacy row's template is
+  `PRECONDITION_FAILED` (the object is the template's); an `objectId`
+  the map does not have is `NOT_FOUND`. `unshare` onto a map that does
+  not draw the object (out of its scope, another paper, a class's map)
+  is `PRECONDITION_FAILED`.
+- `share` and `unshare` write the map row too, in the same transaction:
+  a stale `mapBaseVersion` is the sheet's `CONFLICT`
+  (`kind: "sheet"`, `current` the map row as `saveLayout`'s conflict
+  carries it), and the map's new token comes back in `map.version`.
+  The map row is locked before the page object row.
+- **Tokens**: every write mints a new `version`. `update`, `remove`
+  and `unshare` with a stale `baseVersion` are `CONFLICT` with
+  `VersionConflictData { kind: "pageObject", id, version, current,
+  differing: null }`, `current` being the row now, and write nothing;
+  without `baseVersion` the last writer wins, as for a course object
+  ([`course-layer.md`](course-layer.md) §8.4).
+- **Two writers**: `update`, `remove` and `unshare` lock the row and
+  read it under the lock, with or without a `baseVersion`, so a write
+  never acts on a body another writer has since replaced: an `unshare`
+  that waited for an `update` takes back what that update saved. A row
+  another writer deleted first is `NOT_FOUND`.
+- A row whose `object`, `scope` or `paper` does not parse (written by a
+  newer image) is skipped by `list` and by print, is `NOT_FOUND` for
+  `update` and `unshare`, and is deleted by `remove` (its conflict's
+  `current` is null).
+- The default `z` stops at the bound an input may carry (±1 000 000):
+  an object placed on top of one at the bound shares its `z` (the row
+  id then orders them).
+- **On a venue box every write is `PRECONDITION_FAILED`** and nothing
+  is written. The table does not travel to a box and the prefix is not
+  forwarded to the cloud before row K5b, so a write there would be lost
+  at check-in. `list` answers (an empty list on a box).
 
 **`saveLayout` and `update` by the row's form** (K4a; "A map's own
 layout" in Data model). `courseMap.saveLayout` takes one of two inputs:

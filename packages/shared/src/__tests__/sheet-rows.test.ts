@@ -17,6 +17,7 @@ import type { StoredCourseObject } from "../course/objects.js";
 import {
   type MapRowContext,
   type PrintMapRow,
+  type StoredPageObject,
   allVariationsRow,
   allVariationsSuffix,
   isFlatRow,
@@ -24,6 +25,8 @@ import {
   rowForClass,
   rowForVariant,
   setterControlIds,
+  pageObjectInScope,
+  sharedObjectsOfMapRow,
   sharedWindowCentre,
   sheetForMapRow,
   sheetInputForMapRow,
@@ -253,6 +256,95 @@ describe("the read rule: a flat row is read from its own layout (K4a, course-pri
     expect(printed.layout).toBe(flat.layout);
     expect(docOf(printed).printScale).toBe(7500);
     expect(docOf(printed).paper).toBe("A4");
+  });
+});
+
+describe("shared page objects: scope, paper, order (K5a; course-layout.md §3, course-print.md §5)", () => {
+  const COURSE = "course-1";
+  const text = (id: string, value = "{course}"): CourseMapObject => ({ id, anchor: "page", kind: "text", x: 20, y: 5, text: value, fontSizeMm: 5, color: "#000000" }) as CourseMapObject;
+  const shared = (id: string, over: Partial<StoredPageObject> = {}): StoredPageObject => ({
+    id: `uuid-${id}`, seq: 1, object: text(id), scope: { courses: "all" }, paper: "A4-portrait", z: 0, version: 0n, ...over,
+  });
+  /** The rows as the database gives them: with their own `course_id` / `class_id`. */
+  const courseRow = (over: Partial<PrintMapRow> = {}) => row({ courseId: COURSE, classId: null, ...over });
+  const allRow = (over: Partial<PrintMapRow> = {}) => row({ kind: "all_controls", course: null, courseId: null, classId: null, ...over });
+  const setterRow = (over: Partial<PrintMapRow> = {}) => row({ kind: "setter", course: null, props: { setter: 1, controlIds: ["A", "C"] }, courseId: null, classId: null, ...over });
+  const drawn = (r: PrintMapRow, pageObjects: StoredPageObject[]) => sheetForMapRow(r, { ...ctx, pageObjects }).objects.map((o) => o.id);
+
+  it("scope: a course by all or by its id, All controls and the setter maps each by their flag", () => {
+    const table: Array<[string, StoredPageObject["scope"], PrintMapRow, boolean]> = [
+      ["all courses, a course map", { courses: "all" }, courseRow(), true],
+      ["its course listed", { courses: [COURSE] }, courseRow(), true],
+      ["another course listed", { courses: ["course-2"] }, courseRow(), false],
+      ["no course", { courses: [] }, courseRow(), false],
+      ["only flags, a course map", { courses: [], allControls: true, setter: true }, courseRow(), false],
+      ["all courses, the all-controls map", { courses: "all" }, allRow(), false],
+      ["the flag, the all-controls map", { courses: [], allControls: true }, allRow(), true],
+      ["the setter flag, the all-controls map", { courses: "all", setter: true }, allRow(), false],
+      ["all courses, a setter map", { courses: "all", allControls: true }, setterRow(), false],
+      ["the flag, a setter map", { courses: [], setter: true }, setterRow(), true],
+    ];
+    for (const [name, scope, r, expected] of table) expect(pageObjectInScope(scope, r), name).toBe(expected);
+  });
+
+  it("never on a class's map, a setter map of one course, or a row without its ids", () => {
+    const everywhere: StoredPageObject["scope"] = { courses: "all", allControls: true, setter: true };
+    expect(pageObjectInScope(everywhere, courseRow({ classId: "class-1" }))).toBe(false);
+    expect(pageObjectInScope(everywhere, setterRow({ courseId: COURSE }))).toBe(false);
+    // A hand-built row (a template preview, a test) names no course: it draws none.
+    expect(pageObjectInScope(everywhere, row())).toBe(false);
+    expect(pageObjectInScope(everywhere, row({ kind: "course", courseId: null }))).toBe(false);
+    expect(drawn(courseRow({ classId: "class-1" }), [shared("s", { scope: everywhere })])).toEqual([]);
+  });
+
+  it("same paper only: the map's own key, a legacy row's from its template, a flat row's from its layout", () => {
+    const s = [shared("a4p"), shared("a4l", { paper: "A4-landscape" }), shared("a3p", { paper: "A3-portrait" }), shared("custom", { paper: "custom210x297-portrait" })];
+    expect(drawn(courseRow(), s)).toEqual(["a4p"]);
+    const landscape = { ...template(10000), orientation: "landscape", settings: { ...template(10000).settings, mapFrame: { x: 8, y: 8, width: 281, height: 194 } } };
+    expect(drawn(courseRow({ template: landscape }), s)).toEqual(["a4l"]);
+    const custom = { ...template(10000), paper: "custom", paperWidthMm: 210, paperHeightMm: 297 };
+    expect(drawn(courseRow({ template: custom }), s)).toEqual(["custom"]);
+    // A flat row is read from its layout: its anchor template's paper says nothing.
+    const flat = courseRow({ layout: storedLayoutOf(resolveSheet(sheetInputForMapRow(courseRow({ template: landscape }), ctx)).layout.document) });
+    expect(drawn(flat, s)).toEqual(["a4l"]);
+  });
+
+  it("order: by z then id, below the map's own objects; a legacy row's template objects stay below them", () => {
+    const own = text("own", "own");
+    const s = [shared("late", { z: 2 }), shared("b", { z: 1, id: "uuid-2" }), shared("a", { z: 1, id: "uuid-1" }), shared("first", { z: 0 })];
+    const legacy = courseRow({ template: { ...template(10000), objects: [text("template", "t")] }, objects: [own] });
+    expect(drawn(legacy, s)).toEqual(["template", "first", "a", "b", "late", "own"]);
+    expect(sharedObjectsOfMapRow(legacy, { pageObjects: s }).map((o) => o.object.id)).toEqual(["first", "a", "b", "late"]);
+    const flat = courseRow({ layout: { ...storedLayoutOf(resolveSheet(sheetInputForMapRow(courseRow(), ctx)).layout.document), objects: [own] } });
+    expect(drawn(flat, s)).toEqual(["first", "a", "b", "late", "own"]);
+  });
+
+  it("without page objects, or with none in scope, the sheet is what it was", () => {
+    const r = courseRow({ objects: [text("own", "own")] });
+    const before = sheetForMapRow(r, ctx);
+    expect(sheetForMapRow(r, { ...ctx, pageObjects: [] })).toEqual(before);
+    expect(sheetForMapRow(r, { ...ctx, pageObjects: [shared("other", { scope: { courses: ["course-2"] } }), shared("a3", { paper: "A3-portrait" })] })).toEqual(before);
+    expect(sheetInputForMapRow(r, ctx).sharedObjects ?? []).toEqual([]);
+  });
+
+  it("one shared text is filled per map: {course} names each map's own course", () => {
+    const s = [shared("title")];
+    const blue = sheetForMapRow(courseRow(), { ...ctx, pageObjects: s });
+    const red = sheetForMapRow(courseRow({ courseId: "course-2", course: { ...courseOf(), id: "course-2", name: "Red" } }), { ...ctx, pageObjects: s });
+    expect(blue.objects.map((o) => o.id)).toEqual(["title"]);
+    expect(red.objects.map((o) => o.id)).toEqual(["title"]);
+    expect(blue.textValues.course).toBe("Blue");
+    expect(red.textValues.course).toBe("Red");
+  });
+
+  it("a variant's page and a class's print of a course map keep the course map's shared objects", () => {
+    const s = [shared("title", { scope: { courses: [COURSE] } })];
+    const child = { ...courseOf(), name: "Blue AB", variantKey: "AB", courseControls: [{ control: B }] };
+    expect(drawn(rowForVariant(courseRow({ course: courseOf(grouped) }), child), s)).toEqual(["title"]);
+    expect(drawn(rowForClass(courseRow(), { name: "D21", printScale: null, sheetTemplate: null }, false), s)).toEqual(["title"]);
+    // A class with a print template on another paper: the paper compared is the one the page prints on.
+    const a3 = { ...template(10000), paper: "A3" };
+    expect(drawn(rowForClass(courseRow(), { name: "D21", printScale: null, sheetTemplate: a3 }, false), s)).toEqual([]);
   });
 });
 
