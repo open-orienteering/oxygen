@@ -1599,7 +1599,10 @@ sheets are byte-equal to the cloud's, its `print-job` equal and every
 `print.png` equal (`venue-print.test.ts`); the event's local id on the box
 differs and appears in none of them. That holds for a map with its own
 layout as well (K4b): the row arrives flat with its `layout`, and a club
-graphic only that layout draws is among the graphics that travel.
+graphic only that layout draws is among the graphics that travel. And
+for shared page objects (K5b): the `page_objects` rows arrive verbatim
+with their exact tokens, the box draws them by the same rule (§5), and a
+club graphic only a shared image draws travels too.
 
 What the box prints is its copy, which follows the cloud's (row G19,
 `map-storage.md` §7.2 "Following the cloud during a lease"): a sheet or

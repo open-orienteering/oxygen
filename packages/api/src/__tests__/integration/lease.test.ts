@@ -104,6 +104,7 @@ const PATCH_VERSION = 2n ** 60n + 12_345n;
 const TEMPLATE_VERSION = 2n ** 60n + 101n;
 const SHEET_VERSION = 2n ** 60n + 202n;
 const OBJECT_VERSION = 2n ** 60n + 303n;
+const PAGE_OBJECT_VERSION = 2n ** 60n + 505n;
 const EVENT_SVG = Buffer.from(`<svg xmlns="http://www.w3.org/2000/svg" viewBox="0 0 2 1"><rect width="2" height="1"/><!--${mapSuffix}--></svg>`);
 const CLUB_PNG = Buffer.concat([Buffer.from([0x89, 0x50, 0x4e, 0x47]), randomBytes(64)]);
 let eventGraphicId: bigint; // B's event graphic, drawn by the template
@@ -112,6 +113,7 @@ let unreferencedClubGraphicId: bigint;
 let templateBId: string;
 let sheetBId: string;
 let objectBId: string;
+let pageObjectBId: string; // a shared page object (K5b), a text: it names no graphic
 const PATCH_OPS = { "hide:3": { op: "hide", sourceIndex: 3 } };
 
 let ctx: TestEventContext; // node A (this process's node id: "cloud")
@@ -294,6 +296,19 @@ beforeAll(async () => {
   sheetBId = (
     await dbB.courseMap.create({
       data: { eventId: eventB.id, name: "Blå karta", courseId: courseB.id, templateId: templateB.id, version: SHEET_VERSION },
+      select: { id: true },
+    })
+  ).id;
+  pageObjectBId = (
+    await dbB.pageObject.create({
+      data: {
+        eventId: eventB.id,
+        object: { id: "shared-title", anchor: "page", kind: "text", x: 12, y: 284, text: "{course}", fontSizeMm: 5, color: "#000000" },
+        scope: { courses: "all", allControls: true },
+        paper: "A4-portrait",
+        z: 2,
+        version: PAGE_OBJECT_VERSION,
+      },
       select: { id: true },
     })
   ).id;
@@ -579,7 +594,7 @@ describe("checkout maps: failure and interop", () => {
       ...leasePeerToB(),
       exportSnapshot: async () => {
         const snap = await exportEventSnapshot(dbB, eventB);
-        const { mapTemplate: _t, courseMap: _m, ...tables } = snap.tables;
+        const { mapTemplate: _t, courseMap: _m, pageObject: _p, ...tables } = snap.tables;
         return { ...snap, tables: tables as typeof snap.tables, versions: undefined, graphics: undefined };
       },
     }));
@@ -593,6 +608,8 @@ describe("checkout maps: failure and interop", () => {
       expect(await ctx.db.graphic.count({ where: { eventId: local.id } })).toBe(0);
       // The course object travels as before G18, its token from the row.
       expect(await ctx.db.courseObject.count({ where: { eventId: local.id } })).toBe(1);
+      // An exporter that predates `page_objects` (K5b): no shared objects, no error.
+      expect(await ctx.db.pageObject.count({ where: { eventId: local.id } })).toBe(0);
     } finally {
       _setLeasePeerFactory(() => leasePeerToB());
       await undoCheckout();
@@ -797,6 +814,14 @@ describe("checkout → write → checkin lifecycle", () => {
     expect(objectA.props).toEqual({ graphicId: Number(clubGraphicId) });
     const cls = await ctx.db.class.findFirstOrThrow({ where: { eventId: local.id, name: "D21" } });
     expect(cls).toMatchObject({ sheetTemplateId: templateBId, printScale: 7500 });
+    // The shared page objects too (K5b): the row as the cloud has it, its token exact.
+    const pageObjectA = await ctx.db.pageObject.findUniqueOrThrow({ where: { id: pageObjectBId } });
+    expect(strip(pageObjectA)).toEqual(strip(await dbB.pageObject.findUniqueOrThrow({ where: { id: pageObjectBId } })));
+    expect(pageObjectA).toMatchObject({ eventId: local.id, paper: "A4-portrait", z: 2, version: PAGE_OBJECT_VERSION });
+    // A row the box makes next takes a seq past the cloud's.
+    const next = await ctx.db.pageObject.create({ data: { eventId: local.id, object: { id: "x" }, scope: { courses: [] }, paper: "A4-portrait" } });
+    expect(next.seq).toBeGreaterThan(pageObjectA.seq);
+    await ctx.db.pageObject.delete({ where: { id: next.id } });
   });
 
   it("carries the event's graphic and the club graphic it draws, byte-exact under the cloud's ids; an unused club graphic stays behind (G18)", async () => {
@@ -1708,7 +1733,7 @@ describe("a box follows the cloud's map rows during a lease (G19)", () => {
       db.controlUnit.findMany({ where: { eventId } }),
       db.journalEntry.findMany({ where: { eventId } }),
       db.journalSyncState.findMany({ where: { eventId } }),
-      db.eventSeq.findMany({ where: { eventId, tableName: { notIn: ["map_templates", "course_maps", "course_objects"] } } }),
+      db.eventSeq.findMany({ where: { eventId, tableName: { notIn: ["map_templates", "course_maps", "course_objects", "page_objects"] } } }),
       db.event.findMany({ where: { id: eventId }, select: { zeroTime: true, date: true, finishReceiptMessage: true } }),
     ]);
     return parts.map((rows) => rows.map(canonicalJson).sort().join("\n")).join("\n--\n");
@@ -1766,6 +1791,8 @@ describe("a box follows the cloud's map rows during a lease (G19)", () => {
     expect(rows.maps.decisions).toBeUndefined();
     expect(rows.tables.courseMap.map((r) => r.id)).toEqual([sheetBId]);
     expect(rows.versions.courseMap).toEqual({ [sheetBId]: SHEET_VERSION.toString() });
+    expect(rows.tables.pageObject?.map((r) => r.id)).toEqual([pageObjectBId]);
+    expect(rows.versions.pageObject).toEqual({ [pageObjectBId]: PAGE_OBJECT_VERSION.toString() });
     expect(rows.classOverrides).toEqual([expect.objectContaining({ printScale: 7500, sheetTemplateId: templateBId })]);
     expect(rows.graphics?.map((g) => g.id)).toEqual([eventGraphicId, clubGraphicId].sort((a, b) => Number(a - b)).map(String));
   });

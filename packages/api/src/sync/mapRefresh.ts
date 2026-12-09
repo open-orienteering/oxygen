@@ -65,8 +65,8 @@ export interface ClassOverride {
 export interface MapRows {
   /** The snapshot's `maps` part, without `decisions`. */
   maps: SnapshotMaps;
-  /** Rows verbatim, as in the snapshot's `tables`. */
-  tables: Record<LayoutTable, Row[]>;
+  /** Rows verbatim, as in the snapshot's `tables`. A cloud that predates a table sends no key for it. */
+  tables: Partial<Record<LayoutTable, Row[]>>;
   /** Exact tokens by row id, decimal strings (the rows' `version` is rounded over JSON). */
   versions: Partial<Record<LayoutTable, Record<string, string>>>;
   /** The snapshot's `graphics` part. */
@@ -224,7 +224,9 @@ function samePatch(
 /**
  * `lease.exportMapRows`: the parts a checkout would carry for the event's
  * cloud-owned map rows, read in one repeatable-read transaction so a sheet
- * never arrives without the template it names.
+ * never arrives without the template it names, and an object that
+ * `pageObject.share` or `unshare` moves is in exactly one of `course_maps`
+ * and `page_objects`.
  */
 export async function exportMapRows(db: PrismaClient, eventId: bigint): Promise<MapRows> {
   return db.$transaction((tx) => readMapRows(tx, eventId), {
@@ -237,12 +239,14 @@ async function readMapRows(tx: Prisma.TransactionClient, eventId: bigint): Promi
   const mapTemplate = await tx.mapTemplate.findMany({ where: { eventId }, orderBy: { seq: "asc" } });
   const courseMap = await tx.courseMap.findMany({ where: { eventId }, orderBy: { seq: "asc" } });
   const courseObject = await tx.courseObject.findMany({ where: { eventId }, orderBy: { seq: "asc" } });
+  // In the same snapshot as the sheets: an object a share or unshare moves is in exactly one of the two.
+  const pageObject = await tx.pageObject.findMany({ where: { eventId }, orderBy: { seq: "asc" } });
   const classOverrides = await tx.class.findMany({
     where: { eventId },
     select: { id: true, printScale: true, sheetTemplateId: true },
     orderBy: { seq: "asc" },
   });
-  const tables = { mapTemplate, courseMap, courseObject } as unknown as Record<LayoutTable, Row[]>;
+  const tables = { mapTemplate, courseMap, courseObject, pageObject } as unknown as Record<LayoutTable, Row[]>;
   return {
     maps: await exportSnapshotMaps(tx, eventId, { decisions: false }),
     tables,
@@ -268,6 +272,7 @@ const SEQ_TABLE_NAMES: Record<LayoutTable, string> = {
   mapTemplate: "map_templates",
   courseMap: "course_maps",
   courseObject: "course_objects",
+  pageObject: "page_objects",
 };
 
 /** The row as an update writes it: neither identity, event, nor the trigger's `updated_at`. */

@@ -1601,12 +1601,23 @@ JSON-null `layout` is written as SQL NULL like `window_center`
 JSON `null`, so the insert would fail, and "no layout" has one spelling
 on the box as on the cloud (`layout IS NULL`).
 
+The page objects several maps share (`page_objects`,
+`docs/course-maps.md` "Shared page objects"; rows K5a, K5b) travel
+verbatim after the sheets: uuid, `seq`, `object`, `scope`, `paper`, `z`,
+times. The table has no foreign key but the event's, and the course
+UUIDs in a scope are the cloud's, which the box's courses keep. The box
+draws them by the same rule as the cloud (`docs/course-print.md` §5
+"Shared page objects"). The snapshot is read in one repeatable-read
+transaction, so an object that `pageObject.share` or `unshare` moves
+while it is read is in exactly one of the two tables: in the map's own
+objects or in `page_objects`, never both and never neither.
+
 **Tokens** (`docs/course-layout.md` §2, `course-layer.md` §8.5). The
 rows' `version` is an HLC above 2^53, and the snapshot crosses HTTP as
 JSON, where a BigInt becomes a rounded number (`bigint-json.ts`); a box
 editor would then send a rounded `baseVersion` to the cloud and get
 `CONFLICT`. The exact tokens travel beside the rows as decimal strings,
-`versions: { courseObject, courseMap, mapTemplate: { [id]: "…" } }`, and
+`versions: { courseObject, courseMap, mapTemplate, pageObject: { [id]: "…" } }`, and
 the importer writes them over the rounded ones. The rows keep their
 `version` field, so an importer that predates `versions` still accepts
 them (rounded, as before); a row the map lacks keeps what it carries.
@@ -1772,14 +1783,15 @@ cloud-owned map rows equal to what a fresh checkout would hold:
   run one at a time on a node (a second waits for the first, and runs
   only if the lease is still held then). The cloud reads the export in
   one repeatable-read transaction, so a sheet never arrives without the
-  template it names.
+  template it names, and an object that a share or unshare moves is in
+  exactly one of `course_maps` and `page_objects` (K5b).
 - **What travels.** A peer query, `peerProcedure` (shared secret),
   event-scoped by `x-event-id`:
 
   ```
   lease.exportMapRows → {
     maps,            // the snapshot's `maps` part without `decisions`
-    tables: { mapTemplate, courseMap, courseObject },   // rows verbatim
+    tables: { mapTemplate, courseMap, courseObject, pageObject },   // rows verbatim
     versions,        // exact tokens of those rows, as in the snapshot
     graphics,        // the snapshot's `graphics` part
     classOverrides: [{ id, printScale, sheetTemplateId }]
@@ -1866,7 +1878,7 @@ cloud-owned map rows equal to what a fresh checkout would hold:
   `layout` is neither compared nor written.
 
 `lease.checkout` returns, next to `imported` (which now counts
-`mapTemplate` and `courseMap` too),
+`mapTemplate`, `courseMap` and `pageObject` too),
 `maps: { files, sources, documents, fetchedBytes, skipped, decisions, patches }`
 and `graphics: { rows, fetchedBytes }`.
 
@@ -1883,6 +1895,13 @@ predates `course_maps.layout` lack the key and check out as legacy rows
 from its frozen legacy columns, which is what that version prints on
 the cloud too. An importer older than that (v0.9.0) fails the checkout
 on the unknown key, as it does on any column added since.
+And for one table (K5b): an exporter that predates `page_objects` sends
+no `tables.pageObject` and no `versions.pageObject`, and the box checks
+out with no shared page objects and no error. An importer that predates
+the table loops over its own list of tables and ignores both keys: it
+prints without the shared objects, which includes an object that was
+shared out of a map's own `objects` on the cloud. A box must run an
+image with the table before it is checked out again to print them.
 
 **Coexistence (09 §10).** The document travels from slice A on whatever
 the event's map pipeline: it was pinned on upload for `legacy` events too

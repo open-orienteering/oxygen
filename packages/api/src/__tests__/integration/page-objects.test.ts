@@ -12,6 +12,9 @@ import { type CourseMapObject, type PageObjectScope, type VersionConflictData, d
 import { buildPrintJob } from "../../course-maps/routes.js";
 import { applyEventMap } from "../../event-map.js";
 import { clearEventDocumentCaches } from "../../map-store/event-document.js";
+import type { PrismaClient } from "../../generated/prisma/client.js";
+import { exportEventSnapshot } from "../../sync/lease.js";
+import { exportMapRows } from "../../sync/mapRefresh.js";
 import { createTestEvent, disconnect, type TestEventContext } from "../helpers/test-db.js";
 import { makeCaller } from "../helpers/caller.js";
 import { VersionConflictError } from "../../version-conflict.js";
@@ -599,5 +602,43 @@ describe("pageObject: two writers on one row, and rows the readers skip", () => 
     expect(a.z).toBe(1_000_000);
     expect((await caller.pageObject.update({ id: a.id, z: a.z })).z).toBe(1_000_000);
     await clear();
+  });
+
+  it("an export that began before a share committed has the object in the map and no row: never both, never neither (map-storage.md §7.2, K5b)", async () => {
+    type Exported = { maps: Record<string, unknown>[]; rows: Record<string, unknown>[] | undefined };
+    const exporters: Array<(db: PrismaClient) => Promise<Exported>> = [
+      async (db) => {
+        const snapshot = await exportEventSnapshot(db, ctx.event);
+        return { maps: snapshot.tables.courseMap, rows: snapshot.tables.pageObject };
+      },
+      async (db) => {
+        const rows = await exportMapRows(db, ctx.eventId);
+        return { maps: rows.tables.courseMap ?? [], rows: rows.tables.pageObject };
+      },
+    ];
+    for (const run of exporters) {
+      let shared = 0;
+      // The share commits on another connection right after the export read the sheets.
+      const racing = ctx.db.$extends({
+        query: {
+          courseMap: {
+            async findMany({ args, query }) {
+              const out = await query(args);
+              if (shared++ === 0) await caller.pageObject.share({ map: sheet.blue, objectId: "own", scope: { courses: "all" } });
+              return out;
+            },
+          },
+        },
+      });
+      const { maps, rows } = await run(racing as unknown as PrismaClient);
+      expect(shared).toBeGreaterThan(0);
+      expect((maps.find((m) => m.seq === sheet.blue)!.objects as { id: string }[]).map((o) => o.id)).toEqual(["own"]);
+      expect(rows).toEqual([]);
+      // The share itself went through.
+      expect((await mapOf(sheet.blue)).objects).toEqual([]);
+      expect(await ctx.db.pageObject.count({ where: { eventId: ctx.eventId } })).toBe(1);
+      await clear();
+      await ctx.db.courseMap.updateMany({ where: { eventId: ctx.eventId, seq: sheet.blue }, data: { objects: [rect("own")] as never } });
+    }
   });
 });
