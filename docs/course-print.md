@@ -596,7 +596,8 @@ trace a graphic and store the outline, a write).
   legs), the `all`-scoped course objects and the row's name as title. So:
   `structure: null`, the group's sites typed by `kind` (702 / 710), codes,
   setter marks, the block the group's control rows in code order with no
-  header, at the row's 5 mm cells (`overrides.description.cellSizeMm`).
+  header, at the row's 5 mm cells (its layout's `description.cellSizeMm`;
+  `overrides.description.cellSizeMm` on an older setter map).
 - **Authored geometry** comes from the stored structure and the controls
   (D1 retired deviation (e), which read the `ocd` GeoJSON): circle gaps
   from `controls.circle_gaps`, legs from the structure's `LegProps` —

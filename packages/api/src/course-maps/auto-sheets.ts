@@ -636,7 +636,7 @@ export async function recalculateSheet(db: Db, eventId: bigint, seq: number): Pr
   }
   const read = readRowLayoutOrWhy(row);
   if (read === "noLayout") {
-    throw new TRPCError({ code: "PRECONDITION_FAILED", message: `Map "${row.name}" has no template and so no layout to recalculate; delete it and make it again` });
+    throw new TRPCError({ code: "PRECONDITION_FAILED", message: `Map "${row.name}" has no template and so no layout to recalculate; ${row.kind === "all_controls" ? "export All controls to give it one" : "delete it and make it again"}` });
   }
   if ("unreadable" in read) {
     throw new TRPCError({ code: "PRECONDITION_FAILED", message: `Map "${row.name}" cannot be read (${read.unreadable}), so it is not recalculated` });

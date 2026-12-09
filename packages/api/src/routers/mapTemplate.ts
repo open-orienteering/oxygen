@@ -163,6 +163,8 @@ export const mapTemplateRouter = router({
           removed: false,
         },
         select: { id: true, name: true },
+        // A stated order: what a refusal part-way rolls back does not depend on how the rows are stored.
+        orderBy: { seq: "asc" },
       });
       /** The course sheets this wrote and their new tokens (the editor's own chain, docs/course-editor.md §3). */
       const sheets: { seq: number; version: string }[] = [];

@@ -349,9 +349,10 @@ from; a club graphic another template draws must stay).
 
 - The flatten is a manual step, run once right after the deploy (the
   steps above), before maps are made or edited.
-- A new course's map, a new *All controls* map and new setter maps take
-  the event's most common course layout (paper, scale, margin, frame,
-  description block) and nothing else: logos and texts come from shared
+- A new course's map and a new *All controls* map take the event's most
+  common course layout (paper, scale, margin, frame, description block)
+  and nothing else; a new setter map takes its margin and, where it is
+  an A4 of the same orientation, its frame and block spot: logos and texts come from shared
   page objects or a loaded template, symbol sizes from the event. A map
   made between the deploy and the flatten therefore has neither its old
   template's furniture nor its sizes, and makes the flatten lift that
@@ -368,8 +369,9 @@ from; a club graphic another template draws must stay).
   longer makes a map without a template. `mapTemplate.applyToCourses`
   answers `CONFLICT`, and writes nothing, when any course it names has a
   course map (not a setter map) with its own layout, which is every
-  course map made or edited since the deploy and every one after the
-  flatten; it no longer re-points a course's setter maps.
+  course map made or edited since the deploy and every one the flatten
+  converted; it answers `BAD_REQUEST` for a template that makes no
+  layout; and it no longer re-points a course's setter maps.
 - A new setter map is made with its control list shown, also in an
   event whose course maps hide their description block.
 - Adding a part to a course whose first part is a map from before the

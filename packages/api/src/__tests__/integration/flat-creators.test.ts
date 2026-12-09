@@ -511,17 +511,16 @@ describe("courseMap.create and mapTemplate.applyToCourses make maps with their o
 
   it("applyToCourses is refused whole when one of its courses has a map with its own layout: nothing is made and nothing re-pointed", async () => {
     const other = await f.template("Other");
+    // Courses are handled by seq: the older one is re-pointed and the mapless one gets its map before the refusal.
+    const mapless = await f.course("Utan karta");
     const flat = await f.course("Egen");
     await f.caller.layout.autoSheets({ courseId: flat.seq });
-    const mapless = await f.course("Utan karta");
     const legacy = await f.t.db.courseMap.findFirstOrThrow({ where: { eventId: f.t.eventId, name: "Gul" }, include: { course: true } });
+    expect([legacy.course!.seq, mapless.seq, flat.seq]).toEqual([legacy.course!.seq, mapless.seq, flat.seq].sort((a, b) => a - b));
     const maps = await f.t.db.courseMap.count({ where: { eventId: f.t.eventId } });
-    // In either order: the refusal comes before or after the other two courses were handled.
-    for (const courseIds of [[legacy.course!.seq, mapless.seq, flat.seq], [flat.seq, mapless.seq, legacy.course!.seq]]) {
-      const e = await errorOf(f.caller.mapTemplate.applyToCourses({ templateId: other.seq, courseIds }));
-      expect(e.code).toBe("CONFLICT");
-      expect(e.message).toContain("Egen");
-    }
+    const e = await errorOf(f.caller.mapTemplate.applyToCourses({ templateId: other.seq, courseIds: [flat.seq, mapless.seq, legacy.course!.seq] }));
+    expect(e.code).toBe("CONFLICT");
+    expect(e.message).toContain("Egen");
     expect(await f.row(legacy.seq)).toMatchObject({ templateId: legacy.templateId, version: legacy.version });
     expect(await f.t.db.courseMap.count({ where: { eventId: f.t.eventId } })).toBe(maps);
     expect(await f.t.db.courseMap.count({ where: { courseId: mapless.id } })).toBe(0);
