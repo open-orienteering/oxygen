@@ -707,9 +707,10 @@ in each map: moving it moves it on every map that draws it.
 - **Text** is filled per map: one shared `{course}` shows each map's
   course name.
 
-The rule is `sharedObjectsOfMapRow` (`course-print.md` §5 "Shared page
-objects"), which print, the print job and `courseMap.resolveSheet` all
-go through.
+The rule is one filter in `shared/course-maps/sheet-rows.ts`
+(`course-print.md` §5 "Shared page objects"): print and the print job
+reach it through `sheetInputForMapRow`, `courseMap.resolveSheet` and
+`courseMap.list` through `sharedObjectsOfMapRow`.
 
 #### Share and unshare
 
@@ -737,11 +738,16 @@ transaction (`pageObject.share`, `pageObject.unshare`;
   unsharing gives it the bottom place among them. Sharing the bottom
   own object of a map with its own layout and taking it back gives the
   print job the map started with.
-- **Tokens**: both rows get a new `version`. A stale `mapBaseVersion`
+- **Tokens**: the map gets a new `version` and so does the page
+  object row a share makes (an unshare deletes the row). A stale
+  `mapBaseVersion`
   is the sheet's `CONFLICT` (`kind: "sheet"`, the map now), a stale
   `baseVersion` of the object is the page object's
   (`kind: "pageObject"`); either way neither table changes. The map row
-  is locked first, then the page object row.
+  is locked first, then the page object row, and each is read under its
+  lock, with or without a token: an unshare that waited for another
+  writer's edit of the object takes back the edited body, and one that
+  waited for its removal is `NOT_FOUND`.
 
 ## 4. Align map and entry points
 
@@ -1311,7 +1317,7 @@ of the event, course seq (the event's last), sort order, seq.
 | E2E | `e2e/field-mode.spec.ts` "Field mode on a desktop" "the setter-map picker…" | `course-editor.md` §9 |
 | E2E | `e2e/course-editor-status.spec.ts` "F5: map exchange" | §6, §7: map exchange parts as own sheets, `EXCHANGE_WITHOUT_SHEET` |
 | unit (shared) | `packages/shared/src/__tests__/course-maps.test.ts` "shared page objects: scope and paper key", `sheet-rows.test.ts` "shared page objects: scope, paper, order", `resolve-sheet.test.ts` "shared page objects on the sheet" (K5a) | §3 "Shared page objects": the scope's shape, the paper key, which maps draw an object, the order, text filled per map |
-| integration | `packages/api/src/__tests__/integration/page-objects.test.ts` (K5a) | §1 the read's `sharedObjects` and what the sheet draws (the template read has none; a shared object off the page is the map's `object_outside_page`); §3 "Shared page objects" through the print job; "Share and unshare": from a legacy row and from a map with its own layout, a template's object refused, the returning object first and with a new id when the map uses its id, both tokens, the stale tokens writing nothing, the round trip giving the starting job (`course-maps.md` API for the router's own rules) |
+| integration | `packages/api/src/__tests__/integration/page-objects.test.ts` (K5a) | §1 the read's `sharedObjects` and what the sheet draws (the template read has none; a shared object off the page is the map's `object_outside_page`); §3 "Shared page objects" through the print job; "Share and unshare": from a legacy row and from a map with its own layout, a template's object refused, the returning object first and with a new id when the map uses its id, both tokens, the stale tokens writing nothing, the round trip giving the starting job; "two writers on one row": an unshare that waits for another writer takes back the body that writer saved, a row deleted first is `NOT_FOUND` and the map is not written (`course-maps.md` API for the router's own rules) |
 
 ## Pending in this chapter
 

@@ -38,7 +38,7 @@ import { getBaseMapInfoOrNull } from "../course-maps/map-source.js";
 import { setterUnassigned } from "../course-maps/auto-sheets.js";
 import { displayCode, publicControlId } from "../control-id.js";
 import { classesByCourse, loadCourseObjects, loadScopeIds, nextObjectVersion } from "../course-objects.js";
-import { loadPageObjects, pageObjectToWire } from "../page-objects.js";
+import { loadPageObjects, loadPageScopeIds, pageObjectToWire } from "../page-objects.js";
 import { baseVersionSchema, versionConflict } from "../version-conflict.js";
 import {
   coursesEditProcedure,
@@ -572,7 +572,7 @@ export const courseMapRouter = router({
         const resolved = resolveSheet(sheetInputForMapRow(sheetRow, rowCtx));
         // The shared page objects on this page (K5a), as rows the editor can name; the ids only when there are any.
         const shared = sharedObjectsOfMapRow(sheetRow, rowCtx);
-        const scopeIds = shared.length > 0 ? await loadScopeIds(ctx.db, ctx.event.id) : null;
+        const scopeIds = shared.length > 0 ? await loadPageScopeIds(ctx.db, ctx.event.id) : null;
         // Windows of the same set's other sheets (the course's, or the class's), for the "outside every sheet" check.
         // A setter sheet stands alone: its controls are its group's (§8).
         // A sibling counts when it resolves: a flat row, or a legacy row with a template.

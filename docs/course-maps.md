@@ -246,7 +246,8 @@ table's place in the dump);
 `integration/page-objects.test.ts` (the table's defaults, checks, seq
 and cascade; the print job and the editor's read; the router's list,
 create, update and remove with tokens, rights and the venue refusal;
-share and unshare) and `integration/backup-restore-roundtrip.test.ts`
+share and unshare; two writers on one row, a row that does not parse,
+the courses a scope can name, the bound of `z`) and `integration/backup-restore-roundtrip.test.ts`
 (a shared object lost and restored).
 
 `Class` carries the print override: `print_scale` and
@@ -445,8 +446,10 @@ token as a decimal string.
 
 - `object` is a layout object (`courseMapObjectSchema`); anything else,
   an `anchor` other than `"page"` included, is `BAD_REQUEST`. A scope
-  naming a course the event does not have is `BAD_REQUEST` naming it; a
-  course removed later simply drops out of the scope on the wire.
+  naming a course the event does not have is `BAD_REQUEST` naming it. A scope names the event's live root courses: a removed
+  course (`course.delete` keeps the row) and a variant's own row (its
+  page is its root's map) drop out of a stored scope on the wire and
+  are unknown in an input (`loadPageScopeIds`).
 - `create` and `share` on a map that never draws shared objects (a
   class's map, a setter map of one course) and on a legacy map without
   a template are `PRECONDITION_FAILED`; an unknown map or object is
@@ -458,15 +461,27 @@ token as a decimal string.
   is `PRECONDITION_FAILED`.
 - `share` and `unshare` write the map row too, in the same transaction:
   a stale `mapBaseVersion` is the sheet's `CONFLICT`
-  (`kind: "sheet"`, `current` the map as `courseMap.list` answers a
-  row), and the map's new token comes back in `map.version`. The map
-  row is locked before the page object row.
+  (`kind: "sheet"`, `current` the map row as `saveLayout`'s conflict
+  carries it), and the map's new token comes back in `map.version`.
+  The map row is locked before the page object row.
 - **Tokens**: every write mints a new `version`. `update`, `remove`
   and `unshare` with a stale `baseVersion` are `CONFLICT` with
   `VersionConflictData { kind: "pageObject", id, version, current,
   differing: null }`, `current` being the row now, and write nothing;
   without `baseVersion` the last writer wins, as for a course object
   ([`course-layer.md`](course-layer.md) §8.4).
+- **Two writers**: `update`, `remove` and `unshare` lock the row and
+  read it under the lock, with or without a `baseVersion`, so a write
+  never acts on a body another writer has since replaced: an `unshare`
+  that waited for an `update` takes back what that update saved. A row
+  another writer deleted first is `NOT_FOUND`.
+- A row whose `object`, `scope` or `paper` does not parse (written by a
+  newer image) is skipped by `list` and by print, is `NOT_FOUND` for
+  `update` and `unshare`, and is deleted by `remove` (its conflict's
+  `current` is null).
+- The default `z` stops at the bound an input may carry (±1 000 000):
+  an object placed on top of one at the bound shares its `z` (the row
+  id then orders them).
 - **On a venue box every write is `PRECONDITION_FAILED`** and nothing
   is written. The table does not travel to a box and the prefix is not
   forwarded to the cloud before row K5b, so a write there would be lost

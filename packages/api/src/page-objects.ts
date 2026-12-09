@@ -32,7 +32,20 @@ export async function loadPageObjects(db: Db, eventId: bigint): Promise<StoredPa
   return rows.flatMap((r) => storedPageObjectOf(r) ?? []);
 }
 
-/** Stored → wire scope; a course removed since is dropped. */
+/** Course seqs ↔ uuids a page object's scope can name: the event's live root courses. */
+export type PageScopeIds = Pick<ScopeIds, "courseSeq" | "courseUuid">;
+
+/**
+ * The courses a scope can name (docs/course-maps.md "Shared page objects"): not a removed course (`course.delete`
+ * keeps the row) and not a variant's own row, whose page is its root's map. On the wire such an id drops out of
+ * a stored scope; in an input it is unknown.
+ */
+export async function loadPageScopeIds(db: Db, eventId: bigint): Promise<PageScopeIds> {
+  const courses = await db.course.findMany({ where: { eventId, removed: false, parentCourseId: null }, select: { id: true, seq: true } });
+  return { courseSeq: new Map(courses.map((c) => [c.id, c.seq])), courseUuid: new Map(courses.map((c) => [c.seq, c.id])) };
+}
+
+/** Stored → wire scope; a course `ids` does not have (deleted, removed, a variant's own row) is dropped. */
 export function wirePageScope(scope: PageObjectScope<string>, ids: Pick<ScopeIds, "courseSeq">): PageObjectScope<number> {
   const { courses, ...flags } = scope;
   return { courses: courses === "all" ? "all" : courses.flatMap((id) => (ids.courseSeq.has(id) ? [ids.courseSeq.get(id)!] : [])), ...flags };

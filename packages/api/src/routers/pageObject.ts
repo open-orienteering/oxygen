@@ -25,8 +25,8 @@ import {
   paperKeyOf,
 } from "@oxygen/shared";
 import { Prisma } from "../generated/prisma/client.js";
-import { loadScopeIds, nextObjectVersion, type ScopeIds } from "../course-objects.js";
-import { loadPageObjects, pageObjectToWire, storedPageObjectOf, storedPageScope } from "../page-objects.js";
+import { nextObjectVersion } from "../course-objects.js";
+import { type PageScopeIds, loadPageObjects, loadPageScopeIds, pageObjectToWire, storedPageObjectOf, storedPageScope } from "../page-objects.js";
 import { nodeRole } from "../sync/nodeIdentity.js";
 import { coursesEditProcedure, coursesViewProcedure, router } from "../trpc.js";
 import { baseVersionSchema, lockPageObjectVersion, versionConflict } from "../version-conflict.js";
@@ -34,7 +34,8 @@ import { parseMap } from "./courseMap.js";
 
 const seqSchema = z.number().int().positive();
 const scopeWireSchema = pageObjectScopeSchemaOf(seqSchema);
-const zSchema = z.number().int().min(-1_000_000).max(1_000_000);
+const Z_MAX = 1_000_000;
+const zSchema = z.number().int().min(-Z_MAX).max(Z_MAX);
 const objectsSchema = z.array(courseMapObjectSchema);
 const json = (v: unknown) => v as Prisma.InputJsonValue;
 
@@ -47,20 +48,31 @@ function assertNotVenue(): void {
   }
 }
 
-async function findObject(db: Db, eventId: bigint, seq: number): Promise<StoredPageObject> {
-  const row = await db.pageObject.findFirst({ where: { eventId, seq } });
-  const o = row && storedPageObjectOf(row);
-  if (!o) throw new TRPCError({ code: "NOT_FOUND", message: `Page object ${seq} not found` });
-  return o;
+const notFound = (seq: number) => new TRPCError({ code: "NOT_FOUND", message: `Page object ${seq} not found` });
+
+/**
+ * The row for a write: locked for the rest of the transaction (two writers on one row serialise) and read under
+ * the lock, so a write never acts on a body another writer has since replaced. A row deleted meanwhile is
+ * `NOT_FOUND`; a stale `baseVersion` is a version `CONFLICT` with the row now. The row may be one that does not
+ * parse (written by a newer image): `remove` deletes it all the same.
+ */
+async function lockRow(db: Db, eventId: bigint, seq: number, ids: PageScopeIds, baseVersion: string | undefined) {
+  const found = await db.pageObject.findFirst({ where: { eventId, seq }, select: { id: true } });
+  if (!found || (await lockPageObjectVersion(db, found.id)) === null) throw notFound(seq);
+  const row = await db.pageObject.findUnique({ where: { id: found.id } });
+  if (!row) throw notFound(seq);
+  if (baseVersion !== undefined && row.version !== BigInt(baseVersion)) {
+    const now = storedPageObjectOf(row);
+    throw versionConflict({ kind: "pageObject", id: seq, version: row.version.toString(), current: now && pageObjectToWire(now, ids), differing: null });
+  }
+  return row;
 }
 
-/** Lock the row; a stale `baseVersion` is a version `CONFLICT` with the row now. */
-async function assertObjectVersion(db: Db, eventId: bigint, o: StoredPageObject, ids: ScopeIds, baseVersion: string | undefined): Promise<void> {
-  if (baseVersion === undefined) return;
-  const version = await lockPageObjectVersion(db, o.id);
-  if (version === null || version === BigInt(baseVersion)) return;
-  const now = await findObject(db, eventId, o.seq);
-  throw versionConflict({ kind: "pageObject", id: o.seq, version: version.toString(), current: pageObjectToWire(now, ids), differing: null });
+/** `lockRow` for a write that reads the object: a row that does not parse is `NOT_FOUND`, as the reads skip it. */
+async function lockObject(db: Db, eventId: bigint, seq: number, ids: PageScopeIds, baseVersion: string | undefined): Promise<StoredPageObject> {
+  const o = storedPageObjectOf(await lockRow(db, eventId, seq, ids, baseVersion));
+  if (!o) throw notFound(seq);
+  return o;
 }
 
 /** A map as the rule reads it: its kind, ids and the parts the read rule takes its paper from. */
@@ -117,16 +129,16 @@ async function writeOwnObjects(db: Db, row: MapRow, objects: CourseMapObject[]):
   return version.toString();
 }
 
-/** One more than the highest `z` among the event's shared objects: on top of them. */
+/** One more than the highest `z` among the event's shared objects: on top of them (at the bound, beside the top one). */
 async function topZ(db: Db, eventId: bigint): Promise<number> {
   const { _max } = await db.pageObject.aggregate({ where: { eventId }, _max: { z: true } });
-  return (_max.z ?? 0) + 1;
+  return Math.min((_max.z ?? 0) + 1, Z_MAX);
 }
 
 export const pageObjectRouter = router({
   /** The event's shared page objects in draw order (`z`, then the row id). */
   list: coursesViewProcedure.query(async ({ ctx }): Promise<SharedPageObject[]> => {
-    const [objects, ids] = await Promise.all([loadPageObjects(ctx.db, ctx.event.id), loadScopeIds(ctx.db, ctx.event.id)]);
+    const [objects, ids] = await Promise.all([loadPageObjects(ctx.db, ctx.event.id), loadPageScopeIds(ctx.db, ctx.event.id)]);
     return objects.map((o) => pageObjectToWire(o, ids));
   }),
 
@@ -138,7 +150,7 @@ export const pageObjectRouter = router({
     .input(z.object({ map: seqSchema, object: courseMapObjectSchema, scope: scopeWireSchema, z: zSchema.optional() }))
     .mutation(async ({ ctx, input }): Promise<SharedPageObject> => {
       assertNotVenue();
-      const ids = await loadScopeIds(ctx.db, ctx.event.id);
+      const ids = await loadPageScopeIds(ctx.db, ctx.event.id);
       const scope = storedPageScope(input.scope, ids);
       return ctx.db.$transaction(async (tx) => {
         const paper = paperOfSharingMap(await findMap(tx, ctx.event.id, input.map));
@@ -154,11 +166,10 @@ export const pageObjectRouter = router({
     .input(z.object({ id: seqSchema, baseVersion: baseVersionSchema.optional(), object: courseMapObjectSchema.optional(), scope: scopeWireSchema.optional(), z: zSchema.optional() }))
     .mutation(async ({ ctx, input }): Promise<SharedPageObject> => {
       assertNotVenue();
-      const ids = await loadScopeIds(ctx.db, ctx.event.id);
+      const ids = await loadPageScopeIds(ctx.db, ctx.event.id);
       const scope = input.scope ? storedPageScope(input.scope, ids) : undefined;
       return ctx.db.$transaction(async (tx) => {
-        const o = await findObject(tx, ctx.event.id, input.id);
-        await assertObjectVersion(tx, ctx.event.id, o, ids, input.baseVersion);
+        const o = await lockObject(tx, ctx.event.id, input.id, ids, input.baseVersion);
         const row = await tx.pageObject.update({
           where: { id: o.id },
           data: {
@@ -176,11 +187,10 @@ export const pageObjectRouter = router({
     .input(z.object({ id: seqSchema, baseVersion: baseVersionSchema.optional() }))
     .mutation(async ({ ctx, input }): Promise<{ id: number }> => {
       assertNotVenue();
-      const ids = await loadScopeIds(ctx.db, ctx.event.id);
+      const ids = await loadPageScopeIds(ctx.db, ctx.event.id);
       await ctx.db.$transaction(async (tx) => {
-        const o = await findObject(tx, ctx.event.id, input.id);
-        await assertObjectVersion(tx, ctx.event.id, o, ids, input.baseVersion);
-        await tx.pageObject.delete({ where: { id: o.id } });
+        const row = await lockRow(tx, ctx.event.id, input.id, ids, input.baseVersion);
+        await tx.pageObject.delete({ where: { id: row.id } });
       });
       return { id: input.id };
     }),
@@ -195,7 +205,7 @@ export const pageObjectRouter = router({
     .input(z.object({ map: seqSchema, objectId: z.string().min(1), scope: scopeWireSchema, mapBaseVersion: baseVersionSchema.optional() }))
     .mutation(async ({ ctx, input }): Promise<{ object: SharedPageObject; map: { id: number; version: string } }> => {
       assertNotVenue();
-      const ids = await loadScopeIds(ctx.db, ctx.event.id);
+      const ids = await loadPageScopeIds(ctx.db, ctx.event.id);
       const scope = storedPageScope(input.scope, ids);
       return ctx.db.$transaction(async (tx) => {
         const map = await lockMap(tx, ctx.event.id, input.map, input.mapBaseVersion);
@@ -225,12 +235,11 @@ export const pageObjectRouter = router({
     .input(z.object({ id: seqSchema, baseVersion: baseVersionSchema.optional(), map: seqSchema, mapBaseVersion: baseVersionSchema.optional() }))
     .mutation(async ({ ctx, input }): Promise<{ id: number; objectId: string; map: { id: number; version: string } }> => {
       assertNotVenue();
-      const ids = await loadScopeIds(ctx.db, ctx.event.id);
+      const ids = await loadPageScopeIds(ctx.db, ctx.event.id);
       return ctx.db.$transaction(async (tx) => {
-        // Lock order: the sheet row, then the page object row (as `share` writes them).
+        // Lock order: the sheet row, then the page object row (as `share` writes them). Both are read under their locks.
         const map = await lockMap(tx, ctx.event.id, input.map, input.mapBaseVersion);
-        const o = await findObject(tx, ctx.event.id, input.id);
-        await assertObjectVersion(tx, ctx.event.id, o, ids, input.baseVersion);
+        const o = await lockObject(tx, ctx.event.id, input.id, ids, input.baseVersion);
         if (!pageObjectInScope(o.scope, map) || paperOfSharingMap(map) !== o.paper) {
           throw new TRPCError({ code: "PRECONDITION_FAILED", message: "The map does not draw this shared page object" });
         }

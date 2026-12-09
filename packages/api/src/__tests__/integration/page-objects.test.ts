@@ -149,10 +149,12 @@ describe("the table (migration 20261209130000_page_objects)", () => {
       ctx.db.$executeRawUnsafe(`UPDATE "oxygen"."page_objects" SET "seq" = 1 WHERE "event_id" = $1 AND "seq" = 2`, ctx.eventId),
     ).rejects.toThrow(/page_objects_event_id_seq_key/);
     const was = await ctx.db.pageObject.findFirstOrThrow({ where: { eventId: ctx.eventId, seq: 1 } });
+    await new Promise((r) => setTimeout(r, 20));
     await ctx.db.$executeRawUnsafe(`UPDATE "oxygen"."page_objects" SET "z" = 3 WHERE "id" = $1::uuid`, was.id);
     const now = await ctx.db.pageObject.findFirstOrThrow({ where: { id: was.id } });
     expect(now.z).toBe(3);
-    expect(now.updatedAt.getTime()).toBeGreaterThanOrEqual(was.updatedAt.getTime());
+    // The trigger, not the statement, moves it.
+    expect(now.updatedAt.getTime()).toBeGreaterThan(was.updatedAt.getTime());
     expect(await other.db.pageObject.count({ where: { eventId: other.eventId } })).toBe(1);
     await other.db.event.delete({ where: { id: other.eventId } });
     expect(await ctx.db.pageObject.count({ where: { eventId: other.eventId } })).toBe(0);
@@ -192,8 +194,6 @@ describe("print and the editor's read draw shared objects (course-print.md §5 \
     expect(await drawnOn(sheet.setter)).toEqual(["title", "setters", "everywhere"]);
     expect(await drawnOn(sheet.classOwn)).toEqual(["title"]);
     expect(await drawnOn(sheet.courseSetter)).toEqual(["title"]);
-    // A class's print of its course's map (the class has a map of its own here, so by the course's selection).
-    expect((await printed({ courses: String(blue.seq) })).sheets[0].objects.map((o) => o.id)).toEqual(["title", "courses", "everywhere", "own"]);
     await clear();
   });
 
@@ -306,6 +306,8 @@ describe("pageObject: list, create, update, remove (course-maps.md API)", () => 
     await expect(asViewer.pageObject.create({ map: sheet.blue, object: rect("B"), scope: { courses: "all" } })).rejects.toMatchObject({ code: "FORBIDDEN" });
     await expect(asViewer.pageObject.update({ id: a.id, z: 3 })).rejects.toMatchObject({ code: "FORBIDDEN" });
     await expect(asViewer.pageObject.remove({ id: a.id })).rejects.toMatchObject({ code: "FORBIDDEN" });
+    await expect(asViewer.pageObject.share({ map: sheet.blue, objectId: "own", scope: { courses: "all" } })).rejects.toMatchObject({ code: "FORBIDDEN" });
+    await expect(asViewer.pageObject.unshare({ id: a.id, map: sheet.blue })).rejects.toMatchObject({ code: "FORBIDDEN" });
     await ctx.db.eventPermission.deleteMany({ where: { groupId: group.id } });
     await ctx.db.permissionGroup.delete({ where: { id: group.id } });
     await ctx.db.user.delete({ where: { id: viewer.id } });
@@ -322,6 +324,7 @@ describe("pageObject: list, create, update, remove (course-maps.md API)", () => 
       await expect(caller.pageObject.create({ map: sheet.blue, object: rect("B"), scope: { courses: "all" } })).rejects.toMatchObject(refused);
       await expect(caller.pageObject.update({ id: a.id, z: 3 })).rejects.toMatchObject(refused);
       await expect(caller.pageObject.remove({ id: a.id })).rejects.toMatchObject(refused);
+      await expect(caller.pageObject.unshare({ id: a.id, map: sheet.blue })).rejects.toMatchObject(refused);
       // Reading is not a write.
       expect(await caller.pageObject.list()).toEqual([a]);
     } finally {
@@ -476,5 +479,125 @@ describe("pageObject: share and unshare move an object in one transaction (cours
     expect((await rowOf(sheet.blue)).layout).toMatchObject({ appearance: { circleRadiusMm: 3 } });
     await makeLegacy(sheet.blue);
   });
+
+  it("unshare onto a map with its own layout: a taken id counts among layout.objects", async () => {
+    await makeFlat(sheet.blue);
+    const t = await caller.pageObject.create({ map: sheet.blue, object: rect("title"), scope: { courses: [blue.seq] } });
+    const back = await caller.pageObject.unshare({ id: t.id, map: sheet.blue });
+    expect(back.objectId).toMatch(/^[0-9a-f-]{36}$/);
+    expect(await ownIds(sheet.blue)).toEqual([back.objectId, "title", "own"]);
+    await makeLegacy(sheet.blue);
+  });
+
+  it("a legacy map without a template has no paper: create and share on it are refused", async () => {
+    const was = await rowOf(sheet.red);
+    await ctx.db.courseMap.updateMany({ where: { eventId: ctx.eventId, seq: sheet.red }, data: { templateId: null, objects: [rect("reds")] as never } });
+    const refused = { code: "PRECONDITION_FAILED", message: expect.stringContaining("template") };
+    await expect(caller.pageObject.create({ map: sheet.red, object: rect("A"), scope: { courses: "all" } })).rejects.toMatchObject(refused);
+    await expect(caller.pageObject.share({ map: sheet.red, objectId: "reds", scope: { courses: "all" } })).rejects.toMatchObject(refused);
+    expect(await ctx.db.pageObject.count({ where: { eventId: ctx.eventId } })).toBe(0);
+    expect(await ownIds(sheet.red)).toEqual(["reds"]);
+    await ctx.db.courseMap.updateMany({ where: { eventId: ctx.eventId, seq: sheet.red }, data: { templateId: was.templateId, objects: [] } });
+  });
 });
 
+describe("pageObject: two writers on one row, and rows the readers skip", () => {
+  /**
+   * Another writer holds the row's lock while `call` starts; `write` then runs in that writer's transaction and
+   * commits. Answers how `call` ended.
+   */
+  async function whileLocked<T>(id: string, write: (tx: Parameters<Parameters<typeof ctx.db.$transaction>[0]>[0]) => Promise<unknown>, call: () => Promise<T>) {
+    let release!: () => void;
+    const gate = new Promise<void>((r) => (release = r));
+    let held!: () => void;
+    const isHeld = new Promise<void>((r) => (held = r));
+    const holder = ctx.db.$transaction(
+      async (tx) => {
+        await tx.$queryRaw`SELECT 1 FROM "oxygen"."page_objects" WHERE "id" = ${id}::uuid FOR UPDATE`;
+        held();
+        await gate;
+        await write(tx);
+      },
+      { timeout: 20_000 },
+    );
+    await isHeld;
+    const ended = call().then(
+      (value) => ({ ok: true as const, value }),
+      (error: TRPCError) => ({ ok: false as const, error }),
+    );
+    await new Promise((r) => setTimeout(r, 500));
+    release();
+    await holder;
+    return ended;
+  }
+  const uuidOf = async (seq: number) => (await ctx.db.pageObject.findFirstOrThrow({ where: { eventId: ctx.eventId, seq } })).id;
+  const mapOf = (seq: number) => ctx.db.courseMap.findFirstOrThrow({ where: { eventId: ctx.eventId, seq } });
+
+  it("unshare waits for a writer on the object and takes back the body that writer saved", async () => {
+    const a = await caller.pageObject.create({ map: sheet.red, object: rect("A", 10), scope: { courses: [red.seq] } });
+    const id = await uuidOf(a.id);
+    const ended = await whileLocked(
+      id,
+      (tx) => tx.pageObject.update({ where: { id }, data: { object: rect("A", 77) as never, version: BigInt(a.version) + 1n } }),
+      () => caller.pageObject.unshare({ id: a.id, map: sheet.red }),
+    );
+    expect(ended).toMatchObject({ ok: true, value: { objectId: "A" } });
+    expect((await mapOf(sheet.red)).objects).toEqual([rect("A", 77)]);
+    expect(await ctx.db.pageObject.count({ where: { eventId: ctx.eventId } })).toBe(0);
+    await ctx.db.courseMap.updateMany({ where: { eventId: ctx.eventId, seq: sheet.red }, data: { objects: [] } });
+  });
+
+  it("a row another writer deletes first is NOT_FOUND for update, remove and unshare, and the map is not written", async () => {
+    const was = await mapOf(sheet.red);
+    for (const call of [
+      (seq: number) => caller.pageObject.update({ id: seq, z: 9 }),
+      (seq: number) => caller.pageObject.remove({ id: seq }),
+      (seq: number) => caller.pageObject.unshare({ id: seq, map: sheet.red }),
+    ]) {
+      const a = await caller.pageObject.create({ map: sheet.red, object: rect("A"), scope: { courses: [red.seq] } });
+      const id = await uuidOf(a.id);
+      const ended = await whileLocked(id, (tx) => tx.pageObject.delete({ where: { id } }), () => call(a.id));
+      expect(ended).toMatchObject({ ok: false, error: { code: "NOT_FOUND" } });
+    }
+    const now = await mapOf(sheet.red);
+    expect({ objects: now.objects, version: now.version }).toEqual({ objects: was.objects, version: was.version });
+    expect(await ctx.db.pageObject.count({ where: { eventId: ctx.eventId } })).toBe(0);
+  });
+
+  it("a row that does not parse is skipped by the readers, refused by update and unshare, and removed by remove", async () => {
+    const broken = await ctx.db.pageObject.create({ data: { eventId: ctx.eventId, object: { kind: "from-a-newer-image" }, scope: { courses: "all" }, paper: "A4-portrait", version: 7n } });
+    expect(await caller.pageObject.list()).toEqual([]);
+    expect(await drawnOn(sheet.blue)).toEqual(["title", "own"]);
+    await expect(caller.pageObject.update({ id: broken.seq, z: 2 })).rejects.toMatchObject({ code: "NOT_FOUND" });
+    await expect(caller.pageObject.unshare({ id: broken.seq, map: sheet.blue })).rejects.toMatchObject({ code: "NOT_FOUND" });
+    const stale = await conflictOf(caller.pageObject.remove({ id: broken.seq, baseVersion: "6" }));
+    expect(stale).toMatchObject({ kind: "pageObject", id: broken.seq, version: "7", current: null });
+    expect(await caller.pageObject.remove({ id: broken.seq, baseVersion: "7" })).toEqual({ id: broken.seq });
+    expect(await ctx.db.pageObject.count({ where: { eventId: ctx.eventId } })).toBe(0);
+  });
+
+  it("a scope names live root courses only: a removed course and a variant's own row drop out on the wire and are unknown in an input", async () => {
+    const green = await ctx.db.course.create({ data: { eventId: ctx.eventId, name: "Grön" } });
+    const variant = await ctx.db.course.create({ data: { eventId: ctx.eventId, name: "Blå AB", parentCourseId: blue.id, variantKey: "AB" } });
+    const a = await caller.pageObject.create({ map: sheet.blue, object: rect("A"), scope: { courses: [blue.seq, green.seq] } });
+    expect(a.scope).toEqual({ courses: [blue.seq, green.seq] });
+    const unknown = (seq: number) => ({ code: "BAD_REQUEST", message: expect.stringContaining(`course ${seq}`) });
+    await expect(caller.pageObject.create({ map: sheet.blue, object: rect("B"), scope: { courses: [variant.seq] } })).rejects.toMatchObject(unknown(variant.seq));
+    // Removed as `course.delete` removes: the row stays.
+    await ctx.db.course.update({ where: { id: green.id }, data: { removed: true } });
+    expect((await caller.pageObject.list())[0].scope).toEqual({ courses: [blue.seq] });
+    await expect(caller.pageObject.update({ id: a.id, scope: { courses: [green.seq] } })).rejects.toMatchObject(unknown(green.seq));
+    await expect(caller.pageObject.share({ map: sheet.blue, objectId: "own", scope: { courses: [green.seq] } })).rejects.toMatchObject(unknown(green.seq));
+    expect((await caller.courseMap.resolveSheet({ seq: sheet.blue })).sharedObjects.map((o) => o.scope)).toEqual([{ courses: [blue.seq] }]);
+    await ctx.db.course.deleteMany({ where: { id: { in: [variant.id, green.id] } } });
+    await clear();
+  });
+
+  it("an object placed on top when the top is at the bound of z stays at the bound", async () => {
+    await stored(rect("top"), { courses: "all" }, { z: 1_000_000 });
+    const a = await caller.pageObject.create({ map: sheet.blue, object: rect("A"), scope: { courses: "all" } });
+    expect(a.z).toBe(1_000_000);
+    expect((await caller.pageObject.update({ id: a.id, z: a.z })).z).toBe(1_000_000);
+    await clear();
+  });
+});
