@@ -46,6 +46,8 @@ type Snapshot = Record<string, unknown[]>;
 
 /** A graphic id no database has: a club graphic the backup does not carry. */
 const UNKNOWN_GRAPHIC = 987654321012;
+/** A club graphic only a shared page object draws, which this database does not have either (K5b). */
+const UNKNOWN_SHARED_GRAPHIC = 987654321013;
 /** psql's warnings from the first restore's phases. */
 let restoreStderr = "";
 
@@ -85,6 +87,8 @@ async function snapshot(eventId: bigint): Promise<Snapshot> {
       const layout = t === "course_maps" ? (row.layout as { objects?: unknown } | null) : null;
       if (layout) row.layout = { ...layout, objects: byGraphicName(layout.objects, graphicNames) };
       if (t === "course_objects") row.props = byGraphicName(row.props, graphicNames);
+      // A shared page object (K5b) is one layout object per row.
+      if (t === "page_objects") row.object = byGraphicName(row.object, graphicNames);
       return row;
     });
   }
@@ -146,11 +150,16 @@ beforeAll(async () => {
     ],
   });
   await one(`INSERT INTO oxygen.course_maps (event_id, name, course_id, template_id, objects, layout) VALUES ($1, 'Own layout', $2::uuid, $3::uuid, $4::jsonb, $5::jsonb) RETURNING id`, e, variant.id, template.id, drawn, ownLayout);
-  // A shared page object (`page_objects`, K5a): a text, since the graphic ids of a shared image are rewritten from K5b.
-  await one(
-    `INSERT INTO oxygen.page_objects (event_id, object, scope, paper, z, version) VALUES ($1, $2::jsonb, $3::jsonb, 'A4-portrait', 2, 7) RETURNING id`,
-    e, JSON.stringify({ id: "title", anchor: "page", kind: "text", x: 12, y: 284, text: "{course}", fontSizeMm: 5, color: "#000000" }), JSON.stringify({ courses: [course.id], allControls: true }),
-  );
+  // Shared page objects (`page_objects`, K5a; their graphic ids K5b): a text, an image of the event's logo, and an
+  // image of a club graphic this database does not have.
+  const shared = (z: number, object: Record<string, unknown>) =>
+    one(
+      `INSERT INTO oxygen.page_objects (event_id, object, scope, paper, z, version) VALUES ($1, $2::jsonb, $3::jsonb, 'A4-portrait', $4, 7) RETURNING id`,
+      e, JSON.stringify(object), JSON.stringify({ courses: [course.id], allControls: true }), z,
+    );
+  await shared(2, { id: "title", anchor: "page", kind: "text", x: 12, y: 284, text: "{course}", fontSizeMm: 5, color: "#000000" });
+  await shared(3, { id: "shared-logo", anchor: "page", kind: "image", graphicId: Number(logo.id), x: 20, y: 250, width: 20, height: 10 });
+  await shared(4, { id: "shared-club", anchor: "page", kind: "image", graphicId: UNKNOWN_SHARED_GRAPHIC, x: 50, y: 250, width: 20, height: 10 });
   const readout = await one(`INSERT INTO oxygen.card_readouts (event_id, card_no, punches) VALUES ($1, 500123, '[{"code":31,"time":3600}]'::jsonb) RETURNING id`, e);
   const card = await one(`INSERT INTO oxygen.cards (event_id, card_no, readout_id) VALUES ($1, 500123, $2::uuid) RETURNING id`, e, readout.id);
   const runner = await one(`INSERT INTO oxygen.runners (event_id, name, club_name, card_id, class_id, course_id) VALUES ($1, 'Anna "A" Berg, jr', $5, $2::uuid, $3::uuid, $4::uuid) RETURNING id`, e, card.id, klass.id, course.id, "OK Linné\n--- runners ---");
@@ -311,6 +320,22 @@ describe("runRestore", () => {
     expect(restoreStderr).toMatch(new RegExp(`the layout draws graphics this database does not have[^\\n]*${UNKNOWN_GRAPHIC}`));
   });
 
+  it("rewrites the graphic a shared page object draws and keeps an id the dump has no graphic for (K5b)", async () => {
+    const db = prisma();
+    const [logo] = await db.$queryRawUnsafe<{ id: string }[]>(`SELECT id::text AS id FROM oxygen.graphics WHERE event_id = $1 AND name = 'logo'`, restoredId);
+    const rows = await db.$queryRawUnsafe<{ object: { id: string; kind: string; graphicId?: number; text?: string }; z: number; version: string }[]>(
+      `SELECT object, z, version::text AS version FROM oxygen.page_objects WHERE event_id = $1 ORDER BY z`, restoredId,
+    );
+    expect(rows.map((r) => [r.object.id, r.object.graphicId])).toEqual([["title", undefined], ["shared-logo", Number(logo.id)], ["shared-club", UNKNOWN_SHARED_GRAPHIC]]);
+    // The logo's id is a new one, so the dumped number would have named nothing (or another graphic).
+    const dumped = splitBackupSections(dump).get("graphics")!.split("\n").slice(1).map((l) => l.split(",")[0]);
+    expect(dumped).not.toContain(logo.id);
+    // The text is as dumped, and so is the rest of each row.
+    expect(rows[0].object).toEqual({ id: "title", anchor: "page", kind: "text", x: 12, y: 284, text: "{course}", fontSizeMm: 5, color: "#000000" });
+    expect(rows.map((r) => r.version)).toEqual(["7", "7", "7"]);
+    expect(restoreStderr).toMatch(new RegExp(`the layout draws graphics this database does not have[^\\n]*${UNKNOWN_SHARED_GRAPHIC}`));
+  });
+
   it("refuses to restore over the event a second time", () => {
     expect(() => runRestore(dump)).toThrow(RestoreError);
     expect(() => runRestore(dump)).toThrow(/already exists in this database: pass --replace/);
@@ -355,6 +380,21 @@ describe("runRestore", () => {
     // The rest of the row restored as before: its objects draw the logo's new id.
     const [logo] = await prisma().$queryRawUnsafe<{ id: string }[]>(`SELECT id::text AS id FROM oxygen.graphics WHERE event_id = $1 AND name = 'logo'`, restoredId);
     for (const m of maps) expect(m.objects[0].graphicId, m.name).toBe(Number(logo.id));
+  });
+
+  it("a dump from before the page_objects table restores with no shared objects (K5b)", async () => {
+    const lines = dump.split("\n");
+    const from = lines.indexOf("--- page_objects ---");
+    expect(from).toBeGreaterThan(-1);
+    const to = lines.findIndex((l, i) => i > from && l.startsWith("--- "));
+    const older = [...lines.slice(0, from), ...lines.slice(to)].join("\n");
+    expect(splitBackupSections(older).has("page_objects")).toBe(false);
+    const again = runRestore(older, { replace: true });
+    restoredId = again.eventId;
+    const [{ n }] = await prisma().$queryRawUnsafe<{ n: number }[]>(`SELECT count(*)::int AS n FROM oxygen.page_objects WHERE event_id = $1`, restoredId);
+    expect(n).toBe(0);
+    const [{ maps }] = await prisma().$queryRawUnsafe<{ maps: number }[]>(`SELECT count(*)::int AS maps FROM oxygen.course_maps WHERE event_id = $1`, restoredId);
+    expect(maps).toBe(2);
   });
 
   it("refuses a cut-short dump and leaves nothing behind", async () => {

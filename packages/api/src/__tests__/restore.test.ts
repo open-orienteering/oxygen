@@ -133,6 +133,24 @@ describe("buildCoreRestoreScript", () => {
     expect(s).not.toContain('UPDATE restore_course_maps SET "layout"');
   });
 
+  it("rewrites the graphic a shared page object draws (`page_objects.object`, K5b), between the section's load and its insert", () => {
+    const d = checked({ ...BASIC, graphics: "id,event_id,name\n7,42,logo", page_objects: "id,event_id,seq,object,scope,paper\n" });
+    const s = buildCoreRestoreScript(d, { replace: false });
+    const statement = 'UPDATE restore_page_objects SET "object" = pg_temp.oxygen_remap_graphic("object"::jsonb)::text WHERE "object" IS NOT NULL;';
+    expect(s).toContain(statement);
+    const loadAt = s.indexOf("restore_page_objects");
+    const insertAt = s.indexOf("oxygen_restore_section('page_objects'");
+    expect(loadAt).toBeGreaterThan(-1);
+    expect(loadAt).toBeLessThan(s.indexOf(statement));
+    expect(s.indexOf(statement)).toBeLessThan(insertAt);
+  });
+
+  it("a dump from before the table has no statement for it, and the warning still reads the table", () => {
+    const s = buildCoreRestoreScript(dump, { replace: false });
+    expect(s).not.toContain("restore_page_objects");
+    expect(s).toContain("SELECT object->>'graphicId' FROM oxygen.page_objects");
+  });
+
   it("warns about a missing graphic a sheet's own layout draws", () => {
     const s = buildCoreRestoreScript(dump, { replace: false });
     expect(s).toContain("jsonb_array_elements(CASE WHEN jsonb_typeof(t.layout -> 'objects') = 'array' THEN t.layout -> 'objects' ELSE '[]' END) o");

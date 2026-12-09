@@ -246,7 +246,9 @@ travels with the checkout and passes the blob gate; every row counts
 for that, whatever its scope or paper. The box draws shared objects by
 the same rule as the cloud and prints the cloud's bytes
 ([`course-print.md`](course-print.md) §8.7). Writes from a box go to
-the cloud (API below). A cloud that predates the table sends none: the
+the cloud (API below). A restore writes the renumbered graphic ids
+into `page_objects.object` ([`ops/backup-restore.md`](ops/backup-restore.md)).
+A cloud that predates the table sends none: the
 box then keeps the rows it has. A box that predates it ignores the
 rows and prints without shared objects. Deleting a graphic a shared
 image draws is not refused, as for any other image (the picker does not
