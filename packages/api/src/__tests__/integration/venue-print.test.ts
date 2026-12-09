@@ -174,7 +174,10 @@ afterAll(async () => {
 
 describe("printing on a venue box from its checkout copy (course-print.md §8.7)", () => {
   it("answers maps.pdf, print-job, print.png and the description sheets with the cloud's exact bytes", async () => {
+    // The event's own overprint sizes travel with the event row (K13, course-layout.md §10): the box prints them.
+    await vec.db.event.update({ where: { id: vec.eventId }, data: { overprint: { circle: 1.2, number: 0.9 } } });
     const cloud = await printAll(vec.nameId);
+    for (const sheet of cloud.job.sheets) expect(sheet.course.appearance).toMatchObject({ circle: 1.2, line: 1, number: 0.9 });
     expect(cloud.job.graphics.map((g) => g.id)).toContain(clubId);
     // The flat all-controls sheet's own image too (the read rule, course-print.md §5).
     expect(cloud.job.graphics.map((g) => g.id)).toContain(layoutClubId);

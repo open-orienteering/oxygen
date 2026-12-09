@@ -247,7 +247,7 @@ describe("helpers", () => {
   });
 
   it("refreshesSettings: forwarded writes of the event row's cloud-owned columns refresh it (MC-08)", () => {
-    for (const p of ["event.updateType", "course.setOverprintCuts", "liveresults.setConfig", "eventor.setEventEnv"]) {
+    for (const p of ["event.updateType", "course.setOverprintCuts", "course.setOverprint", "liveresults.setConfig", "eventor.setEventEnv"]) {
       expect(refreshesSettings([p])).toBe(true);
     }
     expect(refreshesSettings(["event.updateTypeX", "courseMap.update", "club.update"])).toBe(false);

@@ -116,6 +116,7 @@ export const SETTINGS_REFRESH_PATHS: readonly string[] = [
   "competition.updateType",
   "competition.setTestEvent",
   "course.setOverprintCuts",
+  "course.setOverprint",
   "liveresults.",
   "eventor.",
 ];
