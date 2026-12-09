@@ -93,6 +93,12 @@ describe("what layout-flatten prints", () => {
     expect(formatFlattenEvent(report({ plan: undefined, error: "deadlock detected", dryRun: false }))).toEqual(['event vinterserien "Vinterserien"', "  FAILED, nothing of this event was changed: deadlock detected"]);
   });
 
+  it("sizes held for a map that is left: the line says why the maps keep them", () => {
+    const base = report();
+    const lines = formatFlattenEvent({ ...base, plan: { ...base.plan!, overprint: { outcome: "leftMap", set: null } } });
+    expect(lines).toContain("  overprint sizes: the converted maps have the same, but a map that is left as it is can still print and would follow the event's; 1 map keeps sizes of its own");
+  });
+
   it("the summary and the exit code: 0 clean, 1 when an event failed or a map could not be read", () => {
     const run = (over: Partial<FlattenRun> = {}): FlattenRun => ({ events: [report({ dryRun: false, written: { maps: 4, pageObjects: 2, overprint: false } }), report({ dryRun: false, written: { maps: 1, pageObjects: 0, overprint: true } })], failed: 0, unreadable: 0, ...over });
     expect(formatFlattenSummary(run(), false)).toBe("layout-flatten done: 2 events, 5 maps converted, 2 shared objects made, 1 event given overprint sizes, 0 failed, 0 maps unreadable");

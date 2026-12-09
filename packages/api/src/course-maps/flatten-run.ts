@@ -69,7 +69,8 @@ async function planAndApply(tx: Tx, event: { id: bigint; nameId: string; name: s
     orderBy: { seq: "asc" },
   });
   const classPapers = classes.flatMap((c) => (c.courseId !== null && c.sheetTemplate ? [{ courseId: c.courseId, paper: paperKeyOf(c.sheetTemplate) }] : []));
-  const plan = planEventFlatten({ rows, pageObjects, overprint: eventOverprintOf(stored.overprint), courses: [...scopeIds.courseSeq.keys()], classPapers });
+  const classScales = classes.flatMap((c) => (c.courseId !== null && c.printScale !== null ? [c.courseId] : []));
+  const plan = planEventFlatten({ rows, pageObjects, overprint: eventOverprintOf(stored.overprint), courses: [...scopeIds.courseSeq.keys()], classPapers, classScales });
   const byId = new Map(plan.rows.map((p) => [p.id, p]));
   const courseNames = Object.fromEntries((await tx.course.findMany({ where: { eventId: event.id }, select: { id: true, name: true } })).map((c) => [c.id, c.name]));
 

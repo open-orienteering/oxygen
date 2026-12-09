@@ -414,7 +414,7 @@ describe("layout-flatten: the plain case, sizes, and which events a run takes (K
     const before = await sheets(ctx, [blue.seq, red.seq]);
     const run = await runLayoutFlatten(db, { eventIds: [ctx.eventId], dryRun: false });
     expect(run.events[0]!.plan!.rows.map((p) => p.form)).toEqual(["flatten", "unreadable"]);
-    expect(run.events[0]!.plan!.overprint).toEqual({ outcome: "mixed", set: null });
+    expect(run.events[0]!.plan!.overprint).toEqual({ outcome: "leftMap", set: null });
     expect((await db.event.findUniqueOrThrow({ where: { id: ctx.eventId } })).overprint).toEqual({});
     const after = await sheets(ctx, [blue.seq, red.seq]);
     expect(after.get(blue.seq)).toBe(before.get(blue.seq));

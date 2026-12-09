@@ -286,17 +286,24 @@ describe("planEventFlatten: overprint sizes (11 §5 \"Legacy constructs\"; cours
     // follows the event, so the others' value is not made the event's.
     const left = planEventFlatten(event([course("c1", { template: sized(big) }), course("c2", { template: template({ printScale: 150_000 }) })]));
     expect(left.rows.map((p) => p.form)).toEqual(["flatten", "unreadable"]);
-    expect(left.overprint).toEqual({ outcome: "mixed", set: null });
+    expect(left.overprint).toEqual({ outcome: "leftMap", set: null });
+    expect(left.rows[0]).toMatchObject({ ownSizes: true });
     expect(left.rows[0]!.layout!.appearance).toEqual(big);
     // With the same sizes of its own it draws them whatever the event has: the value moves.
     const same = planEventFlatten(event([course("c1", { template: sized(big) }), course("c2", { template: sized(big, { printScale: 150_000 }) })]));
     expect(same.overprint).toEqual({ outcome: "moved", set: { circle: 1.2, number: 1.5 } });
-    // A row that does not resolve does not print, and is in nobody's way.
-    expect(planEventFlatten(event([course("c1", { template: sized(big) }), course("c2", { overrides: { printScale: "big" } })])).overprint.outcome).toBe("moved");
-    // A left map that a class prints through the class's own template, at sizes the plan does not know: not moved.
-    const forClass = planEventFlatten(event([course("c1", { template: sized(big) }), course("c2", { template: null })], { classPapers: [{ courseId: "c2", paper: "A3-landscape" }] }));
-    expect(forClass.overprint).toEqual({ outcome: "mixed", set: null });
-    expect(planEventFlatten(event([course("c1", { template: sized(big) }), course("c2", { template: null })])).overprint.outcome).toBe("moved");
+    // A row whose own scale does not parse does not print as a map of its own, and is in nobody's way.
+    const broken = () => [course("c1", { template: sized(big) }), course("c2", { overrides: { printScale: "big" } })];
+    expect(planEventFlatten(event(broken())).overprint.outcome).toBe("moved");
+    // But a class with a stored scale of its own prints it at that scale, through the map's template: not moved.
+    expect(planEventFlatten(event(broken(), { classScales: ["c2"] })).overprint).toEqual({ outcome: "leftMap", set: null });
+    expect(planEventFlatten(event(broken(), { classScales: ["c1"] })).overprint.outcome).toBe("moved");
+    // A left map that a class prints through the class's own template, at sizes the plan does not read: not moved.
+    const bare = () => [course("c1", { template: sized(big) }), course("c2", { template: null })];
+    expect(planEventFlatten(event(bare(), { classPapers: [{ courseId: "c2", paper: "A3-landscape" }] })).overprint).toEqual({ outcome: "leftMap", set: null });
+    // A map without a template is not printed by a class that has a scale only, nor without any class.
+    expect(planEventFlatten(event(bare(), { classScales: ["c2"] })).overprint.outcome).toBe("moved");
+    expect(planEventFlatten(event(bare())).overprint.outcome).toBe("moved");
   });
 
   it("mixed values stay on the maps that have them; a map at the default follows the event", () => {

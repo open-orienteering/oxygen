@@ -131,6 +131,12 @@ export interface FlattenEventInput {
    * own on that template, a map without a template included, so a shared set on that paper must not name it.
    */
   classPapers?: readonly { courseId: string; paper: string }[];
+  /**
+   * The courses run by a class that has a stored print scale of its own (`classes.print_scale`). Such a class
+   * prints its course's legacy maps at that scale in place of the map's own, so a map that cannot be read
+   * for its scale alone still prints for the class.
+   */
+  classScales?: readonly string[];
 }
 
 /**
@@ -202,11 +208,12 @@ export interface FlattenPlan {
   overprint: {
     /**
      * `default`: every map draws the IOF sizes. `moved`: every map had the same sizes of its own, which become
-     * the event's (`set`). `mixed`: the maps differ, each keeps its own; also when a map the run leaves still
-     * prints and would follow the event's value (or a class prints it at sizes the plan does not know). `eventHasSizes`: the event has sizes
+     * the event's (`set`). `mixed`: the maps differ, each keeps its own. `leftMap`: the converted maps have one
+     * value, but a map the run leaves still prints (or may, for a class) and would follow the event's value, so
+     * each map keeps its own. `eventHasSizes`: the event has sizes
      * already (or a value that does not parse), which are left alone; a map with its own keeps them.
      */
-    outcome: "default" | "moved" | "mixed" | "eventHasSizes";
+    outcome: "default" | "moved" | "mixed" | "leftMap" | "eventHasSizes";
     /** `moved`: the value `events.overprint` gets. */
     set: EventOverprint | null;
   };
@@ -400,27 +407,48 @@ export function planEventFlatten(input: FlattenEventInput): FlattenPlan {
   }
 
   // Overprint sizes (11 §5 "Legacy constructs"; docs/course-layout.md §10).
-  // A map the run leaves can still print, and then its sizes count as any map's: one that follows the event
-  // would change with the event's value. That is a row that resolves today but whose layout no row may store
-  // (its sizes are its template's), and a row a class prints through the class's template (sizes the plan does
-  // not know: the value is then not moved).
+  // A map the run leaves can still print, and one that follows the event would change with the event's value.
+  // - A row that resolves today but whose layout no row may store prints through its template: its sizes
+  //   count as any map's.
+  // - A left map of a course that a class with a stored template runs may print for that class through the
+  //   class's template, at sizes that are not read here: the value is then not moved.
+  // - An unreadable map of a course that a class with a stored scale runs prints for that class through its
+  //   own template when it reads with the scale replaced (`rowForClass`): its sizes count then.
   const sizes = readable.map((r) => ownSizesOf(r.read.layout));
-  let unknown = false;
+  const scaleCourses = new Set(input.classScales ?? []);
+  const left: (EventOverprint | null)[] = [];
+  let mayPrintForAClass = false;
   for (const row of input.rows) {
     const form = plans.get(row.id)!.form;
-    if (printedByAClass(row, form)) unknown = true;
+    if (printedByAClass(row, form)) mayPrintForAClass = true;
     if (form !== "unreadable" || isFlatRow(row)) continue;
     try {
-      sizes.push(ownSizesOf(ownLayoutOfRow(row)));
+      left.push(ownSizesOf(ownLayoutOfRow(row)));
     } catch {
-      // It does not resolve, so it does not print.
+      // It does not resolve as it is stored, so it does not print as a map of its own.
+    }
+    if (row.kind !== "course" || row.classId || row.courseId === null || !scaleCourses.has(row.courseId)) continue;
+    try {
+      // The sizes do not depend on which scale the class has; any that a map may have stands in for it.
+      left.push(ownSizesOf(ownLayoutOfRow({ ...row, overrides: { ...((row.overrides ?? {}) as Record<string, unknown>), printScale: 10_000 } })));
+    } catch {
+      // Not for its scale alone: the class cannot print it either.
     }
   }
   const current = input.overprint === null ? null : normaliseEventOverprint(input.overprint);
   const first = sizes[0] ?? null;
-  const one = legacy.length > 0 && !unknown && first !== null && sizes.every((s) => s !== null && canonical(s) === canonical(first)) && eventOverprintSchema.safeParse(first).success;
+  const same = (s: EventOverprint | null) => s !== null && canonical(s) === canonical(first);
+  const one = legacy.length > 0 && first !== null && sizes.every(same) && eventOverprintSchema.safeParse(first).success;
   const outcome: FlattenPlan["overprint"]["outcome"] =
-    current === null || Object.keys(current).length > 0 ? "eventHasSizes" : one ? "moved" : sizes.every((s) => s === null) ? "default" : "mixed";
+    current === null || Object.keys(current).length > 0
+      ? "eventHasSizes"
+      : one
+        ? mayPrintForAClass || !left.every(same)
+          ? "leftMap"
+          : "moved"
+        : [...sizes, ...left].every((s) => s === null)
+          ? "default"
+          : "mixed";
   for (const r of legacy) {
     const plan = plans.get(r.row.id)!;
     const { appearance, ...rest } = plan.layout!;

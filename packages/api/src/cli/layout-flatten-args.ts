@@ -80,6 +80,7 @@ export function formatFlattenEvent(report: FlattenEventReport): string[] {
   const own = flatten.filter((p) => p.ownSizes).length;
   if (overprint.outcome === "moved") out.push(`  overprint sizes: every map had the same, which become the event's (circle ${percent(overprint.set?.circle)}, line ${percent(overprint.set?.line)}, number ${percent(overprint.set?.number)})`);
   else if (overprint.outcome === "mixed") out.push(`  overprint sizes: the maps differ; ${n(own, "map keeps", "maps keep")} sizes of its own`);
+  else if (overprint.outcome === "leftMap") out.push(`  overprint sizes: the converted maps have the same, but a map that is left as it is can still print and would follow the event's; ${n(own, "map keeps", "maps keep")} sizes of its own`);
   else if (overprint.outcome === "eventHasSizes" && own > 0) out.push(`  overprint sizes: the event has sizes already, which are left alone; ${n(own, "map keeps", "maps keep")} sizes of its own`);
   const purple = flatten.filter((p) => p.purpleDropped).length;
   if (purple) out.push(`  purple: ${n(purple, "map")} had a purple of its own, which is not kept`);
