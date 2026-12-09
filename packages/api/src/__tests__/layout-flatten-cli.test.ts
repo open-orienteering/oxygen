@@ -17,7 +17,7 @@ const report = (over: Partial<FlattenEventReport> = {}): FlattenEventReport => (
       { id: "m3", seq: 3, name: "Röd A3", kind: "course", form: "flatten", templateObjects: 1, copy: "single", reordered: 2, purpleDropped: true, ownSizes: true },
       { id: "m4", seq: 4, name: "Alla", kind: "all_controls", form: "flat" },
       { id: "m5", seq: 5, name: "Utan mall", kind: "course", form: "noTemplate", holdsData: true },
-      { id: "m6", seq: 6, name: "Trasig", kind: "course", form: "unreadable" },
+      { id: "m6", seq: 6, name: "Trasig", kind: "course", form: "unreadable", why: "printScale: Too big: expected number to be <=100000" },
       { id: "m7", seq: 7, name: "Utsättare 1", kind: "setter", form: "flatten", templateObjects: 0, showNames: true },
     ],
     shared: [{ paper: "A4-portrait", scope: { courses: ["c1", "c2"], allControls: true }, objects: [{ object: {} as never, z: -2 }, { object: {} as never, z: -1 }], rows: [1, 2] }],
@@ -42,6 +42,8 @@ describe("layout-flatten arguments", () => {
     expect(parseFlattenArgs(["--event"])).toEqual({ ok: false, error: "--event needs an event nameId" });
     expect(parseFlattenArgs(["--force"])).toEqual({ ok: false, error: "unknown argument: --force" });
     expect(parseFlattenArgs(["vinterserien"])).toEqual({ ok: false, error: "unknown argument: vinterserien" });
+    // A second event would be dropped silently; the run is for one event or for all.
+    expect(parseFlattenArgs(["--event", "a", "--event=b"])).toEqual({ ok: false, error: "--event may be given once" });
   });
 });
 
@@ -54,7 +56,7 @@ describe("what layout-flatten prints", () => {
       '  copied: map 3 "Röd A3", 1 object: the only map with these objects on its paper',
       '  order changed: map 3 "Röd A3": its template\'s objects are now above the 2 shared objects it draws',
       '  left as it is: map 5 "Utan mall" has no template (it holds objects or overrides)',
-      '  left as it is: map 6 "Trasig": its stored layout does not parse',
+      '  left as it is: map 6 "Trasig": its stored layout cannot be read (printScale: Too big: expected number to be <=100000)',
       "  overprint sizes: the maps differ; 1 map keeps sizes of its own",
       "  purple: 1 map had a purple of its own, which is not kept",
       "  Show names carried on 1 setter map",

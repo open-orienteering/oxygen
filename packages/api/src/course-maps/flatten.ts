@@ -27,6 +27,7 @@ import {
   paperKeyOf,
   setterSheetPropsSchema,
 } from "@oxygen/shared";
+import { ZodError } from "zod";
 import type { Prisma } from "../generated/prisma/client.js";
 import { nextObjectVersion } from "../course-objects.js";
 
@@ -39,19 +40,39 @@ export interface RowLayout {
   under: number;
 }
 
+/** What a stored value fails on, short enough for a report line: the first few issues with their paths. */
+function whyUnreadable(error: unknown): string {
+  if (error instanceof ZodError) {
+    const issues = error.issues.slice(0, 3).map((i) => `${i.path.length ? `${i.path.join(".")}: ` : ""}${i.message}`);
+    return `${issues.join("; ")}${error.issues.length > 3 ? `; and ${error.issues.length - 3} more` : ""}`;
+  }
+  return error instanceof Error ? error.message : String(error);
+}
+
 /**
  * A row's layout as its own (`ownLayoutOfRow`), or why there is none to read: a legacy row without a template
- * (`noLayout`), or stored JSON that does not parse (`unreadable`; 11 §5 risk 1: such a row is reported, never
- * guessed at). On a legacy row the template's objects come first (`under` of them), then the row's own.
+ * (`noLayout`), or stored values that do not make a layout a row may store (`unreadable`, with what they fail
+ * on; 11 §5 risk 1: such a row is reported, never guessed at). That is JSON that does not parse, and also a
+ * template whose columns give a layout outside `courseMapLayoutSchema` (a scale out of range, a custom paper
+ * without sizes): it reads today, but the row could not be written. On a legacy row the template's objects
+ * come first (`under` of them), then the row's own.
  */
-export function readRowLayout(row: RowLayoutSource): RowLayout | "noLayout" | "unreadable" {
+export function readRowLayoutOrWhy(row: RowLayoutSource): RowLayout | "noLayout" | { unreadable: string } {
   if (!isFlatRow(row) && !row.template) return "noLayout";
   try {
     const layout = ownLayoutOfRow(row);
+    const stored = courseMapLayoutSchema.safeParse(layout);
+    if (!stored.success) return { unreadable: whyUnreadable(stored.error) };
     return { layout, under: isFlatRow(row) ? 0 : layout.objects.length - layoutSourceOfRow(row).objects.length };
-  } catch {
-    return "unreadable";
+  } catch (error) {
+    return { unreadable: whyUnreadable(error) };
   }
+}
+
+/** `readRowLayoutOrWhy` without the reason. */
+export function readRowLayout(row: RowLayoutSource): RowLayout | "noLayout" | "unreadable" {
+  const read = readRowLayoutOrWhy(row);
+  return typeof read === "object" && "unreadable" in read ? "unreadable" : read;
 }
 
 /** The layout without its template's objects: what a row stores when those are drawn as shared page objects (the lift). */
@@ -104,6 +125,12 @@ export interface FlattenEventInput {
   overprint: EventOverprint | null;
   /** The courses a scope can name: the event's root courses that are not removed (`loadPageScopeIds`). */
   courses: readonly string[];
+  /**
+   * For each class that has a stored template of its own (`classes.sheet_template_id`): the course it runs and
+   * that template's paper (`paperKeyOf`). Such a class prints its course's maps that have no layout of their
+   * own on that template, a map without a template included, so a shared set on that paper must not name it.
+   */
+  classPapers?: readonly { courseId: string; paper: string }[];
 }
 
 /**
@@ -115,11 +142,13 @@ export interface FlattenEventInput {
  * - `flatMap`: a map that already has its own layout, on the same paper, would draw them too;
  * - `setterMapsDiffer`: the event's setter maps are not all on these objects;
  * - `unreadableMap`: a map whose stored layout does not parse is on the same paper and would draw them too;
+ * - `noTemplateMap`: a map of its course has no template, and a class that runs the course prints that map
+ *   through the class's stored template, which is on this paper: it would draw them too;
  * - `courseNotNamed`: its course is removed or a variant's own, and the objects are not on every course;
  * - `zRange`, `check`: the shared set could not be placed under the event's shared objects, or would not draw
  *   the same on every map (never expected; the copy is always exact).
  */
-export type CopyReason = "class" | "setterOfCourse" | "notShareable" | "single" | "otherTemplate" | "flatMap" | "setterMapsDiffer" | "unreadableMap" | "courseNotNamed" | "zRange" | "check";
+export type CopyReason = "class" | "setterOfCourse" | "notShareable" | "single" | "otherTemplate" | "flatMap" | "setterMapsDiffer" | "unreadableMap" | "noTemplateMap" | "courseNotNamed" | "zRange" | "check";
 
 export interface FlattenRowPlan {
   id: string;
@@ -152,6 +181,8 @@ export interface FlattenRowPlan {
   purpleDropped?: boolean;
   /** `noTemplate`: the row holds own objects or overrides, which K18's guard refuses. */
   holdsData?: boolean;
+  /** `unreadable`: what the stored values fail on. */
+  why?: string;
 }
 
 /** One set of shared page objects the run makes: a template's objects, drawn on the maps that were laid out with it. */
@@ -181,7 +212,10 @@ export interface FlattenPlan {
 const canonical = (v: unknown): string => JSON.stringify(v, (_k, x: unknown) => (x && typeof x === "object" && !Array.isArray(x) ? Object.fromEntries(Object.entries(x).sort(([a], [b]) => (a < b ? -1 : a > b ? 1 : 0))) : x));
 
 type Readable = { row: FlattenRow; read: RowLayout; paper: string; flat: boolean };
-/** A row a scope can reach: a readable one, or one that does not parse but whose template names its paper. */
+/**
+ * A row a scope can reach: a readable one, one that does not parse but whose template names its paper, or a
+ * course's map without a template, on the paper of the stored template of a class that runs the course.
+ */
 type Reachable = { row: FlattenRow; paper: string; why: CopyReason };
 
 /** Whether a scope can name the row at all (`pageObjectInScope`): not a class's map, not a setter map of one course. */
@@ -223,8 +257,8 @@ export function planEventFlatten(input: FlattenEventInput): FlattenPlan {
   const readable: Readable[] = [];
   for (const row of input.rows) {
     const base = { id: row.id, seq: row.seq, name: row.name, kind: row.kind };
-    const read = readRowLayout(row);
-    if (read === "unreadable") plans.set(row.id, { ...base, form: "unreadable" });
+    const read = readRowLayoutOrWhy(row);
+    if (read !== "noLayout" && "unreadable" in read) plans.set(row.id, { ...base, form: "unreadable", why: read.unreadable });
     else if (read === "noLayout") {
       const own = Array.isArray(row.objects) ? row.objects.length > 0 : row.objects !== null && row.objects !== undefined;
       const overrides = row.overrides && typeof row.overrides === "object" ? Object.keys(row.overrides).length > 0 : row.overrides !== null && row.overrides !== undefined;
@@ -241,6 +275,11 @@ export function planEventFlatten(input: FlattenEventInput): FlattenPlan {
   const reachable: Reachable[] = [
     ...readable.map((r) => ({ row: r.row, paper: r.paper, why: (r.flat ? "flatMap" : "otherTemplate") as CopyReason })),
     ...input.rows.flatMap((row) => (plans.get(row.id)!.form === "unreadable" && row.template ? [{ row, paper: paperKeyOf(row.template), why: "unreadableMap" as CopyReason }] : [])),
+    ...input.rows.flatMap((row) =>
+      plans.get(row.id)!.form === "noTemplate" && row.kind === "course" && !row.classId
+        ? (input.classPapers ?? []).filter((c) => c.courseId === row.courseId).map((c) => ({ row, paper: c.paper, why: "noTemplateMap" as CopyReason }))
+        : [],
+    ),
   ];
 
   // The courses "every course" is: those a scope can name that have a map of their own, in any form.

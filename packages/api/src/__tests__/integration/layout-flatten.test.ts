@@ -280,6 +280,108 @@ describe("layout-flatten: the plain case, sizes, and which events a run takes (K
     expect((await runLayoutFlatten(db, { eventIds: [ctx.eventId], dryRun: false })).events[0]!.written).toEqual({ maps: 0, pageObjects: 0, overprint: false });
   }, 120_000);
 
+  it("the copy shapes print as before: a course on two templates of one paper, setter maps that differ, a map with its own layout on the paper, a removed course's map", async () => {
+    const f = await fixture("copies", ["Blå", "Röd", "Grön", "Gul", "Struken"]);
+    const { db, ctx } = f;
+    const main = await f.template("Main", [text("title", "main furniture"), rect("main box")]);
+    const other = await f.template("Other", [text("other", "other furniture")]);
+    const rows = {
+      blue: await f.map("Blå", main.id, { courseId: f.course("Blå").id, objects: [rect("blue own")] }),
+      blue2: await f.map("Blå 2", other.id, { courseId: f.course("Blå").id, sortOrder: 3 }),
+      red: await f.map("Röd", main.id, { courseId: f.course("Röd").id, overrides: { printScale: 7500 } }),
+      green: await f.map("Grön", main.id, { courseId: f.course("Grön").id, objects: [rect("green own")] }),
+      yellow: await f.map("Gul", main.id, { courseId: f.course("Gul").id }),
+      struck: await f.map("Struken", main.id, { courseId: f.course("Struken").id }),
+      all: await f.map("Alla", main.id, { kind: "all_controls" }),
+      setter1: await f.map("Utsättare 1", main.id, { kind: "setter", props: f.group }),
+      setter2: await f.map("Utsättare 2", other.id, { kind: "setter", props: { ...f.group, setter: 2 } }),
+    };
+    // Röd has a second map that has its own layout already, on the same paper (as a map made after K7 has).
+    const redRow = await db.courseMap.findUniqueOrThrow({ where: { id: rows.red.id }, include: { template: true } });
+    const redFlat = await f.map("Röd 2", null, { courseId: f.course("Röd").id, sortOrder: 3, layout: { ...ownLayoutOfRow(redRow), objects: [rect("flat own")] } });
+    await db.course.update({ where: { id: f.course("Struken").id }, data: { removed: true } });
+    // Shared before the run, on Grön alone: the furniture goes under it.
+    await db.pageObject.create({ data: { eventId: ctx.eventId, object: text("k6", "shared before") as never, scope: { courses: [f.course("Grön").id] }, paper: "A4-portrait", z: 0 } });
+    const seq = Object.fromEntries(Object.entries({ ...rows, redFlat }).map(([k, r]) => [k, r.seq]));
+    // A removed course's map is not printed by number; what it would draw is read from the row.
+    const printable = Object.entries(seq).filter(([k]) => k !== "struck").map(([, n]) => n);
+    const struck = async () => ownLayoutOfRow(await db.courseMap.findUniqueOrThrow({ where: { id: rows.struck.id }, include: { template: true } }));
+    const before = await sheets(ctx, printable);
+    const struckBefore = await struck();
+    const run = await runLayoutFlatten(db, { eventIds: [ctx.eventId], dryRun: false });
+    expect(run).toMatchObject({ failed: 0, unreadable: 0 });
+    const plan = run.events[0]!.plan!;
+    const of = (key: string) => plan.rows.find((p) => p.seq === seq[key])!;
+    // Main's furniture is shared by the courses that have no other map on the paper, and All controls.
+    expect(plan.shared.map((s) => [s.scope, s.rows, s.objects.map((o) => o.z)])).toEqual([[{ courses: [f.course("Grön").id, f.course("Gul").id], allControls: true }, [seq.green, seq.yellow, seq.all], [-2, -1]]]);
+    expect(Object.fromEntries(Object.keys(seq).map((k) => [k, [of(k).form, of(k).set ?? of(k).copy ?? null]]))).toEqual({
+      blue: ["flatten", "otherTemplate"], blue2: ["flatten", "otherTemplate"],
+      red: ["flatten", "flatMap"], redFlat: ["flat", null],
+      green: ["flatten", 0], yellow: ["flatten", 0], all: ["flatten", 0],
+      struck: ["flatten", "courseNotNamed"],
+      setter1: ["flatten", "setterMapsDiffer"], setter2: ["flatten", "setterMapsDiffer"],
+    });
+    expect(plan.rows.filter((p) => p.reordered)).toEqual([]);
+    const after = await sheets(ctx, printable);
+    for (const n of printable) expect(after.get(n), `map ${n}`).toBe(before.get(n));
+    expect(drawn(after.get(seq.blue)!)).toEqual(["main furniture", "main box", "blue own"]);
+    expect(drawn(after.get(seq.blue2)!)).toEqual(["other furniture"]);
+    expect(drawn(after.get(seq.redFlat)!)).toEqual(["flat own"]);
+    expect(drawn(after.get(seq.green)!)).toEqual(["main furniture", "main box", "shared before", "green own"]);
+    expect(drawn(after.get(seq.setter2)!)).toEqual(["other furniture"]);
+    expect(await struck()).toEqual(struckBefore);
+    expect(texts(struckBefore.objects)).toEqual(["main furniture", "main box"]);
+    // The map that had its own layout is as it was stored.
+    expect((await db.courseMap.findUniqueOrThrow({ where: { id: redFlat.id } })).version).toBe(redFlat.version);
+  }, 180_000);
+
+  it("an event with sizes of its own and objects shared before: the furniture goes on every course under them, the maps keep their sizes, the event's are left alone", async () => {
+    const f = await fixture("sized", ["Blå", "Röd"]);
+    const { db, ctx } = f;
+    const main = await f.template("Main", [text("title", "main furniture"), rect("main box")], { settings: { ...settings, appearance: big } });
+    const blue = await f.map("Blå", main.id, { courseId: f.course("Blå").id, objects: [rect("blue own")] });
+    const red = await f.map("Röd", main.id, { courseId: f.course("Röd").id });
+    const all = await f.map("Alla", main.id, { kind: "all_controls" });
+    const share = (object: CourseMapObject, scope: unknown, z: number) => db.pageObject.create({ data: { eventId: ctx.eventId, object: object as never, scope: scope as never, paper: "A4-portrait", z } });
+    await share(text("under", "shared low"), { courses: "all" }, -3);
+    await share(text("over", "shared on Blå"), { courses: [f.course("Blå").id] }, 2);
+    await db.event.update({ where: { id: ctx.eventId }, data: { overprint: { circle: 2 } } });
+    const seqs = [blue.seq, red.seq, all.seq];
+    const before = await sheets(ctx, seqs);
+    const run = await runLayoutFlatten(db, { eventIds: [ctx.eventId], dryRun: false });
+    const plan = run.events[0]!.plan!;
+    expect(plan.shared.map((s) => [s.scope, s.objects.map((o) => o.z)])).toEqual([[{ courses: "all", allControls: true }, [-5, -4]]]);
+    expect(plan.overprint).toEqual({ outcome: "eventHasSizes", set: null });
+    expect(run.events[0]!.written).toEqual({ maps: 3, pageObjects: 2, overprint: false });
+    const after = await sheets(ctx, seqs);
+    for (const n of seqs) expect(after.get(n), `map ${n}`).toBe(before.get(n));
+    expect(drawn(after.get(blue.seq)!)).toEqual(["main furniture", "main box", "shared low", "shared on Blå", "blue own"]);
+    expect(drawn(after.get(all.seq)!)).toEqual(["main furniture", "main box"]);
+    expect((await db.event.findUniqueOrThrow({ where: { id: ctx.eventId } })).overprint).toEqual({ circle: 2 });
+    for (const row of await db.courseMap.findMany({ where: { eventId: ctx.eventId } })) expect(courseMapLayoutSchema.parse(row.layout).appearance).toEqual(big);
+  }, 120_000);
+
+  it("a template whose scale no map may store: the dry run and the run both leave its maps and name them; nothing fails", async () => {
+    const f = await fixture("unwritable", ["Blå", "Röd"]);
+    const { db, ctx } = f;
+    const far = await f.template("Far", [text("title")], { printScale: 150_000 });
+    const main = await f.template("Main", [text("title")]);
+    const blue = await f.map("Blå", far.id, { courseId: f.course("Blå").id });
+    await f.map("Röd", main.id, { courseId: f.course("Röd").id });
+    // It prints today.
+    expect(JSON.parse((await sheets(ctx, [blue.seq])).get(blue.seq)!)).toHaveLength(1);
+    const dry = await runLayoutFlatten(db, { eventIds: [ctx.eventId], dryRun: true });
+    const run = await runLayoutFlatten(db, { eventIds: [ctx.eventId], dryRun: false });
+    for (const r of [dry, run]) {
+      expect(r).toMatchObject({ failed: 0, unreadable: 1 });
+      expect(r.events[0]!.plan!.rows.map((p) => [p.name, p.form])).toEqual([["Blå", "unreadable"], ["Röd", "flatten"]]);
+      expect(r.events[0]!.plan!.rows[0]!.why).toMatch(/^printScale: /);
+    }
+    expect(dry.events[0]!.plan).toEqual(run.events[0]!.plan);
+    expect(run.events[0]!.written).toEqual({ maps: 1, pageObjects: 0, overprint: false });
+    expect((await db.courseMap.findUniqueOrThrow({ where: { id: blue.id } })).layout).toBeNull();
+  }, 120_000);
+
   it("an event that fails is rolled back whole and the run goes on with the next", async () => {
     const bad = await fixture("fails", ["Blå", "Röd"]);
     const good = await fixture("after_fail", ["Blå"]);
@@ -334,8 +436,8 @@ describe("layout-flatten: the plain case, sizes, and which events a run takes (K
 
 describe("layout-flatten as it is run: the CLI and the preflight job (K16a)", () => {
   const api = resolve(__dirname, "../../..");
-  const spawn = (command: string, args: string[]) => {
-    const run = spawnSync(command, args, { cwd: api, env: { ...process.env, NODE_ROLE: "" }, encoding: "utf8" });
+  const spawn = (command: string, args: string[], role = "") => {
+    const run = spawnSync(command, args, { cwd: api, env: { ...process.env, NODE_ROLE: role }, encoding: "utf8" });
     return { status: run.status, lines: `${run.stdout}`.split("\n").filter(Boolean), stderr: run.stderr };
   };
   const cli = (...args: string[]) => spawn("npx", ["tsx", "src/cli/layout-flatten.ts", ...args]);
@@ -376,6 +478,7 @@ describe("layout-flatten as it is run: the CLI and the preflight job (K16a)", ()
     expect(pre.unfinished_migrations).toEqual([]);
     expect(pre.maps_by_form).toEqual([{ name_id: nameId, flat: 0, legacy: 6, without_template: 0 }]);
     expect(pre.map_json_types).toEqual([{ name_id: nameId, seq: broken.seq, name: "Trasig", overrides: "object", objects: "object" }]);
+    expect(pre.template_columns).toEqual([]);
     expect(pre.class_maps).toEqual([{ name_id: nameId, maps: 1 }]);
     expect(pre.setter_maps_of_one_course).toEqual([{ name_id: nameId, maps: 1 }]);
     expect(pre.class_overrides_without_map).toEqual([{ name_id: nameId, class: "D21", print_scale: 4000, own_template: false }]);
@@ -424,6 +527,22 @@ describe("layout-flatten as it is run: the CLI and the preflight job (K16a)", ()
     expect(last.blocked_for_k18_maps).toEqual([{ name_id: nameId, legacy_maps: 0, class_maps: 1 }]);
     expect(last.blocked_for_k18_class_overrides).toEqual([{ name_id: nameId, classes: 1 }]);
   }, 240_000);
+
+  it("refuses before it reads anything: on a venue box, an event that is not there, an argument it does not know (exit 2)", async () => {
+    const f = await fixture("refused", ["Blå"]);
+    const main = await f.template("Main", [text("title")]);
+    await f.map("Blå", main.id, { courseId: f.course("Blå").id });
+    const nameId = f.ctx.event.nameId;
+    const venue = spawn("npx", ["tsx", "src/cli/layout-flatten.ts", "--event", nameId], "venue");
+    expect(venue.status).toBe(2);
+    expect(venue.stderr).toContain("venue");
+    const unknown = cli("--event", `no-such-event-${suffix}`);
+    expect(unknown.status).toBe(2);
+    expect(unknown.stderr).toContain(`no-such-event-${suffix}`);
+    expect(cli("--event", nameId, "--write").status).toBe(2);
+    expect(cli("--event", nameId, "--event", nameId).status).toBe(2);
+    expect((await f.db.courseMap.findFirstOrThrow({ where: { eventId: f.ctx.eventId } })).layout).toBeNull();
+  }, 120_000);
 
   it("the run job passes the CLI's arguments and is a dry run unless told to write", () => {
     const job = readFileSync(resolve(api, "../../scripts/gcp/jobs/layout-flatten.js"), "utf8");

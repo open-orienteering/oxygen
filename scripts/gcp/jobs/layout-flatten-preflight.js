@@ -44,18 +44,25 @@ const IMAGES = `(
   await q("legacy_in_removed_events", `SELECT e.name_id, count(*)::int AS legacy
     FROM oxygen.course_maps t JOIN oxygen.events e ON e.id = t.event_id AND e.removed WHERE t.layout IS NULL GROUP BY 1 ORDER BY 1`);
 
-  console.log("── stored JSON of the wrong type (the flatten leaves such a map and names it)");
+  console.log("── stored values the flatten cannot read, as far as SQL sees them: JSON of the wrong type, template columns out of range (the dry run names every such map and why)");
   await q("map_json_types", `SELECT e.name_id, t.seq, t.name, jsonb_typeof(t.overrides) AS overrides, jsonb_typeof(t.objects) AS objects
     FROM oxygen.course_maps t ${LIVE} WHERE t.layout IS NULL AND (jsonb_typeof(t.overrides) <> 'object' OR jsonb_typeof(t.objects) <> 'array') ORDER BY 1, 2`);
   await q("template_json_types", `SELECT e.name_id, t.name, jsonb_typeof(t.settings) AS settings, jsonb_typeof(t.objects) AS objects
     FROM oxygen.map_templates t ${LIVE} WHERE jsonb_typeof(t.settings) <> 'object' OR jsonb_typeof(t.objects) <> 'array' ORDER BY 1, 2`);
+
+  // A template in use whose columns give a layout no map may store: its maps are left and named too.
+  await q("template_columns", `SELECT DISTINCT e.name_id, mt.name, mt.print_scale, mt.paper, mt.paper_width_mm, mt.paper_height_mm
+    FROM oxygen.course_maps t ${LIVE} JOIN oxygen.map_templates mt ON mt.id = t.template_id
+    WHERE t.layout IS NULL AND (mt.print_scale IS NULL OR mt.print_scale <= 0 OR mt.print_scale > 100000
+      OR (mt.paper = 'custom' AND (mt.paper_width_mm IS NULL OR mt.paper_height_mm IS NULL))
+      OR mt.paper_width_mm <= 0 OR mt.paper_width_mm > 2000 OR mt.paper_height_mm <= 0 OR mt.paper_height_mm > 2000) ORDER BY 1, 2`);
 
   console.log("── frozen forms: class maps, setter maps of one course, class overrides");
   await q("class_maps", `SELECT e.name_id, count(*)::int AS maps FROM oxygen.course_maps t ${LIVE} WHERE t.class_id IS NOT NULL GROUP BY 1 ORDER BY 1`);
   await q("setter_maps_of_one_course", `SELECT e.name_id, count(*)::int AS maps FROM oxygen.course_maps t ${LIVE} WHERE t.kind = 'setter' AND t.course_id IS NOT NULL GROUP BY 1 ORDER BY 1`);
   await q("class_overrides_without_map", `SELECT e.name_id, t.name AS class, t.print_scale, (t.sheet_template_id IS NOT NULL) AS own_template
     FROM oxygen.classes t ${LIVE} WHERE NOT t.removed AND (t.print_scale IS NOT NULL OR t.sheet_template_id IS NOT NULL)
-      AND NOT EXISTS (SELECT 1 FROM oxygen.course_maps m WHERE m.class_id = t.id) ORDER BY 1, 2`);
+      AND NOT EXISTS (SELECT 1 FROM oxygen.course_maps m WHERE m.class_id = t.id AND m.course_id = t.course_id AND (m.layout IS NOT NULL OR m.template_id IS NOT NULL)) ORDER BY 1, 2`);
 
   console.log("── overprint sizes");
   // Every event whose templates in use are not all at the default sizes: one value moves to the event, several stay on the maps.
@@ -81,7 +88,7 @@ const IMAGES = `(
       count(*) FILTER (WHERE g.event_id IS NOT NULL AND g.event_id <> i.event_id)::int AS another_events,
       count(*) FILTER (WHERE g.id IS NULL)::int AS missing
     FROM ${IMAGES} i JOIN oxygen.events e ON e.id = i.event_id AND NOT e.removed
-    LEFT JOIN oxygen.graphics g ON i.graphic ~ '^[0-9]{1,18}$' AND g.id = i.graphic::bigint GROUP BY 1 ORDER BY 1`);
+    LEFT JOIN oxygen.graphics g ON g.id = CASE WHEN i.graphic ~ '^[0-9]{1,18}$' THEN i.graphic::bigint END GROUP BY 1 ORDER BY 1`);
 
   console.log("── venue boxes that hold an event (refresh or check out again after the flatten)");
   await q("active_leases", `SELECT e.name_id, t.holder_node_id, t.acquired_at FROM oxygen.event_lease t ${LIVE} WHERE t.released_at IS NULL ORDER BY 1`);

@@ -6,7 +6,7 @@
  */
 import { describe, expect, it } from "vitest";
 import { type CourseMapObject, type PageObjectScope, type StoredPageObject, defaultMapAppearance, ownLayoutOfRow } from "@oxygen/shared";
-import { type FlattenEventInput, type FlattenRow, flattenDraws, liftedLayout, planEventFlatten, readRowLayout } from "../course-maps/flatten.js";
+import { type FlattenEventInput, type FlattenRow, flattenDraws, liftedLayout, planEventFlatten, readRowLayout, readRowLayoutOrWhy } from "../course-maps/flatten.js";
 
 const text = (id: string, value = id): CourseMapObject => ({ id, anchor: "page", kind: "text", x: 10, y: 10, text: value, fontSizeMm: 4, color: "#000000" }) as CourseMapObject;
 
@@ -37,6 +37,16 @@ describe("a row's own layout (K16a step 1)", () => {
     expect(readRowLayout(legacy({ objects: "none" }))).toBe("unreadable");
     expect(readRowLayout(legacy({ template: template({ settings: { mapFrame: 3 } }) }))).toBe("unreadable");
     expect(readRowLayout({ ...legacy(), layout: { paper: "A9" } })).toBe("unreadable");
+  });
+
+  it("a template that reads today but gives a layout no row may store is unreadable too, and the reason is told", () => {
+    // Each of these prints today (the template's columns are read as they are); `course_maps.layout` could not hold them.
+    expect(readRowLayout(legacy({ overrides: {}, template: template({ printScale: 150_000 }) }))).toBe("unreadable");
+    expect(readRowLayout(legacy({ template: template({ paper: "custom" }) }))).toBe("unreadable");
+    expect(readRowLayout(legacy({ template: template({ paper: "custom", paperWidthMm: 250, paperHeightMm: 300 }) }))).toMatchObject({ under: 2 });
+    expect(readRowLayoutOrWhy(legacy({ overrides: {}, template: template({ printScale: 150_000 }) }))).toEqual({ unreadable: expect.stringMatching(/^printScale: /) });
+    expect(readRowLayoutOrWhy(legacy({ overrides: { printScale: "big" } }))).toEqual({ unreadable: expect.stringMatching(/^printScale: /) });
+    expect(readRowLayoutOrWhy(legacy({ template: null }))).toBe("noLayout");
   });
 });
 
@@ -169,6 +179,43 @@ describe("planEventFlatten: what becomes shared and what is copied (11 §5 \"The
     // With every readable course in the group the scope would be every course, which the broken map is in.
     const all = [broken, course("c1"), course("c2")];
     expect(drawsTheSame(event(all)).shared.map((s) => s.scope)).toEqual([{ courses: ["c1", "c2"] }]);
+    expect(of(plan, broken).why).toMatch(/^printScale: /);
+    // A template whose scale no row may store: its maps are left, not planned and then refused by the write.
+    const far = template({ printScale: 150_000 });
+    const unwritable = planEventFlatten(event([course("c1", { template: far }), course("c2", { template: far })]));
+    expect(unwritable.rows.map((p) => p.form)).toEqual(["unreadable", "unreadable"]);
+    expect(unwritable.shared).toEqual([]);
+  });
+
+  it("a map without a template that a class prints through the class's own template: no set on that paper names its course", () => {
+    // c1 has a map on X and one without a template. A class that runs c1 has a stored template on A4 portrait,
+    // so it prints the second map on that paper, and a set that names c1 there would be drawn on it too.
+    const rows = [course("c1"), course("c1", { template: null }), course("c2"), course("c3")];
+    const plan = drawsTheSame(event(rows, { classPapers: [{ courseId: "c1", paper: "A4-portrait" }] }));
+    expect(plan.shared.map((s) => [s.scope, s.rows])).toEqual([[{ courses: ["c2", "c3"] }, [rows[2]!.seq, rows[3]!.seq]]]);
+    expect(of(plan, rows[0]!)).toMatchObject({ form: "flatten", copy: "noTemplateMap" });
+    // The class's template on another paper, or no such class: the map without a template is in nobody's way.
+    for (const classPapers of [[{ courseId: "c1", paper: "A3-landscape" }], [{ courseId: "c2", paper: "A4-portrait" }], undefined]) {
+      const free = drawsTheSame(event([course("c1"), course("c1", { template: null }), course("c2"), course("c3")], { classPapers }));
+      expect(free.shared.map((s) => s.scope)).toEqual([{ courses: "all" }]);
+    }
+  });
+
+  it("a map no scope can name (a course map without a course) gets copies; the others are still shared", () => {
+    const rows = [map(), course("c1"), course("c2"), course("c3")];
+    const plan = drawsTheSame(event(rows));
+    expect(of(plan, rows[0]!)).toMatchObject({ form: "flatten", copy: "notShareable" });
+    expect(plan.shared.map((s) => [s.scope, s.rows])).toEqual([[{ courses: "all" }, rows.slice(1).map((r) => r.seq)]]);
+  });
+
+  it("no room under the event's shared objects (z at the stored limit): copies, and the maps still draw the same but for the order", () => {
+    const rows = [course("c1"), course("c2"), course("c3")];
+    const plan = planEventFlatten(event(rows, { pageObjects: [shared("deep", { courses: [] }, -999_999, "A3-landscape")] }));
+    expect(plan.shared).toEqual([]);
+    expect(plan.rows.map((p) => p.copy)).toEqual(["zRange", "zRange", "zRange"]);
+    // One step higher there is room for the two objects.
+    const fits = drawsTheSame(event([course("c1"), course("c2"), course("c3")], { pageObjects: [shared("deep", { courses: [] }, -999_998, "A3-landscape")] }));
+    expect(fits.shared.map((s) => s.objects.map((o) => o.z))).toEqual([[-1_000_000, -999_999]]);
   });
 
   it("a copied map that draws shared objects already: its template's objects end up above them, and the plan says so", () => {
@@ -214,6 +261,13 @@ describe("planEventFlatten: overprint sizes (11 §5 \"Legacy constructs\"; cours
     const plan = planEventFlatten(event([course("c1", { template: sized(big) }), course("c2", { template: sized(big, { paper: "A3" }) })]));
     expect(plan.overprint).toEqual({ outcome: "moved", set: { circle: 1.2, number: 1.5 } });
     expect(plan.rows.map((p) => [p.ownSizes, "appearance" in p.layout!])).toEqual([[undefined, false], [undefined, false]]);
+    // A map that had its own layout with the same sizes counts for "the same on every map" and is not written:
+    // it keeps those sizes as its own, and does not follow a later change of the event's.
+    const flat = flatOf(course("c3", { template: sized(big) }));
+    const beside = planEventFlatten(event([course("c1", { template: sized(big) }), flat]));
+    expect(beside.overprint).toEqual({ outcome: "moved", set: { circle: 1.2, number: 1.5 } });
+    expect(beside.rows.map((p) => [p.form, p.layout === undefined ? null : "appearance" in p.layout])).toEqual([["flatten", false], ["flat", null]]);
+    expect(flat.layout).toHaveProperty("appearance");
   });
 
   it("mixed values stay on the maps that have them; a map at the default follows the event", () => {

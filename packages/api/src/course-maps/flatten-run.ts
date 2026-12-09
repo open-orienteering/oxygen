@@ -7,7 +7,7 @@
  * `page_objects` rows and `events.overprint`; nothing else. The legacy columns, the templates and the classes
  * are never written: the previous image reads them until the drop (11 §4, §5 risk 2).
  */
-import { type CourseMapObject, eventOverprintOf, isFlatRow } from "@oxygen/shared";
+import { type CourseMapObject, eventOverprintOf, isFlatRow, paperKeyOf } from "@oxygen/shared";
 import type { Prisma, PrismaClient } from "../generated/prisma/client.js";
 import { nextObjectVersion } from "../course-objects.js";
 import { loadPageObjects, loadPageScopeIds } from "../page-objects.js";
@@ -30,7 +30,10 @@ export interface FlattenEventReport {
   plan?: FlattenPlan;
   /** The names of the event's courses by id, for reading a shared set's scope. */
   courseNames: Record<string, string>;
-  /** Classes with a stored print override and no map of their own, whose course's map is made flat: the override stops applying. */
+  /**
+   * Classes with a stored print override that print their course's maps (no map of their own for the course
+   * they run that can print), where a map of that course is made flat: the override stops applying.
+   */
   classOverrides: { name: string; printScale: number | null; ownTemplate: boolean }[];
   /** The graphics the event's page objects draw after the run, by where they live, and on how many objects. */
   images: { graphicId: number; home: GraphicHome; objects: number }[];
@@ -51,25 +54,31 @@ async function planAndApply(tx: Tx, event: { id: bigint; nameId: string; name: s
     // The order every writer of these rows locks in: the maps by seq, then the shared page objects.
     await tx.$queryRaw`SELECT "id" FROM "oxygen"."course_maps" WHERE "event_id" = ${event.id} ORDER BY "seq" FOR UPDATE`;
     await tx.$queryRaw`SELECT "id" FROM "oxygen"."page_objects" WHERE "event_id" = ${event.id} ORDER BY "seq" FOR UPDATE`;
+    // Then the event's row, for its overprint sizes: `course.setOverprint` waits, and what is read below is
+    // what the run writes over. Not a key lock, so rows that name the event can still be made meanwhile.
+    await tx.$queryRaw`SELECT "id" FROM "oxygen"."events" WHERE "id" = ${event.id} FOR NO KEY UPDATE`;
   }
   const rows = await tx.courseMap.findMany({ where: { eventId: event.id }, orderBy: { seq: "asc" }, include: { template: true } });
   const pageObjects = await loadPageObjects(tx, event.id);
   const scopeIds = await loadPageScopeIds(tx, event.id);
-  // Read under the locks: `course.setOverprint` may have run since the event was listed.
+  // Read under the lock on the event's row: `course.setOverprint` may have run since the event was listed.
   const stored = await tx.event.findUniqueOrThrow({ where: { id: event.id }, select: { overprint: true } });
-  const plan = planEventFlatten({ rows, pageObjects, overprint: eventOverprintOf(stored.overprint), courses: [...scopeIds.courseSeq.keys()] });
+  const classes = await tx.class.findMany({
+    where: { eventId: event.id, removed: false, OR: [{ printScale: { not: null } }, { sheetTemplateId: { not: null } }] },
+    select: { id: true, name: true, courseId: true, printScale: true, sheetTemplateId: true, sheetTemplate: { select: { paper: true, orientation: true, paperWidthMm: true, paperHeightMm: true } } },
+    orderBy: { seq: "asc" },
+  });
+  const classPapers = classes.flatMap((c) => (c.courseId !== null && c.sheetTemplate ? [{ courseId: c.courseId, paper: paperKeyOf(c.sheetTemplate) }] : []));
+  const plan = planEventFlatten({ rows, pageObjects, overprint: eventOverprintOf(stored.overprint), courses: [...scopeIds.courseSeq.keys()], classPapers });
   const byId = new Map(plan.rows.map((p) => [p.id, p]));
   const courseNames = Object.fromEntries((await tx.course.findMany({ where: { eventId: event.id }, select: { id: true, name: true } })).map((c) => [c.id, c.name]));
 
-  const classes = await tx.class.findMany({
-    where: { eventId: event.id, removed: false, OR: [{ printScale: { not: null } }, { sheetTemplateId: { not: null } }] },
-    select: { id: true, name: true, courseId: true, printScale: true, sheetTemplateId: true },
-    orderBy: { seq: "asc" },
-  });
-  const withOwnMap = new Set(rows.flatMap((r) => (r.classId ? [r.classId] : [])));
+  // The print's rule (`findClassRows`): a class prints its own map only when that map is for the course the
+  // class runs and can print (its own layout, or a template).
+  const withOwnMap = new Set(rows.flatMap((r) => (r.classId && (isFlatRow(r) || r.template !== null) ? [`${r.classId} ${r.courseId}`] : [])));
   const flattenedCourses = new Set(rows.filter((r) => r.kind === "course" && !r.classId && byId.get(r.id)?.form === "flatten").map((r) => r.courseId));
   const classOverrides = classes
-    .filter((c) => !withOwnMap.has(c.id) && c.courseId !== null && flattenedCourses.has(c.courseId))
+    .filter((c) => c.courseId !== null && !withOwnMap.has(`${c.id} ${c.courseId}`) && flattenedCourses.has(c.courseId))
     .map((c) => ({ name: c.name, printScale: c.printScale, ownTemplate: c.sheetTemplateId !== null }));
 
   const drawn = [

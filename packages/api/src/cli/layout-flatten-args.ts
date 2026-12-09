@@ -23,6 +23,7 @@ export function parseFlattenArgs(argv: readonly string[]): ParsedFlattenArgs {
     else if (flag === "--event") {
       const v = eq === -1 ? argv[++i] : a.slice(eq + 1);
       if (!v) return { ok: false, error: "--event needs an event nameId" };
+      if (out.event !== null) return { ok: false, error: "--event may be given once" };
       out.event = v;
     } else return { ok: false, error: `unknown argument: ${a}` };
   }
@@ -42,6 +43,7 @@ const COPY_REASON: Record<CopyReason, string> = {
   flatMap: "a map that already has a layout of its own, on the same paper, would draw them too",
   setterMapsDiffer: "the event's setter maps do not all have these objects",
   unreadableMap: "a map that cannot be read is on the same paper and would draw them too",
+  noTemplateMap: "its course has a map without a template, which a class prints on this paper through the class's own template",
   courseNotNamed: "its course is removed or a variant, and the objects are not on every course",
   zRange: "no room under the event's shared objects",
   check: "shared, the maps would not draw what they draw now",
@@ -73,7 +75,7 @@ export function formatFlattenEvent(report: FlattenEventReport): string[] {
   for (const p of flatten) if (p.copy) out.push(`  copied: ${named(p)}, ${n(p.templateObjects ?? 0, "object")}: ${COPY_REASON[p.copy]}`);
   for (const p of flatten) if (p.reordered) out.push(`  order changed: ${named(p)}: its template's objects are now above the ${n(p.reordered, "shared object")} it draws`);
   for (const p of of("noTemplate")) out.push(`  left as it is: ${named(p)} has no template${p.holdsData ? " (it holds objects or overrides)" : ""}`);
-  for (const p of of("unreadable")) out.push(`  left as it is: ${named(p)}: its stored layout does not parse`);
+  for (const p of of("unreadable")) out.push(`  left as it is: ${named(p)}: its stored layout cannot be read${p.why ? ` (${p.why})` : ""}`);
 
   const own = flatten.filter((p) => p.ownSizes).length;
   if (overprint.outcome === "moved") out.push(`  overprint sizes: every map had the same, which become the event's (circle ${percent(overprint.set?.circle)}, line ${percent(overprint.set?.line)}, number ${percent(overprint.set?.number)})`);
