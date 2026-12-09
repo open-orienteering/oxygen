@@ -141,8 +141,7 @@ One list of maps as the only picker, one layout per map, templates as club page 
 | K11 | Setter maps for the event only, in the list | blocked: K9 |
 | K12 | Moved control numbers on All controls and setter maps | blocked: K11 |
 | K15 | Courses page: paper · scale, bulk *Load template* | blocked: K12 |
-| K16b | `layout-flatten` CLI: the club's old templates | review |
-| K17 | Leftovers out; guides, showcase | blocked: K15, K10, K16b |
+| K17 | Leftovers out; guides, showcase | blocked: K15, K10 |
 | K-gate | The user's check on the club's instance | manual |
 | K18 | Nothing reads the legacy columns (own release) | blocked: K-gate |
 | K-drop | The drop release | blocked: K18 |
