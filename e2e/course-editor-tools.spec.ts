@@ -1390,6 +1390,62 @@ test.describe("J16: object multi-selection", () => {
 });
 
 // docs/course-editor.md §7 "Duplicate, copy, cut, paste" (J12): the app clipboard in Course mode.
+test.describe("Drawn with: one object's scope (docs/course-editor.md §7)", () => {
+  desktopOnly();
+
+  // Written before the scope editor was extracted for Layout mode's page objects (slice K row K6b): what it sends
+  // and shows in Course mode stays as it was.
+  test("All courses off parks the object; a course box and a class box name it; All courses on puts it back", async ({ page }) => {
+    const outline = [{ x: -12, y: -9 }, { x: 12, y: -9 }, { x: 12, y: 1 }, { x: -12, y: 1 }];
+    const veil = await trpcCall<{ id: number }>("courseObject.create", { kind: "whiteout", geometry: outline, props: {}, scope: { all: true } });
+    try {
+      await openEditor(page);
+      await clickMap(page, await pressOnEdge(page, outline));
+      await expect(page.getByTestId("editor-object")).toHaveAttribute("data-object-id", String(veil.id), { timeout: 15000 });
+      const row = objectRow(page, veil.id);
+      const scopeOf = async () => JSON.parse((await row.getAttribute("data-scope")) ?? "{}");
+      const box = page.getByTestId("editor-scope");
+      const all = page.getByTestId("editor-scope-all");
+      await expect(all).toBeChecked();
+      await expect(box.locator("[data-testid^='editor-scope-course-']")).toHaveCount(0);
+
+      // Off: no course, no class, and the note that it is drawn nowhere.
+      let wrote = waitForTrpc(page, "courseObject.update");
+      await all.uncheck();
+      await wrote;
+      await expect.poll(scopeOf, { timeout: 15000 }).toEqual({ courses: [], classes: [] });
+      await expect(box.locator("p")).toHaveCount(1);
+      const courseBox = box.locator("[data-testid^='editor-scope-course-']").first();
+      const courseId = Number((await courseBox.getAttribute("data-testid"))!.split("-").pop());
+      await expect(courseBox).not.toBeChecked();
+      wrote = waitForTrpc(page, "courseObject.update");
+      await courseBox.check();
+      await wrote;
+      await expect.poll(scopeOf, { timeout: 15000 }).toEqual({ courses: [courseId], classes: [] });
+      await expect(box.locator("p")).toHaveCount(0);
+      const classBox = box.locator("[data-testid^='editor-scope-class-']").first();
+      const classId = Number((await classBox.getAttribute("data-testid"))!.split("-").pop());
+      wrote = waitForTrpc(page, "courseObject.update");
+      await classBox.check();
+      await wrote;
+      await expect.poll(scopeOf, { timeout: 15000 }).toEqual({ courses: [courseId], classes: [classId] });
+      wrote = waitForTrpc(page, "courseObject.update");
+      await courseBox.uncheck();
+      await wrote;
+      await expect.poll(scopeOf, { timeout: 15000 }).toEqual({ courses: [], classes: [classId] });
+
+      // On again: every course, and the lists go.
+      wrote = waitForTrpc(page, "courseObject.update");
+      await all.check();
+      await wrote;
+      await expect.poll(scopeOf, { timeout: 15000 }).toEqual({ all: true });
+      await expect(box.locator("[data-testid^='editor-scope-course-']")).toHaveCount(0);
+    } finally {
+      await cleanup("courseObject.delete", { id: veil.id });
+    }
+  });
+});
+
 test.describe("J12: duplicate, copy, cut, paste", () => {
   desktopOnly();
 
