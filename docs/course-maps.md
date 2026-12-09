@@ -91,8 +91,9 @@ PDF composer draws the rotated window under `T_map` (`course-print.md`
   map-anchored objects into `course_objects` scoped to its course (a
   class sheet's to its class, an all-controls sheet's `{ all }`)
 - ordering among several maps for one course
-- `class_id`: set on a class's sheet (a class print override,
-  `course-layout.md` §6), NULL on a course's own sheets; `section_index`
+- `class_id`: set on an old class row (a class's own sheet from before
+  K14: nothing makes one any more, and one that exists is read-only,
+  `course-layout.md` §6 "Old class rows"), NULL on a course's own sheets; `section_index`
   (0 until map exchange) and `props`
 - `version`, the concurrency token
 - `layout` (JSONB, nullable; slice K, K4a): the map's **own layout**,
@@ -447,10 +448,11 @@ Event-scoped tRPC routers:
   reorder, `saveLayout` (the sheet only: window centre, print scale,
   block, its own objects; it never writes the template; two forms,
   "`saveLayout` and `update` by the row's form" below);
-  `resolveSheet` (a sheet, a template previewed with a course or alone,
-  or a class as it prints — `{ classSeq }`, Class view — as the composer
-  draws it: the read of the editor's Layout mode, `course-layout.md` §1,
-  §6); `saveLayout` and `update` take an optional `baseVersion` (a stale
+  `resolveSheet` (a sheet, or a template previewed with a course or
+  alone, as the composer draws it: the read of the editor's Layout mode,
+  `course-layout.md` §1, §6; the `{ classSeq }` form went with K14);
+  `update`, `saveLayout` and `reorder` refuse an old class row
+  (`PRECONDITION_FAILED`, `course-layout.md` §6 "Old class rows"); `saveLayout` and `update` take an optional `baseVersion` (a stale
   one is `CONFLICT` with the row now; omitted, last writer wins) and
   answer the new `version`. `list`, `get`, `resolveSheet`'s `sheet` and
   the `current` row of a version conflict carry `layout` (the map's own
@@ -570,7 +572,7 @@ REST:
 GET /api/maps/:nameId/maps.pdf
     ?maps=1,2
     ?courses=3,4         (the courses' own sheets; a root's per variant, a variant's on its root's — F8)
-    ?classes=5,6         (per class: its sheets, else its course's as it prints)
+    ?classes=5,6         (per class: its course's sheets with the class in the header; its old class rows of that course first, K14)
     ?allControls=1
     ?setter=1            (every setter sheet, F10)
     ?variants=3:AB,BA    (those variants of one root, F8)
@@ -687,7 +689,7 @@ the user; 2026-11-07: the coordinator's sketch) there is no Maps or Map
 templates page. Their work lives in two places:
 
 **The Courses page** carries the event-wide print overview, one row per
-course (its own sheets; class sheets follow their class's override,
+course (its own sheets; old class rows are left out,
 `course-layout.md` §6):
 
 1. **Template** — one picker (`course-template-<id>`): the event's

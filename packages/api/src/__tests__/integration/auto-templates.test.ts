@@ -532,4 +532,91 @@ describe("maps.pdf?classes= (course-layout.md §7)", () => {
     expect((await server.inject({ method: "GET", url: pdfUrl(`?classes=${h21Seq}&courses=${courseSeq}`) })).statusCode).toBe(400);
     expect((await server.inject({ method: "GET", url: pdfUrl("?classes=99999") })).statusCode).toBe(400);
   }, 60_000);
+
+  /** What a selection prints, per sheet: the class named in the header, the scale text, the copies. */
+  const sheetsOf = async (query: Record<string, string>) => {
+    const event = await t.db.event.findUniqueOrThrow({ where: { id: t.eventId } });
+    const { job } = await buildPrintJob(t.db, event, query, { graphicBytes: false });
+    return job.sheets.map((s) => ({ classes: s.textValues.classes, scale: s.textValues.scale, copies: s.copies ?? 1 }));
+  };
+  const course = () => t.db.course.findFirstOrThrow({ where: { eventId: t.eventId, seq: courseSeq } });
+  const cls = (seq: number) => t.db.class.findFirstOrThrow({ where: { eventId: t.eventId, seq } });
+  const oldRow = async () => t.db.courseMap.findFirstOrThrow({ where: { classId: (await cls(h21Seq)).id } });
+
+  it("a class with an old class row prints that row as it is; a class without prints its course's sheet with the header narrowed (K14)", async () => {
+    const own = (await sheetsOf({ courses: String(courseSeq) }))[0];
+    const [h21] = await sheetsOf({ classes: String(h21Seq) });
+    expect(h21.classes).toBe("H21");
+    expect(h21.scale).toBe("1:10000");
+    expect(h21.scale).not.toBe(own.scale);
+    // The class's stored scale is not read for its own old row: changed, the row prints as it did.
+    await t.db.class.update({ where: { id: (await cls(h21Seq)).id }, data: { printScale: 4000 } });
+    expect(await sheetsOf({ classes: String(h21Seq) })).toEqual([h21]);
+    expect(await sheetsOf({ classes: String(d21Seq) })).toEqual([{ ...own, classes: "D21" }]);
+  }, 60_000);
+
+  it("a stored override is still applied to a legacy course sheet printed for a class without rows of its own (K14: until the row is flat)", async () => {
+    const d21 = await cls(d21Seq);
+    await t.db.class.update({ where: { id: d21.id }, data: { printScale: 5000 } });
+    try {
+      expect((await sheetsOf({ classes: String(d21Seq) })).map((x) => x.scale)).toEqual(["1:5000"]);
+    } finally {
+      await t.db.class.update({ where: { id: d21.id }, data: { printScale: null } });
+    }
+  }, 60_000);
+
+  it("copies=runners counts the class's runners on an old class row; courses= and all leave the row out, maps= prints it (K14)", async () => {
+    const h21 = await cls(h21Seq);
+    for (const name of ["A", "B", "C"]) await t.db.runner.create({ data: { eventId: t.eventId, name, classId: h21.id } });
+    await t.db.runner.create({ data: { eventId: t.eventId, name: "D", classId: (await cls(d21Seq)).id } });
+    expect((await sheetsOf({ classes: String(h21Seq), copies: "runners" })).map((x) => [x.classes, x.copies])).toEqual([["H21", 3]]);
+    expect((await sheetsOf({ classes: `${h21Seq},${d21Seq}`, copies: "runners", spare: "1" })).map((x) => [x.classes, x.copies])).toEqual([["H21", 4], ["D21", 2]]);
+    expect(await sheetsOf({ courses: String(courseSeq) })).toHaveLength(1);
+    expect(await sheetsOf({})).toHaveLength(1);
+    expect((await sheetsOf({ maps: String((await oldRow()).seq) })).map((x) => x.scale)).toEqual(["1:10000"]);
+  }, 60_000);
+
+  it("a class that moved to another course prints the new course's sheets, not its old row (K14)", async () => {
+    const other = await seedCourse(t, "Gul");
+    await caller.layout.autoSheets({ courseId: other.seq });
+    const h21 = await cls(h21Seq);
+    await t.db.class.update({ where: { id: h21.id }, data: { courseId: other.id, printScale: null } });
+    try {
+      const [printedFor] = await sheetsOf({ classes: String(h21Seq) });
+      const [gul] = await sheetsOf({ courses: String(other.seq) });
+      expect(printedFor).toEqual({ ...gul, classes: "H21" });
+      // The row is still there, listed under the course it was made for, and prints by its seq.
+      expect((await oldRow()).courseId).toBe((await course()).id);
+    } finally {
+      await t.db.class.update({ where: { id: h21.id }, data: { courseId: (await course()).id, printScale: 10000 } });
+    }
+  }, 60_000);
+
+  it("an old class row is read-only at the API: saveLayout (both forms), update and reorder are refused and change nothing; delete removes it (K14)", async () => {
+    const row = await oldRow();
+    const asStored = async () => {
+      const r = await t.db.courseMap.findUniqueOrThrow({ where: { id: row.id } });
+      return JSON.stringify({ name: r.name, templateId: r.templateId, windowCenter: r.windowCenter, overrides: r.overrides, objects: r.objects, layout: r.layout, version: String(r.version) });
+    };
+    const before = await asStored();
+    const layout = (await caller.courseMap.list()).find((m) => m.seq === row.seq)!.resolved!.document;
+    const { storedLayoutOf } = await import("@oxygen/shared");
+    const refused = [
+      () => caller.courseMap.saveLayout({ id: row.seq, windowCenter: { x: 0, y: 0 }, printScale: 7500, description: settings.description, objects: [] }),
+      () => caller.courseMap.saveLayout({ id: row.seq, layout: storedLayoutOf(layout), windowCenter: null }),
+      () => caller.courseMap.update({ id: row.seq, name: "Renamed" }),
+      () => caller.courseMap.update({ id: row.seq, objects: [] }),
+      // Before the token is looked at: a stale one gets the same answer, not a CONFLICT.
+      () => caller.courseMap.update({ id: row.seq, name: "Renamed", baseVersion: "1" }),
+      () => caller.courseMap.reorder({ courseId: courseSeq, mapIds: [row.seq] }),
+    ];
+    for (const write of refused) expect((await errorOf(write())).code).toBe("PRECONDITION_FAILED");
+    expect(await asStored()).toBe(before);
+    // The class's read of a page is gone with Class view.
+    expect((await errorOf(caller.courseMap.resolveSheet({ classSeq: h21Seq } as never))).code).toBe("BAD_REQUEST");
+    await caller.courseMap.delete({ id: row.seq });
+    expect(await t.db.courseMap.count({ where: { id: row.id } })).toBe(0);
+    // Without its old row the class prints its course's sheet again (its stored scale applied: the sheet is a legacy row).
+    expect((await sheetsOf({ classes: String(h21Seq) })).map((x) => [x.classes, x.scale])).toEqual([["H21", "1:10000"]]);
+  }, 60_000);
 });

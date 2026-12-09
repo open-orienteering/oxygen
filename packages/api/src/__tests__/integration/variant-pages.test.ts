@@ -246,8 +246,9 @@ describe("per-variant pages (course-print.md §4.6)", () => {
     // Every variant and the root's own read share the window.
     expect(ba.window).toEqual((await caller.courseMap.resolveSheet({ seq: sheet, variantKey: "AB" })).window);
     expect(plain.window).toEqual(ba.window);
-    const cls = await caller.courseMap.resolveSheet({ classSeq: h21, variantKey: "AB" });
-    expect([cls.variantKey, cls.block.header?.classNames, cls.classView?.className]).toEqual(["AB", "H21", "H21"]);
+    // A class on a root prints per variant with the header naming the class (the editor's read of a class's page went with K14).
+    const job = (await server.inject({ method: "GET", url: pdfUrl(`?classes=${h21}`).replace("maps.pdf", "print-job") })).json() as { sheets: { textValues: { variant?: string; classes?: string } }[] };
+    expect(job.sheets.map((s) => [s.textValues.variant, s.textValues.classes])).toEqual([["AB", "H21"], ["BA", "H21"]]);
     // A key without a live variant (the editor's structure ahead of the write) reads the sheet as is.
     expect((await caller.courseMap.resolveSheet({ seq: sheet, variantKey: "ZZ" })).variantKey).toBeNull();
     // A course without variants ignores the key.

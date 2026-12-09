@@ -110,8 +110,10 @@ the row mapping `maps.pdf` uses (`sheetInputForMapRow`; both in
   template, a flat one included (K4a: it prints, but the editor's read
   answers the template row too, and a row keeps its template as an
   anchor, `course-maps.md` "A map's own layout").
-- `{ seq | classSeq, variantKey? }` (F8; 08 §6's `layout.resolveSheet
-  { …, variantKey? }`, taken as the existing procedure's key): a root's
+- `{ seq, variantKey? }` (F8; 08 §6's `layout.resolveSheet
+  { …, variantKey? }`, taken as the existing procedure's key; the
+  `{ classSeq }` form, a class as it prints, went with K14 and is a
+  `BAD_REQUEST` now): a root's
   sheet as that variant prints it (`rowForVariant`, `course-print.md`
   §4.6) — its course, numbering, block and `{variant}`, on the window
   the variants share; `variantKey` in the answer (null otherwise). A key
@@ -135,8 +137,8 @@ the row mapping `maps.pdf` uses (`sheetInputForMapRow`; both in
   version }`. They are in `page.objects`, between the template's
   objects and the map's own, and in neither `document` nor
   `sheet.objects` / `sheet.layout`: those stay the map's own, so what
-  the editor writes back never copies a shared object into a map. A
-  class's own map and a template's preview answer `[]`.
+  the editor writes back never copies a shared object into a map. An
+  old class row (§6) and a template's preview answer `[]`.
 
 `courseMap.list` validates a root's sheet per variant (F8): every
 variant's placed sites against the course's windows, an outside control
@@ -1131,16 +1133,51 @@ sheets are left out of its template and status columns (SLICES "Decided
 in this split").
 
 **Printing a class** (`rowForClass`, `@oxygen/shared` `course-maps/sheet-rows.ts`, both
-pipelines): the description header and `{classes}` name that class only;
-a class without its own sheets prints its course's own sheets with the
-override applied — template `sheet_template_id ?? the sheet's`, scale
-`print_scale ??` (with an explicit template) the template's. So the
-effective scale is `print_scale ?? template.printScale` and the template
-`sheet_template_id ?? auto(key at that scale)`. A course sheet with its
-own layout (a flat row, K4a) prints for a class as it is: only the
-header and `{classes}` are narrowed, and the class's template and scale
-are not applied (research `11-layout-model.md` §5 interim rules; class
-layouts end with K14).
+pipelines): a class prints its course's map, and the description header
+and `{classes}` name that class only. Two things from before K14 are
+still read, because rows and columns made then stay until the drop:
+
+- A class that has old class rows **of the course it runs** prints
+  those, as they are (`findClassRows`, `course-maps/routes.ts`). Old
+  rows of another course (the class was moved since) are not the
+  class's map: it prints its course's sheets.
+- Otherwise it prints its course's own sheets. On a legacy course sheet
+  a stored override still applies: template `sheet_template_id ?? the
+  sheet's`, scale `print_scale ??` (with an explicit template) the
+  template's. On a course sheet with its own layout (a flat row, K4a)
+  nothing of the class is applied: only the header and `{classes}` are
+  narrowed (research `11-layout-model.md` §5 interim rules). After the
+  flatten (K16) every course row is flat and the stored overrides are
+  read by nothing.
+
+**Old class rows** (K14; `isFrozenMapRow`, `sheet-rows.ts`: a
+`course_maps` row with a class). Nothing makes one any more, and one
+that exists is kept as it was left:
+
+- It is listed (`courseMap.list`, the Maps list under its course, §2)
+  and read (`courseMap.resolveSheet { seq }`), with `sheet.classSeq` set.
+- It is **read-only at the API**: `courseMap.update` and
+  `courseMap.saveLayout`, both forms, answer `PRECONDITION_FAILED`
+  ("This is an old class layout: it can be printed or deleted, not
+  changed") under the row lock and before the version token is looked
+  at, so a stale token gets the same answer; `courseMap.reorder`
+  answers the same for a list that names one. `courseMap.create` takes
+  no class, and a share or unshare that names the row is refused as
+  before (a class row draws no shared object, §3).
+- It is deleted by `courseMap.delete`, as any row; removing its class or
+  its course takes it along as before.
+- It prints through `maps.pdf?maps=` and through `?classes=` (above);
+  `?courses=` and the unfiltered export leave it out (§7).
+- No automation writes it: `autoSheets` and a template applied to
+  courses (`mapTemplate`) read a course's own rows only, and
+  `recalculateSheet` takes an all-controls or setter sheet. Its
+  template is still a template like any other: editing that template
+  changes what the row prints, and deleting it leaves the row without
+  one (`template_id` `ON DELETE SET NULL`), as for every legacy row.
+
+This is the row's own choice (decision log, K14: "old class rows are
+read-only"): the production survey of 2026-12-08 found none, so the rule
+is for other instances and for restores of older dumps.
 
 **Class view** (08 §5.4, `editor-view-class` in the top bar's view group,
 the selected course's classes): Course mode with its tools live, the
@@ -1250,11 +1287,13 @@ Courses page's export menu has the same entry
 created first: the sheets print on demand (`course-print.md` §6.4).
 
 **`maps.pdf?classes=<seq,…>`** (`course-maps.md` API): per class, in the
-order asked, its class sheets, else its course's own sheets as the class
-prints them (§6); exclusive with `maps` / `courses` / `setter` (400). `?courses=`
+order asked, its course's own sheets with the header and `{classes}`
+naming the class, or, where the class has old class rows of the course
+it runs, those rows (§6 "Printing a class"); a class without a course
+prints nothing; exclusive with `maps` / `courses` / `setter` (400). `?courses=`
 and the unfiltered export print the courses' own sheets only (the
-unfiltered one also the all-controls sheet); a class
-sheet prints through `classes` or `maps`, a setter sheet through
+unfiltered one also the all-controls sheet); an old class
+row prints through `classes` or `maps`, a setter sheet through
 `setter` or `maps` (F10). A course split by map
 exchanges prints one page per part (its part sheets in `sort_order`,
 F5); *This course* creates the missing part sheets first.

@@ -6,6 +6,7 @@ import {
   courseMapObjectSchema,
   courseMapOverridesSchema,
   isFlatRow,
+  isFrozenMapRow,
   layoutSourceOfRow,
   legacyAppearanceOf,
   mapTemplateSettingsSchema,
@@ -29,7 +30,6 @@ import {
   sharedWindowCentre,
   sheetInputForMapRow,
   sheetObjects,
-  rowForClass,
   rowForVariant,
 } from "@oxygen/shared";
 import { z } from "zod";
@@ -137,7 +137,7 @@ export interface EditorSheet {
     name: string;
     kind: string;
     courseSeq: number | null;
-    /** The class of a class sheet (docs/course-layout.md §6). */
+    /** The class of an old class row (docs/course-layout.md §6 "Old class rows", K14): set, the sheet is read-only. */
     classSeq: number | null;
     /** The part of the course it prints (`section_index`, course-layer.md §11). */
     sectionIndex: number;
@@ -164,11 +164,6 @@ export interface EditorSheet {
     isExtra: boolean;
     version: string;
   };
-  /**
-   * Class view (docs/course-layout.md §6): the class read, and whether it
-   * is the class's own sheet or its course's sheet with the override applied.
-   */
-  classView: { classSeq: number; className: string; printScale: number | null; ownSheet: boolean } | null;
   /**
    * The variant drawn (F8; course-print.md §4.6): a root's sheet read with
    * `variantKey` is that variant's page — its course, numbering, block and
@@ -261,7 +256,6 @@ function editorSheet(
     sheet: EditorSheet["sheet"];
     template: { seq: number; name: string; paper: string; orientation: string; paperWidthMm: number | null; paperHeightMm: number | null; printScale: number; settings: unknown; objects: unknown; autoKey: string | null; isExtra: boolean; version: bigint };
     courseSeq: number | null;
-    classView?: EditorSheet["classView"];
     variantKey?: string | null;
     sharedObjects?: SharedPageObject[];
     windows: MapWindow[];
@@ -286,7 +280,6 @@ function editorSheet(
       isExtra: t.isExtra,
       version: t.version.toString(),
     },
-    classView: rest.classView ?? null,
     variantKey: rest.variantKey ?? null,
     courseSeq: rest.courseSeq,
     document: layout.document,
@@ -306,6 +299,14 @@ function editorSheet(
 
 function notFound(): never {
   throw new TRPCError({ code: "NOT_FOUND", message: "Course map not found" });
+}
+
+/**
+ * An old class row (`class_id` set) is frozen (slice K, K14; docs/course-layout.md §6 "Old class rows"): it is
+ * listed, printed and deletable, and no write changes it. Checked under the row lock, before the version token.
+ */
+function frozenRow(): TRPCError {
+  return new TRPCError({ code: "PRECONDITION_FAILED", message: "This is an old class layout: it can be printed or deleted, not changed" });
 }
 
 export const courseMapRouter = router({
@@ -492,16 +493,14 @@ export const courseMapRouter = router({
   /**
    * Layout mode's read (docs/course-layout.md §1; research 08 §4.6
    * `resolveSheet`): `{ seq }` a sheet, `{ templateSeq, courseSeq? }` a
-   * template previewed with a course (or alone, centred on the map origin),
-   * `{ classSeq }` Class view (§6): the class's first sheet, else its
-   * course's first sheet as the class prints it (`rowForClass`).
+   * template previewed with a course (or alone, centred on the map origin).
+   * `{ classSeq }` (Class view's page, §6) went with class layouts in K14.
    */
   resolveSheet: coursesViewProcedure
     .input(
       z.union([
         z.object({ seq: z.number().int().positive(), variantKey: z.string().min(1).max(64).optional() }),
         z.object({ templateSeq: z.number().int().positive(), courseSeq: z.number().int().positive().optional() }),
-        z.object({ classSeq: z.number().int().positive(), variantKey: z.string().min(1).max(64).optional() }),
       ]),
     )
     // One snapshot for the sheet, its siblings and the shared page objects, as `list`. A knockout image's outline
@@ -537,33 +536,8 @@ export const courseMapRouter = router({
         };
         const sheetInclude = { template: true, class: { select: { seq: true } }, course: { include: courseInclude } } as const;
 
-        if ("seq" in input || "classSeq" in input) {
-          let row;
-          let classView: EditorSheet["classView"] = null;
-          let print: Parameters<typeof rowForClass>[1] | null = null;
-          if ("seq" in input) {
-            row = await ctx.db.courseMap.findUnique({ where: { eventId_seq: { eventId: ctx.event.id, seq: input.seq } }, include: sheetInclude });
-          } else {
-            const cls = await ctx.db.class.findFirst({
-              where: { eventId: ctx.event.id, seq: input.classSeq, removed: false },
-              include: { sheetTemplate: true },
-            });
-            if (!cls) throw new TRPCError({ code: "NOT_FOUND", message: "Class not found" });
-            const order = [{ sortOrder: "asc" as const }, { seq: "asc" as const }];
-            const own = await ctx.db.courseMap.findFirst({ where: { eventId: ctx.event.id, classId: cls.id }, include: sheetInclude, orderBy: order });
-            row =
-              own ??
-              (cls.courseId
-                ? await ctx.db.courseMap.findFirst({
-                    where: { eventId: ctx.event.id, courseId: cls.courseId, classId: null, kind: "course" },
-                    include: sheetInclude,
-                    orderBy: order,
-                  })
-                : null);
-            print = { name: cls.name, printScale: cls.printScale, sheetTemplate: cls.sheetTemplate };
-            classView = { classSeq: cls.seq, className: cls.name, printScale: cls.printScale, ownSheet: !!own };
-            if (row) row = rowForClass(row, print, !!own);
-          }
+        if ("seq" in input) {
+          const row = await ctx.db.courseMap.findUnique({ where: { eventId_seq: { eventId: ctx.event.id, seq: input.seq } }, include: sheetInclude });
           if (!row) notFound();
           if (!row.template) throw new TRPCError({ code: "PRECONDITION_FAILED", message: "No map template is assigned" });
           // A root's sheet as one variant prints it (course-print.md §4.6, F8). A key the sheet's course has no live
@@ -589,7 +563,7 @@ export const courseMapRouter = router({
           })).filter((s) => isFlatRow(s) || s.template);
           const windows = [
             resolved.layout.window,
-            ...siblings.map((s) => resolveMapLayout(sheetInputForMapRow(print && !row.classId ? rowForClass({ ...s, ...variantOf, course: sheetRow.course }, print, false) : { ...s, ...variantOf, course: sheetRow.course }, rowCtx)).window),
+            ...siblings.map((s) => resolveMapLayout(sheetInputForMapRow({ ...s, ...variantOf, course: sheetRow.course }, rowCtx)).window),
           ];
           const parsed = parseMap(row);
           return editorSheet("sheet", resolved, {
@@ -609,7 +583,6 @@ export const courseMapRouter = router({
             },
             template: row.template,
             courseSeq: row.course?.seq ?? null,
-            classView,
             variantKey,
             sharedObjects: scopeIds ? shared.map((o) => pageObjectToWire(o, scopeIds)) : [],
             windows,
@@ -794,6 +767,7 @@ export const courseMapRouter = router({
           SELECT "version" FROM "oxygen"."course_maps" WHERE "id" = ${existing.id}::uuid FOR UPDATE`;
         const now = rows[0]?.version;
         const current = await tx.courseMap.findUniqueOrThrow({ where: { id: existing.id } });
+        if (isFrozenMapRow(current)) throw frozenRow();
         if (baseVersion !== undefined && now !== undefined && now !== BigInt(baseVersion)) {
           throw versionConflict({ kind: "sheet", id: existing.seq, version: now.toString(), current: parseMap(current), differing: null });
         }
@@ -877,6 +851,7 @@ export const courseMapRouter = router({
         // The row as it is under the lock: its form (flat or legacy) decides what this write may do.
         const current = await tx.courseMap.findUniqueOrThrow({ where: { id: map.id }, include: { template: { select: { settings: true } } } });
         const { template, ...row } = current;
+        if (isFrozenMapRow(row)) throw frozenRow();
         const conflict = () => versionConflict({ kind: "sheet", id: map.seq, version: (now ?? row.version).toString(), current: parseMap(row), differing: null });
         if (input.baseVersion !== undefined && now !== undefined && now !== BigInt(input.baseVersion)) throw conflict();
         const overrides = courseMapOverridesSchema.parse(row.overrides);
@@ -944,7 +919,7 @@ export const courseMapRouter = router({
           course: input.courseId === null ? null : { seq: input.courseId },
           seq: { in: input.mapIds },
         },
-        select: { id: true, seq: true },
+        select: { id: true, seq: true, classId: true },
       });
       if (maps.length !== new Set(input.mapIds).size) {
         throw new TRPCError({
@@ -952,6 +927,8 @@ export const courseMapRouter = router({
           message: "Map order contains an unknown map",
         });
       }
+      // An old class row keeps its place too (K14, course-layout.md §6 "Old class rows").
+      if (maps.some(isFrozenMapRow)) throw frozenRow();
       await ctx.db.$transaction(
         input.mapIds.map((seq, sortOrder) =>
           ctx.db.courseMap.update({
