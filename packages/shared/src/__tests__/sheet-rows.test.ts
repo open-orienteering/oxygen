@@ -282,6 +282,38 @@ describe("the read rule: a flat row is read from its own layout (K4a, course-pri
   });
 });
 
+describe("the event's overprint sizes on a sheet (K13, course-layout.md §10)", () => {
+  const over: MapRowContext = { ...ctx, overprint: { circle: 1.2, number: 0.9 } };
+  const sizes = (r: PrintMapRow, c: MapRowContext) => sheetForMapRow(r, c).course.appearance;
+  const docOf = (r: PrintMapRow) => resolveSheet(sheetInputForMapRow(r, ctx)).layout.document;
+  const flatOf = (r: PrintMapRow): PrintMapRow => ({ ...r, layout: storedLayoutOf(docOf(r)) });
+  const ownSizes = (): PrintMapRow => row({ template: { ...template(10000), settings: { ...template(10000).settings, appearance: { ...defaultMapAppearance, circleRadiusMm: 3 } } } });
+
+  it("a course sheet, the all-controls sheet and a setter sheet draw the event's sizes; without a value 1, 1, 1", () => {
+    for (const r of [row(), row({ kind: "all_controls", course: null }), row({ kind: "setter", course: null })]) {
+      expect(sizes(r, ctx), r.kind).toEqual({ circle: 1, line: 1, number: 1 });
+      expect(sizes(r, { ...ctx, overprint: {} }), r.kind).toEqual({ circle: 1, line: 1, number: 1 });
+      expect(sizes(r, over), r.kind).toEqual({ circle: 1.2, line: 1, number: 0.9 });
+    }
+  });
+
+  it("a legacy row and the same row made flat give the same sheet under the event's value, with and without sizes of their own", () => {
+    expect(sheetForMapRow(flatOf(row()), over)).toEqual(sheetForMapRow(row(), over));
+    expect(isFlatRow(flatOf(ownSizes()))).toBe(true);
+    expect(sheetForMapRow(flatOf(ownSizes()), over)).toEqual(sheetForMapRow(ownSizes(), over));
+  });
+
+  it("a map with sizes of its own keeps them whole, in both forms", () => {
+    for (const r of [ownSizes(), flatOf(ownSizes())]) {
+      const a = sizes(r, over);
+      expect(a.circle).toBeCloseTo(1.2, 9);
+      expect(a.line).toBe(1);
+      expect(a.number).toBe(1);
+      expect(sizes(r, over)).toEqual(sizes(r, ctx));
+    }
+  });
+});
+
 describe("shared page objects: scope, paper, order (K5a; course-layout.md §3, course-print.md §5)", () => {
   const COURSE = "course-1";
   const text = (id: string, value = "{course}"): CourseMapObject => ({ id, anchor: "page", kind: "text", x: 20, y: 5, text: value, fontSizeMm: 5, color: "#000000" }) as CourseMapObject;

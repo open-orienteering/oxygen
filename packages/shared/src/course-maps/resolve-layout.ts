@@ -24,6 +24,7 @@ import {
   type CourseMapLayout,
   type CourseMapObject,
   type CourseMapOverrides,
+  type EventOverprint,
   type MapAppearance,
   type MapPoint,
   type MapWindow,
@@ -317,6 +318,27 @@ export function legacyAppearanceOf(appearance: MapAppearance): MapAppearance | u
     appearance.lineWidthMm === d.lineWidthMm &&
     appearance.numberHeightMm === d.numberHeightMm;
   return standard ? undefined : appearance;
+}
+
+/**
+ * A map's own overprint sizes (K13, docs/course-layout.md §10 "Which sizes a map draws"): the resolved
+ * document's three sizes as multipliers when any of them differs from the default, else undefined (the event's
+ * sizes apply). The purple is not a size: another purple alone gives undefined. One rule for both row forms: a
+ * flat row's `layout.appearance` and a legacy row's template sizes both arrive as the document's `appearance`.
+ */
+export function legacySizesOf(appearance: MapAppearance): { circle: number; line: number; number: number } | undefined {
+  const d = defaultMapAppearance;
+  if (appearance.circleRadiusMm === d.circleRadiusMm && appearance.lineWidthMm === d.lineWidthMm && appearance.numberHeightMm === d.numberHeightMm) return undefined;
+  return { circle: appearance.circleRadiusMm / d.circleRadiusMm, line: appearance.lineWidthMm / d.lineWidthMm, number: appearance.numberHeightMm / d.numberHeightMm };
+}
+
+/**
+ * The sizes a sheet draws (K13): the map's own when it has any (whole, no field from the event), else the
+ * event's, a missing key 1. Always `circle`, `line`, `number` in that order, so the default is `{1, 1, 1}` as
+ * before the event had a value and a print job at the default is byte-equal.
+ */
+export function sheetOverprintSizes(appearance: MapAppearance, overprint: EventOverprint | undefined): { circle: number; line: number; number: number } {
+  return legacySizesOf(appearance) ?? { circle: overprint?.circle ?? 1, line: overprint?.line ?? 1, number: overprint?.number ?? 1 };
 }
 
 /** A resolved document as a map's own layout stores it (K4a): everything, the symbol sizes by `legacyAppearanceOf`. */
