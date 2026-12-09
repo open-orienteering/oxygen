@@ -322,6 +322,36 @@ describe("runRestore", () => {
     restoredId = again.eventId;
   });
 
+  it("a dump from before the layout column restores every map as a legacy row (K4b)", async () => {
+    // The column is the table's last: cut the last CSV field off the section's header and rows.
+    const withoutLastField = (line: string) => {
+      let quoted = false;
+      let cut = -1;
+      for (let i = 0; i < line.length; i++) {
+        if (line[i] === '"') quoted = !quoted;
+        else if (line[i] === "," && !quoted) cut = i;
+      }
+      return line.slice(0, cut);
+    };
+    const section = splitBackupSections(dump).get("course_maps")!.trimEnd();
+    const lines = section.split("\n");
+    expect(lines).toHaveLength(3);
+    expect(lines[0].endsWith(",layout")).toBe(true);
+    expect(dump).toContain(section);
+    const older = dump.replace(section, () => lines.map(withoutLastField).join("\n"));
+    expect(splitBackupSections(older).get("course_maps")!.split("\n")[0].split(",")).not.toContain("layout");
+
+    const again = runRestore(older, { replace: true });
+    restoredId = again.eventId;
+    const maps = await prisma().$queryRawUnsafe<{ name: string; flat: boolean; objects: { graphicId?: number }[] }[]>(
+      `SELECT name, layout IS NOT NULL AS flat, objects FROM oxygen.course_maps WHERE event_id = $1 ORDER BY name`, restoredId,
+    );
+    expect(maps.map((m) => [m.name, m.flat])).toEqual([["A map", false], ["Own layout", false]]);
+    // The rest of the row restored as before: its objects draw the logo's new id.
+    const [logo] = await prisma().$queryRawUnsafe<{ id: string }[]>(`SELECT id::text AS id FROM oxygen.graphics WHERE event_id = $1 AND name = 'logo'`, restoredId);
+    for (const m of maps) expect(m.objects[0].graphicId, m.name).toBe(Number(logo.id));
+  });
+
   it("refuses a cut-short dump and leaves nothing behind", async () => {
     // Cut in the race data, before the journal section (M1).
     const cut = dump.slice(0, dump.indexOf("--- punches ---"));

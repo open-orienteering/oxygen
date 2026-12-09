@@ -98,6 +98,16 @@ describe("planMirror", () => {
       expect(planMirror([sheet({ layout })], exact([json(sheet({ layout: null }))])).updates).toHaveLength(1);
     });
 
+    it("a layout changed under the same token is an update: an object moved, an image swapped", () => {
+      const moved = { ...layout, objects: [{ id: "i", kind: "image", graphicId: 4, x: 20 }] };
+      const swapped = { ...layout, objects: [{ id: "i", kind: "image", graphicId: 5 }] };
+      for (const cloud of [moved, swapped]) {
+        const plan = planMirror([sheet({ layout })], exact([json(sheet({ layout: cloud }))]));
+        expect(plan).toMatchObject({ deletes: [], creates: [] });
+        expect(plan.updates).toHaveLength(1);
+      }
+    });
+
     it("an equal layout is no update, whatever the order of its keys", () => {
       const reordered = { objects: [{ graphicId: 4, kind: "image", id: "i" }], printScale: 7500, paper: "A4" };
       expect(planMirror([sheet({ layout })], exact([json(sheet({ layout: reordered }))]))).toEqual({ deletes: [], creates: [], updates: [] });
