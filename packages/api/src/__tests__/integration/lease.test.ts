@@ -2719,6 +2719,49 @@ describe("layout writes on a venue box are forwarded to the cloud (G18)", () => 
     }
   });
 
+  it("forwards layout.loadTemplate and layout.saveAsTemplate with their body and the event; offline the typed 412 (K8b)", async () => {
+    const seen: Array<{ url: string; body: unknown; event: unknown }> = [];
+    const cloud = Fastify({ logger: false });
+    cloud.post("/trpc/*", async (req) => {
+      seen.push({ url: req.url, body: req.body, event: req.headers["x-event-id"] });
+      return { result: { data: "cloud" } };
+    });
+    const address = await cloud.listen({ port: 0, host: "127.0.0.1" });
+    const { box, local } = await venueBox(address);
+    const headers = { "content-type": "application/json", "x-event-id": CHECKOUT_NAME };
+    const load = { template: { source: "builtin", id: "a4-portrait" }, target: { courses: "all" }, mode: "replace" };
+    const save = { map: 1, name: "From the box" };
+    try {
+      for (const [name, payload] of [["loadTemplate", load], ["saveAsTemplate", save]] as const) {
+        const res = await box.inject({ method: "POST", url: `/trpc/layout.${name}`, headers, payload });
+        expect(res.json(), name).toEqual({ result: { data: "cloud" } });
+      }
+      // The cloud runs both, with the library that is the cloud's: nothing of them runs on the box.
+      expect(seen).toEqual([
+        { url: "/trpc/layout.loadTemplate", body: load, event: CHECKOUT_NAME },
+        { url: "/trpc/layout.saveAsTemplate", body: save, event: CHECKOUT_NAME },
+      ]);
+      expect(local).toEqual([]);
+    } finally {
+      await box.close();
+      await cloud.close();
+    }
+    const probe = Fastify({ logger: false });
+    const dead = await probe.listen({ port: 0, host: "127.0.0.1" });
+    await probe.close();
+    const offlineBox = await venueBox(dead);
+    try {
+      for (const [name, payload] of [["loadTemplate", load], ["saveAsTemplate", save]] as const) {
+        const offline = await offlineBox.box.inject({ method: "POST", url: `/trpc/layout.${name}`, headers, payload });
+        expect(offline.statusCode, name).toBe(412);
+        expect(offline.json(), name).toMatchObject({ error: { data: { code: "PRECONDITION_FAILED", reason: "CLOUD_UNREACHABLE", path: `layout.${name}` } } });
+      }
+      expect(offlineBox.local).toEqual([]);
+    } finally {
+      await offlineBox.box.close();
+    }
+  });
+
   it("forwards every clubTemplate write with its body and without an event, serves clubTemplate.list from the box; offline the typed 412 (K8a)", async () => {
     const seen: Array<{ url: string; body: unknown; event: unknown }> = [];
     const cloud = Fastify({ logger: false });

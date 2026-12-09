@@ -233,7 +233,7 @@ describe("helpers", () => {
   });
 
   it("refreshesMapRows: layout and patch writes refresh, others do not", () => {
-    for (const p of ["mapPatch.save", "courseMap.update", "mapTemplate.create", "layout.autoSheets", "graphics.upload", "courseObject.reorder", "pageObject.unshare", "pageObject.update"]) {
+    for (const p of ["mapPatch.save", "courseMap.update", "mapTemplate.create", "layout.autoSheets", "layout.loadTemplate", "layout.saveAsTemplate", "graphics.upload", "courseObject.reorder", "pageObject.unshare", "pageObject.update"]) {
       expect(refreshesMapRows([p])).toBe(true);
     }
     expect(refreshesMapRows(["club.update", "eventor.sync"])).toBe(false);
