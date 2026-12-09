@@ -73,6 +73,9 @@ PDF composer draws the rotated window under `T_map` (`course-print.md`
 - A3, A4, A5, or custom paper and portrait/landscape orientation
 - print scale
 - map frame, control-description placement, and appearance in `settings`
+  (the appearance's sizes are a legacy value since K13: the overprint
+  sizes are the event's, `events.overprint`, and no field writes a
+  template's; `course-layout.md` §10)
 - shared text, line, rectangle, path, image and white-out objects in
   `objects`, all **page-anchored** (`anchor: "page"`, the only value the
   schema takes since F12; the map-anchored ones moved into
@@ -122,7 +125,11 @@ whole document, nothing inherited:
 - `appearance` is a legacy value: the symbol sizes of the template the
   row had when it was made flat, kept only when they are not the
   defaults (`legacyAppearanceOf`: any of the four fields differs, the
-  purple included). Without it the sizes are `defaultMapAppearance`. A
+  purple included). Without it the sizes are `defaultMapAppearance`.
+  Whether the map then draws these or the event's sizes is
+  `course-layout.md` §10 "Which sizes a map draws" (K13: its own when
+  circle, line or number differs from the default; another purple alone
+  does not count). A
   client never sends it (`courseMapLayoutInputSchema`, the stored shape
   without the key); the server carries it from write to write.
 - Not in it: the window centre (`window_center`), the name, the part
@@ -762,16 +769,26 @@ course purple. Lines, paths and rectangle borders may be dashed
 (`dash: "dashed"`). How the course layer draws them is
 [`course-layer.md`](course-layer.md) §3.6 (`shared/src/course/objects.ts`).
 
-Appearance dimensions (circle radius, line width, number height) are ISOM
-dimensions **at the base map scale** — the defaults match ISOM 2017-2:
-Ø 5 mm circles, 0.35 mm lines, and 4.0 mm control numbers (symbol 704).
-The default purple is `#a626ff`, the sRGB equivalent of the offset CMYK
-35·85·0·0 / PMS Purple from ISOM Appendix 1. Following the norm, the
-overprint is enlarged together with the map: every dimension is multiplied
-by `mapScale / printScale` — the page transform `T_map` enlarges the map
-layer, course included ([`course-print.md`](course-print.md) §4.1) — so a
-1:15000 map printed at 1:7500 gets Ø 10 mm circles, 0.7 mm lines and 8 mm
-digits. Number
+**Overprint sizes** (K13; [`course-layout.md`](course-layout.md) §10 is
+the rule). The circle, the line and the number are drawn at the IOF size
+for the print scale: the symbol library's dimension (ISOM 2017-2 at
+1:15 000: Ø 5 mm circles, 0.35 mm lines, 4.0 mm numbers, symbol 704;
+ISSprOM 2019-2 at 1:4 000: Ø 6 mm circles) enlarged with the map, as
+both specifications ask. The document factor takes the library's
+reference scale to the map's scale and the page transform `T_map`
+enlarges the map layer, course included
+([`course-print.md`](course-print.md) §4.1), to the print scale: an
+ISOM map printed at 1:10 000 gets Ø 7.5 mm circles, at 1:7 500 Ø 10 mm
+circles, 0.7 mm lines and 8 mm digits. The event's setting
+(`events.overprint`, multipliers of these, default none) changes them
+for every map of the event. A template's stored `appearance` (circle
+radius, line width, number height in mm at the legacy defaults
+2.5 / 0.35 / 4.0) is read as multipliers (stored ÷ default) and only
+where an older template differs from the default; no field writes it.
+The purple is fixed: `#a626ff` on screen, the sRGB equivalent of the
+offset CMYK 35·85·0·0 / PMS Purple from ISOM Appendix 1, and the colour
+stack's purple rows in print; a template's stored `purple` is not read
+(Q9). Number
 placement and its baseline rule are [`course-layer.md`](course-layer.md)
 §3.5. History: the `20260916190000_isom_overprint_defaults` migration
 bumped stored templates that still carried the old defaults (`#c026d3`,

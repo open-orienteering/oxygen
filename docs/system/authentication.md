@@ -389,7 +389,7 @@ The key covers everything the kiosk renders after a readout, including the
 course map, also before the [course release](#course-release) (the key is the
 organiser's explicit grant; anyone with the link sees the courses): the read-only course/map procedures (`course.list`,
 `mapMetadata`, `mapFileInfo`, `controlCoordinates`,
-`controlCompletionStatus`, `getOverprintCuts`, `class.list`) sit on
+`controlCompletionStatus`, `getOverprintCuts`, `getOverprint`, `class.list`) sit on
 `kioskOr*` procedures, and the map document fetch sends `x-kiosk-key`
 itself (`lib/map-document-cache.ts`). The graphic routes
 (`/api/maps/:nameId/graphics/:id`, `…/print.png`, `…/thumb.png`) accept it
