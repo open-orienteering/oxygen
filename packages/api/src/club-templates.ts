@@ -102,3 +102,53 @@ export async function notClubGraphics(db: Db, ids: number[]): Promise<number[]> 
   const ok = new Set(club.map((g) => Number(g.id)));
   return ids.filter((id) => !ok.has(id));
 }
+
+/**
+ * Of the given graphic ids, those an event's map may draw: the club's and the event's own. What a template
+ * loaded into that event keeps (K8b): an image of another event's graphic, or of one that is gone, is left out.
+ */
+export async function graphicsOfEvent(db: Db, ids: number[], eventId: bigint): Promise<Set<number>> {
+  if (ids.length === 0) return new Set();
+  const rows = await db.graphic.findMany({ where: { id: { in: ids.map((id) => BigInt(id)) }, OR: [{ eventId }, { eventId: null }] }, select: { id: true } });
+  return new Set(rows.map((g) => Number(g.id)));
+}
+
+/**
+ * The club graphic for each of an event's page images (K8b, "Saving a map as a template"): a club graphic
+ * is itself; one of `eventId`'s graphics is copied into the club's, or stands for a club graphic with the same
+ * bytes when there is one (saving twice makes one copy). An id that is neither (another event's, or gone) is
+ * not in the answer. `promoted` counts the copies made. Only the named event's graphics are ever copied: the
+ * caller holds `courses.edit` on it.
+ */
+export async function promoteGraphics(db: Db, ids: number[], eventId: bigint): Promise<{ ids: Map<number, number>; promoted: number }> {
+  const out = new Map<number, number>();
+  let promoted = 0;
+  if (ids.length === 0) return { ids: out, promoted };
+  const rows = await db.graphic.findMany({
+    where: { id: { in: ids.map((id) => BigInt(id)) }, OR: [{ eventId }, { eventId: null }] },
+    select: { id: true, eventId: true, name: true, mime: true, sizeBytes: true, widthPx: true, heightPx: true },
+    orderBy: { id: "asc" },
+  });
+  for (const row of rows) {
+    if (row.eventId === null) {
+      out.set(Number(row.id), Number(row.id));
+      continue;
+    }
+    const source = await db.graphic.findUnique({ where: { id: row.id }, select: { data: true } });
+    if (!source) continue;
+    const bytes = Buffer.from(source.data);
+    const sameSize = await db.graphic.findMany({ where: { eventId: null, mime: row.mime, sizeBytes: row.sizeBytes }, select: { id: true, data: true }, orderBy: { id: "asc" } });
+    const twin = sameSize.find((g) => Buffer.from(g.data).equals(bytes));
+    if (twin) {
+      out.set(Number(row.id), Number(twin.id));
+      continue;
+    }
+    const made = await db.graphic.create({
+      data: { eventId: null, name: row.name, mime: row.mime, data: source.data, sizeBytes: row.sizeBytes, widthPx: row.widthPx, heightPx: row.heightPx },
+      select: { id: true },
+    });
+    out.set(Number(row.id), Number(made.id));
+    promoted += 1;
+  }
+  return { ids: out, promoted };
+}

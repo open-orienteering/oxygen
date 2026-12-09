@@ -1,0 +1,409 @@
+/**
+ * Saving a map as a club template and loading a template into maps (slice K, K8b; docs/course-layout.md §9
+ * "Saving a map as a template", "Loading a template"; research 11-layout-model §2 decisions 4 to 6, §7 Q1, Q2,
+ * Q5, Q10, Q20): `layout.saveAsTemplate`, `layout.loadTemplate`. The library is the club's and the test database
+ * is shared, so every club row here carries this run's suffix and is removed at the end.
+ */
+import { randomBytes } from "node:crypto";
+import { readFileSync } from "node:fs";
+import { resolve } from "node:path";
+import sharp from "sharp";
+import { afterAll, beforeAll, beforeEach, describe, expect, it } from "vitest";
+import { ALL_CAPABILITIES, type CourseMapLayout, type CourseMapObject, type PageObjectScope, type PageTemplate, courseMapLayoutSchema, defaultMapAppearance } from "@oxygen/shared";
+import { buildPrintJob } from "../../course-maps/routes.js";
+import { applyEventMap } from "../../event-map.js";
+import { clearEventDocumentCaches } from "../../map-store/event-document.js";
+import { acquireLease } from "../../sync/lease.js";
+import { createTestEvent, disconnect, type TestEventContext } from "../helpers/test-db.js";
+import { makeCaller } from "../helpers/caller.js";
+
+const suffix = randomBytes(4).toString("hex");
+const named = (name: string) => `${name} ${suffix}`;
+
+let ctx: TestEventContext;
+let other: TestEventContext;
+let box: TestEventContext;
+let caller: ReturnType<typeof makeCaller>;
+let blue: { id: string; seq: number };
+let red: { id: string; seq: number };
+let sheet: { blue: number; bluePart: number; red: number; green: number; all: number; setter: number; classOwn: number; bare: number };
+let logo: number;
+let clubLogo: number;
+let foreign: number;
+let png: Buffer;
+
+const A4 = "A4-portrait";
+const settings = {
+  printMarginMm: 3,
+  mapFrame: { x: 8, y: 8, width: 194, height: 281 },
+  description: { visible: false, x: 150, y: 12, cellSizeMm: 5 },
+  appearance: defaultMapAppearance,
+};
+const title = { id: "title", anchor: "page", kind: "text", x: 12, y: 284, text: "{event}", fontSizeMm: 5, color: "#000000" };
+const rect = (id: string, x = 30): CourseMapObject => ({ id, anchor: "page", kind: "rectangle", x, y: 200, width: 40, height: 20, fillMode: "none" }) as CourseMapObject;
+const image = (id: string, graphicId: number): CourseMapObject => ({ id, anchor: "page", kind: "image", graphicId, x: 10, y: 20, width: 30, height: 10 }) as CourseMapObject;
+const text = (id: string, value = "{course}"): CourseMapObject => ({ id, anchor: "page", kind: "text", x: 10, y: 10, text: value, fontSizeMm: 4, color: "#000000" }) as CourseMapObject;
+const furniture = (objects: CourseMapObject[] = [text("t1"), text("t2", "{scale}")]): PageTemplate => ({ paper: "A4", orientation: "portrait", objects });
+const framed = (): PageTemplate => ({ ...furniture(), description: { x: 140, y: 30, cellSizeMm: 7 }, mapFrame: { x: 5, y: 25, width: 200, height: 267 }, printMarginMm: 5 });
+
+/** A club template written straight to the table, as a reference. */
+async function club(name: string, template: PageTemplate) {
+  const row = await ctx.db.clubPageTemplate.create({ data: { name: named(name), payload: template as never } });
+  return { source: "club" as const, id: row.id };
+}
+const rowOf = (seq: number) => ctx.db.courseMap.findFirstOrThrow({ where: { eventId: ctx.eventId, seq } });
+const layoutOf = async (seq: number): Promise<CourseMapLayout> => courseMapLayoutSchema.parse((await rowOf(seq)).layout);
+const ownIds = async (seq: number) => (await layoutOf(seq)).objects.map((o) => o.id);
+const texts = (objects: CourseMapObject[]) => objects.map((o) => (o.kind === "text" ? o.text : o.kind === "image" ? `image ${o.graphicId}` : o.id));
+async function shared(object: CourseMapObject, scope: PageObjectScope<string>, over: { paper?: string; z?: number } = {}) {
+  return ctx.db.pageObject.create({ data: { eventId: ctx.eventId, object: object as never, scope: scope as never, paper: over.paper ?? A4, z: over.z ?? 0 } });
+}
+/** What one map's sheet draws, in draw order, as the print job has it. */
+async function drawnOn(seq: number) {
+  const event = await ctx.db.event.findUniqueOrThrow({ where: { id: ctx.eventId } });
+  const job = JSON.parse(JSON.stringify((await buildPrintJob(ctx.db, event, { maps: String(seq) }, { graphicBytes: false })).job)) as { sheets: { objects: CourseMapObject[] }[] };
+  return job.sheets[0].objects;
+}
+
+/** The maps as they are before every test: legacy rows on the event's templates. */
+async function reset() {
+  const db = ctx.db;
+  await db.pageObject.deleteMany({ where: { eventId: ctx.eventId } });
+  await db.courseMap.deleteMany({ where: { eventId: ctx.eventId } });
+  const a4 = await db.mapTemplate.findFirstOrThrow({ where: { eventId: ctx.eventId, name: "A4 with a title" } });
+  const a3 = await db.mapTemplate.findFirstOrThrow({ where: { eventId: ctx.eventId, name: "A3" } });
+  const green = await db.course.findFirstOrThrow({ where: { eventId: ctx.eventId, name: "Grön" } });
+  const h21 = await db.class.findFirstOrThrow({ where: { eventId: ctx.eventId, name: "H21" } });
+  const controls = await db.control.findMany({ where: { eventId: ctx.eventId, status: "ok" }, select: { id: true } });
+  const group = { setter: 1, controlIds: controls.map((c) => c.id) };
+  const map = (data: Record<string, unknown>) => db.courseMap.create({ data: { eventId: ctx.eventId, templateId: a4.id, ...data } as never });
+  const rows = [
+    await map({ name: "Blå", kind: "course", courseId: blue.id, objects: [rect("own")], overrides: { printScale: 7500 } }),
+    await map({ name: "Blå del 2", kind: "course", courseId: blue.id, sectionIndex: 1 }),
+    await map({ name: "Röd", kind: "course", courseId: red.id }),
+    await map({ name: "Grön", kind: "course", courseId: green.id, templateId: a3.id }),
+    await map({ name: "Alla", kind: "all_controls" }),
+    await map({ name: "Utsättare 1", kind: "setter", props: group, overrides: { controlNames: true } }),
+    await map({ name: "Blå H21", kind: "course", courseId: blue.id, classId: h21.id }),
+    await map({ name: "Utan mall", kind: "course", courseId: red.id, templateId: null, sortOrder: 5 }),
+  ];
+  sheet = { blue: rows[0].seq, bluePart: rows[1].seq, red: rows[2].seq, green: rows[3].seq, all: rows[4].seq, setter: rows[5].seq, classOwn: rows[6].seq, bare: rows[7].seq };
+}
+
+beforeAll(async () => {
+  ctx = await createTestEvent("tpl_load_save");
+  other = await createTestEvent("tpl_load_save_b");
+  box = await createTestEvent("tpl_load_save_box");
+  caller = makeCaller(ctx.event);
+  const db = ctx.db;
+  // The print job reads the event's map.
+  await applyEventMap(db, ctx.eventId, "test.ocd", Buffer.concat([readFileSync(resolve(__dirname, "../../../../../e2e/test.ocd")), Buffer.from(`tpl-${suffix}`)]));
+  clearEventDocumentCaches();
+  png = await sharp({ create: { width: 4, height: 2, channels: 4, background: `#${suffix.slice(0, 6)}` } }).png().toBuffer();
+  const graphic = (eventId: bigint | null, name: string, data: Buffer = png) =>
+    db.graphic.create({ data: { eventId, name: named(name), mime: "image/png", data, sizeBytes: data.length, widthPx: 4, heightPx: 2 } });
+  logo = Number((await graphic(ctx.eventId, "logo")).id);
+  const clubPng = await sharp({ create: { width: 2, height: 2, channels: 4, background: `#${suffix.slice(2, 8)}` } }).png().toBuffer();
+  clubLogo = Number((await graphic(null, "club logo", clubPng)).id);
+  foreign = Number((await graphic(other.eventId, "another event's")).id);
+  const mk = (codes: string, xpos: number, ypos: number, extra: Record<string, unknown> = {}) => db.control.create({ data: { eventId: ctx.eventId, codes, xpos, ypos, ...extra } });
+  const c31 = await mk("31", -80, 0);
+  const c32 = await mk("32", -60, 15);
+  await mk("", -95, -10, { status: "start" });
+  await mk("", -55, 30, { status: "finish" });
+  await db.mapTemplate.create({ data: { eventId: ctx.eventId, name: "A4 with a title", printScale: 10000, settings, objects: [title] } });
+  await db.mapTemplate.create({ data: { eventId: ctx.eventId, name: "A3", paper: "A3", orientation: "landscape", printScale: 10000, settings: { ...settings, mapFrame: { x: 8, y: 8, width: 404, height: 281 } }, objects: [] } });
+  const course = (name: string) =>
+    db.course.create({ data: { eventId: ctx.eventId, name, lengthM: 2300, climbM: 45, courseControls: { create: [{ position: 1, controlId: c31.id }, { position: 2, controlId: c32.id }] } } });
+  blue = await course("Blå");
+  red = await course("Röd");
+  await course("Grön");
+  await caller.class.create({ name: "H21", courseId: blue.seq });
+}, 120_000);
+
+beforeEach(reset);
+
+afterAll(async () => {
+  await ctx.db.clubPageTemplate.deleteMany({ where: { name: { endsWith: suffix } } });
+  await ctx.db.clubMapTemplate.deleteMany({ where: { name: { endsWith: suffix } } });
+  // The club graphics this run made: its own, and the copies `saveAsTemplate` made of the event's logo (they keep its name).
+  await ctx.db.graphic.deleteMany({ where: { name: { endsWith: suffix } } });
+  await ctx.cleanup();
+  await other.cleanup();
+  await box.cleanup();
+  await disconnect();
+});
+
+describe("`layout.saveAsTemplate` (K8b)", () => {
+  it("stores the map's page: paper, frame, margin, the block's spot, the objects it draws; no scale, no sizes, not whether the block is shown", async () => {
+    await shared(text("s", "shared"), { courses: "all" });
+    await shared(text("a3", "on A3"), { courses: "all" }, { paper: "A3-landscape" });
+    const { template, promoted, skippedImages } = await caller.layout.saveAsTemplate({ map: sheet.blue, name: named("from blue") });
+    expect({ promoted, skippedImages }).toEqual({ promoted: 0, skippedImages: 0 });
+    expect(template).toMatchObject({ ref: { source: "club" }, name: named("from blue"), paper: A4 });
+    expect(template.template).toEqual({
+      paper: "A4", orientation: "portrait",
+      // The shared object the map draws first, then the template's and the map's own: the order they are drawn in.
+      objects: [expect.objectContaining({ text: "shared" }), expect.objectContaining({ id: "title" }), expect.objectContaining({ id: "own" })],
+      description: { x: 150, y: 12, cellSizeMm: 5 }, mapFrame: settings.mapFrame, printMarginMm: 3,
+    });
+    const stored = await ctx.db.clubPageTemplate.findUniqueOrThrow({ where: { id: template.ref.id } });
+    expect(stored.payload).toEqual(template.template);
+    expect(stored.createdBy).toBeNull();
+    // The map is not written: it is still a legacy row with its token.
+    expect((await rowOf(sheet.blue)).layout).toBeNull();
+    expect((await caller.clubTemplate.list()).some((i) => i.name === named("from blue"))).toBe(true);
+  });
+
+  it("copies the event's graphics into the club's, once: the template names the copy; a graphic that is gone is left out and counted", async () => {
+    await ctx.db.courseMap.update({ where: { id: (await rowOf(sheet.red)).id }, data: { objects: [image("i1", logo), image("i2", clubLogo), image("i3", 2_000_000_000), image("i4", foreign)] as never } });
+    const clubBefore = await ctx.db.graphic.count({ where: { eventId: null } });
+    const first = await caller.layout.saveAsTemplate({ map: sheet.red, name: named("with logo") });
+    expect({ promoted: first.promoted, skippedImages: first.skippedImages }).toEqual({ promoted: 1, skippedImages: 2 });
+    expect(await ctx.db.graphic.count({ where: { eventId: null } })).toBe(clubBefore + 1);
+    const images = first.template.template.objects.flatMap((o) => (o.kind === "image" ? [o.graphicId] : []));
+    expect(images).toHaveLength(2);
+    expect(images[1]).toBe(clubLogo);
+    const copy = await ctx.db.graphic.findUniqueOrThrow({ where: { id: BigInt(images[0]) } });
+    expect(copy).toMatchObject({ eventId: null, name: named("logo"), mime: "image/png", widthPx: 4, heightPx: 2 });
+    expect(Buffer.from(copy.data).equals(png)).toBe(true);
+    expect(images[0]).not.toBe(logo);
+    // The event's own graphic and the map are untouched; another event's graphic was never read into the club's.
+    expect((await ctx.db.graphic.findUniqueOrThrow({ where: { id: BigInt(logo) } })).eventId).toBe(ctx.eventId);
+    expect(await ctx.db.graphic.count({ where: { eventId: null, sizeBytes: png.length, name: named("another event's") } })).toBe(0);
+    // Saved again: the club graphic with the same bytes stands for it, no second copy.
+    const second = await caller.layout.saveAsTemplate({ map: sheet.red, name: named("with logo again") });
+    expect(second.promoted).toBe(0);
+    expect(second.template.template.objects.flatMap((o) => (o.kind === "image" ? [o.graphicId] : []))).toEqual(images);
+    expect(await ctx.db.graphic.count({ where: { eventId: null } })).toBe(clubBefore + 1);
+    // The library takes it as its own: every image is a club graphic.
+    await expect(caller.clubTemplate.duplicate({ from: first.template.ref, name: named("copy of with logo") })).resolves.toMatchObject({ skippedImages: 0 });
+  });
+
+  it("a name already taken is a conflict and leaves no copied graphic behind; `replace` stores over a template; refusals", async () => {
+    const fresh = await sharp({ create: { width: 3, height: 3, channels: 4, background: "#123456" } }).png().toBuffer();
+    const own = await ctx.db.graphic.create({ data: { eventId: ctx.eventId, name: named("only here"), mime: "image/png", data: fresh, sizeBytes: fresh.length, widthPx: 3, heightPx: 3 } });
+    await ctx.db.courseMap.update({ where: { id: (await rowOf(sheet.red)).id }, data: { objects: [image("i", Number(own.id))] as never } });
+    const { template } = await caller.layout.saveAsTemplate({ map: sheet.blue, name: named("taken") });
+    await expect(caller.layout.saveAsTemplate({ map: sheet.red, name: named("taken") })).rejects.toMatchObject({ code: "CONFLICT" });
+    expect(await ctx.db.graphic.count({ where: { eventId: null, name: named("only here") } })).toBe(0);
+
+    const replaced = await caller.layout.saveAsTemplate({ map: sheet.red, name: named("taken, renamed"), replace: template.ref.id });
+    expect(replaced.template.ref).toEqual(template.ref);
+    expect(replaced.template.name).toBe(named("taken, renamed"));
+    expect(replaced.template.template.objects.some((o) => o.kind === "image")).toBe(true);
+    expect(await ctx.db.clubPageTemplate.count({ where: { name: named("taken") } })).toBe(0);
+
+    await expect(caller.layout.saveAsTemplate({ map: sheet.red, name: named("x"), replace: "018f0000-0000-7000-8000-000000000000" })).rejects.toMatchObject({ code: "NOT_FOUND" });
+    await expect(caller.layout.saveAsTemplate({ map: 99_999, name: named("x") })).rejects.toMatchObject({ code: "NOT_FOUND" });
+    await expect(caller.layout.saveAsTemplate({ map: sheet.bare, name: named("x") })).rejects.toMatchObject({ code: "PRECONDITION_FAILED" });
+    await expect(caller.layout.saveAsTemplate({ map: sheet.blue, name: "   " })).rejects.toMatchObject({ code: "BAD_REQUEST" });
+    // A reader of the courses may not save.
+    const viewer = await ctx.db.user.create({ data: { email: `viewer-${suffix}@tpl.example`, displayName: "Viewer", isAdmin: false, active: true } });
+    const asViewer = makeCaller(ctx.event, { authEnabled: true, authMode: "proxy", user: viewer, identityEmail: viewer.email });
+    await expect(asViewer.layout.saveAsTemplate({ map: sheet.blue, name: named("x") })).rejects.toMatchObject({ code: "FORBIDDEN" });
+    await expect(asViewer.layout.loadTemplate({ template: { source: "builtin", id: "a4-portrait" }, target: { map: sheet.blue }, mode: "add" })).rejects.toMatchObject({ code: "FORBIDDEN" });
+    await ctx.db.user.delete({ where: { id: viewer.id } });
+  });
+
+  it("a flat map saves its own layout; a setter map and the all-controls map save theirs", async () => {
+    await caller.layout.loadTemplate({ template: { source: "builtin", id: "a4-portrait" }, target: { map: sheet.blue }, mode: "replace" });
+    const flat = await caller.layout.saveAsTemplate({ map: sheet.blue, name: named("from a flat map") });
+    expect(texts(flat.template.template.objects)).toEqual(["{event}", "{course}", "{scale}"]);
+    expect(flat.template.template.printMarginMm).toBe(5);
+    await expect(caller.layout.saveAsTemplate({ map: sheet.all, name: named("from all controls") })).resolves.toMatchObject({ template: { paper: A4 } });
+    await expect(caller.layout.saveAsTemplate({ map: sheet.setter, name: named("from a setter map") })).resolves.toMatchObject({ template: { paper: A4 } });
+  });
+
+  it("through a venue box (a forwarded call on an event checked out to it): a new template is saved, an existing one is not replaced", async () => {
+    await acquireLease(box.db, box.eventId, `box-${suffix}`);
+    const template = await box.db.mapTemplate.create({ data: { eventId: box.eventId, name: "A4", printScale: 10000, settings, objects: [title] } });
+    const map = await box.db.courseMap.create({ data: { eventId: box.eventId, templateId: template.id, name: "Alla", kind: "all_controls" } });
+    const forwarded = makeCaller(box.event, { user: null, identityEmail: null, authEnabled: true, authMode: "proxy", nodeForward: { nodeId: `box-${suffix}` }, forwardedCaps: new Set(ALL_CAPABILITIES) });
+    const saved = await forwarded.layout.saveAsTemplate({ map: map.seq, name: named("from a box") });
+    expect(saved.template.name).toBe(named("from a box"));
+    await expect(forwarded.layout.saveAsTemplate({ map: map.seq, name: named("from a box 2"), replace: saved.template.ref.id })).rejects.toMatchObject({ code: "FORBIDDEN", message: expect.stringContaining("on the cloud") });
+    await expect(forwarded.layout.loadTemplate({ template: saved.template.ref, target: { map: map.seq }, mode: "add" })).resolves.toMatchObject({ maps: [{ id: map.seq }] });
+  });
+});
+
+describe("`layout.loadTemplate` onto one map (K8b)", () => {
+  it("add: the template's objects under the map's own, each with a new id; the row has its own layout after and prints them; scale, block and legacy columns as they were", async () => {
+    const before = await rowOf(sheet.blue);
+    const res = await caller.layout.loadTemplate({ template: await club("furniture", furniture()), target: { map: sheet.blue }, mode: "add" });
+    expect(res).toMatchObject({ shared: [], removedShared: [], sharedKept: 0, skippedImages: 0 });
+    // The named map and the other map of its course on the same paper (the part, Q10); not the class's old row.
+    expect(res.maps.map((m) => m.id).sort()).toEqual([sheet.blue, sheet.bluePart].sort());
+    const after = await rowOf(sheet.blue);
+    expect(after.version).not.toBe(before.version);
+    expect(res.maps.find((m) => m.id === sheet.blue)!.version).toBe(after.version.toString());
+    const layout = await layoutOf(sheet.blue);
+    expect(texts(layout.objects)).toEqual(["{course}", "{scale}", "{event}", "own"]);
+    expect(new Set(layout.objects.map((o) => o.id)).size).toBe(4);
+    expect(layout.objects.slice(0, 2).map((o) => o.id)).not.toEqual(["t1", "t2"]);
+    expect(layout).toMatchObject({ paper: "A4", orientation: "portrait", printScale: 7500, printMarginMm: 3, mapFrame: settings.mapFrame, description: settings.description });
+    expect(layout).not.toHaveProperty("appearance");
+    expect({ overrides: after.overrides, objects: after.objects, templateId: after.templateId, windowCenter: after.windowCenter }).toEqual({ overrides: before.overrides, objects: before.objects, templateId: before.templateId, windowCenter: before.windowCenter });
+    // The print job carries them in that order (placeholders are filled when the page is drawn).
+    expect(texts(await drawnOn(sheet.blue))).toEqual(["{course}", "{scale}", "{event}", "own"]);
+    expect(texts((await layoutOf(sheet.bluePart)).objects)).toEqual(["{course}", "{scale}", "{event}"]);
+    expect((await rowOf(sheet.classOwn)).layout).toBeNull();
+    expect((await rowOf(sheet.red)).layout).toBeNull();
+    // Loaded again, it is there twice: nothing remembers where an object came from (Q5).
+    await caller.layout.loadTemplate({ template: await club("furniture 2", furniture()), target: { map: sheet.blue }, mode: "add" });
+    expect(await ownIds(sheet.blue)).toHaveLength(6);
+  });
+
+  it("replace: the template's objects alone; the shared objects stay and are counted", async () => {
+    await shared(text("s", "shared"), { courses: "all" });
+    await shared(text("s2", "red only"), { courses: [red.id] });
+    const res = await caller.layout.loadTemplate({ template: await club("replacing", furniture()), target: { map: sheet.blue }, mode: "replace" });
+    expect(res).toMatchObject({ sharedKept: 1, removedShared: [], shared: [] });
+    expect(texts((await layoutOf(sheet.blue)).objects)).toEqual(["{course}", "{scale}"]);
+    expect(texts(await drawnOn(sheet.blue))).toEqual(["shared", "{course}", "{scale}"]);
+    expect(await ctx.db.pageObject.count({ where: { eventId: ctx.eventId } })).toBe(2);
+  });
+
+  it("a template's frame, margin and spot become the map's; a hidden block stays hidden (Q20)", async () => {
+    await caller.layout.loadTemplate({ template: await club("framed", framed()), target: { map: sheet.red }, mode: "add" });
+    expect(await layoutOf(sheet.red)).toMatchObject({ printMarginMm: 5, mapFrame: { x: 5, y: 25, width: 200, height: 267 }, description: { visible: false, x: 140, y: 30, cellSizeMm: 7 }, printScale: 10000 });
+  });
+
+  it("a template for another paper is refused until the change of paper is confirmed (Q2); then the map is on that paper and its old shared objects are not drawn", async () => {
+    await shared(text("s", "shared on A4"), { courses: "all" });
+    const a3 = await club("a3", { ...furniture(), paper: "A3", orientation: "landscape" });
+    const before = await rowOf(sheet.red);
+    await expect(caller.layout.loadTemplate({ template: a3, target: { map: sheet.red }, mode: "add" })).rejects.toMatchObject({ code: "PRECONDITION_FAILED", message: expect.stringContaining("A3-landscape") });
+    expect(await rowOf(sheet.red)).toEqual(before);
+    const res = await caller.layout.loadTemplate({ template: a3, target: { map: sheet.red }, mode: "add", changePaper: true });
+    expect(res).toMatchObject({ maps: [{ id: sheet.red }], sharedKept: 0 });
+    // The map without a layout of the same course is named, not written.
+    expect(res.skipped).toEqual([{ id: sheet.bare, name: "Utan mall", paper: null, reason: "noLayout" }]);
+    expect(await layoutOf(sheet.red)).toMatchObject({ paper: "A3", orientation: "landscape", mapFrame: { x: 3, y: 3, width: 414, height: 291 }, description: { visible: false, x: 420 - 3 - 48, y: 7, cellSizeMm: 5 } });
+    expect(texts(await drawnOn(sheet.red))).toEqual(["{course}", "{scale}", "{event}"]);
+    // A part on another paper than the named map keeps its own.
+    await ctx.db.courseMap.update({ where: { id: (await rowOf(sheet.bluePart)).id }, data: { templateId: (await ctx.db.mapTemplate.findFirstOrThrow({ where: { eventId: ctx.eventId, name: "A3" } })).id } });
+    const blueLoad = await caller.layout.loadTemplate({ template: await club("a4 again", furniture()), target: { map: sheet.blue }, mode: "add" });
+    expect(blueLoad.maps.map((m) => m.id)).toEqual([sheet.blue]);
+    expect(blueLoad.skipped).toEqual([{ id: sheet.bluePart, name: "Blå del 2", paper: "A3-landscape", reason: "paper" }]);
+  });
+
+  it("a built-in and an old club template load; All controls and a setter map take one, Show names kept", async () => {
+    await caller.layout.loadTemplate({ template: { source: "builtin", id: "a4-portrait" }, target: { map: sheet.all }, mode: "replace" });
+    expect(texts((await layoutOf(sheet.all)).objects)).toEqual(["{event}", "{course}", "{scale}"]);
+    const old = await ctx.db.clubMapTemplate.create({
+      data: { name: named("old"), payload: { paper: "A4", paperWidthMm: null, paperHeightMm: null, orientation: "portrait", printScale: 4000, settings: { ...settings, description: { visible: true, x: 100, y: 40, cellSizeMm: 8 } }, objects: [text("o", "old")] } },
+    });
+    const res = await caller.layout.loadTemplate({ template: { source: "legacy", id: String(old.id) }, target: { map: sheet.setter }, mode: "add" });
+    expect(res.maps).toHaveLength(1);
+    const setter = await rowOf(sheet.setter);
+    expect(courseMapLayoutSchema.parse(setter.layout)).toMatchObject({ printScale: 10000, description: { visible: false, x: 100, y: 40, cellSizeMm: 8 } });
+    expect(setter.props).toMatchObject({ setter: 1, controlNames: true });
+  });
+
+  it("images: a club graphic and the event's own are kept; another event's and one that is gone are left out and counted", async () => {
+    const old = await ctx.db.clubMapTemplate.create({
+      data: { name: named("old images"), payload: { paper: "A4", paperWidthMm: null, paperHeightMm: null, orientation: "portrait", printScale: 4000, settings, objects: [image("a", clubLogo), image("b", logo), image("c", foreign), image("d", 2_000_000_000)] } },
+    });
+    const res = await caller.layout.loadTemplate({ template: { source: "legacy", id: String(old.id) }, target: { map: sheet.red }, mode: "replace" });
+    expect(res.skippedImages).toBe(2);
+    expect(texts((await layoutOf(sheet.red)).objects)).toEqual([`image ${clubLogo}`, `image ${logo}`]);
+  });
+
+  it("refusals write nothing: a stale token, an old class row, a map without a layout, an unknown template or map", async () => {
+    const template = await club("refused", furniture());
+    const before = await rowOf(sheet.blue);
+    await expect(caller.layout.loadTemplate({ template, target: { map: sheet.blue, mapBaseVersion: "1" }, mode: "add" })).rejects.toMatchObject({ code: "CONFLICT" });
+    await expect(caller.layout.loadTemplate({ template, target: { map: sheet.classOwn }, mode: "add" })).rejects.toMatchObject({ code: "PRECONDITION_FAILED", message: expect.stringContaining("old class layout") });
+    await expect(caller.layout.loadTemplate({ template, target: { map: sheet.bare }, mode: "add" })).rejects.toMatchObject({ code: "PRECONDITION_FAILED" });
+    await expect(caller.layout.loadTemplate({ template: { source: "club", id: "018f0000-0000-7000-8000-000000000000" }, target: { map: sheet.blue }, mode: "add" })).rejects.toMatchObject({ code: "NOT_FOUND" });
+    await expect(caller.layout.loadTemplate({ template, target: { map: 99_999 }, mode: "add" })).rejects.toMatchObject({ code: "NOT_FOUND" });
+    expect(await rowOf(sheet.blue)).toEqual(before);
+    expect(await rowOf(sheet.bluePart)).toMatchObject({ layout: null });
+    // The right token loads.
+    await expect(caller.layout.loadTemplate({ template, target: { map: sheet.blue, mapBaseVersion: before.version.toString() }, mode: "add" })).resolves.toMatchObject({ maps: expect.any(Array) });
+  });
+
+  it("two loads onto the parts of one course at once both succeed (the rows are locked in one order)", async () => {
+    const template = await club("at once", furniture());
+    const results = await Promise.allSettled([
+      caller.layout.loadTemplate({ template, target: { map: sheet.blue }, mode: "add" }),
+      caller.layout.loadTemplate({ template, target: { map: sheet.bluePart }, mode: "add" }),
+      caller.layout.loadTemplate({ template, target: { map: sheet.blue }, mode: "add" }),
+      caller.layout.loadTemplate({ template, target: { map: sheet.bluePart }, mode: "add" }),
+    ]);
+    expect(results.map((r) => r.status)).toEqual(Array(4).fill("fulfilled"));
+    expect(await ownIds(sheet.bluePart)).toHaveLength(4 * 2 + 1);
+  });
+});
+
+describe("`layout.loadTemplate` onto all courses (K8b)", () => {
+  it("add: one shared set drawn on every course, on top of the event's shared objects; each course map on that paper gets the frame and keeps its own objects; other maps are left alone", async () => {
+    const earlier = await shared(text("s", "earlier"), { courses: "all" }, { z: 7 });
+    const res = await caller.layout.loadTemplate({ template: await club("for all", framed()), target: { courses: "all" }, mode: "add" });
+    expect(res.maps.map((m) => m.id).sort()).toEqual([sheet.blue, sheet.bluePart, sheet.red].sort());
+    expect(res.skipped).toEqual(expect.arrayContaining([
+      { id: sheet.green, name: "Grön", paper: "A3-landscape", reason: "paper" },
+      { id: sheet.bare, name: "Utan mall", paper: null, reason: "noLayout" },
+    ]));
+    expect(res.skipped).toHaveLength(2);
+    expect(res).toMatchObject({ removedShared: [], sharedKept: 1, skippedImages: 0 });
+    // One set, not a copy per course (decision 6): two rows, every course, the template's paper, above what was there.
+    expect(res.shared).toHaveLength(2);
+    expect(res.shared.map((o) => ({ scope: o.scope, paper: o.paper, z: o.z }))).toEqual([{ scope: { courses: "all" }, paper: A4, z: 8 }, { scope: { courses: "all" }, paper: A4, z: 9 }]);
+    expect(await ctx.db.pageObject.count({ where: { eventId: ctx.eventId } })).toBe(3);
+    expect(res.shared.map((o) => o.object.id)).not.toEqual(["t1", "t2"]);
+    // The maps: flat, their own objects kept, none of the template's among them, the frame and the spot the template's.
+    expect(texts((await layoutOf(sheet.blue)).objects)).toEqual(["{event}", "own"]);
+    expect(await layoutOf(sheet.red)).toMatchObject({ printMarginMm: 5, mapFrame: { x: 5, y: 25, width: 200, height: 267 }, description: { visible: false, x: 140, y: 30, cellSizeMm: 7 } });
+    expect(texts(await drawnOn(sheet.red))).toEqual(["earlier", "{course}", "{scale}", "{event}"]);
+    expect(texts(await drawnOn(sheet.blue))).toEqual(["earlier", "{course}", "{scale}", "{event}", "own"]);
+    // Not courses: All controls, the setter map, the class's old row, the map on A3.
+    for (const seq of [sheet.all, sheet.setter, sheet.classOwn, sheet.green, sheet.bare]) expect((await rowOf(seq)).layout, String(seq)).toBeNull();
+    expect((await ctx.db.pageObject.findUniqueOrThrow({ where: { id: earlier.id } })).version).toBe(earlier.version);
+  });
+
+  it("replace: the maps' own objects go, and the shared objects on that paper leave the courses: deleted, or kept for All controls and the setter maps", async () => {
+    const onCourses = await shared(text("a", "every course"), { courses: "all" });
+    const redOnly = await shared(text("b", "red only"), { courses: [red.id] });
+    const alsoAll = await shared(text("c", "courses and all controls"), { courses: "all", allControls: true });
+    const setterOnly = await shared(text("d", "setter maps"), { courses: [], setter: true });
+    const onA3 = await shared(text("e", "on A3"), { courses: "all" }, { paper: "A3-landscape" });
+    const res = await caller.layout.loadTemplate({ template: await club("replace all", furniture()), target: { courses: "all" }, mode: "replace" });
+    expect(res.removedShared.sort()).toEqual([onCourses.seq, redOnly.seq, alsoAll.seq].sort());
+    expect(res.sharedKept).toBe(0);
+    expect(await ctx.db.pageObject.count({ where: { id: { in: [onCourses.id, redOnly.id] } } })).toBe(0);
+    const kept = await ctx.db.pageObject.findUniqueOrThrow({ where: { id: alsoAll.id } });
+    expect(kept.scope).toEqual({ courses: [], allControls: true });
+    expect(kept.version).not.toBe(alsoAll.version);
+    expect((await ctx.db.pageObject.findUniqueOrThrow({ where: { id: setterOnly.id } })).version).toBe(setterOnly.version);
+    expect((await ctx.db.pageObject.findUniqueOrThrow({ where: { id: onA3.id } })).version).toBe(onA3.version);
+    expect(texts((await layoutOf(sheet.blue)).objects)).toEqual([]);
+    expect(texts(await drawnOn(sheet.blue))).toEqual(["{course}", "{scale}"]);
+    // All controls is still a legacy row: its template's title, then the shared object it keeps.
+    expect(texts(await drawnOn(sheet.all))).toEqual(["{event}", "courses and all controls"]);
+    // The map on A3 still draws its shared object and its own page.
+    expect(texts(await drawnOn(sheet.green))).toEqual(["on A3"]);
+  });
+
+  it("with no course map on the template's paper nothing is made or removed", async () => {
+    const kept = await shared(text("a", "every course"), { courses: "all" });
+    const res = await caller.layout.loadTemplate({ template: await club("a5", { ...furniture(), paper: "A5" }), target: { courses: "all" }, mode: "replace" });
+    expect(res).toMatchObject({ maps: [], shared: [], removedShared: [], sharedKept: 0 });
+    expect(res.skipped).toHaveLength(5);
+    expect(await ctx.db.pageObject.count({ where: { eventId: ctx.eventId } })).toBe(1);
+    expect((await ctx.db.pageObject.findUniqueOrThrow({ where: { id: kept.id } })).version).toBe(kept.version);
+    expect((await rowOf(sheet.blue)).layout).toBeNull();
+  });
+
+  it("a removed course's map is not a target", async () => {
+    await ctx.db.course.update({ where: { id: red.id }, data: { removed: true } });
+    try {
+      const res = await caller.layout.loadTemplate({ template: await club("without red", furniture()), target: { courses: "all" }, mode: "add" });
+      expect(res.maps.map((m) => m.id).sort()).toEqual([sheet.blue, sheet.bluePart].sort());
+      expect((await rowOf(sheet.red)).layout).toBeNull();
+    } finally {
+      await ctx.db.course.update({ where: { id: red.id }, data: { removed: false } });
+    }
+  });
+});
