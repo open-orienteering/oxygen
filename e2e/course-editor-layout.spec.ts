@@ -2179,7 +2179,10 @@ test.describe("K14: old class rows (docs/course-layout.md §6)", () => {
     const f = await fixture();
     try {
       const { course, cls } = await courseWithClass(f);
-      const old = await f.sheet({ kind: "course", courseId: course.id, name: "Old class layout" });
+      // An old class row is an older map (read from its template): no procedure makes one (K7b), so the row is
+      // written. Without its template it has nothing to be read from. (A made map has its own layout and would
+      // still print.)
+      const old = (await insertLegacySheet({ courseId: course.id, templateId: f.template.seq, name: "Old class layout" })).seq;
       await markOldClassRow(nameId, old, cls.seq);
       await clearSheetTemplate(nameId, old);
       await page.goto(`/${nameId}/course-editor?course=${course.id}&mode=layout&sheet=${old}`);

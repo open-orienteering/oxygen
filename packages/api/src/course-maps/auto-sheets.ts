@@ -385,8 +385,8 @@ export async function autoSheets(db: Db, eventId: bigint, courseUuid: string): P
     if (missing.length > 0) {
       // A new part copies part 1 (11 §7 Q10): the course's first map of part 1 that can be read, else its first
       // that can. An older one is stored as its own layout first, as *Add a second layout* does, so the copy
-      // is whole and both print alike (this row's choice; the other reading, the page alone, is on a card to
-      // the user). Without any: the new-map page.
+      // is whole and both print alike (the user's pick, 2026-12-09, against copying the page alone). Without
+      // any: the new-map page.
       const readable = sheets.flatMap((s) => {
         const read = readRowLayout(s);
         return typeof read === "string" ? [] : [{ row: s, layout: read.layout }];

@@ -1268,9 +1268,10 @@ in one transaction (60 s timeout); without `courseId` every course of the event:
    and under its row lock (`writeFlatLayout`, as *Add a second layout*
    does), its frozen columns unwritten, so the copy is whole: the new
    part has part 1's template objects and sizes as its own and prints as
-   part 1 does. Copying an older part 1 whole is the row's own choice,
-   built as recommended; the user's pick between this and "only the
-   page" is pending (decision log, K7b). The new map is named
+   part 1 does. Copying an older part 1 whole is the user's pick
+   (2026-12-09, against "copy only the page", which would leave part 1
+   as it is and give the new part the page without its template's logos
+   and texts; decision log, K7b). The new map is named
    `<course> · part n` (part 1 the course's name; the server writes no
    localised name, as *All controls*), window centre NULL (centred on
    the part's controls, `course-print.md` §5.2), `sort_order` after the
@@ -1582,8 +1583,8 @@ map (so that a one-course event's next course gets the furniture):
   under them);
 - the scope is exactly the group: `courses: "all"` when the group holds
   every course that has a map (the live root courses; a course added
-  later then gets the furniture, as the busiest template gives it
-  today), else the group's courses; `allControls` when the all-controls
+  later then gets the furniture, as the busiest template gave a new
+  course until K7b), else the group's courses; `allControls` when the all-controls
   map is in the group; `setter` only when every setter map of the event
   is;
 - the template's objects are left out of each such map's

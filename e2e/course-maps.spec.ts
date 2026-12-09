@@ -209,6 +209,8 @@ test.describe("the Courses page and Layout mode (E-pages)", () => {
     await layoutReady(page);
     const scope = page.getByTestId("editor-layout-scope");
     await expect(scope).toHaveAttribute("data-sheet", String(sheetSeq), { timeout: 30_000 });
+    // K7b: the map *Create sheet* made is the map's own layout from its first row, not read from a template.
+    await expect(scope).toHaveAttribute("data-own", "true");
 
     // Rename the sheet: one courseMap.update with the sheet's token.
     const renamed = waitForTrpc(page, "courseMap.update");

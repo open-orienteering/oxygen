@@ -135,7 +135,7 @@ One list of maps as the only picker, one layout per map, templates as club page 
 
 | Id | Sub-slice | Status |
 |----|-----------|--------|
-| K7b | The map owns its layout (server half): rows created flat, template writes refused, Recalculate on an older map, fixtures | in progress: Rethink layout mode and sheets UX |
+| K7b | The map owns its layout (server half): rows created flat, template writes refused, Recalculate on an older map, fixtures | review |
 | K7c | The two Paper actions: *Use the event's sizes*, the offer to move shared objects to a new paper | blocked: K7b |
 | K9 | *Load template* gallery | blocked: K7c |
 | K10 | The club's *Map templates* page | blocked: K7b |
