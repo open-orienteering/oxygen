@@ -146,6 +146,11 @@ beforeAll(async () => {
     ],
   });
   await one(`INSERT INTO oxygen.course_maps (event_id, name, course_id, template_id, objects, layout) VALUES ($1, 'Own layout', $2::uuid, $3::uuid, $4::jsonb, $5::jsonb) RETURNING id`, e, variant.id, template.id, drawn, ownLayout);
+  // A shared page object (`page_objects`, K5a): a text, since the graphic ids of a shared image are rewritten from K5b.
+  await one(
+    `INSERT INTO oxygen.page_objects (event_id, object, scope, paper, z, version) VALUES ($1, $2::jsonb, $3::jsonb, 'A4-portrait', 2, 7) RETURNING id`,
+    e, JSON.stringify({ id: "title", anchor: "page", kind: "text", x: 12, y: 284, text: "{course}", fontSizeMm: 5, color: "#000000" }), JSON.stringify({ courses: [course.id], allControls: true }),
+  );
   const readout = await one(`INSERT INTO oxygen.card_readouts (event_id, card_no, punches) VALUES ($1, 500123, '[{"code":31,"time":3600}]'::jsonb) RETURNING id`, e);
   const card = await one(`INSERT INTO oxygen.cards (event_id, card_no, readout_id) VALUES ($1, 500123, $2::uuid) RETURNING id`, e, readout.id);
   const runner = await one(`INSERT INTO oxygen.runners (event_id, name, club_name, card_id, class_id, course_id) VALUES ($1, 'Anna "A" Berg, jr', $5, $2::uuid, $3::uuid, $4::uuid) RETURNING id`, e, card.id, klass.id, course.id, "OK Linné\n--- runners ---");
@@ -251,7 +256,7 @@ describe("runRestore", () => {
     const { event_permissions: _b, map_colour_settings: _d, ...restBefore } = before;
     expect(restAfter).toEqual(restBefore);
     expect((after.events[0] as { is_test_event: boolean }).is_test_event).toBe(true);
-    for (const t of ["runners", "cards", "card_readouts", "punches", "control_units", "map_templates", "classes", "course_maps", "course_objects", "journal", "graphics", "tracks", "routes", "card_readout_backups", "map_files", "map_patches", "map_gps_tracks", "map_colour_settings", "map_document_colour_settings", "event_seqs"]) {
+    for (const t of ["runners", "cards", "card_readouts", "punches", "control_units", "map_templates", "classes", "course_maps", "page_objects", "course_objects", "journal", "graphics", "tracks", "routes", "card_readout_backups", "map_files", "map_patches", "map_gps_tracks", "map_colour_settings", "map_document_colour_settings", "event_seqs"]) {
       expect(after[t].length, t).toBeGreaterThan(0);
     }
   });

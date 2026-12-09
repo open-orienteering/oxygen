@@ -210,6 +210,34 @@ of its own, not a copy in each map. Two values say where it is drawn:
   when its own key is the same ("same paper only", the user's decision
   of 2026-12-07): a logo placed for A4 portrait is not on an A3 map.
 
+| Column | |
+|---|---|
+| `id` | uuid (`uuidv7()`); the draw order's tie-break |
+| `event_id` | the event, `ON DELETE CASCADE` |
+| `seq` | per event, from `allocate_event_seq()`; what tRPC inputs and the wire name the row by |
+| `object` | a layout object (`courseMapObjectSchema`), page millimetres |
+| `scope` | above |
+| `paper` | above |
+| `z` | draw order among a map's shared objects, then `id` |
+| `version` | the row's token, as a course object's ([`course-layer.md`](course-layer.md) §8.5) |
+| `created_at`, `updated_at` | |
+
+Migration `20261209130000_page_objects`; unique `(event_id, seq)`, an
+index on `(event_id, z, id)`. Three checks keep what a reader relies on:
+`object` and `scope` are JSON objects (a JSON `null`, an array and a
+scalar are refused: `page_objects_object_check`,
+`page_objects_scope_check`) and `paper` is not empty
+(`page_objects_paper_check`). No foreign key to a course, a map or a
+graphic: the scope and an image's `graphicId` are JSON, and a removed
+course simply matches nothing. The table is additive: an older image
+never reads it, so an image rollback is safe (it then prints without
+the shared objects).
+
+The table is in the per-event dump (`BACKUP_TABLES`, after
+`course_maps`) and restores as a plain event-scoped section. Not yet
+(row K5b): the venue checkout and refresh, the graphics that travel with
+them, and the rewrite of a shared image's graphic id at restore.
+
 `Class` carries the print override: `print_scale` and
 `sheet_template_id` (`ON DELETE SET NULL`). Layout data, not journaled.
 
