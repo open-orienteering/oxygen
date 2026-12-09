@@ -896,5 +896,25 @@ describe("EditorWrites: share and unshare (docs/course-layout.md §3 \"Drawn wit
     expect(w.tiedRows("sheet", 3)).toEqual([{ kind: "pageObject", id: 9 }]);
     expect(w.tiedRows("sheet", 4)).toEqual([]);
   });
+
+  it("ties reach through the object: shared from one map and taken back onto another, each map's steps go with the other's", async () => {
+    const f = fakeClient();
+    const w = new EditorWrites(f.client);
+    w.versions.seed("sheet", 3, "10");
+    w.versions.seed("sheet", 4, "20");
+    f.ok({ object: shared(7, "40"), map: { id: 3, version: "11" } });
+    await w.sharePageObject({ map: 3, objectId: "o", scope });
+    f.ok({ id: 7, objectId: "o", map: { id: 4, version: "21" } });
+    await w.unsharePageObject({ id: 7, map: 4 });
+    // The unshare undone: a new row, shared from map 4.
+    f.ok({ object: shared(9, "60"), map: { id: 4, version: "22" } });
+    await w.sharePageObject({ map: 4, objectId: "o", scope }, { was: 7 });
+    const rows = (l: { kind: string; id: number }[]) => l.map((r) => `${r.kind}:${r.id}`).sort();
+    // An older layout step of map 3 holds the object as its own: it goes when a step of map 4 or of the row is skipped.
+    expect(rows(w.tiedRows("sheet", 4))).toEqual(["pageObject:9", "sheet:3"]);
+    expect(rows(w.tiedRows("sheet", 3))).toEqual(["pageObject:9", "sheet:4"]);
+    expect(rows(w.tiedRows("pageObject", 7))).toEqual(["sheet:3", "sheet:4"]);
+    expect(w.tiedRows("sheet", 5)).toEqual([]);
+  });
 });
 

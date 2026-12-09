@@ -41,7 +41,6 @@ export interface ObjectUpdateInput {
 
 export type ObjectCreateInput = Pick<course.CourseObject, "kind" | "geometry" | "props" | "scope"> & { attach?: course.CourseObjectAttach<number> | null };
 
-/** A new shared page object (`pageObject.create`, docs/course-maps.md "Shared page objects"): on the paper of `map`, on top unless `z` says. */
 /** `pageObject.share`: one of a map's own objects becomes a shared row. */
 export interface PageObjectShareInput {
   map: number;
@@ -65,6 +64,7 @@ export interface PageObjectUnshared {
   map: { id: number; version: string };
 }
 
+/** A new shared page object (`pageObject.create`, docs/course-maps.md "Shared page objects"): on the paper of `map`, on top unless `z` says. */
 export interface PageObjectCreateInput {
   map: number;
   object: CourseMapObject;
@@ -189,6 +189,24 @@ export class UndoSkipped extends Error {
   }
 }
 
+/**
+ * An undo or redo of a share or an unshare (K6b, docs/course-layout.md §3 "Drawn with") that failed for another
+ * reason than D6: a network error, a venue box without its cloud, a conflict, a row deleted elsewhere. The stack
+ * drops a step that throws, and the older steps of `rows` (the sheet and the page object) were made on the other
+ * side of the move: a layout step would write the object back as the map's own beside its shared row, or without the
+ * body of a row that is gone. The page drops their entries, and those of the rows tied to them, and shows `cause`.
+ */
+export class UndoLost extends Error {
+  readonly rows: { kind: VersionedKind; id: number }[];
+  readonly cause: unknown;
+
+  constructor(rows: { kind: VersionedKind; id: number }[], cause: unknown) {
+    super(cause instanceof Error ? cause.message : String(cause));
+    this.rows = rows;
+    this.cause = cause;
+  }
+}
+
 const rowKey = (kind: string, id: number) => `${kind}:${id}`;
 
 /** A conflict the user has to see: both moved the control, or the row must be refreshed and the edit redone. */
@@ -307,16 +325,24 @@ export class EditorWrites {
     return this.asNow({ kind, id, version: "" }).id;
   }
 
-  /** The rows whose undo entries go with a skipped undo of this row (`ties`), as they are now. */
+  /**
+   * The rows whose undo entries go with a skipped undo of this row (`ties`), as they are now: every sheet and page
+   * object reached from it through a share or an unshare, however many steps away (an object shared from one map
+   * and taken back onto another ties both maps).
+   */
   tiedRows(kind: VersionedKind, id: number): { kind: VersionedKind; id: number }[] {
-    const out = new Map<string, { kind: VersionedKind; id: number }>();
-    for (const t of this.ties) {
-      const object = this.rowNow("pageObject", t.object);
-      const other = kind === "pageObject" && object === this.rowNow("pageObject", id) ? { kind: "sheet" as const, id: t.sheet }
-        : kind === "sheet" && t.sheet === id ? { kind: "pageObject" as const, id: object } : null;
-      if (other) out.set(rowKey(other.kind, other.id), other);
+    const start = { kind, id: kind === "pageObject" ? this.rowNow("pageObject", id) : id };
+    const seen = new Map<string, { kind: VersionedKind; id: number }>([[rowKey(start.kind, start.id), start]]);
+    const ties = this.ties.map((t) => ({ object: this.rowNow("pageObject", t.object), sheet: t.sheet }));
+    for (const from of seen.values()) {
+      for (const t of ties) {
+        const other = from.kind === "pageObject" && t.object === from.id ? { kind: "sheet" as const, id: t.sheet }
+          : from.kind === "sheet" && t.sheet === from.id ? { kind: "pageObject" as const, id: t.object } : null;
+        if (other && !seen.has(rowKey(other.kind, other.id))) seen.set(rowKey(other.kind, other.id), other);
+      }
     }
-    return [...out.values()];
+    seen.delete(rowKey(start.kind, start.id));
+    return [...seen.values()];
   }
 
   /** An undo entry's row as it is now: itself, or the row made in its place with the token that row was made with. */

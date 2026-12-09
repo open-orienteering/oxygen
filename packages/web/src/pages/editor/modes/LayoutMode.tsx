@@ -29,7 +29,7 @@ import { useCallback, useEffect, useMemo, useRef, useState, type ReactNode } fro
 import { useTranslation } from "react-i18next";
 import { paperKeyOf, validateCourseMap, type CourseMapDocument, type CourseMapObject, type PageObjectScope, type SharedPageObject } from "@oxygen/shared";
 import { trpc } from "../../../lib/trpc";
-import { EditorConflict, UndoSkipped, type EditorWrites, type PageObjectShared, type PageObjectUnshared } from "../../../lib/editor/write-client";
+import { EditorConflict, UndoLost, UndoSkipped, type EditorWrites, type PageObjectShared, type PageObjectUnshared } from "../../../lib/editor/write-client";
 import type { EventClient } from "../../../lib/trpc";
 import type { MapViewerEditorProps, ToolPointer } from "../../../components/MapViewer";
 import { descriptionRect, gridSnap, pageBounds, pathFromView, pathRule, toPage, type SheetGeometry } from "../../../lib/editor/layout";
@@ -229,6 +229,15 @@ export function useLayoutMode(a: LayoutModeArgs): LayoutMode {
   const movingRef = useRef(false);
   /** What *Drawn with* shows while its write is on its way: the scope asked for (null: this map only), for the selection it was asked on. */
   const [askedWith, setAskedWith] = useState<{ sel: string | null; scope: PageObjectScope<number> | null } | null>(null);
+  /**
+   * How many shares and unshares this page has seen through (a panel box, an undo, a redo). A layout write is built
+   * on the page as one render showed it: one built before the last move is dropped, where it is asked for and again
+   * where it is sent (a gesture waits behind an undo in flight, and a paste behind its graphics list).
+   */
+  const [moves, setMoves] = useState(0);
+  const movesRef = useRef(0);
+  /** A scope change of a shared object is on its way: the boxes wait for it, so each change is made on the stored scope. */
+  const scopingRef = useRef(false);
   const keyRef = useRef(key);
   useEffect(() => { keyRef.current = key; }, [key]);
   /** As drawn: with a drag's preview. */
@@ -238,6 +247,8 @@ export function useLayoutMode(a: LayoutModeArgs): LayoutMode {
   );
 
   const [selection, setSelection] = useState<LayoutSelection>(null);
+  const selectionRef = useRef(selection);
+  useEffect(() => { selectionRef.current = selection; }, [selection]);
   /** The selection as a key: an own object by its id, a shared one by its row (their ids may be equal). */
   const selKey = selection?.kind === "object" ? `o:${selection.id}` : selection?.kind === "shared" ? `s:${selection.id}` : null;
   /** The selected object's body as drawn: the scope's own, or a shared row's. */
@@ -321,15 +332,16 @@ export function useLayoutMode(a: LayoutModeArgs): LayoutMode {
   const { run, record } = a;
   /** One gesture: the whole snapshot written, one undo entry writing back the one it replaced. */
   const commit = useCallback(async (next: LayoutSnapshot) => {
-    if (!writeTarget || !stored || movingRef.current) return;
+    if (!writeTarget || !stored || movingRef.current || moves !== movesRef.current) return;
     const prev = stored, w = writeTarget, since = storedSince;
     const seq = ++localSeq.current;
     setLocal({ key: w.key, snap: next, at: Number.POSITIVE_INFINITY, seq, since });
-    const first = () => save(w, next, seq, since);
+    // Sent only if no share or unshare went through since `next` was built (an undo of one, while this waited).
+    const first = async () => (moves === movesRef.current ? save(w, next, seq, since) : undefined);
     if ((await run(first)) === undefined) { setLocal((l) => (l?.seq === seq ? null : l)); return; }
     const redo = () => save(w, next);
     record(() => save(w, prev), redo, first);
-  }, [writeTarget, stored, storedSince, save, run, record]);
+  }, [writeTarget, stored, storedSince, save, run, record, moves]);
 
   const apply = useCallback((s: LayoutSnapshot, c: LayoutChange): LayoutSnapshot => {
     let next = s;
@@ -404,24 +416,30 @@ export function useLayoutMode(a: LayoutModeArgs): LayoutMode {
   /** The page after a share: the object is a row, and no longer one of the map's own (`own`: the snapshot without it). */
   const shared = useCallback((w: WriteTarget, own: LayoutSnapshot, res: PageObjectShared) => {
     const at = Date.now();
+    setMoves(++movesRef.current);
     setLocal({ key: w.key, snap: own, at, seq: ++localSeq.current, since: res.map.version });
     setOverlay((o) => withAdded(o, res.object, w.key, at));
     sharedWritten();
   }, [setOverlay, sharedWritten]);
   /** The page after an unshare: the row is gone and its body is the first of the map's own objects (`own`: the snapshot with it). */
   const unshared = useCallback((w: WriteTarget, own: LayoutSnapshot, row: number, res: PageObjectUnshared) => {
+    setMoves(++movesRef.current);
     setLocal({ key: w.key, snap: own, at: Date.now(), seq: ++localSeq.current, since: res.map.version });
     setOverlay((o) => withRemoved(o, row));
     sharedWritten();
   }, [setOverlay, sharedWritten]);
-  /** An undo or redo step of a share or an unshare: refused (skipped under D6, or the row is gone), the page reads again. */
-  const step = useCallback((op: () => Promise<true>) => async () => {
+  /**
+   * An undo or redo step of a share or an unshare. Refused, the page reads again; refused for another reason than D6
+   * (no network, a box without its cloud, a conflict, the row deleted elsewhere), the older steps of `rows` go with
+   * it (`UndoLost`): they were made on the other side of the move, and the stack has dropped this step.
+   */
+  const step = useCallback((op: () => Promise<true>, rows: () => { kind: "sheet" | "pageObject"; id: number }[]) => async () => {
     try {
       return await op();
     } catch (e) {
       sharedWritten();
       void utils.courseMap.resolveSheet.invalidate();
-      throw e;
+      throw e instanceof UndoSkipped ? e : new UndoLost(rows(), e);
     }
   }, [sharedWritten, utils]);
   /** One share or unshare from the panel, with the page held until it has answered. */
@@ -446,7 +464,7 @@ export function useLayoutMode(a: LayoutModeArgs): LayoutMode {
    * not the bottom one; redo shares it again, as a new row the old one's steps follow.
    */
   const shareObject = useCallback(async (objectId: string, scope: PageObjectScope<number>) => {
-    if (!data?.sheet || data.scope !== "sheet" || !stored || movingRef.current) return;
+    if (!data?.sheet || data.scope !== "sheet" || !stored || movingRef.current || scopingRef.current || moves !== movesRef.current) return;
     const w: WriteTarget = { key, scope: "sheet", sheetSeq: data.sheet.seq, templateSeq: data.template.seq };
     const map = data.sheet.seq, before = stored, since = storedSince;
     const own = scopeObjects(data, before).editable;
@@ -462,7 +480,9 @@ export function useLayoutMode(a: LayoutModeArgs): LayoutMode {
     };
     const res = await move(first, { sel: `o:${objectId}`, scope });
     if (!res) return;
-    if (keyRef.current === w.key) setSelection({ kind: "shared", id: res.object.id });
+    // Still selected: it stays so, as the row it is now.
+    const sel = selectionRef.current;
+    if (keyRef.current === w.key && sel?.kind === "object" && sel.id === objectId) setSelection({ kind: "shared", id: res.object.id });
     const undo = async (): Promise<true> => {
       const row = writes.rowNow("pageObject", at.row);
       const back = await writes.unsharePageObject({ id: row, map });
@@ -476,15 +496,16 @@ export function useLayoutMode(a: LayoutModeArgs): LayoutMode {
       shared(w, after, again);
       return true;
     };
-    record(step(undo), step(redo), first);
-  }, [data, key, stored, storedSince, writes, move, shared, unshared, save, record, step]);
+    const rows = () => [{ kind: "sheet" as const, id: map }, { kind: "pageObject" as const, id: writes.rowNow("pageObject", at.row) }];
+    record(step(undo, rows), step(redo, rows), first);
+  }, [data, key, stored, storedSince, writes, move, shared, unshared, save, record, step, moves]);
   /**
    * *This map only* set on a shared object: the row is deleted and its body is the map's own (`pageObject.unshare`);
    * the other maps no longer draw it. Undo shares it again from this map with the scope and `z` it had, as a new row
    * the old one's steps follow.
    */
   const unshareObject = useCallback(async (row: SharedPageObject) => {
-    if (!data?.sheet || data.scope !== "sheet" || !stored || movingRef.current) return;
+    if (!data?.sheet || data.scope !== "sheet" || !stored || movingRef.current || scopingRef.current || moves !== movesRef.current) return;
     const w: WriteTarget = { key, scope: "sheet", sheetSeq: data.sheet.seq, templateSeq: data.template.seq };
     const map = data.sheet.seq, before = stored, since = storedSince;
     const own = scopeObjects(data, before).editable;
@@ -498,7 +519,8 @@ export function useLayoutMode(a: LayoutModeArgs): LayoutMode {
     };
     const res = await move(first, { sel: `s:${row.id}`, scope: null });
     if (!res) return;
-    if (keyRef.current === w.key) setSelection({ kind: "object", id: res.objectId });
+    const sel = selectionRef.current;
+    if (keyRef.current === w.key && sel?.kind === "shared" && sel.id === row.id) setSelection({ kind: "object", id: res.objectId });
     const undo = async (): Promise<true> => {
       const res = await writes.sharePageObject({ map, objectId: at.objectId, scope: row.scope }, { was: row.id });
       // A share puts the row on top of the event's shared objects: back to the place it had.
@@ -513,11 +535,12 @@ export function useLayoutMode(a: LayoutModeArgs): LayoutMode {
       unshared(w, withIt(again.objectId), now, again);
       return true;
     };
-    record(step(undo), step(redo), first);
-  }, [data, key, stored, storedSince, writes, move, shared, unshared, record, step]);
+    const rows = () => [{ kind: "sheet" as const, id: map }, { kind: "pageObject" as const, id: writes.rowNow("pageObject", row.id) }];
+    record(step(undo, rows), step(redo, rows), first);
+  }, [data, key, stored, storedSince, writes, move, shared, unshared, record, step, moves]);
   /** A box of *Drawn with* on a shared object: its scope, one `pageObject.update`, one undo entry. */
   const rescope = useCallback(async (row: SharedPageObject, scope: PageObjectScope<number>) => {
-    if (movingRef.current) return;
+    if (movingRef.current || scopingRef.current) return;
     const write = (next: PageObjectScope<number>, since?: string) => async () => {
       let wrote: SharedPageObject;
       try {
@@ -532,9 +555,15 @@ export function useLayoutMode(a: LayoutModeArgs): LayoutMode {
     };
     const first = write(scope, row.version);
     const asked = { sel: `s:${row.id}`, scope };
+    scopingRef.current = true;
     setAskedWith(asked);
-    const ok = await run(first);
-    setAskedWith((a) => (a === asked ? null : a));
+    let ok: boolean | undefined;
+    try {
+      ok = await run(first);
+    } finally {
+      scopingRef.current = false;
+      setAskedWith((a) => (a === asked ? null : a));
+    }
     if (ok === undefined) return;
     record(write(row.scope), write(scope), first);
   }, [writes, run, record, setOverlay, sharedWritten]);
@@ -817,7 +846,8 @@ export function useLayoutMode(a: LayoutModeArgs): LayoutMode {
       scope: askedWith && askedWith.sel === selKey ? askedWith.scope : row ? row.scope : null,
       courses: (a.courses ?? []).filter((c) => c.parentCourseId == null).map((c) => ({ id: c.id, name: c.name })),
       leaves: (scope: PageObjectScope<number>) => leavesNoMap(scope, paper, listRows ?? []),
-      busy: moving,
+      // A share or an unshare holds the page; a scope change holds the boxes until it has answered.
+      busy: moving || askedWith !== null,
     };
   }, [scopeMap, canEdit, pagePaper, sharedSelected, ownSelected, a.courses, listRows, moving, askedWith, selKey]);
   const onDrawnWith = useCallback((next: "this" | PageObjectScope<number>) => {

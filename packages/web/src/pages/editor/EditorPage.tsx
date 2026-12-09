@@ -63,7 +63,7 @@ import { pickIndexForDocument } from "../../lib/editor/symbol-pick";
 import { groupOfSymbol, swatchUrl, symbolGroups, type SymbolGroup } from "../../lib/editor/symbol-groups";
 import { deleteVertex, vertexRule, type Vertex } from "../../lib/editor/geometry-edit";
 import { legLengthLabel, type LegClimbOf } from "../../lib/editor/leg-length";
-import { EditorConflict, EditorWrites, UndoSkipped, type EditorClient, type WrittenRow } from "../../lib/editor/write-client";
+import { EditorConflict, EditorWrites, UndoLost, UndoSkipped, type EditorClient, type WrittenRow } from "../../lib/editor/write-client";
 import { clearsNotice, createdControlElsewhere, writesRow, type EditorNotice } from "../../lib/editor/undo-guard";
 import { WriteGate, queuedEditAction, serialQueue } from "../../lib/editor/write-gate";
 import { instructionsOnCourse, type Instructions } from "../../lib/editor/instructions";
@@ -383,12 +383,15 @@ export function EditorPage() {
   /** The rows each gesture's write produced tokens for, by the op `run` ran (`record` reads them for the entry). */
   const ranRows = useRef(new WeakMap<() => Promise<unknown>, WrittenRow[]>());
   /** An undo / redo refused under D6: its row's entries go, and the notice says who changed it and when. */
-  const undoSkipped = useCallback((e: UndoSkipped) => {
-    const row = { kind: e.kind, id: e.id };
-    // With it go the entries of the rows a share or an unshare tied to it (K6b, `EditorWrites.tiedRows`).
-    const gone = [row, ...writes.tiedRows(e.kind, e.id)];
+  /** The undo entries of `rows` go, and with them those of the rows a share or an unshare tied to them (K6b, `EditorWrites.tiedRows`). */
+  const dropEntries = useCallback((rows: Pick<WrittenRow, "kind" | "id">[]) => {
+    const gone = rows.flatMap((r) => [r, ...writes.tiedRows(r.kind, r.id)]);
     undoStack.remove((entry) => gone.some((g) => writesRow(entry, g, (r) => (r.kind === "pageObject" ? writes.rowNow("pageObject", r.id) : r.id))));
     bumpHistory();
+  }, [undoStack, bumpHistory, writes]);
+  const undoSkipped = useCallback((e: UndoSkipped) => {
+    const row = { kind: e.kind, id: e.id };
+    dropEntries([row]);
     const { courses: list, coords } = latestNames.current;
     const name = e.kind === "course" ? list.find((c) => c.id === e.id)?.name ?? null : e.kind === "control" ? coords.get(e.id)?.code ?? String(e.id) : null;
     setNotice({ kind: "undoSkipped", row, name, step: e.step });
@@ -396,7 +399,7 @@ export function EditorPage() {
     const by = e.kind === "course" ? client.course.lastChange.query({ courseId: e.id })
       : e.kind === "control" ? client.control.lastChange.query({ id: e.id }) : null;
     void by?.then((who) => setNotice((n) => (same(n) ? { ...(n as Extract<Notice, { kind: "undoSkipped" }>), by: who } : n)), () => undefined);
-  }, [undoStack, bumpHistory, client, writes]);
+  }, [dropEntries, client]);
 
   /**
    * One write (or an undo / redo): pending count, the conflict notice or the error, then a reload. A success clears
@@ -411,7 +414,10 @@ export function EditorPage() {
       ranRows.current.set(op, rows);
       setNotice((n) => (clearsNotice(n, rows, move) ? null : n));
       return out;
-    } catch (e) {
+    } catch (thrown) {
+      // A failed undo or redo of a share or an unshare (K6b): the older steps of its rows go, then the cause as any other.
+      if (thrown instanceof UndoLost) dropEntries(thrown.rows);
+      const e = thrown instanceof UndoLost ? thrown.cause : thrown;
       if (e instanceof UndoSkipped) undoSkipped(e);
       else if (e instanceof EditorConflict) {
         if (e.decision.kind === "moved" && move) {
@@ -432,7 +438,7 @@ export function EditorPage() {
       setPendingOps((n) => n - 1);
       invalidate();
     }
-  }, [invalidate, client, writes, undoSkipped, gate]);
+  }, [invalidate, client, writes, undoSkipped, dropEntries, gate]);
 
   /**
    * Push an undo entry for a write that succeeded. `ranAs`: the op `run` ran for it, when not `redo` itself; the
@@ -2490,8 +2496,12 @@ export function EditorPage() {
     const onKey = (e: KeyboardEvent) => {
       if (descControlId !== null) return;
       const target = e.target as HTMLElement;
-      if (target.tagName === "INPUT" || target.tagName === "TEXTAREA" || target.tagName === "SELECT" || target.isContentEditable) return;
       const mod = e.ctrlKey || e.metaKey;
+      // A tick box holds no text, so undo and redo are the page's there too (a *Drawn with* box, then Ctrl+Z); its
+      // other keys stay the box's.
+      const box = target.tagName === "INPUT" && ["checkbox", "radio"].includes((target as HTMLInputElement).type);
+      const undoKey = mod && !e.altKey && ["z", "Z", "y", "Y"].includes(e.key);
+      if ((target.tagName === "INPUT" || target.tagName === "TEXTAREA" || target.tagName === "SELECT" || target.isContentEditable) && !(box && undoKey)) return;
       const plain = !mod && !e.altKey;
       const key = e.key.length === 1 ? e.key.toUpperCase() : e.key;
       if (state.mode === "layout" || state.mode === "map") {

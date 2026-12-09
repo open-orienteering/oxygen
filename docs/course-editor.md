@@ -291,6 +291,10 @@ change switches it off with the course.
 
 **One gesture, one write, one undo entry.** `UndoStack(50)` of inverse
 pairs; an entry whose undo / redo fails is dropped and the error shown.
+The undo and redo keys are the page's unless the focus is in a field that
+holds text (an input, a text area, a select, editable text), where they
+are the field's; a tick box or a radio button holds none, so the page's
+undo works from it (K6b: a *Drawn with* box, then Ctrl+Z).
 Undo and redo run one at a time in the order they were pressed (CRS-050):
 a held or double Ctrl+Z queues the second step behind the first, which
 picks its entry only once the first has settled, so the redo branch keeps
