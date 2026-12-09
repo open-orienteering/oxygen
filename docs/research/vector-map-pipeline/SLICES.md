@@ -141,7 +141,7 @@ One list of maps as the only picker, one layout per map, templates as club page 
 | K10 | The club's *Map templates* page | blocked: K7, K8 |
 | K11 | Setter maps for the event only, in the list | blocked: K9 |
 | K12 | Moved control numbers on All controls and setter maps | blocked: K11 |
-| K13 | Event-wide overprint sizes | ready |
+| K13 | Event-wide overprint sizes | in progress: project-thread-7cy2b9 |
 | K15 | Courses page: paper · scale, bulk *Load template* | blocked: K12 |
 | K16 | `layout-flatten` CLI and migration record | blocked: K13, K8 |
 | K17 | Leftovers out; guides, showcase | blocked: K15, K10 |
