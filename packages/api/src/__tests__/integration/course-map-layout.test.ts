@@ -452,3 +452,41 @@ describe("Recalculate and the setter-map writers on a flat row (course-layout.md
     expect(JSON.stringify(await printed({ setter: "1" }))).toContain('"controlNames":true');
   });
 });
+
+describe("the graphics a print loads follow the read rule (K4b; course-print.md §8.5)", () => {
+  it("a flat row's job lists and loads the graphic only its layout draws, and not one only its earlier objects draw", async () => {
+    const png = (background: string) => sharp({ create: { width: 3, height: 3, channels: 4, background } }).png().toBuffer();
+    const make = async (name: string, background: string) => {
+      const data = await png(background);
+      return { id: Number((await ctx.db.graphic.create({ data: { eventId: ctx.eventId, name, mime: "image/png", data, sizeBytes: data.length } })).id), data };
+    };
+    const earlier = await make("earlier.png", "#a00000");
+    const drawn = await make("drawn.png", "#0000a0");
+    const image = (id: string, graphicId: number) => ({ id, anchor: "page" as const, kind: "image" as const, graphicId, x: 40, y: 40, width: 20, height: 20 });
+    const template = await caller.mapTemplate.create({ name: "Graphics", paper: "A4", orientation: "portrait", printScale: 10000, objects: [], settings });
+    const made = await caller.courseMap.create({ kind: "course", courseId: courseSeq, templateId: template.seq });
+    await ctx.db.courseMap.updateMany({ where: { eventId: ctx.eventId, seq: made.seq }, data: { objects: [image("earlier", earlier.id)] } });
+    const event = await ctx.db.event.findUniqueOrThrow({ where: { id: ctx.eventId } });
+    const job = () => buildPrintJob(ctx.db, event, { maps: String(made.seq) });
+
+    // Legacy: the row's objects are what prints.
+    expect((await job()).job.graphics).toEqual([{ id: earlier.id, mime: "image/png" }]);
+
+    // Flat: the layout draws another graphic; the row's earlier objects stay on the row and are not read.
+    await writeFlat(made.seq, (l) => ({ ...l, objects: [image("drawn", drawn.id)] }));
+    expect((await rowOf(made.seq)).objects).toEqual([image("earlier", earlier.id)]);
+    const flat = await job();
+    expect(flat.job.graphics).toEqual([{ id: drawn.id, mime: "image/png" }]);
+    expect([...flat.graphics.keys()]).toEqual([drawn.id]);
+    expect(Buffer.from(flat.graphics.get(drawn.id)!.data).equals(drawn.data)).toBe(true);
+    expect(JSON.stringify(flat.job.sheets)).not.toContain(`"graphicId":${earlier.id}`);
+
+    // Legacy again: the earlier objects print again.
+    await writeLegacy(made.seq);
+    expect((await job()).job.graphics).toEqual([{ id: earlier.id, mime: "image/png" }]);
+
+    await caller.courseMap.delete({ id: made.seq });
+    await caller.mapTemplate.delete({ id: template.seq });
+    await ctx.db.graphic.deleteMany({ where: { id: { in: [BigInt(earlier.id), BigInt(drawn.id)] } } });
+  });
+});
