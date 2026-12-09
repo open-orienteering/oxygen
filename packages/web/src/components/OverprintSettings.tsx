@@ -9,12 +9,9 @@
 import { useEffect, useId, useRef, useState } from "react";
 import { useLocation } from "react-router-dom";
 import { useTranslation } from "react-i18next";
-import type { EventOverprint } from "@oxygen/shared";
 import { trpc } from "../lib/trpc";
-import { MAP_PRINT_ANCHOR, OVERPRINT_KEYS as KEYS, OVERPRINT_MAX_PCT, OVERPRINT_MIN_PCT, overprintOfFields, overprintPct, type OverprintKey as Key } from "../lib/overprint-settings";
+import { MAP_PRINT_ANCHOR, OVERPRINT_KEYS as KEYS, OVERPRINT_MAX_PCT, OVERPRINT_MIN_PCT, overprintFields as fieldsOf, overprintOfFields, overprintPct, type OverprintKey as Key } from "../lib/overprint-settings";
 import { useCapabilities } from "../context/CapabilitiesContext";
-
-const fieldsOf = (o: EventOverprint): Record<Key, string> => ({ circle: String(overprintPct(o.circle)), line: String(overprintPct(o.line)), number: String(overprintPct(o.number)) });
 
 export function OverprintSettings() {
   const { t } = useTranslation("event");
@@ -51,7 +48,7 @@ export function OverprintSettings() {
   if (!canView || !stored) return null;
 
   const shown = fields ?? fieldsOf(stored);
-  const value = overprintOfFields(shown);
+  const value = overprintOfFields(shown, stored);
   const dirty = fields !== null && JSON.stringify(value) !== JSON.stringify(stored);
   const atIof = Object.keys(stored).length === 0;
   const summary = atIof ? t("overprintIof") : KEYS.filter((k) => stored[k] !== undefined).map((k) => `${t(`overprint_${k}`)} ${overprintPct(stored[k])} %`).join(" · ");
@@ -62,12 +59,12 @@ export function OverprintSettings() {
       <h2 className="text-sm font-semibold text-slate-500 uppercase tracking-wider mb-3">{t("mapPrint")}</h2>
       <div className="bg-white rounded-xl border border-slate-200 p-5">
         <div className="flex items-center gap-2">
-          <button type="button" data-testid="event-overprint-toggle" aria-expanded={open} aria-controls={bodyId} onClick={() => setOpen((v) => !v)}
+          <button type="button" data-testid="event-overprint-toggle" aria-expanded={open} aria-controls={open ? bodyId : undefined} onClick={() => setOpen((v) => !v)}
             className="flex-1 min-w-0 flex items-baseline gap-3 text-left cursor-pointer">
             <span className="text-sm font-medium text-slate-700">{t("overprintSizes")}</span>
             <span data-testid="event-overprint-summary" className="text-sm text-slate-500 truncate">{summary}</span>
           </button>
-          <button type="button" data-testid="event-overprint-info" aria-expanded={told} aria-controls={infoId} aria-label={t("overprintInfoLabel")} title={t("overprintInfoLabel")}
+          <button type="button" data-testid="event-overprint-info" aria-expanded={told} aria-controls={told ? infoId : undefined} aria-label={t("overprintInfoLabel")} title={t("overprintInfoLabel")}
             onClick={() => setTold((v) => !v)} className="shrink-0 w-6 h-6 rounded-full text-slate-400 hover:text-slate-600 hover:bg-slate-100 cursor-pointer flex items-center justify-center">
             <svg viewBox="0 0 16 16" className="w-4 h-4" fill="none" stroke="currentColor" strokeWidth="1.4" aria-hidden="true">
               <circle cx="8" cy="8" r="6.5" /><path d="M8 7.2v4" strokeLinecap="round" /><circle cx="8" cy="4.9" r="0.5" fill="currentColor" stroke="none" />
@@ -106,7 +103,7 @@ export function OverprintSettings() {
               </div>
             )}
             {fields !== null && value === null && (
-              <p data-testid="event-overprint-invalid" className="text-xs text-red-600">{t("overprintInvalid", { min: OVERPRINT_MIN_PCT, max: OVERPRINT_MAX_PCT })}</p>
+              <p role="alert" data-testid="event-overprint-invalid" className="text-xs text-red-600">{t("overprintInvalid", { min: OVERPRINT_MIN_PCT, max: OVERPRINT_MAX_PCT })}</p>
             )}
             {save.error && <p role="alert" data-testid="event-overprint-error" className="text-xs text-red-600">{save.error.message}</p>}
           </div>

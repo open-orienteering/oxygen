@@ -364,8 +364,10 @@ export const SETTER_DESCRIPTION_CELL_MM = 5;
 /**
  * ISOM 2017-2 overprint defaults: purple is the sRGB equivalent of the
  * offset CMYK 35·85·0·0 ("PMS Purple", Appendix 1); circle Ø 5 mm, lines
- * 0.35 mm, control numbers 4.0 mm digit height (symbol 704) — all at the
- * base map scale, enlarged together with the map for larger print scales.
+ * 0.35 mm, control numbers 4.0 mm digit height (symbol 704) — the legacy
+ * sizes a stored template appearance is divided by to get its multipliers
+ * (`appearanceFromTemplate`). What is drawn is the symbol library's
+ * dimension for the print scale times those (docs/course-layout.md §10).
  */
 export const defaultMapAppearance: MapAppearance = {
   purple: "#a626ff",

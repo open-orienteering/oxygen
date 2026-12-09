@@ -1533,9 +1533,12 @@ field for it (Q9).
 `events_overprint_check` (`jsonb_typeof = 'object'`). The value is
 `{ circle?, line?, number? }` (`eventOverprintSchema`,
 `packages/shared/src/course-maps/schema.ts`): each a multiplier of the
-IOF dimension, finite, above 0 and at most 30. `circle` scales the
-start triangle, the control circle and the finish circles together;
-`line` the width of every stroke of the overprint; `number` the control
+IOF dimension, finite, above 0 and at most 30. They are the course
+layer's three multipliers and scale what `course-layer.md` §3.1's table
+says: `circle` the start triangle, the control circle, the finish and
+the map-issue and crossing points; `line` the width of those and of the
+legs, leaders and course lines (not the out-of-bounds and dangerous
+areas' boundary and hatch, nor a page object's); `number` the control
 number. A key equal to 1 is not stored (`normaliseEventOverprint`), so
 `{}` is "IOF sizes" and the only spelling of it. A stored value that
 does not parse is read as `{}` and logged (`readEventOverprint`,
@@ -1559,9 +1562,26 @@ the default is the IOF size at every scale and no difference was found.
 `packages/shared/src/course/__tests__/symbols.test.ts` ("the default
 sizes are the IOF documents', enlarged with the map") pins the table at
 1:15 000, 1:10 000, 1:7 500 and 1:5 000 for ISOM and at 1:4 000 and
-1:3 000 for ISSprOM, to the whole micrometre the symbols are built in.
-ISMTBOM and ISSkiOM were not checked: Oxygen has no course symbol
-library for them (Pending).
+1:3 000 for ISSprOM: circle, both finish rings, line and number within
+a micrometre (the symbols are built in whole micrometres), the start
+within 5 µm.
+
+**MTBO and ski maps differ.** Oxygen has no course symbols for ISMTBOM
+or ISSkiOM: on such a map it draws the foot-orienteering set (ISOM's,
+or ISSprOM's at 1:5 000 and larger; `courseDocumentContext`), enlarged
+proportionally. Those documents ask for other sizes, read the same way
+on 2026-12-09 (text of public copies; the figure labels could not be
+tied to their symbols with certainty):
+
+| Document | Read | Against what Oxygen draws |
+|---|---|---|
+| ISMTBOM 2022 (revision 2, February 2023) §4.9, §3.3.1 | dimensions at 1:15 000; 703 "Footprint 90 m" (ø 6.0 mm); 704 "Arial, 4.0 mm"; figure labels "ø 6.0", "0.6", finish "ø 5.0 (CC)", "ø 7.0 (CC)"; enlargement in steps: 1.2 at 1:12 500, 1.5 at 1:10 000, 1:7 500 and 1:5 000 | control ø 5.0 mm, line 0.35 mm, finish ø 4.0 and 6.0 mm at 1:15 000; proportional, so 2× at 1:7 500 and 3× at 1:5 000 (ISSprOM's set at 1:5 000) |
+| ISSkiOM 2019 §3.3.2, §3.2 | dimensions at 1:15 000; 704 "Arial, 4.0 mm"; figure labels "5.5 - 6.0 (CC)", "7.0", "0.50", finish "7.0 (CC)", "5.0 (CC)"; the scale table's factors 1.2 at 1:12 500, 1.5 at 1:10 000, 1.33 at 1:7 500, 1.5 at 1:5 000 (given for the map's symbols; the text read names no rule of its own for the course symbols) | as above |
+
+So on an MTBO or a ski map the default is smaller than its
+specification asks at 1:15 000 and larger at the big scales. The
+event's setting is the only way to move it until those sets exist
+(Pending; the question is with the user).
 
 ### Which sizes a map draws
 
@@ -1592,7 +1612,12 @@ Every map panel that draws courses follows the event's value: the
 editor's modes, the competition pages' map, the card readout and the
 kiosk (`MapPanel` reads `course.getOverprint` and passes it to
 `courseLayerRequest`; at the default the request's `appearance` is `{}`
-as before). Layout mode draws the `appearance` of the
+as before). The browser that saves the setting redraws at once.
+Another device reads the value again when its panel is mounted, its
+window gets the focus or its network comes back, once its answer is a
+minute old (`staleTime`); a page left open and untouched, a kiosk's
+say, keeps the sizes it has until then, while print always uses the
+server's. Layout mode draws the `appearance` of the
 server's answer for the shown map, which is the rule above: a map with
 sizes of its own shows them. `editor-layout-state` carries the three as
 `data-overprint`.
@@ -1621,9 +1646,14 @@ The event's settings page (`/…/event`), section **Map print**
 opened (`event-overprint-toggle`); closed, it reads *IOF standard* or
 the keys that differ (`event-overprint-summary`). Open
 (`event-overprint`): three fields in per cent of the IOF size
-(`event-overprint-circle`, `-line`, `-number`; 100 = IOF, 25 to 400, one
-decimal), **Save** (`event-overprint-save`) and **Back to IOF**
-(`event-overprint-reset`). A field outside the bounds shows
+(`event-overprint-circle`, `-line`, `-number`; 100 = IOF, 25 to 400; a
+typed value is read to one decimal), **Save** (`event-overprint-save`)
+and **Back to IOF** (`event-overprint-reset`: with a value stored it
+writes `{}` at once, otherwise it only puts the fields back). A field
+that still shows what is stored keeps the stored number as it is
+(`overprintOfFields`): a value the field can only show rounded, or one
+outside the setting's bounds (the API's are wider), is not rewritten
+when another field is saved. A field outside the bounds shows
 `event-overprint-invalid` and nothing is sent; a refused save shows the
 server's message (`event-overprint-error`) and the stored value stays.
 The explanation is behind the section's info button
@@ -1635,7 +1665,12 @@ with a link to the setting (`editor-layout-overprint-link`,
 `/…/event#map-print`, which opens the section and scrolls to it). A map
 or template with sizes of its own reads *Own overprint sizes: circle
 n %, line n %, number n %* in Paper (`editor-layout-own-sizes`), in per
-cent of the IOF size; it cannot be changed there (Pending).
+cent of the IOF size to one decimal; it cannot be changed there
+(Pending). Whether a map has sizes of its own is an exact comparison
+with the default, so a template a hair off it (2.51 mm) keeps its sizes
+and reads *circle 100.4 %*: the print of an older map does not change
+by a rounding. An old class row's read-only panel (§6) shows neither
+the line nor the link.
 
 ## Tests
 
@@ -1714,8 +1749,9 @@ cent of the IOF size; it cannot be changed there (Pending).
 | integration | `packages/api/src/__tests__/integration/page-objects.test.ts` (K5a) | §1 the read's `sharedObjects` and what the sheet draws (the template read has none; a shared object off the page is the map's `object_outside_page`); §3 "Shared page objects" through the print job; "Share and unshare": from a legacy row and from a map with its own layout, a template's object refused, the returning object first and with a new id when the map uses its id, both tokens, the stale tokens writing nothing, the round trip giving the starting job; "two writers on one row": an unshare that waits for another writer takes back the body that writer saved, a row deleted first is `NOT_FOUND` and the map is not written (`course-maps.md` API for the router's own rules) |
 | unit (shared) | `packages/shared/src/course/__tests__/symbols.test.ts` "the default sizes are the IOF documents', enlarged with the map" (K13) | §10 "The default" |
 | unit (shared) | `packages/shared/src/__tests__/course-maps.test.ts` "the event's overprint sizes: `events.overprint`", `resolve-sheet.test.ts` and `sheet-rows.test.ts` "the event's overprint sizes on a sheet" (K13) | §10 "Stored" (the schema's bounds, a key of 1 dropped, an unparseable value) and "Which sizes a map draws" (own sizes win whole, purple alone is not a size, each kind of map) |
-| unit (web) | `lib/__tests__/course-layer-request.test.ts` (the event's value on a canvas, nothing sent at the default), `pages/editor/__tests__/layout-model.test.ts` (Layout draws the answer's `appearance`), `lib/__tests__/overprint-settings.test.ts` (K13) | §10 "On screen", "Where it is set" (per cent to one decimal, the bounds, a field at 100 not stored) |
-| integration | `packages/api/src/__tests__/integration/event-overprint.test.ts` (K13); `lease.test.ts`, `venue-print.test.ts`, `backup-restore-roundtrip.test.ts`, `map-refresh.test.ts` | §10: the column's default and check; the job at the default unchanged; a value on a course, an all-controls and a setter sheet in the print job and in `resolveSheet` (sheet and template read); a template with sizes of its own keeps them, legacy and flat; an unparseable stored value prints IOF sizes; the procedures (round trip, normalised, no token moved, `BAD_REQUEST`, a viewer refused, the kiosk reads and cannot write); the value on a venue box after checkout and refresh, the box's print byte-equal, an older cloud's row leaving it alone; a restore |
+| unit (web) | `lib/__tests__/course-layer-request.test.ts` (the event's value on a canvas, nothing sent at the default), `pages/editor/__tests__/layout-model.test.ts` (Layout draws the answer's `appearance`), `lib/__tests__/overprint-settings.test.ts` (K13) | §10 "On screen", "Where it is set" (per cent to one decimal, the bounds, a field at 100 not stored, an untouched field keeps the stored number) |
+| unit (api) | `packages/api/src/__tests__/map-refresh.test.ts`, `event-settings-ownership.test.ts` (K13) | §10 "API and ownership": `course.setOverprint` among the writes that refresh the box's event row, and its column's owner |
+| integration | `packages/api/src/__tests__/integration/event-overprint.test.ts` (K13); `lease.test.ts`, `venue-print.test.ts`, `backup-restore-roundtrip.test.ts` | §10: the column's default and check; the job at the default unchanged; a value on a course, an all-controls and a setter sheet in the print job and in `resolveSheet` (sheet and template read); a template with sizes of its own keeps them, legacy and flat; an unparseable stored value prints IOF sizes; the procedures (round trip, normalised, no token moved, `BAD_REQUEST`, a viewer refused, the kiosk reads and cannot write); the value on a venue box after checkout and refresh, the box's print byte-equal, an older cloud's row leaving it alone; a restore |
 | E2E | `e2e/overprint-sizes.spec.ts` (K13) | §10 "Where it is set" and "On screen": closed and at IOF, an invalid value not sent, 120 % saved and kept over a reload, in the print job, in Layout's `data-overprint` and in Course mode's circle; back to IOF; no size fields on a map or a template, the own-sizes line and its print, the link from Paper's info; a save refused without the cloud (a routed 412) |
 
 ## Pending in this chapter
@@ -1724,7 +1760,8 @@ cent of the IOF size; it cannot be changed there (Pending).
 - **A map with sizes of its own cannot be moved to the event's** (K13, §10): a map on an older template that stores overprint sizes keeps them and Layout mode only says so. The action that drops them (*use the event's sizes*, `11-layout-model.md` §5's mixed case) is K7's, with the rest of a map's own layout; until then the sizes change only through the API (`mapTemplate.update`).
 - **Exports and stored lengths do not follow the setting** (K13): the course exports (IOF XML, OCAD, Purple Pen) carry no overprint sizes, and a course's stored length is measured between control centres, so neither changes with it.
 - **No size in millimetres beside the per cent** (K13, §10 "Where it is set"): the setting shows per cent of the IOF size only; what that is in mm depends on each map's scale.
-- **MTBO and ski overprint sizes not checked** (K13, §10 "The default"): the row asked for the default to be checked against ISMTBOM and ISSkiOM too. Oxygen draws courses with the ISOM and ISSprOM libraries only, so there was nothing of its own to compare.
+- **MTBO and ski maps are not at their IOF sizes** (K13, §10 "The default"): Oxygen draws the ISOM or ISSprOM course symbols on them, and ISMTBOM 2022 and ISSkiOM 2019 ask for a larger circle and a wider line at 1:15 000 and enlarge in steps, not proportionally. A course symbol set per specification is not built; whether one is wanted is the user's (asked 2026-12-09). Until then the event's setting can bring one scale nearer. The figures of both documents were read from extracted text and should be read from the drawings before a set is built.
+- **A changed size reaches another device late** (K13, §10 "On screen"): no push; a canvas open elsewhere follows on its next mount, focus or reconnect after a minute.
 - **No browser test for a course setter without event rights** (K13): that the section shows and saves with `courses.edit` alone is covered by the integration test of the procedures, not in a browser.
 - **A shared object's paper is fixed** (§3). Nothing changes an object's paper after it is placed: when a map changes paper (K7), its shared objects stay on the old one and stop being drawn on it (Q12's line in the Paper section and its offer to move them are K7's).
 - **No mark on the canvas for a shared object** (K6a, K6b): the panel says it (the *shared* mark in On this page, *Drawn with*, *Drawn on n of m maps*, *Delete on all maps*); the handles are the same as an own object's.

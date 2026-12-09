@@ -14,7 +14,7 @@ import type { ReactNode } from "react";
 import { useTranslation } from "react-i18next";
 import { Link, useParams } from "react-router-dom";
 import { legacySizesOf, type CourseMapObject, type MapFillMode, type MapTemplateSettings, type PageObjectScope, type SharedPageObject } from "@oxygen/shared";
-import { MAP_PRINT_ANCHOR } from "../../../lib/overprint-settings";
+import { MAP_PRINT_ANCHOR, overprintPct as pct } from "../../../lib/overprint-settings";
 import { fillModePatch } from "../../../lib/map-layout-editor";
 import { StyleFields } from "../StyleFields";
 import { TransformButtons, type TransformOp } from "../TransformButtons";
@@ -128,7 +128,6 @@ export function LayoutInspector(p: {
   );
   // A map or template with sizes of its own keeps them (a legacy value): said in one line, set nowhere here.
   const ownSizes = legacySizesOf(template ? settings.appearance : data.document.appearance);
-  const pct = (v: number) => Math.round(v * 100);
   // The sizes are the event's (Q19): the way to the setting is behind Paper's info button.
   const overprintInfo = (
     <p>

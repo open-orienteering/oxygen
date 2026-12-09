@@ -183,7 +183,7 @@ test.describe("K13: the event's overprint sizes", () => {
   test("a save refused because the cloud cannot be reached (a venue box offline) shows the error and changes nothing", async ({ page }) => {
     await openEditor(page);
     const nameId = nameIdOf(page);
-    const SET = /\/trpc\/[^?]*course\.setOverprint/;
+    const SET = /\/trpc\/[^?]*course\.setOverprint(?![A-Za-z])/;
     try {
       await openSetting(page, nameId);
       await page.getByTestId("event-overprint-toggle").click();

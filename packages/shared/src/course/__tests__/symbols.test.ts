@@ -38,17 +38,23 @@ describe("courseSymbols (course-layer.md §3.1)", () => {
   // scale of 1:4 000 … (to 133% for 1:3 000)". The millimetres are the documents' figure labels (701 side, 703 and
   // 706 centre-line diameters, 705 width) and text (703 footprint 75 m / 24 m, 704 "Arial, 4.0 mm").
   it.each([
-    ["ISOM2017-2", 15000, { side: 6.0, circle: 5.0, finish: 6.0, line: 0.35, digit: 4.0 }, [15000, 10000, 7500, 5000]],
-    ["ISSprOM2019-2", 4000, { side: 7.0, circle: 6.0, finish: 7.0, line: 0.35, digit: 4.0 }, [4000, 3000]],
+    ["ISOM2017-2", 15000, { side: 6.0, circle: 5.0, finish: 6.0, finishInner: 4.0, line: 0.35, digit: 4.0 }, [15000, 10000, 7500, 5000]],
+    ["ISSprOM2019-2", 4000, { side: 7.0, circle: 6.0, finish: 7.0, finishInner: 5.0, line: 0.35, digit: 4.0 }, [4000, 3000]],
   ] as const)("the default sizes are the IOF documents', enlarged with the map: %s", (libraryId, reference, mm, scales) => {
     expect(getSymbolLibrary(libraryId).referenceScale).toBe(reference);
     const { index } = stack(libraryId);
-    // Within half a micrometre: the symbols are built in whole micrometres.
+    // Within half a micrometre (the symbols are built in whole micrometres); the start's corner radius, which
+    // the side is read from, within 5 µm.
     for (const scale of scales) {
       const f = reference / scale;
       const s = courseSymbols({ libraryId, documentFactor: f }, index, {});
       expect(s.circleRadiusUm, `703 at 1:${scale}`).toBeCloseTo((mm.circle * 1000 * f) / 2, 0);
       expect(s.finishRadiusUm, `706 at 1:${scale}`).toBeCloseTo((mm.finish * 1000 * f) / 2, 0);
+      // The inner ring of 706, centre line to centre line as the documents' "(CC)" says.
+      const rings = (s.symbols[s.idx.finish] as PointSymbol).glyph.parts.filter((p) => p.kind === "ring").map((p) => p.diameterUm! - p.widthUm!).sort((a, b) => a - b);
+      expect(rings).toHaveLength(2);
+      // A diameter and a width, each in whole micrometres: within one.
+      expect(Math.abs(rings[0] - mm.finishInner * 1000 * f), `706 inner at 1:${scale}`).toBeLessThanOrEqual(1);
       expect(s.startRadiusUm, `701 at 1:${scale}`).toBeCloseTo((mm.side * 1000 * f) / Math.sqrt(3), -1);
       expect(s.lineWidthUm, `705 at 1:${scale}`).toBeCloseTo(mm.line * 1000 * f, 0);
       expect(s.digitHeightUm, `704 at 1:${scale}`).toBeCloseTo(mm.digit * 1000 * f, 0);
