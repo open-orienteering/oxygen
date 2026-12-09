@@ -1393,7 +1393,8 @@ test.describe("K1: the Maps list", () => {
     try {
       const second = await f.sheet({ kind: "course", courseId: f.a.id, name: "K1 second" });
       await trpcCall("layout.setterMaps", { courseId: f.b.id, groups: 1 });
-      bare = (await trpcCall<{ seq: number }>("courseMap.create", { kind: "course", courseId: bareCourse.id, templateId: null, overrides: {}, objects: [] })).seq;
+      // An older map without a template: no procedure makes one (K7b), so the row is written.
+      bare = (await insertLegacySheet({ courseId: bareCourse.id, templateId: null })).seq;
 
       await page.goto(`/${nameId}/course-editor?course=${f.a.id}&mode=layout`);
       await editorReady(page);

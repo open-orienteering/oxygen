@@ -20,17 +20,26 @@ The same command also carries the club's old templates into the club's
 new template library ("The club's old templates" below). That half is
 safe from the release that carries it and does not wait for K7.
 
-> **Do not run it for real before the release that carries K7, both
-> halves (K7a, the web; K7b, the server).** The Layout mode of a build
-> before K7a edits legacy rows only: on a flattened database it shows
-> lifted furniture twice on screen and its saves are refused. From K7a
-> Layout mode edits a flattened map, but until K7b the server still
-> *makes* maps as legacy rows on the old template: one made after the
-> run draws furniture that was lifted for every course twice, in print
-> too, and `mapTemplate.delete` can still take a flat row's anchor. The
-> maps the run converted print right on any build that has the flatten.
-> Until K7b is in the image that serves the instance, only `--dry-run`
-> is safe for the maps. (`--club` alone touches no map and may run.)
+> **Run it right after the release that carries K7 is deployed, before
+> maps are made or edited.** K7 came in halves (K7a, the web; K7b, the
+> server) and the release carries both: Layout mode edits a flattened
+> map, every map the server makes has its own layout, and no procedure
+> writes or deletes an event's template any more, so no anchor is lost.
+> On an image from **before** that release only `--dry-run` is safe for
+> the maps: its Layout mode shows lifted furniture twice and refuses to
+> save a flattened map, and its creators make maps on the old template,
+> which draw lifted furniture twice in print too. (`--club` alone
+> touches no map and may run on any image that has it.)
+>
+> Why "right after": a map made between the deploy and the run is a map
+> with its own layout that has none of its template's logos, texts and
+> sizes (a new map takes the common page and nothing else,
+> `docs/course-layout.md` §6 "A new map's layout"). It prints, and the
+> run does not touch it; but on its paper the run can then no longer
+> lift the furniture for "every course": it lifts it for a list of the
+> courses that had it, and the new course stays without until someone
+> ticks it in *Drawn with*. The dry run says so (`shared set n:` names
+> the courses, where it would have said "every course").
 
 ## What the flatten does
 
@@ -147,7 +156,9 @@ On Cloud Run the database is reached through jobs
 `pnpm`.
 
 1. **Deploy the release** that carries K7 (K7a and K7b) and the flatten. Its migrations
-   only add tables and columns.
+   only add tables and columns. Deploy the cloud before any venue box is
+   updated or checked out again. Do steps 2 to 5 straight after, before
+   courses are exported or maps are made (the note at the top).
 2. **Preflight** (read-only):
 
    ```bash
@@ -209,8 +220,8 @@ On Cloud Run the database is reached through jobs
    from the console by accident.
 
    Add `--env LAYOUT_FLATTEN_CLUB=yes` (or `LAYOUT_FLATTEN_EVENT`) to
-   run that part only. On a release before K7b the club's part is the
-   only one to run for real:
+   run that part only. On an image from before K7 the club's part is
+   the only one to run for real:
    `--env LAYOUT_FLATTEN_CLUB=yes --env LAYOUT_FLATTEN_WRITE=yes`.
 
    Each event is one transaction. While it runs, the event's maps, its
@@ -264,7 +275,7 @@ layout-flatten dry run: 1 event, nothing written, 0 failed, 0 maps unreadable
 | `copied:` | A map keeps its template's objects as its own, with the reason | Nothing; the objects can be shared by hand later (*Drawn with*) |
 | `order changed:` | A copied map already drew shared objects; its template's objects are now above them | Look at that map's page after the run |
 | `left as it is:` | A map without a template, or one that cannot be read | A map without a template that "holds objects or overrides" is refused by the later guard: give it a layout or delete it |
-| `overprint sizes:` | The sizes became the event's, or the maps differ and each keeps its own, or the converted maps agree but a map that is left can still print without those sizes (as itself, or for a class with a stored scale or template), or the event had sizes already | Mixed sizes: a map that keeps its own says so in Layout mode's Paper section. Held for a left map: repair or delete that map; the sizes stay on the maps until the action that drops them (K7b) |
+| `overprint sizes:` | The sizes became the event's, or the maps differ and each keeps its own, or the converted maps agree but a map that is left can still print without those sizes (as itself, or for a class with a stored scale or template), or the event had sizes already | Mixed sizes: a map that keeps its own says so in Layout mode's Paper section. Held for a left map: repair or delete that map; the sizes stay on the maps until the action that drops them (K7c) |
 | `purple:` | A template had a purple of its own, which is not kept | Nothing: it never printed |
 | `class override stops applying:` | Classes that had their own print scale or template and print their course's maps (no map of their own for the course they run that can print) | Tell the organiser: the class prints its course's map. A course can have a second layout (Layout mode, *Add a second layout*, K7a) |
 | `images:` | The graphics the pages draw. One that is another event's or missing draws nothing today either | Replace the image in Layout mode if it matters |
@@ -306,6 +317,15 @@ the old image draws it as before. Shared page objects, an event's
 overprint sizes and edits made after the deploy are not seen by an image
 from before the row that added them (11 §5 risk 2).
 
+A map **made** after the deploy (K7b) has no old columns of its own: an
+image from before slice K reads it through its anchor, the auto
+template of the page it was made on. It then prints on that template's
+paper and scale as they were when the map was made (a later paper or
+scale change of the map is in its layout only), with that template's
+objects and sizes where it has any, a setter map with 6 mm description
+cells instead of 5 and without *Show names*. The map is not lost and
+prints right again on the new image.
+
 Rolling the *data* back (making a flat row legacy again) is not a
 command: restore the backup of step 3, or set `layout` to NULL on the
 rows and delete the `page_objects` rows the run made, by hand, which
@@ -322,8 +342,25 @@ from; a club graphic another template draws must stay).
 
 ## For the release note of the release that carries the flatten
 
-- The flatten is a manual step, run once after the deploy (the steps
-  above), before maps are edited.
+- The flatten is a manual step, run once right after the deploy (the
+  steps above), before maps are made or edited.
+- A new course's map, a new *All controls* map and new setter maps take
+  the event's most common course layout (paper, scale, margin, frame,
+  description block) and nothing else: logos and texts come from shared
+  page objects or a loaded template, symbol sizes from the event. A map
+  made between the deploy and the flatten therefore has neither its old
+  template's furniture nor its sizes, and makes the flatten lift that
+  paper's furniture for a list of courses instead of every course.
+- A new *All controls* or setter map draws page furniture only where a
+  shared page object ticks it; until now it took the busiest template's.
+- A new part of a course copies part 1's layout.
+- An event's templates can no longer be created, changed, copied or
+  deleted through the API (no screen did since the Layout mode change),
+  and a map's template cannot be removed.
+- *Recalculate* on an older *All controls* or setter map makes it the
+  map's own layout; on one without a template it is refused.
+- After a rollback to an image from before this release, a map made
+  since the deploy prints on its anchor template's values (above).
 - A class's stored print override stops applying (above); the dry run
   lists the classes.
 - A venue box is checked out again after the flatten on an image from
