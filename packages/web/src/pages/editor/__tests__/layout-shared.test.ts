@@ -1,6 +1,6 @@
 import { describe, expect, it } from "vitest";
 import type { CourseMapObject, SharedPageObject } from "@oxygen/shared";
-import { NO_OVERLAY, canShare, drawnOn, firstShareScope, leavesNoMap, sharedShown, withAllCourses, withCourse, withMapKind, withAdded, withPending, withRemoved, withReply, withoutPending, type DrawnOnRow } from "../layout/shared";
+import { NO_OVERLAY, canShare, drawnOn, firstShareScope, leavesNoMap, movableToPaper, sharedListed, sharedShown, withAllCourses, withCourse, withMapKind, withAdded, withPending, withRemoved, withReply, withoutPending, type DrawnOnRow } from "../layout/shared";
 
 const rect = (id: string, x = 10): CourseMapObject => ({ id, anchor: "page", kind: "rectangle", x, y: 20, width: 30, height: 10, fillMode: "none" }) as CourseMapObject;
 const row = (id: number, version: string, over: Partial<SharedPageObject> = {}): SharedPageObject => ({ id, object: rect(`o${id}`), scope: { courses: "all" }, paper: "A4-portrait", z: 0, version, ...over });
@@ -148,3 +148,67 @@ describe("Drawn with: a page object's scope from the panel's boxes (docs/course-
   });
 });
 
+
+describe("shared objects and the page's paper (docs/course-layout.md §3 \"Left on another paper\", K7c)", () => {
+  const land = "A4-landscape";
+
+  it("the page shows only the rows on its paper: after a paper change the old paper's rows leave at once", () => {
+    const read = [row(1, "10"), row(2, "11", { paper: land })];
+    expect(sharedShown(read, NO_OVERLAY, "k", 0, undefined, "A4-portrait").map((r) => r.id)).toEqual([1]);
+    expect(sharedShown(read, NO_OVERLAY, "k", 0, undefined, land).map((r) => r.id)).toEqual([2]);
+    // Without a paper (no snapshot yet) the read is shown as it is.
+    expect(sharedShown(read, NO_OVERLAY, "k").map((r) => r.id)).toEqual([1, 2]);
+  });
+
+  it("a moved row shows on the page it was moved to until the read has it, and leaves at once when the move is undone", () => {
+    const moved = row(5, "30", { paper: land, z: 2 });
+    let overlay = withAdded(NO_OVERLAY, moved, "k", 1000);
+    const read = [row(1, "10", { paper: land, z: 1 }), row(2, "11", { paper: land, z: 3 })];
+    expect(sharedShown(read, overlay, "k", 500, undefined, land).map((r) => r.id)).toEqual([1, 5, 2]);
+    // Undone: the reply has it on the old paper again, whether the read still has the moved row or not.
+    overlay = withReply(overlay, row(5, "31", { z: 2 }));
+    expect(sharedShown(read, overlay, "k", 500, undefined, land).map((r) => r.id)).toEqual([1, 2]);
+    expect(sharedShown([...read, moved], overlay, "k", 1500, undefined, land).map((r) => r.id)).toEqual([1, 2]);
+    // Moved again (the redo).
+    overlay = withAdded(overlay, row(5, "32", { paper: land, z: 2 }), "k", 2000);
+    expect(sharedShown(read, overlay, "k", 1500, undefined, land).map((r) => r.id)).toEqual([1, 5, 2]);
+  });
+
+  it("the event's rows as this client last wrote them: a newer reply replaces the list's row, a removed one is gone", () => {
+    const list = [row(1, "10"), row(2, "11"), row(3, "12")];
+    const overlay = withRemoved(withReply(withReply(NO_OVERLAY, row(1, "20", { paper: land })), row(2, "5", { paper: land })), 3);
+    expect(sharedListed(list, overlay).map((r) => [r.id, r.paper])).toEqual([[1, land], [2, "A4-portrait"]]);
+  });
+
+  describe("which objects Move to this paper offers", () => {
+    const paper = (p: string, orientation = "portrait") => ({ document: { paper: p, orientation, paperWidthMm: null, paperHeightMm: null } });
+    const map = (seq: number, over: Partial<DrawnOnRow> = {}): DrawnOnRow => ({ seq, name: `m${seq}`, kind: "course", courseId: seq, class: null, resolved: paper("A4"), ...over });
+    const shown = { seq: 1, map: { kind: "course", courseId: 1, classId: null }, paper: land };
+    const ids = (rows: SharedPageObject[]) => rows.map((r) => r.id);
+
+    it("an object the shown map's scope names, on a paper where no map draws it; the shown map counts at the page's paper, not the list's", () => {
+      const objects = [
+        row(1, "10", { scope: { courses: [1] } }),
+        row(2, "11", { scope: { courses: [2] } }),
+        row(3, "12", { scope: { courses: [1] }, paper: land }),
+      ];
+      // The list still has the shown map on the old paper (its paper change is not read back yet).
+      const rows = [map(1), map(2, { resolved: paper("A3") })];
+      expect(ids(movableToPaper(objects, shown, rows))).toEqual([1]);
+    });
+
+    it("not while another map in its scope is still on the old paper; a class's map, a course's setter map and a map without a layout never hold it", () => {
+      const all = [row(1, "10"), row(2, "11", { scope: { courses: [1] } })];
+      expect(ids(movableToPaper(all, shown, [map(1), map(2)]))).toEqual([2]);
+      expect(ids(movableToPaper(all, shown, [map(1), map(2, { resolved: paper("A4", "landscape") })]))).toEqual([1, 2]);
+      const never = [map(1), map(5, { courseId: 1, class: { seq: 7 } }), map(8, { kind: "setter", courseId: 1 }), map(9, { resolved: null })];
+      expect(ids(movableToPaper(all, shown, never))).toEqual([1, 2]);
+      // A second layout of the same course on the old paper still draws it.
+      expect(ids(movableToPaper(all, shown, [map(1), map(4, { courseId: 1 })]))).toEqual([]);
+    });
+
+    it("a map that never draws shared objects is offered nothing", () => {
+      expect(movableToPaper([row(1, "10")], { seq: 8, map: { kind: "setter", courseId: 1, classId: null }, paper: land }, [map(8, { kind: "setter", courseId: 1 })])).toEqual([]);
+    });
+  });
+});

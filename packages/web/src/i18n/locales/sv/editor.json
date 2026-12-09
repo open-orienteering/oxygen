@@ -778,6 +778,9 @@
   "layoutOwnSizesInfo": "Den här kartan har egna mått för banpåtryck från en äldre mall, så tävlingens mått gäller inte för den. Använd tävlingens mått tar bort dem.",
   "layoutOtherPaper_one": "{{count}} delat objekt ligger på ett annat papper och ritas inte på {{paper}}.",
   "layoutOtherPaper_other": "{{count}} delade objekt ligger på ett annat papper och ritas inte på {{paper}}.",
+  "layoutMoveShared_one": "Flytta {{count}} objekt till det här papperet",
+  "layoutMoveShared_other": "Flytta {{count}} objekt till det här papperet",
+  "layoutMoveSharedInfo": "Ett delat objekt ritas bara på kartor med det papper det gjordes på. När ingen karta finns kvar på det papperet kan det flyttas till den här kartans papper: det behåller sin plats på sidan, räknat från övre vänstra hörnet. Ctrl+Z flyttar tillbaka det.",
   "layoutBlockInfo": "Kontrollbeskrivningen som skrivs ut på sidan. Dra den på sidan för att flytta den.",
   "layoutOnPageInfo": "Objekten på sidan och sådant på den som behöver ses över före utskrift.",
   "layoutGraphics": "Grafik"

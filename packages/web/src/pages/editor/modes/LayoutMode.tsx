@@ -28,7 +28,7 @@ import { useCallback, useEffect, useMemo, useRef, useState, type ReactNode } fro
 import { useTranslation } from "react-i18next";
 import { defaultMapAppearance, pageObjectInScope, paperKeyOf, validateCourseMap, type CourseMapDocument, type CourseMapObject, type PageObjectScope, type SharedPageObject } from "@oxygen/shared";
 import { trpc } from "../../../lib/trpc";
-import { EditorConflict, UndoLost, UndoSkipped, type EditorWrites, type PageObjectShared, type PageObjectUnshared } from "../../../lib/editor/write-client";
+import { EditorConflict, UndoLost, UndoSkipped, type EditorWrites, type PageObjectShared, type PageObjectUnshared, type PageObjectsMoved } from "../../../lib/editor/write-client";
 import type { EventClient } from "../../../lib/trpc";
 import type { MapViewerEditorProps, ToolPointer } from "../../../components/MapViewer";
 import { descriptionRect, gridSnap, pageBounds, pathFromView, pathRule, toPage, type SheetGeometry } from "../../../lib/editor/layout";
@@ -46,7 +46,7 @@ import { GraphicsSection, LayoutRail } from "../layout/LayoutRail";
 import { NoSheetActions, SheetActions, UseEventSizes } from "../layout/SheetActions";
 import { SetterSection } from "../layout/SetterSection";
 import { useCapabilities } from "../../../context/CapabilitiesContext";
-import { NO_OVERLAY, canShare, drawnOn, leavesNoMap, sharedShown, withAdded, withPending, withRemoved, withReply, withoutPending, type ScopeMap, type SharedOverlay } from "../layout/shared";
+import { NO_OVERLAY, canShare, drawnOn, leavesNoMap, movableToPaper, sharedListed, sharedShown, withAdded, withPending, withRemoved, withReply, withoutPending, type ScopeMap, type SharedOverlay } from "../layout/shared";
 import { drawnObjects, duplicatePageObject, geometryOf, layoutRequestOf, onOtherPaper, pastePageObject, pathObject, placeObject, sheetKeyOf, snapshotOf, styleChangeOf, transformPathOf, withObjects, written, type EditorSheet, type PathTransform, type LayoutSnapshot } from "../layout/model";
 
 type Pt = { x: number; y: number };
@@ -206,10 +206,12 @@ export function useLayoutMode(a: LayoutModeArgs): LayoutMode {
     const row = sheetSeq === null ? undefined : (sheets.data ?? []).find((r) => r.seq === sheetSeq);
     return row ? { kind: row.kind, courseId: row.courseId, classId: row.class?.seq ?? null } : null;
   }, [sheets.data, sheetSeq]);
-  /** The shared rows the page has: what a commit is built on. */
+  /** The page's paper as the snapshot has it: a paper change shows before its write and the next read. */
+  const pagePaper = snap ? paperKeyOf(snap.layout) : null;
+  /** The shared rows the page has: what a commit is built on. Only the rows on the page's paper (K7c). */
   const sharedStored = useMemo(
-    () => (data ? sharedShown(data.sharedObjects, overlay, key, query.dataUpdatedAt, scopeMap ?? undefined) : []),
-    [data, overlay, key, query.dataUpdatedAt, scopeMap],
+    () => (data ? sharedShown(data.sharedObjects, overlay, key, query.dataUpdatedAt, scopeMap ?? undefined, pagePaper ?? undefined) : []),
+    [data, overlay, key, query.dataUpdatedAt, scopeMap, pagePaper],
   );
   /**
    * A share or an unshare is in flight (K6b): no gesture, field or key of the page writes until it has answered (a
@@ -396,6 +398,75 @@ export function useLayoutMode(a: LayoutModeArgs): LayoutMode {
     if ((await run(remove)) === undefined) return;
     record(remake, remove);
   }, [data, key, writes, sharedWritten, run, record, setOverlay, frozen]);
+
+  // ─── Left on another paper (K7c, §3; research 11 §7 Q12) ─────────────────
+  // The shared objects that name this map and are on another paper are not drawn on it.
+  const pageObjects = trpc.pageObject.list.useQuery(undefined, { enabled: a.enabled });
+  // Their tokens too: a move names rows the shown map's read does not have (D6, the server's token check).
+  useEffect(() => {
+    for (const r of pageObjects.data ?? []) versions.seed("pageObject", r.id, r.version);
+  }, [pageObjects.data, versions]);
+  /** The event's shared rows as this client last wrote them: a move shows in the count before the list is read again. */
+  const sharedList = useMemo(() => (pageObjects.data ? sharedListed(pageObjects.data, overlay) : null), [pageObjects.data, overlay]);
+  const otherPaper = useMemo(
+    () => (scopeMap && snap && sharedList ? onOtherPaper(sharedList.filter((o) => pageObjectInScope(o.scope, scopeMap)), snap.layout) : 0),
+    [scopeMap, snap, sharedList],
+  );
+  /** The ones *Move to this paper* offers: no map draws them where they are (the server checks each again). */
+  const movable = useMemo(
+    () => (scopeMap && sheetSeq !== null && pagePaper && sharedList && sheets.data ? movableToPaper(sharedList, { seq: sheetSeq, map: scopeMap, paper: pagePaper }, sheets.data) : []),
+    [scopeMap, sheetSeq, pagePaper, sharedList, sheets.data],
+  );
+  const [movingToPaper, setMovingToPaper] = useState(false);
+  const movingToPaperRef = useRef(false);
+  /**
+   * *Move to this paper*: one `pageObject.moveToPaper` for every offered row, behind the sheet's writes (a paper
+   * change in flight is stored first). The map's row is not written and the page is not held. One undo entry of
+   * its own: `pageObject.moveBack` puts each row on the paper it was on.
+   */
+  const moveShared = useCallback(async () => {
+    if (sheetSeq === null || frozen || movingToPaperRef.current || movable.length === 0) return;
+    const map = sheetSeq, pageKey = key, ids = movable.map((r) => r.id);
+    let from: { id: number; paper: string }[] = [];
+    const forward = async () => {
+      let res: PageObjectsMoved;
+      try {
+        res = await writes.movePageObjects(map, ids);
+      } catch (e) {
+        // Refused whole: another setter changed one of them, or a map draws one again. Read again.
+        sharedWritten();
+        throw e;
+      }
+      from = res.moved.map((m) => ({ id: m.object.id, paper: m.from }));
+      const at = Date.now();
+      setOverlay((o) => res.moved.reduce((acc, m) => withAdded(acc, m.object, pageKey, at), o));
+      sharedWritten();
+      return true;
+    };
+    const back = async () => {
+      let res: PageObjectsMoved;
+      try {
+        res = await writes.movePageObjectsBack(from);
+      } catch (e) {
+        sharedWritten();
+        throw e;
+      }
+      setOverlay((o) => res.moved.reduce((acc, m) => withReply(acc, m.object), o));
+      sharedWritten();
+      return true;
+    };
+    movingToPaperRef.current = true;
+    setMovingToPaper(true);
+    let ok: boolean | undefined;
+    try {
+      ok = await run(forward);
+    } finally {
+      movingToPaperRef.current = false;
+      setMovingToPaper(false);
+    }
+    if (ok === undefined) return;
+    record(back, forward);
+  }, [sheetSeq, frozen, movable, key, writes, run, record, setOverlay, sharedWritten]);
 
   // ─── Drawn with (K6b, §3): share, unshare, the scope ─────────────────────
   /** The page after a share: the object is a row, and no longer one of the map's own (`own`: the snapshot without it). */
@@ -839,7 +910,6 @@ export function useLayoutMode(a: LayoutModeArgs): LayoutMode {
    * scope would leave the object on no map of its paper (the box is disabled).
    */
   const ownSelected = selection?.kind === "object" ? selectedObject : null;
-  const pagePaper = snap ? paperKeyOf(snap.layout) : null;
   const listRows = sheets.data;
   const drawnWith = useMemo(() => {
     if (!scopeMap || !canShare(scopeMap) || !canEdit || !pagePaper) return null;
@@ -894,12 +964,6 @@ export function useLayoutMode(a: LayoutModeArgs): LayoutMode {
   const pickAllControls = useCallback(() => { setWanted({ key: ALL_CONTROLS_KEY }); }, []);
   const mapsReady = listReady && !wanted;
   const maps = useMemo(() => ({ groups, shown: shownEntry, ready: mapsReady, pick: pickEntry }), [groups, shownEntry, mapsReady, pickEntry]);
-  // Q12 (research 11 §7): the shared objects that name this map and are on another paper are not drawn on it.
-  const pageObjects = trpc.pageObject.list.useQuery(undefined, { enabled: a.enabled });
-  const otherPaper = useMemo(
-    () => (scopeMap && snap && pageObjects.data ? onOtherPaper(pageObjects.data.filter((o) => pageObjectInScope(o.scope, scopeMap)), snap.layout) : 0),
-    [scopeMap, snap, pageObjects.data],
-  );
   const setterScope = setterScopeOfEntry(shownEntry);
 
   const rail = <LayoutRail tool={tool} onTool={(w) => onTool(w)} snapping={snapping} onSnapping={() => setSnapping((v) => !v)} imageEnabled={!!a.nameId} disabled={frozen} />;
@@ -924,6 +988,7 @@ export function useLayoutMode(a: LayoutModeArgs): LayoutMode {
       drawnWith={drawnWith}
       onDrawnWith={onDrawnWith}
       otherPaper={otherPaper}
+      moveShared={canEdit && !frozen && movable.length > 0 ? { count: movable.length, busy: movingToPaper, run: () => void moveShared() } : null}
       issues={issues}
       coarse={coarse}
       tool={tool}

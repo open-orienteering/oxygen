@@ -99,6 +99,8 @@ export function LayoutInspector(p: {
   sheetActions: ReactNode;
   /** *Use the event's sizes* (K7c), shown under the own-sizes line; null without `courses.edit`. */
   ownSizesAction: ReactNode;
+  /** *Move to this paper* (K7c): how many of the objects on another paper no map draws there, or null when none (or no right to move them). */
+  moveShared: { count: number; busy: boolean; run: () => void } | null;
   canEdit: boolean;
   /** An old class row (K14, §6 "Old class rows"): the Paper section only, with what the row is and *Delete*. */
   frozen?: boolean;
@@ -156,7 +158,7 @@ export function LayoutInspector(p: {
     <>
       {/* Paper: the map's own page (K7a). A change of paper or orientation puts the frame and the block on the new page's standard spots. */}
       <InspectorSection title={t("layoutPaper")} testId="editor-layout-sheet" aside={paperLine}
-        info={<><p>{t("layoutPaperInfo")}</p>{overprintInfo}{ownSizes && <p data-testid="editor-layout-own-sizes-info">{t("layoutOwnSizesInfo")}</p>}</>}>
+        info={<><p>{t("layoutPaperInfo")}</p>{overprintInfo}{ownSizes && <p data-testid="editor-layout-own-sizes-info">{t("layoutOwnSizesInfo")}</p>}{p.otherPaper > 0 && <p data-testid="editor-layout-other-paper-info">{t("layoutMoveSharedInfo")}</p>}</>}>
         <div className="px-2.5 pb-2 space-y-1.5" {...scope}>
           {p.sheetActions}
           <label className="flex items-center justify-between gap-2 text-[11px] text-slate-500">
@@ -202,6 +204,14 @@ export function LayoutInspector(p: {
             <p data-testid="editor-layout-other-paper" data-count={p.otherPaper} className="text-[11px] text-amber-700">
               {t("layoutOtherPaper", { count: p.otherPaper, paper: paperLine })}
             </p>
+          )}
+          {/* Q12 (K7c): the ones no map draws where they are; one write, one undo entry, no confirm. */}
+          {p.otherPaper > 0 && p.moveShared && (
+            <button type="button" data-testid="editor-layout-move-shared" data-count={p.moveShared.count} disabled={p.moveShared.busy}
+              onClick={p.moveShared.run}
+              className="block text-left text-[11px] text-purple-700 hover:underline cursor-pointer disabled:opacity-50">
+              {t("layoutMoveShared", { count: p.moveShared.count, paper: paperLine })}
+            </button>
           )}
         </div>
       </InspectorSection>
