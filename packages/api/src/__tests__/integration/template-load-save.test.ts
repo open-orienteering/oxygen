@@ -11,6 +11,7 @@ import sharp from "sharp";
 import { afterAll, beforeAll, beforeEach, describe, expect, it } from "vitest";
 import { ALL_CAPABILITIES, type CourseMapLayout, type CourseMapObject, type PageObjectScope, type PageTemplate, courseMapLayoutSchema, defaultMapAppearance } from "@oxygen/shared";
 import { buildPrintJob } from "../../course-maps/routes.js";
+import { Prisma } from "../../generated/prisma/client.js";
 import { applyEventMap } from "../../event-map.js";
 import { clearEventDocumentCaches } from "../../map-store/event-document.js";
 import { acquireLease } from "../../sync/lease.js";
@@ -105,7 +106,8 @@ beforeAll(async () => {
   logo = Number((await graphic(ctx.eventId, "logo")).id);
   const clubPng = await sharp({ create: { width: 2, height: 2, channels: 4, background: `#${suffix.slice(2, 8)}` } }).png().toBuffer();
   clubLogo = Number((await graphic(null, "club logo", clubPng)).id);
-  foreign = Number((await graphic(other.eventId, "another event's")).id);
+  const foreignPng = await sharp({ create: { width: 5, height: 1, channels: 4, background: "#0000ff" } }).png().toBuffer();
+  foreign = Number((await graphic(other.eventId, "another event's", foreignPng)).id);
   const mk = (codes: string, xpos: number, ypos: number, extra: Record<string, unknown> = {}) => db.control.create({ data: { eventId: ctx.eventId, codes, xpos, ypos, ...extra } });
   const c31 = await mk("31", -80, 0);
   const c32 = await mk("32", -60, 15);
@@ -143,8 +145,8 @@ describe("`layout.saveAsTemplate` (K8b)", () => {
     expect(template).toMatchObject({ ref: { source: "club" }, name: named("from blue"), paper: A4 });
     expect(template.template).toEqual({
       paper: "A4", orientation: "portrait",
-      // The shared object the map draws first, then the template's and the map's own: the order they are drawn in.
-      objects: [expect.objectContaining({ text: "shared" }), expect.objectContaining({ id: "title" }), expect.objectContaining({ id: "own" })],
+      // The order a legacy row draws them in: its template's objects, the shared one, its own.
+      objects: [expect.objectContaining({ id: "title" }), expect.objectContaining({ text: "shared" }), expect.objectContaining({ id: "own" })],
       description: { x: 150, y: 12, cellSizeMm: 5 }, mapFrame: settings.mapFrame, printMarginMm: 3,
     });
     const stored = await ctx.db.clubPageTemplate.findUniqueOrThrow({ where: { id: template.ref.id } });
@@ -153,6 +155,8 @@ describe("`layout.saveAsTemplate` (K8b)", () => {
     // The map is not written: it is still a legacy row with its token.
     expect((await rowOf(sheet.blue)).layout).toBeNull();
     expect((await caller.clubTemplate.list()).some((i) => i.name === named("from blue"))).toBe(true);
+    // What is stored is what the map prints, object for object.
+    expect(texts(template.template.objects)).toEqual(texts(await drawnOn(sheet.blue)));
   });
 
   it("copies the event's graphics into the club's, once: the template names the copy; a graphic that is gone is left out and counted", async () => {
@@ -170,7 +174,7 @@ describe("`layout.saveAsTemplate` (K8b)", () => {
     expect(images[0]).not.toBe(logo);
     // The event's own graphic and the map are untouched; another event's graphic was never read into the club's.
     expect((await ctx.db.graphic.findUniqueOrThrow({ where: { id: BigInt(logo) } })).eventId).toBe(ctx.eventId);
-    expect(await ctx.db.graphic.count({ where: { eventId: null, sizeBytes: png.length, name: named("another event's") } })).toBe(0);
+    expect(await ctx.db.graphic.count({ where: { eventId: null, name: named("another event's") } })).toBe(0);
     // Saved again: the club graphic with the same bytes stands for it, no second copy.
     const second = await caller.layout.saveAsTemplate({ map: sheet.red, name: named("with logo again") });
     expect(second.promoted).toBe(0);
@@ -194,7 +198,14 @@ describe("`layout.saveAsTemplate` (K8b)", () => {
     expect(replaced.template.template.objects.some((o) => o.kind === "image")).toBe(true);
     expect(await ctx.db.clubPageTemplate.count({ where: { name: named("taken") } })).toBe(0);
 
+    // `replace` under a name another template holds is the same conflict, and changes neither.
+    const second = await caller.layout.saveAsTemplate({ map: sheet.blue, name: named("second") });
+    await expect(caller.layout.saveAsTemplate({ map: sheet.red, name: named("taken, renamed"), replace: second.template.ref.id })).rejects.toMatchObject({ code: "CONFLICT" });
+    expect((await ctx.db.clubPageTemplate.findUniqueOrThrow({ where: { id: second.template.ref.id } })).payload).toEqual(second.template.template);
     await expect(caller.layout.saveAsTemplate({ map: sheet.red, name: named("x"), replace: "018f0000-0000-7000-8000-000000000000" })).rejects.toMatchObject({ code: "NOT_FOUND" });
+    // A map whose stored layout does not parse is refused by name, not answered as a server error.
+    await ctx.db.courseMap.update({ where: { id: (await rowOf(sheet.bluePart)).id }, data: { overrides: { printScale: "big" } } });
+    await expect(caller.layout.saveAsTemplate({ map: sheet.bluePart, name: named("x") })).rejects.toMatchObject({ code: "PRECONDITION_FAILED", message: expect.stringContaining("Blå del 2") });
     await expect(caller.layout.saveAsTemplate({ map: 99_999, name: named("x") })).rejects.toMatchObject({ code: "NOT_FOUND" });
     await expect(caller.layout.saveAsTemplate({ map: sheet.bare, name: named("x") })).rejects.toMatchObject({ code: "PRECONDITION_FAILED" });
     await expect(caller.layout.saveAsTemplate({ map: sheet.blue, name: "   " })).rejects.toMatchObject({ code: "BAD_REQUEST" });
@@ -281,15 +292,42 @@ describe("`layout.loadTemplate` onto one map (K8b)", () => {
     expect(await rowOf(sheet.red)).toEqual(before);
     const res = await caller.layout.loadTemplate({ template: a3, target: { map: sheet.red }, mode: "add", changePaper: true });
     expect(res).toMatchObject({ maps: [{ id: sheet.red }], sharedKept: 0 });
-    // The map without a layout of the same course is named, not written.
-    expect(res.skipped).toEqual([{ id: sheet.bare, name: "Utan mall", paper: null, reason: "noLayout" }]);
+    // Another map of the same part (a second layout, here one without a layout) is not the load's: neither written nor named.
+    expect(res.skipped).toEqual([]);
     expect(await layoutOf(sheet.red)).toMatchObject({ paper: "A3", orientation: "landscape", mapFrame: { x: 3, y: 3, width: 414, height: 291 }, description: { visible: false, x: 420 - 3 - 48, y: 7, cellSizeMm: 5 } });
     expect(texts(await drawnOn(sheet.red))).toEqual(["{course}", "{scale}", "{event}"]);
-    // A part on another paper than the named map keeps its own.
-    await ctx.db.courseMap.update({ where: { id: (await rowOf(sheet.bluePart)).id }, data: { templateId: (await ctx.db.mapTemplate.findFirstOrThrow({ where: { eventId: ctx.eventId, name: "A3" } })).id } });
-    const blueLoad = await caller.layout.loadTemplate({ template: await club("a4 again", furniture()), target: { map: sheet.blue }, mode: "add" });
-    expect(blueLoad.maps.map((m) => m.id)).toEqual([sheet.blue]);
-    expect(blueLoad.skipped).toEqual([{ id: sheet.bluePart, name: "Blå del 2", paper: "A3-landscape", reason: "paper" }]);
+  });
+
+  it("the parts of a course are loaded together (Q10), a second layout of a part is not; a part on another paper needs the confirm too", async () => {
+    const a4 = await ctx.db.mapTemplate.findFirstOrThrow({ where: { eventId: ctx.eventId, name: "A4 with a title" } });
+    const a3 = await ctx.db.mapTemplate.findFirstOrThrow({ where: { eventId: ctx.eventId, name: "A3" } });
+    const second = await ctx.db.courseMap.create({ data: { eventId: ctx.eventId, templateId: a4.id, name: "Blå, andra", kind: "course", courseId: blue.id, sortOrder: 3, objects: [rect("second")] as never } });
+    const secondPart = await ctx.db.courseMap.create({ data: { eventId: ctx.eventId, templateId: a4.id, name: "Blå del 2, andra", kind: "course", courseId: blue.id, sectionIndex: 1, sortOrder: 3 } });
+    const template = await club("parts", furniture());
+    // The first layout of part 1 takes the first layout of part 2 with it, and leaves both second layouts alone.
+    const first = await caller.layout.loadTemplate({ template, target: { map: sheet.blue }, mode: "replace" });
+    expect(first.maps.map((m) => m.id).sort()).toEqual([sheet.blue, sheet.bluePart].sort());
+    expect(first.skipped).toEqual([]);
+    expect((await rowOf(second.seq)).layout).toBeNull();
+    expect((await rowOf(secondPart.seq)).layout).toBeNull();
+    // Named by its second layout, a part takes the other part's second layout.
+    const seconds = await caller.layout.loadTemplate({ template, target: { map: secondPart.seq }, mode: "add" });
+    expect(seconds.maps.map((m) => m.id).sort()).toEqual([second.seq, secondPart.seq].sort());
+    expect(texts((await layoutOf(second.seq)).objects)).toEqual(["{course}", "{scale}", "{event}", "second"]);
+    expect(await ownIds(sheet.blue)).toHaveLength(2);
+    // A part on another paper than the template's: refused naming it, and with the confirm it changes paper with the rest.
+    await ctx.db.courseMap.update({ where: { id: (await rowOf(sheet.bluePart)).id }, data: { layout: Prisma.DbNull, templateId: a3.id } });
+    const before = await rowOf(sheet.blue);
+    await expect(caller.layout.loadTemplate({ template, target: { map: sheet.blue }, mode: "add" })).rejects.toMatchObject({ code: "PRECONDITION_FAILED", message: expect.stringContaining('"Blå del 2" is on A3-landscape') });
+    expect(await rowOf(sheet.blue)).toEqual(before);
+    const both = await caller.layout.loadTemplate({ template, target: { map: sheet.blue }, mode: "add", changePaper: true });
+    expect(both.maps.map((m) => m.id).sort()).toEqual([sheet.blue, sheet.bluePart].sort());
+    expect(await layoutOf(sheet.bluePart)).toMatchObject({ paper: "A4", orientation: "portrait" });
+    // A part without a layout, or with one that does not parse, is named and the rest is loaded.
+    await ctx.db.courseMap.update({ where: { id: (await rowOf(sheet.bluePart)).id }, data: { layout: Prisma.DbNull, overrides: { printScale: "big" } } });
+    const partly = await caller.layout.loadTemplate({ template, target: { map: sheet.blue }, mode: "add" });
+    expect(partly.maps.map((m) => m.id)).toEqual([sheet.blue]);
+    expect(partly.skipped).toEqual([{ id: sheet.bluePart, name: "Blå del 2", paper: null, reason: "unreadable" }]);
   });
 
   it("a built-in and an old club template load; All controls and a setter map take one, Show names kept", async () => {
@@ -317,7 +355,8 @@ describe("`layout.loadTemplate` onto one map (K8b)", () => {
   it("refusals write nothing: a stale token, an old class row, a map without a layout, an unknown template or map", async () => {
     const template = await club("refused", furniture());
     const before = await rowOf(sheet.blue);
-    await expect(caller.layout.loadTemplate({ template, target: { map: sheet.blue, mapBaseVersion: "1" }, mode: "add" })).rejects.toMatchObject({ code: "CONFLICT" });
+    const stale = await caller.layout.loadTemplate({ template, target: { map: sheet.blue, mapBaseVersion: "1" }, mode: "add" }).catch((e: unknown) => e as { code: string; cause: { data: unknown } });
+    expect(stale).toMatchObject({ code: "CONFLICT", cause: { data: { kind: "sheet", id: sheet.blue, version: before.version.toString() } } });
     await expect(caller.layout.loadTemplate({ template, target: { map: sheet.classOwn }, mode: "add" })).rejects.toMatchObject({ code: "PRECONDITION_FAILED", message: expect.stringContaining("old class layout") });
     await expect(caller.layout.loadTemplate({ template, target: { map: sheet.bare }, mode: "add" })).rejects.toMatchObject({ code: "PRECONDITION_FAILED" });
     await expect(caller.layout.loadTemplate({ template: { source: "club", id: "018f0000-0000-7000-8000-000000000000" }, target: { map: sheet.blue }, mode: "add" })).rejects.toMatchObject({ code: "NOT_FOUND" });
@@ -388,6 +427,29 @@ describe("`layout.loadTemplate` onto all courses (K8b)", () => {
     expect(texts(await drawnOn(sheet.all))).toEqual(["{event}", "courses and all controls"]);
     // The map on A3 still draws its shared object and its own page.
     expect(texts(await drawnOn(sheet.green))).toEqual(["on A3"]);
+  });
+
+  it("a load that changes nothing prints the sheet it printed; loaded again onto maps that have their own layout it adds a second set; an unreadable map is named", async () => {
+    await shared(text("a3", "on A3"), { courses: "all" }, { paper: "A3-landscape" });
+    const event = await ctx.db.event.findUniqueOrThrow({ where: { id: ctx.eventId } });
+    const sheetOf = async (seq: number) => JSON.stringify((await buildPrintJob(ctx.db, event, { maps: String(seq) }, { graphicBytes: false })).job.sheets[0]);
+    // Grön's template has no objects, and this template brings none and no frame: only the row's form changes.
+    const before = await sheetOf(sheet.green);
+    const empty = await club("empty a3", { paper: "A3", orientation: "landscape", objects: [] });
+    const res = await caller.layout.loadTemplate({ template: empty, target: { courses: "all" }, mode: "add" });
+    expect(res.maps.map((m) => m.id)).toEqual([sheet.green]);
+    expect(res).toMatchObject({ shared: [], sharedKept: 1 });
+    expect((await rowOf(sheet.green)).layout).not.toBeNull();
+    expect(await sheetOf(sheet.green)).toBe(before);
+
+    const set = await club("a set", furniture());
+    await ctx.db.courseMap.update({ where: { id: (await rowOf(sheet.bluePart)).id }, data: { overrides: { printScale: "big" } } });
+    const first = await caller.layout.loadTemplate({ template: set, target: { courses: "all" }, mode: "add" });
+    expect(first.skipped).toContainEqual({ id: sheet.bluePart, name: "Blå del 2", paper: null, reason: "unreadable" });
+    const again = await caller.layout.loadTemplate({ template: set, target: { courses: "all" }, mode: "add" });
+    expect(again.maps.map((m) => m.id).sort()).toEqual([sheet.blue, sheet.red].sort());
+    expect(again).toMatchObject({ sharedKept: 2 });
+    expect(texts(await drawnOn(sheet.red))).toEqual(["{course}", "{scale}", "{course}", "{scale}", "{event}"]);
   });
 
   it("with no course map on the template's paper nothing is made or removed", async () => {

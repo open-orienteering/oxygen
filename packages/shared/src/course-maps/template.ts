@@ -232,14 +232,16 @@ export function applyPageTemplate(layout: CourseMapLayout, t: PageTemplate, opts
 
 /**
  * A map's page as a template (K8b; docs/course-layout.md §9 "Saving a map as a template"): the paper, the
- * frame, the margin, the block's spot and cell size, and the objects the map draws: the shared page objects
- * first, then its own, which is the order they are drawn in (Q11). Left out: the print scale, the overprint
- * sizes and whether the block is shown. An object id that occurs twice (a shared object and an own one may
- * share one) is made unique; the graphics of images are the caller's to check.
+ * frame, the margin, the block's spot and cell size, and the objects the map draws, in the order it draws them:
+ * the shared page objects, then its own (Q11). On a legacy row the template's objects are drawn *under* the
+ * shared ones (11 §5 "Draw order on a legacy row"): `under` is how many of the layout's first objects those are
+ * (0 for a map with its own layout). Left out: the print scale, the overprint sizes and whether the block is
+ * shown. An object id that occurs twice (a shared object and an own one may share one) is made unique; the
+ * graphics of images are the caller's to check.
  */
-export function pageTemplateOfSheet(layout: CourseMapLayout, shared: readonly CourseMapObject[]): PageTemplate {
+export function pageTemplateOfSheet(layout: CourseMapLayout, shared: readonly CourseMapObject[], under = 0): PageTemplate {
   const seen = new Set<string>();
-  const objects = [...shared, ...layout.objects].map((o) => {
+  const objects = [...layout.objects.slice(0, under), ...shared, ...layout.objects.slice(under)].map((o) => {
     let id = o.id;
     for (let n = 2; seen.has(id); n += 1) id = `${o.id}-${n}`;
     seen.add(id);

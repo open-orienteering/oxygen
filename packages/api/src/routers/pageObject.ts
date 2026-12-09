@@ -34,7 +34,7 @@ import { parseMap } from "./courseMap.js";
 
 const seqSchema = z.number().int().positive();
 const scopeWireSchema = pageObjectScopeSchemaOf(seqSchema);
-const Z_MAX = 1_000_000;
+export const Z_MAX = 1_000_000;
 const zSchema = z.number().int().min(-Z_MAX).max(Z_MAX);
 const objectsSchema = z.array(courseMapObjectSchema);
 const json = (v: unknown) => v as Prisma.InputJsonValue;

@@ -1647,8 +1647,9 @@ class row. The map is not written.
 
 - **What is stored** (`pageTemplateOfSheet`): the map's paper, frame,
   margin, the block's spot and cell size, and the page objects the map
-  draws: the shared ones first, then its own, the order they are drawn
-  in (a legacy row's own are its template's and then the row's). Text
+  draws, in the order it draws them: the shared ones, then its own; on
+  a legacy row its template's objects, the shared ones, then the row's
+  own (`11-layout-model.md` §5 "Draw order on a legacy row"). Text
   placeholders are stored as placeholders. An object id that occurs
   twice is made unique. Not stored: the print scale, the overprint
   sizes, whether the block is shown.
@@ -1656,16 +1657,18 @@ class row. The map is not written.
   An image of one of *this event's* graphics names a club graphic
   after the save: a copy made for it (`promoted` counts the copies; the
   copy has the graphic's name), or a club graphic that already has the
-  same bytes, so saving twice makes one copy. An image whose graphic is
-  neither (gone, or another event's) is left out and counted in
-  `skippedImages`. No other event's graphic is read.
+  same bytes, so saving twice makes one copy (two saves at the same
+  moment can make two). An image whose graphic is neither (gone, or
+  another event's) is left out and counted in `skippedImages`. No other
+  event's graphic is read. The copies are made in the save's
+  transaction, which has a minute.
 - The name and the size follow the library's rules (§ "The library"): a
   taken name is a `CONFLICT`, and nothing of the save stays (no copied
   graphic either).
 - `replace` (a club template's id) stores the page over that template,
   with the name given; an unknown id is `NOT_FOUND`.
-- A map without a layout to read (a legacy row without a template) is
-  `PRECONDITION_FAILED`.
+- A map without a layout to read (a legacy row without a template), or
+  whose stored layout does not parse, is `PRECONDITION_FAILED`.
 
 ### Loading a template
 
@@ -1693,9 +1696,13 @@ sharedKept, skipped, skippedImages }`.
   template's objects and then the row's own, become the map's layout;
   its legacy columns stay as an anchor and are no longer read,
   `course-maps.md` "A map's own layout"). It prints what it printed,
-  with one difference: a template's objects are then the map's own and
-  are drawn above the shared page objects, not below them. Show names
-  of a setter map moves to `props` as on a whole-layout save.
+  with two differences that come with a row's own layout: a template's
+  objects are then the map's own and are drawn above the shared page
+  objects, not below them; and a class's stored print override (retired
+  in K14, §6) no longer applies to the map, so such a class prints the
+  map's own scale. Show names of a setter map moves to `props` as on a
+  whole-layout save. A map with its own layout whose old template row
+  is gone is loaded all the same (a whole-layout save refuses it).
 - Nothing remembers which template a map was loaded from, and a load
   can be repeated: `add` twice gives the objects twice.
 - **Images**: an image of a club graphic or of this event's own
@@ -1706,22 +1713,32 @@ sharedKept, skipped, skippedImages }`.
 **`target: { map, mapBaseVersion? }`: one map** (*Use on A*). The
 template's objects become the map's own, each with a new id: under the
 map's own objects with `add`, alone with `replace`. Shared page objects
-are not touched: `sharedKept` says how many the map still draws.
+are not touched. `sharedKept` is the number of shared page objects the
+written maps draw after the load: on the same paper those they drew
+before, after a change of paper those of the new paper (the old paper's
+are no longer drawn on the map, §3).
 
-- The load also goes into the **other maps of the same course that are
-  on the same paper** as the named one (the parts of a map exchange,
-  Q10; a second layout on the same paper). A map of the course on
-  another paper, or without a layout, is left alone and named in
-  `skipped`. An old class row is never one of them.
-- A template for **another paper** than the named map's is refused
-  (`PRECONDITION_FAILED`, naming both papers) unless `changePaper` is
-  `true`: the screen confirms first (Q2). After it the map's shared
-  page objects of the old paper are not drawn on it (§3).
+- The load also goes into **the same layout of the course's other
+  parts** (Q10: "*Use on A* applies to every part"): of each other part
+  of a map exchange, the row at the named row's place among its own
+  part's rows (by sort order, then seq). So the first layout of part 1
+  takes the first layout of part 2, and a second layout of a part
+  (decision 11) is loaded only with the second layouts. An old class row
+  is never one of them. A part without a layout, or with one that does
+  not parse, is left alone and named in `skipped` (`noLayout`,
+  `unreadable`).
+- When the named map or any of those parts is on **another paper** than
+  the template's, the load is refused (`PRECONDITION_FAILED`, naming the
+  maps and their papers) unless `changePaper` is `true`: the screen
+  confirms first (Q2). With it every one of them takes the template's
+  paper.
 - A stale `mapBaseVersion` is the sheet's version `CONFLICT`
   (`kind: "sheet"`), as `saveLayout`'s. An old class row is
-  `PRECONDITION_FAILED` (§6), a legacy row without a template too.
+  `PRECONDITION_FAILED` (§6), a legacy row without a template and a
+  stored layout that does not parse too.
 - All controls and an event's setter map are loaded this way, one at a
-  time.
+  time. A setter map of one course and the map of a removed course are
+  not refused (K11 freezes the first).
 
 **`target: { courses: "all" }`: every course** (*Use on all courses*).
 Every course map on the template's paper gets the margin, the frame and
@@ -1731,14 +1748,17 @@ shared page objects** drawn on every course (`scope { courses: "all"
 not a copy per course (decision 6), so a course added later draws them
 too.
 
-- Targets are the maps of kind `course` of courses that are not
-  removed, old class rows excepted. All controls and setter maps are
-  not courses (Q6): they keep what they have. A course without a map is
-  not given one.
+- Targets are the maps of kind `course` whose course is not removed,
+  old class rows excepted: the maps a shared object with `courses:
+  "all"` is drawn on, every layout and part of a course among them (and
+  a map on a variant's own course row, should one exist). All controls
+  and setter maps are not courses (Q6): they keep what they have. A
+  course without a map is not given one.
 - A course map on **another paper** is left alone and named in
   `skipped` with its paper (`reason: "paper"`, Q2: "B uses A3");
   `changePaper` is not read. A map without a layout is skipped as
-  `noLayout`.
+  `noLayout`, one whose stored layout does not parse as `unreadable`
+  (`11-layout-model.md` §5: reported, never guessed at).
 - With `add`, each map keeps its own objects and the event keeps its
   shared objects (`sharedKept`).
 - With **`replace`**, each written map's own objects are removed, and
@@ -1753,7 +1773,10 @@ too.
   made or removed.
 
 The rows are locked in seq order, the sheets before the page objects,
-and everything is one transaction. A write makes each map's token move
+which is the order of the page-object writes, `saveLayout`, *Recalculate*
+and other loads; everything is one transaction (a minute at most). A map
+deleted while the load runs is no longer a target, unless it is the
+named one (`NOT_FOUND`). A write makes each map's token move
 (`maps: { id, version }[]`); the new shared objects are answered whole
 (`shared`). The screen reads the sheets and the shared objects again
 after a load.
@@ -2040,6 +2063,10 @@ the line nor the link.
 - **Layout mode on the simpler model (slice K).** One layout per map with nothing inherited or locked, templates as club page furniture that is copied in, shared page objects, setter maps for the event only, no class layouts, event-wide overprint sizes: decided by the user on 2026-12-07 and not built, except the Maps list as the only picker (K1, §2), the canvas drawing what a setter or all-controls map prints (K2, §1), shared page objects (K5a to K6b, §3), no class layouts (K14, §6), the event's overprint sizes (K13, §10) and the club's template library without a screen (K8a, §9). §2, §5, §6 and §8 describe what runs today until the K rows rewrite them (`docs/research/vector-map-pipeline/11-layout-model.md`, `SLICES.md` "Slice K"). Until then the list shows today's rows: a course's setter maps are entries (old class rows too, read-only since K14), and a template is a separate view with a Back link. The rail and the panel are docked and the panel has the model's five sections (K3, §2), still on today's sheet and template scopes: a map's paper and orientation are read, not edited (K7), *Setter maps* follows the five (K11). Class print overrides, class sheets, the *Classes* section and Class view are retired (K14, §6). The data side has a map's own layout (K4a: the `course_maps.layout` column, the read rule, `saveLayout`'s whole-layout form; `course-maps.md` "A map's own layout"), but nothing in the product writes one before K7, so every row is still a legacy row.
 - **Club page templates: the API only** (K8a, K8b, §9). The gallery is K9 and the club's page K10, so until then the library, the save and the load are reached through the API only. **No screen may call `layout.loadTemplate` before K7**: it gives a map its own layout, and the Layout mode of today edits legacy rows only (its saves are refused on a flat row).
 - **What *Replace* removes is the user's pick, pending** (K8b, §9 "Loading a template"): built as recommended (one map: the map's own objects; all courses: also the shared objects on that paper leave the courses). Asked 2026-12-09.
+- **Which maps *Use on A* writes when a course has parts and second layouts** (K8b, §9 "Loading a template"): the same layout of every part, by the rows' places; built on Q10's "applies to every part" and Q2's confirm. A course whose parts have different numbers of layouts loads the parts that have a row at that place. No screen shows this yet (K9).
+- **A load can meet `layout.autoSheets` or `mapTemplate.applyToCourses` on the same maps** (K8b): those lock the sheets in course order, a load in seq order. Postgres then ends one of the two with an error and nothing of it is written; it is not retried.
+- **A load through a venue box has half the time** (K8b): the box's forward gives up after 30 s, the cloud's transaction has 60. On a very large event the box can answer a timeout for a load the cloud then finishes; the box's next refresh shows it.
+- **A save with many large images can run out of time** (K8b): the copies are made in the save's transaction (a minute). Measured in the cloud thread: four 16 MiB graphics in about 3 s. A save that runs out is refused whole and leaves nothing.
 - **A load is not undone** (K8b): `layout.loadTemplate` writes several maps and shared objects in one call and there is no inverse call. The screen that calls it (K9) decides what undo means for it; a *replace* cannot be taken back by the API.
 - **A load onto all courses changes each map's frame and spot** (K8b): with a template that carries them, every course map on that paper gets the template's frame, margin and block spot, also with `add`. A map whose frame was set by hand loses it.
 - **A map made flat by a load draws its old template's objects above the shared ones** (K8b, §9): on a legacy row they were under them. K16's conversion has the same question for every row and its own rule (11 §5).

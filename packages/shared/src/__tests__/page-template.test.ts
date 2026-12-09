@@ -291,6 +291,12 @@ describe("a map's page as a template (`pageTemplateOfSheet`, K8b)", () => {
     expect(new Set(t.objects.map((o) => o.id)).size).toBe(4);
   });
 
+  it("a legacy row's template objects are drawn under the shared ones: they are stored first (`under`)", () => {
+    const t = pageTemplateOfSheet(layout, [text("s1"), text("s2")], 1);
+    expect(t.objects.map((o) => o.id)).toEqual(["own", "s1", "s2", "b"]);
+    expect(pageTemplateOfSheet(layout, [text("s1")], 2).objects.map((o) => o.id)).toEqual(["own", "b", "s1"]);
+  });
+
   it("a custom paper keeps its sizes; a template saved and loaded onto its own map changes nothing but the ids", () => {
     const custom: CourseMapLayout = { ...layout, paper: "custom", paperWidthMm: 300, paperHeightMm: 200 };
     expect(pageTemplateOfSheet(custom, [])).toMatchObject({ paper: "custom", paperWidthMm: 300, paperHeightMm: 200 });

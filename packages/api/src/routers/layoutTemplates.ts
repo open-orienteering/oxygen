@@ -40,19 +40,44 @@ import { coursesEditProcedure } from "../trpc.js";
 import { baseVersionSchema, lockPageObjectVersion } from "../version-conflict.js";
 import { nameConflict, storedTemplateSchema, templateNameSchema } from "./clubTemplate.js";
 import { frozenRow } from "./courseMap.js";
-import { findMap, lockMap, topZ } from "./pageObject.js";
+import { Z_MAX, findMap, lockMap, topZ } from "./pageObject.js";
 
-/** A load onto every course writes many sheets in one transaction: more than Prisma's 5 s default. */
-const LOAD_TX = { timeout: 60_000, maxWait: 10_000 };
-const Z_MAX = 1_000_000;
+/**
+ * A load onto every course writes many sheets in one transaction, and a save may copy several graphics of up to
+ * 16 MiB: both more than Prisma's 5 s default.
+ */
+const LONG_TX = { timeout: 60_000, maxWait: 10_000 };
 const seqSchema = z.number().int().positive();
 const json = (v: unknown) => v as Prisma.InputJsonValue;
 
 type MapRow = Awaited<ReturnType<typeof lockMap>>;
 type Tx = Prisma.TransactionClient;
 
-const noLayout = (row: Pick<MapRow, "layout" | "template">) => !isFlatRow(row) && !row.template;
 const noTemplateAssigned = () => new TRPCError({ code: "PRECONDITION_FAILED", message: "No map template is assigned" });
+const unreadable = (name: string) => new TRPCError({ code: "PRECONDITION_FAILED", message: `The stored layout of "${name}" does not parse` });
+
+/**
+ * A row's layout as its own (`ownLayoutOfRow`), or why there is none to read: a legacy row without a template,
+ * or stored JSON that does not parse (11 §5 risk 1: such a row is reported, never guessed at).
+ */
+function layoutOf(row: MapRow): CourseMapLayout | "noLayout" | "unreadable" {
+  if (!isFlatRow(row) && !row.template) return "noLayout";
+  try {
+    return ownLayoutOfRow(row);
+  } catch {
+    return "unreadable";
+  }
+}
+
+/** `lockMap` for a row the caller did not name: one deleted since it was listed is no longer a target. */
+async function lockListed(tx: Tx, eventId: bigint, seq: number): Promise<MapRow | null> {
+  try {
+    return await lockMap(tx, eventId, seq, undefined);
+  } catch (error) {
+    if (error instanceof TRPCError && error.code === "NOT_FOUND") return null;
+    throw error;
+  }
+}
 
 /**
  * Stores a map's layout on the row, which makes a legacy row flat (K4a's read rule then reads nothing else of
@@ -73,7 +98,7 @@ export interface SaveAsTemplateResult {
   template: ClubTemplateItem;
   /** Graphics of the event copied into the club's for this template. */
   promoted: number;
-  /** Images left out: their graphic is gone. */
+  /** Images left out: their graphic is gone, or another event's. */
   skippedImages: number;
 }
 
@@ -84,10 +109,10 @@ export interface LoadTemplateResult {
   shared: SharedPageObject[];
   /** Shared page objects a *replace* onto all courses took off the courses (deleted, or kept for other maps). */
   removedShared: number[];
-  /** Shared page objects from before the load that the written maps still draw. */
+  /** Shared page objects not made by this load that the written maps draw after it, on the paper they then have. */
   sharedKept: number;
-  /** Maps the load left alone: on another paper, or without a layout to load into. */
-  skipped: { id: number; name: string; paper: string | null; reason: "paper" | "noLayout" }[];
+  /** Maps the load left alone: on another paper (all courses), without a layout to load into, or with one that does not parse. */
+  skipped: { id: number; name: string; paper: string | null; reason: "paper" | "noLayout" | "unreadable" }[];
   /** Images left out: their graphic is another event's or gone. */
   skippedImages: number;
 }
@@ -110,8 +135,12 @@ export const layoutTemplateProcedures = {
         row: await findMap(db, ctx.event.id, input.map),
         pageObjects: await loadPageObjects(db, ctx.event.id),
       }));
-      if (noLayout(row)) throw noTemplateAssigned();
-      const drawn = pageTemplateOfSheet(ownLayoutOfRow(row), sharedObjectsOfMapRow(row, { pageObjects }).map((o) => o.object));
+      const layout = layoutOf(row);
+      if (layout === "noLayout") throw noTemplateAssigned();
+      if (layout === "unreadable") throw unreadable(row.name);
+      // A legacy row draws its template's objects under the shared ones; a map with its own layout has none.
+      const under = isFlatRow(row) ? 0 : layout.objects.length - layoutSourceOfRow(row).objects.length;
+      const drawn = pageTemplateOfSheet(layout, sharedObjectsOfMapRow(row, { pageObjects }).map((o) => o.object), under);
       try {
         return await ctx.db.$transaction(async (tx) => {
           const { ids, promoted } = await promoteGraphics(tx, templateGraphicIds(drawn), ctx.event.id);
@@ -126,7 +155,7 @@ export const layoutTemplateProcedures = {
           const template = clubTemplateItem(stored);
           if (!template) throw new TRPCError({ code: "INTERNAL_SERVER_ERROR", message: "The stored template does not parse" });
           return { template, promoted, skippedImages: drawn.objects.length - objects.length };
-        });
+        }, LONG_TX);
       } catch (error) {
         if (error instanceof Prisma.PrismaClientKnownRequestError && error.code === "P2025") throw new TRPCError({ code: "NOT_FOUND", message: "Template not found" });
         nameConflict(error, input.name);
@@ -134,11 +163,12 @@ export const layoutTemplateProcedures = {
     }),
 
   /**
-   * A template of the club's library copied in.
+   * A template of the club's library copied in (docs/course-layout.md §9 "Loading a template", which also says
+   * which of these rules are the user's and which are still asked of him).
    *
-   * - `target: { map }`: into that map, and into the other maps of its course on the same paper (the parts of
-   *   a map exchange, Q10); the template's objects become each map's own. A template for another paper is
-   *   refused unless `changePaper` is set (Q2: the screen confirms first).
+   * - `target: { map }`: into that map and the same layout of the other parts of its course (Q10); the
+   *   template's objects become each map's own. When any of them is on another paper than the template's the
+   *   load is refused unless `changePaper` is set (Q2: the screen confirms first).
    * - `target: { courses: "all" }`: onto every course map on the template's paper; the template's objects
    *   become one set of shared page objects drawn on every course (decision 6). Maps on another paper are left
    *   alone and named in `skipped`. All controls and setter maps are not courses.
@@ -174,44 +204,60 @@ export const layoutTemplateProcedures = {
       return ctx.db.$transaction(async (tx) => {
         const out: LoadTemplateResult = { maps: [], shared: [], removedShared: [], sharedKept: 0, skipped: [], skippedImages };
         const written: MapRow[] = [];
-        const skip = (row: MapRow, reason: "paper" | "noLayout") =>
-          out.skipped.push({ id: row.seq, name: row.name, paper: reason === "noLayout" ? null : paperKeyOf(layoutSourceOfRow(row).template), reason });
-        const load = async (row: MapRow, place: "own" | "shared") => {
-          const { layout } = applyPageTemplate(ownLayoutOfRow(row), place === "own" ? template : { ...template, objects: [] }, { mode, place, newId: randomUUID });
-          out.maps.push({ id: row.seq, version: await writeLayout(tx, row, layout) });
+        const skip = (row: MapRow, reason: "paper" | "noLayout" | "unreadable", key: string | null = null) => out.skipped.push({ id: row.seq, name: row.name, paper: key, reason });
+        const load = async (row: MapRow, layout: CourseMapLayout, place: "own" | "shared") => {
+          const applied = applyPageTemplate(layout, place === "own" ? template : { ...template, objects: [] }, { mode, place, newId: randomUUID });
+          out.maps.push({ id: row.seq, version: await writeLayout(tx, row, applied.layout) });
           written.push(row);
         };
 
         if ("map" in target) {
           const named = await findMap(tx, eventId, target.map);
-          // The course's other maps (parts, a second layout): locked with the named one in seq order, so two loads cannot lock them crosswise.
-          const others =
+          // The same layout of the course's other parts (Q10): of each other section, the row at the named row's
+          // place among its own section's rows. A second layout of a part is another row of that section.
+          const course =
             named.kind === "course" && named.courseId && !isFrozenMapRow(named)
-              ? await tx.courseMap.findMany({ where: { eventId, kind: "course", courseId: named.courseId, classId: null, id: { not: named.id } }, select: { seq: true } })
+              ? await tx.courseMap.findMany({
+                  where: { eventId, kind: "course", courseId: named.courseId, classId: null },
+                  select: { seq: true, sectionIndex: true },
+                  orderBy: [{ sortOrder: "asc" }, { seq: "asc" }],
+                })
               : [];
-          const rows = new Map<number, MapRow>();
-          for (const seq of [named.seq, ...others.map((o) => o.seq)].sort((a, b) => a - b)) {
-            rows.set(seq, await lockMap(tx, eventId, seq, seq === named.seq ? target.mapBaseVersion : undefined));
+          const ofSection = (index: number) => course.filter((r) => r.sectionIndex === index);
+          const place = ofSection(named.sectionIndex).findIndex((r) => r.seq === named.seq);
+          const parts = [...new Set(course.map((r) => r.sectionIndex))].filter((index) => index !== named.sectionIndex).flatMap((index) => ofSection(index)[place] ?? []);
+          // Locked in seq order, so two loads onto the parts of one course cannot lock them crosswise.
+          const rows: MapRow[] = [];
+          for (const seq of [named.seq, ...parts.map((r) => r.seq)].sort((a, b) => a - b)) {
+            const row = seq === named.seq ? await lockMap(tx, eventId, seq, target.mapBaseVersion) : await lockListed(tx, eventId, seq);
+            if (row) rows.push(row);
           }
-          const first = rows.get(named.seq)!;
+          const first = rows.find((r) => r.seq === named.seq)!;
           if (isFrozenMapRow(first)) throw frozenRow();
-          if (noLayout(first)) throw noTemplateAssigned();
-          const from = paperKeyOf(layoutSourceOfRow(first).template);
-          if (from !== paper && input.changePaper !== true) {
-            throw new TRPCError({ code: "PRECONDITION_FAILED", message: `The template is for ${paper} and the map is on ${from}: loading it changes the map's paper` });
+          const targets: { row: MapRow; layout: CourseMapLayout }[] = [];
+          for (const row of rows) {
+            const layout = layoutOf(row);
+            if (layout === "noLayout" || layout === "unreadable") {
+              if (row === first) throw layout === "noLayout" ? noTemplateAssigned() : unreadable(row.name);
+              skip(row, layout);
+            } else targets.push({ row, layout });
           }
-          for (const row of rows.values()) {
-            if (noLayout(row)) skip(row, "noLayout");
-            else if (paperKeyOf(layoutSourceOfRow(row).template) !== from) skip(row, "paper");
-            else await load(row, "own");
+          const elsewhere = targets.filter((t) => paperKeyOf(t.layout) !== paper);
+          if (elsewhere.length > 0 && input.changePaper !== true) {
+            const on = elsewhere.map((t) => `"${t.row.name}" is on ${paperKeyOf(t.layout)}`).join(", ");
+            throw new TRPCError({ code: "PRECONDITION_FAILED", message: `The template is for ${paper} and ${on}: loading it changes the paper` });
           }
+          for (const t of targets) await load(t.row, t.layout, "own");
         } else {
+          // Every map of a course that is not removed: what a shared object with `courses: "all"` is drawn on.
           const found = await tx.courseMap.findMany({ where: { eventId, kind: "course", classId: null, course: { removed: false } }, select: { seq: true }, orderBy: { seq: "asc" } });
           for (const { seq } of found) {
-            const row = await lockMap(tx, eventId, seq, undefined);
-            if (noLayout(row)) skip(row, "noLayout");
-            else if (paperKeyOf(layoutSourceOfRow(row).template) !== paper) skip(row, "paper");
-            else await load(row, "shared");
+            const row = await lockListed(tx, eventId, seq);
+            if (!row) continue;
+            const layout = layoutOf(row);
+            if (layout === "noLayout" || layout === "unreadable") skip(row, layout);
+            else if (paperKeyOf(layout) !== paper) skip(row, "paper", paperKeyOf(layout));
+            else await load(row, layout, "shared");
           }
           if (written.length > 0) {
             if (mode === "replace") {
@@ -241,11 +287,11 @@ export const layoutTemplateProcedures = {
           }
         }
 
-        // What the written maps still draw of the shared objects from before the load, on the paper they now have.
+        // The shared objects this load did not make that the written maps draw after it, on the paper they now have.
         const made = new Set(out.shared.map((o) => o.id));
         const after = await loadPageObjects(tx, eventId);
         out.sharedKept = after.filter((o) => !made.has(o.seq) && o.paper === paper && written.some((row) => pageObjectInScope(o.scope, row))).length;
         return out;
-      }, LOAD_TX);
+      }, LONG_TX);
     }),
 };

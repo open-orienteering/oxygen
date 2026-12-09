@@ -251,7 +251,7 @@ describe("the read rule: a flat row is read from its own layout (K4a, course-pri
   it("ownLayoutOfRow: a flat row's layout as stored; a legacy row's resolved document, which printed as a flat row is the same sheet (K8b)", () => {
     const flat = flatOf(legacy());
     expect(ownLayoutOfRow(flat)).toEqual(flat.layout);
-    for (const r of [legacy(), legacy({ sectionIndex: 1 }), legacy({ kind: "all_controls", course: null }), row()]) {
+    for (const r of [legacy(), legacy({ sectionIndex: 1 }), legacy({ kind: "all_controls", course: null }), legacy({ kind: "setter", course: null, props: { setter: 1, controlIds: ["A", "C"] } }), row()]) {
       const made: PrintMapRow = { ...r, layout: ownLayoutOfRow(r) };
       expect(made.layout, r.kind).toEqual(storedLayoutOf(docOf(r)));
       expect(sheetForMapRow(made, ctx), r.kind).toEqual(sheetForMapRow(r, ctx));
