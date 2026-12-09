@@ -191,6 +191,9 @@ model Event {
   /// When true, the course layer inserts automatic circle slits and leg
   /// gaps around compact knoll / rock point features (docs/course-layer.md §4.3).
   autoOverprintCuts Boolean @default(true) @map("auto_overprint_cuts")
+  /// The event's overprint sizes (slice K, K13; docs/course-layout.md §10): multipliers of the IOF dimensions,
+  /// `{ circle?, line?, number? }`; `{}` = follow IOF. A map with sizes of its own keeps those.
+  overprint Json @default("{}")
   createdAt DateTime @default(now()) @map("created_at") @db.Timestamptz(6)
   updatedAt DateTime @default(now()) @map("updated_at") @db.Timestamptz(6)
 

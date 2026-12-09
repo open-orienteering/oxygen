@@ -21,9 +21,12 @@ import {
   pruneDescriptionInstructions,
   course as courseShared,
   encodeHlc,
+  eventOverprintSchema,
   mapDocument,
   mapGeo,
+  normaliseEventOverprint,
 } from "@oxygen/shared";
+import { readEventOverprint } from "../course-maps/overprint.js";
 
 const orderModeSchema = z.enum(
   COURSE_ORDER_MODES as unknown as [CourseOrderMode, ...CourseOrderMode[]],
@@ -1875,6 +1878,23 @@ export const courseRouter = router({
         data: { autoOverprintCuts: input.enabled },
       });
       return { success: true as const, enabled: input.enabled };
+    }),
+
+  // The event's overprint sizes (K13, docs/course-layout.md §10): multipliers of the IOF dimensions, `{}` =
+  // follow IOF. Kiosk-readable, as the cuts toggle: every MapPanel's course layer draws them.
+  getOverprint: kioskOrCoursesViewProcedure.query(async ({ ctx }) => {
+    const row = await ctx.db.event.findUnique({ where: { id: ctx.event.id }, select: { overprint: true } });
+    return { overprint: readEventOverprint(row?.overprint, ctx.event.id) };
+  }),
+
+  // The value only: every reader resolves the sizes from it at draw time (a map with sizes of its own keeps
+  // those), so no sheet row and no version token is touched. Cloud-owned (`cloud-ownership.ts`).
+  setOverprint: coursesEditProcedure
+    .input(z.object({ overprint: eventOverprintSchema }))
+    .mutation(async ({ ctx, input }) => {
+      const overprint = normaliseEventOverprint(input.overprint);
+      await ctx.db.event.update({ where: { id: ctx.event.id }, data: { overprint } });
+      return { success: true as const, overprint };
     }),
 
   /**
