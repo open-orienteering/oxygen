@@ -1,12 +1,13 @@
 import { describe, expect, it } from "vitest";
 import { descriptionSheetsUrl, exportEntries, offlineMapQueries } from "../export-menu";
 
-const base = { nameId: "my event", courseSeq: 3, classSeq: null, sheetSeq: null, canEdit: true };
+const base = { nameId: "my event", courseSeq: 3, sheetSeq: null, canEdit: true };
+const classes = [{ seq: 9, name: "H21" }, { seq: 4, name: "D21" }];
 
 describe("exportEntries (course-layout.md §7)", () => {
   it("lists the phase-1 entries on the existing routes", () => {
     const e = exportEntries(base);
-    expect(e.map((x) => x.id)).toEqual(["sheet", "course", "class", "all", "allControls", "setter", "offline", "descriptions", "iofxml", "ppen"]);
+    expect(e.map((x) => x.id)).toEqual(["sheet", "course", "all", "allControls", "setter", "offline", "descriptions", "iofxml", "ppen"]);
     const by = Object.fromEntries(e.map((x) => [x.id, x]));
     expect(by.course.url).toBe("/api/maps/my%20event/maps.pdf?courses=3");
     expect(by.all.url).toBe("/api/maps/my%20event/maps.pdf");
@@ -31,17 +32,22 @@ describe("exportEntries (course-layout.md §7)", () => {
     expect(by.sheet).toMatchObject({ disabled: false, url: "/api/maps/my%20event/maps.pdf?maps=12", ensure: null });
   });
 
-  it("this class needs Class view; this course a course", () => {
-    let by = Object.fromEntries(exportEntries({ ...base, courseSeq: null }).map((x) => [x.id, x]));
+  it("this course needs a course; the course's classes are listed, one entry each, after the course's (K14)", () => {
+    const by = Object.fromEntries(exportEntries({ ...base, courseSeq: null }).map((x) => [x.id, x]));
     expect(by.course.disabled).toBe(true);
-    expect(by.class.disabled).toBe(true);
+    expect(by.class).toBeUndefined();
     expect(by.all.disabled).toBe(false);
-    by = Object.fromEntries(exportEntries({ ...base, classSeq: 9 }).map((x) => [x.id, x]));
-    expect(by.class).toMatchObject({ disabled: false, url: "/api/maps/my%20event/maps.pdf?classes=9", ensure: { courseId: 3 } });
+    const e = exportEntries({ ...base, classes });
+    expect(e.map((x) => x.id)).toEqual(["sheet", "course", "class", "class", "all", "allControls", "setter", "offline", "descriptions", "iofxml", "ppen"]);
+    // In the order given (the course's class list), each by its seq, named by the class.
+    expect(e.filter((x) => x.id === "class")).toEqual([
+      { id: "class", classSeq: 9, url: "/api/maps/my%20event/maps.pdf?classes=9", ensure: { courseId: 3 }, disabled: false, labelValues: { name: "H21" } },
+      { id: "class", classSeq: 4, url: "/api/maps/my%20event/maps.pdf?classes=4", ensure: { courseId: 3 }, disabled: false, labelValues: { name: "D21" } },
+    ]);
   });
 
   it("without courses.edit nothing is created first", () => {
-    expect(exportEntries({ ...base, classSeq: 9, canEdit: false }).every((x) => x.ensure === null)).toBe(true);
+    expect(exportEntries({ ...base, classes, canEdit: false }).every((x) => x.ensure === null)).toBe(true);
   });
 
   it("description sheets open a dialog: nothing to ensure, never disabled (course-print.md §6.4)", () => {
@@ -63,7 +69,7 @@ describe("exportEntries of a course with variants (F8; course-layout.md §7)", (
   const variants = [{ key: "AB", runnerCount: 12 }, { key: "BA", runnerCount: 11 }];
 
   it("this course names its variants and prints them all; this variant, all variations and one map per runner follow it", () => {
-    const e = exportEntries({ ...base, variants, variantKey: "BA" });
+    const e = exportEntries({ ...base, variants, variantKey: "BA", classes: classes.slice(0, 1) });
     expect(e.map((x) => x.id)).toEqual(["sheet", "course", "variant", "allVariations", "courseRunners", "class", "all", "allControls", "setter", "offline", "descriptions", "iofxml", "ppen"]);
     const by = Object.fromEntries(e.map((x) => [x.id, x]));
     expect(by.course).toMatchObject({ url: "/api/maps/my%20event/maps.pdf?courses=3", labelValues: { count: 2 } });

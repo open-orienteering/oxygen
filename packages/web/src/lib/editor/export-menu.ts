@@ -1,7 +1,8 @@
 /**
  * Export ▾ (docs/course-layout.md §7; research 08 §5.2, phase-1 entries):
  * this sheet (Layout mode) · this course · for a root (F8) this variant,
- * all variations and one map per runner · this class · all courses · all
+ * all variations and one map per runner · the course's classes, one entry
+ * each (K14: Class view is gone, so the menu lists them) · all courses · all
  * controls · setter maps · description sheets · IOF XML · PPen, each on an existing
  * route. The map entries first ensure the sheets (`layout.autoSheets`), so
  * a course without a template, or an event without an all-controls sheet,
@@ -26,23 +27,25 @@ export interface ExportEntry {
   dialog?: "descriptions";
   /** Runs this action instead of a download (G17: store the event's map exports on the device). */
   action?: "offline";
-  /** Values the entry's label interpolates (F8: the variants' count, a key and its runners). */
-  labelValues?: { count: number; key?: string };
+  /** Values the entry's label interpolates (F8: the variants' count, a key and its runners; a class entry: the class's name). */
+  labelValues?: { count: number; key?: string } | { name: string };
+  /** A class entry's class (seq): there is one entry per class of the course. */
+  classSeq?: number;
 }
 
 export interface ExportState {
   nameId: string;
   /** The top bar's course (seq). */
   courseSeq: number | null;
-  /** Class view's class (seq). */
-  classSeq: number | null;
+  /** The top bar's course's classes, in the order listed (`layout.classOverrides`); empty or absent without a course. */
+  classes?: readonly { seq: number; name: string }[];
   /** Layout mode's shown sheet (seq); null outside Layout mode or on a template. */
   sheetSeq: number | null;
   /** `courses.edit`: may create sheets; without it the map entries export what exists. */
   canEdit: boolean;
   /** The course's variants in key order with their assigned runners (`course.variantList`, F8); empty or absent without groups. */
   variants?: readonly { key: string; runnerCount: number }[];
-  /** The variant the view shows (Variant view's, or Class view / Layout mode's drawn one); null otherwise. */
+  /** The variant the view shows (Variant view's, or the one Layout mode draws); null otherwise. */
   variantKey?: string | null;
 }
 
@@ -105,12 +108,15 @@ export function exportEntries(s: ExportState): ExportEntry[] {
       ...(variants.length > 0 ? { labelValues: { count: variants.length } } : {}),
     },
     ...variantEntries(s, maps, ensure, variants),
-    {
+    // A class prints its course's map with the class in the header (§6 "Printing a class"): one entry per class.
+    ...(s.classes ?? []).map((k): ExportEntry => ({
       id: "class",
-      url: s.classSeq === null ? maps : `${maps}?classes=${s.classSeq}`,
-      ensure: s.classSeq === null || s.courseSeq === null ? null : ensure({ courseId: s.courseSeq }),
-      disabled: s.classSeq === null,
-    },
+      classSeq: k.seq,
+      url: `${maps}?classes=${k.seq}`,
+      ensure: s.courseSeq === null ? null : ensure({ courseId: s.courseSeq }),
+      disabled: false,
+      labelValues: { name: k.name },
+    })),
     { id: "all", url: maps, ensure: ensure({}), disabled: false },
     // Without courses.edit and without an all-controls sheet the route answers "No maps found", shown on the error line.
     { id: "allControls", url: `${maps}?allControls=1`, ensure: ensure({ allControls: true }), disabled: false },
@@ -158,7 +164,7 @@ export interface OfflineQueryInput {
  */
 export function offlineMapQueries(input: OfflineQueryInput): string[] {
   const out = new Set<string>();
-  const base: ExportState = { nameId: input.nameId, courseSeq: null, classSeq: null, sheetSeq: null, canEdit: false };
+  const base: ExportState = { nameId: input.nameId, courseSeq: null, sheetSeq: null, canEdit: false };
   const prefix = `/api/maps/${encodeURIComponent(input.nameId)}/maps.pdf`;
   const add = (s: ExportState) => {
     for (const e of exportEntries(s)) {
@@ -173,7 +179,8 @@ export function offlineMapQueries(input: OfflineQueryInput): string[] {
     add({ ...base, courseSeq: c.seq, variants });
     for (const v of variants) add({ ...base, courseSeq: c.seq, variants, variantKey: v.key });
   }
-  for (const k of input.classes) add({ ...base, classSeq: k.seq, courseSeq: k.courseSeq });
+  // A class's entry, with its course's own (already in the set).
+  for (const k of input.classes) add({ ...base, courseSeq: k.courseSeq, classes: [{ seq: k.seq, name: "" }] });
   for (const seq of input.sheetSeqs) add({ ...base, sheetSeq: seq });
   return [...out];
 }

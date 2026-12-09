@@ -138,10 +138,10 @@ export function ExportMenu({ state, onError }: { state: ExportState; onError: (m
         <div role="menu" className="absolute right-0 z-30 mt-1 min-w-[12rem] rounded-lg border border-slate-200 bg-white py-1 shadow-lg">
           {exportEntries(state).map((e) => (
             <button
-              key={e.id}
+              key={e.classSeq === undefined ? e.id : `class-${e.classSeq}`}
               type="button"
               role="menuitem"
-              data-testid={`editor-export-${e.id}`}
+              data-testid={e.classSeq === undefined ? `editor-export-${e.id}` : `editor-export-class-${e.classSeq}`}
               disabled={e.disabled}
               onClick={() => void run(e)}
               className="block w-full px-3 py-1.5 text-left text-xs text-slate-700 hover:bg-purple-50 cursor-pointer disabled:opacity-40 disabled:cursor-default"

@@ -47,6 +47,23 @@ describe("Layout binding (docs/course-layout.md §2, §3; 08 §5.3 Layout column
     expect(b.onPointerDown!(at(120, 200))).toBe(false);
   });
 
+  it("a read-only page (an old class row, K14): the sheet is drawn, nothing is selected, pressed, dragged or placed", () => {
+    const c = ctx({ readOnly: true, selection: { kind: "object", id: "box" }, tool: { kind: "place", what: "text" } });
+    const b = layoutBinding(c);
+    expect(b.exclusive).toBe(true);
+    const ids = b.shapes!.flatMap((s) => ("testId" in s && s.testId ? [s.testId] : []));
+    expect(ids).toEqual(expect.arrayContaining(["editor-layout-paper", "editor-layout-frame", "editor-layout-description"]));
+    expect(ids).not.toContain("editor-layout-selection");
+    expect(b.cursor).toBeUndefined();
+    expect(b.onPointerDown?.(at(60, 60)) ?? false).toBe(false);
+    b.onClick?.(at(60, 60));
+    b.onDoubleClick?.(at(60, 60));
+    b.onPointerDrag?.(view(70, 70));
+    b.onPointerUp?.(view(70, 70));
+    expect(c.gesture.current).toBeNull();
+    for (const fn of [c.onSelect, c.onCommit, c.onPreview, c.onPlace]) expect(fn).not.toHaveBeenCalled();
+  });
+
   it("draws the sheet on the UI layer; page images are the map engine's (J6), not a UI shape", () => {
     const shapes = layoutBinding(ctx()).shapes!;
     const ids = shapes.flatMap((s) => ("testId" in s && s.testId ? [s.testId] : []));

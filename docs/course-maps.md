@@ -91,8 +91,9 @@ PDF composer draws the rotated window under `T_map` (`course-print.md`
   map-anchored objects into `course_objects` scoped to its course (a
   class sheet's to its class, an all-controls sheet's `{ all }`)
 - ordering among several maps for one course
-- `class_id`: set on a class's sheet (a class print override,
-  `course-layout.md` §6), NULL on a course's own sheets; `section_index`
+- `class_id`: set on an old class row (a class's own sheet from before
+  K14: nothing makes one any more, and one that exists is read-only,
+  `course-layout.md` §6 "Old class rows"), NULL on a course's own sheets; `section_index`
   (0 until map exchange) and `props`
 - `version`, the concurrency token
 - `layout` (JSONB, nullable; slice K, K4a): the map's **own layout**,
@@ -141,19 +142,18 @@ whole document, nothing inherited:
   `courseMap.update` refuses a new `templateId` on a flat row ("API").
 - The legacy columns of a flat row are frozen for the layout: the read
   rule does not read them, and `saveLayout`, `courseMap.update` and
-  *Recalculate* do not write them. Until their rows land, four paths
+  *Recalculate* do not write them. Until their rows land, three paths
   still touch them, none of which a flat row meets in the product before
   K7: `mapTemplate.applyToCourses` re-points `template_id` and
-  `mapTemplate.delete` nulls it (K7a); `autoSheets` step 2 copies a flat
-  course sheet's `overrides` and `objects` into a class's sheets, so a
-  class with an override would print the layout the course sheet had
-  before it was made flat (K14); and the web editor builds its model
-  from `sheet.overrides`, `sheet.objects` and the template (K7). The API
+  `mapTemplate.delete` nulls it (K7a); and the web editor builds its model
+  from `sheet.overrides`, `sheet.objects` and the template (K7). (The
+  fourth, `autoSheets` copying a flat course sheet's frozen columns into
+  a class's sheets, went with class sheets in K14.) The API
   still answers the columns as stored.
 - **Nothing in the product writes `layout` before K7**: the editor still
   saves the fields form, and the creators (`courseMap.create`,
   `autoSheets`, `setterMaps`, `ensureAllControlsSheet`) still make legacy
-  rows (K7a, K14). The flatten of existing rows is K16.
+  rows (K7a). The flatten of existing rows is K16.
 - **Off the cloud** (K4b) the column goes wherever the row goes, as it
   is: the venue checkout and the lease-time refresh carry it verbatim
   (a flat row arrives flat, a legacy row with SQL NULL), and the
@@ -287,8 +287,10 @@ Tests (K6a, the one-snapshot read): `integration/page-objects.test.ts`
 `integration/page-objects-read.test.ts` (`courseMap.list` and
 `courseMap.resolveSheet` the same).
 
-`Class` carries the print override: `print_scale` and
-`sheet_template_id` (`ON DELETE SET NULL`). Layout data, not journaled.
+`Class` carries the print override, retired in K14 (`course-layout.md`
+§6: nothing writes it, and it is read only for a class printed on a
+legacy course sheet): `print_scale` and `sheet_template_id`
+(`ON DELETE SET NULL`). Layout data, not journaled.
 
 Every layout object takes `opacity?` (0–1 inclusive, 0 allowed, absent =
 1) and `blend?` (the literal `"multiply"`, absent = normal); text,
@@ -434,8 +436,10 @@ Event-scoped tRPC routers:
 - `layout` — `autoSheets { courseId?, allControls? }` (`allControls:
   true` also ensures the event's all-controls sheet; alone it runs only
   that part; the answer's `allControlsSheet` is its seq),
-  `classOverrides { courseId }`,
-  `setClassOverride { classId, printScale?, sheetTemplateId? }`
+  `classOverrides { courseId }` (a course's classes, what is stored of
+  their retired print overrides, their old class rows),
+  `setClassOverride { classId, printScale?, sheetTemplateId? }` (retired
+  in K14: `PRECONDITION_FAILED` for every input, nothing written)
   (`course-layout.md` §5–§6); `setterMaps { courseId?, groups }`,
   `moveToSetter { controlId, sheet }`, `recalculateSheet { sheet }`
   (F10, `course-layout.md` §6, §8)
@@ -446,10 +450,11 @@ Event-scoped tRPC routers:
   reorder, `saveLayout` (the sheet only: window centre, print scale,
   block, its own objects; it never writes the template; two forms,
   "`saveLayout` and `update` by the row's form" below);
-  `resolveSheet` (a sheet, a template previewed with a course or alone,
-  or a class as it prints — `{ classSeq }`, Class view — as the composer
-  draws it: the read of the editor's Layout mode, `course-layout.md` §1,
-  §6); `saveLayout` and `update` take an optional `baseVersion` (a stale
+  `resolveSheet` (a sheet, or a template previewed with a course or
+  alone, as the composer draws it: the read of the editor's Layout mode,
+  `course-layout.md` §1, §6; the `{ classSeq }` form went with K14);
+  `update`, `saveLayout` and `reorder` refuse an old class row
+  (`PRECONDITION_FAILED`, `course-layout.md` §6 "Old class rows"); `saveLayout` and `update` take an optional `baseVersion` (a stale
   one is `CONFLICT` with the row now; omitted, last writer wins) and
   answer the new `version`. `list`, `get`, `resolveSheet`'s `sheet` and
   the `current` row of a version conflict carry `layout` (the map's own
@@ -569,7 +574,7 @@ REST:
 GET /api/maps/:nameId/maps.pdf
     ?maps=1,2
     ?courses=3,4         (the courses' own sheets; a root's per variant, a variant's on its root's — F8)
-    ?classes=5,6         (per class: its sheets, else its course's as it prints)
+    ?classes=5,6         (per class: its course's sheets with the class in the header; its old class rows of that course first, K14)
     ?allControls=1
     ?setter=1            (every setter sheet, F10)
     ?variants=3:AB,BA    (those variants of one root, F8)
@@ -686,7 +691,7 @@ the user; 2026-11-07: the coordinator's sketch) there is no Maps or Map
 templates page. Their work lives in two places:
 
 **The Courses page** carries the event-wide print overview, one row per
-course (its own sheets; class sheets follow their class's override,
+course (its own sheets; old class rows are left out,
 `course-layout.md` §6):
 
 1. **Template** — one picker (`course-template-<id>`): the event's

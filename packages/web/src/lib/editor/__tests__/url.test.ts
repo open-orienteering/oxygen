@@ -2,7 +2,7 @@ import { describe, expect, it, vi } from "vitest";
 import { checkInbound, editorSearchFor, fetchIfIdle, parseEditorUrl, type EditorUrlState } from "../url";
 
 // The editor's URL (docs/course-editor.md §1 "URL"; F31).
-const BASE: EditorUrlState = { course: null, mode: null, view: "course", classSeq: null, variantKey: null, layout: null };
+const BASE: EditorUrlState = { course: null, mode: null, view: "course", variantKey: null, layout: null };
 const state = (s: Partial<EditorUrlState>): EditorUrlState => ({ ...BASE, ...s });
 const strip = ({ control: _c, invalid: _i, layoutAllControls: _a, ...rest }: ReturnType<typeof parseEditorUrl>): EditorUrlState => rest;
 
@@ -14,17 +14,15 @@ describe("editorSearchFor", () => {
 
   it("writes the params in a fixed order", () => {
     expect(editorSearchFor(state({ course: 3, mode: "layout", layout: { sheet: 7 } }))).toBe("course=3&mode=layout&sheet=7");
-    expect(editorSearchFor(state({ course: 3, view: "class", classSeq: 5 }))).toBe("course=3&view=class&class=5");
     expect(editorSearchFor(state({ course: 3, view: "variant", variantKey: "AC" }))).toBe("course=3&view=variant&variant=AC");
     expect(editorSearchFor(state({ course: 3, view: "all-variations" }))).toBe("course=3&view=all-variations");
     expect(editorSearchFor(state({ mode: "field", view: "all" }))).toBe("mode=field&view=all");
     expect(editorSearchFor(state({ mode: "layout", layout: { template: 2 } }))).toBe("mode=layout&template=2");
   });
 
-  it("writes Class view's and Layout's variant (F8), and no stray class or layout", () => {
-    expect(editorSearchFor(state({ course: 1, view: "class", classSeq: 2, variantKey: "B" }))).toBe("course=1&view=class&class=2&variant=B");
+  it("writes Layout's variant (F8), and no stray variant or layout", () => {
     expect(editorSearchFor(state({ course: 1, mode: "layout", variantKey: "B", layout: { sheet: 4 } }))).toBe("course=1&mode=layout&variant=B&sheet=4");
-    expect(editorSearchFor(state({ course: 1, view: "all", classSeq: 2, variantKey: "B" }))).toBe("course=1&view=all");
+    expect(editorSearchFor(state({ course: 1, view: "all", variantKey: "B" }))).toBe("course=1&view=all");
     expect(editorSearchFor(state({ course: 1, mode: "course", layout: { sheet: 4 } }))).toBe("course=1");
   });
 
@@ -38,11 +36,10 @@ describe("editorSearchFor", () => {
     expect(parseEditorUrl("mode=course")).toMatchObject({ mode: "course", invalid: [] });
   });
 
-  it("omits Class view's and Layout's first variant (the F8 default), never Variant view's", () => {
+  it("omits Layout's first variant (the F8 default), never Variant view's", () => {
     const opts = { firstVariant: "AB" };
-    expect(editorSearchFor(state({ course: 1, view: "class", classSeq: 2, variantKey: "AB" }), undefined, opts)).toBe("course=1&view=class&class=2");
     expect(editorSearchFor(state({ course: 1, mode: "layout", variantKey: "AB", layout: { sheet: 4 } }), undefined, opts)).toBe("course=1&mode=layout&sheet=4");
-    expect(editorSearchFor(state({ course: 1, view: "class", classSeq: 2, variantKey: "BA" }), undefined, opts)).toBe("course=1&view=class&class=2&variant=BA");
+    expect(editorSearchFor(state({ course: 1, mode: "layout", variantKey: "BA", layout: { sheet: 4 } }), undefined, opts)).toBe("course=1&mode=layout&variant=BA&sheet=4");
     expect(editorSearchFor(state({ course: 1, view: "variant", variantKey: "AB" }), undefined, opts)).toBe("course=1&view=variant&variant=AB");
   });
 
@@ -54,7 +51,6 @@ describe("editorSearchFor", () => {
 describe("Layout has no view (K1, course-layout.md §2)", () => {
   it("writes neither view nor class with mode=layout; the drawn variant stays", () => {
     expect(editorSearchFor(state({ course: 3, mode: "layout", view: "all", layout: { sheet: 7 } }))).toBe("course=3&mode=layout&sheet=7");
-    expect(editorSearchFor(state({ course: 3, mode: "layout", view: "class", classSeq: 5, layout: { sheet: 7 } }))).toBe("course=3&mode=layout&sheet=7");
     expect(editorSearchFor(state({ course: 3, mode: "layout", view: "variant", variantKey: "B", layout: { sheet: 7 } }))).toBe("course=3&mode=layout&variant=B&sheet=7");
     expect(editorSearchFor(state({ course: 3, mode: "layout", view: "all" }))).toBe("course=3&mode=layout");
   });
@@ -77,8 +73,6 @@ describe("parseEditorUrl", () => {
       state({ mode: "layout", layout: { template: 2 } }),
       state({ course: 3, mode: "layout", variantKey: "AB", layout: { sheet: 7 } }),
       state({ course: 3, mode: "field", view: "all" }),
-      state({ course: 3, view: "class", classSeq: 5 }),
-      state({ course: 3, view: "class", classSeq: 5, variantKey: "BA" }),
       state({ course: 3, view: "variant", variantKey: "AC" }),
       state({ course: 3, view: "all-variations" }),
     ];
@@ -103,14 +97,26 @@ describe("parseEditorUrl", () => {
     expect(parseEditorUrl("mode=course").mode).toBe("course");
   });
 
-  it("drops a value that is not a positive integer: course, control, class, sheet, template", () => {
+  it("an old Class view link (K14) opens Course view of its course: `view=class` and `class` are dropped, with or without a variant", () => {
+    const p = parseEditorUrl("course=3&view=class&class=5");
+    expect(strip(p)).toEqual(state({ course: 3 }));
+    expect(p.invalid).toEqual(["view", "class"]);
+    expect(editorSearchFor(strip(p), "course=3&view=class&class=5")).toBe("course=3");
+    // Class view's drawn variant is not Course view's: dropped too.
+    const v = parseEditorUrl("course=3&view=class&class=5&variant=BA");
+    expect(strip(v)).toEqual(state({ course: 3 }));
+    expect(v.invalid).toEqual(["view", "class", "variant"]);
+    // A stray class without the view is dropped the same way.
+    expect(parseEditorUrl("course=3&class=5").invalid).toEqual(["class"]);
+  });
+
+  it("drops a value that is not a positive integer: course, control, sheet, template", () => {
     for (const bad of ["0", "-1", "abc", "1.5", "", "01", "9999999999"]) {
-      const p = parseEditorUrl(`course=${bad}&control=${bad}&view=class&class=${bad}&mode=layout&sheet=${bad}`);
+      const p = parseEditorUrl(`course=${bad}&control=${bad}&mode=layout&sheet=${bad}`);
       expect(p.course).toBeNull();
       expect(p.control).toBeNull();
-      expect(p.classSeq).toBeNull();
       expect(p.layout).toBeNull();
-      expect(p.invalid).toEqual(expect.arrayContaining(["course", "control", "class", "sheet", "view"]));
+      expect(p.invalid).toEqual(expect.arrayContaining(["course", "control", "sheet"]));
       expect(parseEditorUrl(`mode=layout&template=${bad}`).invalid).toEqual(["template"]);
     }
   });
@@ -123,9 +129,10 @@ describe("parseEditorUrl", () => {
     expect(p.invalid).toEqual(["mode", "view"]);
   });
 
-  it("drops Class view without its class, and a class without Class view", () => {
-    expect(parseEditorUrl("view=class")).toMatchObject({ view: "course", classSeq: null, invalid: ["view"] });
-    expect(parseEditorUrl("view=all&class=3")).toMatchObject({ view: "all", classSeq: null, invalid: ["class"] });
+  it("drops Class view (K14) and any class, whatever the view", () => {
+    expect(parseEditorUrl("view=class")).toMatchObject({ view: "course", invalid: ["view"] });
+    expect(parseEditorUrl("view=all&class=3")).toMatchObject({ view: "all", invalid: ["class"] });
+    expect("classSeq" in parseEditorUrl("view=all&class=3")).toBe(false);
   });
 
   it("drops Variant view without its key, and a key where no view or mode draws one", () => {

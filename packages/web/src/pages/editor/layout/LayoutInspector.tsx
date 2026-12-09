@@ -97,6 +97,8 @@ export function LayoutInspector(p: {
   /** The Template section's nested sections, both scopes: the template key and the club's templates. */
   templateExtra: ReactNode;
   canEdit: boolean;
+  /** An old class row (K14, §6 "Old class rows"): the Paper section only, with what the row is and *Delete*. */
+  frozen?: boolean;
 }) {
   const { t } = useTranslation("editor");
   const { data, snap } = p;
@@ -116,6 +118,24 @@ export function LayoutInspector(p: {
   const patchSettings = (s: Partial<MapTemplateSettings>) => p.onPatch({ settings: { ...settings, ...s } });
   const o = p.selectedObject;
   const paperLine = `${snap.paper === "custom" ? t("layoutPaperCustom") : snap.paper} · ${snap.orientation === "landscape" ? t("layoutLandscape") : t("layoutPortrait")}`;
+  const state = (
+    <span hidden data-testid="editor-layout-state" data-centre={`${snap.centre.x},${snap.centre.y}`} data-print-scale={snap.printScale}
+      data-description={JSON.stringify(snap.description)} />
+  );
+  if (p.frozen) {
+    return (
+      <>
+        <InspectorSection title={t("layoutPaper")} testId="editor-layout-sheet" aside={`${paperLine} · 1:${snap.printScale.toLocaleString("sv-SE")}`}
+          info={<p>{t("layoutFrozenClassInfo")}</p>}>
+          <div className="px-2.5 pb-2 space-y-1.5" data-testid="editor-layout-scope" data-scope={data.scope} data-frozen="true" data-sheet={data.sheet?.seq ?? ""}
+            data-section={data.sheet?.sectionIndex ?? ""} data-template={data.template.seq}>
+            {p.sheetActions}
+          </div>
+        </InspectorSection>
+        {state}
+      </>
+    );
+  }
   return (
     <>
       {/* Paper: what the page is. On a map the paper is the template's, read in the header (until K7). */}
@@ -329,8 +349,7 @@ export function LayoutInspector(p: {
           ))}
         </ul>
       </InspectorSection>
-      <span hidden data-testid="editor-layout-state" data-centre={`${snap.centre.x},${snap.centre.y}`} data-print-scale={snap.printScale}
-        data-description={JSON.stringify(snap.description)} />
+      {state}
     </>
   );
 }

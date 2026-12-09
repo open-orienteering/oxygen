@@ -29,6 +29,8 @@ export function LayoutRail(p: {
   /** Template scope only: sheet scope edits its own objects too, so every tool is enabled. */
   snapping: boolean;
   onSnapping: () => void;
+  /** An old class row (K14): nothing is placed or moved on its page, so every tool is off. */
+  disabled?: boolean;
 }) {
   const { t } = useTranslation("editor");
   const active = p.tool.kind === "select" ? "select" : p.tool.kind === "draw" ? "path" : p.tool.what;
@@ -37,7 +39,7 @@ export function LayoutRail(p: {
       className="relative shrink-0 flex flex-col gap-1 bg-white border-r border-slate-200 p-1 min-h-0 overflow-y-auto">
       {Object.entries(LAYOUT_KEYS).map(([key, what]) => {
         const label = t(LABEL[what] as "toolSelect");
-        const disabled = what === "image" && !p.imageEnabled;
+        const disabled = !!p.disabled || (what === "image" && !p.imageEnabled);
         return (
           <button key={key} type="button" data-testid={`editor-layout-tool-${key}`} aria-pressed={active === what} disabled={disabled}
             title={label} aria-label={label} onClick={() => p.onTool(what)}
@@ -47,8 +49,8 @@ export function LayoutRail(p: {
         );
       })}
       <div className="h-px bg-slate-200 my-0.5" />
-      <button type="button" data-testid="editor-snapping" aria-pressed={p.snapping} title={t("layoutGrid")} aria-label={t("layoutGrid")} onClick={p.onSnapping}
-        className={`${BTN} ${p.snapping ? "bg-purple-100 text-purple-700" : "text-slate-500 hover:bg-slate-100"} cursor-pointer`}>
+      <button type="button" data-testid="editor-snapping" aria-pressed={p.snapping} title={t("layoutGrid")} aria-label={t("layoutGrid")} onClick={p.onSnapping} disabled={!!p.disabled}
+        className={`${BTN} ${p.snapping ? "bg-purple-100 text-purple-700" : "text-slate-500 hover:bg-slate-100"} disabled:opacity-35 disabled:cursor-not-allowed cursor-pointer`}>
         <svg viewBox="0 0 16 16" className="w-4 h-4" aria-hidden><path d="M2 5h12M2 11h12M5 2v12M11 2v12" fill="none" stroke="currentColor" strokeWidth="1.4" /></svg>
       </button>
     </div>

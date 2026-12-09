@@ -6,8 +6,8 @@
  * template picker: the event's templates, the club library (brought into
  * the event on pick) and "New template…".
  *
- * Only a course's own sheets count (class sheets follow their class's
- * override, docs/course-layout.md §6).
+ * Only a course's own sheets count (an old class row is left out,
+ * docs/course-layout.md §6 "Old class rows").
  */
 
 import { useTranslation } from "react-i18next";

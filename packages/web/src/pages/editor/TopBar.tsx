@@ -36,13 +36,9 @@ export interface TopBarProps {
   onSelectCourse: (id: number | null) => void;
   view: EditorView;
   onView: (view: EditorView) => void;
-  /** The selected course's classes (Class view's picker). */
-  classes: { seq: number; name: string }[];
-  classSeq: number | null;
-  onClass: (seq: number | null) => void;
   /** The selected course's variant keys (docs/course-editor.md §12): Variant ▾ and All variations; empty without groups. */
   variants?: string[];
-  /** The key Variant ▾ shows: Variant view's, or the variant Class view / Layout mode draw (F8). */
+  /** The key Variant ▾ shows: Variant view's, or the variant Layout mode draws (F8). */
   variantKey?: string | null;
   onVariant?: (key: string | null) => void;
   /** All variations is Course mode's (screen only, §12); Layout mode draws one variant as it prints (F8). */
@@ -164,20 +160,6 @@ export function TopBar(p: TopBarProps) {
       <div className="flex rounded-md border border-slate-200 overflow-hidden" role="group" aria-label={t("view")}>
         <button type="button" data-testid="editor-view-course" aria-pressed={p.view === "course"} className={segment(p.view === "course")} onClick={() => p.onView("course")}>{t("viewCourse")}</button>
         <button type="button" data-testid="editor-view-all" aria-pressed={p.view === "all"} className={segment(p.view === "all")} onClick={() => p.onView("all")}>{t("viewAll")}</button>
-        {p.classes.length > 0 && (
-          <select
-            data-testid="editor-view-class"
-            aria-label={t("viewClass")}
-            value={p.view === "class" && p.classSeq !== null ? p.classSeq : ""}
-            onChange={(e) => p.onClass(e.target.value === "" ? null : Number(e.target.value))}
-            className={`max-w-[7rem] text-xs border-0 border-l border-slate-200 px-1 py-1 cursor-pointer ${p.view === "class" ? "bg-purple-100 text-purple-700 font-medium" : "bg-white text-slate-600"}`}
-          >
-            <option value="">{t("viewClass")}</option>
-            {p.classes.map((c) => (
-              <option key={c.seq} value={c.seq}>{c.name}</option>
-            ))}
-          </select>
-        )}
         {(p.variants?.length ?? 0) > 0 && (
           <>
             <select

@@ -23,7 +23,7 @@ export const WEIGHTS = {
   "course-editor-tools.spec.ts": 111, // the tool chain, the filter symbol picker
   "course-editor-legs.spec.ts": 102, // F3 legs, F13 Bézier bends, F23 tablet bend drags
   "course-editor-status.spec.ts": 77, // two-context conflicts, P2 save state, P6 map info, F5 exchange
-  "course-editor-layout.spec.ts": 76, // Layout mode, templates, setter maps, description sheets, white-outs
+  "course-editor-layout.spec.ts": 84, // Layout mode, templates, setter maps, description sheets, white-outs
   "course-editor-shared.spec.ts": 175, // K6a, K6b: shared page objects and Drawn with in Layout mode; not yet measured in CI
   "course-editor-placing.spec.ts": 65, // P1/P4/P5 placing, F4 crossings, F27 placement loupe
   "course-editor-elevation.spec.ts": 60, // climb along the line, leg numbers, basis, retry; not yet measured in CI

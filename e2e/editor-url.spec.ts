@@ -14,7 +14,7 @@ test.setTimeout(120_000);
 /** The editor's query string, without `?`. */
 const query = (page: Page): string => new URL(page.url()).search.replace(/^\?/, "");
 
-/** A fixture course with classes (Class view) and no sheet of its own. */
+/** A fixture course with classes (an old Class view link names one) and no sheet of its own. */
 async function courseWithClasses(): Promise<{ id: number; cls: { seq: number; name: string } }> {
   const courses = await trpcCall<{ id: number; name: string }[]>("course.list", undefined, false);
   const sheets = await trpcCall<{ courseId: number | null }[]>("courseMap.list", undefined, false);
@@ -33,7 +33,7 @@ test.describe("Editor URL (F31)", () => {
     await selectCompetition(page);
     await ensureCoursesAndMap(page);
     const nameId = nameIdOf(page);
-    const { id: courseId, cls } = await courseWithClasses();
+    const { id: courseId } = await courseWithClasses();
     const template = await probeTemplate("URL probe");
     const sheet = await trpcCall<{ seq: number }>("courseMap.create", { kind: "course", courseId, templateId: template.seq, overrides: {}, objects: [] });
     try {
@@ -49,11 +49,9 @@ test.describe("Editor URL (F31)", () => {
       await page.getByTestId("editor-course-picker").selectOption(String(courseId));
       await expect.poll(() => query(page)).toBe(`course=${courseId}`);
 
-      // Class view: `view=class&class=`.
-      await page.getByTestId("editor-view-class").selectOption(String(cls.seq));
-      await expect.poll(() => query(page)).toBe(`course=${courseId}&view=class&class=${cls.seq}`);
-      await page.getByTestId("editor-view-course").click();
-      await expect.poll(() => query(page)).toBe(`course=${courseId}`);
+      // There is no Class view (K14): the view group is Course and All controls.
+      await expect(page.getByTestId("editor-view-course")).toHaveAttribute("aria-pressed", "true");
+      await expect(page.getByTestId("editor-view-class")).toHaveCount(0);
 
       // Layout: `mode=layout&sheet=` (the course's sheet).
       await page.getByTestId("editor-mode-layout").click();
@@ -70,15 +68,9 @@ test.describe("Editor URL (F31)", () => {
       await expect(page.getByTestId("editor-layout-scope")).toHaveAttribute("data-sheet", String(sheet.seq), { timeout: 30_000 });
       expect(query(page)).toBe(`course=${courseId}&mode=layout&sheet=${sheet.seq}`);
 
-      // Back in Course mode, Class view survives a reload too.
+      // Back in Course mode: the course alone.
       await page.getByTestId("editor-mode-course").click();
-      await page.getByTestId("editor-view-class").selectOption(String(cls.seq));
-      await expect.poll(() => query(page)).toBe(`course=${courseId}&view=class&class=${cls.seq}`);
-      await page.reload();
-      await editorReady(page);
-      await expect(page.getByTestId("editor-view-class")).toHaveValue(String(cls.seq), { timeout: 15_000 });
-      await expect(page.getByTestId("editor-mode-course")).toHaveAttribute("aria-pressed", "true");
-      expect(query(page)).toBe(`course=${courseId}&view=class&class=${cls.seq}`);
+      await expect.poll(() => query(page)).toBe(`course=${courseId}`);
 
       // Field mode: `mode=field`; the view picker's All controls: `view=all`.
       await page.getByTestId("editor-view-all").click();
@@ -98,7 +90,7 @@ test.describe("Editor URL (F31)", () => {
   test("an invalid param falls back to its default and leaves the URL; a deleted course selects none", async ({ page }) => {
     await openEditor(page);
     const nameId = nameIdOf(page);
-    const { id: courseId } = await courseWithClasses();
+    const { id: courseId, cls } = await courseWithClasses();
 
     // An unknown mode and view: Course mode, Course view, both params gone; the valid course stays.
     await page.goto(`/${nameId}/course-editor?course=${courseId}&mode=bogus&view=nope`);
@@ -107,8 +99,8 @@ test.describe("Editor URL (F31)", () => {
     await expect(page.getByTestId("editor-course-picker")).toHaveValue(String(courseId));
     await expect.poll(() => query(page)).toBe(`course=${courseId}`);
 
-    // A class that is not the course's: Course view, `view` and `class` gone.
-    await page.goto(`/${nameId}/course-editor?course=${courseId}&view=class&class=99999`);
+    // An old Class view link, of a class the course does have: Course view, `view` and `class` gone (K14).
+    await page.goto(`/${nameId}/course-editor?course=${courseId}&view=class&class=${cls.seq}`);
     await editorReady(page);
     await expect.poll(() => query(page)).toBe(`course=${courseId}`);
     await expect(page.getByTestId("editor-view-course")).toHaveAttribute("aria-pressed", "true");
@@ -163,7 +155,7 @@ test.describe("Editor URL (F31)", () => {
       await expect(entry("all-controls")).toHaveAttribute("aria-current", "true", { timeout: 30_000 });
       await expect(page.getByTestId("editor-map-name")).toHaveText("All controls");
       await expect.poll(() => query(page)).toMatch(new RegExp(`^course=${courseId}&mode=layout(&sheet=\\d+)?$`));
-      // Class view's link in Layout: the class is dropped, the course's map is shown.
+      // An old Class view link in Layout: the class is dropped, the course's map is shown.
       await page.goto(`/${nameId}/course-editor?course=${courseId}&mode=layout&view=class&class=1`);
       await editorReady(page);
       await expect(entry(`course:${courseId}`)).toHaveAttribute("aria-current", "true", { timeout: 30_000 });

@@ -21,6 +21,7 @@ import {
   allVariationsRow,
   allVariationsSuffix,
   isFlatRow,
+  isFrozenMapRow,
   layoutSourceOfRow,
   rowForClass,
   rowForVariant,
@@ -256,6 +257,28 @@ describe("the read rule: a flat row is read from its own layout (K4a, course-pri
     expect(printed.layout).toBe(flat.layout);
     expect(docOf(printed).printScale).toBe(7500);
     expect(docOf(printed).paper).toBe("A4");
+  });
+
+  it("old class rows (K14): a row of a class is frozen; printed for its class it keeps its own template and scale, legacy or flat", () => {
+    expect(isFrozenMapRow(row({ classId: "c1" }))).toBe(true);
+    expect(isFrozenMapRow(row())).toBe(false);
+    expect(isFrozenMapRow(row({ classId: null }))).toBe(false);
+    expect(isFrozenMapRow(row({ kind: "all_controls", courseId: null }))).toBe(false);
+    expect(isFrozenMapRow(row({ kind: "setter" }))).toBe(false);
+    // The class's stored override is not read for its own old row: the row is printed as it is.
+    const cls = { name: "D21", printScale: 4000, sheetTemplate: { ...template(4000), paper: "A3" } };
+    const old = legacy({ classId: "c1" });
+    const printed = rowForClass(old, cls, true);
+    expect(printed.template).toBe(old.template);
+    expect(printed.overrides).toBe(old.overrides);
+    expect(printed.course?.classes).toEqual([{ name: "D21" }]);
+    expect(docOf(printed).printScale).toBe(7500);
+    const flat = flatOf(old);
+    const flatPrinted = rowForClass(flat, cls, true);
+    expect(flatPrinted.layout).toBe(flat.layout);
+    expect(flatPrinted.course?.classes).toEqual([{ name: "D21" }]);
+    expect(docOf(flatPrinted).printScale).toBe(7500);
+    expect(docOf(flatPrinted).paper).toBe("A4");
   });
 });
 

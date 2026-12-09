@@ -115,7 +115,6 @@ import { MapsList } from "./layout/MapsList";
 import { MAPS_LIST_ID, MAPS_LIST_KEY, mapsEntryLabel } from "../../lib/editor/maps-list";
 import { useMapMode } from "./modes/MapMode";
 import { checkInbound, editorSearchFor, fetchIfIdle, parseEditorUrl, type EditorUrlState } from "../../lib/editor/url";
-import { useClassView } from "./modes/ClassView";
 
 /** How often the leg routes are asked again while a course is open: the server writes the automatic ones after an edit. */
 const AUTO_ROUTE_POLL_MS = 8000;
@@ -326,10 +325,10 @@ export function EditorPage() {
   const pathKey = `${state.selectedCourseId}|${structureVersion}|${state.view}|${JSON.stringify(orders ?? null)}`;
   const pickedSeq = pickedRow && pickedRow.id === state.selectedControlId && pickedRow.key === pathKey ? pickedRow.seqIndex : null;
   /**
-   * The variant Class view and Layout mode draw a root as (F8; course-editor.md §12, course-print.md §4.6):
+   * The variant Layout mode draws a root as (F8; course-editor.md §12, course-print.md §4.6):
    * the remembered key while the structure has it, else the first — a root prints only as its variants.
    */
-  const sheetVariant = hasGroups && (state.mode === "layout" || state.view === "class")
+  const sheetVariant = hasGroups && state.mode === "layout"
     ? (state.variantKey && variantKeys.includes(state.variantKey) ? state.variantKey : variantKeys[0])
     : null;
   const rows = useMemo(() => (structure ? displaySequence(structure, sites, orders) : []), [structure, sites, orders]);
@@ -524,7 +523,7 @@ export function EditorPage() {
     const counts = new Map((variantList.data ?? []).map((v) => [v.variantKey, v.runnerCount]));
     return variantKeys.map((key) => ({ key, runnerCount: counts.get(key) ?? 0 }));
   }, [variantKeys, variantList.data]);
-  // The selected course's classes: Class view's picker (docs/course-layout.md §6).
+  // The selected course's classes: Export ▾ lists them (docs/course-layout.md §7; K14).
   const courseClasses = trpc.layout.classOverrides.useQuery(
     { courseId: selectedCourse?.id ?? 1 },
     { enabled: !!selectedCourse },
@@ -1220,7 +1219,7 @@ export function EditorPage() {
   // for this view, read while an image is selected in Course mode.
   const fitWanted = state.mode === "course" && selectedObject?.kind === "image";
   const fitSheets = trpc.courseMap.list.useQuery(undefined, { enabled: fitWanted });
-  const fitSeq = fitWanted ? defaultSheetFor(fitSheets.data ?? [], { view: state.view, courseId: selectedCourse?.id ?? null, classSeq: state.classSeq }) : null;
+  const fitSeq = fitWanted ? defaultSheetFor(fitSheets.data ?? [], { view: state.view, courseId: selectedCourse?.id ?? null }) : null;
   const fitSheet = trpc.courseMap.resolveSheet.useQuery({ seq: fitSeq ?? 1 }, { enabled: fitWanted && fitSeq !== null });
   const fitWindow = useMemo(() => (fitSeq !== null && fitSheet.data ? geometryOf(fitSheet.data, snapshotOf(fitSheet.data)).window : null), [fitSeq, fitSheet.data]);
   const selectedHidden = rawSelectedObject !== null && selectedObject === null;
@@ -1820,7 +1819,7 @@ export function EditorPage() {
   const toolBinding: EditorToolBinding | null = (() => {
     switch (tool.kind) {
       case "place":
-        // The layer draws the visit only under the highlighted course (Course / Class view).
+        // The layer draws the visit only under the highlighted course (Course view).
         return placeBinding({
           ghost, provisionalDrawn: !!highlightCourseName && provisionalDrawn(provisional),
           onHover, onPlace: place, onExit: exitTool, touch: { placeLabel: t("touchPlace"), doneLabel: t("touchDone") },
@@ -2341,7 +2340,7 @@ export function EditorPage() {
   /**
    * A course with variation groups as the view shows it (§12): `course.list` has the root's first
    * alternatives, so Course and Variant view draw the displayed path, All variations the spine and the
-   * tinted branches. Class view and Layout mode draw the sheet as it prints: one variant (`sheetVariant`, F8).
+   * tinted branches. Layout mode draws the sheet as it prints: one variant (`sheetVariant`, F8).
    */
   const courseOverride = useMemo(() => {
     if (!hasGroups || !selectedCourse || !explicit) return null;
@@ -2385,12 +2384,6 @@ export function EditorPage() {
   const fieldOffline = fieldMode && !online;
   const fieldMoveEnd = handleMoveEnd;
 
-  // Class view is Course view drawn through the class's sheet (docs/course-layout.md §6).
-  const fitClassPage = useCallback((bounds: { minX: number; minY: number; maxX: number; maxY: number }) => {
-    setViewRequest((v) => ({ key: (v?.key ?? 0) + 1, bounds }));
-  }, []);
-  const classView = useClassView({ enabled: state.mode === "course" && state.view === "class", classSeq: state.classSeq, variantKey: sheetVariant, onFit: fitClassPage });
-  const classLayout = classView.layout;
   const courseControlIds = useMemo(() => new Set([...memberIds].map(String)), [memberIds]);
   const toolActive = state.tool.kind !== "select";
   const editor: MapViewerEditorProps = useMemo(() => ({
@@ -2406,8 +2399,8 @@ export function EditorPage() {
     suggestionsHeading: tc("editor.suggestedHeading"),
     courseControlIds,
     fadeNonCourse: courseView && !!selectedCourse,
-    // §10.3: the Course and All-controls views are setter views (702, every crossing point); Class view prints as the class's sheet.
-    setterMarks: state.mode === "course" && state.view !== "class",
+    // §10.3: the Course and All-controls views are setter views (702, every crossing point).
+    setterMarks: state.mode === "course",
     moveWarnings,
     moveEpoch,
     onMapClick: handleMapClick,
@@ -2433,10 +2426,9 @@ export function EditorPage() {
     hoverDot: profileDot,
     mapLabels: alternativeLabels,
     legClimb,
-    layout: classLayout,
     courseOverride,
     legDraft: shownLegDraft,
-  }), [alternativeLabels, legClimb, profileDot, shownLegDraft, classLayout, shownMarkers, isMobile, fix, sheetPx, fieldMoveEnd, state.selectedControlId, state.phantom, contextActions, contextInfo, srrBadge, radioOn, suggestions, tc, courseControlIds, toolActive,
+  }), [alternativeLabels, legClimb, profileDot, shownLegDraft, shownMarkers, isMobile, fix, sheetPx, fieldMoveEnd, state.selectedControlId, state.phantom, contextActions, contextInfo, srrBadge, radioOn, suggestions, tc, courseControlIds, toolActive,
     courseView, selectedCourse, moveWarnings, moveEpoch, handleMapClick, handleLabelMoveEnd, handleSelect,
     handleDismiss, handleLegClick, shownBinding, placementLoupe, snapIndex, snap, draftObjects, draftFast, viewRequest, provisional, courseOverride, state.view]);
 
@@ -2653,7 +2645,7 @@ export function EditorPage() {
 
   // ─── The URL (docs/course-editor.md §1 "URL"; F31) ─────────
   // Read once, then taken step by step as the data that checks each param loads: Layout's sheet or template
-  // at once (Layout checks it), the course with the course list, the view with the course's classes or
+  // at once (Layout checks it), the course with the course list, the view with the course's
   // structure, an inbound `control=` with the controls. What fails a check stays out of the state. Only then
   // is the URL written, always by `replace` (Back leaves the editor in one step), from the state alone.
   // (`hydration` is declared above `useLayoutMode`.) A link's sheet brings its course once Layout has picked it
@@ -2679,13 +2671,10 @@ export function EditorPage() {
         if (inbound.view === "all") dispatch({ type: "view", view: "all" });
         return void setHydration("control");
       }
-      // Class view checks the class against the course's; a variant (and All variations) the course's structure.
-      const classKnown = inbound.view === "class" ? checkInbound(!!courseClasses.data?.some((c) => c.seq === inbound.classSeq), courseClasses) : false;
-      if (classKnown === null) return void fetchIfIdle(courseClasses);
+      // A variant (and All variations) is checked against the course's structure.
       const structureFound = !!detailStructure && (inbound.view === "all-variations" ? variantKeys.length > 0 : !wantsVariant || variantKeys.includes(inbound.variantKey!));
       const structureKnown = wantsVariant || inbound.view === "all-variations" ? checkInbound(structureFound, detail) : false;
       if (structureKnown === null) return void fetchIfIdle(detail);
-      if (classKnown) dispatch({ type: "class", seq: inbound.classSeq });
       if (structureKnown && inbound.view === "all-variations") dispatch({ type: "view", view: "all-variations" });
       if (structureKnown && wantsVariant) dispatch({ type: "variant", key: inbound.variantKey });
       setHydration("control");
@@ -2699,14 +2688,13 @@ export function EditorPage() {
       }
       setHydration("done");
     }
-  }, [hydration, inbound, courses, state.selectedCourseId, courseClasses, detailStructure, detail, variantKeys, controlCoords, layoutMode.settled]);
+  }, [hydration, inbound, courses, state.selectedCourseId, detailStructure, detail, variantKeys, controlCoords, layoutMode.settled]);
 
   const urlState: EditorUrlState = {
     course: state.selectedCourseId,
     mode: state.mode,
     view: state.view,
-    classSeq: state.classSeq,
-    // Variant view's key; in Class view and Layout the drawn variant (omitted when it is the first, F8).
+    // Variant view's key; in Layout the drawn variant (omitted when it is the first, F8).
     variantKey: state.view === "variant" ? state.variantKey : state.variantKey !== null && sheetVariant === state.variantKey ? state.variantKey : null,
     layout: state.mode === "layout" ? layoutMode.shown : null,
   };
@@ -2789,7 +2777,7 @@ export function EditorPage() {
     climbManual: !!selectedCourse?.climb && selectedCourse.climbSource !== "computed",
     line: selectedCourse ? lineClimbStatus(elevation) : null,
     scale: mapScale,
-    sheetKey: state.mode === "layout" ? layoutMode.sheetKey : state.mode === "course" && state.view === "class" ? classView.sheetKey : null,
+    sheetKey: state.mode === "layout" ? layoutMode.sheetKey : null,
     snapping: state.snapping,
     checks: courseChecks.checks.length,
   };
@@ -2839,9 +2827,6 @@ export function EditorPage() {
       onSelectCourse={(id) => dispatch({ type: "select-course", id })}
       view={state.view}
       onView={(view) => dispatch({ type: "view", view })}
-      classes={selectedCourse ? (courseClasses.data ?? []) : []}
-      classSeq={state.classSeq}
-      onClass={(seq) => dispatch({ type: "class", seq })}
       variants={state.mode === "course" || (state.mode === "layout" && shownMapHasVariants) ? variantKeys : []}
       variantKey={state.view === "variant" ? state.variantKey : sheetVariant}
       onVariant={(key) => dispatch({ type: "variant", key })}
@@ -2850,7 +2835,7 @@ export function EditorPage() {
       exportState={{
         nameId: nameId ?? "",
         courseSeq: selectedCourse?.id ?? null,
-        classSeq: state.view === "class" ? state.classSeq : null,
+        classes: selectedCourse ? (courseClasses.data ?? []).map((c) => ({ seq: c.seq, name: c.name })) : [],
         sheetSeq: state.mode === "layout" ? layoutMode.sheetSeq : null,
         canEdit,
         variants: exportVariants,
@@ -3121,7 +3106,6 @@ export function EditorPage() {
     </>
   );
 
-  // Class view without a sheet for the class's course (docs/course-layout.md §6): the course draws as in Course view.
   const externalNode = external ? (
     <div data-testid="editor-external-change" className="pointer-events-auto w-64 rounded-lg border border-amber-300 bg-amber-50 text-amber-900 text-xs p-2 shadow-sm flex items-start gap-1.5">
       <p className="flex-1">
@@ -3130,11 +3114,6 @@ export function EditorPage() {
           : t("externalChangeUnknown")}
       </p>
       <button type="button" data-testid="editor-external-dismiss" className="px-1.5 rounded border border-amber-300 cursor-pointer" onClick={() => setExternal(null)}>{t("dismiss")}</button>
-    </div>
-  ) : null;
-  const classNotice = state.mode === "course" && state.view === "class" && classView.missing ? (
-    <div data-testid="editor-class-no-sheet" className="pointer-events-auto w-64 rounded-lg border border-slate-200 bg-white/95 text-slate-600 text-xs p-2 shadow-sm">
-      {t("classNoSheet")}
     </div>
   ) : null;
   const noticeNode = notice ? (
@@ -3318,7 +3297,6 @@ export function EditorPage() {
         {queueNode && <div className="w-64">{queueNode}</div>}
         {noticeNode}
         {externalNode}
-        {classNotice}
         <Inspector>
           {state.mode === "map" ? mapMode.inspector : <>
           {fieldMode ? (
@@ -3358,7 +3336,7 @@ export function EditorPage() {
         <MapPanel
           fillContainer
           fitToControls
-          filterMode={(state.mode === "layout" ? layoutMode.courseOnly : state.hideOthers || (state.view === "class" && !!classLayout)) && selectedCourse && courseView ? "course" : "all"}
+          filterMode={(state.mode === "layout" ? layoutMode.courseOnly : state.hideOthers) && selectedCourse && courseView ? "course" : "all"}
           defaultShowDescriptions={!isMobile}
           descriptionsAllControls
           hideDescriptions={state.mode === "layout"}

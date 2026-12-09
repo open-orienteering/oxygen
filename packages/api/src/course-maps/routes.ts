@@ -1,5 +1,5 @@
 import type { FastifyInstance } from "fastify";
-import { allVariationsRow, allVariationsSuffix, rowForClass, rowForVariant, sheetForMapRow } from "@oxygen/shared";
+import { allVariationsRow, allVariationsSuffix, isFlatRow, rowForClass, rowForVariant, sheetForMapRow } from "@oxygen/shared";
 import { prisma } from "../db.js";
 import type { Prisma } from "../generated/prisma/client.js";
 import { assertRestAccess } from "../restGuard.js";
@@ -282,9 +282,15 @@ async function findMapRows(
 
 /**
  * `?classes=` (docs/course-layout.md §7): per class, in the order asked,
- * its class sheets, else its course's own sheets as the class prints them
- * (`rowForClass`: the class's template and scale, the header naming the
- * class). A class on a root then prints per variant (`selectPrintPages`).
+ * its old class rows of the course it runs, as they are (K14: class
+ * layouts are retired and nothing makes one any more), else its course's
+ * own sheets as the class prints them (`rowForClass`: the header naming
+ * the class; a stored override applied to a legacy row only). A row a
+ * class kept from a course it no longer runs is not the class's print: it
+ * is listed under that course and printed by `maps=`. Nor is an old row
+ * that cannot print (a legacy row whose template was deleted): the class
+ * prints its course's sheets. A class on a root then prints per variant
+ * (`selectPrintPages`).
  */
 async function findClassRows(db: Db, eventId: bigint, classSeqs: number[]): Promise<SelectedRow[]> {
   const classes = await db.class.findMany({
@@ -298,19 +304,20 @@ async function findClassRows(db: Db, eventId: bigint, classSeqs: number[]): Prom
     const cls = bySeq.get(seq)!;
     if (!cls.courseId) continue;
     const own = await db.courseMap.findMany({
-      where: { eventId, classId: cls.id },
+      where: { eventId, classId: cls.id, courseId: cls.courseId },
       include: mapRowInclude,
       orderBy: [{ sortOrder: "asc" }, { seq: "asc" }],
     });
-    const rows = own.length
-      ? own
+    const printable = own.filter((row) => isFlatRow(row) || row.template !== null);
+    const rows = printable.length
+      ? printable
       : await db.courseMap.findMany({
           where: { eventId, courseId: cls.courseId, classId: null, kind: "course" },
           include: mapRowInclude,
           orderBy: [{ sortOrder: "asc" }, { seq: "asc" }],
         });
     const print = { name: cls.name, printScale: cls.printScale, sheetTemplate: cls.sheetTemplate };
-    out.push(...rows.map((row) => ({ ...rowForClass(row, print, own.length > 0), printClassId: cls.id })));
+    out.push(...rows.map((row) => ({ ...rowForClass(row, print, printable.length > 0), printClassId: cls.id })));
   }
   if (out.length > MAX_COMPOSED_PAGES) throw new Error(`A single export is limited to ${MAX_COMPOSED_PAGES} map pages`);
   if (out.length === 0) throw new Error("No requested maps found");

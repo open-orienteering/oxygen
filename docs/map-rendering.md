@@ -1982,7 +1982,7 @@ and the layer makes the graphic-texture loader (§5.2 "Images") with the
 kiosk key from the URL (`kioskKeyFromUrl`), so `image` course objects
 and page images draw in the editor, the viewer and the kiosk;
 `outlineMissingImages` is set by the editor only. The Course and Layout
-modes and Class view draw through the same viewer; `MapPanel` and
+modes draw through the same viewer (Class view did too, until K14 retired it); `MapPanel` and
 `courseLayerRequest` needed no change (every course-object kind is
 already forwarded).
 

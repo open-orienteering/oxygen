@@ -435,9 +435,9 @@ export):
   is a 400. A per-runner page with the runner's name is **not** printed
   (a separate feature if wanted, SLICES F0).
 
-`courseMap.resolveSheet { seq | classSeq, variantKey }` reads the same
-row (`course-layout.md` §1), so Layout mode and Class view draw what
-prints. Decided on the user's standing instruction (2026-11-07), for
+`courseMap.resolveSheet { seq, variantKey }` reads the same
+row (`course-layout.md` §1), so Layout mode draws what
+prints (the `{ classSeq }` form went with Class view's page in K14). Decided on the user's standing instruction (2026-11-07), for
 review: `{course}` is the child's name (templates use `{course}`, and the
 runner's map then names her course); copies share one content stream
 rather than being re-written; the all-variations block without numbers (F15: with the shared numbers when the variants number alike);
@@ -472,7 +472,10 @@ reader takes the row through `sheetInputForMapRow` or
 column), `courseMap.list` and `courseMap.resolveSheet`. A class's print
 (`rowForClass`, [`course-layout.md`](course-layout.md) §6) narrows only
 the header of a flat row: the class's template and scale are not applied
-to it.
+to it. Class print overrides are retired (K14): nothing sets one, and a
+stored one is read on a legacy course row only, until that row is flat.
+An old class row (`class_id` set, `isFrozenMapRow`) prints as it is,
+legacy or flat, with the header narrowed to its class.
 
 **Shared page objects** (slice K, K5a; `sharedObjectsOfMapRow` and
 `pageObjectInScope` in `course-maps/sheet-rows.ts`). A map also draws
@@ -484,15 +487,15 @@ scope and on its paper, from `MapRowContext.pageObjects`:
   (`PrintMapRow.courseId`, `classId`): a course map (`kind = 'course'`)
   when `scope.courses` is `"all"` or lists its course; the all-controls
   map when `scope.allControls`; a setter map of the event when
-  `scope.setter`. Never a class's map (`class_id`), a setter map of one
+  `scope.setter`. Never an old class row (`class_id`, K14), a setter map of one
   course (`course_id`), or a row given without its ids (a template's
   preview): those keep what they have. A variant's page and a class's
   print of a course map are the course map's row, so they draw what it
   draws.
 - **Same paper only**: the object's `paper` equals `paperKeyOf` of the
   paper the page prints on by the read rule: a flat row's own, a legacy
-  row's template's (for a class with a print template of its own, that
-  template's).
+  row's template's (for a class with a stored print template of its
+  own printing a legacy course row, that template's).
 - **Order**: by `z`, then the row's `id`; below the map's own objects.
   On a legacy row that is template objects, shared, own; on a flat row
   shared, own.
@@ -882,6 +885,7 @@ lines drawn by the library; images DeviceRGB in `cmyk`.
 | `print/__tests__/prepared-document.test.ts` (G13) | `prepareDocument`: decode once per key, the last two kept, a concurrent decode shared, a failed one forgotten; `objectsNear` by extent plus margin |
 | `packages/shared/src/__tests__/sheet-rows.test.ts` (G13) | §4.6, §5 (G13): print rows per class, variant and setter sheet |
 | `sheet-rows.test.ts` "shared page objects: scope, paper, order" and `resolve-sheet.test.ts` "shared page objects on the sheet" (K5a) | §5 "Shared page objects": the scope table by kind of map; never a class's map, a course's setter map or a row without its ids; same paper only, a legacy row's key from its template and a flat row's from its layout; order by `z` then `id`, below own objects and above a legacy row's template objects; the sheet unchanged without objects in scope; one shared `{course}` text filled per map; a variant's page and a class's print of a course map (another paper for a class's template: none); the document's objects stay the map's own |
+| `sheet-rows.test.ts` "old class rows (K14)"; `packages/api/src/__tests__/integration/auto-templates.test.ts` "maps.pdf?classes=" (K14) | §4.6, §5 "Printing a class" after K14: `isFrozenMapRow`; a class prints its old rows of the course it runs as they are, else its course's sheets with the header narrowed (a stored override applied on a legacy course row only); `copies=runners`; `courses=` and the unfiltered export leave an old row out, `maps=` prints it |
 | `sheet-rows.test.ts` "the read rule: a flat row is read from its own layout" (K4a) | §5 "The read rule": NULL and absent are legacy; a row made flat resolves to the sheet it had (a course sheet, a part, the all-controls sheet, a setter map with names from `props`); a flat row reads neither template nor legacy columns and needs no template, a legacy row without one throws; an unparsable layout throws; `storedLayoutOf` / `layoutTemplateSource`; `rowForClass` on a flat row |
 | `packages/shared/src/__tests__/resolve-sheet.test.ts` (in the API as `course-print-sheet.test.ts` until G13) | `resolveSheet`: paper / frame / window / tilt, structure and roles, unique sites, label offsets, extras, authored gaps from the structure only (start and finish rows, no GeoJSON, E6), description block / hidden, all-controls, free order, the event's auto cuts off on the view options (D17); "part sheets of a map exchange" (§5.2): the exchange a `map_exchange` site, each part's drawn sites and numbers through the course layer |
 | `packages/shared/src/__tests__/resolve-layout.test.ts` "course sites", "layoutCourseEnds" (E6; the API's `course-map-layout.test.ts` until G13) | §5.2 (E6): course sites and ends from the structure |
@@ -1453,7 +1457,8 @@ device cannot compose). In order:
    variants and their runners from `course.variantList` — each class and
    each sheet of `courseMap.list`; the map entries that are not disabled,
    deduplicated by normalised query. So *This sheet*, *This course*, each
-   variant, *All variations*, *One map per runner*, *This class*, *All
+   variant, *All variations*, *One map per runner*, each class's entry
+   (*Class <name>*, K14), *All
    courses*, *All controls* and *Setter maps* all compose offline, and
    the set cannot drift from the menu.
 3. Each query's job (`GET print-job<query>`, four at a time). A 2xx job
@@ -1685,7 +1690,7 @@ back to the box's `maps.pdf`.
 | `packages/api/src/__tests__/descriptions-pdf.test.ts` (F11) | `buildDescriptionsPdf` yields between pages: 40 pages with the event loop's longest wait under 250 ms (the whole build without the yield); more than 200 pages refused before a page is drawn |
 | `e2e/course-editor-layout.spec.ts` "F11: description sheets" (`chromium`) | §6.4 (F11): the description sheets dialog and its PDF |
 | `e2e/courses.spec.ts` "Export → Description sheets…" (`chromium`) | the Courses page's export menu opens the same dialog; `fill` → `itest_descriptions.pdf`, one page per checked class |
-| `packages/api/src/__tests__/integration/variant-pages.test.ts` (F8) | §4.6 on a butterfly (AB / BA) with a class of three runners and a plain course: `?courses=<root>` two pages in key order labelled `Long AB` / `Long BA`, the course id the root's and the runners' course the child's, `{variant}`, `{course}`, the block header and its numbering the variant's, one shared window; `?courses=<variant>` one page (`_Long_BA.pdf`, `Info /Title`) and no new sheet; `?variants=` in key order; `?classes=` per variant with the class in the header; `?allVariations=` one page — three structures, no tint, codes, the block once per control without numbers, `_Long_AB_BA.pdf`; F15: a second root with an equal fork — `viewOptions.labels` 1, 2, 2, 3, `labelMode` still `code`, the block rows 1, 2, 2, 3, no tint, no `allVariations`; an unequal fork has neither labels nor row numbers; `copies=runners&spare=1` → AB × 3, BA × 2 sharing `/Contents`, `qpdf --check`; a class's and a plain course's stacks; the unfiltered export; `autoSheets` makes no sheet for a variant and returns the root's; `courseMap.resolveSheet { variantKey }` (block, `{variant}`, the shared window, Class view, a key without a variant, a plain course) and `courseMap.list`'s per-variant validation; the 400s (unknown key, a non-root, a bare `variants`, two selections, `copies` ≠ runners, `spare` alone or negative, `copies` without a course selection) |
+| `packages/api/src/__tests__/integration/variant-pages.test.ts` (F8) | §4.6 on a butterfly (AB / BA) with a class of three runners and a plain course: `?courses=<root>` two pages in key order labelled `Long AB` / `Long BA`, the course id the root's and the runners' course the child's, `{variant}`, `{course}`, the block header and its numbering the variant's, one shared window; `?courses=<variant>` one page (`_Long_BA.pdf`, `Info /Title`) and no new sheet; `?variants=` in key order; `?classes=` per variant with the class in the header (also what replaced `resolveSheet { classSeq }`'s case, K14); `?allVariations=` one page — three structures, no tint, codes, the block once per control without numbers, `_Long_AB_BA.pdf`; F15: a second root with an equal fork — `viewOptions.labels` 1, 2, 2, 3, `labelMode` still `code`, the block rows 1, 2, 2, 3, no tint, no `allVariations`; an unequal fork has neither labels nor row numbers; `copies=runners&spare=1` → AB × 3, BA × 2 sharing `/Contents`, `qpdf --check`; a class's and a plain course's stacks; the unfiltered export; `autoSheets` makes no sheet for a variant and returns the root's; `courseMap.resolveSheet { variantKey }` (block, `{variant}`, the shared window, a key without a variant, a plain course) and `courseMap.list`'s per-variant validation; the 400s (unknown key, a non-root, a bare `variants`, two selections, `copies` ≠ runners, `spare` alone or negative, `copies` without a course selection) |
 | `packages/shared/src/print/__tests__/alpha-pdf.test.ts` (J1) | §3.9 |
 | `packages/shared/src/print/__tests__/writer.test.ts` "copies a page", `compose.test.ts` "the all-variations page" (F8) | `copyPage`: three pages on one content stream and one resources dictionary, the trim box, the label repeated, one outline item, the bytes about one page's; the all-variations input composes with the plain colour table (no `course-tint:` row) and more course passes than the spine alone; F15: `viewOptions.labels` draws the numbers the sequence would, the colour table unchanged |
 | `e2e/course-editor.spec.ts` "F7: variations and loops" (F8 part) | §4.6 (F8): Export with variants, *All variations*, *One map per runner* |

@@ -82,6 +82,15 @@ export function isFlatRow(row: { layout?: unknown }): boolean {
 }
 
 /**
+ * An old class row (`course_maps.class_id` set; slice K, K14): class layouts are retired, nothing makes one any
+ * more, and the ones that exist are frozen. They are listed, printed as they are (`maps=`, and `classes=` for
+ * the class on the course it runs) and may be deleted; no write changes one (docs/course-layout.md §6 "Old class rows").
+ */
+export function isFrozenMapRow(row: { classId?: string | number | null }): boolean {
+  return row.classId !== null && row.classId !== undefined;
+}
+
+/**
  * The read rule (docs/course-print.md §5; slice K, K4a): what one resolver
  * (`resolveMapLayout`) reads of a row. A flat row gives its own layout as
  * the whole template, with no overrides and the layout's objects; its
@@ -149,7 +158,7 @@ function sharedObjectsFor(row: Pick<PrintMapRow, "kind" | "courseId" | "classId"
 /**
  * The shared page objects a map draws (docs/course-print.md §5 "Shared page objects"), in draw order. The
  * paper compared is the one the row prints on by the read rule: a flat row's own, a legacy row's template's
- * (after `rowForClass`, the class's).
+ * (after `rowForClass`, the class's stored template where one is still honoured: a legacy course row, K14).
  */
 export function sharedObjectsOfMapRow(
   row: Pick<PrintMapRow, "name" | "kind" | "props" | "overrides" | "objects" | "layout" | "template" | "courseId" | "classId">,
@@ -159,7 +168,10 @@ export function sharedObjectsOfMapRow(
   return sharedObjectsFor(row, paperKeyOf(layoutSourceOfRow(row).template), ctx.pageObjects);
 }
 
-/** A class's print override (docs/course-layout.md §6; 08 §4.4). */
+/**
+ * A class's stored print override (docs/course-layout.md §6; 08 §4.4). Retired in K14: nothing sets one any more.
+ * A stored one is still honoured where `rowForClass` says, until the row it would apply to is flat.
+ */
 export interface ClassPrint {
   name: string;
   printScale: number | null;
@@ -169,12 +181,14 @@ export interface ClassPrint {
 
 /**
  * A sheet as one class prints it (docs/course-layout.md §6): the
- * description header names that class only. A class sheet
- * (`course_maps.class_id`) already carries the class's template and scale;
- * a course sheet printed for a class (the class has no sheets of its own)
- * takes them here — the template `sheet_template_id ?? the sheet's`, the
- * scale `print_scale ??` the template's. Both pipelines print the result.
- * A flat row (K4a) keeps its own layout: only the header is narrowed.
+ * description header names that class only. Class overrides are retired
+ * (K14); what is stored is read like this. An old class row
+ * (`course_maps.class_id`, `classSheet`) is printed as it is. A legacy
+ * course row printed for a class with a stored override still takes it
+ * here — the template `sheet_template_id ?? the sheet's`, the scale
+ * `print_scale ??` the template's. A flat row (K4a) ignores the override
+ * and keeps its own layout: only the header is narrowed. Both pipelines
+ * print the result.
  */
 export function rowForClass<R extends PrintMapRow>(row: R, cls: ClassPrint, classSheet: boolean): R {
   const course = row.course ? { ...row.course, classes: [{ name: cls.name }] } : null;

@@ -1,7 +1,7 @@
 /**
- * Templates by key, auto sheets, class overrides, `maps.pdf?classes=` and
- * the sheet / template version tokens (docs/course-layout.md §2, §5–§7;
- * slice D, row D8).
+ * Templates by key, auto sheets, the retired class overrides and old class
+ * rows (slice K, K14), `maps.pdf?classes=` and the sheet / template version
+ * tokens (docs/course-layout.md §2, §5–§7; slice D, row D8).
  */
 
 import { randomBytes } from "node:crypto";
@@ -65,6 +65,19 @@ async function seedCourse(t: TestEventContext, name: string, spread = 1) {
       lengthM: 1500,
       climbM: 10,
       courseControls: { create: [a, b, c].map((ctl, i) => ({ position: i + 1, controlId: ctl.id })) },
+    },
+  });
+}
+
+/**
+ * An old class row (`course_maps.class_id`, K14): class layouts are retired and no procedure makes one any more,
+ * so a test that needs one inserts it as D8's `autoSheets` wrote them.
+ */
+function oldClassRow(t: TestEventContext, o: { courseId: string; classId: string; templateId: string; name?: string; overrides?: Record<string, unknown>; sectionIndex?: number }) {
+  return t.db.courseMap.create({
+    data: {
+      eventId: t.eventId, courseId: o.courseId, classId: o.classId, templateId: o.templateId, kind: "course",
+      name: o.name ?? "Old class layout", overrides: o.overrides ?? {}, sectionIndex: o.sectionIndex ?? 0, version: 7n,
     },
   });
 }
@@ -209,53 +222,57 @@ describe("autoSheets and class overrides (course-layout.md §6)", () => {
     expect(created.settings.mapFrame.width).toBeGreaterThan(created.settings.mapFrame.height);
   });
 
-  it("a class print scale gets class sheets on the auto template at that scale; the override is not journaled", async () => {
-    const r = await caller.layout.setClassOverride({ classId: h21.seq, printScale: 10000 });
-    expect(r?.classSheets[h21.seq]).toHaveLength(1);
-    const sheet = await t.db.courseMap.findFirstOrThrow({ where: { classId: h21.id }, include: { template: true } });
-    expect(sheet.template).toMatchObject({ printScale: 10000, autoKey: "A4-portrait-10000", isExtra: false });
-    expect(sheet.name).toBe("Blå · H21");
-    // The course's own sheet is untouched; the list says which sheet is a class's.
-    const list = await caller.courseMap.list();
-    expect(list.filter((m) => m.courseId === course.seq).map((m) => m.class?.name ?? null).sort()).toEqual(["H21", null]);
+  it("setClassOverride is retired: a scale, a template and a clear are refused, and nothing is written (K14)", async () => {
+    const extra = await caller.mapTemplate.create({ name: "H21 special", paper: "A4", orientation: "portrait", printScale: 7500, settings, objects: [] });
+    const sheets = await t.db.courseMap.count({ where: { eventId: t.eventId } });
+    for (const input of [{ printScale: 10000 }, { sheetTemplateId: extra.seq }, { printScale: null, sheetTemplateId: null }]) {
+      const e = await errorOf(caller.layout.setClassOverride({ classId: h21.seq, ...input }));
+      expect(e.code).toBe("PRECONDITION_FAILED");
+    }
+    expect(await t.db.class.findUniqueOrThrow({ where: { id: h21.id }, select: { printScale: true, sheetTemplateId: true } })).toEqual({ printScale: null, sheetTemplateId: null });
+    expect(await t.db.courseMap.count({ where: { eventId: t.eventId } })).toBe(sheets);
+    await caller.mapTemplate.delete({ id: extra.seq });
+  });
+
+  it("a class with a stored override gets no class sheet and no template at its scale from autoSheets; the columns are not journaled (K14)", async () => {
+    // Stored before K14 (or on another instance): the columns are still there until the drop.
+    await t.db.class.update({ where: { id: h21.id }, data: { printScale: 4000 } });
+    const r = await caller.layout.autoSheets({ courseId: course.seq });
+    expect(r).toMatchObject({ createdSheets: [], createdTemplates: [] });
+    expect(r).not.toHaveProperty("classSheets");
+    expect(await t.db.courseMap.count({ where: { classId: h21.id } })).toBe(0);
+    expect((await caller.mapTemplate.list()).some((x) => x.printScale === 4000)).toBe(false);
+    // The editor's read of the course's classes still says what is stored.
     const overrides = await caller.layout.classOverrides({ courseId: course.seq });
-    expect(overrides.find((c) => c.seq === h21.seq)).toMatchObject({ printScale: 10000, sheetTemplateSeq: null, sheets: [sheet.seq] });
+    expect(overrides.find((c) => c.seq === h21.seq)).toMatchObject({ printScale: 4000, sheetTemplateSeq: null, sheets: [] });
     const payload = await classUpsertPayload(t.db, h21.id);
     expect(payload.fields).not.toHaveProperty("printScale");
     expect(payload.fields).not.toHaveProperty("sheetTemplateId");
-    // Idempotent.
+  });
+
+  it("an old class row survives autoSheets untouched when its class stops overriding and when the class moves to another course (K14)", async () => {
+    const template = await t.db.mapTemplate.findFirstOrThrow({ where: { eventId: t.eventId, maps: { some: { courseId: course.id } } } });
+    const old = await oldClassRow(t, { courseId: course.id, classId: d21.id, templateId: template.id, name: "Blå · D21", overrides: { printScale: 10000 } });
+    const asStored = async () => {
+      const r = await t.db.courseMap.findUniqueOrThrow({ where: { id: old.id } });
+      return { courseId: r.courseId, templateId: r.templateId, overrides: r.overrides, version: r.version };
+    };
+    const before = await asStored();
+    // The list says which sheet is a class's; the class's read lists it.
+    const list = await caller.courseMap.list();
+    expect(list.filter((m) => m.courseId === course.seq).map((m) => m.class?.name ?? null).sort()).toEqual(["D21", null]);
+    expect((await caller.layout.classOverrides({ courseId: course.seq })).find((c) => c.seq === d21.seq)?.sheets).toEqual([old.seq]);
+    // D21 has no override at all: D8 deleted such a row. Nothing deletes or re-points one now.
     expect((await caller.layout.autoSheets({ courseId: course.seq })).createdSheets).toEqual([]);
-  });
-
-  it("Class view reads the class's sheet; a class without one reads its course's sheet as the class prints it", async () => {
-    const own = await caller.courseMap.resolveSheet({ classSeq: h21.seq });
-    expect(own.classView).toMatchObject({ classSeq: h21.seq, className: "H21", printScale: 10000, ownSheet: true });
-    expect(own.template.printScale).toBe(10000);
-    const plain = await caller.courseMap.resolveSheet({ classSeq: d21.seq });
-    expect(plain.classView).toMatchObject({ className: "D21", ownSheet: false });
-    expect(plain.sheet?.classSeq).toBeNull();
-    expect(plain.page.textValues?.classes).toBe("D21");
-    expect(own.page.textValues?.classes).toBe("H21");
-  });
-
-  it("an explicit template with another scale prints at the class's scale; clearing the override removes the class sheets", async () => {
-    const extra = await caller.mapTemplate.create({ name: "H21 special", paper: "A4", orientation: "portrait", printScale: 7500, settings, objects: [] });
-    await caller.layout.setClassOverride({ classId: h21.seq, sheetTemplateId: extra.seq });
-    const sheet = await t.db.courseMap.findFirstOrThrow({ where: { classId: h21.id } });
-    expect(sheet.templateId).toBe((await t.db.mapTemplate.findFirstOrThrow({ where: { eventId: t.eventId, seq: extra.seq } })).id);
-    expect((sheet.overrides as { printScale?: number }).printScale).toBe(10000);
-
-    await caller.layout.setClassOverride({ classId: h21.seq, printScale: null, sheetTemplateId: null });
-    expect(await t.db.courseMap.count({ where: { classId: h21.id } })).toBe(0);
-  });
-
-  it("a class that changes course leaves its old class sheets behind on the next autoSheets", async () => {
-    await caller.layout.setClassOverride({ classId: d21.seq, printScale: 10000 });
-    expect(await t.db.courseMap.count({ where: { classId: d21.id, courseId: course.id } })).toBe(1);
+    expect(await asStored()).toEqual(before);
+    // The class moves: the row stays where it was, under the course it was made for.
     await t.db.class.update({ where: { id: d21.id }, data: { courseId: wide.id } });
     await caller.layout.autoSheets({ courseId: wide.seq });
-    const rows = await t.db.courseMap.findMany({ where: { classId: d21.id } });
-    expect(rows.map((r) => r.courseId)).toEqual([wide.id]);
+    await caller.layout.autoSheets({ courseId: course.seq });
+    expect(await asStored()).toEqual(before);
+    expect(await t.db.courseMap.count({ where: { classId: d21.id } })).toBe(1);
+    await t.db.class.update({ where: { id: d21.id }, data: { courseId: course.id } });
+    await t.db.courseMap.delete({ where: { id: old.id } });
   });
 
   it("autoSheets without a course covers every course", async () => {
@@ -290,26 +307,28 @@ describe("part sheets of a map exchange (course-layout.md §6, course-layer.md �
       data: { eventId: t.eventId, name: "Blå", lengthM: 3000, climbM: 20, courseControls: { create: [a, exchange, b].map((c, i) => ({ position: i + 1, controlId: c.id })) } },
     });
     h21 = await t.db.class.create({ data: { eventId: t.eventId, name: "H21", courseId: course.id } });
-    // One part: one own sheet, and H21's class sheet.
+    // One part: one own sheet, and an old class row of H21's (K14: made by hand, with the class's stored scale).
     await caller.layout.autoSheets({ courseId: course.seq });
-    await caller.layout.setClassOverride({ classId: h21.seq, printScale: 10000 });
+    await t.db.class.update({ where: { id: h21.id }, data: { printScale: 10000 } });
+    const [first] = await own();
+    await oldClassRow(t, { courseId: course.id, classId: h21.id, templateId: first.templateId!, name: "Blå · H21", overrides: { printScale: 10000 } });
     expect(await own()).toHaveLength(1);
   }, 90_000);
   afterAll(async () => {
     await t?.cleanup();
   });
 
-  it("an exchange gives the course one own sheet per part on its template, and the overriding class a sheet per part; idempotent", async () => {
+  it("an exchange gives the course one own sheet per part on its template; an old class row gets no part row (K14); idempotent", async () => {
     await t.db.control.update({ where: { id: exchange.id }, data: { kind: "map_exchange" } });
     const r = await caller.layout.autoSheets({ courseId: course.seq });
-    expect(r.createdSheets).toHaveLength(2);
+    expect(r.createdSheets).toHaveLength(1);
     const sheets = await own();
     expect(sheets.map((s) => [s.name, s.sectionIndex, s.windowCenter])).toEqual([["Blå", 0, null], ["Blå · part 2", 1, null]]);
     expect(new Set(sheets.map((s) => s.templateId)).size).toBe(1);
     expect(sheets[1].sortOrder).toBeGreaterThan(sheets[0].sortOrder);
+    // The class keeps its one row: no part row is added for a class any more.
     const classSheets = await t.db.courseMap.findMany({ where: { classId: h21.id }, orderBy: { sectionIndex: "asc" } });
-    expect(classSheets.map((s) => s.sectionIndex)).toEqual([0, 1]);
-    expect(classSheets[1].name).toBe("Blå · part 2 · H21");
+    expect(classSheets.map((s) => [s.name, s.sectionIndex])).toEqual([["Blå · H21", 0]]);
     expect((await caller.layout.autoSheets({ courseId: course.seq })).createdSheets).toEqual([]);
     const list = await caller.courseMap.list();
     expect(list.filter((m) => m.courseId === course.seq && !m.class).map((m) => m.sectionIndex)).toEqual([0, 1]);
@@ -489,7 +508,10 @@ describe("maps.pdf?classes= (course-layout.md §7)", () => {
     h21Seq = h21.seq;
     d21Seq = d21.seq;
     await caller.layout.autoSheets({ courseId: course.seq });
-    await caller.layout.setClassOverride({ classId: h21.seq, printScale: 10000 });
+    // H21 has an old class row at its stored scale (K14: made by hand); D21 has none.
+    await t.db.class.update({ where: { id: h21.id }, data: { printScale: 10000 } });
+    const own = await t.db.courseMap.findFirstOrThrow({ where: { courseId: course.id, classId: null } });
+    await oldClassRow(t, { courseId: course.id, classId: h21.id, templateId: own.templateId!, name: "Röd · H21", overrides: { printScale: 10000 } });
   }, 90_000);
   afterAll(async () => {
     await t?.cleanup();
@@ -509,5 +531,136 @@ describe("maps.pdf?classes= (course-layout.md §7)", () => {
 
     expect((await server.inject({ method: "GET", url: pdfUrl(`?classes=${h21Seq}&courses=${courseSeq}`) })).statusCode).toBe(400);
     expect((await server.inject({ method: "GET", url: pdfUrl("?classes=99999") })).statusCode).toBe(400);
+  }, 60_000);
+
+  /** What a selection prints, per sheet: the class named in the header, the scale text, the copies. */
+  const sheetsOf = async (query: Record<string, string>) => {
+    const event = await t.db.event.findUniqueOrThrow({ where: { id: t.eventId } });
+    const { job } = await buildPrintJob(t.db, event, query, { graphicBytes: false });
+    return job.sheets.map((s) => ({ classes: s.textValues.classes, scale: s.textValues.scale, copies: s.copies ?? 1 }));
+  };
+  const course = () => t.db.course.findFirstOrThrow({ where: { eventId: t.eventId, seq: courseSeq } });
+  const cls = (seq: number) => t.db.class.findFirstOrThrow({ where: { eventId: t.eventId, seq } });
+  const oldRow = async () => t.db.courseMap.findFirstOrThrow({ where: { classId: (await cls(h21Seq)).id } });
+
+  it("a class with an old class row prints that row as it is; a class without prints its course's sheet with the header narrowed (K14)", async () => {
+    const own = (await sheetsOf({ courses: String(courseSeq) }))[0];
+    const [h21] = await sheetsOf({ classes: String(h21Seq) });
+    expect(h21.classes).toBe("H21");
+    expect(h21.scale).toBe("1:10000");
+    expect(h21.scale).not.toBe(own.scale);
+    // The class's stored scale is not read for its own old row: changed, the row prints as it did.
+    await t.db.class.update({ where: { id: (await cls(h21Seq)).id }, data: { printScale: 4000 } });
+    expect(await sheetsOf({ classes: String(h21Seq) })).toEqual([h21]);
+    expect(await sheetsOf({ classes: String(d21Seq) })).toEqual([{ ...own, classes: "D21" }]);
+  }, 60_000);
+
+  it("a stored override is still applied to a legacy course sheet printed for a class without rows of its own (K14: until the row is flat)", async () => {
+    const d21 = await cls(d21Seq);
+    await t.db.class.update({ where: { id: d21.id }, data: { printScale: 5000 } });
+    try {
+      expect((await sheetsOf({ classes: String(d21Seq) })).map((x) => x.scale)).toEqual(["1:5000"]);
+    } finally {
+      await t.db.class.update({ where: { id: d21.id }, data: { printScale: null } });
+    }
+  }, 60_000);
+
+  it("copies=runners counts the class's runners on an old class row; courses= and all leave the row out, maps= prints it (K14)", async () => {
+    const h21 = await cls(h21Seq);
+    for (const name of ["A", "B", "C"]) await t.db.runner.create({ data: { eventId: t.eventId, name, classId: h21.id } });
+    await t.db.runner.create({ data: { eventId: t.eventId, name: "D", classId: (await cls(d21Seq)).id } });
+    expect((await sheetsOf({ classes: String(h21Seq), copies: "runners" })).map((x) => [x.classes, x.copies])).toEqual([["H21", 3]]);
+    expect((await sheetsOf({ classes: `${h21Seq},${d21Seq}`, copies: "runners", spare: "1" })).map((x) => [x.classes, x.copies])).toEqual([["H21", 4], ["D21", 2]]);
+    expect(await sheetsOf({ courses: String(courseSeq) })).toHaveLength(1);
+    expect(await sheetsOf({})).toHaveLength(1);
+    expect((await sheetsOf({ maps: String((await oldRow()).seq) })).map((x) => x.scale)).toEqual(["1:10000"]);
+  }, 60_000);
+
+  it("a class that moved to another course prints the new course's sheets, not its old row (K14)", async () => {
+    const other = await seedCourse(t, "Gul");
+    await caller.layout.autoSheets({ courseId: other.seq });
+    const h21 = await cls(h21Seq);
+    await t.db.class.update({ where: { id: h21.id }, data: { courseId: other.id, printScale: null } });
+    try {
+      const [printedFor] = await sheetsOf({ classes: String(h21Seq) });
+      const [gul] = await sheetsOf({ courses: String(other.seq) });
+      expect(printedFor).toEqual({ ...gul, classes: "H21" });
+      // The row is still there, listed under the course it was made for, and prints by its seq.
+      expect((await oldRow()).courseId).toBe((await course()).id);
+    } finally {
+      await t.db.class.update({ where: { id: h21.id }, data: { courseId: (await course()).id, printScale: 10000 } });
+    }
+  }, 60_000);
+
+  it("an old row of a removed class stays: `?classes=` no longer finds the class, `maps=` still prints the row (K14)", async () => {
+    const h21 = await cls(h21Seq);
+    const row = await oldRow();
+    // Removed as the product removes it, so a later hard delete (which would cascade to the row) fails here.
+    await caller.class.delete({ id: h21Seq });
+    try {
+      // A class is removed by a flag, so nothing cascades to its row and no automation deletes it.
+      expect((await t.db.class.findUniqueOrThrow({ where: { id: h21.id } })).removed).toBe(true);
+      expect((await caller.layout.autoSheets({ courseId: courseSeq })).createdSheets).toEqual([]);
+      expect(await t.db.courseMap.count({ where: { id: row.id } })).toBe(1);
+      expect((await caller.courseMap.list()).some((m) => m.seq === row.seq)).toBe(true);
+      await expect(sheetsOf({ classes: String(h21Seq) })).rejects.toThrow(/classes were not found/);
+      expect((await sheetsOf({ maps: String(row.seq) })).map((x) => x.scale)).toEqual(["1:10000"]);
+    } finally {
+      await t.db.class.update({ where: { id: h21.id }, data: { removed: false } });
+    }
+  }, 60_000);
+
+  it("an old class row whose template was deleted cannot print: its class prints the course's sheet, `maps=` refuses it, the list still has it (K14)", async () => {
+    const h21 = await cls(h21Seq);
+    const row = await oldRow();
+    // 4000 tells the two apart: the old row never reads the class's scale, the course's legacy sheet does.
+    await t.db.class.update({ where: { id: h21.id }, data: { printScale: 4000 } });
+    await t.db.courseMap.update({ where: { id: row.id }, data: { templateId: null } });
+    try {
+      expect((await sheetsOf({ classes: String(h21Seq) })).map((x) => [x.classes, x.scale])).toEqual([["H21", "1:4000"]]);
+      await expect(sheetsOf({ maps: String(row.seq) })).rejects.toThrow(/has no template/);
+      const listed = (await caller.courseMap.list()).find((m) => m.seq === row.seq);
+      expect(listed).toMatchObject({ class: { name: "H21" }, resolved: null });
+      // Still read-only, still deletable (the delete is the last test's).
+      expect((await errorOf(caller.courseMap.update({ id: row.seq, name: "Renamed" }))).code).toBe("PRECONDITION_FAILED");
+    } finally {
+      await t.db.courseMap.update({ where: { id: row.id }, data: { templateId: row.templateId } });
+      await t.db.class.update({ where: { id: h21.id }, data: { printScale: 10000 } });
+    }
+  }, 60_000);
+
+  it("an old class row is read-only at the API: saveLayout (both forms), update and reorder are refused and change nothing; delete removes it (K14)", async () => {
+    const row = await oldRow();
+    const asStored = async () => {
+      const r = await t.db.courseMap.findUniqueOrThrow({ where: { id: row.id } });
+      return JSON.stringify({ name: r.name, templateId: r.templateId, windowCenter: r.windowCenter, overrides: r.overrides, objects: r.objects, layout: r.layout, version: String(r.version) });
+    };
+    const before = await asStored();
+    const layout = (await caller.courseMap.list()).find((m) => m.seq === row.seq)!.resolved!.document;
+    const { storedLayoutOf } = await import("@oxygen/shared");
+    const refused = [
+      () => caller.courseMap.saveLayout({ id: row.seq, windowCenter: { x: 0, y: 0 }, printScale: 7500, description: settings.description, objects: [] }),
+      () => caller.courseMap.saveLayout({ id: row.seq, layout: storedLayoutOf(layout), windowCenter: null }),
+      () => caller.courseMap.update({ id: row.seq, name: "Renamed" }),
+      () => caller.courseMap.update({ id: row.seq, objects: [] }),
+      // Before the token is looked at: a stale one gets the same answer, not a CONFLICT.
+      () => caller.courseMap.update({ id: row.seq, name: "Renamed", baseVersion: "1" }),
+      // The same for saveLayout: the refusal comes before the token in both forms.
+      () => caller.courseMap.saveLayout({ id: row.seq, windowCenter: { x: 0, y: 0 }, printScale: 7500, description: settings.description, objects: [], baseVersion: "1" }),
+      () => caller.courseMap.saveLayout({ id: row.seq, layout: storedLayoutOf(layout), windowCenter: null, baseVersion: "1" }),
+      () => caller.courseMap.reorder({ courseId: courseSeq, mapIds: [row.seq] }),
+    ];
+    for (const write of refused) expect((await errorOf(write())).code).toBe("PRECONDITION_FAILED");
+    expect(await asStored()).toBe(before);
+    // Applying a template to the course writes the course's own sheets only.
+    const own = await t.db.courseMap.findFirstOrThrow({ where: { courseId: row.courseId, classId: null }, include: { template: true } });
+    await caller.mapTemplate.applyToCourses({ templateId: own.template!.seq, courseIds: [courseSeq] });
+    expect(await asStored()).toBe(before);
+    // The class's read of a page is gone with Class view.
+    expect((await errorOf(caller.courseMap.resolveSheet({ classSeq: h21Seq } as never))).code).toBe("BAD_REQUEST");
+    await caller.courseMap.delete({ id: row.seq });
+    expect(await t.db.courseMap.count({ where: { id: row.id } })).toBe(0);
+    // Without its old row the class prints its course's sheet again (its stored scale applied: the sheet is a legacy row).
+    expect((await sheetsOf({ classes: String(h21Seq) })).map((x) => [x.classes, x.scale])).toEqual([["H21", "1:10000"]]);
   }, 60_000);
 });

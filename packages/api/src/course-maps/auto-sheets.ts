@@ -11,10 +11,11 @@
  * - `ensureAutoTemplate` returns the auto template of a key, creating it
  *   named after the key the first time a course or class needs it.
  * - `autoSheets` gives a course its first sheet (the auto template of the
- *   key that fits the course), one own sheet per part of a course split by
- *   map exchanges (`section_index`, F5), and every overriding class of the
- *   course its class sheets (`course_maps.class_id`); `ensureAllControlsSheet`
- *   gives the event its all-controls sheet the same way.
+ *   key that fits the course) and one own sheet per part of a course split
+ *   by map exchanges (`section_index`, F5). It made class sheets
+ *   (`course_maps.class_id`) until slice K's K14; it neither makes, changes
+ *   nor deletes one now. `ensureAllControlsSheet` gives the event its
+ *   all-controls sheet the same way.
  */
 
 import { TRPCError } from "@trpc/server";
@@ -120,7 +121,7 @@ function paperOf(spec: TemplateKeyFields) {
  * The auto template of `spec`'s key, created when the key has none. A new
  * one is named after the key; it takes `seed`'s margin and appearance, and
  * — when `seed` has the same paper and orientation — its frame, block and
- * objects too (the same page, another scale: a class override).
+ * objects too (the same page at another scale).
  */
 export async function ensureAutoTemplate(db: Db, eventId: bigint, spec: KeySpec, seed?: MapTemplate | null): Promise<{ template: MapTemplate; created: boolean }> {
   const key = templateAutoKey(spec);
@@ -174,11 +175,11 @@ async function busiestTemplate(db: Db, eventId: bigint): Promise<MapTemplate | n
   return candidates.find((r) => r.id === id) ?? null;
 }
 
-function specOf(t: MapTemplate, printScale = t.printScale): KeySpec {
+function specOf(t: MapTemplate): KeySpec {
   return {
     paper: paperSizeSchema.parse(t.paper),
     orientation: paperOrientationSchema.parse(t.orientation),
-    printScale,
+    printScale: t.printScale,
     paperWidthMm: t.paperWidthMm,
     paperHeightMm: t.paperHeightMm,
   };
@@ -243,8 +244,6 @@ export interface AutoSheetsResult {
   createdTemplates: number[];
   /** The course's own sheets (`class_id` null), in print order. */
   courseSheets: number[];
-  /** Every overriding class's sheets, by class seq. */
-  classSheets: Record<number, number[]>;
   /** The event's all-controls sheet when it was asked for (`allControls`), else null. */
   allControlsSheet: number | null;
 }
@@ -264,14 +263,11 @@ export interface AutoSheetsResult {
  *    (centred on the part's controls), after the course's other sheets. A
  *    sheet of a part that no longer exists is kept (it prints the whole
  *    course); a deleted part sheet comes back on the next call.
- * 2. Every class of the course with `print_scale` or `sheet_template_id`:
- *    its template is `sheet_template_id`, else the auto template of the
- *    course template's paper and orientation at the class's scale (created
- *    from it). Without class sheets, one per course sheet is created
- *    (window centre, objects and block copied); with some, one per course
- *    sheet of a part the class has no sheet of; existing ones are
- *    re-pointed at the template. A class sheet whose class no longer
- *    overrides, or runs another course, is deleted.
+ *
+ * There is no step 2 any more (slice K, K14): a class with a stored
+ * `print_scale` or `sheet_template_id` gets no class sheet, and an old class
+ * row is neither re-pointed, given a part row nor deleted here, whatever its
+ * class does. Old class rows go when the user deletes them.
  *
  * Idempotent: a second call creates nothing.
  */
@@ -280,7 +276,6 @@ export async function autoSheets(db: Db, eventId: bigint, courseUuid: string): P
     where: { id: courseUuid, eventId, removed: false },
     include: {
       courseControls: { include: { control: { select: { xpos: true, ypos: true, kind: true } } }, orderBy: { position: "asc" } },
-      classes: { where: { removed: false }, select: { id: true, seq: true, name: true, printScale: true, sheetTemplateId: true } },
     },
   });
   if (!course) throw new TRPCError({ code: "NOT_FOUND", message: "Course not found" });
@@ -348,71 +343,7 @@ export async function autoSheets(db: Db, eventId: bigint, courseUuid: string): P
     }
   }
 
-  // ─── 2. Class sheets ────────────────────────────────────
-  const overriding = course.classes.filter((c) => c.printScale !== null || c.sheetTemplateId !== null);
-  const keep = new Set(overriding.map((c) => c.id));
-  // Class sheets of this course whose class stopped overriding or left the course.
-  await db.courseMap.deleteMany({
-    where: { eventId, courseId: courseUuid, classId: { not: null }, NOT: { classId: { in: [...keep] } } },
-  });
-  const classSheets: Record<number, number[]> = {};
-  for (const cls of overriding) {
-    const explicit = cls.sheetTemplateId ? await db.mapTemplate.findUnique({ where: { id: cls.sheetTemplateId } }) : null;
-    let template: MapTemplate;
-    if (explicit) template = explicit;
-    else {
-      const ensured = await ensureAutoTemplate(db, eventId, specOf(base, cls.printScale ?? base.printScale), base);
-      if (ensured.created) createdTemplates.push(ensured.template.seq);
-      template = ensured.template;
-    }
-    // With an explicit template and a scale, the sheet overrides the template's scale.
-    const scale = explicit && cls.printScale !== null && cls.printScale !== explicit.printScale ? cls.printScale : null;
-    // Sheets the class kept from a course it no longer runs.
-    await db.courseMap.deleteMany({ where: { eventId, classId: cls.id, NOT: { courseId: courseUuid } } });
-    const existing = await db.courseMap.findMany({ where: { eventId, classId: cls.id }, orderBy: [{ sortOrder: "asc" }, { seq: "asc" }] });
-    // Without class sheets, one per course sheet; with some, one per course sheet of a part the class lacks (F5).
-    const classParts = new Set(existing.map((s) => s.sectionIndex));
-    const missing = existing.length === 0 ? sheets : sheets.filter((s) => !classParts.has(s.sectionIndex));
-    if (missing.length > 0) {
-      for (const s of missing) {
-        const overrides = { ...(s.overrides as Record<string, unknown>) };
-        delete overrides.printScale;
-        if (scale !== null) overrides.printScale = scale;
-        const row = await db.courseMap.create({
-          data: {
-            eventId,
-            courseId: courseUuid,
-            classId: cls.id,
-            templateId: template.id,
-            name: `${s.name} · ${cls.name}`,
-            kind: "course",
-            windowCenter: s.windowCenter === null ? undefined : json(s.windowCenter),
-            overrides: json(overrides),
-            objects: json(s.objects),
-            sortOrder: s.sortOrder,
-            sectionIndex: s.sectionIndex,
-            version: stamp(),
-          },
-        });
-        createdSheets.push(row.seq);
-      }
-    }
-    // The class's existing sheets follow its template and scale.
-    for (const s of existing) {
-      const overrides = { ...(s.overrides as Record<string, unknown>) };
-      const want = scale ?? undefined;
-      const same = s.templateId === template.id && overrides.printScale === want;
-      if (same) continue;
-      if (want === undefined) delete overrides.printScale;
-      else overrides.printScale = want;
-      await db.courseMap.update({ where: { id: s.id }, data: { templateId: template.id, overrides: json(overrides), version: stamp() } });
-    }
-    classSheets[cls.seq] = (
-      await db.courseMap.findMany({ where: { eventId, classId: cls.id }, orderBy: [{ sortOrder: "asc" }, { seq: "asc" }], select: { seq: true } })
-    ).map((r) => r.seq);
-  }
-
-  return { createdSheets, createdTemplates, courseSheets: sheets.map((s) => s.seq), classSheets, allControlsSheet: null };
+  return { createdSheets, createdTemplates, courseSheets: sheets.map((s) => s.seq), allControlsSheet: null };
 }
 
 /**

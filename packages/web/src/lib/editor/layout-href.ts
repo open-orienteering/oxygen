@@ -2,7 +2,7 @@ import { editorSearchFor } from "./url";
 
 /** The new editor's Layout mode on a sheet or a template (docs/course-layout.md §4), in the editor's own URL form (F31). */
 export function layoutEditorHref(nameId: string, target: { sheet: number } | { template: number }, courseSeq?: number | null): string {
-  const q = editorSearchFor({ course: courseSeq ?? null, mode: "layout", view: "course", classSeq: null, variantKey: null, layout: target });
+  const q = editorSearchFor({ course: courseSeq ?? null, mode: "layout", view: "course", variantKey: null, layout: target });
   return `/${encodeURIComponent(nameId)}/course-editor?${q}`;
 }
 

@@ -192,7 +192,6 @@ describe("the reads carry the layout and follow the read rule (course-layout.md 
       all: await printed({ maps: String(sheet.all) }),
       setter: await printed({ maps: String(sheet.setter) }),
       cls: await printed({ classes: String(h21Seq) }),
-      classView: await caller.courseMap.resolveSheet({ classSeq: h21Seq }),
     };
     expect(JSON.stringify(before.setter)).toContain('"controlNames":true');
     await writeFlat(sheet.course);
@@ -205,8 +204,6 @@ describe("the reads carry the layout and follow the read rule (course-layout.md 
     expect(await printed({ maps: String(sheet.all) })).toEqual(before.all);
     expect(await printed({ maps: String(sheet.setter) })).toEqual(before.setter);
     expect(await printed({ classes: String(h21Seq) })).toEqual(before.cls);
-    const classView = await caller.courseMap.resolveSheet({ classSeq: h21Seq });
-    expect({ ...classView, sheet: null }).toEqual({ ...before.classView, sheet: null });
     // A class's template and scale do not reach a flat course sheet (course-layout.md §6): the class print keeps the sheet's own.
     const cls = await ctx.db.class.findFirstOrThrow({ where: { eventId: ctx.eventId, seq: h21Seq } });
     await ctx.db.class.update({ where: { id: cls.id }, data: { printScale: 4000 } });

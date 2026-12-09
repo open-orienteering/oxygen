@@ -1803,8 +1803,9 @@ cloud-owned map rows equal to what a fresh checkout would hold:
   through `lease.exportBlob` as at checkout. `classOverrides` are the two
   cloud-owned layout columns of every class of the event
   (`docs/course-layout.md` §6, `referenceJournal.ts`
-  `CLASS_LAYOUT_FIELDS`: stripped from `class.upserted`, written by
-  `layout.setClassOverride` on the cloud).
+  `CLASS_LAYOUT_FIELDS`: stripped from `class.upserted`; written by
+  `layout.setClassOverride` on the cloud until K14 retired the
+  overrides, read-only since).
 - **Fetch, then one transaction.** The box fetches every map blob it does
   not hold and every graphic it does not hold under that id with the same
   owner (event or club) and SHA-256, each checked for size and hash,

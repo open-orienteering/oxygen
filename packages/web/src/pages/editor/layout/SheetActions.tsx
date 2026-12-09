@@ -7,6 +7,8 @@
  *   the course on the same template, delete the sheet; *Recalculate* an
  *   all-controls or setter sheet (`layout.recalculateSheet`, F10). Create,
  *   delete and recalculate are not undo entries (as the editor's course create).
+ *   An old class row (K14, §6 "Old class rows") has one line saying what it
+ *   is and *Delete* only: its name and layout are not changed.
  * - **Template scope** (`TemplateActions`): *New template* (paper,
  *   orientation, scale; it opens), *Delete this template* (its sheets keep
  *   their layout without a template). The template's name is part of the
@@ -15,7 +17,9 @@
  *   *Create sheet* for a course's entry (`layout.autoSheets { courseId }`,
  *   which also gives a template-less sheet its template); on *All
  *   controls*, *Create the all-controls sheet* (`layout.autoSheets
- *   { allControls: true }`); with no entry, *No map selected*.
+ *   { allControls: true }`); with no entry, *No map selected*. An old
+ *   class row whose template was deleted (K14) has nothing to show and no
+ *   *Create sheet*: one line and *Delete this sheet*.
  *
  * Every write goes through the page's `run` (pending count, error line, the
  * refresh notice on a stale token).
@@ -56,10 +60,9 @@ export function SheetActions(p: {
   const { t } = useTranslation("editor");
   const refresh = useRefresh();
   const utils = trpc.useUtils();
-  if (!p.canEdit) return null;
   const { sheet, writes, client } = p;
-  // A class sheet follows its class's override (autoSheets); only a course's own sheets and the all-controls sheet are managed here.
-  const own = sheet.classSeq === null;
+  const frozen = sheet.classSeq !== null;
+  if (!p.canEdit && !frozen) return null;
 
   const rename = async (name: string) => {
     const id = sheet.seq, prev = sheet.name;
@@ -113,25 +116,36 @@ export function SheetActions(p: {
     });
   };
 
+  if (frozen) {
+    return (
+      <div className="space-y-1" data-testid="editor-layout-sheet-actions">
+        <p data-testid="editor-layout-frozen" className="text-[11px] text-slate-600">{t("layoutFrozenClass")}</p>
+        {p.canEdit && (
+          <button type="button" data-testid="editor-layout-delete-sheet" onClick={() => void remove()} className="text-[11px] text-red-600 hover:underline cursor-pointer">
+            {t("layoutDeleteSheet")}
+          </button>
+        )}
+      </div>
+    );
+  }
+
   return (
     <div className="space-y-1" data-testid="editor-layout-sheet-actions">
       <TextField label={t("layoutSheetName")} value={sheet.name} testId="editor-layout-sheet-name"
         onCommit={(v) => { const name = v.trim(); if (name && name !== sheet.name) void rename(name); }} />
-      {own && (
-        <div className="flex items-center gap-3">
-          {sheet.kind === "course" && (
-            <button type="button" data-testid="editor-layout-add-sheet" onClick={() => void add()} className={LINK}>{t("layoutAddSheet")}</button>
-          )}
-          {(sheet.kind === "all_controls" || sheet.kind === "setter") && (
-            <button type="button" data-testid="editor-layout-recalculate" title={t("layoutRecalculateHint")} onClick={() => void recalculate()} className={LINK}>
-              {t("layoutRecalculate")}
-            </button>
-          )}
-          <button type="button" data-testid="editor-layout-delete-sheet" onClick={() => void remove()} className="text-[11px] text-red-600 hover:underline cursor-pointer">
-            {t("layoutDeleteSheet")}
+      <div className="flex items-center gap-3">
+        {sheet.kind === "course" && (
+          <button type="button" data-testid="editor-layout-add-sheet" onClick={() => void add()} className={LINK}>{t("layoutAddSheet")}</button>
+        )}
+        {(sheet.kind === "all_controls" || sheet.kind === "setter") && (
+          <button type="button" data-testid="editor-layout-recalculate" title={t("layoutRecalculateHint")} onClick={() => void recalculate()} className={LINK}>
+            {t("layoutRecalculate")}
           </button>
-        </div>
-      )}
+        )}
+        <button type="button" data-testid="editor-layout-delete-sheet" onClick={() => void remove()} className="text-[11px] text-red-600 hover:underline cursor-pointer">
+          {t("layoutDeleteSheet")}
+        </button>
+      </div>
     </div>
   );
 }
@@ -144,7 +158,8 @@ export function NoSheetActions(p: {
   onOpen: (t: LayoutTarget | null) => void;
 }) {
   const { t } = useTranslation("editor");
-  const client = trpc.useUtils().client;
+  const utils = trpc.useUtils();
+  const client = utils.client;
   const refresh = useRefresh();
   if (!p.entry) {
     return (
@@ -167,6 +182,31 @@ export function NoSheetActions(p: {
               return r;
             })}>
             {t("layoutCreateAllControls")}
+          </button>
+        )}
+      </div>
+    );
+  }
+  // An old class row with nothing to show (K14). Without a template `autoSheets` gives it none, so the only thing
+  // left is to delete it; with one, its read failed, and it is still not a row to create a sheet for.
+  if (p.entry.frozen && p.entry.sheet !== null) {
+    const { sheet, label, noLayout } = p.entry;
+    return (
+      <div className="space-y-1" data-testid="editor-layout-sheet-actions">
+        <p data-testid="editor-layout-frozen" className="text-[11px] text-slate-600">{t(noLayout ? "layoutFrozenClassNoLayout" : "layoutFrozenClass")}</p>
+        {p.canEdit && (
+          <button type="button" data-testid="editor-layout-delete-sheet" className="text-[11px] text-red-600 hover:underline cursor-pointer"
+            onClick={() => {
+              if (!window.confirm(t("layoutDeleteSheetConfirm", { name: label }))) return;
+              void p.run(async () => {
+                await client.courseMap.delete.mutate({ id: sheet });
+                utils.courseMap.list.setData(undefined, (rows) => rows?.filter((r) => r.seq !== sheet));
+                p.onOpen(null);
+                await refresh(true);
+                return true;
+              });
+            }}>
+            {t("layoutDeleteSheet")}
           </button>
         )}
       </div>
