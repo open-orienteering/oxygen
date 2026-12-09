@@ -267,6 +267,17 @@ share and unshare; two writers on one row, a row that does not parse,
 the courses a scope can name, the bound of `z`) and `integration/backup-restore-roundtrip.test.ts`
 (a shared object lost and restored).
 
+Tests (K5b): `packages/api/src/__tests__/snapshot-graphics.test.ts`,
+`known-fields.test.ts`, `map-refresh.test.ts`, `restore.test.ts`,
+`venueForwarder.test.ts` and
+`packages/web/src/lib/__tests__/trpc-links.test.ts` (the prefix is
+cloud-owned); `integration/venue-print.test.ts` (shared objects on the
+box, prints byte-equal), `integration/lease.test.ts` (the checkout, the
+blob gate, a share and an unshare through the refresh, the forwarded
+writes), `integration/backup-restore-roundtrip.test.ts` (a shared
+image's graphic renumbered) and `integration/page-objects.test.ts` (an
+export racing a share).
+
 `Class` carries the print override: `print_scale` and
 `sheet_template_id` (`ON DELETE SET NULL`). Layout data, not journaled.
 
