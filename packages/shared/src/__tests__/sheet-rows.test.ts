@@ -8,7 +8,8 @@
  */
 
 import { describe, expect, it } from "vitest";
-import { defaultMapAppearance } from "../course-maps/schema.js";
+import { defaultMapAppearance, type CourseMapObject } from "../course-maps/schema.js";
+import { layoutTemplateSource, storedLayoutOf } from "../course-maps/resolve-layout.js";
 import { resolveSheet } from "../course-maps/resolve-sheet.js";
 import { courseLayer } from "../course/layer.js";
 import { isomContext } from "../course/__tests__/helpers.js";
@@ -18,6 +19,8 @@ import {
   type PrintMapRow,
   allVariationsRow,
   allVariationsSuffix,
+  isFlatRow,
+  layoutSourceOfRow,
   rowForClass,
   rowForVariant,
   setterControlIds,
@@ -170,3 +173,86 @@ describe("sheetInputForMapRow / sheetForMapRow", () => {
     expect(() => sheetInputForMapRow(row({ template: null }), ctx)).toThrow(/no template/);
   });
 });
+
+describe("the read rule: a flat row is read from its own layout (K4a, course-print.md §5)", () => {
+  const text: CourseMapObject = { id: "t", anchor: "page", kind: "text", x: 20, y: 5, text: "{course}", fontSizeMm: 5, color: "#000000" } as CourseMapObject;
+  const own: CourseMapObject = { id: "r", anchor: "page", kind: "rectangle", x: 30, y: 200, width: 40, height: 20, fillMode: "whiteout" } as CourseMapObject;
+  /** A legacy row with everything a merge has: template objects, an override of each kind, own objects, sizes of its own. */
+  const legacy = (over: Partial<PrintMapRow> = {}): PrintMapRow => row({
+    template: { ...template(10000), objects: [text], settings: { ...template(10000).settings, appearance: { ...defaultMapAppearance, circleRadiusMm: 3 } } },
+    overrides: { printScale: 7500, mapFrame: { x: 10, y: 30, width: 190, height: 250 }, description: { x: 20, cellSizeMm: 5 } },
+    objects: [own],
+    windowCenter: { x: 3, y: -4 },
+    ...over,
+  });
+  /** The same row made flat: its resolved document stored, the legacy columns left as they were. */
+  const docOf = (r: PrintMapRow) => resolveSheet(sheetInputForMapRow(r, ctx)).layout.document;
+  const flatOf = (r: PrintMapRow, props?: unknown): PrintMapRow => ({ ...r, layout: storedLayoutOf(docOf(r)), ...(props !== undefined ? { props } : {}) });
+
+  it("layout: null and no layout are legacy; an object is flat", () => {
+    expect(isFlatRow(row())).toBe(false);
+    expect(isFlatRow(row({ layout: null }))).toBe(false);
+    expect(isFlatRow(flatOf(row()))).toBe(true);
+    expect(sheetForMapRow(row({ layout: null }), ctx)).toEqual(sheetForMapRow(row(), ctx));
+  });
+
+  it("a row made flat resolves to the sheet it had: a course sheet, a part, the all-controls sheet, a setter map with names", () => {
+    const rows: PrintMapRow[] = [
+      legacy(),
+      legacy({ sectionIndex: 1 }),
+      legacy({ kind: "all_controls", course: null }),
+    ];
+    for (const r of rows) expect(sheetForMapRow(flatOf(r), ctx), `${r.kind} ${r.sectionIndex ?? ""}`).toEqual(sheetForMapRow(r, ctx));
+    // A setter map: Show names moves from the legacy `overrides` to `props` on the flat row.
+    const group = { setter: 1, controlIds: ["A", "C"] };
+    const setter = legacy({ kind: "setter", course: null, props: group, overrides: { controlNames: true, description: { cellSizeMm: 5 } } });
+    const named = sheetForMapRow(setter, ctx);
+    expect(named.course.viewOptions.controlNames).toBe(true);
+    expect(sheetForMapRow(flatOf(setter, { ...group, controlNames: true }), ctx)).toEqual(named);
+    // Without the key on `props` a flat setter map shows no names, whatever its legacy overrides say.
+    expect(sheetForMapRow(flatOf(setter), ctx).course.viewOptions.controlNames).toBeUndefined();
+  });
+
+  it("a flat row reads nothing else: not its template, not its overrides, not its objects; it resolves without a template", () => {
+    const r = legacy();
+    const before = sheetForMapRow(r, ctx);
+    const flat = flatOf(r);
+    const other: PrintMapRow = { ...flat, template: { ...template(4000), paper: "A3", orientation: "landscape", objects: [] }, overrides: { printScale: 15000 }, objects: [] };
+    expect(sheetForMapRow(other, ctx)).toEqual(before);
+    expect(sheetForMapRow({ ...flat, template: null }, ctx)).toEqual(before);
+    // A legacy row without a template still throws.
+    expect(() => sheetInputForMapRow(legacy({ template: null }), ctx)).toThrow(/no template/);
+  });
+
+  it("a stored layout that does not parse throws, as stored overrides do", () => {
+    expect(() => sheetForMapRow(row({ layout: { paper: "A4" } }), ctx)).toThrow();
+  });
+
+  it("storedLayoutOf keeps a document whole and its sizes only when they are not the defaults; layoutTemplateSource gives them back", () => {
+    const doc = docOf(legacy());
+    const stored = storedLayoutOf(doc);
+    expect(stored).toEqual(doc);
+    expect(stored.objects.map((o) => o.id)).toEqual(["t", "r"]);
+    const plain = docOf(row());
+    expect(storedLayoutOf(plain)).not.toHaveProperty("appearance");
+    expect(layoutTemplateSource(storedLayoutOf(plain))).toMatchObject({ paper: "A4", paperWidthMm: null, paperHeightMm: null, printScale: 10000, objects: [] });
+    expect((layoutTemplateSource(storedLayoutOf(plain)).settings as { appearance: unknown }).appearance).toEqual(defaultMapAppearance);
+    expect(layoutSourceOfRow(flatOf(legacy()))).toMatchObject({ overrides: {}, objects: stored.objects });
+    // A purple of its own alone is kept too (K16 drops it at the flatten); its spelling's case alone is not a difference.
+    expect(storedLayoutOf({ ...plain, appearance: { ...defaultMapAppearance, purple: "#aa00ff" } }).appearance).toEqual({ ...defaultMapAppearance, purple: "#aa00ff" });
+    expect(storedLayoutOf({ ...plain, appearance: { ...defaultMapAppearance, purple: defaultMapAppearance.purple.toUpperCase() } })).not.toHaveProperty("appearance");
+  });
+
+  it("rowForClass leaves a flat row's layout alone: the header names the class, no template or scale is swapped (course-layout.md §6)", () => {
+    const flat = flatOf(legacy());
+    const cls = { name: "D21", printScale: 4000, sheetTemplate: { ...template(4000), paper: "A3" } };
+    const printed = rowForClass(flat, cls, false);
+    expect(printed.course?.classes).toEqual([{ name: "D21" }]);
+    expect(printed.template).toBe(flat.template);
+    expect(printed.overrides).toBe(flat.overrides);
+    expect(printed.layout).toBe(flat.layout);
+    expect(docOf(printed).printScale).toBe(7500);
+    expect(docOf(printed).paper).toBe("A4");
+  });
+});
+

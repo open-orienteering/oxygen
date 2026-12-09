@@ -13,9 +13,9 @@ import { z } from "zod";
 import * as course from "../course/index.js";
 import { type StoredCourseObject, objectsInScope } from "../course/objects.js";
 import { rowKind } from "../course/sequence.js";
-import { type LayoutControlSource, type LayoutTemplateSource, centerOfControls, layoutControlsFromCourseControls, layoutCourseEnds, layoutCrossings } from "./resolve-layout.js";
+import { type LayoutControlSource, type LayoutTemplateSource, centerOfControls, layoutControlsFromCourseControls, layoutCourseEnds, layoutCrossings, layoutTemplateSource } from "./resolve-layout.js";
 import { type ResolveSheetInput, type SheetInput, allVariationNumbers, resolveSheet } from "./resolve-sheet.js";
-import { courseMapObjectSchema, courseMapOverridesSchema, setterSheetPropsSchema } from "./schema.js";
+import { type CourseMapObject, type CourseMapOverrides, courseMapLayoutSchema, courseMapObjectSchema, courseMapOverridesSchema, setterSheetPropsSchema } from "./schema.js";
 
 const mapObjectsSchema = z.array(courseMapObjectSchema);
 
@@ -29,6 +29,11 @@ export interface PrintMapRow {
   props?: unknown;
   overrides: unknown;
   objects: unknown;
+  /**
+   * `course_maps.layout` (K4a): the map's own layout. Present = a flat row, read from it alone; NULL or absent = a
+   * legacy row, read as template + `overrides` + `objects` (`layoutSourceOfRow`).
+   */
+  layout?: unknown;
   windowCenter: unknown;
   /** F8: the variant this page prints (`rowForVariant`; `{variant}`, course-print.md §4.6). */
   variantKey?: string;
@@ -55,6 +60,38 @@ export interface PrintMapRow {
   } | null;
 }
 
+/** A flat row has a layout of its own (`course_maps.layout` is not NULL, K4a); a legacy row has none. */
+export function isFlatRow(row: { layout?: unknown }): boolean {
+  return row.layout !== null && row.layout !== undefined;
+}
+
+/**
+ * The read rule (docs/course-print.md §5; slice K, K4a): what one resolver
+ * (`resolveMapLayout`) reads of a row. A flat row gives its own layout as
+ * the whole template, with no overrides and the layout's objects; its
+ * `template`, `overrides` and `objects` are not read, and it needs no
+ * template. Show names of a flat setter map is `props.controlNames`. A
+ * legacy row gives its template, overrides and objects as before, and
+ * throws without a template. Stored JSON that does not parse throws.
+ */
+export function layoutSourceOfRow(row: Pick<PrintMapRow, "name" | "kind" | "props" | "overrides" | "objects" | "layout" | "template">): {
+  template: LayoutTemplateSource;
+  overrides: CourseMapOverrides;
+  objects: CourseMapObject[];
+} {
+  if (isFlatRow(row)) {
+    const layout = courseMapLayoutSchema.parse(row.layout);
+    const props = row.kind === "setter" ? setterSheetPropsSchema.safeParse(row.props) : null;
+    return {
+      template: layoutTemplateSource(layout),
+      overrides: props?.success && props.data.controlNames === true ? { controlNames: true } : {},
+      objects: layout.objects,
+    };
+  }
+  if (!row.template) throw new Error(`Map "${row.name}" has no template`);
+  return { template: row.template, overrides: courseMapOverridesSchema.parse(row.overrides), objects: mapObjectsSchema.parse(row.objects) };
+}
+
 /** A class's print override (docs/course-layout.md §6; 08 §4.4). */
 export interface ClassPrint {
   name: string;
@@ -70,10 +107,11 @@ export interface ClassPrint {
  * a course sheet printed for a class (the class has no sheets of its own)
  * takes them here — the template `sheet_template_id ?? the sheet's`, the
  * scale `print_scale ??` the template's. Both pipelines print the result.
+ * A flat row (K4a) keeps its own layout: only the header is narrowed.
  */
 export function rowForClass<R extends PrintMapRow>(row: R, cls: ClassPrint, classSheet: boolean): R {
   const course = row.course ? { ...row.course, classes: [{ name: cls.name }] } : null;
-  if (classSheet) return { ...row, course };
+  if (classSheet || isFlatRow(row)) return { ...row, course };
   const overrides = { ...((row.overrides ?? {}) as Record<string, unknown>) };
   if (cls.printScale !== null) overrides.printScale = cls.printScale;
   else if (cls.sheetTemplate) delete overrides.printScale;
@@ -217,8 +255,8 @@ export interface MapRowContext {
  * (course-layer.md §8.3).
  */
 export function sheetInputForMapRow(row: PrintMapRow, ctx: MapRowContext): ResolveSheetInput {
-  if (!row.template) throw new Error(`Map "${row.name}" has no template`);
-  if (row.kind === "setter") return setterSheetInput(row, ctx);
+  const source = layoutSourceOfRow(row);
+  if (row.kind === "setter") return setterSheetInput(row, ctx, source);
   const courseUuid = row.kind === "course" && row.course?.id !== undefined ? String(row.course.id) : null;
   const inScope = ctx.courseObjects ? objectsInScope(ctx.courseObjects, courseUuid, ctx.classesByCourse ?? new Map()) : [];
   const ends = row.course
@@ -234,9 +272,7 @@ export function sheetInputForMapRow(row: PrintMapRow, ctx: MapRowContext): Resol
   const shared = !stored && row.course && row.kind === "course" ? sharedWindowCentre(row.rootStructure ?? row.course.structure, ends, ctx.allControls) : null;
   return {
     kind: row.kind,
-    template: row.template,
-    overrides: courseMapOverridesSchema.parse(row.overrides),
-    objects: mapObjectsSchema.parse(row.objects),
+    ...source,
     course: row.course
       ? {
           name: row.course.name,
@@ -281,14 +317,12 @@ export function setterControlIds(props: unknown): Set<string> {
  * code order — with no course (a course-scoped setter map draws no legs),
  * the `all`-scoped course objects, titled by the row's name.
  */
-function setterSheetInput(row: PrintMapRow, ctx: MapRowContext): ResolveSheetInput {
+function setterSheetInput(row: PrintMapRow, ctx: MapRowContext, source: ReturnType<typeof layoutSourceOfRow>): ResolveSheetInput {
   const group = setterControlIds(row.props);
   const inScope = ctx.courseObjects ? objectsInScope(ctx.courseObjects, null, ctx.classesByCourse ?? new Map()) : [];
   return {
     kind: "setter",
-    template: row.template!,
-    overrides: courseMapOverridesSchema.parse(row.overrides),
-    objects: mapObjectsSchema.parse(row.objects),
+    ...source,
     course: null,
     allControls: ctx.allControls.filter((c) => group.has(c.id)),
     windowCenter: row.windowCenter && typeof row.windowCenter === "object" ? z.object({ x: z.number(), y: z.number() }).parse(row.windowCenter) : null,

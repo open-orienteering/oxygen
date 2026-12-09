@@ -613,6 +613,9 @@ model CourseMap {
   windowCenter Json?    @map("window_center")
   overrides    Json     @default("{}")
   objects      Json     @default("[]")
+  /// The map's own layout (slice K, docs/course-maps.md "Data model"): null on a legacy row, whose layout is the
+  /// template merged with `overrides` and `objects`; an object on a flat row, read alone. A check keeps JSON null out.
+  layout       Json?
   sortOrder    Int      @default(0) @map("sort_order")
   /// Map exchange part (phase 2 writes > 0).
   sectionIndex Int      @default(0) @map("section_index")

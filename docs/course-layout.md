@@ -107,7 +107,9 @@ the row mapping `maps.pdf` uses (`sheetInputForMapRow`; both in
   previewed with a course (the window centred on the course, as
   `mapTemplate.previewLayout`). `NOT_FOUND` for an unknown sheet,
   template or course; `PRECONDITION_FAILED` for a sheet without a
-  template.
+  template, a flat one included (K4a: it prints, but the editor's read
+  answers the template row too, and a row keeps its template as an
+  anchor, `course-maps.md` "A map's own layout").
 - `{ seq | classSeq, variantKey? }` (F8; 08 §6's `layout.resolveSheet
   { …, variantKey? }`, taken as the existing procedure's key): a root's
   sheet as that variant prints it (`rowForVariant`, `course-print.md`
@@ -119,7 +121,8 @@ the row mapping `maps.pdf` uses (`sheetInputForMapRow`; both in
   review: no error while the editor is ahead of the server).
 - Returns `scope`, the raw `sheet` (seq, name, kind, course, class,
   `sectionIndex` — the part it prints, F5 —, window centre, overrides,
-  objects) and `template` (page settings, objects) the
+  objects, and `layout`, the map's own layout, null on a legacy row,
+  K4a) and `template` (page settings, objects) the
   editor writes back, the resolved `document` and `window`, `page` (the
   composer's page input: paper, frame, window, the layout objects,
   text values, the block), `block` (rows, header, title, also when
@@ -834,7 +837,20 @@ window centre back to NULL, `overrides.printScale` dropped (a Layout
 save writes one) and the block's position back to the template's
 (`overrides.description` keeps `visible` and the cell size, loses `x` /
 `y`). A placement of the block that avoids the controls is not computed
-(Pending). It is
+(Pending). **On a map with its own layout** (a flat row, K4a) it refits
+that layout in place (`recalculatedLayout`,
+`course-maps/auto-template.ts`): the scale and orientation `fitScale`
+picks on the layout's own paper and margin (its orientation first); the
+block on the page's standard spot (`defaultTemplateSettings`: top right
+inside the margin), shown or hidden and sized as it was; the frame kept,
+or the standard frame inside the margin when the page turns; the window
+centre NULL. The symbol sizes and the objects stay as they are (objects
+are not moved when the page turns). No template is read, made or
+re-pointed: `template_id` and the legacy columns are not written, and the
+answer's `templateSeq` is the row's anchor (null when that template is
+gone), `createdTemplate` null. Where the block goes is built as
+recommended; the user's pick between this and "the block stays where it
+was put unless the page turns" is pending (decision log, K4a). It is
 a setter view (F4, `course-layer.md` §10.3): it draws every crossing
 point and the map-issue points (702), on screen in Layout mode and in
 print; a course or class sheet draws only the crossing points its legs
@@ -866,7 +882,11 @@ a class without its own sheets prints its course's own sheets with the
 override applied — template `sheet_template_id ?? the sheet's`, scale
 `print_scale ??` (with an explicit template) the template's. So the
 effective scale is `print_scale ?? template.printScale` and the template
-`sheet_template_id ?? auto(key at that scale)`.
+`sheet_template_id ?? auto(key at that scale)`. A course sheet with its
+own layout (a flat row, K4a) prints for a class as it is: only the
+header and `{classes}` are narrowed, and the class's template and scale
+are not applied (research `11-layout-model.md` §5 interim rules; class
+layouts end with K14).
 
 **Class view** (08 §5.4, `editor-view-class` in the top bar's view group,
 the selected course's classes): Course mode with its tools live, the
@@ -1079,7 +1099,12 @@ only) is one Layout gesture: `courseMap.saveLayout { …, controlNames }`,
 which stores the key only when on and only on a setter sheet (unticking
 drops it; omitted keeps it), one undo entry. *Generate* keeps it: the
 new setter rows have it when any replaced row of the scope had it;
-*Recalculate* keeps every override but the scale.
+*Recalculate* keeps every override but the scale. On a map with its own
+layout (a flat row, K4a) the key is `props.controlNames` instead:
+`saveLayout`'s whole-layout form writes it there (the first such save
+carries a legacy row's `overrides.controlNames` over), *Generate* reads
+it by the replaced row's form, and *Move to next setter*, *Add to nearest
+setter map* and *Recalculate* keep it.
 
 **Move to next setter** (`layout.moveToSetter { controlId, sheet }`; 08
 "a manual 'move to next setter' click"): the control (public id) leaves
@@ -1125,6 +1150,7 @@ its own:
 **Recalculate** a setter sheet (`layout.recalculateSheet`, §6): refitted
 to its group as the all-controls sheet is to every control — template,
 window centre NULL, no scale override, the block on the template's spot.
+A setter map with its own layout is refitted in that layout (§6).
 
 **Layout mode's *Setter maps* section** (`editor-layout-setter`,
 `pages/editor/layout/SetterSection.tsx`, after *Classes*, shown with or
@@ -1164,6 +1190,8 @@ of the event, course seq (the event's last), sort order, seq.
 | integration | `packages/api/src/__tests__/integration/course-maps.test.ts` "resolveSheet" | a sheet (window centre, page, text values, block, template / sheet split, overprint, sibling windows), `saveLayout` never writes the template, `PRECONDITION_FAILED` without a template; a template with and without a course (alone: the window is the frame centred on the map origin, the text values — `previewLayout`'s former case); `NOT_FOUND` |
 | integration | `course-maps.test.ts` "update: CONFLICT on a stale baseVersion…", "creates, duplicates and applies…", "supports several maps…" | §6: sheet updates, tokens and `CONFLICT`, duplicate and apply (E-pages) |
 | unit (shared) | `packages/shared/src/__tests__/auto-template.test.ts` | §5, §6: the key, decision (3), `fitOrientation`, `defaultTemplateSettings` |
+| unit (shared) | `auto-template.test.ts` "recalculatedLayout…" (K4a) | §6 Recalculate on a map with its own layout: the scale on its own paper and margin, the block on the standard spot with its visibility and cell size, frame, sizes and objects kept; the standard frame when the page turns; custom paper |
+| integration | `packages/api/src/__tests__/integration/course-map-layout.test.ts` (K4a) | §1 "What the editor reads": `list`, `get` and `resolveSheet` carry `layout`, a flat row resolves from it alone (no template edit reaches it; without a template it lists, validates and prints, and `resolveSheet` is still `PRECONDITION_FAILED`; it counts among its course's sheets). §2: `saveLayout`'s whole-layout form (round trip, the sizes carried, a null centre, Show names in `props`, the three refusals, the fields form on a legacy row as before), `courseMap.update` on a flat row. §6: a class's print of a flat course sheet; Recalculate on a flat all-controls sheet and setter map (no template made or re-pointed), a course sheet refused. §8: Show names through *Generate* by the row's form, kept by a move and an adoption |
 | unit (web) | `lib/editor/__tests__/export-menu.test.ts`, `template-key.test.ts`, `state.test.ts`, `pages/editor/__tests__/layout-model.test.ts` | Export ▾ entries, routes and what is ensured first; courses in a template / at its key, the move-out target, extra names; Class view in the reducer; the sheet key |
 | unit (web) | `lib/editor/__tests__/export-menu.test.ts` "description sheets…", "descriptionSheetsUrl" | F11: the entry opens the dialog, ensures nothing and is never disabled; the URL names the classes, copies mode and cell (and `gap` when given) |
 | E2E | `e2e/course-editor-layout.spec.ts` "F11: description sheets", `e2e/courses.spec.ts` "Export → Description sheets…" | the dialog from Export ▾ and from the Courses page's menu → `…_descriptions.pdf` with one A4 page per class (`course-print.md` §9.1) |
@@ -1216,7 +1244,8 @@ of the event, course seq (the event's last), sort order, seq.
 
 ## Pending in this chapter
 
-- **Layout mode on the simpler model (slice K).** One layout per map with nothing inherited or locked, templates as club page furniture that is copied in, shared page objects, setter maps for the event only, no class layouts, event-wide overprint sizes: decided by the user on 2026-12-07 and not built, except the Maps list as the only picker (K1, §2) and the canvas drawing what a setter or all-controls map prints (K2, §1). §2, §5, §6 and §8 describe what runs today until the K rows rewrite them (`docs/research/vector-map-pipeline/11-layout-model.md`, `SLICES.md` "Slice K"). Until then the list shows today's rows: class sheets and a course's setter maps are entries, and a template is a separate view with a Back link. The rail and the panel are docked and the panel has the model's five sections (K3, §2), still on today's sheet and template scopes: a map's paper and orientation are read, not edited (K7), the overprint sizes are the template's (K13), *Classes* and *Setter maps* follow the five (K14, K11).
+- **Layout mode on the simpler model (slice K).** One layout per map with nothing inherited or locked, templates as club page furniture that is copied in, shared page objects, setter maps for the event only, no class layouts, event-wide overprint sizes: decided by the user on 2026-12-07 and not built, except the Maps list as the only picker (K1, §2) and the canvas drawing what a setter or all-controls map prints (K2, §1). §2, §5, §6 and §8 describe what runs today until the K rows rewrite them (`docs/research/vector-map-pipeline/11-layout-model.md`, `SLICES.md` "Slice K"). Until then the list shows today's rows: class sheets and a course's setter maps are entries, and a template is a separate view with a Back link. The rail and the panel are docked and the panel has the model's five sections (K3, §2), still on today's sheet and template scopes: a map's paper and orientation are read, not edited (K7), the overprint sizes are the template's (K13), *Classes* and *Setter maps* follow the five (K14, K11). The data side has a map's own layout (K4a: the `course_maps.layout` column, the read rule, `saveLayout`'s whole-layout form; `course-maps.md` "A map's own layout"), but nothing in the product writes one before K7, so every row is still a legacy row.
+- **Recalculate on a map with its own layout: where the block goes** (K4a, §6): built as recommended (the page's standard spot); the user's pick is pending. Objects are not moved when Recalculate turns the page.
 - **The viewer's own controls over the canvas** (K3): the zoom, fit and measure buttons and the scale bar sit in the canvas's corners, over the page when it is zoomed under them. Not moved.
 - **The showcase shot `course-editor-layout`** shows Layout mode before K1 to K3; retaken at the next showcase run on the user's machine, at the latest K17.
 - **`maps=` seqs of setter sheets are not blocked** when controls are in no setter map (§8 "Controls added after generation"); only `?setter=1` is.

@@ -95,6 +95,77 @@ PDF composer draws the rotated window under `T_map` (`course-print.md`
   `course-layout.md` §6), NULL on a course's own sheets; `section_index`
   (0 until map exchange) and `props`
 - `version`, the concurrency token
+- `layout` (JSONB, nullable; slice K, K4a): the map's **own layout**,
+  below
+
+**A map's own layout** (`course_maps.layout`; migration
+`20261209120000_course_maps_layout`; `courseMapLayoutSchema` in
+`course-maps/schema.ts`; research `11-layout-model.md` §4, §5). A row
+with a layout is a **flat row**: it is read from `layout` alone, and its
+template, `overrides` and `objects` are not read (the read rule,
+[`course-print.md`](course-print.md) §5). A row without one
+(`layout IS NULL`) is a **legacy row**, read as before. The layout is a
+whole document, nothing inherited:
+
+```text
+{ paper, orientation, paperWidthMm?, paperHeightMm?,   // both sizes required when paper = "custom"
+  printScale, printMarginMm,
+  mapFrame { x, y, width, height },
+  description { visible, x, y, cellSizeMm },
+  objects: [ … ],                                      // the map's own page objects, page mm
+  appearance? { purple, circleRadiusMm, lineWidthMm, numberHeightMm } }
+```
+
+- Keys are camelCase, unknown keys are stripped on parse, and there is
+  no version tag.
+- `appearance` is a legacy value: the symbol sizes of the template the
+  row had when it was made flat, kept only when they are not the
+  defaults (`legacyAppearanceOf`: any of the four fields differs, the
+  purple included). Without it the sizes are `defaultMapAppearance`. A
+  client never sends it (`courseMapLayoutInputSchema`, the stored shape
+  without the key); the server carries it from write to write.
+- Not in it: the window centre (`window_center`), the name, the part
+  (`section_index`), and `props`. *Show names* of a flat setter map is
+  `props.controlNames` (`setterSheetPropsSchema`), since a flat row has
+  no `overrides` to keep it in; a legacy row keeps
+  `overrides.controlNames`.
+- The column takes SQL NULL or a JSON object: the constraint
+  `course_maps_layout_check` (`layout IS NULL OR jsonb_typeof(layout) =
+  'object'`) refuses a JSON `null`, an array and a scalar, so "no
+  layout" has one spelling. The venue checkout's import writes a null
+  as SQL NULL (`NULLABLE_JSON_SHEET_FIELDS` in `sync/lease.ts`).
+- **The anchor rule**: a flat row keeps its `template_id`. The template
+  is no longer read for the layout; it is what the legacy columns still
+  belong to until they are dropped (K18, K-drop). `saveLayout`'s
+  whole-layout form refuses a row without a template, and
+  `courseMap.update` refuses a new `templateId` on a flat row ("API").
+- The legacy columns of a flat row are frozen for the layout: the read
+  rule does not read them, and `saveLayout`, `courseMap.update` and
+  *Recalculate* do not write them. Until their rows land, four paths
+  still touch them, none of which a flat row meets in the product before
+  K7: `mapTemplate.applyToCourses` re-points `template_id` and
+  `mapTemplate.delete` nulls it (K7a); `autoSheets` step 2 copies a flat
+  course sheet's `overrides` and `objects` into a class's sheets, so a
+  class with an override would print the layout the course sheet had
+  before it was made flat (K14); and the web editor builds its model
+  from `sheet.overrides`, `sheet.objects` and the template (K7). The API
+  still answers the columns as stored.
+- **Nothing in the product writes `layout` before K7**: the editor still
+  saves the fields form, and the creators (`courseMap.create`,
+  `autoSheets`, `setterMaps`, `ensureAllControlsSheet`) still make legacy
+  rows (K7a, K14). The flatten of existing rows is K16.
+- The migration is additive (a nullable column and a check over it; no
+  row is rewritten). An older image ignores the column, so an image
+  rollback is safe; the column itself can be dropped only while no row is
+  flat.
+
+Tests (K4a): `packages/shared/src/__tests__/course-maps.test.ts` "a map's
+own layout…" (the schema with and without sizes, custom paper, the input
+form, a setter's props); `sheet-rows.test.ts` "the read rule…";
+`packages/api/src/__tests__/integration/course-map-layout.test.ts` (the
+column and its check; the reads; `saveLayout`'s whole-layout form;
+`courseMap.update` on a flat row; Recalculate and the setter-map writers);
+`integration/lease.test.ts` (the import with the column).
 
 `Class` carries the print override: `print_scale` and
 `sheet_template_id` (`ON DELETE SET NULL`). Layout data, not journaled.
@@ -253,17 +324,51 @@ Event-scoped tRPC routers:
   template's key, `resolved` — document and window — and `validation`;
   the overlay itself is `resolveSheet`'s), get, create, update, delete,
   reorder, `saveLayout` (the sheet only: window centre, print scale,
-  block, its own objects; it never writes the template);
+  block, its own objects; it never writes the template; two forms,
+  "`saveLayout` and `update` by the row's form" below);
   `resolveSheet` (a sheet, a template previewed with a course or alone,
   or a class as it prints — `{ classSeq }`, Class view — as the composer
   draws it: the read of the editor's Layout mode, `course-layout.md` §1,
   §6); `saveLayout` and `update` take an optional `baseVersion` (a stale
   one is `CONFLICT` with the row now; omitted, last writer wins) and
-  answer the new `version`
+  answer the new `version`. `list`, `get`, `resolveSheet`'s `sheet` and
+  the `current` row of a version conflict carry `layout` (the map's own
+  layout, null on a legacy row)
 - `graphics` — list (event + club, each with `widthPx` / `heightPx` and
   `version`, the bytes' version for content-keyed URLs),
   upload (base64, ≤ 16 MiB, prepared as in Data model), saveToClub,
   delete
+
+**`saveLayout` and `update` by the row's form** (K4a; "A map's own
+layout" in Data model). `courseMap.saveLayout` takes one of two inputs:
+
+| Form | Input | Writes |
+|---|---|---|
+| the whole layout | `{ id, layout, windowCenter, controlNames?, baseVersion? }`: `layout` is `courseMapLayoutInputSchema` (the stored layout without `appearance`); `windowCenter` is a point or null (centred on the map's controls) | `layout` as given, `window_center` (SQL NULL for null), `version`; on a setter map also `props.controlNames` (set when true, dropped when false, kept when omitted; the first such save of a legacy row carries `overrides.controlNames` over). Never `template_id`, `overrides` or `objects`. A legacy row becomes flat by this write |
+| the fields (as before K4a) | `{ id, windowCenter, printScale, description, objects, controlNames?, baseVersion? }` | a legacy row's `window_center`, `overrides`, `objects`, `version` |
+
+- The server stores the layout it is given. The first whole-layout save
+  of a legacy row must therefore send the resolved document's objects,
+  the template's included: what is not sent is no longer on the map.
+- The symbol sizes are the server's: a flat row keeps its
+  `layout.appearance`; a legacy row made flat takes its template's when
+  they are not the defaults.
+- Refused, with nothing written: a stale `baseVersion` (`CONFLICT`, the
+  version conflict with the row now); the whole layout on a row without a
+  template (`PRECONDITION_FAILED`, the anchor rule); the fields form on a
+  flat row (`CONFLICT` as a version conflict whatever the token, so a
+  client that has not read the row's layout reloads it); custom paper
+  without both sizes, or a map-anchored object (`BAD_REQUEST`). An input
+  with a `layout` key is never read as the fields form: when the layout
+  does not validate the save is `BAD_REQUEST`, whatever else it carries.
+- `courseMap.update` on a flat row refuses `templateId` (a value or
+  null), `overrides` and `objects`, each with `CONFLICT` and a message
+  naming the field; `name`, `sortOrder` and `windowCenter` are written as
+  before. On a legacy row nothing changes.
+- Both read the row's form inside the transaction, after the row lock
+  (`SELECT … FOR UPDATE`), so a row made flat by another writer in
+  between is seen.
+- Answer unchanged: `{ ok, version }` / the row.
 
 REST:
 

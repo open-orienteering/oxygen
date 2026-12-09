@@ -20,16 +20,19 @@
 import { TRPCError } from "@trpc/server";
 import {
   course as courseLib,
+  courseMapLayoutSchema,
   defaultTemplateSettings,
   fitOrientation,
   fitScale,
   getPaperDimensions,
   groupSites,
+  isFlatRow,
   mapTemplateSettingsSchema,
   nearestGroupIndex,
   paperOrientationSchema,
   paperSizeSchema,
   pickAutoTemplate,
+  recalculatedLayout,
   SETTER_DESCRIPTION_CELL_MM,
   courseMapOverridesSchema,
   setterSheetPropsSchema,
@@ -529,7 +532,8 @@ export interface SetterMapsResult {
  * (`overrides.description.cellSizeMm`), `props { setter, controlIds }`,
  * named `Setter n` (event) / `<course> · Setter n` (English, as *All
  * controls*), after the scope's other sheets. `overrides.controlNames`
- * carries over when any replaced sheet had it.
+ * carries over when any replaced sheet had Show names (a legacy row's
+ * `overrides.controlNames`, a flat row's `props.controlNames`, K4a).
  */
 export async function setterMaps(db: Db, eventId: bigint, opts: { courseUuid: string | null; groups: number }): Promise<SetterMapsResult> {
   const course = opts.courseUuid === null ? null : await db.course.findFirst({ where: { id: opts.courseUuid, eventId, removed: false }, select: { id: true, name: true } });
@@ -541,8 +545,11 @@ export async function setterMaps(db: Db, eventId: bigint, opts: { courseUuid: st
     throw new TRPCError({ code: "BAD_REQUEST", message: `Choose 1–${most} setter maps for ${sites.length} controls` });
   }
   // "Show names" survives a regeneration (docs/course-layout.md §8): on when any replaced sheet had it.
-  const replaced = await db.courseMap.findMany({ where: { eventId, kind: "setter", courseId: opts.courseUuid }, select: { overrides: true } });
-  const controlNames = replaced.some((r) => courseMapOverridesSchema.safeParse(r.overrides).data?.controlNames === true);
+  const replaced = await db.courseMap.findMany({ where: { eventId, kind: "setter", courseId: opts.courseUuid }, select: { overrides: true, props: true, layout: true } });
+  // Read by the row's form (K4a): a flat row keeps it in `props`, a legacy row in `overrides`.
+  const controlNames = replaced.some((r) =>
+    (isFlatRow(r) ? setterSheetPropsSchema.safeParse(r.props).data?.controlNames : courseMapOverridesSchema.safeParse(r.overrides).data?.controlNames) === true,
+  );
   await db.courseMap.deleteMany({ where: { eventId, kind: "setter", courseId: opts.courseUuid } });
   const groups = groupSites(sites.map((s) => ({ ...s, x: s.xpos, y: s.ypos })), opts.groups);
   const busiest = await busiestTemplate(db, eventId);
@@ -575,8 +582,11 @@ export async function setterMaps(db: Db, eventId: bigint, opts: { courseUuid: st
 export interface RecalculatedSheet {
   seq: number;
   version: string;
-  /** The template the sheet now uses (its seq), and whether it was created. */
-  templateSeq: number;
+  /**
+   * The template the sheet now uses (its seq), and whether it was created. A map with its own layout (K4a) is
+   * refitted in place: its template is the anchor it had (null when that template is gone) and none is created.
+   */
+  templateSeq: number | null;
   createdTemplate: number | null;
 }
 
@@ -589,8 +599,15 @@ export interface RecalculatedSheet {
  * the setter's group — its window centre back to NULL (centred), its
  * `overrides.printScale` dropped and the block's position back to the
  * template's (`visible` and the cell size stay). Other kinds: BAD_REQUEST.
+ *
+ * A map with its own layout (a flat row, K4a) is refitted in its layout
+ * (`recalculatedLayout`): scale and orientation on its own paper and
+ * margin, the block on the page's standard spot, the window centred; its
+ * `template_id` and legacy columns are not written and no template is made.
  */
 export async function recalculateSheet(db: Db, eventId: bigint, seq: number): Promise<RecalculatedSheet> {
+  // The row's form (flat or legacy) decides what is written: read it under the row lock.
+  await db.$queryRaw`SELECT "id" FROM "oxygen"."course_maps" WHERE "event_id" = ${eventId} AND "seq" = ${seq} FOR UPDATE`;
   const row = await db.courseMap.findFirst({ where: { eventId, seq }, include: { template: true } });
   if (!row) throw new TRPCError({ code: "NOT_FOUND", message: "Course map not found" });
   if (row.kind !== "all_controls" && row.kind !== "setter") {
@@ -599,6 +616,13 @@ export async function recalculateSheet(db: Db, eventId: bigint, seq: number): Pr
   const controls = await db.control.findMany({ where: { eventId, removed: false }, select: { id: true, xpos: true, ypos: true } });
   const group = row.kind === "setter" ? new Set(setterSheetPropsSchema.safeParse(row.props).data?.controlIds ?? []) : null;
   const sites = controls.filter((c) => placed(c) && (!group || group.has(c.id)));
+  if (isFlatRow(row)) {
+    const mapInfo = await getBaseMapInfoOrNull(db, eventId);
+    const layout = recalculatedLayout(courseMapLayoutSchema.parse(row.layout), extentOf(sites), mapInfo?.scale ?? 10000);
+    const version = nextObjectVersion();
+    await db.courseMap.update({ where: { id: row.id }, data: { layout: json(layout), windowCenter: PrismaNS.DbNull, version } });
+    return { seq: row.seq, version: version.toString(), templateSeq: row.template?.seq ?? null, createdTemplate: null };
+  }
   const base = row.template ?? (await busiestTemplate(db, eventId));
   const page = base
     ? { paper: paperSizeSchema.parse(base.paper), orientation: paperOrientationSchema.parse(base.orientation), paperWidthMm: base.paperWidthMm, paperHeightMm: base.paperHeightMm }

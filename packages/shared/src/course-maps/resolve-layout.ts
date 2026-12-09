@@ -21,11 +21,14 @@ import { mapWindowForFrame } from "./geometry.js";
 import type { CourseOverlayControl, CourseOverlayLeg } from "./overlay-types.js";
 import {
   type CourseMapDocument,
+  type CourseMapLayout,
   type CourseMapObject,
   type CourseMapOverrides,
+  type MapAppearance,
   type MapPoint,
   type MapWindow,
   courseMapObjectSchema,
+  defaultMapAppearance,
   mapTemplateSettingsSchema,
 } from "./schema.js";
 import type { MapTextValues } from "./text.js";
@@ -275,6 +278,52 @@ export function centerOfControls(controls: MapPoint[]): MapPoint | null {
     x: (Math.min(...xs) + Math.max(...xs)) / 2,
     y: (Math.min(...ys) + Math.max(...ys)) / 2,
   };
+}
+
+/**
+ * A map's own layout (`course_maps.layout`, K4a) as the template the one
+ * resolver reads (docs/course-print.md §5 "The read rule"): the whole
+ * document, with no template objects (the layout's objects are the row's
+ * own) and the default symbol sizes when the layout carries none.
+ */
+export function layoutTemplateSource(layout: CourseMapLayout): LayoutTemplateSource {
+  return {
+    paper: layout.paper,
+    orientation: layout.orientation,
+    paperWidthMm: layout.paperWidthMm ?? null,
+    paperHeightMm: layout.paperHeightMm ?? null,
+    printScale: layout.printScale,
+    settings: {
+      printMarginMm: layout.printMarginMm,
+      mapFrame: layout.mapFrame,
+      description: layout.description,
+      appearance: layout.appearance ?? defaultMapAppearance,
+    },
+    objects: [],
+  };
+}
+
+/**
+ * Symbol sizes as a map's own layout keeps them (K4a): undefined when they
+ * are the defaults, which a layout does not carry (`courseMapLayoutSchema`).
+ * Sizes that differ in any field, the purple included, are kept, so a row
+ * made flat prints as it did.
+ */
+export function legacyAppearanceOf(appearance: MapAppearance): MapAppearance | undefined {
+  const d = defaultMapAppearance;
+  const standard =
+    appearance.purple.toLowerCase() === d.purple.toLowerCase() &&
+    appearance.circleRadiusMm === d.circleRadiusMm &&
+    appearance.lineWidthMm === d.lineWidthMm &&
+    appearance.numberHeightMm === d.numberHeightMm;
+  return standard ? undefined : appearance;
+}
+
+/** A resolved document as a map's own layout stores it (K4a): everything, the symbol sizes by `legacyAppearanceOf`. */
+export function storedLayoutOf(document: CourseMapDocument): CourseMapLayout {
+  const { appearance, ...rest } = document;
+  const kept = legacyAppearanceOf(appearance);
+  return kept ? { ...rest, appearance: kept } : rest;
 }
 
 export function resolveMapLayout(

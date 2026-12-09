@@ -317,7 +317,7 @@ export const TOKEN_TABLES = ["courseObject", "courseMap", "mapTemplate"] as cons
 export type TokenTable = (typeof TOKEN_TABLES)[number];
 
 /** `course_maps` columns typed `Json?` (schema.prisma). */
-export const NULLABLE_JSON_SHEET_FIELDS = ["windowCenter"] as const;
+export const NULLABLE_JSON_SHEET_FIELDS = ["windowCenter", "layout"] as const;
 /** `course_objects` columns typed `Json?` (J10's `attach`). */
 export const NULLABLE_JSON_OBJECT_FIELDS = ["attach"] as const;
 /** `runners` / `classes` column typed `Json?` (the Eventor sync snapshot). */
