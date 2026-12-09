@@ -100,8 +100,14 @@ const legacyClubPayloadSchema = z.object({
  * whether the block is shown (Q20).
  */
 export function pageTemplateOfLegacy(payload: unknown): PageTemplate | null {
+  const read = readLegacyPageTemplate(payload);
+  return read.success ? read.data : null;
+}
+
+/** `pageTemplateOfLegacy` with what the payload fails on: the conversion of the old rows reports it (K16b). */
+export function readLegacyPageTemplate(payload: unknown): { success: true; data: PageTemplate } | { success: false; error: z.ZodError } {
   const old = legacyClubPayloadSchema.safeParse(payload);
-  if (!old.success) return null;
+  if (!old.success) return { success: false, error: old.error };
   const { paper, paperWidthMm, paperHeightMm, orientation, settings, objects } = old.data;
   const out = pageTemplateSchema.safeParse({
     paper,
@@ -113,7 +119,7 @@ export function pageTemplateOfLegacy(payload: unknown): PageTemplate | null {
     mapFrame: settings.mapFrame,
     printMarginMm: settings.printMarginMm,
   });
-  return out.success ? out.data : null;
+  return out.success ? { success: true, data: out.data } : { success: false, error: out.error };
 }
 
 const BUILTIN_MARGIN_MM = 5;
