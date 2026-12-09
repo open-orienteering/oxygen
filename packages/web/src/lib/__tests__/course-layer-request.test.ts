@@ -52,6 +52,15 @@ describe("courseLayerRequest (docs/course-layer.md §5)", () => {
     expect(r.viewOptions).toEqual({ labelMode: "code", allControls: true });
   });
 
+  it("the event's overprint sizes are the layer's appearance; no value adds nothing; Layout mode's sheet says its own (K13, course-layout.md §10)", () => {
+    expect(courseLayerRequest(base()).appearance).toEqual({});
+    expect(courseLayerRequest(base({ overprint: {} })).appearance).toEqual({});
+    expect(courseLayerRequest(base({ overprint: { circle: 1.2, number: 0.9 } })).appearance).toEqual({ circle: 1.2, number: 0.9 });
+    // The sheet's sizes are the server's answer for that map (its own, or the event's): the request takes them as they are.
+    const page = { paper: { heightMm: 297 }, frame: { x: 8, y: 8, width: 194, height: 281 }, window: { minX: 0, minY: 0, width: 100, height: 100 }, objects: [], textValues: {}, description: null };
+    expect(courseLayerRequest(base({ overprint: { circle: 2 }, layout: { page, appearance: { circle: 1.5, line: 1, number: 1 } } })).appearance).toEqual({ circle: 1.5, line: 1, number: 1 });
+  });
+
   it("the event's auto cuts off go on the view options; on or absent adds no key (course-layer.md §3.4)", () => {
     expect(courseLayerRequest(base({ autoCuts: false })).viewOptions.autoCuts).toBe(false);
     expect("autoCuts" in courseLayerRequest(base({ autoCuts: true })).viewOptions).toBe(false);

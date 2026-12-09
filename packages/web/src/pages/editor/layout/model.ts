@@ -160,7 +160,9 @@ export function layoutRequestOf(s: EditorSheet, snap: LayoutSnapshot, g: SheetGe
       textValues: { ...s.page.textValues, scale: `1:${snap.printScale}` },
       description: d.visible ? { x: d.x, y: d.y, cellSizeMm: d.cellSizeMm, rows: s.block.rows, header: s.block.header, title: s.block.title } : null,
     },
-    appearance: course.appearanceFromTemplate(snap.settings.appearance),
+    // The server's answer for this map (K13, course-layout.md §10): its own sizes, else the event's. Not the
+    // snapshot settings': the sizes are not edited in Layout mode.
+    appearance: s.appearance,
     ...(namesSheet(s) && snap.controlNames ? { controlNames: true } : {}),
     ...(s.sheet?.kind === "course" && s.sheet.sectionIndex !== undefined ? { section: s.sheet.sectionIndex } : {}),
     ...(sites !== undefined ? { sites } : {}),
