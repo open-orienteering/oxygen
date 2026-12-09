@@ -63,7 +63,7 @@ describe("a template reference (`templateRefSchema`, K8a)", () => {
     expect(templateRefSchema.parse({ source: "legacy", id: "12" })).toEqual({ source: "legacy", id: "12" });
     expect(templateRefSchema.parse({ source: "builtin", id: "a3-landscape" })).toEqual({ source: "builtin", id: "a3-landscape" });
     for (const bad of [
-      { source: "club", id: "12" }, { source: "legacy", id: "0" }, { source: "legacy", id: "1.5" }, { source: "legacy", id: 12 },
+      { source: "club", id: "12" }, { source: "legacy", id: "0" }, { source: "legacy", id: "1.5" }, { source: "legacy", id: 12 }, { source: "legacy", id: "9".repeat(19) },
       { source: "builtin", id: "a5-portrait" }, { source: "event", id: "1" }, { id: "a4-portrait" },
     ]) expect(templateRefSchema.safeParse(bad).success, JSON.stringify(bad)).toBe(false);
   });

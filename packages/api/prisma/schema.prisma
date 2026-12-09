@@ -289,6 +289,7 @@ model User {
   eventPermissions     EventPermission[]     @relation("GrantSubject")
   grantsGiven          EventPermission[]     @relation("GrantActor")
   clubMapTemplates     ClubMapTemplate[]
+  clubPageTemplates    ClubPageTemplate[]
   clubGroupMemberships ClubUserGroupMember[]
   mapSources           MapSource[]
   mapUploads           MapUpload[]
@@ -1270,6 +1271,25 @@ model ClubMapTemplate {
   uploader User? @relation(fields: [uploadedBy], references: [id], onDelete: SetNull)
 
   @@map("club_map_templates")
+  @@schema("oxygen")
+}
+
+/// The club's page templates (slice K, K8a; docs/course-layout.md §9): page furniture copied into a map. `payload`
+/// is `pageTemplateSchema` (a paper, objects, optionally the description's spot, the frame and the margin; no
+/// scale, no sizes). The club's, not an event's; cloud-owned; no version token. `legacyId` names the old
+/// `club_map_templates` row a converted row came from (K16).
+model ClubPageTemplate {
+  id        String   @id @default(dbgenerated("uuidv7()")) @db.Uuid
+  name      String   @unique
+  payload   Json
+  legacyId  BigInt?  @unique @map("legacy_id")
+  createdBy String?  @map("created_by") @db.Uuid
+  createdAt DateTime @default(now()) @map("created_at") @db.Timestamptz(6)
+  updatedAt DateTime @default(now()) @updatedAt @map("updated_at") @db.Timestamptz(6)
+
+  creator User? @relation(fields: [createdBy], references: [id], onDelete: SetNull)
+
+  @@map("club_page_templates")
   @@schema("oxygen")
 }
 
