@@ -1,12 +1,16 @@
 import { TRPCError } from "@trpc/server";
 import {
   course,
+  courseMapLayoutSchema,
   courseMapObjectSchema,
   courseMapOverridesSchema,
+  isFlatRow,
+  layoutSourceOfRow,
   mapTemplateSettingsSchema,
   setterSheetPropsSchema,
   validateCourseMap,
   type CourseMapDocument,
+  type CourseMapLayout,
   type CourseMapObject,
   type CourseMapOverrides,
   type MapPoint,
@@ -53,6 +57,8 @@ export interface CourseMapListItem {
   windowCenter: MapPoint | null;
   overrides: CourseMapOverrides;
   objects: CourseMapObject[];
+  /** The map's own layout (`course_maps.layout`, K4a): present on a flat row, which is read from it alone; null on a legacy row. */
+  layout: CourseMapLayout | null;
   sortOrder: number;
   /** The part of a course split by map exchanges the sheet prints (`section_index`, course-layer.md §11). */
   sectionIndex: number;
@@ -135,6 +141,8 @@ export interface EditorSheet {
     windowCenter: MapPoint | null;
     overrides: CourseMapOverrides;
     objects: CourseMapObject[];
+    /** The map's own layout (K4a): on a flat row the document is this alone, and `overrides` / `objects` are not read. */
+    layout: CourseMapLayout | null;
   } | null;
   template: {
     seq: number;
@@ -205,17 +213,19 @@ function json(value: unknown): Prisma.InputJsonValue {
   return value as Prisma.InputJsonValue;
 }
 
-type ParsedMap<T> = Omit<T, "version" | "windowCenter" | "overrides" | "objects"> & {
+type ParsedMap<T> = Omit<T, "version" | "windowCenter" | "overrides" | "objects" | "layout"> & {
   version: string;
   windowCenter: MapPoint | null;
   overrides: CourseMapOverrides;
   objects: CourseMapObject[];
+  layout: CourseMapLayout | null;
 };
 
 function parseMap<T extends {
   windowCenter: unknown;
   overrides: unknown;
   objects: unknown;
+  layout: unknown;
   version: bigint;
 }>(row: T): ParsedMap<T> {
   return {
@@ -227,6 +237,7 @@ function parseMap<T extends {
         : windowCenterSchema.parse(row.windowCenter),
     overrides: courseMapOverridesSchema.parse(row.overrides),
     objects: objectsSchema.parse(row.objects),
+    layout: isFlatRow(row) ? courseMapLayoutSchema.parse(row.layout) : null,
   };
 }
 
@@ -337,7 +348,8 @@ export const courseMapRouter = router({
       row.kind === "setter" ? `setter:${row.seq}` : `${row.courseId ?? "all_controls"}:${row.classId ?? ""}`;
 
     const data = parsed.map((row) => {
-      if (!row.template) {
+      // A flat row needs no template (the read rule, course-print.md §5).
+      if (!row.layout && !row.template) {
         return {
           ...row,
           validation: {
@@ -358,9 +370,7 @@ export const courseMapRouter = router({
       const shared = !row.windowCenter && row.kind === "course" && row.course ? sharedWindowCentre(row.course.structure, ends, controlsForAll) : null;
       const layout = resolveMapLayout({
         kind: row.kind,
-        template: row.template,
-        overrides: row.overrides,
-        objects: row.objects,
+        ...layoutSourceOfRow(row),
         course: row.course && !group
           ? {
               name: row.course.name,
@@ -433,6 +443,7 @@ export const courseMapRouter = router({
         windowCenter: row.windowCenter,
         overrides: row.overrides,
         objects: row.objects,
+        layout: row.layout,
         sortOrder: row.sortOrder,
         sectionIndex: row.sectionIndex,
         version: row.version,
@@ -539,10 +550,11 @@ export const courseMapRouter = router({
         const resolved = resolveSheet(sheetInputForMapRow(sheetRow, rowCtx));
         // Windows of the same set's other sheets (the course's, or the class's), for the "outside every sheet" check.
         // A setter sheet stands alone: its controls are its group's (§8).
-        const siblings = row.kind === "setter" ? [] : await ctx.db.courseMap.findMany({
-          where: { eventId: ctx.event.id, kind: row.kind, courseId: row.courseId, classId: row.classId, seq: { not: row.seq }, templateId: { not: null } },
+        // A sibling counts when it resolves: a flat row, or a legacy row with a template.
+        const siblings = row.kind === "setter" ? [] : (await ctx.db.courseMap.findMany({
+          where: { eventId: ctx.event.id, kind: row.kind, courseId: row.courseId, classId: row.classId, seq: { not: row.seq } },
           include: { template: true },
-        });
+        })).filter((s) => isFlatRow(s) || s.template);
         const windows = [
           resolved.layout.window,
           ...siblings.map((s) => resolveMapLayout(sheetInputForMapRow(print && !row.classId ? rowForClass({ ...s, ...variantOf, course: sheetRow.course }, print, false) : { ...s, ...variantOf, course: sheetRow.course }, rowCtx)).window),
@@ -561,6 +573,7 @@ export const courseMapRouter = router({
             windowCenter: parsed.windowCenter,
             overrides: parsed.overrides,
             objects: parsed.objects,
+            layout: parsed.layout,
           },
           template: row.template,
           courseSeq: row.course?.seq ?? null,
