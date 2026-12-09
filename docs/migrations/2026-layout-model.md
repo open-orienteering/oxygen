@@ -20,15 +20,17 @@ The same command also carries the club's old templates into the club's
 new template library ("The club's old templates" below). That half is
 safe from the release that carries it and does not wait for K7.
 
-> **Do not run it for real before the release that carries K7.** The
-> Layout mode of a build before K7 edits legacy rows only: on a flattened
-> database it shows lifted furniture twice on screen and its saves are
-> refused. The maps the run converted print right on any build that has
-> the flatten, but a map *made* on a build before K7 after the run is a
-> legacy row on the old template, and draws furniture that was lifted for
-> every course twice, in print too. Until K7 is in the image that serves
-> the instance, only `--dry-run` is safe for the maps. (`--club` alone
-> touches no map and may run.)
+> **Do not run it for real before the release that carries K7, both
+> halves (K7a, the web; K7b, the server).** The Layout mode of a build
+> before K7a edits legacy rows only: on a flattened database it shows
+> lifted furniture twice on screen and its saves are refused. From K7a
+> Layout mode edits a flattened map, but until K7b the server still
+> *makes* maps as legacy rows on the old template: one made after the
+> run draws furniture that was lifted for every course twice, in print
+> too, and `mapTemplate.delete` can still take a flat row's anchor. The
+> maps the run converted print right on any build that has the flatten.
+> Until K7b is in the image that serves the instance, only `--dry-run`
+> is safe for the maps. (`--club` alone touches no map and may run.)
 
 ## What the flatten does
 
@@ -144,7 +146,7 @@ On Cloud Run the database is reached through jobs
 (`docs/ops/deploy-gcp-cloud-run.md`); locally the same commands run with
 `pnpm`.
 
-1. **Deploy the release** that carries K7 and the flatten. Its migrations
+1. **Deploy the release** that carries K7 (K7a and K7b) and the flatten. Its migrations
    only add tables and columns.
 2. **Preflight** (read-only):
 
@@ -207,7 +209,7 @@ On Cloud Run the database is reached through jobs
    from the console by accident.
 
    Add `--env LAYOUT_FLATTEN_CLUB=yes` (or `LAYOUT_FLATTEN_EVENT`) to
-   run that part only. On a release before K7 the club's part is the
+   run that part only. On a release before K7b the club's part is the
    only one to run for real:
    `--env LAYOUT_FLATTEN_CLUB=yes --env LAYOUT_FLATTEN_WRITE=yes`.
 
@@ -262,9 +264,9 @@ layout-flatten dry run: 1 event, nothing written, 0 failed, 0 maps unreadable
 | `copied:` | A map keeps its template's objects as its own, with the reason | Nothing; the objects can be shared by hand later (*Drawn with*) |
 | `order changed:` | A copied map already drew shared objects; its template's objects are now above them | Look at that map's page after the run |
 | `left as it is:` | A map without a template, or one that cannot be read | A map without a template that "holds objects or overrides" is refused by the later guard: give it a layout or delete it |
-| `overprint sizes:` | The sizes became the event's, or the maps differ and each keeps its own, or the converted maps agree but a map that is left can still print without those sizes (as itself, or for a class with a stored scale or template), or the event had sizes already | Mixed sizes: a map that keeps its own says so in Layout mode's Paper section. Held for a left map: repair or delete that map; the sizes stay on the maps until the action that drops them (from K7) |
+| `overprint sizes:` | The sizes became the event's, or the maps differ and each keeps its own, or the converted maps agree but a map that is left can still print without those sizes (as itself, or for a class with a stored scale or template), or the event had sizes already | Mixed sizes: a map that keeps its own says so in Layout mode's Paper section. Held for a left map: repair or delete that map; the sizes stay on the maps until the action that drops them (K7b) |
 | `purple:` | A template had a purple of its own, which is not kept | Nothing: it never printed |
-| `class override stops applying:` | Classes that had their own print scale or template and print their course's maps (no map of their own for the course they run that can print) | Tell the organiser: the class prints its course's map. A course can have a second layout (from K7) |
+| `class override stops applying:` | Classes that had their own print scale or template and print their course's maps (no map of their own for the course they run that can print) | Tell the organiser: the class prints its course's map. A course can have a second layout (Layout mode, *Add a second layout*, K7a) |
 | `images:` | The graphics the pages draw. One that is another event's or missing draws nothing today either | Replace the image in Layout mode if it matters |
 | `unused templates with objects` | Templates no map is laid out with. They go with the old tables | Save one to the club's library first if it is worth keeping |
 | `still refused by the guard…` | What the release that stops reading the old columns will refuse to start on | Decide before that release (maps without a template that hold data, unreadable maps, class overrides, class maps) |

@@ -867,6 +867,15 @@ export async function analysePdf(bytes: Buffer): Promise<PrintedPdf> {
 
 export type Frame = { x: number; y: number; width: number; height: number };
 
+/**
+ * A map's own page objects as stored: its layout's once it stores one (K7a: Layout mode's first write stores the
+ * whole layout on the map), the older row's own objects before that.
+ */
+export async function ownObjectsOf<T = Record<string, unknown>>(seq: number): Promise<T[]> {
+  const row = await trpcCall<{ objects: T[]; layout: { objects: T[] } | null }>("courseMap.get", { seq }, false);
+  return row.layout?.objects ?? row.objects;
+}
+
 /** An A4 portrait template at 1:10 000 with the given map frame (page mm). */
 export async function probeTemplate(name: string, frame: Frame = { x: 8, y: 8, width: 194, height: 281 }, printMarginMm = 3): Promise<{ seq: number }> {
   return trpcCall<{ seq: number }>("mapTemplate.create", {

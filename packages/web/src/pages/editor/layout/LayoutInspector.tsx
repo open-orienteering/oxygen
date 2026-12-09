@@ -1,28 +1,31 @@
 /**
- * Layout mode's panel sections (docs/course-layout.md §2 "Inspector"; K3), the same five for a map and for a
- * template: **Paper** (a map: its name and actions, the print scale; a template: paper, orientation, scale, margin
- * and the overprint sizes), **Template** (the way into the map's template and the count of its locked objects; a
- * template: its name and actions; nested in both, the template key and the club's templates), **Control
- * description** (shown or not, the cell size), **Selection** (the selected object's properties; for a shared page
- * object also the maps that draw it, K6a) and **On this page** (the scope's objects, the shared page objects the
- * map draws, marked, and the sheet's validation issues, `validate.ts` codes). Which map is shown is the
- * Maps list's to choose (K1). Each section's explanation is behind its info button (`InspectorSection` `info`).
- * The graphics library is a section of its own while `I` is armed (`GraphicsSection`, `LayoutRail.tsx`).
+ * Layout mode's panel sections (docs/course-layout.md §2 "Inspector"; K3, K7a) for the shown map: **Paper** (the
+ * map's name and actions, and its own page: paper, orientation, print scale and margin; a setter map's Show
+ * names; one line when the map keeps overprint sizes of its own, and one when shared objects that name it are on
+ * another paper), **Control description** (shown or not, the cell size), **Selection** (the selected object's
+ * properties; for a shared page object also the maps that draw it, K6a) and **On this page** (the map's objects,
+ * the shared page objects it draws, marked, and the sheet's validation issues, `validate.ts` codes). Which map
+ * is shown is the Maps list's to choose (K1). Each section's explanation is behind its info button
+ * (`InspectorSection` `info`). The graphics library is a section of its own while `I` is armed
+ * (`GraphicsSection`, `LayoutRail.tsx`). The club's templates come back as a section with K9.
  */
 
 import type { ReactNode } from "react";
 import { useTranslation } from "react-i18next";
 import { Link, useParams } from "react-router-dom";
-import { legacySizesOf, type CourseMapObject, type MapFillMode, type MapTemplateSettings, type PageObjectScope, type SharedPageObject } from "@oxygen/shared";
+import { legacySizesOf, paperKeyOf, type CourseMapObject, type MapFillMode, type PageObjectScope, type PaperOrientation, type PaperSize, type SharedPageObject } from "@oxygen/shared";
 import { MAP_PRINT_ANCHOR, overprintPct as pct } from "../../../lib/overprint-settings";
 import { fillModePatch } from "../../../lib/map-layout-editor";
 import { StyleFields } from "../StyleFields";
 import { TransformButtons, type TransformOp } from "../TransformButtons";
 import type { SheetGeometry } from "../../../lib/editor/layout";
 import { InspectorSection } from "../Inspector";
-import type { LayoutSelection, LayoutTarget, LayoutTool } from "./bindings";
-import { FILL_MODES, namesSheet, styleGeometryOf, styleShowOf, type EditorSheet, type LayoutSnapshot } from "./model";
+import type { LayoutSelection, LayoutTool } from "./bindings";
+import { FILL_MODES, namesSheet, styleGeometryOf, styleShowOf, withMargin, withPaper, type EditorSheet, type LayoutSnapshot } from "./model";
 import { NumberField, TextField } from "./fields";
+
+/** The papers the Paper section offers; a custom paper stays selectable on a map that has one. */
+const PAPERS: Exclude<PaperSize, "custom">[] = ["A3", "A4", "A5"];
 import { firstShareScope, withAllCourses, withCourse, withMapKind, type DrawnOn, type PaperOfMap, type ScopeMap } from "./shared";
 import { ScopeEditor } from "../ScopeEditor";
 
@@ -48,17 +51,16 @@ export function LayoutInspector(p: {
   data: EditorSheet | null;
   snap: LayoutSnapshot | null;
   geometry: SheetGeometry | null;
-  courseName: string | null;
   selection: LayoutSelection;
   selectedObject: CourseMapObject | null;
   editable: CourseMapObject[];
-  /** The shared page objects the map draws, in draw order (K6a); none in a template's view. */
+  /** The shared page objects the map draws, in draw order (K6a). */
   shared: readonly SharedPageObject[];
   /** The selected shared object's maps (`drawnOn`), else null. */
   drawnOn: DrawnOn | null;
   /**
-   * *Drawn with* for the selected object (K6b, §3): null when it has none (a template's view, a map that shares
-   * nothing, no edit right). `scope`: a shared object's, null for the map's own object.
+   * *Drawn with* for the selected object (K6b, §3): null when it has none (a map that shares nothing, no edit
+   * right). `scope`: a shared object's, null for the map's own object.
    */
   drawnWith: {
     map: ScopeMap;
@@ -71,14 +73,15 @@ export function LayoutInspector(p: {
   } | null;
   /** *This map only* set (`"this"`), or the scope the boxes give. */
   onDrawnWith: (next: "this" | PageObjectScope<number>) => void;
-  lockedCount: number;
+  /** How many shared objects name this map and are on another paper, so not drawn on it (Q12). */
+  otherPaper: number;
   issues: { code: string; message: string; objectId?: string }[];
   coarse: boolean;
   tool: LayoutTool;
   purple: string;
-  onOpen: (target: LayoutTarget | null) => void;
   onSelect: (s: LayoutSelection) => void;
-  onPatch: (p: Partial<LayoutSnapshot>) => void;
+  /** A field's commit: the stored snapshot changed by `make`, one write, one undo entry (the same snapshot: no write). */
+  onChange: (make: (s: LayoutSnapshot) => LayoutSnapshot) => void;
   onObject: (id: string, patch: Partial<CourseMapObject>) => void;
   /** A style field's commit (J8): the whole next object's style keys, and the box when a size or crop changed it. */
   onStyle: (id: string, next: { props?: CourseMapObject; geometry?: readonly { x: number; y: number }[] }) => void;
@@ -92,12 +95,8 @@ export function LayoutInspector(p: {
   onDelete: () => void;
   /** No sheet to show: what creates one (`NoSheetActions`). */
   noSheet: ReactNode;
-  /** Sheet scope: rename / add / delete (`SheetActions`). */
+  /** The map's name and actions: rename, a second layout, recalculate, delete (`SheetActions`). */
   sheetActions: ReactNode;
-  /** Template scope: new / delete (`TemplateActions`). */
-  templateActions: ReactNode;
-  /** The Template section's nested sections, both scopes: the template key and the club's templates. */
-  templateExtra: ReactNode;
   canEdit: boolean;
   /** An old class row (K14, §6 "Old class rows"): the Paper section only, with what the row is and *Delete*. */
   frozen?: boolean;
@@ -116,18 +115,19 @@ export function LayoutInspector(p: {
       </InspectorSection>
     );
   }
-  const template = data.scope === "template";
-  const settings = snap.settings;
-  const patchSettings = (s: Partial<MapTemplateSettings>) => p.onPatch({ settings: { ...settings, ...s } });
+  const l = snap.layout;
+  const patchLayout = (patch: Partial<LayoutSnapshot["layout"]>) => p.onChange((s) => ({ ...s, layout: { ...s.layout, ...patch } }));
+  const patchDescription = (patch: Partial<LayoutSnapshot["layout"]["description"]>) => p.onChange((s) => ({ ...s, layout: { ...s.layout, description: { ...s.layout.description, ...patch } } }));
   const o = p.selectedObject;
-  const paperLine = `${snap.paper === "custom" ? t("layoutPaperCustom") : snap.paper} · ${snap.orientation === "landscape" ? t("layoutLandscape") : t("layoutPortrait")}`;
-  // The overprint sizes the page draws: the server's answer for this map (K13, course-layout.md §10).
+  const paperLine = `${l.paper === "custom" ? t("layoutPaperCustom") : l.paper} · ${l.orientation === "landscape" ? t("layoutLandscape") : t("layoutPortrait")}`;
+  // What the page is and draws, for tests: the layout as the snapshot holds it and the overprint sizes the server answered (K13).
   const state = (
-    <span hidden data-testid="editor-layout-state" data-centre={`${snap.centre.x},${snap.centre.y}`} data-print-scale={snap.printScale}
-      data-description={JSON.stringify(snap.description)} data-overprint={JSON.stringify(data.appearance)} />
+    <span hidden data-testid="editor-layout-state" data-centre={`${snap.centre.x},${snap.centre.y}`} data-print-scale={l.printScale}
+      data-paper={paperKeyOf(l)} data-margin={l.printMarginMm} data-frame={JSON.stringify(l.mapFrame)}
+      data-description={JSON.stringify(l.description)} data-overprint={JSON.stringify(data.appearance)} />
   );
-  // A map or template with sizes of its own keeps them (a legacy value): said in one line, set nowhere here.
-  const ownSizes = legacySizesOf(template ? settings.appearance : data.document.appearance);
+  // A map with sizes of its own keeps them (a legacy value): said in one line, set nowhere here.
+  const ownSizes = legacySizesOf(data.document.appearance);
   // The sizes are the event's (Q19): the way to the setting is behind Paper's info button.
   const overprintInfo = (
     <p>
@@ -135,13 +135,14 @@ export function LayoutInspector(p: {
       {nameId && <Link data-testid="editor-layout-overprint-link" to={{ pathname: `/${nameId}/event`, hash: `#${MAP_PRINT_ANCHOR}` }} className="text-purple-700 hover:underline">{t("layoutOverprintLink")}</Link>}
     </p>
   );
+  // `data-own`: the map stores its layout (false: an older map, until its first write).
+  const scope = { "data-testid": "editor-layout-scope", "data-scope": "sheet", "data-sheet": data.sheet?.seq ?? "", "data-section": data.sheet?.sectionIndex ?? "", "data-own": String(snap.older === null) };
   if (p.frozen) {
     return (
       <>
-        <InspectorSection title={t("layoutPaper")} testId="editor-layout-sheet" aside={`${paperLine} · 1:${snap.printScale.toLocaleString("sv-SE")}`}
+        <InspectorSection title={t("layoutPaper")} testId="editor-layout-sheet" aside={`${paperLine} · 1:${l.printScale.toLocaleString("sv-SE")}`}
           info={<p>{t("layoutFrozenClassInfo")}</p>}>
-          <div className="px-2.5 pb-2 space-y-1.5" data-testid="editor-layout-scope" data-scope={data.scope} data-frozen="true" data-sheet={data.sheet?.seq ?? ""}
-            data-section={data.sheet?.sectionIndex ?? ""} data-template={data.template.seq}>
+          <div className="px-2.5 pb-2 space-y-1.5" {...scope} data-frozen="true">
             {p.sheetActions}
           </div>
         </InspectorSection>
@@ -151,47 +152,41 @@ export function LayoutInspector(p: {
   }
   return (
     <>
-      {/* Paper: what the page is. On a map the paper is the template's, read in the header (until K7). */}
-      <InspectorSection title={t("layoutPaper")} testId="editor-layout-sheet" aside={template ? undefined : paperLine}
-        info={template
-          ? <><p>{t("layoutPaperInfoTemplate")}</p><p>{p.courseName ? t("layoutPreviewWith", { course: p.courseName }) : t("layoutPreviewNone")}</p>{overprintInfo}</>
-          : <><p>{t("layoutPaperInfo")}</p>{overprintInfo}</>}>
-        <div className="px-2.5 pb-2 space-y-1.5" data-testid="editor-layout-scope" data-scope={data.scope} data-sheet={data.sheet?.seq ?? ""} data-section={data.sheet?.sectionIndex ?? ""} data-template={data.template.seq}>
-          {template ? (
-            <>
-              {p.coarse && <p data-testid="editor-layout-desktop-note" className="text-[11px] text-amber-700">{t("layoutDesktopOnly")}</p>}
-              <label className="flex items-center justify-between gap-2 text-[11px] text-slate-500">
-                <span>{t("layoutPaper")}</span>
-                <select data-testid="editor-layout-paper-size" value={snap.paper} onChange={(e) => p.onPatch({ paper: e.target.value })}
-                  className="w-20 px-1 py-0.5 border border-slate-200 rounded bg-white text-xs">
-                  {["A3", "A4", "A5"].map((v) => <option key={v} value={v}>{v}</option>)}
-                  {snap.paper === "custom" && <option value="custom">{t("layoutPaperCustom")}</option>}
-                </select>
-              </label>
-              <label className="flex items-center justify-between gap-2 text-[11px] text-slate-500">
-                <span>{t("layoutOrientation")}</span>
-                <select data-testid="editor-layout-orientation" value={snap.orientation} onChange={(e) => p.onPatch({ orientation: e.target.value })}
-                  className="w-24 px-1 py-0.5 border border-slate-200 rounded bg-white text-xs">
-                  <option value="portrait">{t("layoutPortrait")}</option>
-                  <option value="landscape">{t("layoutLandscape")}</option>
-                </select>
-              </label>
-            </>
-          ) : p.sheetActions}
-          <NumberField label={t("layoutPrintScale")} value={snap.printScale} min={500} max={100_000} step={500} testId="editor-layout-print-scale"
-            onCommit={(v) => p.onPatch({ printScale: Math.round(v) })} />
-          {template && (
-            <NumberField label={t("layoutMargin")} value={settings.printMarginMm} min={0} max={50} step={0.5} testId="editor-layout-margin"
-              onCommit={(v) => {
-                // The frame keeps its distance to the margin, as the template table does.
-                const d = v - settings.printMarginMm, f = settings.mapFrame;
-                patchSettings({ printMarginMm: v, mapFrame: { x: f.x + d, y: f.y + d, width: Math.max(10, f.width - 2 * d), height: Math.max(10, f.height - 2 * d) } });
-              }} />
-          )}
+      {/* Paper: the map's own page (K7a). A change of paper or orientation puts the frame and the block on the new page's standard spots. */}
+      <InspectorSection title={t("layoutPaper")} testId="editor-layout-sheet" aside={paperLine}
+        info={<><p>{t("layoutPaperInfo")}</p>{overprintInfo}</>}>
+        <div className="px-2.5 pb-2 space-y-1.5" {...scope}>
+          {p.sheetActions}
+          <label className="flex items-center justify-between gap-2 text-[11px] text-slate-500">
+            <span>{t("layoutPaper")}</span>
+            <select data-testid="editor-layout-paper-size" value={l.paper} disabled={!p.canEdit}
+              onChange={(e) => { const paper = e.target.value as Exclude<PaperSize, "custom">; p.onChange((s) => withPaper(s, { paper, orientation: s.layout.orientation })); }}
+              className="w-20 px-1 py-0.5 border border-slate-200 rounded bg-white text-xs">
+              {PAPERS.map((v) => <option key={v} value={v}>{v}</option>)}
+              {l.paper === "custom" && <option value="custom">{t("layoutPaperCustom")}</option>}
+            </select>
+          </label>
+          <label className="flex items-center justify-between gap-2 text-[11px] text-slate-500">
+            <span>{t("layoutOrientation")}</span>
+            <select data-testid="editor-layout-orientation" value={l.orientation} disabled={!p.canEdit}
+              onChange={(e) => {
+                const orientation = e.target.value as PaperOrientation;
+                p.onChange((s) => withPaper(s, { paper: s.layout.paper, orientation, paperWidthMm: s.layout.paperWidthMm, paperHeightMm: s.layout.paperHeightMm }));
+              }}
+              className="w-24 px-1 py-0.5 border border-slate-200 rounded bg-white text-xs">
+              <option value="portrait">{t("layoutPortrait")}</option>
+              <option value="landscape">{t("layoutLandscape")}</option>
+            </select>
+          </label>
+          <NumberField label={t("layoutPrintScale")} value={l.printScale} min={500} max={100_000} step={500} testId="editor-layout-print-scale"
+            onCommit={(v) => patchLayout({ printScale: Math.round(v) })} />
+          {/* The frame keeps its distance to the margin. */}
+          <NumberField label={t("layoutMargin")} value={l.printMarginMm} min={0} max={50} step={0.5} testId="editor-layout-margin"
+            onCommit={(v) => p.onChange((s) => withMargin(s, v))} />
           {namesSheet(data) && (
             <label className="flex items-center gap-1.5 text-[11px] text-slate-500">
               <input type="checkbox" data-testid="editor-layout-control-names" checked={snap.controlNames}
-                onChange={(e) => p.onPatch({ controlNames: e.target.checked })} />
+                onChange={(e) => { const controlNames = e.target.checked; p.onChange((s) => ({ ...s, controlNames })); }} />
               {t("showNames")}
             </label>
           )}
@@ -200,46 +195,27 @@ export function LayoutInspector(p: {
               {t("layoutOwnSizes", { circle: pct(ownSizes.circle), line: pct(ownSizes.line), number: pct(ownSizes.number) })}
             </p>
           )}
-        </div>
-      </InspectorSection>
-      {/* Template: which one the page is made on, and the way into it; the template's own name and actions in its view. */}
-      <InspectorSection title={t("layoutTemplate")} testId="editor-layout-template" aside={template ? undefined : data.template.name}
-        info={<><p>{t("layoutTemplateInfo")}</p>{!template && p.lockedCount > 0 && <p>{t("layoutTemplateLocked", { count: p.lockedCount })}</p>}</>}>
-        <div className="px-2.5 pb-2 space-y-1.5">
-          {template ? (
-            <>
-              {p.canEdit && (
-                <TextField label={t("layoutTemplateName")} value={snap.templateName} testId="editor-layout-template-name"
-                  onCommit={(v) => { const name = v.trim(); if (name && name !== snap.templateName) p.onPatch({ templateName: name }); }} />
-              )}
-              {p.templateActions}
-            </>
-          ) : (
-            <div className="flex items-baseline justify-between gap-2">
-              <button type="button" data-testid="editor-layout-edit-template" onClick={() => p.onOpen({ template: data.template.seq })}
-                className="min-w-0 truncate text-left text-[11px] text-purple-700 hover:underline cursor-pointer">
-                {t("layoutEditTemplate", { name: data.template.name })}
-              </button>
-              {p.lockedCount > 0 && <span data-testid="editor-layout-locked" data-count={p.lockedCount} className="shrink-0 text-[11px] text-slate-400">{t("layoutLocked", { count: p.lockedCount })}</span>}
-            </div>
+          {p.otherPaper > 0 && (
+            <p data-testid="editor-layout-other-paper" data-count={p.otherPaper} className="text-[11px] text-amber-700">
+              {t("layoutOtherPaper", { count: p.otherPaper, paper: paperLine })}
+            </p>
           )}
         </div>
-        {p.templateExtra}
       </InspectorSection>
       {/* Control description: the block on the page (its place is dragged on the page). */}
       <InspectorSection title={t("layoutBlock")} testId="editor-layout-block" info={<p>{t("layoutBlockInfo")}</p>}>
         <div className="px-2.5 pb-2 space-y-1.5">
           <label className="flex items-center gap-1.5 text-[11px] text-slate-500">
-            <input type="checkbox" data-testid="editor-layout-description-visible" checked={snap.description.visible}
-              onChange={(e) => p.onPatch({ description: { ...snap.description, visible: e.target.checked } })} />
+            <input type="checkbox" data-testid="editor-layout-description-visible" checked={l.description.visible}
+              onChange={(e) => patchDescription({ visible: e.target.checked })} />
             {t("layoutBlockShow")}
           </label>
-          <NumberField label={t("layoutCellSize")} value={snap.description.cellSizeMm} min={3} max={15} step={0.5} testId="editor-layout-cell-size"
-            onCommit={(v) => p.onPatch({ description: { ...snap.description, cellSizeMm: v } })} />
+          <NumberField label={t("layoutCellSize")} value={l.description.cellSizeMm} min={3} max={15} step={0.5} testId="editor-layout-cell-size"
+            onCommit={(v) => patchDescription({ cellSizeMm: v })} />
         </div>
       </InspectorSection>
       <InspectorSection title={t("selection")} testId="editor-layout-selection-panel"
-        info={<><p>{template ? t("layoutFrameTemplate") : t("layoutFrameHint")}</p><p>{t("layoutDescription")}</p></>}>
+        info={<><p>{t("layoutFrameHint")}</p><p>{t("layoutDescription")}</p></>}>
         <div className="px-2.5 pb-2 space-y-1.5" data-testid="editor-layout-selected" data-kind={p.selection?.kind ?? ""} data-object-id={o?.id ?? ""}
           data-shared={p.selection?.kind === "shared" ? p.selection.id : ""}>
           {p.selection?.kind === "frame" && <p className="text-[11px] font-medium text-slate-600">{t("layoutSelFrame")}</p>}

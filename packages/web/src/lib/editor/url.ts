@@ -14,16 +14,18 @@
  *   Layout has no view (K1), so no `view` is written with `mode=layout`.
  *   `view=class&class=<seq>` was Class view (gone with K14): an old link
  *   opens Course view of its course and both params are dropped;
- * - `sheet=<seq>` / `template=<seq>` — Layout mode's shown map (the sheet of
- *   its Maps-list entry) or template.
+ * - `sheet=<seq>` — Layout mode's shown map (the sheet of its Maps-list
+ *   entry). `template=<seq>` opened a template in Layout mode (gone with
+ *   K7a: a map owns its layout): an old link opens Layout mode's default
+ *   and the param is dropped.
  *
  * `control=<id>` is an inbound link only (the Controls page): it is read
  * once and dropped from the next write. The tool, the selection and the
  * preferences are never written. Defaults are omitted.
  *
  * `parseEditorUrl` checks the syntax: a value that cannot be one of these is
- * dropped and named in `invalid`. Whether a course, class, variant, sheet or
- * template exists is the editor's to check once its data has loaded; what it
+ * dropped and named in `invalid`. Whether a course, variant or sheet
+ * exists is the editor's to check once its data has loaded; what it
  * does not take is simply absent from the state `editorSearchFor` writes.
  */
 
@@ -36,8 +38,8 @@ export interface EditorUrlState {
   mode: EditorMode | null;
   view: EditorView;
   variantKey: string | null;
-  /** Layout mode's sheet or template; null outside Layout or when Layout shows its default. */
-  layout: { sheet: number } | { template: number } | null;
+  /** Layout mode's sheet; null outside Layout or when Layout shows its default. */
+  layout: { sheet: number } | null;
 }
 
 export interface ParsedEditorUrl extends EditorUrlState {
@@ -46,13 +48,16 @@ export interface ParsedEditorUrl extends EditorUrlState {
   /** The params whose value was dropped (their names). */
   invalid: string[];
   /**
-   * An old Layout link to the all-controls sheet (`mode=layout&view=all`, no sheet or template): Layout opens its
+   * An old Layout link to the all-controls sheet (`mode=layout&view=all`, no sheet): Layout opens its
    * Maps list's *All controls* (K1); the `view` is not written back.
    */
   layoutAllControls: boolean;
 }
 
-/** Every query param the editor owns; others are left as they are. `class` was Class view's (gone with K14): still owned, so an old link's is dropped. */
+/**
+ * Every query param the editor owns; others are left as they are. `class` was Class view's (gone with K14) and
+ * `template` Layout mode's template (gone with K7a): still owned, so an old link's is dropped.
+ */
 export const EDITOR_URL_PARAMS = ["course", "mode", "view", "class", "variant", "sheet", "template", "control"] as const;
 
 const MODES: readonly EditorMode[] = ["course", "layout", "field", "map"];
@@ -111,18 +116,14 @@ export function parseEditorUrl(search: URLSearchParams | string): ParsedEditorUr
     invalid.push("variant");
   }
 
-  // Layout's sheet or template: only in Layout mode, one of the two (the sheet wins, as the link always had it).
-  const sheet = int("sheet"), template = int("template");
+  // Layout's sheet: only in Layout mode.
+  const sheet = int("sheet");
   let layout: EditorUrlState["layout"] = null;
   if (mode === "layout") {
-    if (sheet !== null) {
-      layout = { sheet };
-      if (template !== null) invalid.push("template");
-    } else if (template !== null) layout = { template };
-  } else {
-    if (sheet !== null) invalid.push("sheet");
-    if (template !== null) invalid.push("template");
-  }
+    if (sheet !== null) layout = { sheet };
+  } else if (sheet !== null) invalid.push("sheet");
+  // An old template link (`mode=layout&template=<seq>`, K7a): Layout mode's default, the param dropped.
+  if (q.get("template") !== null) invalid.push("template");
 
   return { course, mode, view, variantKey, layout, control, invalid, layoutAllControls: mode === "layout" && view === "all" && layout === null };
 }
@@ -149,10 +150,7 @@ export function editorSearchFor(s: EditorUrlState, keep?: URLSearchParams | stri
   if (s.variantKey !== null && (view === "variant" || (s.mode === "layout" && s.variantKey !== opts.firstVariant))) {
     q.set("variant", s.variantKey);
   }
-  if (s.mode === "layout" && s.layout) {
-    if ("sheet" in s.layout) q.set("sheet", String(s.layout.sheet));
-    else q.set("template", String(s.layout.template));
-  }
+  if (s.mode === "layout" && s.layout) q.set("sheet", String(s.layout.sheet));
   if (keep !== undefined) {
     const other = typeof keep === "string" ? new URLSearchParams(keep) : keep;
     for (const [k, v] of other) if (!(EDITOR_URL_PARAMS as readonly string[]).includes(k)) q.append(k, v);
@@ -179,7 +177,7 @@ export interface InboundQuery {
  */
 export function checkInbound(found: boolean, q: InboundQuery): boolean | null {
   if (found) return true;
-  // A fetch in flight may bring it (a template just created and opened, its list invalidated).
+  // A fetch in flight may bring it (a map just created and opened, its list invalidated).
   if (q.isFetching) return null;
   if (q.isFetchedAfterMount || q.isError) return false;
   return null;

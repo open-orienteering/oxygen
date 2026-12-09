@@ -11,7 +11,7 @@ import { readFile } from "node:fs/promises";
 import { PNG } from "pngjs";
 import { expect, test, type Locator, type Page } from "@playwright/test";
 import { reseed } from "./helpers/reseed";
-import { analysePdf, canvasColourAt, cleanup, clickMap, drag, dragHold, editorReady, geometryOf, inkIn, nameIdOf, openEditor, pageToPaperOf, paperToPageOf, printed, probeTemplate, toPage, toPaper, trpcCall, viewCentre, viewSettled, statsRow, type Frame } from "./helpers/editor";
+import { analysePdf, canvasColourAt, cleanup, clickMap, drag, dragHold, editorReady, geometryOf, inkIn, nameIdOf, openEditor, ownObjectsOf, pageToPaperOf, paperToPageOf, printed, probeTemplate, toPage, toPaper, trpcCall, viewCentre, viewSettled, statsRow, type Frame } from "./helpers/editor";
 import { migrateLegacySheetObjects } from "./helpers/legacy-objects";
 import { clearSheetTemplate, markOldClassRow } from "./helpers/old-class-row";
 import { trpcProcedures, waitForTrpc } from "./helpers/trpc";
@@ -51,7 +51,7 @@ test.describe("Course editor layout (docs/course-layout.md)", () => {
       const courseId = (await trpcCall<{ courseId: number | null; seq: number }[]>("courseMap.list", undefined, false)).find((m) => m.seq === sheet.seq)!.courseId!;
       await page.goto(`/${nameId}/maps?course=${courseId}`);
       await expect(page).toHaveURL(new RegExp(`/courses\\?course=${courseId}$`));
-      const edit = page.locator("tbody tr").filter({ has: page.getByTestId(`course-template-${courseId}`) }).locator("[data-testid^='edit-course-map-']");
+      const edit = page.locator("tbody tr").filter({ has: page.getByTestId(`course-layout-${courseId}`) }).locator("[data-testid^='edit-course-map-']");
       await expect(edit).toHaveAttribute("href", new RegExp(`course-editor\\?course=${courseId}&mode=layout&sheet=\\d+$`));
       // The course may hold earlier sheets; this one opens by its own link.
       await page.goto(`/${nameId}/course-editor?mode=layout&sheet=${sheet.seq}&course=${courseId}`);
@@ -69,6 +69,14 @@ test.describe("Course editor layout (docs/course-layout.md)", () => {
       await expect(page.getByTestId("editor-layout-tool-P")).toBeVisible();
       await expect(page.getByTestId("editor-layout-tool-O")).toHaveCount(0);
 
+      // An older map (made on a template, not written since): the page is the layout it resolves to (K7a).
+      const scope = page.getByTestId("editor-layout-scope");
+      await expect(scope).toHaveAttribute("data-own", "false");
+      const columns = async () => (({ templateId, overrides, objects }) => ({ templateId, overrides, objects }))(
+        await trpcCall<{ templateId: number | null; overrides: unknown; objects: unknown; layout: unknown }>("courseMap.get", { seq: sheet.seq }, false));
+      const frozen = await columns();
+      expect((await trpcCall<{ layout: unknown }>("courseMap.get", { seq: sheet.seq }, false)).layout).toBeNull();
+
       // H: a header text at page (20, 20) mm, above the frame: ink where the page layer draws it.
       const toPaperMm = await pageToPaperOf(page, frame);
       const textRect = (() => {
@@ -81,6 +89,13 @@ test.describe("Course editor layout (docs/course-layout.md)", () => {
       await clickMap(page, await toPage(page, toPaperMm({ x: 20, y: 20 })));
       await placed;
       await expect(page.getByTestId("editor-layout-object-row")).toHaveCount(1);
+      // The first write stored the whole layout on the map: its frame and scale are its own, and the columns it was
+      // read from before are as they were.
+      await expect(scope).toHaveAttribute("data-own", "true");
+      const own = await trpcCall<{ layout: { mapFrame: Frame; printScale: number; paper: string; objects: unknown[] } | null }>("courseMap.get", { seq: sheet.seq }, false);
+      expect(own.layout).toMatchObject({ paper: "A4", orientation: "portrait", printScale: 10000, printMarginMm: 5, mapFrame: frame });
+      expect(own.layout!.objects).toHaveLength(1);
+      expect(await columns()).toEqual(frozen);
       // A long text, large: what the inspector writes, drawn by the page layer.
       for (const [id, value] of [["editor-layout-text", "LAYOUT PAGE TEXT"], ["editor-layout-font-size", "10"]] as const) {
         const saved = waitForTrpc(page, "courseMap.saveLayout");
@@ -113,30 +128,168 @@ test.describe("Course editor layout (docs/course-layout.md)", () => {
       await undone;
       await expect.poll(async () => (await trpcCall<{ windowCenter: Pt }>("courseMap.get", { seq: sheet.seq }, false)).windowCenter.x).toBeCloseTo(cx, 3);
 
-      // The sheet prints as one page of the template's paper.
+      // The sheet prints as one page of its paper.
       const pdf = await printed(page, nameId, `maps=${sheet.seq}`);
       expect(pdf.pages).toBe(1);
       expect(pdf.sizeMm).toEqual([210, 297]);
 
-      // The template link: template scope edits the template's objects; the sheet's text is not among them.
-      await page.getByTestId("editor-layout-edit-template").click();
-      await expect(page.getByTestId("editor-layout-scope")).toHaveAttribute("data-scope", "template");
-      await expect(page.getByTestId("editor-layout-object-row")).toHaveCount(0);
+      // The paper is the map's own (K7a): turning the page is one write of the map, nothing of a template. The frame
+      // is then the standard one inside the margin and the block is on the standard spot; the text stays where it was.
+      await expect(page.getByTestId("editor-layout-edit-template")).toHaveCount(0);
       await expect(page.getByTestId("editor-layout-paper-size")).toHaveValue("A4");
-      // A template write: orientation through mapTemplate.update.
-      const updated = waitForTrpc(page, "mapTemplate.update");
+      const textBefore = JSON.parse((await page.getByTestId("editor-layout-object-row").getAttribute("data-geometry"))!) as { x: number; y: number };
+      const before = (await trpcCall<{ seq: number; version: string }[]>("mapTemplate.list", undefined, false)).find((t) => t.seq === template.seq)!.version;
+      const turned = waitForTrpc(page, "courseMap.saveLayout");
       await page.getByTestId("editor-layout-orientation").selectOption("landscape");
-      await updated;
-      const templates = await trpcCall<{ seq: number; orientation: string }[]>("mapTemplate.list", undefined, false);
-      expect(templates.find((t) => t.seq === template.seq)?.orientation).toBe("landscape");
+      await turned;
+      await expect(state).toHaveAttribute("data-paper", "A4-landscape");
+      await expect(state).toHaveAttribute("data-frame", JSON.stringify({ x: 5, y: 5, width: 287, height: 200 }));
+      expect(JSON.parse((await state.getAttribute("data-description"))!)).toMatchObject({ x: 297 - 5 - 48, y: 9 });
+      expect(JSON.parse((await page.getByTestId("editor-layout-object-row").getAttribute("data-geometry"))!)).toMatchObject(textBefore);
+      const landscape = await trpcCall<{ layout: { orientation: string; mapFrame: Frame } }>("courseMap.get", { seq: sheet.seq }, false);
+      expect(landscape.layout).toMatchObject({ orientation: "landscape", mapFrame: { x: 5, y: 5, width: 287, height: 200 } });
+      expect((await printed(page, nameId, `maps=${sheet.seq}`)).sizeMm).toEqual([297, 210]);
+      // The template the map was made on is not written and not followed.
+      expect((await trpcCall<{ seq: number; version: string; orientation: string }[]>("mapTemplate.list", undefined, false)).find((t) => t.seq === template.seq)).toMatchObject({ version: before, orientation: "portrait" });
+      expect(await columns()).toEqual(frozen);
+      // One undo entry: the page as it was, frame and block included.
+      const back = waitForTrpc(page, "courseMap.saveLayout");
+      await page.keyboard.press("Control+z");
+      await back;
+      await expect(state).toHaveAttribute("data-paper", "A4-portrait");
+      await expect(state).toHaveAttribute("data-frame", JSON.stringify(frame));
+      // The margin: the frame keeps its distance to it.
+      const margin = waitForTrpc(page, "courseMap.saveLayout");
+      await page.getByTestId("editor-layout-margin").fill("8");
+      await page.getByTestId("editor-layout-margin").press("Enter");
+      await margin;
+      await expect(state).toHaveAttribute("data-margin", "8");
+      await expect(state).toHaveAttribute("data-frame", JSON.stringify({ x: frame.x + 3, y: frame.y + 3, width: frame.width - 6, height: frame.height - 6 }));
 
-      // An old Map templates link opens the same template scope (E-pages: the page redirects to Layout mode).
+      // An old Map templates link opens Layout mode as it is; a template is no longer opened there (K7a), and the
+      // param leaves the URL.
       await page.goto(`/${nameId}/map-templates?template=${template.seq}`);
-      await expect(page).toHaveURL(new RegExp(`course-editor\\?mode=layout&template=${template.seq}`));
-      await expect(page.getByTestId("editor-layout-scope")).toHaveAttribute("data-scope", "template", { timeout: 30_000 });
-      await expect(page.getByTestId("editor-layout-scope")).toHaveAttribute("data-template", String(template.seq));
+      await expect(page).toHaveURL(/course-editor\?(course=\d+&)?mode=layout(&sheet=\d+)?$/, { timeout: 30_000 });
+      await editorReady(page);
+      await expect(page.getByTestId("editor-map-name")).toHaveAttribute("data-kind", /^(map|none)$/, { timeout: 30_000 });
+      await expect(page.getByTestId("editor-layout-template-back")).toHaveCount(0);
+      await page.goto(`/${nameId}/course-editor?course=${courseId}&mode=layout&template=${template.seq}`);
+      await expect(page).toHaveURL(new RegExp(`course-editor\\?course=${courseId}&mode=layout(&sheet=\\d+)?$`), { timeout: 30_000 });
+      await expect(page.getByTestId("editor-layout-scope")).toHaveAttribute("data-scope", "sheet", { timeout: 30_000 });
     } finally {
       await drop();
+    }
+  });
+
+  // K7a (docs/course-layout.md §2, §3, §6): the map owns its layout. An older map's page is what it resolves to until
+  // Layout mode's first write, which stores the whole layout on the map; nothing on the page is locked after.
+  test("K7a: an older map's template object can be selected, moved and deleted, undo restores it, the older columns and the template are never written; a shared object left on another paper is counted under Paper", async ({ page }) => {
+    await openEditor(page);
+    const nameId = nameIdOf(page);
+    const [course] = await rootCourses();
+    type Rect = { id: string; anchor: "page"; kind: "rectangle"; x: number; y: number; width: number; height: number; fillMode: string; fill?: string };
+    const furniture: Rect = { id: "k7-furniture", anchor: "page", kind: "rectangle", x: 30, y: 12, width: 40, height: 16, fillMode: "solid", fill: "#00a000" };
+    const common: Rect = { id: "k7-shared", anchor: "page", kind: "rectangle", x: 120, y: 12, width: 30, height: 16, fillMode: "none" };
+    const template = await trpcCall<{ seq: number }>("mapTemplate.create", {
+      name: `K7a ${Date.now() % 100000}`, paper: "A4", orientation: "portrait", printScale: 10000, objects: [furniture],
+      settings: { printMarginMm: 5, mapFrame: frame, description: { visible: false, x: 150, y: 12, cellSizeMm: 6 }, appearance: { purple: "#a626ff", circleRadiusMm: 2.5, lineWidthMm: 0.35, numberHeightMm: 4 } },
+    });
+    const sheet = await trpcCall<{ seq: number }>("courseMap.create", { kind: "course", courseId: course.id, templateId: template.seq, name: "K7a older map", overrides: {}, objects: [] });
+    const shared = await trpcCall<{ id: number }>("pageObject.create", { map: sheet.seq, object: common, scope: { courses: [course.id] } });
+    type Row = { templateId: number | null; overrides: unknown; objects: unknown; layout: { objects: Rect[]; orientation: string } | null };
+    const row = () => trpcCall<Row>("courseMap.get", { seq: sheet.seq }, false);
+    const frozenOf = (r: Row) => JSON.stringify([r.templateId, r.overrides, r.objects]);
+    const templateVersion = async () => (await trpcCall<{ seq: number; version: string }[]>("mapTemplate.list", undefined, false)).find((t) => t.seq === template.seq)!.version;
+    type Job = { sheets: { objects: { id: string; x?: number }[] }[] };
+    const drawn = async () => {
+      const res = await page.request.get(`/api/maps/${nameId}/print-job?maps=${sheet.seq}`);
+      expect(res.ok(), await res.text()).toBe(true);
+      return ((await res.json()) as Job).sheets[0].objects.map((o) => ({ id: o.id, x: o.x }));
+    };
+    const ownRow = (id: string) => page.locator(`[data-testid="editor-layout-object-row"][data-object-id="${id}"]:not([data-shared])`);
+    const sharedRow = page.locator(`[data-testid="editor-layout-object-row"][data-shared="${shared.id}"]`);
+    const selected = page.getByTestId("editor-layout-selected");
+    const scope = page.getByTestId("editor-layout-scope");
+    try {
+      const before = await row();
+      const version = await templateVersion();
+      expect(before.layout).toBeNull();
+      // As it prints: the template's object under the shared one.
+      expect(await drawn()).toEqual([{ id: furniture.id, x: 30 }, { id: common.id, x: 120 }]);
+
+      await page.goto(`/${nameId}/course-editor?course=${course.id}&mode=layout&sheet=${sheet.seq}`);
+      await editorReady(page);
+      await expect(scope).toHaveAttribute("data-sheet", String(sheet.seq), { timeout: 30_000 });
+      await expect(scope).toHaveAttribute("data-own", "false");
+      await viewSettled(page);
+      // Listed as the map's own, beside the shared one; opening wrote nothing.
+      await expect(ownRow(furniture.id)).toHaveCount(1);
+      await expect(sharedRow).toHaveCount(1);
+      expect((await row()).layout).toBeNull();
+
+      // A click on it selects it (nothing is locked), a drag moves it: the first write stores the whole layout.
+      const toPaperMm = await pageToPaperOf(page, frame);
+      const at = (x: number, y: number) => toPage(page, toPaperMm({ x, y }));
+      await clickMap(page, await at(50, 20));
+      await expect(selected).toHaveAttribute("data-kind", "object");
+      await expect(selected).toHaveAttribute("data-object-id", furniture.id);
+      const moved = waitForTrpc(page, "courseMap.saveLayout");
+      await drag(page, await at(50, 20), await at(70, 20));
+      await moved;
+      await expect(scope).toHaveAttribute("data-own", "true");
+      const after = await row();
+      expect(after.layout!.objects.map((o) => o.id)).toEqual([furniture.id]);
+      expect(after.layout!.objects[0].x).toBeCloseTo(50, 0);
+      expect(after.layout!.objects[0].y).toBeCloseTo(12, 0);
+      expect(frozenOf(after)).toBe(frozenOf(before));
+      expect(await templateVersion()).toBe(version);
+      // The print follows; the map's own objects are drawn above the shared ones from now on (the recorded order change).
+      const job = await drawn();
+      expect(job.map((o) => o.id)).toEqual([common.id, furniture.id]);
+      expect(job[1].x).toBeCloseTo(50, 0);
+
+      // Undo: where the template had it, and the map keeps its own layout.
+      const undone = waitForTrpc(page, "courseMap.saveLayout");
+      await page.keyboard.press("Control+z");
+      await undone;
+      await expect.poll(async () => (await row()).layout?.objects[0]?.x).toBe(30);
+      await expect(scope).toHaveAttribute("data-own", "true");
+      expect(frozenOf(await row())).toBe(frozenOf(before));
+
+      // Deleted from this map only: the template still holds it.
+      await ownRow(furniture.id).click();
+      const removed = waitForTrpc(page, "courseMap.saveLayout");
+      await page.keyboard.press("Delete");
+      await removed;
+      await expect(ownRow(furniture.id)).toHaveCount(0);
+      expect((await row()).layout!.objects).toEqual([]);
+      expect(await templateVersion()).toBe(version);
+      const restored = waitForTrpc(page, "courseMap.saveLayout");
+      await page.keyboard.press("Control+z");
+      await restored;
+      await expect(ownRow(furniture.id)).toHaveCount(1);
+
+      // Q12: on another paper the shared object is not drawn; the Paper section says how many, and it is back with the paper.
+      const line = page.getByTestId("editor-layout-other-paper");
+      await expect(line).toHaveCount(0);
+      const turned = waitForTrpc(page, "courseMap.saveLayout");
+      await page.getByTestId("editor-layout-orientation").selectOption("landscape");
+      await turned;
+      await expect(line).toHaveAttribute("data-count", "1", { timeout: 15_000 });
+      await expect(line).toHaveText("1 shared object is on another paper and is not drawn on A4 · Landscape.");
+      await expect(sharedRow).toHaveCount(0);
+      await expect(ownRow(furniture.id)).toHaveCount(1);
+      expect((await drawn()).map((o) => o.id)).toEqual([furniture.id]);
+      const back = waitForTrpc(page, "courseMap.saveLayout");
+      await page.keyboard.press("Control+z");
+      await back;
+      await expect(line).toHaveCount(0);
+      await expect(sharedRow).toHaveCount(1);
+      expect(frozenOf(await row())).toBe(frozenOf(before));
+    } finally {
+      await cleanup("pageObject.remove", { id: shared.id });
+      await cleanup("courseMap.delete", { id: sheet.seq });
+      await cleanup("mapTemplate.delete", { id: template.seq });
     }
   });
 
@@ -145,7 +298,7 @@ test.describe("Course editor layout (docs/course-layout.md)", () => {
     const nameId = nameIdOf(page);
     const { sheet, drop } = await sheetFixture("Layout graphic");
     const images = async () =>
-      (await trpcCall<{ objects: { kind: string; graphicId?: number }[] }>("courseMap.get", { seq: sheet.seq }, false)).objects.filter((o) => o.kind === "image");
+      (await ownObjectsOf<{ kind: string; graphicId?: number }>(sheet.seq)).filter((o) => o.kind === "image");
     // A unique name: the club copy is global, and a failed run must not break the next one.
     const logoName = `e2e-logo-${Date.now()}.svg`;
     try {
@@ -267,7 +420,7 @@ test.describe("Course editor layout (docs/course-layout.md)", () => {
     await openEditor(page);
     const nameId = nameIdOf(page);
     const { sheet, drop } = await sheetFixture("Layout style");
-    const objects = async () => (await trpcCall<{ objects: Record<string, unknown>[] }>("courseMap.get", { seq: sheet.seq }, false)).objects;
+    const objects = () => ownObjectsOf<Record<string, unknown>>(sheet.seq);
     const png = new PNG({ width: 16, height: 8 });
     for (let i = 0; i < 128; i++) png.data.set([250, 210, 0, 255], i * 4);
     const { id: graphicId } = await trpcCall<{ id: number }>("graphics.upload", { name: `e2e-j8-${Date.now()}.png`, scope: "event", fileDataBase64: PNG.sync.write(png).toString("base64") });
@@ -378,7 +531,7 @@ test.describe("Course editor layout (docs/course-layout.md)", () => {
     await openEditor(page);
     const nameId = nameIdOf(page);
     const { sheet, drop } = await sheetFixture("Layout transform");
-    const objects = async () => (await trpcCall<{ objects: Record<string, unknown>[] }>("courseMap.get", { seq: sheet.seq }, false)).objects;
+    const objects = () => ownObjectsOf<Record<string, unknown>>(sheet.seq);
     const png = new PNG({ width: 16, height: 8 });
     for (let i = 0; i < 128; i++) png.data.set([250, 210, 0, 255], i * 4);
     const { id: graphicId } = await trpcCall<{ id: number }>("graphics.upload", { name: `e2e-j9-${Date.now()}.png`, scope: "event", fileDataBase64: PNG.sync.write(png).toString("base64") });
@@ -502,7 +655,7 @@ test.describe("Course editor layout (docs/course-layout.md)", () => {
       objects: [{ id: "j12-r", anchor: "page", kind: "rectangle", x: 120, y: 10, width: 20, height: 10, fillMode: "whiteout" }],
     });
     const drop = async () => { await cleanup("courseMap.delete", { id: sheet.seq }); await cleanup("mapTemplate.delete", { id: template.seq }); };
-    const objects = async () => (await trpcCall<{ objects: Record<string, number | string>[] }>("courseMap.get", { seq: sheet.seq }, false)).objects;
+    const objects = () => ownObjectsOf<Record<string, number | string>>(sheet.seq);
     try {
       await page.goto(`/${nameId}/course-editor?mode=layout&sheet=${sheet.seq}`);
       await editorReady(page);
@@ -567,7 +720,7 @@ test.describe("Course editor layout (docs/course-layout.md)", () => {
     const nameId = nameIdOf(page);
     const { sheet, drop } = await sheetFixture("Layout polygon");
     type Stored = { objects: { kind: string; closed?: boolean; points?: { x: number; y: number; hIn?: Pt; hOut?: Pt }[] }[] };
-    const stored = async () => (await trpcCall<Stored>("courseMap.get", { seq: sheet.seq }, false)).objects;
+    const stored = () => ownObjectsOf<Stored["objects"][number]>(sheet.seq);
     try {
       const curvesBefore = (await printed(page, nameId, `maps=${sheet.seq}`)).curves;
 
@@ -647,7 +800,7 @@ test.describe("Course editor layout (docs/course-layout.md)", () => {
 test.describe("Course editor auto templates (docs/course-layout.md §5–§7)", () => {
   desktopOnly();
 
-  test("Export ▾ makes a course's first sheet and lists the course's classes; no class scale, class sheet or Class view (K14); an extra template and a move back", async ({ page }) => {
+  test("Export ▾ makes a course's first sheet and lists the course's classes; no class scale, class sheet or Class view (K14); no template key in Layout mode (K7a)", async ({ page }) => {
     await openEditor(page);
     // A course with classes and no sheet yet.
     const courses = await trpcCall<{ id: number; name: string }[]>("course.list", undefined, false);
@@ -670,12 +823,13 @@ test.describe("Course editor auto templates (docs/course-layout.md §5–§7)", 
       .filter((s) => s.courseId === course!.id && s.class === null);
     expect(own).toHaveLength(1);
 
-    // Layout mode: the sheet's template is its key's auto template.
+    // Layout mode: the sheet is shown with its own page; nothing there names or moves a template (K7a).
     await page.getByTestId("editor-mode-layout").click();
     await expect(page.getByTestId("editor-layout-scope")).toHaveAttribute("data-sheet", String(own[0].seq), { timeout: 30_000 });
-    const badge = page.getByTestId("editor-layout-template-badge");
-    await expect(badge).toHaveAttribute("data-extra", "false");
-    await expect(badge).toHaveAttribute("data-auto-key", /^A4-(portrait|landscape)-\d+$/);
+    for (const gone of ["editor-layout-template-badge", "editor-layout-template-key", "editor-layout-create-extra", "editor-layout-club", "editor-layout-edit-template"]) {
+      await expect(page.getByTestId(gone)).toHaveCount(0);
+    }
+    await expect(page.getByTestId("editor-layout-paper-size")).toHaveValue("A4");
     expect(await statsRow(page, "sheet", "key")).toMatch(/^1:\d+ A4 /);
 
     // K14: no Classes section, so no class scale and no class sheet.
@@ -696,22 +850,6 @@ test.describe("Course editor auto templates (docs/course-layout.md §5–§7)", 
     expect((await analysePdf(await readFile((await classDownload.path())!))).pages).toBe(1);
     expect((await trpcCall<{ courseId: number | null; class: unknown }[]>("courseMap.list", undefined, false)).filter((r) => r.courseId === course!.id && r.class !== null)).toEqual([]);
 
-    // Layout again: an extra template takes the course; its row moves it back to the auto template.
-    await page.getByTestId("editor-mode-layout").click();
-    await expect(page.getByTestId("editor-layout-scope")).toHaveAttribute("data-sheet", String(own[0].seq), { timeout: 30_000 });
-    const duplicated = waitForTrpc(page, "mapTemplate.applyToCourses");
-    await page.getByTestId("editor-layout-create-extra").click();
-    await duplicated;
-    await expect(badge).toHaveAttribute("data-extra", "true", { timeout: 15_000 });
-    const moved = waitForTrpc(page, "mapTemplate.applyToCourses");
-    await page.getByTestId(`editor-layout-template-move-${course!.id}`).click();
-    await moved;
-    await expect(badge).toHaveAttribute("data-extra", "false", { timeout: 15_000 });
-    // Undo moves it to the extra template again (one gesture, one entry).
-    const undone = waitForTrpc(page, "mapTemplate.applyToCourses");
-    await page.keyboard.press("Control+z");
-    await undone;
-    await expect(badge).toHaveAttribute("data-extra", "true", { timeout: 15_000 });
   });
 });
 
@@ -800,7 +938,7 @@ test.describe("P7: a white-out outside crossing the frame hides only what is out
       await open(sheet2.seq);
       await hidesOnlyOutside();
       type Stored = { objects: { id: string; x: number; y: number; width: number; height: number }[] };
-      const stored = async () => (await trpcCall<Stored>("courseMap.get", { seq: sheet2.seq }, false)).objects.find((o) => o.id === rect.id)!;
+      const stored = async () => (await ownObjectsOf<Stored["objects"][number]>(sheet2.seq)).find((o) => o.id === rect.id)!;
       let saved = waitForTrpc(page, "courseMap.saveLayout");
       await drag(page, await pagePt(100, 240), await pagePt(100, 270));
       await saved;
@@ -966,8 +1104,8 @@ test.describe("F10: setter maps (docs/course-layout.md §8)", () => {
       await box.check();
       await saved;
       await expect(label).toHaveAttribute("data-text", `${id} - K`, { timeout: 15000 });
-      type Resolved = { sheet: { overrides: { controlNames?: boolean } } | null };
-      expect((await trpcCall<Resolved>("courseMap.resolveSheet", { seq: s1.seq }, false)).sheet?.overrides.controlNames).toBe(true);
+      type Resolved = { sheet: { controlNames: boolean } | null };
+      expect((await trpcCall<Resolved>("courseMap.resolveSheet", { seq: s1.seq }, false)).sheet?.controlNames).toBe(true);
       // Undo: one Layout gesture.
       const undone = waitForTrpc(page, "courseMap.saveLayout");
       await page.getByTestId("editor-undo").click();
@@ -975,10 +1113,13 @@ test.describe("F10: setter maps (docs/course-layout.md §8)", () => {
       await expect(box).not.toBeChecked({ timeout: 15000 });
       await expect(label).toHaveAttribute("data-text", String(id), { timeout: 15000 });
       // Generate again keeps the option.
-      await trpcCall("courseMap.saveLayout", { id: s1.seq, windowCenter: { x: 0, y: 0 }, printScale: 10000, description: { visible: true, x: 20, y: 20, cellSizeMm: 5 }, objects: [], controlNames: true });
+      // (Set from the page: the map stores its own layout since the first write, K7a, so the fields form is refused.)
+      const again = waitForTrpc(page, "courseMap.saveLayout");
+      await box.check();
+      await again;
       await trpcCall("layout.setterMaps", { groups: 2 });
       for (const s of await setterSheets()) {
-        expect((await trpcCall<Resolved>("courseMap.resolveSheet", { seq: s.seq }, false)).sheet?.overrides.controlNames).toBe(true);
+        expect((await trpcCall<Resolved>("courseMap.resolveSheet", { seq: s.seq }, false)).sheet?.controlNames).toBe(true);
       }
     } finally {
       await cleanup("control.update", { id, name: "" });
@@ -1203,7 +1344,7 @@ test.describe("K1: the Maps list", () => {
     }
   });
 
-  test("issue 2, the template view: named as a template, no entry current, Back returns to the map it was opened from", async ({ page }) => {
+  test("issue 2, no template view (K7a): a map is the only thing Layout mode shows; an old template link opens the course's map and loses its param", async ({ page }) => {
     await openEditor(page);
     const nameId = nameIdOf(page);
     const f = await fixture();
@@ -1215,34 +1356,19 @@ test.describe("K1: the Maps list", () => {
         await entryOfSheet(page, seq).click();
         await expectShown(page, entryOfSheet(page, seq));
         await expect(paperLine(page)).toHaveText(/^A4 · (Portrait|Landscape) · 1:[\d\s]+$/);
-        const templateName = (await page.getByTestId("editor-layout-edit-template").innerText()).trim();
-        await page.getByTestId("editor-layout-edit-template").click();
-        // Visibly a template: the top bar, the canvas line, nothing current in the list.
-        const name = page.getByTestId("editor-map-name");
-        await expect(name).toHaveAttribute("data-kind", "template", { timeout: 30_000 });
-        await expect(name).toHaveText(/^Template: .+/);
-        expect(templateName).toContain((await name.innerText()).replace(/^Template: /, ""));
-        await expect(page.getByTestId("editor-layout-scope")).toHaveAttribute("data-scope", "template", { timeout: 30_000 });
-        await expect(page.locator('[data-testid="editor-maps-entry"][aria-current="true"]')).toHaveCount(0);
-        await expect(paperLine(page)).toHaveText(/^Template .+ · A4 · /);
-        await expect(page.getByTestId("editor-layout-back-to-sheet")).toHaveCount(0);
-        await expect.poll(() => new URL(page.url()).searchParams.get("template")).toMatch(/^\d+$/);
-        // Back: the same map, not the course's first sheet.
-        const back = page.getByTestId("editor-layout-template-back");
-        await expect(back).toHaveText(`Back to ${(await entryOfSheet(page, seq).locator("span").first().innerText()).trim()}`);
-        // The template view's top bar (toggle, name, Back) stays on one row.
-        const mids = await Promise.all(["editor-maps-toggle", "editor-map-name", "editor-layout-template-back", "editor-mode-layout"]
-          .map(async (id) => { const r = (await page.getByTestId(id).boundingBox())!; return r.y + r.height / 2; }));
-        expect(Math.max(...mids) - Math.min(...mids)).toBeLessThan(6);
-        await back.click();
-        await expectShown(page, entryOfSheet(page, seq));
-        await expect(back).toHaveCount(0);
+        // Nothing leads into a template, and the top bar names the map.
+        await expect(page.getByTestId("editor-layout-edit-template")).toHaveCount(0);
+        await expect(page.getByTestId("editor-layout-template-back")).toHaveCount(0);
+        await expect(page.getByTestId("editor-map-name")).toHaveAttribute("data-kind", "map");
       }
-      // A click on any entry leaves the template too.
-      await page.getByTestId("editor-layout-edit-template").click();
-      await expect(page.getByTestId("editor-map-name")).toHaveAttribute("data-kind", "template", { timeout: 30_000 });
-      await entry(page, `course:${f.b.id}`).click();
+      // An old link to a template: the selected course's map is shown, as with no param, and `template` is not written back.
+      const template = (await trpcCall<{ seq: number }[]>("mapTemplate.list", undefined, false))[0]!;
+      await page.goto(`/${nameId}/course-editor?course=${f.b.id}&mode=layout&template=${template.seq}`);
+      await editorReady(page);
       await expectShown(page, entry(page, `course:${f.b.id}`));
+      await expect(page.getByTestId("editor-map-name")).toHaveAttribute("data-kind", "map");
+      await expect.poll(() => new URL(page.url()).searchParams.get("template")).toBeNull();
+      await expect(paperLine(page)).not.toHaveText(/^Template /);
     } finally {
       await f.drop();
     }
@@ -1697,7 +1823,8 @@ test.describe("K3: docked rail and panel", () => {
     throw new Error("no fixture course with a class");
   }
 
-  const FIVE = ["editor-layout-sheet", "editor-layout-template", "editor-layout-block", "editor-layout-selection-panel", "editor-layout-objects"];
+  /** A map's sections (K7a: no Template section; the club's templates come back as one with K9). */
+  const FOUR = ["editor-layout-sheet", "editor-layout-block", "editor-layout-selection-panel", "editor-layout-objects"];
   /** The panel's sections from the top: those of the inspector that are inside no other section. */
   const sections = (page: Page): Promise<string[]> => page.getByTestId("editor-layout-panel").getByTestId("editor-inspector")
     .evaluate((el) => [...el.querySelectorAll("section[data-testid]")].filter((s) => !s.parentElement?.closest("section")).map((s) => s.getAttribute("data-testid")!));
@@ -1707,7 +1834,7 @@ test.describe("K3: docked rail and panel", () => {
     for (const id of ids) await expect(page.getByTestId(section).getByTestId(id), `${id} in ${section}`).toHaveCount(1);
   }
 
-  test("the panel's sections: Paper, Template, Control description, Selection, On this page, each field in its own; a template the same five; no map, Paper alone", async ({ page }) => {
+  test("the panel's sections: Paper, Control description, Selection, On this page, each field in its own; the page's paper, orientation, scale and margin under Paper; no map, Paper alone", async ({ page }) => {
     await openEditor(page);
     const nameId = nameIdOf(page);
     const f = await fixture();
@@ -1716,35 +1843,31 @@ test.describe("K3: docked rail and panel", () => {
       await page.goto(`/${nameId}/course-editor?course=${shown.id}&mode=layout`);
       await editorReady(page);
       await expect(page.getByTestId("editor-layout-scope")).toHaveAttribute("data-scope", "sheet", { timeout: 30_000 });
-      // A course's map: the five, then Setter maps. No Classes section, also for a course with classes (K14).
-      await expect.poll(() => sections(page)).toEqual([...FIVE, "editor-layout-setter"]);
+      // A course's map: the four, then Setter maps. No Template section (K7a) and no Classes section, also for a course with classes (K14).
+      await expect.poll(() => sections(page)).toEqual([...FOUR, "editor-layout-setter"]);
       await expect(page.getByTestId("editor-layout-classes")).toHaveCount(0);
-      for (const [id, text] of [[FIVE[0], "Paper"], [FIVE[1], "Template"], [FIVE[2], "Control description"], [FIVE[3], "Selection"], [FIVE[4], "On this page"]] as const) {
+      await expect(page.getByTestId("editor-layout-template")).toHaveCount(0);
+      for (const [id, text] of [[FOUR[0], "Paper"], [FOUR[1], "Control description"], [FOUR[2], "Selection"], [FOUR[3], "On this page"]] as const) {
         await expect(title(page, id)).toContainText(text);
       }
-      await expectIn(page, FIVE[0], ["editor-layout-scope", "editor-layout-sheet-actions", "editor-layout-sheet-name", "editor-layout-print-scale"]);
-      await expectIn(page, FIVE[1], ["editor-layout-edit-template", "editor-layout-template-key", "editor-layout-club"]);
-      await expectIn(page, FIVE[2], ["editor-layout-description-visible", "editor-layout-cell-size"]);
-      await expectIn(page, FIVE[3], ["editor-layout-selected"]);
-      await expectIn(page, FIVE[4], ["editor-layout-issues"]);
-      // The paper is read in the Paper header: the template's, not a field here.
-      await expect(title(page, FIVE[0])).toContainText("A4");
-      await expect(title(page, FIVE[0])).toContainText("Portrait");
-      await expect(page.getByTestId(FIVE[0]).getByTestId("editor-layout-paper-size")).toHaveCount(0);
+      // The page is the map's own: its name and actions, then paper, orientation, scale and margin (no size fields since K13).
+      await expectIn(page, FOUR[0], ["editor-layout-scope", "editor-layout-sheet-actions", "editor-layout-sheet-name", "editor-layout-add-layout",
+        "editor-layout-paper-size", "editor-layout-orientation", "editor-layout-print-scale", "editor-layout-margin"]);
+      await expect(page.getByTestId("editor-layout-circle")).toHaveCount(0);
+      for (const gone of ["editor-layout-edit-template", "editor-layout-template-key", "editor-layout-club", "editor-layout-template-name", "editor-layout-template-actions", "editor-layout-locked", "editor-layout-add-sheet"]) {
+        await expect(page.getByTestId(gone), gone).toHaveCount(0);
+      }
+      await expectIn(page, FOUR[1], ["editor-layout-description-visible", "editor-layout-cell-size"]);
+      await expectIn(page, FOUR[2], ["editor-layout-selected"]);
+      await expectIn(page, FOUR[3], ["editor-layout-issues"]);
+      // The paper is read in the Paper header too.
+      await expect(title(page, FOUR[0])).toContainText("A4");
+      await expect(title(page, FOUR[0])).toContainText("Portrait");
+      await expect(page.getByTestId("editor-layout-paper-size")).toHaveValue("A4");
+      await expect(page.getByTestId("editor-layout-orientation")).toHaveValue("portrait");
       // The block's switch is the Control description section's own.
       await page.getByTestId("editor-layout-description-visible").check();
       await expect(page.getByTestId("editor-layout-state")).toHaveAttribute("data-description", /"visible":true/);
-
-      // The template: the same five; paper and margin under Paper (no size fields since K13), the name and the actions under Template.
-      await page.getByTestId("editor-layout-edit-template").click();
-      await expect(page.getByTestId("editor-layout-scope")).toHaveAttribute("data-scope", "template", { timeout: 30_000 });
-      await expect.poll(async () => (await sections(page)).slice(0, 5)).toEqual(FIVE);
-      expect(await sections(page)).not.toContain("editor-layout-classes");
-      await expectIn(page, FIVE[0], ["editor-layout-scope", "editor-layout-paper-size", "editor-layout-orientation", "editor-layout-print-scale", "editor-layout-margin"]);
-      await expect(page.getByTestId("editor-layout-circle")).toHaveCount(0);
-      await expectIn(page, FIVE[1], ["editor-layout-template-name", "editor-layout-template-actions", "editor-layout-template-key", "editor-layout-club"]);
-      await expectIn(page, FIVE[2], ["editor-layout-description-visible", "editor-layout-cell-size"]);
-      await expectIn(page, FIVE[4], ["editor-layout-issues"]);
 
       // A course with no map: Paper alone says so and offers to make one.
       const rows = await listRows();
@@ -1752,9 +1875,9 @@ test.describe("K3: docked rail and panel", () => {
       expect(bare, "a fixture course without a map").toBeTruthy();
       await page.goto(`/${nameId}/course-editor?course=${bare!.id}&mode=layout`);
       await editorReady(page);
-      await expect(page.getByTestId(FIVE[0]).getByTestId("editor-layout-no-sheet")).toBeVisible({ timeout: 30_000 });
-      await expect(title(page, FIVE[0])).toContainText("Paper");
-      for (const id of FIVE.slice(1)) await expect(page.getByTestId(id)).toHaveCount(0);
+      await expect(page.getByTestId(FOUR[0]).getByTestId("editor-layout-no-sheet")).toBeVisible({ timeout: 30_000 });
+      await expect(title(page, FOUR[0])).toContainText("Paper");
+      for (const id of FOUR.slice(1)) await expect(page.getByTestId(id)).toHaveCount(0);
     } finally {
       await f.drop();
     }
@@ -1775,7 +1898,7 @@ test.describe("K3: docked rail and panel", () => {
       await page.goto(`/${nameId}/course-editor?course=${shown.id}&mode=layout`);
       await editorReady(page);
       await expect(page.getByTestId("editor-layout-scope")).toHaveAttribute("data-scope", "sheet", { timeout: 30_000 });
-      await closed(FIVE);
+      await closed(FOUR);
       // No sentence of explanation stands in the panel: the frame's hint is under Selection's button even with the frame selected.
       const frame = await pageToPaperOf(page, { x: 8, y: 8, width: 194, height: 281 });
       await clickMap(page, await toPage(page, frame({ x: 100, y: 150 })));
@@ -1794,26 +1917,23 @@ test.describe("K3: docked rail and panel", () => {
       await expect(text).toHaveCount(0);
 
       // On a collapsed section the button opens the section too.
-      await title(page, FIVE[2]).click();
-      await expect(page.getByTestId(FIVE[2])).toHaveAttribute("data-open", "false");
-      await page.getByTestId(`${FIVE[2]}-info`).click();
-      await expect(page.getByTestId(FIVE[2])).toHaveAttribute("data-open", "true");
-      await expect(page.getByTestId(`${FIVE[2]}-info-text`)).toBeVisible();
+      await title(page, FOUR[1]).click();
+      await expect(page.getByTestId(FOUR[1])).toHaveAttribute("data-open", "false");
+      await page.getByTestId(`${FOUR[1]}-info`).click();
+      await expect(page.getByTestId(FOUR[1])).toHaveAttribute("data-open", "true");
+      await expect(page.getByTestId(`${FOUR[1]}-info-text`)).toBeVisible();
       await expect(page.getByTestId("editor-layout-cell-size")).toBeVisible();
 
       // Not remembered: a reload shows them closed again.
       await page.reload();
       await editorReady(page);
       await expect(page.getByTestId("editor-layout-scope")).toHaveAttribute("data-scope", "sheet", { timeout: 30_000 });
-      await closed(FIVE);
+      await closed(FOUR);
 
-      // The template's view: "Previewed with …" is under Paper's button.
-      await page.getByTestId("editor-layout-edit-template").click();
-      await expect(page.getByTestId("editor-layout-scope")).toHaveAttribute("data-scope", "template", { timeout: 30_000 });
-      await closed(FIVE);
-      await expect(panel).not.toContainText("Previewed");
-      await page.getByTestId(`${FIVE[0]}-info`).click();
-      await expect(page.getByTestId(`${FIVE[0]}-info-text`)).toContainText("Previewed with");
+      // What a change of paper does is under Paper's button, not a sentence in the panel.
+      await expect(panel).not.toContainText("standard spots");
+      await page.getByTestId(`${FOUR[0]}-info`).click();
+      await expect(page.getByTestId(`${FOUR[0]}-info-text`)).toContainText("standard spots");
     } finally {
       await f.drop();
     }
@@ -1993,7 +2113,7 @@ test.describe("K14: old class rows (docs/course-layout.md §6)", () => {
       expect(sections).toEqual(["editor-layout-sheet"]);
       await expect(page.getByTestId("editor-layout-frozen")).toContainText("Old class layout");
       await expect(page.getByTestId("editor-layout-sheet-toggle")).toContainText("A4");
-      for (const id of ["editor-layout-sheet-name", "editor-layout-print-scale", "editor-layout-add-sheet", "editor-layout-edit-template", "editor-layout-classes"]) {
+      for (const id of ["editor-layout-sheet-name", "editor-layout-print-scale", "editor-layout-add-layout", "editor-layout-paper-size", "editor-layout-margin", "editor-layout-classes"]) {
         await expect(page.getByTestId(id), id).toHaveCount(0);
       }
       // The explanation is behind the section's info button, not in the panel.

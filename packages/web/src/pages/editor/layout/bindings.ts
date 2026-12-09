@@ -47,8 +47,8 @@ export const LAYOUT_KEYS: Record<string, PlaceKind | "select"> = {
   V: "select", H: "header", T: "text", I: "image", D: "description", W: "whiteout", L: "line", R: "rectangle", P: "path",
 };
 
-/** What Layout mode shows: a sheet, or a template previewed with the selected course. */
-export type LayoutTarget = { sheet: number } | { template: number };
+/** What Layout mode shows: a sheet (a map of the event). */
+export type LayoutTarget = { sheet: number };
 
 /** A gesture on an object: `shared` when the object is a shared page object's (its row's seq), else the scope's own by `id`. */
 type OnObject = { id: string; shared?: number };
@@ -87,10 +87,8 @@ export interface SharedOnPage {
 
 export interface LayoutBindingContext {
   geometry: SheetGeometry;
-  /** The scope's objects (sheet scope: the sheet's; template scope: the template's). */
+  /** The map's own objects: every one can be selected and changed (K7a: nothing on the page is locked). */
   editable: readonly CourseMapObject[];
-  /** Drawn, never selected (the template's objects in sheet scope). */
-  locked: readonly CourseMapObject[];
   /** The shared page objects the map draws, in draw order (K6a): under the scope's own, selected and edited by row. */
   shared?: readonly SharedOnPage[];
   description: DescriptionBlockSettings;
@@ -101,7 +99,7 @@ export interface LayoutBindingContext {
   tool: LayoutTool;
   /** 1 mm steps (08 §5.3 "Grid 1 mm"). */
   snapping: boolean;
-  /** The line above the paper (K1, §2): paper · orientation · scale, a template's name first. */
+  /** The line above the paper (K1, §2): paper · orientation · scale. */
   paperLine?: string;
   /** An old class row (K14, §6 "Old class rows"): the page is drawn and nothing on it is selected, moved or placed. */
   readOnly?: boolean;
@@ -420,7 +418,6 @@ export function layoutBinding(c: LayoutBindingContext): EditorToolBinding {
         c.onPlace(placing.what, page, placing.graphicId);
         return;
       }
-      // Template objects are locked in sheet scope: a click on one selects nothing (the inspector links to the template).
       c.onSelect(inRect(page, g.frame) ? { kind: "frame" } : null);
     },
   };

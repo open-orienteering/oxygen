@@ -154,20 +154,25 @@ whole document, nothing inherited:
   `courseMap.update` refuses a new `templateId` on a flat row ("API").
 - The legacy columns of a flat row are frozen for the layout: the read
   rule does not read them, and `saveLayout`, `courseMap.update` and
-  *Recalculate* do not write them. Until their rows land, three paths
-  still touch them, none of which a flat row meets in the product before
-  K7: `mapTemplate.applyToCourses` re-points `template_id` and
-  `mapTemplate.delete` nulls it (K7a); and the web editor builds its model
-  from `sheet.overrides`, `sheet.objects` and the template (K7). (The
-  fourth, `autoSheets` copying a flat course sheet's frozen columns into
-  a class's sheets, went with class sheets in K14.) The API
-  still answers the columns as stored.
-- **Nothing in the product writes `layout` before K7**: the editor still
-  saves the fields form, and the creators (`courseMap.create`,
-  `autoSheets`, `setterMaps`, `ensureAllControlsSheet`) still make legacy
-  rows (K7a). Existing rows are made flat by `layout-flatten` (K16a; the club's old templates by the same command, K16b;
-  `course-layout.md` §6 "Carrying existing rows over",
-  `docs/migrations/2026-layout-model.md`), which an operator runs once.
+  *Recalculate* do not write them. Until K7b two paths still touch
+  them: `mapTemplate.applyToCourses` re-points `template_id` and
+  `mapTemplate.delete` nulls it. No screen calls either since K7a; the
+  API still serves them. (The web editor built its model from
+  `sheet.overrides`, `sheet.objects` and the template until K7a; now it
+  reads the resolved document alone, `course-layout.md` §2. A fourth
+  path, `autoSheets` copying a flat course sheet's frozen columns into a
+  class's sheets, went with class sheets in K14.) The API still answers
+  the columns as stored.
+- **What writes `layout`** (a row becomes flat): the web editor's every
+  Layout save (K7a: the whole-layout form of `saveLayout`, so the first
+  edit of a legacy row makes it flat, `course-layout.md` §2 "An older
+  map"); `courseMap.addLayout` (K7a, on its source and for the row it
+  creates); `layout.loadTemplate` (K8b); and `layout-flatten` (K16a; the
+  club's old templates by the same command, K16b; `course-layout.md` §6
+  "Carrying existing rows over", `docs/migrations/2026-layout-model.md`),
+  which an operator runs once. **The creators still make legacy rows**
+  (`courseMap.create`, `autoSheets`, `setterMaps`,
+  `ensureAllControlsSheet`, `applyToCourses`) until K7b.
 - **Off the cloud** (K4b) the column goes wherever the row goes, as it
   is: the venue checkout and the lease-time refresh carry it verbatim
   (a flat row arrives flat, a legacy row with SQL NULL), and the
@@ -493,9 +498,18 @@ Event-scoped tRPC routers:
   "`saveLayout` and `update` by the row's form" below);
   `resolveSheet` (a sheet, or a template previewed with a course or
   alone, as the composer draws it: the read of the editor's Layout mode,
-  `course-layout.md` §1, §6; the `{ classSeq }` form went with K14);
+  `course-layout.md` §1, §6; the `{ classSeq }` form went with K14; the
+  web asks the sheet form only since K7a, and its `sheet` also says
+  `controlNames`, a setter map's Show names whichever form the row has,
+  and `under`, how many of the document's objects a legacy row takes
+  from its template, 0 on a flat row);
+  `addLayout { id, name?, baseVersion? }` (K7a: a second layout of a
+  course, a new flat row with a copy of the source's layout under new
+  object ids, the source made flat first when it is a legacy row;
+  answers `{ seq, version, source: { id, version } }`;
+  `course-layout.md` §6 "A second layout of a course");
   `update`, `saveLayout` and `reorder` refuse an old class row
-  (`PRECONDITION_FAILED`, `course-layout.md` §6 "Old class rows"); `saveLayout` and `update` take an optional `baseVersion` (a stale
+  (`PRECONDITION_FAILED`, `course-layout.md` §6 "Old class rows"); `saveLayout`, `update` and `addLayout` take an optional `baseVersion` (a stale
   one is `CONFLICT` with the row now; omitted, last writer wins) and
   answer the new `version`. `list`, `get`, `resolveSheet`'s `sheet` and
   the `current` row of a version conflict carry `layout` (the map's own
@@ -599,6 +613,13 @@ layout" in Data model). `courseMap.saveLayout` takes one of two inputs:
 - The server stores the layout it is given. The first whole-layout save
   of a legacy row must therefore send the resolved document's objects,
   the template's included: what is not sent is no longer on the map.
+  The web editor does (K7a): its snapshot is the read's `document`
+  without the sizes. The integration proof
+  (`course-map-layout.test.ts`, "Layout mode's first write of a legacy
+  row, every shape") saves exactly that for every legacy shape and
+  compares the print jobs.
+- The web editor sends this form only (K7a). The fields form stays for
+  API callers and for a tab open from before the release, until K17.
 - The symbol sizes are the server's: a flat row keeps its
   `layout.appearance`; a legacy row made flat takes its template's when
   they are not the defaults.
@@ -745,42 +766,49 @@ templates page. Their work lives in two places:
 course (its own sheets; old class rows are left out,
 `course-layout.md` §6):
 
-1. **Template** — one picker (`course-template-<id>`): the event's
-   templates; the **club library** (an optgroup: picking one brings it
-   into the event under a free name, `base`, `base (2)`, …, then applies
-   it — `mapTemplate.loadFromClub`, then `applyToCourses`); **New template…** (a dialog: paper A3/A4/A5,
-   orientation, print scale, margin, the name defaulting to the key's
-   name; `mapTemplate.create`, then `applyToCourses`). Beside it the key's
-   **auto / extra** badge (`course-template-badge-<id>`, the key in its
-   title; `course-layout.md` §5). Without `courses.edit` the name only.
+1. **Layout** (`course-layout-<id>`, `data-layouts` the count; K7a) —
+   the layouts of the course's maps as text, each different one on a
+   line of its own (the parts of a map exchange on one paper are one
+   line; a second layout on another paper is a second): paper,
+   orientation and print scale (`A4 · Portrait · 1:10000`,
+   `layoutLabel`), read from the map's resolved layout whatever form its
+   row has; *No layout* without a map. It is text only: a map's layout
+   is its own and is edited in Layout mode. Until K7a this column was a
+   template picker (the event's templates, the club library, *New
+   template…*) with the key's auto / extra badge.
 2. **Print** status (`course-print-status-<id>`: *Ready*, the issue count,
    or *No map*) over the course's own sheets.
 3. **Edit layout** (`edit-course-map-<seq>`) opens the course's first own
-   sheet that has a template (a template-less sheet cannot resolve; the
-   picker and badge show that sheet's template) in Layout mode; **the course's PDF** (`export-course-<id>`)
+   sheet that has a template (`templateId` set, the rule of Layout's
+   default and of the Maps list: a map whose template was deleted cannot
+   be saved, whether it stores its layout or not) in Layout mode; a course without a map has no such link (its first map
+   is made by an export or by Layout mode's *Create sheet*). **The
+   course's PDF** (`export-course-<id>`)
    ensures its first sheet under `courses.edit` (`layout.autoSheets
    { courseId }`) and downloads `maps.pdf?courses=<id>`.
-4. The bulk bar's **Template** field applies a pick (the same picker) to
-   the selected courses. The export menu adds **All maps** (`autoSheets
+4. The export menu adds **All maps** (`autoSheets
    {}` first) and **All controls** (`autoSheets { allControls: true }`
    first) beside IOF XML and PPen; without `courses.edit` they export what
-   exists. Search gains `template` and `status` anchors.
+   exists. Search has the anchors `layout` (the layouts' text; `template`
+   until K7a) and `status`. The bulk bar has no *Template* field since
+   K7a.
 
-**Layout mode** (`course-layout.md` §2) holds the per-sheet and
-per-template actions: rename / add / delete a sheet, *Create sheet* for a
-course without one, *Create the all-controls sheet* in view All, Export ▾
-*This sheet*; a template's name, *New template*, *Delete this template*;
-and the **Club templates** section (bring in, delete, save the shown
-template to the club library).
+**Layout mode** (`course-layout.md` §2) holds the per-map actions:
+rename, *Add a second layout*, delete, *Create sheet* for a
+course without one, *Create the all-controls sheet* on *All controls*,
+Export ▾ *This sheet*; and the map's own paper, orientation, scale and
+margin (K7a). It has no template view and no club section: the club's
+library comes back as *Load template* (K9, `course-layout.md` §9).
 
 **Old links.** `/:nameId/maps[?course=N]` redirects to
 `/:nameId/courses[?course=N]`; `/:nameId/map-templates[?template=N]` to
-Layout mode (`course-editor?mode=layout[&template=N]`, `retiredPageHref`).
+Layout mode (`course-editor?mode=layout`, the `template` of an old link
+left out since K7a; `retiredPageHref`).
 Neither has a tab.
 
 **Which editor opens.** Every *Edit layout* opens the course editor's
-Layout mode (`/:nameId/course-editor?[course=<seq>&]mode=layout&sheet=<seq>`
-/ `&template=<seq>`, built by `layoutEditorHref` in the editor's own URL
+Layout mode (`/:nameId/course-editor?[course=<seq>&]mode=layout&sheet=<seq>`,
+built by `layoutEditorHref` in the editor's own URL
 form, `course-editor.md` §1 "URL"): the sheet drawn on the
 GL canvas through the composer's page layer, every gesture one write and
 one undo entry — [`course-layout.md`](course-layout.md). The legacy

@@ -66,13 +66,14 @@ function apiRequests(page: Page): string[] {
 }
 
 /**
- * Where sheets and templates are managed since E-pages (docs/course-maps.md
- * "Where sheets and templates are managed"): the Courses page's print
- * overview (template picker with the club library and New template…, auto /
- * extra badge, print status, Edit layout, the course's and the event's PDFs,
- * bulk apply) and Layout mode's sheet, template and club actions; the
- * retired /maps and /map-templates links redirect. Layout mode's drawing is
- * the Layout describes of `course-editor-layout.spec.ts`.
+ * Where a course's maps are managed (docs/course-maps.md "Where sheets and
+ * templates are managed"): the Courses page's print overview (each course's
+ * layout as text, print status, Edit layout, the course's and the event's
+ * PDFs) and Layout mode's map actions (rename, *Add a second layout*,
+ * delete, the all-controls map). A map's layout is its own (K7a): the
+ * Courses page has no template picker and Layout mode no template or club
+ * section. The retired /maps and /map-templates links redirect. Layout
+ * mode's drawing is the Layout describes of `course-editor-layout.spec.ts`.
  *
  * The event map goes through the chunked upload and
  * `course.applyUploadedMap`, as the map panel uploads it: the file is
@@ -142,7 +143,7 @@ async function openTab(page: Page, name: string) {
   }
 }
 
-/** Layout mode is up: the editor mounted, the map drawn, the sheet or template read (Course mode's site mirrors are off here). */
+/** Layout mode is up: the editor mounted, the map drawn, the map's layout read (Course mode's site mirrors are off here). */
 async function layoutReady(page: Page) {
   await expect(page.getByTestId("editor-page")).toBeVisible({ timeout: 15_000 });
   await expect(page.getByTestId("editor-mode-layout")).toHaveAttribute("aria-pressed", "true");
@@ -150,18 +151,18 @@ async function layoutReady(page: Page) {
   await expect(page.getByTestId("editor-layout-scope")).toBeVisible({ timeout: 30_000 });
 }
 
-/** The Courses page's template pickers, one per course row (the badges share the prefix). */
-const pickers = (page: Page) => page.locator("select[data-testid^='course-template-']");
+/** The Courses page's layout cells, one per course row. */
+const layoutCells = (page: Page) => page.locator("[data-testid^='course-layout-']");
 
 /** The course ids of the Courses page's rows, in table order. */
 async function courseIds(page: Page): Promise<number[]> {
-  await expect(pickers(page).first()).toBeVisible();
-  const ids = await pickers(page).evaluateAll((els) => els.map((e) => Number(e.getAttribute("data-testid")!.replace("course-template-", ""))));
+  await expect(layoutCells(page).first()).toBeVisible();
+  const ids = await layoutCells(page).evaluateAll((els) => els.map((e) => Number(e.getAttribute("data-testid")!.replace("course-layout-", ""))));
   return ids;
 }
 
 /** The row of a course on the Courses page. */
-const rowOf = (page: Page, courseId: number) => page.locator("tbody tr").filter({ has: page.getByTestId(`course-template-${courseId}`) });
+const rowOf = (page: Page, courseId: number) => page.locator("tbody tr").filter({ has: page.getByTestId(`course-layout-${courseId}`) });
 
 async function download(page: Page, click: () => Promise<void>): Promise<Download> {
   const [file] = await Promise.all([page.waitForEvent("download"), click()]);
@@ -172,33 +173,32 @@ async function download(page: Page, click: () => Promise<void>): Promise<Downloa
 test.describe("the Courses page and Layout mode (E-pages)", () => {
   test.describe.configure({ mode: "serial" });
   test.beforeAll(seedBaseMap);
-  let templateSeq = 0;
 
-  test("a template from the Courses page; sheets, templates and the club library in Layout mode; this sheet's PDF", async ({ page }) => {
+  test("a course's map from Layout mode; its layout on the Courses page; a second layout; this sheet's PDF", async ({ page }) => {
     test.setTimeout(180_000);
     page.setDefaultTimeout(15_000);
     await selectEvent(page);
     await openTab(page, "Courses");
     const [courseId] = await courseIds(page);
     await expect(page.getByTestId(`course-print-status-${courseId}`)).toHaveAttribute("data-status", "noMap");
-    await expect(page.getByTestId(`course-template-badge-${courseId}`)).toHaveCount(0);
+    await expect(page.getByTestId(`course-layout-${courseId}`)).toHaveAttribute("data-layouts", "0");
+    // No template picker, no New template dialog (K7a): a map's layout is edited in Layout mode.
+    await expect(page.locator("[data-testid^='course-template-']")).toHaveCount(0);
+    await expect(rowOf(page, courseId).locator("[data-testid^='edit-course-map-']")).toHaveCount(0);
 
-    // New template… in the course's picker: the dialog creates the template and applies it.
-    await page.getByTestId(`course-template-${courseId}`).selectOption("new");
-    const dialog = page.getByTestId("new-template-dialog");
-    await expect(dialog).toBeVisible();
-    await dialog.getByTestId("new-template-name").fill("E2E A4 1:7500");
-    await dialog.getByTestId("new-template-paper").selectOption("A4");
-    await dialog.getByTestId("new-template-scale").fill("7500");
-    const applied = waitForTrpc(page, "mapTemplate.applyToCourses");
-    await dialog.getByTestId("new-template-submit").click();
-    await applied;
-    await expect(dialog).toHaveCount(0);
-    const picker = page.getByTestId(`course-template-${courseId}`);
-    await expect(picker.locator("option:checked")).toHaveText("E2E A4 1:7500");
-    templateSeq = Number(await picker.inputValue());
-    // The first template of its key is the key's auto template (docs/course-layout.md §5).
-    await expect(page.getByTestId(`course-template-badge-${courseId}`)).toHaveAttribute("data-extra", "false");
+    // The course has no map: Layout mode's Create sheet gives it one.
+    await page.goto(`/itest/course-editor?course=${courseId}&mode=layout`);
+    await expect(page.getByTestId("editor-page")).toBeVisible({ timeout: 15_000 });
+    const made = waitForTrpc(page, "layout.autoSheets");
+    await page.getByTestId("editor-layout-create-sheet").click();
+    await made;
+    await layoutReady(page);
+
+    // Back on the Courses page the course's layout is text: paper, orientation and scale.
+    await openTab(page, "Courses");
+    const cell = page.getByTestId(`course-layout-${courseId}`);
+    await expect(cell).toHaveAttribute("data-layouts", "1");
+    await expect(cell).toHaveText(/^A4 · (Portrait|Landscape) · 1:\d+$/);
     await expect(page.getByTestId(`course-print-status-${courseId}`)).toHaveAttribute("data-status", /^(ready|issues)$/);
 
     // Edit layout: the course's sheet in Layout mode.
@@ -217,27 +217,53 @@ test.describe("the Courses page and Layout mode (E-pages)", () => {
     await renamed;
     await expect(page.getByTestId("editor-layout-sheet").getByTestId("editor-layout-sheet-name")).toHaveValue("E2E sheet");
 
-    // Add a second sheet on the same template: it opens; the Maps list has it indented under its course (K1), shown.
+    // Add a second layout (K7a): a copy of this map's layout for the same course; it opens, indented under its course in the Maps list (K1).
     const courseEntry = page.locator(`[data-testid="editor-maps-entry"][data-key="course:${courseId}"]`);
     const nested = page.locator(`[data-testid="editor-maps-entry"][data-kind="sheet"][data-course="${courseId}"]`);
     await expect(courseEntry).toHaveAttribute("aria-current", "true");
     await expect(courseEntry).toHaveAttribute("data-sheet", String(sheetSeq));
     await expect(nested).toHaveCount(0);
-    const added = waitForTrpc(page, "courseMap.create");
-    await page.getByTestId("editor-layout-add-sheet").click();
+    const state = page.getByTestId("editor-layout-state");
+    const firstPaper = await state.getAttribute("data-paper");
+    const added = waitForTrpc(page, "courseMap.addLayout");
+    await page.getByTestId("editor-layout-add-layout").click();
     await added;
     await expect(scope).not.toHaveAttribute("data-sheet", String(sheetSeq));
+    await expect(scope).toHaveAttribute("data-own", "true");
     await expect(nested).toHaveCount(1);
     await expect(nested).toHaveAttribute("aria-current", "true");
-    await expect(nested).toHaveAttribute("data-sheet", (await scope.getAttribute("data-sheet"))!);
-    await expect(page.getByTestId("editor-layout-sheet-picker")).toHaveCount(0);
-    await expect(scope).toHaveAttribute("data-template", String(templateSeq));
+    const secondSeq = Number(await scope.getAttribute("data-sheet"));
+    await expect(nested).toHaveAttribute("data-sheet", String(secondSeq));
+    await expect(page.getByTestId("editor-layout-sheet-name")).toHaveValue(/ 2$/);
+    await expect(state).toHaveAttribute("data-paper", firstPaper!);
+    // No template or club section, no template name (K7a).
+    for (const id of ["editor-layout-edit-template", "editor-layout-template-name", "editor-layout-club-toggle", "editor-layout-new-template", "editor-layout-add-sheet"]) {
+      await expect(page.getByTestId(id)).toHaveCount(0);
+    }
 
-    // Export ▾ This sheet: one A4 page.
+    // The second layout on another paper: its own write, the first map's paper unchanged.
+    const turned = waitForTrpc(page, "courseMap.saveLayout");
+    await page.getByTestId("editor-layout-paper-size").selectOption("A5");
+    await turned;
+    await expect(state).toHaveAttribute("data-paper", /^A5-/);
+
+    // Export ▾ This sheet: one page, A5.
     await page.getByTestId("editor-export").click();
-    await expectA4Pages(await download(page, () => page.getByTestId("editor-export-sheet").click()), 1);
+    const one = await PDFDocument.load(await readFile((await (await download(page, () => page.getByTestId("editor-export-sheet").click())).path())!));
+    expect(one.getPageCount()).toBe(1);
+    const size = one.getPages()[0].getSize();
+    expect([size.width, size.height].map((pt) => Math.round((pt * 25.4) / 72)).sort((x, y) => x - y)).toEqual([148, 210]);
 
-    // Delete the second sheet: back on the course's first.
+    // The Courses page lists both layouts of the course.
+    await openTab(page, "Courses");
+    await expect(cell).toHaveAttribute("data-layouts", "2");
+    await expect(cell).toContainText("A5 · ");
+    await expect(cell).toContainText("A4 · ");
+    await page.goto(`/itest/course-editor?course=${courseId}&mode=layout&sheet=${secondSeq}`);
+    await layoutReady(page);
+    await expect(scope).toHaveAttribute("data-sheet", String(secondSeq));
+
+    // Delete the second layout: back on the course's first, on its own paper.
     page.once("dialog", (d) => void d.accept());
     const deleted = waitForTrpc(page, "courseMap.delete");
     await page.getByTestId("editor-layout-delete-sheet").click();
@@ -245,48 +271,7 @@ test.describe("the Courses page and Layout mode (E-pages)", () => {
     await expect(scope).toHaveAttribute("data-sheet", String(sheetSeq));
     await expect(nested).toHaveCount(0);
     await expect(courseEntry).toHaveAttribute("aria-current", "true");
-
-    // The template: its name is part of the snapshot (mapTemplate.update).
-    await page.getByTestId("editor-layout-edit-template").click();
-    await expect(scope).toHaveAttribute("data-scope", "template");
-    const named = waitForTrpc(page, "mapTemplate.update");
-    await page.getByTestId("editor-layout-template-name").fill("E2E A4 renamed");
-    await page.getByTestId("editor-layout-template-name").press("Enter");
-    await named;
-    const back = waitForTrpc(page, "mapTemplate.update");
-    await page.getByTestId("editor-layout-template-name").fill("E2E A4 1:7500");
-    await page.getByTestId("editor-layout-template-name").press("Enter");
-    await back;
-
-    // The club library: save this template, bring it back in as a new event template.
-    await page.getByTestId("editor-layout-club-toggle").click();
-    page.once("dialog", (d) => void d.accept("E2E shared map template"));
-    const saved = waitForTrpc(page, "mapTemplate.saveToClub");
-    await page.getByTestId("editor-layout-save-to-club").click();
-    await saved;
-    const clubRow = page.locator("[data-testid^='editor-layout-club-row-']").filter({ hasText: "E2E shared map template" });
-    await expect(clubRow).toBeVisible();
-    const clubId = (await clubRow.getAttribute("data-testid"))!.replace("editor-layout-club-row-", "");
-    const loaded = waitForTrpc(page, "mapTemplate.loadFromClub");
-    await page.getByTestId(`editor-layout-club-import-${clubId}`).click();
-    await loaded;
-    await expect(scope).toHaveAttribute("data-scope", "template");
-    await expect(scope).not.toHaveAttribute("data-template", String(templateSeq));
-    // A club template loads whole: every layout object is page-anchored (F12), so there is no notice.
-    await expect(page.getByTestId("editor-layout-club-notice")).toHaveCount(0);
-
-    // New template from Layout mode opens it; Delete this template returns to the course's sheet.
-    await page.getByTestId("editor-layout-new-template").click();
-    await page.getByTestId("new-template-paper").selectOption("A5");
-    const createdTpl = waitForTrpc(page, "mapTemplate.create");
-    await page.getByTestId("new-template-submit").click();
-    await createdTpl;
-    await expect(page.getByTestId("editor-layout-template-name")).toHaveValue(/^A5 portrait 1:7500$/);
-    page.once("dialog", (d) => void d.accept());
-    const removed = waitForTrpc(page, "mapTemplate.delete");
-    await page.getByTestId("editor-layout-delete-template").click();
-    await removed;
-    await expect(scope).toHaveAttribute("data-sheet", String(sheetSeq));
+    await expect(state).toHaveAttribute("data-paper", firstPaper!);
 
     // All controls without its sheet (the Maps list's entry, K1): Create the all-controls sheet.
     const allControls = page.locator('[data-testid="editor-maps-entry"][data-key="all-controls"]');
@@ -306,36 +291,20 @@ test.describe("the Courses page and Layout mode (E-pages)", () => {
     await expect(allControls).toHaveAttribute("aria-current", "true");
   });
 
-  test("the Courses page's overview: bulk apply, the club library in the picker, status, the PDFs", async ({ page }) => {
+  test("the Courses page's overview: no template field, the layouts, status, the PDFs", async ({ page }) => {
     test.setTimeout(120_000);
     page.setDefaultTimeout(15_000);
-    expect(templateSeq).toBeGreaterThan(0);
     await selectEvent(page);
     await openTab(page, "Courses");
     const ids = await courseIds(page);
     expect(ids.length).toBeGreaterThanOrEqual(3);
     const [, second, third] = ids;
 
-    // Bulk: the template field's value is the same picker.
+    // Bulk edit has no Template field (K7a): a layout is not applied from here.
     for (const id of [second, third]) await rowOf(page, id).locator("td").first().locator("input[type=checkbox]").check();
-    await page.getByTestId("bulk-field-select").selectOption("template");
-    await page.getByTestId("bulk-value-input").selectOption(String(templateSeq));
-    const applied = waitForTrpc(page, "mapTemplate.applyToCourses");
-    await page.getByRole("button", { name: "Apply", exact: true }).click();
-    await applied;
-    for (const id of [second, third]) {
-      await expect(page.getByTestId(`course-template-${id}`)).toHaveValue(String(templateSeq));
-      await expect(page.getByTestId(`course-template-badge-${id}`)).toHaveAttribute("data-extra", "false");
-    }
-
-    // The club library in a course's picker: brought into the event under a free name, then applied.
-    const clubOption = page.getByTestId(`course-template-${third}`).locator("optgroup option").filter({ hasText: "E2E shared map template" });
-    const clubValue = await clubOption.getAttribute("value");
-    expect(clubValue).toMatch(/^club:\d+$/);
-    const fromClub = waitForTrpc(page, "mapTemplate.applyToCourses");
-    await page.getByTestId(`course-template-${third}`).selectOption(clubValue!);
-    await fromClub;
-    await expect(page.getByTestId(`course-template-${third}`).locator("option:checked")).toHaveText(/^E2E shared map template( \(\d+\))?$/);
+    await expect(page.getByTestId("bulk-field-select")).toBeVisible();
+    await expect(page.getByTestId("bulk-field-select").locator("option[value='template']")).toHaveCount(0);
+    for (const id of [second, third]) await rowOf(page, id).locator("td").first().locator("input[type=checkbox]").uncheck();
 
     // The course's PDF, the all-controls PDF, every map.
     await expectA4Pages(await download(page, () => page.getByTestId(`export-course-${second}`).click()), 1);
@@ -353,44 +322,32 @@ test.describe("the Courses page and Layout mode (E-pages)", () => {
 
     // Tables use the standard horizontal-scroll wrapper for narrow screens.
     await expect(page.locator("div.overflow-x-auto table")).toBeVisible();
-
-    // Layout mode's club section deletes a club template (confirmed); the row goes.
-    await rowOf(page, ids[0]).locator("[data-testid^='edit-course-map-']").click();
-    await layoutReady(page);
-    await page.getByTestId("editor-layout-club-toggle").click();
-    const clubRow = page.locator("[data-testid^='editor-layout-club-row-']").filter({ hasText: "E2E shared map template" });
-    await expect(clubRow).toHaveCount(1);
-    const clubId = (await clubRow.getAttribute("data-testid"))!.replace("editor-layout-club-row-", "");
-    page.once("dialog", (d) => void d.accept());
-    const deletedClub = waitForTrpc(page, "mapTemplate.deleteClub");
-    await page.getByTestId(`editor-layout-club-delete-${clubId}`).click();
-    await deletedClub;
-    await expect(page.getByTestId(`editor-layout-club-row-${clubId}`)).toHaveCount(0);
+    // Every course's layout is text (the export gave each its map).
+    for (const id of ids) await expect(page.getByTestId(`course-layout-${id}`)).toHaveText(/^A\d · (Portrait|Landscape) · 1:\d+/);
   });
 });
 
 test.describe("auto templates (docs/course-layout.md §5–§7)", () => {
   test.beforeAll(seedBaseMap);
 
-  test("export a course that has no template yet", async ({ page }) => {
+  test("export a course that has no map yet", async ({ page }) => {
     test.setTimeout(120_000);
     page.setDefaultTimeout(15_000);
     await selectEvent(page);
     await openTab(page, "Courses");
     const [courseId, other] = await courseIds(page);
-    await expect(page.getByTestId(`course-template-badge-${courseId}`)).toHaveCount(0);
+    await expect(page.getByTestId(`course-layout-${courseId}`)).toHaveAttribute("data-layouts", "0");
 
-    // The course has no sheet: the export creates its first one on the auto template of its key.
+    // The course has no sheet: the export creates its first one.
     // G16: composed on the device (course-print.md §8.6) — the print job asked, maps.pdf not.
     const requests = apiRequests(page);
     const exported = await download(page, () => page.getByTestId(`export-course-${courseId}`).click());
     await expectA4Pages(exported, 1);
     expect(requests).toContain(`/api/maps/itest/print-job?courses=${courseId}`);
     expect(requests.filter((r) => r.includes("/maps.pdf"))).toEqual([]);
-    const badge = page.getByTestId(`course-template-badge-${courseId}`);
-    await expect(badge).toBeVisible();
-    await expect(badge).toHaveAttribute("data-extra", "false");
-    await expect(badge).toHaveAttribute("title", /^A4-(portrait|landscape)-\d+$/);
+    const cell = page.getByTestId(`course-layout-${courseId}`);
+    await expect(cell).toHaveAttribute("data-layouts", "1");
+    await expect(cell).toHaveText(/^A4 · (Portrait|Landscape) · 1:\d+$/);
     const printed = await page.request.get(`/api/maps/itest/maps.pdf?courses=${courseId}`);
     expect(printed.ok()).toBe(true);
     expect(printed.headers()["content-type"]).toContain("application/pdf");
@@ -455,12 +412,13 @@ test.describe("auto templates (docs/course-layout.md §5–§7)", () => {
     expect(undo.ok(), await undo.text()).toBe(true);
     expect(((await (await page.request.get(`/api/maps/itest/print-job?courses=${courseId}`)).json()) as Job).document.patch).toBeNull();
 
-    // The template is named after its key and shows the key as a badge in Layout mode.
+    // Layout mode shows the map's own paper and scale; no template badge or name (K7a).
     await rowOf(page, courseId).locator("[data-testid^='edit-course-map-']").click();
     await layoutReady(page);
-    await expect(page.getByTestId("editor-layout-template-badge")).toHaveAttribute("data-auto-key", /^A4-(portrait|landscape)-\d+$/, { timeout: 30_000 });
-    await page.getByTestId("editor-layout-edit-template").click();
-    await expect(page.getByTestId("editor-layout-template-name")).toHaveValue(/^A4 (portrait|landscape) 1:\d+$/);
+    await expect(page.getByTestId("editor-layout-state")).toHaveAttribute("data-paper", /^A4-(portrait|landscape)$/, { timeout: 30_000 });
+    await expect(page.getByTestId("editor-layout-paper-size")).toHaveValue("A4");
+    await expect(page.getByTestId("editor-layout-template-badge")).toHaveCount(0);
+    await expect(page.getByTestId("editor-layout-edit-template")).toHaveCount(0);
 
     // A course without a sheet in Layout mode: Create sheet makes its first one (autoSheets { courseId }) and shows it.
     await page.goto(`/itest/course-editor?mode=layout&course=${other}`);
@@ -469,7 +427,6 @@ test.describe("auto templates (docs/course-layout.md §5–§7)", () => {
     await page.getByTestId("editor-layout-create-sheet").click();
     await created;
     await expect(page.getByTestId("editor-layout-scope")).toHaveAttribute("data-sheet", /^\d+$/, { timeout: 30_000 });
-    await expect(page.getByTestId("editor-layout-template-badge")).toHaveAttribute("data-extra", "false");
   });
 
   test("the server prints when the device cannot (course-print.md §8.6)", async ({ page }) => {

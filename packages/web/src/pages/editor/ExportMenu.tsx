@@ -99,7 +99,6 @@ export function ExportMenu({ state, onError }: { state: ExportState; onError: (m
         const r = await ensureSheetsBestEffort(() => utils.client.layout.autoSheets.mutate(ensure));
         if (r && (r.createdSheets.length || r.createdTemplates.length)) {
           void utils.courseMap.list.invalidate();
-          void utils.mapTemplate.list.invalidate();
           void utils.layout.classOverrides.invalidate();
         }
       }

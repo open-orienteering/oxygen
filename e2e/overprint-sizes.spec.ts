@@ -120,7 +120,7 @@ test.describe("K13: the event's overprint sizes", () => {
     }
   });
 
-  test("Layout mode has no size fields, on a map or in a template; Paper's info leads to the setting; a map on a template with sizes of its own says so and keeps them", async ({ page }) => {
+  test("Layout mode has no size fields; Paper's info leads to the setting; a map on a template with sizes of its own says so and keeps them", async ({ page }) => {
     test.setTimeout(180_000);
     await openEditor(page);
     const nameId = nameIdOf(page);
@@ -149,11 +149,9 @@ test.describe("K13: the event's overprint sizes", () => {
       expect(await layoutSizes(page)).toEqual({ circle: 2, line: 1.5, number: 1 });
       for (const id of FIELDS) await expect(page.getByTestId(id), id).toHaveCount(0);
       await expect(page.getByTestId("editor-layout-own-sizes")).toHaveCount(0);
-      // Its template's view: none either.
-      await page.getByTestId("editor-layout-edit-template").click();
-      await expect(page.getByTestId("editor-layout-scope")).toHaveAttribute("data-scope", "template", { timeout: 30_000 });
+      // The map's paper fields are here (K7a: there is no template view), the sizes are not.
       await expect(page.getByTestId("editor-layout-margin")).toHaveCount(1);
-      for (const id of FIELDS) await expect(page.getByTestId(id), id).toHaveCount(0);
+      await expect(page.getByTestId("editor-layout-edit-template")).toHaveCount(0);
 
       // A map on a template with a 3 mm circle radius (120 %): it keeps its own sizes whole, on screen and in print.
       await open(ownSheet);

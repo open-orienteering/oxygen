@@ -17,7 +17,6 @@ describe("editorSearchFor", () => {
     expect(editorSearchFor(state({ course: 3, view: "variant", variantKey: "AC" }))).toBe("course=3&view=variant&variant=AC");
     expect(editorSearchFor(state({ course: 3, view: "all-variations" }))).toBe("course=3&view=all-variations");
     expect(editorSearchFor(state({ mode: "field", view: "all" }))).toBe("mode=field&view=all");
-    expect(editorSearchFor(state({ mode: "layout", layout: { template: 2 } }))).toBe("mode=layout&template=2");
   });
 
   it("writes Layout's variant (F8), and no stray variant or layout", () => {
@@ -55,10 +54,11 @@ describe("Layout has no view (K1, course-layout.md §2)", () => {
     expect(editorSearchFor(state({ course: 3, mode: "layout", view: "all" }))).toBe("course=3&mode=layout");
   });
 
-  it("an old link's mode=layout&view=all without a sheet or template asks for All controls", () => {
+  it("an old link's mode=layout&view=all without a sheet asks for All controls", () => {
     expect(parseEditorUrl("course=3&mode=layout&view=all").layoutAllControls).toBe(true);
     expect(parseEditorUrl("mode=layout&view=all&sheet=7").layoutAllControls).toBe(false);
-    expect(parseEditorUrl("mode=layout&view=all&template=2").layoutAllControls).toBe(false);
+    // A template is no longer opened (K7a): the param is dropped and the link is the old all-controls one.
+    expect(parseEditorUrl("mode=layout&view=all&template=2").layoutAllControls).toBe(true);
     expect(parseEditorUrl("course=3&view=all").layoutAllControls).toBe(false);
     expect(parseEditorUrl("course=3&mode=layout").layoutAllControls).toBe(false);
   });
@@ -70,7 +70,6 @@ describe("parseEditorUrl", () => {
       BASE,
       state({ course: 3 }),
       state({ course: 3, mode: "layout", layout: { sheet: 7 } }),
-      state({ mode: "layout", layout: { template: 2 } }),
       state({ course: 3, mode: "layout", variantKey: "AB", layout: { sheet: 7 } }),
       state({ course: 3, mode: "field", view: "all" }),
       state({ course: 3, view: "variant", variantKey: "AC" }),
@@ -93,7 +92,6 @@ describe("parseEditorUrl", () => {
   it("reads the Courses page's links and layoutEditorHref's", () => {
     expect(strip(parseEditorUrl("course=4"))).toEqual(state({ course: 4 }));
     expect(strip(parseEditorUrl("mode=layout&sheet=7&course=3"))).toEqual(state({ course: 3, mode: "layout", layout: { sheet: 7 } }));
-    expect(strip(parseEditorUrl("mode=layout&template=2"))).toEqual(state({ mode: "layout", layout: { template: 2 } }));
     expect(parseEditorUrl("mode=course").mode).toBe("course");
   });
 
@@ -110,14 +108,13 @@ describe("parseEditorUrl", () => {
     expect(parseEditorUrl("course=3&class=5").invalid).toEqual(["class"]);
   });
 
-  it("drops a value that is not a positive integer: course, control, sheet, template", () => {
+  it("drops a value that is not a positive integer: course, control, sheet", () => {
     for (const bad of ["0", "-1", "abc", "1.5", "", "01", "9999999999"]) {
       const p = parseEditorUrl(`course=${bad}&control=${bad}&mode=layout&sheet=${bad}`);
       expect(p.course).toBeNull();
       expect(p.control).toBeNull();
       expect(p.layout).toBeNull();
       expect(p.invalid).toEqual(expect.arrayContaining(["course", "control", "sheet"]));
-      expect(parseEditorUrl(`mode=layout&template=${bad}`).invalid).toEqual(["template"]);
     }
   });
 
@@ -142,10 +139,18 @@ describe("parseEditorUrl", () => {
     expect(parseEditorUrl("view=all&variant=AC").invalid).toEqual(["variant"]);
   });
 
-  it("drops a sheet or template outside Layout mode, and a template beside a sheet", () => {
+  it("drops a sheet outside Layout mode", () => {
     expect(parseEditorUrl("sheet=3")).toMatchObject({ layout: null, invalid: ["sheet"] });
+  });
+
+  it("an old template link (K7a) opens Layout mode's default: `template` is dropped wherever it is, and never written", () => {
+    const p = parseEditorUrl("course=3&mode=layout&template=2");
+    expect(strip(p)).toEqual(state({ course: 3, mode: "layout" }));
+    expect(p.invalid).toEqual(["template"]);
+    expect(editorSearchFor(strip(p), "course=3&mode=layout&template=2")).toBe("course=3&mode=layout");
     expect(parseEditorUrl("mode=field&template=3")).toMatchObject({ layout: null, invalid: ["template"] });
     expect(parseEditorUrl("mode=layout&sheet=3&template=4")).toMatchObject({ layout: { sheet: 3 }, invalid: ["template"] });
+    expect(parseEditorUrl("mode=layout&template=abc").invalid).toEqual(["template"]);
   });
 
   it("is what the cleaned URL says: an invalid param is gone from the next write", () => {

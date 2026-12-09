@@ -1,10 +1,10 @@
 /**
  * The Courses page's print overview (E-pages; docs/course-maps.md "Where
- * sheets and templates are managed"): per course its own sheets' template,
- * print status and first sheet; applying a template pick (an event
- * template, a club template brought in, or a new one through the dialog);
- * the map exports, each ensuring its sheets first under `courses.edit`.
- * The cells are in `components/CourseMapsOverview.tsx`.
+ * sheets and templates are managed"): per course its own maps' layout
+ * (paper, orientation, scale: read-only text since K7a, a map's layout is
+ * edited in Layout mode), print status and first sheet; the map exports,
+ * each ensuring its sheets first under `courses.edit`. The cells are in
+ * `components/CourseMapsOverview.tsx`.
  */
 
 import { useCallback, useMemo, useState, type ReactNode } from "react";
@@ -12,24 +12,31 @@ import { useTranslation } from "react-i18next";
 import { trpc } from "../lib/trpc";
 import { downloadMapsPdf } from "../lib/download-api";
 import { ensureSheetsBestEffort } from "../lib/trpc-links";
-import { freeTemplateName, type TemplatePick } from "../lib/template-picker";
 import type { CoursePrintStatus } from "../lib/structured-search/anchors/course-anchors";
-import { NewTemplateForm } from "../components/NewTemplateForm";
 import { formatStoredAt, isOfflinePrepareError, offlinePrintErrorCode, useOfflinePrintProgress, useStoreMapsOffline } from "./useOfflineMaps";
 
 /** An `OfflinePrintError`'s message (G17, course-print.md §8.6 "Offline"). */
 const OFFLINE_ERROR = { notStored: "exportNotStored", tooLarge: "exportTooLarge", unsupported: "exportOfflineUnsupported", failed: "exportOfflineFailed" } as const;
 
 export interface CourseSheetInfo {
-  /** The course's first own sheet with a template (Edit layout). */
+  /** The course's first own sheet with a layout to read (Edit layout). */
   sheetSeq: number | null;
-  template: { seq: number; name: string; autoKey: string | null; isExtra: boolean } | null;
-  templateNames: string[];
+  /** The layouts of the course's own maps as text (`layoutLabel`), each once, in the maps' order. */
+  layouts: string[];
   printStatus: CoursePrintStatus;
   issueCount: number;
 }
 
-const NO_SHEETS: CourseSheetInfo = { sheetSeq: null, template: null, templateNames: [], printStatus: "noMap", issueCount: 0 };
+const NO_SHEETS: CourseSheetInfo = { sheetSeq: null, layouts: [], printStatus: "noMap", issueCount: 0 };
+
+/** A map's layout as the Courses page names it: `A4 · Portrait · 1:10000` (a custom paper by its sizes in mm). */
+export function layoutLabel(
+  l: { paper: string; orientation: string; paperWidthMm?: number | null; paperHeightMm?: number | null; printScale: number },
+  orientation: (o: "portrait" | "landscape") => string,
+): string {
+  const paper = l.paper === "custom" ? `${Math.round(l.paperWidthMm ?? 0)}×${Math.round(l.paperHeightMm ?? 0)} mm` : l.paper;
+  return `${paper} · ${orientation(l.orientation === "landscape" ? "landscape" : "portrait")} · 1:${l.printScale}`;
+}
 
 export function useCourseMapsOverview(nameId: string, canEdit: boolean) {
   const { t, i18n } = useTranslation("courses");
@@ -41,12 +48,8 @@ export function useCourseMapsOverview(nameId: string, canEdit: boolean) {
   /** This page started the store step (its progress shows on the export button; the silent run's does not). */
   const [storing, setStoring] = useState(false);
   const maps = trpc.courseMap.list.useQuery();
-  const templates = trpc.mapTemplate.list.useQuery();
-  const club = trpc.mapTemplate.listClub.useQuery(undefined, { enabled: canEdit });
   const [error, setError] = useState<string | null>(null);
   const [busy, setBusy] = useState(false);
-  /** "New template…" was picked for these courses: the dialog is open. */
-  const [newFor, setNewFor] = useState<number[] | null>(null);
 
   const byCourse = useMemo(() => {
     const out = new Map<number, CourseSheetInfo>();
@@ -60,23 +63,26 @@ export function useCourseMapsOverview(nameId: string, canEdit: boolean) {
       else grouped.set(m.courseId!, [m]);
     }
     for (const [courseId, sheets] of grouped) {
-      const first = sheets.find((s) => s.template !== null);
+      // Layout's own default (`defaultSheetFor`, the Maps list): a map that still has its template. One whose
+      // template was deleted cannot be saved (the anchor rule), whether it stores its layout or not.
+      const first = sheets.find((s) => s.templateId !== null);
       const issueCount = sheets.reduce((n, s) => n + s.validation.issues.length, 0);
+      const orientation = (o: "portrait" | "landscape") => t(o === "landscape" ? "landscape" : "portrait");
       out.set(courseId, {
         sheetSeq: first?.seq ?? null,
-        template: first?.template ?? null,
-        templateNames: [...new Set(sheets.flatMap((s) => (s.template ? [s.template.name] : [])))],
+        layouts: [...new Set(sheets.flatMap((s) => (s.resolved ? [layoutLabel(s.resolved.document, orientation)] : [])))],
         printStatus: sheets.some((s) => !s.validation.valid) ? "issues" : "ready",
         issueCount,
       });
     }
     return out;
-  }, [maps.data]);
+  }, [maps.data, t]);
+  /** Every layout a course of the event has, each once (the search's suggestions). */
+  const layouts = useMemo(() => [...new Set([...byCourse.values()].flatMap((i) => i.layouts))].sort(), [byCourse]);
 
   const info = useCallback((courseId: number): CourseSheetInfo => byCourse.get(courseId) ?? NO_SHEETS, [byCourse]);
 
-  const refresh = () =>
-    Promise.all([utils.courseMap.list.invalidate(), utils.mapTemplate.list.invalidate(), utils.layout.classOverrides.invalidate()]);
+  const refresh = () => Promise.all([utils.courseMap.list.invalidate(), utils.layout.classOverrides.invalidate()]);
 
   const guarded = async <T,>(op: () => Promise<T>): Promise<T | undefined> => {
     setBusy(true);
@@ -91,33 +97,6 @@ export function useCourseMapsOverview(nameId: string, canEdit: boolean) {
     } finally {
       setBusy(false);
     }
-  };
-
-  const applySeq = async (templateId: number, courseIds: number[]) => {
-    await utils.client.mapTemplate.applyToCourses.mutate({ templateId, courseIds });
-    await refresh();
-  };
-
-  /** Apply a pick to courses; "New template…" opens the dialog. Answers true when it was applied. */
-  const apply = async (pick: TemplatePick, courseIds: number[]): Promise<boolean> => {
-    if (courseIds.length === 0) return false;
-    if (pick.kind === "new") {
-      setNewFor(courseIds);
-      return false;
-    }
-    const done = await guarded(async () => {
-      let seq: number;
-      if (pick.kind === "club") {
-        const row = (club.data ?? []).find((c) => String(c.id) === pick.id);
-        if (!row) throw new Error(t("downloadFailed"));
-        const name = freeTemplateName(row.name, (templates.data ?? []).map((x) => x.name));
-        const r = await utils.client.mapTemplate.loadFromClub.mutate({ clubTemplateId: row.id, name });
-        seq = r.template.seq;
-      } else seq = pick.seq;
-      await applySeq(seq, courseIds);
-      return true;
-    });
-    return done === true;
   };
 
   // maps.pdf, composed on the device when it can, else by the server (course-print.md §8.6).
@@ -159,28 +138,9 @@ export function useCourseMapsOverview(nameId: string, canEdit: boolean) {
       await refresh();
     });
 
-  const dialog: ReactNode = newFor ? (
-    <div className="fixed inset-0 z-50 flex items-center justify-center bg-slate-900/40 p-4" onClick={() => setNewFor(null)}>
-      <div role="dialog" aria-modal="true" aria-label={t("newTemplateTitle")} data-testid="new-template-dialog"
-        className="w-full max-w-sm rounded-xl bg-white p-4 shadow-xl" onClick={(e) => e.stopPropagation()}>
-        <h2 className="mb-3 text-sm font-semibold text-slate-700">{t("newTemplateTitle")}</h2>
-        <NewTemplateForm busy={busy} onCancel={() => setNewFor(null)}
-          onSubmit={(payload) => {
-            const courseIds = newFor;
-            void guarded(async () => {
-              const row = await utils.client.mapTemplate.create.mutate(payload);
-              await applySeq(row.seq, courseIds);
-              setNewFor(null);
-            });
-          }} />
-        {error && <p role="alert" className="mt-2 text-xs text-red-600">{error}</p>}
-      </div>
-    </div>
-  ) : null;
-
   const messages: ReactNode = (
     <>
-      {error && !newFor && (
+      {error && (
         <div role="alert" data-testid="course-maps-error" className="mb-4 flex items-start gap-2 rounded-lg border border-red-200 bg-red-50 px-4 py-3 text-sm text-red-700">
           <span className="flex-1">{error}</span>
           <button type="button" onClick={() => setError(null)} className="cursor-pointer text-red-400 hover:text-red-600">{t("dismiss")}</button>
@@ -197,10 +157,8 @@ export function useCourseMapsOverview(nameId: string, canEdit: boolean) {
 
   return {
     info,
-    templates: templates.data ?? [],
-    club: club.data ?? [],
+    layouts,
     busy,
-    apply,
     exportCourse,
     exportVariant,
     exportAllVariations,
@@ -209,7 +167,6 @@ export function useCourseMapsOverview(nameId: string, canEdit: boolean) {
     storeOffline,
     /** The explicit action's progress (null when no run). */
     offlineProgress: storing ? offlineProgress : null,
-    dialog,
     messages,
   };
 }

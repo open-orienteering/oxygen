@@ -2789,12 +2789,7 @@ export function EditorPage() {
     listOpen: mapsOpen,
     onToggleList: () => setMapsOpen((v) => !v),
     listId: MAPS_LIST_ID,
-    ...(layoutMode.template
-      ? {
-        kind: "template" as const, name: t("mapsTemplate", { name: layoutMode.template.name }),
-        back: { label: layoutMode.template.back ? t("mapsBackTo", { name: mapsEntryLabel(layoutMode.template.back, t) }) : t("mapsBack"), onBack: () => layoutMode.open(null) },
-      }
-      : shownMap ? { kind: "map" as const, name: mapsEntryLabel(shownMap, t) }
+    ...(shownMap ? { kind: "map" as const, name: mapsEntryLabel(shownMap, t) }
       // Nothing to name while the lists load.
       : { kind: "none" as const, name: layoutMode.maps.ready ? t("mapsNone") : "" }),
   };

@@ -1,31 +1,21 @@
 /**
- * What the Maps page did for a sheet, now in Layout mode (docs/course-layout.md
- * §2 "Scope"; E-pages):
+ * A map's own actions in Layout mode's Paper section (docs/course-layout.md §2 "Inspector", §6):
  *
- * - **Sheet scope** (`SheetActions`): rename the sheet (`courseMap.update`
- *   with the sheet's version token, one undo entry), add a second sheet of
- *   the course on the same template, delete the sheet; *Recalculate* an
- *   all-controls or setter sheet (`layout.recalculateSheet`, F10). Create,
- *   delete and recalculate are not undo entries (as the editor's course create).
- *   An old class row (K14, §6 "Old class rows") has one line saying what it
- *   is and *Delete* only: its name and layout are not changed.
- * - **Template scope** (`TemplateActions`): *New template* (paper,
- *   orientation, scale; it opens), *Delete this template* (its sheets keep
- *   their layout without a template). The template's name is part of the
- *   snapshot (one undo entry with the rest of the template).
- * - **No sheet** (`NoSheetActions`): for the shown Maps-list entry (K1) —
- *   *Create sheet* for a course's entry (`layout.autoSheets { courseId }`,
- *   which also gives a template-less sheet its template); on *All
- *   controls*, *Create the all-controls sheet* (`layout.autoSheets
- *   { allControls: true }`); with no entry, *No map selected*. An old
- *   class row whose template was deleted (K14) has nothing to show and no
- *   *Create sheet*: one line and *Delete this sheet*.
+ * - **A map** (`SheetActions`): rename it (`courseMap.update` with the sheet's version token, one undo entry),
+ *   *Add a second layout* of a course's map (`courseMap.addLayout`, K7a: a copy of this map's layout for the
+ *   same course and part; it opens), delete the map; *Recalculate* an all-controls or setter map
+ *   (`layout.recalculateSheet`, F10). Create, delete and recalculate are not undo entries (as the editor's
+ *   course create). An old class row (K14, §6 "Old class rows") has one line saying what it is and *Delete*
+ *   only: its name and layout are not changed.
+ * - **No map** (`NoSheetActions`): for the shown Maps-list entry (K1): *Create sheet* for a course's entry
+ *   (`layout.autoSheets { courseId }`, which also gives a template-less sheet its template); on *All
+ *   controls*, *Create the all-controls sheet* (`layout.autoSheets { allControls: true }`); with no entry,
+ *   *No map selected*. An old class row whose template was deleted (K14) has nothing to show and no *Create
+ *   sheet*: one line and *Delete this sheet*.
  *
- * Every write goes through the page's `run` (pending count, error line, the
- * refresh notice on a stale token).
+ * Every write goes through the page's `run` (pending count, error line, the refresh notice on a stale token).
  */
 
-import { useState } from "react";
 import { useTranslation } from "react-i18next";
 import { trpc } from "../../../lib/trpc";
 import type { VersionBook } from "../../../lib/version-book";
@@ -33,9 +23,8 @@ import { EditorConflict, UndoSkipped, type EditorWrites } from "../../../lib/edi
 import type { EventClient } from "../../../lib/trpc";
 import type { MapsEntry } from "../../../lib/editor/maps-list";
 import type { LayoutTarget } from "./bindings";
-import { nextSheetName, type EditorSheet } from "./model";
+import type { EditorSheet } from "./model";
 import { TextField } from "./fields";
-import { NewTemplateForm } from "../../../components/NewTemplateForm";
 import { useRefresh, type Record_, type Run } from "./refresh";
 
 export type { Record_, Run };
@@ -44,10 +33,6 @@ const LINK = "text-[11px] text-purple-700 hover:underline cursor-pointer disable
 
 export function SheetActions(p: {
   sheet: NonNullable<EditorSheet["sheet"]>;
-  templateSeq: number;
-  /** The course's own sheets (siblings of this one, itself included). */
-  siblings: readonly { seq: number; name: string }[];
-  courseName: string | null;
   canEdit: boolean;
   versions: VersionBook;
   /** The editor's writes and its client pinned to the editor's event (CRS-053, D6, MC-17). */
@@ -81,16 +66,24 @@ export function SheetActions(p: {
     if ((await p.run(redo)) !== undefined) p.record(write(prev), redo);
   };
 
-  const add = async () => {
+  // K7a (§6 "A second layout of a course"): a copy of this map's layout for the same course and part. On the
+  // sheet's token, queued with its writes: an older map is stored as its own layout by the same call, and the
+  // token that answers is this client's own. The server names it after the map's own course ("<course> 2").
+  const addLayout = async () => {
     if (sheet.courseSeq === null) return;
-    const base = p.courseName ?? sheet.name;
+    const id = sheet.seq;
     const created = await p.run(async () => {
-      const row = await client.courseMap.create.mutate({
-        kind: "course", courseId: sheet.courseSeq, templateId: p.templateSeq, overrides: {}, objects: [],
-        name: nextSheetName(base, p.siblings.map((s) => s.name)),
-      });
-      await refresh();
-      return row;
+      try {
+        const made = await writes.writeRow("sheet", id, async (baseVersion) => {
+          const r = await client.courseMap.addLayout.mutate({ id, baseVersion });
+          return { ...r, version: r.source.version };
+        });
+        await refresh();
+        return made;
+      } catch (e) {
+        if (e instanceof EditorConflict) void refresh();
+        throw e;
+      }
     });
     if (created) p.onOpen({ sheet: created.seq });
   };
@@ -135,7 +128,7 @@ export function SheetActions(p: {
         onCommit={(v) => { const name = v.trim(); if (name && name !== sheet.name) void rename(name); }} />
       <div className="flex items-center gap-3">
         {sheet.kind === "course" && (
-          <button type="button" data-testid="editor-layout-add-sheet" onClick={() => void add()} className={LINK}>{t("layoutAddSheet")}</button>
+          <button type="button" data-testid="editor-layout-add-layout" onClick={() => void addLayout()} className={LINK}>{t("layoutAddLayout")}</button>
         )}
         {(sheet.kind === "all_controls" || sheet.kind === "setter") && (
           <button type="button" data-testid="editor-layout-recalculate" title={t("layoutRecalculateHint")} onClick={() => void recalculate()} className={LINK}>
@@ -228,53 +221,6 @@ export function NoSheetActions(p: {
           })}>
           {t("layoutCreateSheet")}
         </button>
-      )}
-    </div>
-  );
-}
-
-export function TemplateActions(p: {
-  template: { seq: number; name: string };
-  canEdit: boolean;
-  run: Run;
-  onOpen: (t: LayoutTarget | null) => void;
-}) {
-  const { t } = useTranslation("editor");
-  const client = trpc.useUtils().client;
-  const refresh = useRefresh();
-  const [creating, setCreating] = useState(false);
-  if (!p.canEdit) return null;
-
-  const remove = async () => {
-    if (!window.confirm(t("layoutDeleteTemplateConfirm", { name: p.template.name }))) return;
-    await p.run(async () => {
-      await client.mapTemplate.delete.mutate({ id: p.template.seq });
-      p.onOpen(null);
-      await refresh(true);
-      return true;
-    });
-  };
-
-  return (
-    <div className="space-y-1" data-testid="editor-layout-template-actions">
-      {creating ? (
-        <NewTemplateForm
-          onCancel={() => setCreating(false)}
-          onSubmit={(payload) => void p.run(async () => {
-            const row = await client.mapTemplate.create.mutate(payload);
-            await refresh();
-            setCreating(false);
-            p.onOpen({ template: row.seq });
-            return row;
-          })}
-        />
-      ) : (
-        <div className="flex items-center gap-3">
-          <button type="button" data-testid="editor-layout-new-template" onClick={() => setCreating(true)} className={LINK}>{t("layoutNewTemplate")}</button>
-          <button type="button" data-testid="editor-layout-delete-template" onClick={() => void remove()} className="text-[11px] text-red-600 hover:underline cursor-pointer">
-            {t("layoutDeleteTemplate")}
-          </button>
-        </div>
       )}
     </div>
   );

@@ -52,7 +52,7 @@ link restores them (`lib/editor/url.ts`: `parseEditorUrl`,
 | `view` | `all` \| `variant` \| `all-variations`; never written with `mode=layout` (K1: Layout has no view) | Course view |
 | `class` | never written. It was Class view's class with `view=class` (gone with K14, `course-layout.md` §6): an old link opens Course view of its course, and `view` and `class` leave the URL | — |
 | `variant` | Variant view's key, with `view=variant`; in Layout the variant drawn when it is not the first (F8) | the first variant |
-| `sheet` / `template` | Layout's shown map (its sheet's seq; absent while the shown Maps-list entry has no sheet) or template (seq), with `mode=layout` | — |
+| `sheet` | Layout's shown map (its sheet's seq; absent while the shown Maps-list entry has no sheet), with `mode=layout`. `template` was Layout's open template until K7a: it is read as an invalid param now and never written (`course-layout.md` §4) | — |
 | `control` | inbound only: the Controls page's pencil (`?control=<id>`, the control's id) | — |
 
 - **Written by `replace`, never `push`** (answer 1): every change of
@@ -69,8 +69,8 @@ link restores them (`lib/editor/url.ts`: `parseEditorUrl`,
   it mounts and takes each param as the data that checks it loads: the
   course against `course.list`; a variant and *All variations*
   against the course's structure (a course without variations has
-  neither); `control` against the control list; Layout's sheet and
-  template against `courseMap.list` / `mapTemplate.list` (`useLayoutMode`
+  neither); `control` against the control list; Layout's sheet
+  against `courseMap.list` (`useLayoutMode`
   drops an unknown one: the selected course's entry is shown). The URL is written only once
   every param is taken or dropped (`hydration` in `EditorPage`). The query
   cache is persisted (offline-first) and fresh for 5 s, so a value found
@@ -78,8 +78,8 @@ link restores them (`lib/editor/url.ts`: `parseEditorUrl`,
   mounted (or a failed one): a link to a sheet or course made since the
   last answer is not dropped (`checkInbound`, `fetchIfIdle`); a miss while
   a fetch is in flight waits for it. Layout applies the same check to every
-  sheet or template it opens, so a create-then-open awaits its list's
-  refetch first (*New extra template*, `KeySections.tsx`). Until the
+  sheet it opens, so a create-then-open awaits its list's
+  refetch first (*Add a second layout*). Until the
   URL has been taken, a late answer (a class or variant after a cache
   miss) may still set the view over a click made in that moment.
 - **Normalised on landing**, as the reducer has it: `mode=layout` with
@@ -93,15 +93,16 @@ link restores them (`lib/editor/url.ts`: `parseEditorUrl`,
   sheet is a list entry, opened by its `sheet=`). A `sheet=` whose course
   is not `course=` wins: the sheet is shown and `course=` becomes its
   course.
-- **Layout's `sheet=` / `template=`** is what Layout shows — the sheet
+- **Layout's `sheet=`** is what Layout shows — the sheet
   of the shown Maps-list entry (the selected course's when none was
-  picked; no param while that entry has no sheet) or the open template —
+  picked; no param while that entry has no sheet) —
   written as soon as it is known, before its resolve lands.
 - **An invalid param falls back to its default and leaves the URL**: a
   value of the wrong shape (`mode=bogus`, `course=abc`), a course,
-  class, variant, sheet or template that is not the event's (a deleted
-  course selects none), a `class` without `view=class`, `view=class`
-  without a class, a `sheet` outside Layout. Nothing reports it.
+  variant or sheet that is not the event's (a deleted
+  course selects none), a `sheet` outside Layout, and the two params of
+  retired views wherever they stand: `class` (K14) and `template` (K7a).
+  Nothing reports it.
 - **Mode.** The URL's `mode` wins on every device; with no `mode` a phone
   opens Field (§10), the desktop Course (`initialModeFor`). `mode=field`
   is always written, so a link from a phone opens Field on a desktop too.
@@ -183,8 +184,7 @@ literal Tailwind `@max-[…px]/toolbar:` strings):
 
 Layout mode's row (K1: the Maps toggle and a name capped at 16 rem
 replace the picker and the view group; the *Maps* word does not
-collapse) is tested on one line in each band in the map view; the template view adds *Back to …* (capped at 14 rem), tested
-on one line at the default 1280 px viewport.
+collapse) is tested on one line in each band. (The template view's row, with *Back to …*, went with that view in K7a.)
 
 The view group (Course · All controls · Variant ▾ · All
 variations) stays text at every width. A hidden word is `display: none`;
@@ -322,8 +322,8 @@ different rows do not wait for each other.
 `course.setControlLabelOffset`, `course.create` / `clone` and
 `control.delete` take no token and seed the ones they return
 (`setControlLabelOffset` advances the course's token, so it queues as a
-course write). Layout mode's sheet and template writes (`course-layout.md`
-§2) go through the same book and queue (`EditorWrites.writeRow`), one per
+course write). Layout mode's sheet writes (`course-layout.md`
+§2; a template is not written from the web since K7a) go through the same book and queue (`EditorWrites.writeRow`), one per
 row in flight (CRS-053). Map mode's
 `mapPatch.applyChange` / `setEnabled` / `attachUnresolved` (§13,
 `applyPatchChange`, `setPatchEnabled`, `attachUnresolvedPatch`) take none
@@ -454,8 +454,8 @@ One gesture is still one undo entry; offline, undo / redo run only those
 entries, and an undo back to where a waiting move started drops it.
 
 **One event per editor** (MC-17, CRS-015): the editor's writes through
-`EditorWrites` (Course, Field and Map mode, Layout's sheet and template
-saves, renames and recalculations), its direct mutations in the page
+`EditorWrites` (Course, Field and Map mode, Layout's sheet
+saves, renames, second layouts and recalculations), its direct mutations in the page
 and the outbox drain go through a client pinned to the event the editor
 was opened on (`trpcClientForEvent`: unbatched, 60 s per request, a
 timeout a network failure), never the page URL's event at send time,
@@ -3541,7 +3541,7 @@ whose poll ran meanwhile simply does not conflict (decision log, D10).
 | unit (shared) | `packages/shared/src/render/__tests__/hit-test.test.ts` | §5: topmost first, stroke reach = half width + tolerance, even-odd fills, closed-stroke interior on request, glyph discs, text glyph boxes, object filter, distance |
 | unit (web) | `packages/web/src/map-gl/__tests__/worker-course.test.ts`, `engine.test.ts` | the course reply's hit index (local ids, refs `site` / `leg` / `number`, a site found at its centre; null on clear) and its way to the host |
 | unit (web) | `packages/web/src/lib/editor/__tests__/hit.test.ts` | §5 (D12) |
-| unit (web) | `lib/editor/__tests__/url.test.ts` | §1 "URL" (F31): every writable state round-trips through `editorSearchFor` → `parseEditorUrl`; defaults omitted (no course, Course mode, Course view; Layout's first variant); the fixed order; a phone writes `mode=course`, `mode=field` is always written; `control` read and never written; foreign params kept; every invalid case dropped and named (non-integer, zero, negative, leading-zero and over-long ids, an unknown mode or view, an old Class view link (`view=class`, `class`, its variant: all dropped, K14), Variant view without its key, a key where nothing draws one, `sheet` / `template` outside Layout, both at once); the cleaned URL after a bad inbound; `checkInbound` takes a cached hit, waits on a miss while a fetch is in flight, rejects one only after a fetch since mount or an error, and `fetchIfIdle` fetches once. `field.test.ts` "initial mode": the URL's mode wins on both devices, `layout` on a phone is Field |
+| unit (web) | `lib/editor/__tests__/url.test.ts` | §1 "URL" (F31): every writable state round-trips through `editorSearchFor` → `parseEditorUrl`; defaults omitted (no course, Course mode, Course view; Layout's first variant); the fixed order; a phone writes `mode=course`, `mode=field` is always written; `control` read and never written; foreign params kept; every invalid case dropped and named (non-integer, zero, negative, leading-zero and over-long ids, an unknown mode or view, an old Class view link (`view=class`, `class`, its variant: all dropped, K14), Variant view without its key, a key where nothing draws one, `sheet` outside Layout, `template` anywhere (K7a: an old template link opens Layout's default, and `mode=layout&view=all&template=` the all-controls map)); the cleaned URL after a bad inbound; `checkInbound` takes a cached hit, waits on a miss while a fetch is in flight, rejects one only after a fetch since mount or an error, and `fetchIfIdle` fetches once. `field.test.ts` "initial mode": the URL's mode wins on both devices, `layout` on a phone is Field |
 | unit (web) | `lib/editor/__tests__/conflict.test.ts`, `write-client.test.ts` | §3: rebase vs moved vs refresh, unknown base, structure never merged; tokens sent and advanced, one re-send, `EditorConflict`, code re-keying, delete seeding |
 | unit (web) | `lib/editor/__tests__/write-client.test.ts` (own chain, `since`, `guarded`, field rule and bridges, `writeRow`, patch order), `write-gate.test.ts`, `undo-guard.test.ts`, `lib/__tests__/undo-stack.test.ts` (serialised steps, the gate as lock), `lib/__tests__/map-document-cache.test.ts` (older patch delivery), `lib/__tests__/control-outbox.test.ts` (`active`) | §3 "Undo after another editor's change" (D6), "Write gate", "A notice stays until it is answered", "One event per editor" (package 24) |
 | integration | `packages/api/src/__tests__/integration/course-structure.test.ts` (`control.update` answers re-mirrored courses), `integration/course-maps.test.ts` (`applyToCourses` answers sheets) | §3 own tokens of other procedures |
@@ -3562,7 +3562,7 @@ whose poll ran meanwhile simply does not conflict (decision log, D10).
 | E2E | `e2e/course-editor-legs.spec.ts` "F3: legs — styles, bends, corridors" (`chromium`), "F3 on a phone" (`mobile`) | §6.7, §5, §10 "Loupe", §3 (F22, F25, F14, F3, F19, F16, F21, F24, F30) |
 | E2E | `e2e/course-editor-legs.spec.ts` "F23: bend drags on a tablet" (`chromium`, `hasTouch` + `isMobile` at 1024 × 768; skipped on `mobile`) | §6.7 "Tablet", §10 |
 | E2E | `e2e/course-editor-placing.spec.ts` "F27: the placement loupe toggle" (`chromium`) | §10 "Loupe" (F27, F24) |
-| E2E | `e2e/editor-top-bar.spec.ts` "F29: the top bar fits one row at 1840 × 1090 and collapses by the row's width" (`chromium`) | §2 "Top bar" (F29, F28); Layout's row (K1: the Maps toggle and the map's name) on one line in each band; the template view's row (name and Back) in `e2e/course-editor-layout.spec.ts` "K1: the Maps list" |
+| E2E | `e2e/editor-top-bar.spec.ts` "F29: the top bar fits one row at 1840 × 1090 and collapses by the row's width" (`chromium`) | §2 "Top bar" (F29, F28); Layout's row (K1: the Maps toggle and the map's name) on one line in each band |
 | E2E | `e2e/course-editor.spec.ts` "Course editor (new, GL canvas)" (`chromium`) | §1 (F4, F5) |
 | E2E | `e2e/course-editor.spec.ts` "Course mode (§4)" (`chromium`) | delete cascade: a control on two courses is deleted from the action bar — the site goes, both structures lose it (the open one's rows, the other through `course.list`), `Ctrl+Z` restores the site and both visits; *Remove from course* drops one visit and keeps the site; inline code edit in the sequence (`editor-seq-code` → 997: the row's `data-control-id` and the site follow, `Ctrl+Z` back; a duplicate code → `editor-error` "already exists"); free order (`editor-order-mode`): the hint, no reorder arrows, the layer draws no legs and labels the circles with their codes, a number drag still writes `course.setControlLabelOffset`; a number drag (the shared hit-test's `number` target): the `course-label` moves, persists over a reload, *Reset label* puts the automatic place back, undo the dragged one; clone (`editor-clone-*`, "A (copy)" prefilled, same rows) and no `editor-toggle-first-start` / `-last-finish` even with a legacy-flag course in the event |
 | E2E | `e2e/course-editor.spec.ts` "Course mode descriptions (§4)" (`chromium`) | the description editor: Escape closes only the dialog (the control stays selected), column C which-of-similar with written titles (`desc-opt-label-0.1N`), a boulder and dimensions with the live preview (`desc-dim-input` → `desc-preview`), saved, reloaded, the summary; *Clear* + save stores none, `Ctrl+Z` writes the saved description back (the control's own description written back after); a control placed on the map is described from the base map (no suggestion offered, a pressed option in `desc-editor`), after a move it stays selected with its action bar and at most one suggestion; the description sheet: "All controls" with every control until a course is picked, then course E's card (event name, course name, the finish row's measured metres, the thick rules); description instructions (E3b): the collapsed block's summary, the finish variant 14.1 (one `course.update`; the sheet's finish row changes, `course.list` has it), a special row with 60 m (a wide row with "60 m"), anchored after a control by its punch code — `courseMap.resolveSheet`'s block has the special after that control and the 14.1 finish —, `Ctrl+Z` puts it after the start again, all persisted over a reload |

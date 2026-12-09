@@ -237,6 +237,30 @@ export function applyPageTemplate(layout: CourseMapLayout, t: PageTemplate, opts
 }
 
 /**
+ * A map's layout on another paper or orientation (slice K, K7a; docs/course-layout.md §2 "Paper"): the frame is
+ * the standard one inside the map's margin and the block goes to the page's standard spot, as a template loaded
+ * from another paper leaves them (`applyPageTemplate`), since the old ones were for another page. Everything
+ * else stays: the scale, the margin, the block's size and whether it is shown, and the objects where they are
+ * (one off the new page is the map's validation issue). The same page gives the layout itself.
+ */
+export function layoutOnPaper<L extends Pick<CourseMapLayout, "paper" | "orientation" | "paperWidthMm" | "paperHeightMm" | "printMarginMm" | "mapFrame" | "description">>(
+  layout: L,
+  to: Pick<CourseMapLayout, "paper" | "orientation" | "paperWidthMm" | "paperHeightMm">,
+): L {
+  if (paperKeyOf(layout) === paperKeyOf(to)) return layout;
+  const page = pageOf(to);
+  const { paperWidthMm: _w, paperHeightMm: _h, ...rest } = layout;
+  return {
+    ...rest,
+    paper: to.paper,
+    orientation: to.orientation,
+    ...(to.paper === "custom" ? { paperWidthMm: to.paperWidthMm, paperHeightMm: to.paperHeightMm } : {}),
+    mapFrame: standardFrame(page, layout.printMarginMm),
+    description: { ...layout.description, ...standardDescriptionSpot(page, layout.printMarginMm) },
+  } as L;
+}
+
+/**
  * A map's page as a template (K8b; docs/course-layout.md §9 "Saving a map as a template"): the paper, the
  * frame, the margin, the block's spot and cell size, and the objects the map draws, in the order it draws them:
  * the shared page objects, then its own (Q11). On a legacy row the template's objects are drawn *under* the

@@ -25,7 +25,7 @@ function ctx(over: Partial<Omit<LayoutBindingContext, "onPreview" | "onCommit" |
   const gesture: { current: LayoutGesture } = { current: null };
   const fns = { onPreview: vi.fn(), onCommit: vi.fn(), onSelect: vi.fn(), onPlace: vi.fn() };
   const c: LayoutBindingContext = {
-    geometry: g, editable: [box], locked: [logo], description: { visible: true, x: 140, y: 12, cellSizeMm: 6 }, block: { x: 140, y: 12, width: 48, height: 30 },
+    geometry: g, editable: [box], description: { visible: true, x: 140, y: 12, cellSizeMm: 6 }, block: { x: 140, y: 12, width: 48, height: 30 },
     centre: { x: 0, y: 0 }, selection: null, tool: { kind: "select" }, snapping: false, gesture,
     ...fns,
     ...over,
@@ -115,14 +115,19 @@ describe("Layout binding (docs/course-layout.md §2, §3; 08 §5.3 Layout column
     expect(o.height).toBeCloseTo(30, 6);
   });
 
-  it("template objects are locked in sheet scope: not taken, a click selects the frame", () => {
-    const c = ctx();
+  it("nothing on the page is locked (K7a): an object that was a template's is taken as any other; a click on no object selects the frame, off it nothing", () => {
+    const c = ctx({ editable: [logo, box] });
     const b = layoutBinding(c);
-    expect(b.onPointerDown!(at(160, 260))).toBe(false);
-    b.onClick!(at(160, 260));
-    expect(c.onSelect).toHaveBeenCalledWith({ kind: "frame" });
-    b.onClick!(at(5, 5));
-    expect(c.onSelect).toHaveBeenLastCalledWith(null);
+    expect(b.onPointerDown!(at(160, 260))).toBe(true);
+    b.onPointerUp!(view(160, 260));
+    expect(c.onSelect).toHaveBeenCalledWith({ kind: "object", id: "logo" });
+    const empty = ctx();
+    const e = layoutBinding(empty);
+    expect(e.onPointerDown!(at(160, 260))).toBe(false);
+    e.onClick!(at(160, 260));
+    expect(empty.onSelect).toHaveBeenCalledWith({ kind: "frame" });
+    e.onClick!(at(5, 5));
+    expect(empty.onSelect).toHaveBeenLastCalledWith(null);
   });
 
   it("align map: the selected frame dragged moves the window centre by the drag (paper mm)", () => {

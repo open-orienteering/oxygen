@@ -118,14 +118,14 @@ export interface LayoutRequest {
   appearance: course.CourseAppearance;
   /** The sheet's part of a course split by map exchanges (`course_maps.section_index`, course-layer.md §11). */
   section?: number;
-  /** The sheet's `overrides.controlNames` (setter sheets only, docs/course-layout.md §8). */
+  /** A setter sheet's Show names (docs/course-layout.md §8). */
   controlNames?: boolean;
   /**
    * What the sheet prints of the event's controls (K2, docs/course-layout.md §1): a sheet that prints no course
    * draws its own group, whatever course the editor has selected — `"all"` (the all-controls sheet) or the group's
    * control ids (a setter sheet; `resolveSheet`'s `sheet.setter.controls`) — by kind, labelled by code, with no
    * structure, as `resolveSheet` builds it. `"course"`: a sheet of a course draws that course only (no other
-   * course's start or finish). Absent (the template view): the view's own rule.
+   * course's start or finish). Absent (no sheet): the view's own rule.
    */
   sites?: "all" | "course" | readonly string[];
 }
