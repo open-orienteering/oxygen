@@ -1,0 +1,331 @@
+/**
+ * The flatten of existing events (slice K, K16a; docs/course-layout.md §6 "Carrying existing rows over";
+ * research 11-layout-model §5 "The flatten job", "What proves identical print"): `runLayoutFlatten` on events
+ * with every legacy shape. The print job of every map is the same before and after; the legacy columns, the
+ * templates and the classes are not written; a second run changes nothing; a dry run writes nothing; an event
+ * that fails is rolled back alone.
+ *
+ * The run is given this file's own events: the test database is the whole suite's, and a run over every live
+ * event would rewrite what other files left behind. Which events a run without `--event` takes is tested as
+ * a read (`flattenTargets`).
+ */
+import { randomBytes } from "node:crypto";
+import { readFileSync } from "node:fs";
+import { resolve } from "node:path";
+import sharp from "sharp";
+import { afterAll, beforeAll, describe, expect, it } from "vitest";
+import { type CourseMapObject, courseMapLayoutSchema, defaultMapAppearance, ownLayoutOfRow } from "@oxygen/shared";
+import { flattenTargets, runLayoutFlatten } from "../../course-maps/flatten-run.js";
+import { buildPrintJob } from "../../course-maps/routes.js";
+import { applyEventMap } from "../../event-map.js";
+import { clearEventDocumentCaches } from "../../map-store/event-document.js";
+import { createTestEvent, disconnect, type TestEventContext } from "../helpers/test-db.js";
+
+const suffix = randomBytes(4).toString("hex");
+const settings = { printMarginMm: 3, mapFrame: { x: 8, y: 8, width: 194, height: 281 }, description: { visible: true, x: 150, y: 12, cellSizeMm: 5 }, appearance: defaultMapAppearance };
+const big = { ...defaultMapAppearance, circleRadiusMm: 3, numberHeightMm: 6 };
+const text = (id: string, value = id): CourseMapObject => ({ id, anchor: "page", kind: "text", x: 12, y: 284, text: value, fontSizeMm: 5, color: "#000000" }) as CourseMapObject;
+const rect = (id: string): CourseMapObject => ({ id, anchor: "page", kind: "rectangle", x: 30, y: 200, width: 40, height: 20, fillMode: "none" }) as CourseMapObject;
+const image = (id: string, graphicId: number): CourseMapObject => ({ id, anchor: "page", kind: "image", graphicId, x: 10, y: 20, width: 30, height: 10 }) as CourseMapObject;
+const texts = (objects: CourseMapObject[]) => objects.map((o) => (o.kind === "text" ? o.text : o.id));
+
+const events: TestEventContext[] = [];
+const ocd = readFileSync(resolve(__dirname, "../../../../../e2e/test.ocd"));
+
+/** An event with a map, four controls and the named courses. */
+async function fixture(label: string, courses: string[]) {
+  const ctx = await createTestEvent(`flatten_${label}`);
+  events.push(ctx);
+  const db = ctx.db;
+  await applyEventMap(db, ctx.eventId, "test.ocd", Buffer.concat([ocd, Buffer.from(`flatten-${label}-${suffix}`)]));
+  clearEventDocumentCaches();
+  const mk = (codes: string, xpos: number, ypos: number, extra: Record<string, unknown> = {}) => db.control.create({ data: { eventId: ctx.eventId, codes, xpos, ypos, ...extra } });
+  const c31 = await mk("31", -80, 0);
+  const c32 = await mk("32", -60, 15);
+  await mk("", -95, -10, { status: "start" });
+  await mk("", -55, 30, { status: "finish" });
+  const made = new Map<string, { id: string; seq: number }>();
+  for (const name of courses) {
+    made.set(name, await db.course.create({ data: { eventId: ctx.eventId, name, lengthM: 2300, climbM: 45, courseControls: { create: [{ position: 1, controlId: c31.id }, { position: 2, controlId: c32.id }] } } }));
+  }
+  const template = (name: string, objects: CourseMapObject[], over: Record<string, unknown> = {}) =>
+    db.mapTemplate.create({ data: { eventId: ctx.eventId, name, printScale: 10000, settings, objects: objects as never, ...over } as never });
+  const map = (name: string, templateId: string | null, data: Record<string, unknown> = {}) => db.courseMap.create({ data: { eventId: ctx.eventId, name, templateId, ...data } as never });
+  return { ctx, db, course: (name: string) => made.get(name)!, template, map, group: { setter: 1, controlIds: [c31.id, c32.id] } };
+}
+
+/** Every sheet of the print job, by map seq, as JSON: what `maps.pdf` and the browser's print compose. */
+async function sheets(ctx: TestEventContext, seqs: number[]) {
+  const event = await ctx.db.event.findUniqueOrThrow({ where: { id: ctx.eventId } });
+  const out = new Map<number, string>();
+  for (const seq of seqs) {
+    const { job } = await buildPrintJob(ctx.db, event, { maps: String(seq) }, { graphicBytes: false });
+    out.set(seq, JSON.stringify(job.sheets));
+  }
+  return out;
+}
+const drawn = (sheet: string) => texts((JSON.parse(sheet) as { objects: CourseMapObject[] }[])[0]!.objects);
+
+/** Everything the run must leave alone, and everything it may write, as it is stored. */
+async function stored(ctx: TestEventContext) {
+  const db = ctx.db;
+  const maps = await db.courseMap.findMany({ where: { eventId: ctx.eventId }, orderBy: { seq: "asc" } });
+  return {
+    anchors: maps.map(({ layout: _l, props: _p, version: _v, updatedAt: _u, ...rest }) => rest),
+    written: maps.map(({ seq, layout, props, version }) => ({ seq, layout, props, version })),
+    templates: await db.mapTemplate.findMany({ where: { eventId: ctx.eventId }, orderBy: { seq: "asc" } }),
+    classes: await db.class.findMany({ where: { eventId: ctx.eventId }, orderBy: { seq: "asc" } }),
+    pageObjects: await db.pageObject.findMany({ where: { eventId: ctx.eventId }, orderBy: [{ z: "asc" }, { id: "asc" }] }),
+    overprint: (await db.event.findUniqueOrThrow({ where: { id: ctx.eventId }, select: { overprint: true } })).overprint,
+  };
+}
+
+afterAll(async () => {
+  for (const ctx of events) await ctx.cleanup();
+  await events[0]?.db.graphic.deleteMany({ where: { name: { endsWith: suffix } } });
+  await disconnect();
+});
+
+describe("layout-flatten on an event with every legacy shape (K16a)", () => {
+  let f: Awaited<ReturnType<typeof fixture>>;
+  let seq: Record<string, number>;
+  let before: Map<number, string>;
+  let was: Awaited<ReturnType<typeof stored>>;
+  let printable: number[];
+  let run: Awaited<ReturnType<typeof runLayoutFlatten>>;
+  let dry: Awaited<ReturnType<typeof runLayoutFlatten>>;
+  let afterDry: Awaited<ReturnType<typeof stored>>;
+  let d21 = 0;
+  let d21Before: string[] = [];
+  /** What the class's sheet draws, printed through `?classes=`. */
+  const classSheet = async (classSeq: number) => {
+    const event = await f.db.event.findUniqueOrThrow({ where: { id: f.ctx.eventId } });
+    return drawn(JSON.stringify((await buildPrintJob(f.db, event, { classes: String(classSeq) }, { graphicBytes: false })).job.sheets));
+  };
+
+  beforeAll(async () => {
+    f = await fixture("shapes", ["Blå", "Röd", "Grön", "Gul"]);
+    const { db, ctx } = f;
+    const png = await sharp({ create: { width: 4, height: 2, channels: 4, background: `#${suffix.slice(0, 6)}` } }).png().toBuffer();
+    const graphic = (eventId: bigint | null, name: string) => db.graphic.create({ data: { eventId, name: `${name} ${suffix}`, mime: "image/png", data: png, sizeBytes: png.length, widthPx: 4, heightPx: 2 } });
+    const logo = Number((await graphic(ctx.eventId, "logo")).id);
+    const clubLogo = Number((await graphic(null, "club logo")).id);
+    const main = await f.template("Main", [text("title", "{event}"), image("logo", logo), image("club", clubLogo)]);
+    const other = await f.template("Other A4", [text("other", "other furniture")]);
+    const a3 = await f.template("A3", [text("a3", "on A3")], { paper: "A3", orientation: "landscape", settings: { ...settings, mapFrame: { x: 8, y: 8, width: 404, height: 281 } } });
+    const custom = await f.template("Custom", [text("c", "custom paper")], { paper: "custom", paperWidthMm: 250, paperHeightMm: 300, settings: { ...settings, mapFrame: { x: 8, y: 8, width: 234, height: 284 } } });
+    const setters = await f.template("Setters", [text("s", "setter title")], { settings: { ...settings, appearance: big } });
+    const plain = await f.template("No objects", []);
+    await f.template("Unused", [text("u", "nobody uses this")]);
+    const h21 = await db.class.create({ data: { eventId: ctx.eventId, name: "H21", courseId: f.course("Blå").id } });
+    d21 = (await db.class.create({ data: { eventId: ctx.eventId, name: "D21", courseId: f.course("Röd").id, printScale: 4000, sheetTemplateId: a3.id } })).seq;
+    await db.class.create({ data: { eventId: ctx.eventId, name: "H16", courseId: f.course("Blå").id, printScale: 5000 } });
+    const rows: Record<string, { seq: number }> = {
+      blue: await f.map("Blå", main.id, { courseId: f.course("Blå").id, objects: [rect("own")], overrides: { printScale: 7500, description: { x: 100, y: 40 } } }),
+      bluePart: await f.map("Blå del 2", main.id, { courseId: f.course("Blå").id, sectionIndex: 1 }),
+      blueA3: await f.map("Blå A3", a3.id, { courseId: f.course("Blå").id, sortOrder: 3 }),
+      red: await f.map("Röd", main.id, { courseId: f.course("Röd").id, windowCenter: { x: -70, y: 5 } }),
+      green: await f.map("Grön", other.id, { courseId: f.course("Grön").id, objects: [rect("green own")] }),
+      yellow: await f.map("Gul", plain.id, { courseId: f.course("Gul").id, objects: [rect("yellow own")] }),
+      yellowCustom: await f.map("Gul special", custom.id, { courseId: f.course("Gul").id, sortOrder: 3 }),
+      all: await f.map("Alla", main.id, { kind: "all_controls" }),
+      setter1: await f.map("Utsättare 1", setters.id, { kind: "setter", props: f.group, overrides: { controlNames: true } }),
+      setter2: await f.map("Utsättare 2", setters.id, { kind: "setter", props: { ...f.group, setter: 2 } }),
+      setterOfCourse: await f.map("Blå · Utsättare", main.id, { kind: "setter", courseId: f.course("Blå").id, props: f.group }),
+      classOwn: await f.map("Blå H21", main.id, { courseId: f.course("Blå").id, classId: h21.id }),
+      bare: await f.map("Utan mall", null, { courseId: f.course("Röd").id, sortOrder: 5, objects: [rect("stranded")] }),
+      empty: await f.map("Tom", null, { courseId: f.course("Röd").id, sortOrder: 6 }),
+      broken: await f.map("Trasig", main.id, { courseId: f.course("Grön").id, sortOrder: 7, overrides: { printScale: "big" } }),
+    };
+    seq = Object.fromEntries(Object.entries(rows).map(([k, r]) => [k, r.seq]));
+    // Shared through K6 before the flatten: one on every course, one on Grön alone, one for All controls.
+    const share = (object: CourseMapObject, scope: unknown, z: number) => db.pageObject.create({ data: { eventId: ctx.eventId, object: object as never, scope: scope as never, paper: "A4-portrait", z } });
+    await share(text("k6", "shared before"), { courses: "all" }, 3);
+    await share(text("k6all", "on all controls"), { courses: [], allControls: true }, -1);
+    printable = Object.entries(seq).filter(([k]) => !["bare", "empty", "broken"].includes(k)).map(([, s]) => s);
+    before = await sheets(ctx, printable);
+    was = await stored(ctx);
+    d21Before = await classSheet(d21);
+    dry = await runLayoutFlatten(db, { eventIds: [ctx.eventId], dryRun: true });
+    afterDry = await stored(ctx);
+    run = await runLayoutFlatten(db, { eventIds: [ctx.eventId], dryRun: false });
+  }, 180_000);
+
+  it("a dry run writes nothing and says what the run then does", () => {
+    expect(afterDry).toEqual(was);
+    expect(dry.events[0]!.written).toEqual({ maps: 0, pageObjects: 0, overprint: false });
+    expect(dry.events[0]!.plan).toEqual(run.events[0]!.plan);
+    expect({ ...dry.events[0]!, dryRun: false, written: run.events[0]!.written }).toEqual(run.events[0]);
+  });
+
+  it("the plan: what is lifted, what is copied and why", () => {
+    const plan = run.events[0]!.plan!;
+    const of = (key: string) => plan.rows.find((p) => p.seq === seq[key])!;
+    // Main's furniture is on Blå (two parts), Röd and All controls. Grön has a map on it too, which does not parse, so the set lists its courses.
+    expect(plan.shared.map((s) => [s.paper, s.scope, s.rows, s.objects.map((o) => o.z)])).toEqual([
+      ["A4-portrait", { courses: [f.course("Blå").id, f.course("Röd").id], allControls: true }, [seq.blue, seq.bluePart, seq.red, seq.all], [-4, -3, -2]],
+      ["A4-portrait", { courses: [], setter: true }, [seq.setter1, seq.setter2], [-2]],
+    ]);
+    expect(Object.fromEntries(Object.keys(seq).map((k) => [k, [of(k).form, of(k).set ?? of(k).copy ?? null]]))).toEqual({
+      blue: ["flatten", 0], bluePart: ["flatten", 0], red: ["flatten", 0], all: ["flatten", 0],
+      // Grön's other map does not parse and is on the same paper: Grön's furniture is not shared towards it.
+      blueA3: ["flatten", "single"], green: ["flatten", "unreadableMap"], yellow: ["flatten", null], yellowCustom: ["flatten", "single"],
+      setter1: ["flatten", 1], setter2: ["flatten", 1], setterOfCourse: ["flatten", "setterOfCourse"], classOwn: ["flatten", "class"],
+      bare: ["noTemplate", null], empty: ["noTemplate", null], broken: ["unreadable", null],
+    });
+    expect(of("bare").holdsData).toBe(true);
+    expect(of("empty").holdsData).toBeUndefined();
+    expect(of("setter1").showNames).toBe(true);
+    // Grön was copied and draws an object shared before the run: the one case where the order changes.
+    expect(of("green").reordered).toBe(1);
+    expect(plan.rows.filter((p) => p.reordered).map((p) => p.seq)).toEqual([seq.green]);
+  });
+
+  it("every map prints the sheet it printed (the print job is equal), but for the one whose copies moved above a shared object", async () => {
+    const after = await sheets(f.ctx, printable);
+    for (const s of printable) if (s !== seq.green) expect(after.get(s), `map ${s}`).toBe(before.get(s));
+    expect(drawn(before.get(seq.green)!)).toEqual(["other furniture", "shared before", "green own"]);
+    expect(drawn(after.get(seq.green)!)).toEqual(["shared before", "other furniture", "green own"]);
+    // What the lifted maps draw: the furniture under what was shared before, then their own.
+    expect(drawn(after.get(seq.blue)!)).toEqual(["{event}", "logo", "club", "shared before", "own"]);
+    expect(drawn(after.get(seq.all)!)).toEqual(["{event}", "logo", "club", "on all controls"]);
+    expect(drawn(after.get(seq.classOwn)!)).toEqual(["{event}", "logo", "club"]);
+    expect(drawn(after.get(seq.setterOfCourse)!)).toEqual(["{event}", "logo", "club"]);
+  });
+
+  it("the legacy columns, the templates and the classes are as they were; only layouts, tokens, Show names and shared objects are written", async () => {
+    const now = await stored(f.ctx);
+    expect(now.anchors).toEqual(was.anchors);
+    expect(now.templates).toEqual(was.templates);
+    expect(now.classes).toEqual(was.classes);
+    expect(now.overprint).toEqual({});
+    const flat = new Set(run.events[0]!.plan!.rows.filter((p) => p.form === "flatten").map((p) => p.seq));
+    for (const row of now.written) {
+      const old = was.written.find((r) => r.seq === row.seq)!;
+      if (!flat.has(row.seq)) expect(row, `map ${row.seq}`).toEqual(old);
+      else {
+        expect(row.layout, `map ${row.seq}`).not.toBeNull();
+        expect(row.version).not.toBe(old.version);
+        expect(row.props).toEqual(row.seq === seq.setter1 ? { ...(old.props as object), controlNames: true } : old.props);
+      }
+    }
+    // The setter maps keep the sizes their template had: the event's maps differ, so nothing moves to the event.
+    expect(run.events[0]!.plan!.overprint).toEqual({ outcome: "mixed", set: null });
+    expect(courseMapLayoutSchema.parse(now.written.find((r) => r.seq === seq.setter2)!.layout).appearance).toEqual(big);
+    expect(courseMapLayoutSchema.parse(now.written.find((r) => r.seq === seq.blue)!.layout).appearance).toBeUndefined();
+    expect(run.events[0]!.written).toEqual({ maps: 12, pageObjects: 4, overprint: false });
+    // The shared objects made before the run are untouched.
+    for (const o of was.pageObjects) expect(now.pageObjects.find((p) => p.id === o.id)).toEqual(o);
+    expect(now.pageObjects).toHaveLength(was.pageObjects.length + 4);
+  });
+
+  it("the report: the classes whose override stops applying, where the images' graphics live, unused templates, what the guard would refuse", () => {
+    const report = run.events[0]!;
+    // D21 runs Röd, whose map is made flat; H16 runs Blå likewise. H21 has no override.
+    expect(report.classOverrides).toEqual([{ name: "D21", printScale: 4000, ownTemplate: true }, { name: "H16", printScale: 5000, ownTemplate: false }]);
+    expect(report.images.map((i) => [i.home, i.objects])).toEqual([["event", 3], ["club", 3]]);
+    expect(report.unusedTemplates).toEqual([{ name: "Unused", objects: 1 }]);
+    expect(report.blocked).toEqual({ maps: [seq.bare, seq.broken], classOverrides: 2, classMaps: 1 });
+    expect(report.error).toBeUndefined();
+  });
+
+  it("a class with a stored override and no map of its own prints its course's map after the run (the one print that changes, and the report names it)", async () => {
+    // Before: the class's own template (A3) took the place of the course's. After: Röd's map as it is.
+    expect(d21Before).toEqual(["on A3"]);
+    expect(await classSheet(d21)).toEqual(["{event}", "logo", "club", "shared before"]);
+  });
+
+  it("a second run changes nothing: no token moves, no shared object is made", async () => {
+    const first = await stored(f.ctx);
+    const again = await runLayoutFlatten(f.db, { eventIds: [f.ctx.eventId], dryRun: false });
+    expect(again.events[0]!.written).toEqual({ maps: 0, pageObjects: 0, overprint: false });
+    expect(again.events[0]!.plan!.shared).toEqual([]);
+    expect(again.events[0]!.plan!.rows.filter((p) => p.form === "flatten")).toEqual([]);
+    expect(await stored(f.ctx)).toEqual(first);
+    expect(again.unreadable).toBe(1);
+  });
+});
+
+describe("layout-flatten: the plain case, sizes, and which events a run takes (K16a)", () => {
+  it("the production-like event: one template, sizes of its own on every map; they become the event's and a course added after draws the furniture once", async () => {
+    const f = await fixture("plain", ["Blå", "Röd"]);
+    const { db, ctx } = f;
+    const main = await f.template("Main", [text("title", "{event}"), text("scale", "{scale}")], { settings: { ...settings, appearance: { ...big, purple: "#ff00ff" } } });
+    const blue = await f.map("Blå", main.id, { courseId: f.course("Blå").id, overrides: { printScale: 4000, description: { visible: false } } });
+    const red = await f.map("Röd", main.id, { courseId: f.course("Röd").id });
+    const all = await f.map("Alla", main.id, { kind: "all_controls", overrides: { printScale: 5000 } });
+    const seqs = [blue.seq, red.seq, all.seq];
+    const before = await sheets(ctx, seqs);
+    const run = await runLayoutFlatten(db, { eventIds: [ctx.eventId], dryRun: false });
+    expect(run).toMatchObject({ failed: 0, unreadable: 0 });
+    const plan = run.events[0]!.plan!;
+    expect(plan.shared.map((s) => s.scope)).toEqual([{ courses: "all", allControls: true }]);
+    expect(plan.overprint).toEqual({ outcome: "moved", set: { circle: 1.2, number: 1.5 } });
+    expect(plan.rows.map((p) => p.purpleDropped)).toEqual([true, true, true]);
+    expect((await db.event.findUniqueOrThrow({ where: { id: ctx.eventId } })).overprint).toEqual({ circle: 1.2, number: 1.5 });
+    expect(run.events[0]!.written).toEqual({ maps: 3, pageObjects: 2, overprint: true });
+    const after = await sheets(ctx, seqs);
+    for (const s of seqs) expect(after.get(s), `map ${s}`).toBe(before.get(s));
+    for (const row of await db.courseMap.findMany({ where: { eventId: ctx.eventId } })) expect(courseMapLayoutSchema.parse(row.layout)).not.toHaveProperty("appearance");
+
+    // A course made after the run, with a map of its own on that paper (as K7 creates them): the furniture once.
+    const c31 = await db.control.findFirstOrThrow({ where: { eventId: ctx.eventId, codes: "31" } });
+    const green = await db.course.create({ data: { eventId: ctx.eventId, name: "Grön", lengthM: 1000, climbM: 10, courseControls: { create: [{ position: 1, controlId: c31.id }] } } });
+    const flat = await db.courseMap.findFirstOrThrow({ where: { eventId: ctx.eventId, seq: red.seq } });
+    const added = await db.courseMap.create({ data: { eventId: ctx.eventId, name: "Grön", courseId: green.id, templateId: main.id, layout: flat.layout as never } });
+    expect(drawn((await sheets(ctx, [added.seq])).get(added.seq)!)).toEqual(["{event}", "{scale}"]);
+    // And the run has nothing more to do, the new row included.
+    expect((await runLayoutFlatten(db, { eventIds: [ctx.eventId], dryRun: false })).events[0]!.written).toEqual({ maps: 0, pageObjects: 0, overprint: false });
+  }, 120_000);
+
+  it("an event that fails is rolled back whole and the run goes on with the next", async () => {
+    const bad = await fixture("fails", ["Blå", "Röd"]);
+    const good = await fixture("after_fail", ["Blå"]);
+    for (const f of [bad, good]) {
+      const main = await f.template("Main", [text("title")]);
+      await f.map("Blå", main.id, { courseId: f.course("Blå").id });
+      if (f === bad) await f.map(`Refused ${suffix}`, main.id, { courseId: f.course("Röd").id });
+    }
+    const was = await stored(bad.ctx);
+    const db = bad.db;
+    await db.$executeRawUnsafe(`CREATE FUNCTION "oxygen"."flatten_test_fail_${suffix}"() RETURNS trigger AS $$ BEGIN RAISE EXCEPTION 'flatten test: refused'; END $$ LANGUAGE plpgsql`);
+    await db.$executeRawUnsafe(`CREATE TRIGGER "flatten_test_fail_${suffix}" BEFORE UPDATE ON "oxygen"."course_maps" FOR EACH ROW WHEN (NEW."name" = 'Refused ${suffix}') EXECUTE FUNCTION "oxygen"."flatten_test_fail_${suffix}"()`);
+    try {
+      const seen: string[] = [];
+      const run = await runLayoutFlatten(db, { eventIds: [bad.ctx.eventId, good.ctx.eventId], dryRun: false, onEvent: (r) => seen.push(r.event.nameId) });
+      expect(run.failed).toBe(1);
+      expect(run.events.map((e) => [e.event.nameId, e.error === undefined, e.written.maps])).toEqual([[bad.ctx.event.nameId, false, 0], [good.ctx.event.nameId, true, 1]]);
+      expect(run.events[0]!.error).toContain("flatten test: refused");
+      expect(seen).toEqual([bad.ctx.event.nameId, good.ctx.event.nameId]);
+      // The first map of the failed event was written before the second was refused; nothing of it is kept.
+      expect(await stored(bad.ctx)).toEqual(was);
+      expect((await stored(good.ctx)).written[0]!.layout).not.toBeNull();
+    } finally {
+      await db.$executeRawUnsafe(`DROP TRIGGER "flatten_test_fail_${suffix}" ON "oxygen"."course_maps"`);
+      await db.$executeRawUnsafe(`DROP FUNCTION "oxygen"."flatten_test_fail_${suffix}"()`);
+    }
+  }, 120_000);
+
+  it("a run without an event takes the live events that have maps; a removed event only when it is named", async () => {
+    const live = await fixture("live", ["Blå"]);
+    const removed = await fixture("removed", ["Blå"]);
+    const mapless = await fixture("mapless", ["Blå"]);
+    for (const f of [live, removed]) {
+      const main = await f.template("Main", [text("title")]);
+      await f.map("Blå", main.id, { courseId: f.course("Blå").id });
+    }
+    await removed.db.event.update({ where: { id: removed.ctx.eventId }, data: { removed: true } });
+    const ids = (await flattenTargets(live.db, null)).map((e) => e.id);
+    expect(ids).toContain(live.ctx.eventId);
+    expect(ids).not.toContain(removed.ctx.eventId);
+    expect(ids).not.toContain(mapless.ctx.eventId);
+    expect([...ids].sort((a, b) => (a < b ? -1 : 1))).toEqual(ids);
+    expect((await flattenTargets(live.db, [removed.ctx.eventId])).map((e) => [e.id, e.removed])).toEqual([[removed.ctx.eventId, true]]);
+    // Named, it is flattened like any event: a one-course event's furniture is on every course.
+    const run = await runLayoutFlatten(live.db, { eventIds: [removed.ctx.eventId], dryRun: false });
+    expect(run.events[0]!.plan!.shared.map((s) => s.scope)).toEqual([{ courses: "all" }]);
+    expect(run.events[0]!.event.removed).toBe(true);
+    const row = await removed.db.courseMap.findFirstOrThrow({ where: { eventId: removed.ctx.eventId }, include: { template: true } });
+    expect(ownLayoutOfRow(row).objects).toEqual([]);
+  }, 120_000);
+});
