@@ -760,9 +760,14 @@ export const courseMapRouter = router({
         const rows = await tx.$queryRaw<{ version: bigint }[]>`
           SELECT "version" FROM "oxygen"."course_maps" WHERE "id" = ${existing.id}::uuid FOR UPDATE`;
         const now = rows[0]?.version;
+        const current = await tx.courseMap.findUniqueOrThrow({ where: { id: existing.id } });
         if (baseVersion !== undefined && now !== undefined && now !== BigInt(baseVersion)) {
-          const current = await tx.courseMap.findUniqueOrThrow({ where: { id: existing.id } });
           throw versionConflict({ kind: "sheet", id: existing.seq, version: now.toString(), current: parseMap(current), differing: null });
+        }
+        // A flat row is its own layout (K4a): the template is only its anchor, and the legacy columns are not read.
+        const legacyField = templateId !== undefined ? "templateId" : overrides !== undefined ? "overrides" : objects !== undefined ? "objects" : null;
+        if (legacyField && isFlatRow(current)) {
+          throw new TRPCError({ code: "CONFLICT", message: `This map has a layout of its own: ${legacyField} cannot be written. Save its layout instead.` });
         }
         return parseMap(
         await tx.courseMap.update({

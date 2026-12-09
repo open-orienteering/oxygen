@@ -350,3 +350,29 @@ describe("courseMap.saveLayout, the whole-layout form (course-maps.md API; cours
     await caller.courseMap.delete({ id: made.seq });
   });
 });
+
+describe("courseMap.update on a flat row (course-maps.md API)", () => {
+  it("refuses templateId (a value or null), overrides and objects with CONFLICT and writes nothing; name, order and window centre go through", async () => {
+    const was = await rowOf(sheet.course);
+    expect(was.layout).not.toBeNull();
+    for (const field of [{ templateId: templateSeq }, { templateId: null }, { overrides: { printScale: 4000 } }, { objects: [] }]) {
+      await expect(caller.courseMap.update({ id: sheet.course, name: "Not written", ...field }), JSON.stringify(field)).rejects.toMatchObject({ code: "CONFLICT", message: expect.stringContaining(Object.keys(field)[0]) });
+    }
+    expect(await rowOf(sheet.course)).toEqual(was);
+    const renamed = await caller.courseMap.update({ id: sheet.course, name: "Blå, flat", sortOrder: 3, windowCenter: { x: -71, y: 6 }, baseVersion: was.version.toString() });
+    expect(renamed).toMatchObject({ name: "Blå, flat", sortOrder: 3, windowCenter: { x: -71, y: 6 }, layout: was.layout });
+    expect(await rowOf(sheet.course)).toMatchObject({ layout: was.layout, templateId: was.templateId, overrides: was.overrides, objects: was.objects });
+    // A stale token is still the version conflict, with the row's layout in it.
+    await expect(caller.courseMap.update({ id: sheet.course, name: "Stale", baseVersion: was.version.toString() })).rejects.toMatchObject({
+      code: "CONFLICT",
+      cause: expect.objectContaining({ data: expect.objectContaining({ kind: "sheet", current: expect.objectContaining({ layout: was.layout }) }) }),
+    });
+    await caller.courseMap.update({ id: sheet.course, name: was.name, sortOrder: was.sortOrder, windowCenter: was.windowCenter as { x: number; y: number } });
+  });
+
+  it("a legacy row takes all three as before", async () => {
+    const made = await caller.courseMap.create({ kind: "course", courseId: courseSeq, templateId: templateSeq });
+    await expect(caller.courseMap.update({ id: made.seq, templateId: null, overrides: { printScale: 4000 }, objects: [own] })).resolves.toMatchObject({ templateId: null, overrides: { printScale: 4000 }, objects: [own], layout: null });
+    await caller.courseMap.delete({ id: made.seq });
+  });
+});
