@@ -94,6 +94,19 @@ async function writeFlat(seq: number, change: (layout: CourseMapLayout) => Cours
   await ctx.db.courseMap.updateMany({ where: { eventId: ctx.eventId, seq }, data: { layout: JSON.parse(JSON.stringify(layout)) } });
   return layout;
 }
+/**
+ * An older map, as rows were made before the server wrote every new map with its own layout (K7b): a course's map
+ * read from a template, `layout` NULL. No procedure makes one any more, so the fixture writes the row. `template`
+ * names one of the event's templates by seq, `null` leaves the row without (it cannot print); omitted, the fixture's.
+ */
+async function legacyRow(template: number | null = templateSeq, name = "Older map"): Promise<{ seq: number }> {
+  const course = await ctx.db.course.findFirstOrThrow({ where: { eventId: ctx.eventId, seq: courseSeq } });
+  const templateId = template === null ? null : (await ctx.db.mapTemplate.findFirstOrThrow({ where: { eventId: ctx.eventId, seq: template } })).id;
+  return ctx.db.courseMap.create({ data: { eventId: ctx.eventId, name, kind: "course", courseId: course.id, templateId } });
+}
+/** One of the event's templates, written as a row (the template procedures refuse since K7b), and its removal. */
+const plainTemplate = (name: string) => ctx.db.mapTemplate.create({ data: { eventId: ctx.eventId, name, printScale: 10000, settings, objects: [] } });
+const dropTemplate = (seq: number) => ctx.db.mapTemplate.deleteMany({ where: { eventId: ctx.eventId, seq } });
 const writeLegacy = (seq: number) => ctx.db.$executeRawUnsafe(`UPDATE "oxygen"."course_maps" SET "layout" = NULL WHERE "event_id" = ${ctx.eventId} AND "seq" = ${seq}`);
 
 afterAll(async () => {
@@ -104,8 +117,8 @@ afterAll(async () => {
 
 describe("the column (migration 20261209120000_course_maps_layout)", () => {
   it("is null on a new row, takes an object, and refuses a JSON null, an array and a string", async () => {
-    const template = await caller.mapTemplate.create({ name: "Column", paper: "A4", orientation: "portrait", printScale: 10000, objects: [], settings });
-    const made = await caller.courseMap.create({ kind: "course", courseId: courseSeq, templateId: template.seq });
+    const template = await plainTemplate("Column");
+    const made = await legacyRow(template.seq);
     const row = () => ctx.db.courseMap.findFirstOrThrow({ where: { eventId: ctx.eventId, seq: made.seq } });
     expect((await row()).layout).toBeNull();
     const id = (await row()).id;
@@ -116,7 +129,7 @@ describe("the column (migration 20261209120000_course_maps_layout)", () => {
     await ctx.db.$executeRawUnsafe(`UPDATE "oxygen"."course_maps" SET "layout" = NULL WHERE "id" = '${id}'::uuid`);
     expect((await row()).layout).toBeNull();
     await caller.courseMap.delete({ id: made.seq });
-    await caller.mapTemplate.delete({ id: template.seq });
+    await dropTemplate(template.seq);
   });
 });
 
@@ -177,7 +190,7 @@ describe("the reads carry the layout and follow the read rule (course-layout.md 
       expect(await printed({ maps: String(sheet.course) })).toEqual(before.job);
       await expect(caller.courseMap.resolveSheet({ seq: sheet.course })).rejects.toMatchObject({ code: "PRECONDITION_FAILED" });
       // It still counts among its course's sheets for another sheet's "outside every sheet" check.
-      const second = await caller.courseMap.create({ name: "Blå 2", courseId: courseSeq, templateId: templateSeq, kind: "course" });
+      const second = await legacyRow(templateSeq, "Blå 2");
       expect((await caller.courseMap.resolveSheet({ seq: second.seq })).windows).toHaveLength(2);
       await writeLegacy(sheet.course);
       expect((await listed(sheet.course)).validation.issues.map((i) => i.code)).toEqual(["template_missing"]);
@@ -311,13 +324,13 @@ describe("courseMap.saveLayout, the whole-layout form (course-maps.md API; cours
   });
 
   it("a template with the default sizes leaves none in the layout", async () => {
-    const template = await caller.mapTemplate.create({ name: "Plain", paper: "A4", orientation: "portrait", printScale: 10000, objects: [], settings });
-    const made = await caller.courseMap.create({ kind: "course", courseId: courseSeq, templateId: template.seq });
+    const template = await plainTemplate("Plain");
+    const made = await legacyRow(template.seq);
     await caller.courseMap.saveLayout({ id: made.seq, layout: await inputOf(made.seq), windowCenter: null });
     expect((await rowOf(made.seq)).layout).not.toHaveProperty("appearance");
     expect((await listed(made.seq)).resolved!.document.appearance).toEqual(defaultMapAppearance);
     await caller.courseMap.delete({ id: made.seq });
-    await caller.mapTemplate.delete({ id: template.seq });
+    await dropTemplate(template.seq);
   });
 
   it("refuses: a stale token (CONFLICT with the row), today's input on a flat row (CONFLICT, the client reloads), a row without a template (PRECONDITION_FAILED); nothing is written", async () => {
@@ -335,7 +348,7 @@ describe("courseMap.saveLayout, the whole-layout form (course-maps.md API; cours
     expect(await rowOf(sheet.course)).toEqual(was);
 
     // The anchor rule: a row keeps a template until the legacy columns go, so a whole layout is not saved onto a row without one.
-    const bare = await caller.courseMap.create({ kind: "course", courseId: courseSeq, templateId: null });
+    const bare = await legacyRow(null);
     const untouched = await rowOf(bare.seq);
     await expect(caller.courseMap.saveLayout({ id: bare.seq, layout, windowCenter: null })).rejects.toMatchObject({ code: "PRECONDITION_FAILED" });
     expect(await rowOf(bare.seq)).toEqual(untouched);
@@ -344,7 +357,7 @@ describe("courseMap.saveLayout, the whole-layout form (course-maps.md API; cours
   });
 
   it("an input with a layout that does not validate is refused, not saved as fields, even when it carries the fields too", async () => {
-    const made = await caller.courseMap.create({ kind: "course", courseId: courseSeq, templateId: templateSeq });
+    const made = await legacyRow();
     const was = await rowOf(made.seq);
     const { paperWidthMm: _w, ...layout } = { ...(await inputOf(made.seq)), paper: "custom" as const, paperWidthMm: 300, paperHeightMm: 400 };
     const mixed = { id: made.seq, layout, windowCenter: { x: 1, y: 2 }, printScale: 5000, description: { visible: true, x: 1, y: 1, cellSizeMm: 6 }, objects: [own] };
@@ -354,7 +367,7 @@ describe("courseMap.saveLayout, the whole-layout form (course-maps.md API; cours
   });
 
   it("today's input still writes a legacy row as before", async () => {
-    const made = await caller.courseMap.create({ kind: "course", courseId: courseSeq, templateId: templateSeq });
+    const made = await legacyRow();
     await caller.courseMap.saveLayout({ id: made.seq, windowCenter: { x: 1, y: 2 }, printScale: 5000, description: { visible: true, x: 1, y: 1, cellSizeMm: 6 }, objects: [own] });
     expect(await rowOf(made.seq)).toMatchObject({ layout: null, windowCenter: { x: 1, y: 2 }, overrides: { printScale: 5000, description: { visible: true, x: 1, y: 1, cellSizeMm: 6 } }, objects: [own] });
     await caller.courseMap.delete({ id: made.seq });
@@ -381,7 +394,7 @@ describe("courseMap.update on a flat row (course-maps.md API)", () => {
   });
 
   it("a legacy row takes all three as before", async () => {
-    const made = await caller.courseMap.create({ kind: "course", courseId: courseSeq, templateId: templateSeq });
+    const made = await legacyRow();
     await expect(caller.courseMap.update({ id: made.seq, templateId: null, overrides: { printScale: 4000 }, objects: [own] })).resolves.toMatchObject({ templateId: null, overrides: { printScale: 4000 }, objects: [own], layout: null });
     await caller.courseMap.delete({ id: made.seq });
   });
@@ -463,8 +476,8 @@ describe("the graphics a print loads follow the read rule (K4b; course-print.md 
     const earlier = await make("earlier.png", "#a00000");
     const drawn = await make("drawn.png", "#0000a0");
     const image = (id: string, graphicId: number) => ({ id, anchor: "page" as const, kind: "image" as const, graphicId, x: 40, y: 40, width: 20, height: 20 });
-    const template = await caller.mapTemplate.create({ name: "Graphics", paper: "A4", orientation: "portrait", printScale: 10000, objects: [], settings });
-    const made = await caller.courseMap.create({ kind: "course", courseId: courseSeq, templateId: template.seq });
+    const template = await plainTemplate("Graphics");
+    const made = await legacyRow(template.seq);
     await ctx.db.courseMap.updateMany({ where: { eventId: ctx.eventId, seq: made.seq }, data: { objects: [image("earlier", earlier.id)] } });
     const event = await ctx.db.event.findUniqueOrThrow({ where: { id: ctx.eventId } });
     const job = () => buildPrintJob(ctx.db, event, { maps: String(made.seq) });
@@ -486,7 +499,7 @@ describe("the graphics a print loads follow the read rule (K4b; course-print.md 
     expect((await job()).job.graphics).toEqual([{ id: earlier.id, mime: "image/png" }]);
 
     await caller.courseMap.delete({ id: made.seq });
-    await caller.mapTemplate.delete({ id: template.seq });
+    await dropTemplate(template.seq);
     await ctx.db.graphic.deleteMany({ where: { id: { in: [BigInt(earlier.id), BigInt(drawn.id)] } } });
   });
 });

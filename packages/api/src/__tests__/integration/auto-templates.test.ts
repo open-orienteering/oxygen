@@ -223,7 +223,7 @@ describe("autoSheets and class overrides (course-layout.md §6)", () => {
   });
 
   it("setClassOverride is retired: a scale, a template and a clear are refused, and nothing is written (K14)", async () => {
-    const extra = await caller.mapTemplate.create({ name: "H21 special", paper: "A4", orientation: "portrait", printScale: 7500, settings, objects: [] });
+    const extra = await t.db.mapTemplate.create({ data: { eventId: t.eventId, name: "H21 special", printScale: 7500, settings, objects: [] } });
     const sheets = await t.db.courseMap.count({ where: { eventId: t.eventId } });
     for (const input of [{ printScale: 10000 }, { sheetTemplateId: extra.seq }, { printScale: null, sheetTemplateId: null }]) {
       const e = await errorOf(caller.layout.setClassOverride({ classId: h21.seq, ...input }));
@@ -231,7 +231,7 @@ describe("autoSheets and class overrides (course-layout.md §6)", () => {
     }
     expect(await t.db.class.findUniqueOrThrow({ where: { id: h21.id }, select: { printScale: true, sheetTemplateId: true } })).toEqual({ printScale: null, sheetTemplateId: null });
     expect(await t.db.courseMap.count({ where: { eventId: t.eventId } })).toBe(sheets);
-    await caller.mapTemplate.delete({ id: extra.seq });
+    await t.db.mapTemplate.delete({ where: { id: extra.id } });
   });
 
   it("a class with a stored override gets no class sheet and no template at its scale from autoSheets; the columns are not journaled (K14)", async () => {
