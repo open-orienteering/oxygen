@@ -241,7 +241,9 @@ The table is in the per-event dump (`BACKUP_TABLES`, after
 carries the rows verbatim with their exact tokens, and the lease-time
 refresh mirrors them by id in the transaction that writes the sheets,
 so an object that a share or unshare moved is never on a box in both
-tables or in neither. A club graphic that only a shared image draws
+tables or in neither. That is a statement about the tables: a read that
+takes the sheets and the shared objects in two statements can still
+see the move half done (Pending in [`course-print.md`](course-print.md)). A club graphic that only a shared image draws
 travels with the checkout and passes the blob gate; every row counts
 for that, whatever its scope or paper. The box draws shared objects by
 the same rule as the cloud and prints the cloud's bytes
@@ -510,9 +512,11 @@ token as a decimal string.
 - The default `z` stops at the bound an input may carry (±1 000 000):
   an object placed on top of one at the bound shares its `z` (the row
   id then orders them).
-- **On a venue box** (K5b) every write is forwarded to the cloud
-  (`pageObject.` is a cloud-owned prefix, `shared/cloud-ownership.ts`)
-  and does not run on the box; with the cloud unreachable it is the
+- **On a venue box** (K5b) with a cloud peer configured every write
+  is forwarded to the cloud (`pageObject.` is a cloud-owned prefix,
+  `shared/cloud-ownership.ts`) and does not run on the box (the router
+  itself has no venue check: a venue-role node without a peer runs the
+  write, as it runs every other layout write); with the cloud unreachable it is the
   typed 412 `CLOUD_UNREACHABLE` and nothing is written, and in a batch
   with a local mutation it is `MIXED_BATCH`
   ([`map-storage.md`](map-storage.md) §7.2 "Writes during a lease").

@@ -1843,7 +1843,9 @@ cloud-owned map rows equal to what a fresh checkout would hold:
   transaction as the sheets, so an object that a share or an unshare
   moved on the cloud changes tables on the box in one step: the sheet
   updated and the row created, or the row deleted and the sheet
-  updated. (10) The `event_seqs` counters of `map_templates`,
+  updated. The `page_objects` mirror is not conditional on the sheets:
+  for a sheet the box skips (its course or class is not there yet) only
+  the row changes, and the sheet arrives whole when it is created. (10) The `event_seqs` counters of `map_templates`,
   `course_maps`, `course_objects` and `page_objects` are raised past the largest `seq` of
   the export's rows (skipped sheets included) and the box's, so a row the
   box itself creates later does not collide; a counter already past it is
@@ -1882,9 +1884,10 @@ cloud-owned map rows equal to what a fresh checkout would hold:
   the key: only the cloud row's columns are compared, so the box's
   `layout` is neither compared nor written.
   A cloud that predates `page_objects` sends no `tables.pageObject`:
-  the box's rows are then neither compared nor written, the one
-  exception to the exact mirror (an absent key says the cloud does not
-  know the table, not that the event has no shared objects).
+  the box's rows are then neither compared nor written, an exception
+  to the exact mirror as for an exporter without `graphics` (an absent
+  key says the cloud does not know the table, not that the event has no
+  shared objects).
 
 `lease.checkout` returns, next to `imported` (which now counts
 `mapTemplate`, `courseMap` and `pageObject` too),
@@ -1907,7 +1910,8 @@ on the unknown key, as it does on any column added since.
 And for one table (K5b): an exporter that predates `page_objects` sends
 no `tables.pageObject` and no `versions.pageObject`, and the box checks
 out with no shared page objects and no error. An importer that predates
-the table loops over its own list of tables and ignores both keys: it
+the table loops over its own list of tables and ignores both keys
+(read from that importer's code, not run against an old image): it
 prints without the shared objects, which includes an object that was
 shared out of a map's own `objects` on the cloud. A box must run an
 image with the table before it is checked out again to print them.

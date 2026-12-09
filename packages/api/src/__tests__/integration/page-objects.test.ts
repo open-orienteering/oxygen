@@ -593,7 +593,7 @@ describe("pageObject: two writers on one row, and rows the readers skip", () => 
     await clear();
   });
 
-  it("an export that began before a share committed has the object in the map and no row: never both, never neither (map-storage.md §7.2, K5b)", async () => {
+  it("an export that began before a share or an unshare committed has the object where it was: never in both tables, never in neither (map-storage.md §7.2, K5b)", async () => {
     type Exported = { maps: Record<string, unknown>[]; rows: Record<string, unknown>[] | undefined };
     const exporters: Array<(db: PrismaClient) => Promise<Exported>> = [
       async (db) => {
@@ -605,29 +605,35 @@ describe("pageObject: two writers on one row, and rows the readers skip", () => 
         return { maps: rows.tables.courseMap ?? [], rows: rows.tables.pageObject };
       },
     ];
-    for (const run of exporters) {
-      let shared = 0;
-      // The share commits on another connection right after the export read the sheets.
-      const racing = ctx.db.$extends({
+    /** Run an export while `write` commits on another connection right after the export read the sheets. */
+    const racing = async (run: (db: PrismaClient) => Promise<Exported>, write: () => Promise<unknown>) => {
+      let fired = 0;
+      const db = ctx.db.$extends({
         query: {
           courseMap: {
             async findMany({ args, query }) {
               const out = await query(args);
-              if (shared++ === 0) await caller.pageObject.share({ map: sheet.blue, objectId: "own", scope: { courses: "all" } });
+              if (fired++ === 0) await write();
               return out;
             },
           },
         },
       });
-      const { maps, rows } = await run(racing as unknown as PrismaClient);
-      expect(shared).toBeGreaterThan(0);
-      expect((maps.find((m) => m.seq === sheet.blue)!.objects as { id: string }[]).map((o) => o.id)).toEqual(["own"]);
-      expect(rows).toEqual([]);
+      const { maps, rows } = await run(db as unknown as PrismaClient);
+      expect(fired).toBeGreaterThan(0);
+      expect(rows).toBeDefined();
+      return { own: (maps.find((m) => m.seq === sheet.blue)!.objects as { id: string }[]).map((o) => o.id), rows: (rows ?? []).map((r) => (r.object as { id: string }).id) };
+    };
+    for (const run of exporters) {
+      // A share: the export still has the object in the map, and no row.
+      expect(await racing(run, () => caller.pageObject.share({ map: sheet.blue, objectId: "own", scope: { courses: "all" } }))).toEqual({ own: ["own"], rows: [] });
       // The share itself went through.
       expect((await mapOf(sheet.blue)).objects).toEqual([]);
-      expect(await ctx.db.pageObject.count({ where: { eventId: ctx.eventId } })).toBe(1);
-      await clear();
-      await ctx.db.courseMap.updateMany({ where: { eventId: ctx.eventId, seq: sheet.blue }, data: { objects: [rect("own")] as never } });
+      const [row] = await ctx.db.pageObject.findMany({ where: { eventId: ctx.eventId } });
+      // An unshare: the export still has the row, and the map without the object.
+      expect(await racing(run, () => caller.pageObject.unshare({ id: row.seq, map: sheet.blue }))).toEqual({ own: [], rows: ["own"] });
+      expect((await mapOf(sheet.blue)).objects).toEqual([rect("own")]);
+      expect(await ctx.db.pageObject.count({ where: { eventId: ctx.eventId } })).toBe(0);
     }
   });
 });

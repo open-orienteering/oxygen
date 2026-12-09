@@ -818,7 +818,8 @@ describe("checkout → write → checkin lifecycle", () => {
     const pageObjectA = await ctx.db.pageObject.findUniqueOrThrow({ where: { id: pageObjectBId } });
     expect(strip(pageObjectA)).toEqual(strip(await dbB.pageObject.findUniqueOrThrow({ where: { id: pageObjectBId } })));
     expect(pageObjectA).toMatchObject({ eventId: local.id, paper: "A4-portrait", z: 2, version: PAGE_OBJECT_VERSION });
-    // A row the box makes next takes a seq past the cloud's.
+    // A row made on the box next takes a seq past the cloud's (the seq trigger raises the counter on the import's
+    // explicit-seq inserts, and the snapshot's counters travel too).
     const next = await ctx.db.pageObject.create({ data: { eventId: local.id, object: { id: "x" }, scope: { courses: [] }, paper: "A4-portrait" } });
     expect(next.seq).toBeGreaterThan(pageObjectA.seq);
     await ctx.db.pageObject.delete({ where: { id: next.id } });
@@ -1789,7 +1790,7 @@ describe("a box follows the cloud's map rows during a lease (G19)", () => {
     const rows = await makeCaller(box, { syncSecret: "test-sync-secret" }).lease.exportMapRows();
     expect(rows.maps.files).toHaveLength(1);
     expect(rows.maps.decisions).toBeUndefined();
-    expect(rows.tables.courseMap.map((r) => r.id)).toEqual([sheetBId]);
+    expect(rows.tables.courseMap?.map((r) => r.id)).toEqual([sheetBId]);
     expect(rows.versions.courseMap).toEqual({ [sheetBId]: SHEET_VERSION.toString() });
     expect(rows.tables.pageObject?.map((r) => r.id)).toEqual([pageObjectBId]);
     expect(rows.versions.pageObject).toEqual({ [pageObjectBId]: PAGE_OBJECT_VERSION.toString() });
@@ -1962,7 +1963,8 @@ describe("a box follows the cloud's map rows during a lease (G19)", () => {
     expect((await sheetOnBox()).version).toBe(MOVE_VERSION + 1n);
     expect((await boxRows()).map(strip)).toEqual((await cloudRows()).map(strip));
     expect((await ctx.db.pageObject.findUniqueOrThrow({ where: { id: row.id } })).version).toBe(ROW_VERSION);
-    // A row the box makes later takes a seq past the cloud's.
+    // The table's counter on the box is past the cloud's seq (the seq trigger on the mirror's explicit-seq insert
+    // already raises it; the mirror's own raise is what covers a table with skipped rows).
     const counter = await ctx.db.eventSeq.findUniqueOrThrow({ where: { eventId_tableName: { eventId: box.id, tableName: "page_objects" } } });
     expect(counter.nextSeq).toBeGreaterThan(row.seq);
     // Still drawn by the event: the blob gate answers for the club graphic.

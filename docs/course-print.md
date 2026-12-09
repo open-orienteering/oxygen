@@ -2093,6 +2093,18 @@ The tool's own tests (`print-run.test.ts`, `measure-print.test.mjs`,
   is not. The editor's canvas sends the exchange as `map_exchange` and
   does cut. To be confirmed on a printed page and fixed in
   `shared/course-maps` (not slice K's K2).
+- **A shared page object may be read half moved** (found by the K5b
+  spec review on 2026-12-09, by a probe that committed a share between
+  the two reads). `buildPrintJob` reads the sheets and then the shared
+  page objects in two statements with no transaction, and so do the
+  editor's reads `courseMap.list` and `resolveSheet`. A share, an
+  unshare or a venue box's refresh that commits between the two moves
+  the object from one table to the other, so one job or one read can
+  have the object twice (the sheet's own copy and the shared row) or
+  not at all. The tables themselves are never in that state
+  ([`course-maps.md`](course-maps.md) "Off the cloud"). No event has a
+  shared page object before K6 gives them a screen; K6 reads both in
+  one repeatable-read transaction at the three sites.
 - **Print warnings stay in the log** (CRS-010 follow-up): only a graphic
   that replaces a control's circle or number fails a print; the other
   warnings (`IMAGE_MISSING` for a logo, `SVG_RASTER`, `NO_FONT`) reach no
