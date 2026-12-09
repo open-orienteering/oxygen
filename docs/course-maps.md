@@ -238,6 +238,17 @@ The table is in the per-event dump (`BACKUP_TABLES`, after
 (row K5b): the venue checkout and refresh, the graphics that travel with
 them, and the rewrite of a shared image's graphic id at restore.
 
+Tests (K5a): `packages/shared/src/__tests__/course-maps.test.ts` "shared
+page objects: scope and paper key", `sheet-rows.test.ts` "shared page
+objects: scope, paper, order", `resolve-sheet.test.ts` "shared page
+objects on the sheet"; `packages/api/src/__tests__/backup.test.ts` (the
+table's place in the dump);
+`integration/page-objects.test.ts` (the table's defaults, checks, seq
+and cascade; the print job and the editor's read; the router's list,
+create, update and remove with tokens, rights and the venue refusal;
+share and unshare) and `integration/backup-restore-roundtrip.test.ts`
+(a shared object lost and restored).
+
 `Class` carries the print override: `print_scale` and
 `sheet_template_id` (`ON DELETE SET NULL`). Layout data, not journaled.
 

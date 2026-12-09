@@ -135,7 +135,7 @@ One list of maps as the only picker, one layout per map, templates as club page 
 
 | Id | Sub-slice | Status |
 |----|-----------|--------|
-| K5a | `page_objects`: table, router, drawing | in progress: Rethink layout mode and sheets UX (thread 7cy2b9) |
+| K5a | `page_objects`: table, router, drawing | review |
 | K5b | `page_objects` in sync, dump and graphics | blocked: K5a |
 | K6 | *Drawn with* on page objects | blocked: K5b |
 | K14 | Class print overrides retired (before K7) | blocked: K6 |
