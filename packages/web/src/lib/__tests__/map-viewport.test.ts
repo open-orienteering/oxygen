@@ -5,6 +5,7 @@ import { project, viewMatrix } from "../../map-gl/view";
 import {
   centreOnGeo,
   centreShiftPx,
+  contentOrigin,
   fitMm,
   geoToInner,
   geoToMm,
@@ -255,3 +256,27 @@ describe("refitted: a fitted view follows the canvas (docs/course-layout.md §1 
     expect(refitted(fit, fit.viewport, 700, 0)).toBeNull();
   });
 });
+
+describe("contentOrigin: a pointer is read from inside the border (docs/bugfixes/map-pointer-border-offset.md)", () => {
+  const el = (left: number, top: number, border: number) => ({
+    getBoundingClientRect: () => ({ left, top, right: left + 693, bottom: top + 550, width: 693, height: 550, x: left, y: top, toJSON: () => ({}) }),
+    clientLeft: border, clientTop: border,
+  });
+
+  it("adds the border to the border box's corner", () => {
+    expect(contentOrigin(el(298, 157, 1))).toEqual({ left: 299, top: 158 });
+    expect(contentOrigin(el(298.5, 157, 2))).toEqual({ left: 300.5, top: 159 });
+  });
+
+  it("is the box's corner without a border", () => {
+    expect(contentOrigin(el(0, 64, 0))).toEqual({ left: 0, top: 64 });
+  });
+
+  it("puts the canvas's centre at the box's centre: a pointer there is the view's centre", () => {
+    // 693 px wide with a 1 px border: the canvas is 691 px from x = 299, its centre 644.5 = the box's centre.
+    const o = contentOrigin(el(298, 157, 1));
+    expect(644.5 - o.left).toBe(691 / 2);
+    expect(432 - o.top).toBe(548 / 2);
+  });
+});
+

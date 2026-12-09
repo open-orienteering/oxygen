@@ -3657,6 +3657,13 @@ whose poll ran meanwhile simply does not conflict (decision log, D10).
 
 ## Pending in this chapter
 
+- **A fitted view follows the canvas in every mode** (K3,
+  `course-layout.md` §1 "A fitted page follows the canvas"): a view
+  still on a `viewRequest.bounds` fit (Layout's page, Class view's page,
+  Map mode's `F`) is fitted again when the canvas changes size, also
+  after a mode switch. A panned or zoomed view is never replaced.
+  Recorded here as the viewer's rule; nothing is pending on it.
+
 - **Docked panels outside Layout mode** (K3): Layout mode's rail and
   inspector are docked beside the canvas (`course-layout.md` §2); in
   Course, Field and Map mode they still float in the in-map strip, over

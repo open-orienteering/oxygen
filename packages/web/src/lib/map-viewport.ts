@@ -135,6 +135,16 @@ export function fitMm(
   };
 }
 
+/**
+ * Where an element's content starts on screen. `getBoundingClientRect` is the border box, and a canvas inside a
+ * bordered container (and every size the viewport works with) starts inside the border: a pointer read from the
+ * border box's corner lands one border width off (docs/bugfixes/map-pointer-border-offset.md).
+ */
+export function contentOrigin(el: Pick<HTMLElement, "getBoundingClientRect" | "clientLeft" | "clientTop">): { left: number; top: number } {
+  const rect = el.getBoundingClientRect();
+  return { left: rect.left + el.clientLeft, top: rect.top + el.clientTop };
+}
+
 /** A fit the viewer was asked for and gave: what `refitted` needs to give it again at another canvas size. */
 export interface AppliedFit {
   bounds: { minX: number; minY: number; maxX: number; maxY: number };

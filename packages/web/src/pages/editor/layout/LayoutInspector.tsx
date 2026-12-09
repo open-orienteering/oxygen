@@ -6,7 +6,7 @@
  * description** (shown or not, the cell size), **Selection** (the selected object's properties) and **On this
  * page** (the scope's objects and the sheet's validation issues, `validate.ts` codes). Which map is shown is the
  * Maps list's to choose (K1). Each section's explanation is behind its info button (`InspectorSection` `info`).
- * The graphics library opens beside the rail's `I` (J8, `LayoutRail`).
+ * The graphics library is a section of its own while `I` is armed (`GraphicsSection`, `LayoutRail.tsx`).
  */
 
 import type { ReactNode } from "react";

@@ -14,8 +14,9 @@ It came out in K3: with Layout mode's rail and panel docked the canvas has anoth
 
 ## Fix
 
-`contentOrigin(el)` in `packages/web/src/components/MapViewer.tsx` adds the element's `clientLeft` and `clientTop` to the border box's corner, and the six places that read a pointer (the drag cursor, `screenToMapMm`, the wheel, the two touch loupe updates and the pinch gesture) use it. The two places that take the container's centre from the border box are right as they were: the border is the same on both sides.
+`contentOrigin(el)` in `packages/web/src/lib/map-viewport.ts` adds the element's `clientLeft` and `clientTop` to the border box's corner, and the six places in `MapViewer.tsx` that read a pointer (the drag cursor, `screenToMapMm`, the wheel, the two touch loupe updates and the pinch gesture) use it. The two places that take the container's centre from the border box are right as they were: the border is the same on both sides.
 
 ## Tests
 
+- `packages/web/src/lib/__tests__/map-viewport.test.ts` "contentOrigin": the border is added to the border box's corner; without a border it is the corner; the canvas's centre is the box's centre.
 - `e2e/course-editor-layout.spec.ts` "J12: Ctrl+D duplicates a page object…": the pointer is now put on a whole pixel, so the 0.5 mm tolerance is under one pixel at that view and the test fails with the offset back.

@@ -23,6 +23,7 @@ import {
   type ViewportContext,
   centreOnGeo,
   centreShiftPx,
+  contentOrigin,
   type AppliedFit,
   fitMm,
   geoToInner,
@@ -591,17 +592,6 @@ function labelOffsetOf(
 }
 
 // ─── Component ──────────────────────────────────────────────
-
-/**
- * Where the container's content starts on screen. `getBoundingClientRect` is
- * the border box, and the canvas (and every size the viewport works with)
- * starts inside the border: a pointer read from the border box's corner lands
- * one border width off (docs/bugfixes/map-pointer-border-offset.md).
- */
-function contentOrigin(el: HTMLElement): { left: number; top: number } {
-  const rect = el.getBoundingClientRect();
-  return { left: rect.left + el.clientLeft, top: rect.top + el.clientTop };
-}
 
 export function MapViewer({
   northOffset,
@@ -1388,10 +1378,13 @@ export function MapViewer({
   // Re-fit when container size changes (e.g. fullscreen toggle).
   useEffect(() => {
     if (!viewport || containerSize.w === 0 || containerSize.h === 0) return;
-    // A page the editor asked to see whole stays whole when the canvas changes size (a dock opens, the Maps list
-    // hides, fullscreen), as long as the user has not moved the view since and no press is in flight
-    // (docs/course-layout.md §1 "Space"). The bearing is left alone.
-    if (editor && !isPanningRef.current && mouseDownPosRef.current === null) {
+    // A view the editor asked to fit to bounds stays that fit when the canvas changes size (a dock opens, the Maps
+    // list hides, fullscreen), as long as the user has not moved the view since and no press, drag or pinch is in
+    // flight (docs/course-layout.md §1 "Space"; a fit skipped for a gesture waits for the next size change). The
+    // bearing is left alone.
+    const gesture = isPanningRef.current || mouseDownPosRef.current !== null || toolDragRef.current !== null || editorDragRef.current !== null
+      || editorLabelDragRef.current !== null || legDownRef.current !== null || toolTouchRef.current !== null || toolPinchRef.current !== null;
+    if (editor && !gesture) {
       const again = refitted(appliedFitRef.current, viewport, containerSize.w, containerSize.h);
       if (again && appliedFitRef.current) {
         appliedFitRef.current = { ...appliedFitRef.current, viewport: again };

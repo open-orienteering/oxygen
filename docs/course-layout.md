@@ -32,11 +32,25 @@ size (the docks of §2 mount after the fit was asked, the Maps list hides
 or returns, a narrow window swaps list and panel, fullscreen), a view
 that is still that fit's (same centre and zoom by value: the user has
 not panned or zoomed since) is fitted again at the new size; a view the
-user moved keeps its centre and zoom, as an editor's view always did
-(`course-editor.md` §3, F28). Not while a press is in flight, and the
-bearing is left alone. `refitted` in `lib/map-viewport.ts`, applied by
-`MapViewer`'s size effect before its "an editor never refits" rule. So a
-page opens whole and centred however Layout mode is entered.
+user moved keeps its centre and zoom, as an editor's view did before K3
+(the viewer's rule that a resize never replaces the user's pan and
+zoom). `refitted` in `lib/map-viewport.ts`, applied by `MapViewer`'s
+size effect before that rule. So a page opens whole and centred however
+Layout mode is entered. Its limits:
+
+- **Every bounds fit, every editor mode.** The rule is the viewer's, not
+  Layout mode's: Class view's page fit and Map mode's `F` and track
+  locate (`course-editor.md` §13) are bounds fits too, and the
+  remembered fit outlives a mode switch (one viewer). A view left
+  untouched on a fit follows the canvas in the next mode as well.
+- **Not during a gesture**: a pan, a press on the map, a tool, control,
+  number or leg drag, a touch drag or a pinch. A fit skipped for one is
+  not made up on release; it waits for the next change of size.
+- **The bearing** is left alone.
+- **The bounds are the request's.** A template whose paper or
+  orientation is changed asks for no new fit (Layout fits once per
+  sheet), so a later resize of an untouched view fits the old page box
+  until `F`.
 
 `lib/editor/layout.ts` is the pure maths: `toView` / `toPage`,
 `sheetWindow` (`mapWindowForFrame` with the resolved window's rotation),
@@ -258,8 +272,11 @@ it remounts the viewer.
 
 - **Notices** that floated in the in-map strip are the panel's: the
   conflict and undo notices (`editor-conflict`), another editor's change
-  (`editor-external-change`), the Field queue notice and the error line
-  (`editor-error`) are pinned above the scrolling inspector.
+  (`editor-external-change`), the Field queue notice, the session's
+  *series exhausted* line (`series-exhausted`) and the error line
+  (`editor-error`) are pinned above the scrolling inspector. The gap
+  tool's *Reset gaps* button (`editor-gap-reset`), which the strip
+  rendered in every mode, is Course mode's alone: Layout has no gap tool.
 - **No toggle** for the rail or the panel: the Maps toggle is the only
   one, and it gives the canvas the list's width.
 - **A narrow window** (under 900 px, down to the phone layout at
@@ -268,6 +285,10 @@ it remounts the viewer.
   back. What is the panel's and cannot wait then stands under the list
   (`editor-layout-notices`): the notices, the error line and `I`'s
   graphics library. The canvas keeps at least 288 px at 660 px and wider.
+  The rest of the panel is away with it: *Create sheet* for a course
+  without a map, the selection's fields and the hidden test mirrors
+  (`editor-layout-scope`, `editor-layout-state`) need the Maps toggle
+  there.
 - **The graphics library** is the panel's first section while `I` is
   armed (`editor-layout-graphics`; "Inspector" below), not a popover
   beside the rail as J8 had it (the user's pick on a decision card,
@@ -411,7 +432,7 @@ five sections for a map and for a template, in this order, each an
 
 | Section | `data-testid` | A map (sheet scope) | A template |
 |---|---|---|---|
-| **Paper** | `editor-layout-sheet` (kept from before K3; `editor-layout-paper` is the paper's shape on the canvas) | the paper and orientation read in the header (the template's, not editable here until K7); `editor-layout-scope` (`data-scope`, `data-sheet`, `data-section`, `data-template`); the sheet's name and actions (`editor-layout-sheet-actions`: name, *Add a sheet*, *Recalculate*, *Delete*, §6); the print scale (`editor-layout-print-scale`); *Show names* on a setter map (`editor-layout-control-names`, §8, until K11). Without a sheet: `editor-layout-no-sheet` (or `editor-layout-loading`), and no other section | `editor-layout-paper-size`, `editor-layout-orientation`, `editor-layout-print-scale`, `editor-layout-margin`, the overprint sizes (*Appearance*: `editor-layout-circle`, `-line`, `-number`, `-purple`, until K13), `editor-layout-desktop-note` on a coarse pointer |
+| **Paper** | `editor-layout-sheet` (kept from before K3; `editor-layout-paper` is the paper's shape on the canvas) | the paper and orientation read in the header (the template's, not editable here until K7); `editor-layout-scope` (`data-scope`, `data-sheet`, `data-section`, `data-template`); the sheet's name and actions (`editor-layout-sheet-actions`: name, *Add a sheet*, *Recalculate*, *Delete*, §6); the print scale (`editor-layout-print-scale`); *Show names* on a setter map (`editor-layout-control-names`, §8, until K11). Without a sheet: `editor-layout-no-sheet` (or `editor-layout-loading`), and none of the other four (Setter maps follows as before) | `editor-layout-paper-size`, `editor-layout-orientation`, `editor-layout-print-scale`, `editor-layout-margin`, the overprint sizes (*Appearance*: `editor-layout-circle`, `-line`, `-number`, `-purple`, until K13), `editor-layout-desktop-note` on a coarse pointer |
 | **Template** | `editor-layout-template` | the way into the template (`editor-layout-edit-template`) and the count of its objects locked here (`editor-layout-locked`, `data-count`) | the name (`editor-layout-template-name`) and the actions (`editor-layout-template-actions`: *New template*, *Delete this template*) |
 | | | nested in both: the template's key (`editor-layout-template-key`, §5) and **Club templates** (`editor-layout-club`, collapsed) | |
 | **Control description** | `editor-layout-block` | shown on the page or not (`editor-layout-description-visible`), the cell size (`editor-layout-cell-size`); its place is dragged on the page | the same, as the template's defaults |
@@ -438,8 +459,8 @@ objects*, an issue, `I`'s *Pick a graphic…* prompt) only.
 
 **The graphics library** is the panel's first section while `I` is armed
 (`editor-layout-graphics`, `GraphicsSection` in `layout/LayoutRail.tsx`;
-scrolled into sight when it appears; under the Maps list in a narrow
-window without a panel), with the
+scrolled into sight when it appears, at most 400 px tall and scrolling
+in itself; under the Maps list in a narrow window without a panel), with the
 hint `editor-layout-image-hint` until a graphic is picked. J2 had it as
 an inspector section and J8 as a popover beside the rail. It is the
 `GraphicPicker` (J2): the event's graphics, then the club library's, as tiles `editor-layout-graphic-tile` with a
@@ -1152,7 +1173,8 @@ of the event, course seq (the event's last), sort order, seq.
 | unit (web) | `lib/editor/__tests__/state.test.ts` "Layout has no view", `url.test.ts` "Layout has no view", `layout.test.ts` "the paper line", `pages/editor/__tests__/layout-bindings.test.ts` | §2 (K1): entering Layout leaves view All and Class view, the view and class actions do nothing there; no `view` / `class` with `mode=layout`, `layoutAllControls`; the paper line's text shape at the paper's top-left (top-most corner when turned), drawn only when given |
 | E2E | `e2e/course-editor-layout.spec.ts` "K1: the Maps list" | §2 (K1), regression tests for 11-layout-model §1: issue 1 — a setter map, *All controls* and a class map each give way to the next pick and to a course picked in Course mode, a lapsed pick does not come back with its course (A, B, A), the list, the inspector, the top bar and `sheet=` agreeing after every pick; issue 2 — the template view is named, has no current entry, and Back returns to the second sheet and to *Setter 2*; issue 4 — the entries' sheets are exactly `courseMap.list`, a second sheet nested, a course without a sheet (*no map yet*) and a sheet without a template (*no layout*); the top bar (no course picker or view group), the Maps toggle (list out of the DOM, the map wider, remembered over a reload, not in the URL), arrows / Home / End / Enter, one entry in the tab order, Tab leaves, a tool key with the focus on an entry |
 | unit (web) | `lib/__tests__/course-layer-request.test.ts` "a sheet that prints no course is drawn from its own group (K2)", "a course's sheet draws that course only (K2)"; `pages/editor/__tests__/layout-model.test.ts` "what the sheet prints of the controls (K2)"; `lib/editor/__tests__/maps-list.test.ts` | §1 "What the canvas draws" (K2): a group with a course highlighted (its sites only, by code, no structure, `allControls`, `setterMarks`), every kind in the group, the top-bar course's filters ignored, the all-controls sheet, Show names on the group, `all`-scoped objects only, an empty group, `layoutSiteFilter`; a course's sheet without other courses' starts, and nothing (no setter marks) when its course is not drawn; `sheetSitesOf` per sheet kind; a course's setter map counts as a map that prints no course |
-| E2E | `e2e/course-editor-layout.spec.ts` "K2: a setter or all-controls map draws what prints" | §1 "What the canvas draws", §8 (K2), regression test for 11-layout-model §1 item 5, with course A selected throughout: *All controls* draws the print job's site count and no leg (and a start made in the test); *Setter 2* draws its group and the code of a control X is purple ink on the canvas; *Setter 1* draws exactly its group (`courseMap.list`'s `setter.controls`), every label a code of `print-job?maps=<seq>`'s sites, no leg, no ink at X's code, and the on-map description sheet titled *Setter 1* with the group's codes; a course's setter map draws its group by code without legs; a course's sheet draws the print job's number of starts, finishes and controls and not a second start the course does not visit |
+| E2E | `e2e/course-editor-layout.spec.ts` "K2: a setter or all-controls map draws what prints" | §1 "What the canvas draws", §8 (K2), regression test for 11-layout-model §1 item 5, with course A selected throughout: *All controls* draws the print job's site count and no leg (and a start made in the test); *Setter 2* draws its group and the code of a control X is purple ink on the canvas; *Setter 1* draws exactly its group (`courseMap.list`'s `setter.controls`), every label a code of `print-job?maps=<seq>`'s sites, no leg, no ink at X's code; a course's setter map draws its group by code without legs; a course's sheet draws the print job's number of starts, finishes and controls and not a second start the course does not visit |
+| unit (web) | `lib/__tests__/map-viewport.test.ts` "contentOrigin" | the pointer's origin is inside the container's border (`docs/bugfixes/map-pointer-border-offset.md`): the border added to the border box's corner, the canvas's centre at the box's centre |
 | unit (web) | `lib/__tests__/map-viewport.test.ts` "refitted" | §1 "A fitted page follows the canvas" (K3): the same bounds fitted at the new size while the view is the fit's by value; null after a pan or a zoom, without a fit, without a canvas |
 | E2E | `e2e/course-editor-layout.spec.ts` "K3: docked rail and panel" | §2 "The rail and the panel", "Inspector" (K3), regression tests for 11-layout-model §1 item 6: list, rail, canvas and panel side by side on one top and bottom, filling the row, the inspector docked and nothing of the editor inside the map box, Course mode as before; a landscape page opens whole and centred, entered twice, follows the canvas while fitted and a zoomed view is left alone, the viewer not remounted; the five sections in order with their titles and fields for a map and for a template, Paper alone without a map; every info button closed on load and after a reload, opening its text and a collapsed section; under 900 px the list takes the panel's place, the canvas keeps 288 px at 800 and 660 px and a refused paste's line stands under the list; fullscreen keeps the docks; the graphics library a panel section while `I` is armed, clear of the page, inside the fullscreen element, under the list in a narrow window |
 | E2E | `e2e/course-editor-layout.spec.ts` "K2: …" (its K3 step), "J12: …" | §2 (K3): no `description-sheet` and no `map-toggle-descriptions` in Layout mode, the switch's state kept for Course mode; the error line inside `editor-layout-panel`; the paste lands on the pointer's pixel (`docs/bugfixes/map-pointer-border-offset.md`) |

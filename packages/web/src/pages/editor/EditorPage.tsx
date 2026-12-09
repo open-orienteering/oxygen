@@ -3256,6 +3256,8 @@ export function EditorPage() {
   const layoutPanel = panelShown ? (
     <aside data-testid="editor-layout-panel" aria-label={t("layoutPanel")} className="w-64 shrink-0 min-h-0 flex flex-col border-l border-slate-200 bg-white">
       {notices}
+      {/* The session's "series exhausted" line showed in every mode's strip before K3: the panel keeps it. */}
+      {showExhausted && <span data-testid="series-exhausted" className="px-2.5 py-1 border-b border-slate-100 text-[11px] text-amber-700">{tc("seriesExhausted")}</span>}
       {errorLine}
       <Inspector docked>{layoutMode.graphics}{layoutMode.inspector}</Inspector>
     </aside>

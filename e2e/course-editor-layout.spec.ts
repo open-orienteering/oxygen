@@ -1673,9 +1673,12 @@ test.describe("K3: docked rail and panel", () => {
       await page.getByTestId("editor-maps-toggle").click();
       await expect(page.getByTestId("editor-maps-list")).toHaveCount(0);
       await expectDocked(page, DOCKS.slice(1));
+      // Settled first: a refit that fired wrongly would land one effect after the resize.
+      await viewSettled(page);
       expect(await view()).toEqual(moved);
       await page.getByTestId("editor-maps-toggle").click();
       await expectDocked(page);
+      await viewSettled(page);
       expect(await view()).toEqual(moved);
 
       // None of it remounted the viewer.

@@ -67,7 +67,7 @@ export function GraphicsSection(p: { nameId: string; canEdit: boolean; armed: nu
   return (
     <div ref={at} className="shrink-0 flex flex-col">
       <InspectorSection title={t("layoutGraphics")} testId="editor-layout-graphics">
-        <div className="px-2.5 pb-2">
+        <div className="px-2.5 pb-2 max-h-[400px] overflow-y-auto">
           {p.armed === null && <p data-testid="editor-layout-image-hint" className="mb-1.5 text-[11px] text-slate-500">{t("imagePickFirst")}</p>}
           <GraphicPicker nameId={p.nameId} active={p.armed} onPick={p.onPick} canEdit={p.canEdit} testIdPrefix="editor-layout-graphic" />
         </div>
