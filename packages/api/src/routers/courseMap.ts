@@ -37,7 +37,7 @@ import { Prisma } from "../generated/prisma/client.js";
 import { getBaseMapInfoOrNull } from "../course-maps/map-source.js";
 import { setterUnassigned } from "../course-maps/auto-sheets.js";
 import { displayCode, publicControlId } from "../control-id.js";
-import { classesByCourse, loadCourseObjects, loadScopeIds, nextObjectVersion } from "../course-objects.js";
+import { classesByCourse, loadScopeIds, nextObjectVersion, readCourseObjects, traceOutlines, withOutlines } from "../course-objects.js";
 import { inOneSnapshot, loadPageObjects, loadPageScopeIds, pageObjectToWire } from "../page-objects.js";
 import { baseVersionSchema, versionConflict } from "../version-conflict.js";
 import {
@@ -504,137 +504,142 @@ export const courseMapRouter = router({
         z.object({ classSeq: z.number().int().positive(), variantKey: z.string().min(1).max(64).optional() }),
       ]),
     )
-    // One snapshot for the sheet, its siblings and the shared page objects, as `list`.
-    .query(({ ctx: request, input }) => inOneSnapshot(request.db, async (db): Promise<EditorSheet> => {
-      const ctx = { db, event: request.event };
-      const courseInclude = {
-        classes: { select: { name: true } },
-        courseControls: { orderBy: { position: "asc" as const }, include: { control: true } },
-      };
-      // One after another: a transaction has one connection.
-      const mapInfo = await getBaseMapInfoOrNull(ctx.db, ctx.event.id);
-      const eventRow = await ctx.db.event.findUnique({ where: { id: ctx.event.id }, select: { name: true, date: true, autoOverprintCuts: true } });
-      const allControls = await ctx.db.control.findMany({
-        where: { eventId: ctx.event.id, removed: false },
-        select: { id: true, seq: true, codes: true, name: true, status: true, kind: true, xpos: true, ypos: true, description: true },
-      });
-      const courseObjects = await loadCourseObjects(ctx.db, ctx.event.id);
-      const byCourse = await classesByCourse(ctx.db, ctx.event.id);
-      const pageObjects = await loadPageObjects(ctx.db, ctx.event.id);
-      const event = { name: eventRow?.name ?? "", date: eventRow?.date ?? new Date(0) };
-      const rowCtx: MapRowContext = {
-        event,
-        allControls,
-        mapInfo: { scale: mapInfo?.scale ?? null, meridianTiltDeg: mapInfo?.meridianTiltDeg ?? null },
-        courseObjects,
-        classesByCourse: byCourse,
-        autoCuts: eventRow?.autoOverprintCuts ?? true,
-        pageObjects,
-      };
-      const sheetInclude = { template: true, class: { select: { seq: true } }, course: { include: courseInclude } } as const;
+    // One snapshot for the sheet, its siblings and the shared page objects, as `list`. A knockout image's outline
+    // is traced and stored before it opens (a write, and maybe a wait for the print worker); the snapshot takes
+    // the stored outlines only.
+    .query(async ({ ctx: request, input }) => {
+      await traceOutlines(request.db, request.event.id);
+      return inOneSnapshot(request.db, async (db): Promise<EditorSheet> => {
+        const ctx = { db, event: request.event };
+        const courseInclude = {
+          classes: { select: { name: true } },
+          courseControls: { orderBy: { position: "asc" as const }, include: { control: true } },
+        };
+        // One after another: a transaction has one connection.
+        const mapInfo = await getBaseMapInfoOrNull(ctx.db, ctx.event.id);
+        const eventRow = await ctx.db.event.findUnique({ where: { id: ctx.event.id }, select: { name: true, date: true, autoOverprintCuts: true } });
+        const allControls = await ctx.db.control.findMany({
+          where: { eventId: ctx.event.id, removed: false },
+          select: { id: true, seq: true, codes: true, name: true, status: true, kind: true, xpos: true, ypos: true, description: true },
+        });
+        const courseObjects = await withOutlines(ctx.db, ctx.event.id, await readCourseObjects(ctx.db, ctx.event.id), { trace: false });
+        const byCourse = await classesByCourse(ctx.db, ctx.event.id);
+        const pageObjects = await loadPageObjects(ctx.db, ctx.event.id);
+        const event = { name: eventRow?.name ?? "", date: eventRow?.date ?? new Date(0) };
+        const rowCtx: MapRowContext = {
+          event,
+          allControls,
+          mapInfo: { scale: mapInfo?.scale ?? null, meridianTiltDeg: mapInfo?.meridianTiltDeg ?? null },
+          courseObjects,
+          classesByCourse: byCourse,
+          autoCuts: eventRow?.autoOverprintCuts ?? true,
+          pageObjects,
+        };
+        const sheetInclude = { template: true, class: { select: { seq: true } }, course: { include: courseInclude } } as const;
 
-      if ("seq" in input || "classSeq" in input) {
-        let row;
-        let classView: EditorSheet["classView"] = null;
-        let print: Parameters<typeof rowForClass>[1] | null = null;
-        if ("seq" in input) {
-          row = await ctx.db.courseMap.findUnique({ where: { eventId_seq: { eventId: ctx.event.id, seq: input.seq } }, include: sheetInclude });
-        } else {
-          const cls = await ctx.db.class.findFirst({
-            where: { eventId: ctx.event.id, seq: input.classSeq, removed: false },
-            include: { sheetTemplate: true },
-          });
-          if (!cls) throw new TRPCError({ code: "NOT_FOUND", message: "Class not found" });
-          const order = [{ sortOrder: "asc" as const }, { seq: "asc" as const }];
-          const own = await ctx.db.courseMap.findFirst({ where: { eventId: ctx.event.id, classId: cls.id }, include: sheetInclude, orderBy: order });
-          row =
-            own ??
-            (cls.courseId
-              ? await ctx.db.courseMap.findFirst({
-                  where: { eventId: ctx.event.id, courseId: cls.courseId, classId: null, kind: "course" },
-                  include: sheetInclude,
-                  orderBy: order,
-                })
-              : null);
-          print = { name: cls.name, printScale: cls.printScale, sheetTemplate: cls.sheetTemplate };
-          classView = { classSeq: cls.seq, className: cls.name, printScale: cls.printScale, ownSheet: !!own };
-          if (row) row = rowForClass(row, print, !!own);
-        }
-        if (!row) notFound();
-        if (!row.template) throw new TRPCError({ code: "PRECONDITION_FAILED", message: "No map template is assigned" });
-        // A root's sheet as one variant prints it (course-print.md §4.6, F8). A key the sheet's course has no live
-        // variant of (any other sheet, or one the editor's structure has before the write lands) reads the sheet as is.
-        const child =
-          input.variantKey && row.kind === "course" && row.course
-            ? await ctx.db.course.findFirst({ where: { parentCourseId: row.course.id, variantKey: input.variantKey, removed: false }, include: courseInclude })
-            : null;
-        const variantKey = child ? input.variantKey! : null;
-        const sheetRow = child ? rowForVariant(row, child) : row;
-        // The course's other sheets as this variant prints them (the shared window, `rowForVariant`).
-        const variantOf = child && row.course ? { variantKey: child.variantKey ?? "", rootStructure: row.course.structure } : {};
-        const resolved = resolveSheet(sheetInputForMapRow(sheetRow, rowCtx));
-        // The shared page objects on this page (K5a), as rows the editor can name; the ids only when there are any.
-        const shared = sharedObjectsOfMapRow(sheetRow, rowCtx);
-        const scopeIds = shared.length > 0 ? await loadPageScopeIds(ctx.db, ctx.event.id) : null;
-        // Windows of the same set's other sheets (the course's, or the class's), for the "outside every sheet" check.
-        // A setter sheet stands alone: its controls are its group's (§8).
-        // A sibling counts when it resolves: a flat row, or a legacy row with a template.
-        const siblings = row.kind === "setter" ? [] : (await ctx.db.courseMap.findMany({
-          where: { eventId: ctx.event.id, kind: row.kind, courseId: row.courseId, classId: row.classId, seq: { not: row.seq } },
-          include: { template: true },
-        })).filter((s) => isFlatRow(s) || s.template);
-        const windows = [
-          resolved.layout.window,
-          ...siblings.map((s) => resolveMapLayout(sheetInputForMapRow(print && !row.classId ? rowForClass({ ...s, ...variantOf, course: sheetRow.course }, print, false) : { ...s, ...variantOf, course: sheetRow.course }, rowCtx)).window),
-        ];
-        const parsed = parseMap(row);
-        return editorSheet("sheet", resolved, {
-          sheet: {
-            seq: row.seq,
-            name: row.name,
-            kind: row.kind,
+        if ("seq" in input || "classSeq" in input) {
+          let row;
+          let classView: EditorSheet["classView"] = null;
+          let print: Parameters<typeof rowForClass>[1] | null = null;
+          if ("seq" in input) {
+            row = await ctx.db.courseMap.findUnique({ where: { eventId_seq: { eventId: ctx.event.id, seq: input.seq } }, include: sheetInclude });
+          } else {
+            const cls = await ctx.db.class.findFirst({
+              where: { eventId: ctx.event.id, seq: input.classSeq, removed: false },
+              include: { sheetTemplate: true },
+            });
+            if (!cls) throw new TRPCError({ code: "NOT_FOUND", message: "Class not found" });
+            const order = [{ sortOrder: "asc" as const }, { seq: "asc" as const }];
+            const own = await ctx.db.courseMap.findFirst({ where: { eventId: ctx.event.id, classId: cls.id }, include: sheetInclude, orderBy: order });
+            row =
+              own ??
+              (cls.courseId
+                ? await ctx.db.courseMap.findFirst({
+                    where: { eventId: ctx.event.id, courseId: cls.courseId, classId: null, kind: "course" },
+                    include: sheetInclude,
+                    orderBy: order,
+                  })
+                : null);
+            print = { name: cls.name, printScale: cls.printScale, sheetTemplate: cls.sheetTemplate };
+            classView = { classSeq: cls.seq, className: cls.name, printScale: cls.printScale, ownSheet: !!own };
+            if (row) row = rowForClass(row, print, !!own);
+          }
+          if (!row) notFound();
+          if (!row.template) throw new TRPCError({ code: "PRECONDITION_FAILED", message: "No map template is assigned" });
+          // A root's sheet as one variant prints it (course-print.md §4.6, F8). A key the sheet's course has no live
+          // variant of (any other sheet, or one the editor's structure has before the write lands) reads the sheet as is.
+          const child =
+            input.variantKey && row.kind === "course" && row.course
+              ? await ctx.db.course.findFirst({ where: { parentCourseId: row.course.id, variantKey: input.variantKey, removed: false }, include: courseInclude })
+              : null;
+          const variantKey = child ? input.variantKey! : null;
+          const sheetRow = child ? rowForVariant(row, child) : row;
+          // The course's other sheets as this variant prints them (the shared window, `rowForVariant`).
+          const variantOf = child && row.course ? { variantKey: child.variantKey ?? "", rootStructure: row.course.structure } : {};
+          const resolved = resolveSheet(sheetInputForMapRow(sheetRow, rowCtx));
+          // The shared page objects on this page (K5a), as rows the editor can name; the ids only when there are any.
+          const shared = sharedObjectsOfMapRow(sheetRow, rowCtx);
+          const scopeIds = shared.length > 0 ? await loadPageScopeIds(ctx.db, ctx.event.id) : null;
+          // Windows of the same set's other sheets (the course's, or the class's), for the "outside every sheet" check.
+          // A setter sheet stands alone: its controls are its group's (§8).
+          // A sibling counts when it resolves: a flat row, or a legacy row with a template.
+          const siblings = row.kind === "setter" ? [] : (await ctx.db.courseMap.findMany({
+            where: { eventId: ctx.event.id, kind: row.kind, courseId: row.courseId, classId: row.classId, seq: { not: row.seq } },
+            include: { template: true },
+          })).filter((s) => isFlatRow(s) || s.template);
+          const windows = [
+            resolved.layout.window,
+            ...siblings.map((s) => resolveMapLayout(sheetInputForMapRow(print && !row.classId ? rowForClass({ ...s, ...variantOf, course: sheetRow.course }, print, false) : { ...s, ...variantOf, course: sheetRow.course }, rowCtx)).window),
+          ];
+          const parsed = parseMap(row);
+          return editorSheet("sheet", resolved, {
+            sheet: {
+              seq: row.seq,
+              name: row.name,
+              kind: row.kind,
+              courseSeq: row.course?.seq ?? null,
+              classSeq: row.class?.seq ?? null,
+              sectionIndex: row.sectionIndex,
+              setter: setterOf(row, resolved.layout.controls, new Map(allControls.map((c) => [c.id, publicControlId(c)])), row.kind === "setter" ? ((await setterUnassigned(ctx.db, ctx.event.id, { courseUuid: row.courseId }))[0]?.sites.map((s) => publicControlId(s)) ?? []) : []),
+              version: parsed.version,
+              windowCenter: parsed.windowCenter,
+              overrides: parsed.overrides,
+              objects: parsed.objects,
+              layout: parsed.layout,
+            },
+            template: row.template,
             courseSeq: row.course?.seq ?? null,
-            classSeq: row.class?.seq ?? null,
-            sectionIndex: row.sectionIndex,
-            setter: setterOf(row, resolved.layout.controls, new Map(allControls.map((c) => [c.id, publicControlId(c)])), row.kind === "setter" ? ((await setterUnassigned(ctx.db, ctx.event.id, { courseUuid: row.courseId }))[0]?.sites.map((s) => publicControlId(s)) ?? []) : []),
-            version: parsed.version,
-            windowCenter: parsed.windowCenter,
-            overrides: parsed.overrides,
-            objects: parsed.objects,
-            layout: parsed.layout,
-          },
-          template: row.template,
-          courseSeq: row.course?.seq ?? null,
-          classView,
-          variantKey,
-          sharedObjects: scopeIds ? shared.map((o) => pageObjectToWire(o, scopeIds)) : [],
-          windows,
+            classView,
+            variantKey,
+            sharedObjects: scopeIds ? shared.map((o) => pageObjectToWire(o, scopeIds)) : [],
+            windows,
+            mapScale: mapInfo?.scale ?? null,
+          });
+        }
+
+        const template = await ctx.db.mapTemplate.findFirst({ where: { eventId: ctx.event.id, seq: input.templateSeq } });
+        if (!template) throw new TRPCError({ code: "NOT_FOUND", message: "Map template not found" });
+        const previewCourse =
+          input.courseSeq === undefined
+            ? null
+            : await ctx.db.course.findFirst({ where: { eventId: ctx.event.id, seq: input.courseSeq, removed: false }, include: courseInclude });
+        if (input.courseSeq !== undefined && !previewCourse) throw new TRPCError({ code: "NOT_FOUND", message: "Course not found" });
+        const resolved = resolveSheet(
+          sheetInputForMapRow(
+            { name: template.name, kind: "course", overrides: {}, objects: [], windowCenter: null, template, course: previewCourse },
+            // A template's preview is no map: it draws no shared page object.
+            { ...rowCtx, pageObjects: undefined },
+          ),
+        );
+        return editorSheet("template", resolved, {
+          sheet: null,
+          template,
+          courseSeq: previewCourse?.seq ?? null,
+          windows: [resolved.layout.window],
           mapScale: mapInfo?.scale ?? null,
         });
-      }
-
-      const template = await ctx.db.mapTemplate.findFirst({ where: { eventId: ctx.event.id, seq: input.templateSeq } });
-      if (!template) throw new TRPCError({ code: "NOT_FOUND", message: "Map template not found" });
-      const previewCourse =
-        input.courseSeq === undefined
-          ? null
-          : await ctx.db.course.findFirst({ where: { eventId: ctx.event.id, seq: input.courseSeq, removed: false }, include: courseInclude });
-      if (input.courseSeq !== undefined && !previewCourse) throw new TRPCError({ code: "NOT_FOUND", message: "Course not found" });
-      const resolved = resolveSheet(
-        sheetInputForMapRow(
-          { name: template.name, kind: "course", overrides: {}, objects: [], windowCenter: null, template, course: previewCourse },
-          // A template's preview is no map: it draws no shared page object.
-          { ...rowCtx, pageObjects: undefined },
-        ),
-      );
-      return editorSheet("template", resolved, {
-        sheet: null,
-        template,
-        courseSeq: previewCourse?.seq ?? null,
-        windows: [resolved.layout.window],
-        mapScale: mapInfo?.scale ?? null,
       });
-    })),
+    }),
 
   get: coursesViewProcedure
     .input(z.object({ seq: z.number().int().positive() }))

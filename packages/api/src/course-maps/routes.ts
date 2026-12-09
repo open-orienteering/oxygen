@@ -8,7 +8,7 @@ import { type PinnedPrintSource, pinnedPrintSource } from "./pdf-page.js";
 import { PRINT_JOB_VERSION, type PrintGraphic, type PrintJob, type PrintJobGraphicMime, type PrintSheet } from "@oxygen/shared/print";
 import { printGate, rasteriseSvgInWorker, renderCoursePagesInWorker, resetPrintWorkers } from "./print-worker-host.js";
 import { GRAPHIC_MAX_INPUT_PIXELS, GRAPHIC_THUMB_PX, graphicPixelSize, parseRasterBox, parseRasterWindow, sheetGraphicIds, thumbBox, untrustedImageHeaders } from "./graphics.js";
-import { classesByCourse, loadCourseObjects } from "../course-objects.js";
+import { classesByCourse, readCourseObjects, withOutlines } from "../course-objects.js";
 import { inOneSnapshot, loadPageObjects } from "../page-objects.js";
 import { publicControlId } from "../control-id.js";
 import { setterUnassigned } from "./auto-sheets.js";
@@ -208,10 +208,9 @@ export async function selectPrintPages(db: Db, eventId: bigint, query: PrintQuer
   if (!copies) return pages;
 
   // copies=runners: a runner runs her own variant (`runner.course_id`, F6b), else her class's course.
-  const [groups, classes] = await Promise.all([
-    db.runner.groupBy({ by: ["courseId", "classId"], where: { eventId, removed: false }, _count: { _all: true } }),
-    db.class.findMany({ where: { eventId, removed: false }, select: { id: true, courseId: true } }),
-  ]);
+  // One after another: inside a print job's snapshot the client is a transaction, which has one connection.
+  const groups = await db.runner.groupBy({ by: ["courseId", "classId"], where: { eventId, removed: false }, _count: { _all: true } });
+  const classes = await db.class.findMany({ where: { eventId, removed: false }, select: { id: true, courseId: true } });
   const classCourse = new Map(classes.map((c) => [c.id, c.courseId]));
   const runnersOf = (courseId: string | null, classId: string | undefined) =>
     groups
@@ -365,7 +364,7 @@ export async function buildPrintJob(
 ): Promise<BuiltPrintJob> {
   // The sheets and what they draw in one snapshot: a share or an unshare that commits while the job is built
   // leaves its object on the page once (course-print.md §5 "Shared page objects").
-  const { pages, allControls, courseObjects, byCourse, pageObjects } = await inOneSnapshot(db, async (tx) => {
+  const { pages, allControls, storedObjects, byCourse, pageObjects } = await inOneSnapshot(db, async (tx) => {
     const pages = await selectPrintPages(tx, event.id, query);
     const allControls = await tx.control.findMany({
       where: { eventId: event.id, removed: false },
@@ -381,8 +380,10 @@ export async function buildPrintJob(
         description: true,
       },
     });
-    return { pages, allControls, courseObjects: await loadCourseObjects(tx, event.id), byCourse: await classesByCourse(tx, event.id), pageObjects: await loadPageObjects(tx, event.id) };
+    return { pages, allControls, storedObjects: await readCourseObjects(tx, event.id), byCourse: await classesByCourse(tx, event.id), pageObjects: await loadPageObjects(tx, event.id) };
   });
+  // Outside the snapshot: it may trace a graphic and store the outline (a write, and a wait for the print worker).
+  const courseObjects = await withOutlines(db, event.id, storedObjects);
   const rows = pages.map((p) => p.row);
   // Every event prints through the composer (docs/course-print.md §8.1).
   // No pin is a 400 "No base map uploaded"; a document whose colour stack

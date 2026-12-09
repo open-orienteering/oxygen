@@ -37,7 +37,11 @@ export async function loadPageObjects(db: Db, eventId: bigint): Promise<StoredPa
  * docs/bugfixes/shared-page-object-half-moved-read.md): `pageObject.share` and `unshare` move an object between
  * `course_maps` and `page_objects` in one transaction, and a venue box's refresh mirrors both in one, so a read
  * that takes the two tables in two statements can have the object twice or not at all. `read` runs in one
- * repeatable-read snapshot instead. A client that is a transaction already reads through it.
+ * repeatable-read snapshot instead. `read` only reads: a write in it could fail the snapshot's serialisation check,
+ * and nothing slow belongs under its time limit (a graphic's outline is traced outside, `withOutlines`).
+ *
+ * A client that is a transaction already reads through it, at that transaction's own isolation level: no caller
+ * passes one today, and one that does must have opened it at repeatable read to get the same guarantee.
  */
 export function inOneSnapshot<T>(db: Db, read: (tx: Prisma.TransactionClient) => Promise<T>): Promise<T> {
   if (!("$transaction" in db)) return read(db);

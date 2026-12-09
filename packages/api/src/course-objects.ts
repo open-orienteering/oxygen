@@ -70,16 +70,26 @@ export function detachedIfRemoved(o: StoredCourseObject, controls: ReadonlyMap<s
 }
 
 /**
- * The event's objects in draw order (`z`, then `seq`); one attached to a deleted control detached where it was drawn;
- * a knockout image with its graphic's outline (J19, `withOutlines`).
+ * The event's objects as stored, in draw order (`z`, then `seq`); one attached to a deleted control detached where
+ * it was drawn. No outlines: this reads only, so it can run inside a snapshot (`inOneSnapshot`); the caller adds
+ * the outlines with `withOutlines` on the process's own client.
  */
-export async function loadCourseObjects(db: Db, eventId: bigint): Promise<StoredCourseObject[]> {
+export async function readCourseObjects(db: Db, eventId: bigint): Promise<StoredCourseObject[]> {
   const rows = await db.courseObject.findMany({ where: { eventId }, orderBy: [{ z: "asc" }, { seq: "asc" }] });
-  const objects = await withOutlines(db, eventId, rows.flatMap((r) => storedObjectOf(r) ?? []));
+  const objects = rows.flatMap((r) => storedObjectOf(r) ?? []);
   // The controls only when something is attached (most events attach nothing).
   if (!objects.some((o) => o.attach)) return objects;
   const controls = await loadAttachControls(db, eventId);
   return objects.map((o) => detachedIfRemoved(o, controls));
+}
+
+/**
+ * The event's objects in draw order (`z`, then `seq`); one attached to a deleted control detached where it was drawn;
+ * a knockout image with its graphic's outline (J19, `withOutlines`). It may trace and store an outline, so it is
+ * never called inside a snapshot read.
+ */
+export async function loadCourseObjects(db: Db, eventId: bigint): Promise<StoredCourseObject[]> {
+  return withOutlines(db, eventId, await readCourseObjects(db, eventId));
 }
 
 /**
@@ -88,8 +98,12 @@ export async function loadCourseObjects(db: Db, eventId: bigint): Promise<Stored
  * copied since) is traced here once and stored — `[]` for a whole box. Only the event's own and club graphics are
  * read (a graphic of another event cuts by the box, as a missing one). Bytes that cannot be decoded are stored as `[]`
  * (the box, not read again); a print worker that fails or times out leaves NULL, tried again on the next load.
+ *
+ * It reads a graphic's bytes, may wait for the print worker and writes `graphics.outline`: `db` is the process's
+ * client, never a snapshot's transaction, which passes `trace: false` and takes the stored outlines only (a second tracer that commits first would fail the snapshot's store, and
+ * a trace can outlive its time limit; docs/bugfixes/shared-page-object-half-moved-read.md).
  */
-export async function withOutlines<O extends StoredCourseObject>(db: Db, eventId: bigint, objects: O[]): Promise<O[]> {
+export async function withOutlines<O extends StoredCourseObject>(db: Db, eventId: bigint, objects: O[], { trace = true }: { trace?: boolean } = {}): Promise<O[]> {
   const ids = [...new Set(objects.flatMap((o) => (o.kind === "image" && o.props.knockout ? [o.props.graphicId] : [])))];
   if (ids.length === 0) return objects;
   const rows = await db.graphic.findMany({
@@ -101,6 +115,8 @@ export async function withOutlines<O extends StoredCourseObject>(db: Db, eventId
     const parsed = r.outline == null ? null : outlineSchema.safeParse(r.outline);
     let outline: course.GraphicOutline | null = parsed?.success ? parsed.data : null;
     if (outline === null) {
+      // A snapshot read takes the stored outlines only; this one is cut by its box until the next load traces it.
+      if (!trace) continue;
       const held = await db.graphic.findUnique({ where: { id: r.id }, select: { data: true } });
       if (!held) continue;
       try {
@@ -119,6 +135,15 @@ export async function withOutlines<O extends StoredCourseObject>(db: Db, eventId
   }
   if (outlines.size === 0) return objects;
   return objects.map((o) => (o.kind === "image" && o.props.knockout && outlines.has(o.props.graphicId) ? { ...o, outline: outlines.get(o.props.graphicId) } : o));
+}
+
+/**
+ * Traces and stores the outline of every knockout image of the event that has none yet, ahead of a snapshot read
+ * that takes them with `trace: false`. One small read when the event has no image objects, the usual case.
+ */
+export async function traceOutlines(db: Db, eventId: bigint): Promise<void> {
+  const rows = await db.courseObject.findMany({ where: { eventId, kind: "image" } });
+  await withOutlines(db, eventId, rows.flatMap((r) => storedObjectOf(r) ?? []));
 }
 
 /** Public ids ↔ UUIDs of the event's courses and classes. */

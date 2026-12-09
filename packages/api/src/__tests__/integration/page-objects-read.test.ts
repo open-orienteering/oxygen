@@ -8,11 +8,29 @@
  * `page-objects.test.ts` does for the print job; it wraps `loadPageObjects` instead and commits the write around it.
  */
 import { afterAll, afterEach, beforeAll, describe, expect, it, vi } from "vitest";
+import sharp from "sharp";
 import { type CourseMapObject, defaultMapAppearance } from "@oxygen/shared";
+import { Prisma } from "../../generated/prisma/client.js";
 import { createTestEvent, disconnect, type TestEventContext } from "../helpers/test-db.js";
 import { makeCaller } from "../helpers/caller.js";
 
-const hook = vi.hoisted(() => ({ before: null as null | (() => Promise<unknown>), after: null as null | (() => Promise<unknown>) }));
+const hook = vi.hoisted(() => ({
+  before: null as null | (() => Promise<unknown>),
+  after: null as null | (() => Promise<unknown>),
+  /** Run while a graphic's outline is traced. */
+  tracing: null as null | (() => Promise<unknown>),
+}));
+
+vi.mock("../../course-maps/graphics.js", async (importOriginal) => {
+  const real = await importOriginal<typeof import("../../course-maps/graphics.js")>();
+  const graphicOutline: typeof real.graphicOutline = async (...args) => {
+    const { tracing } = hook;
+    hook.tracing = null;
+    await tracing?.();
+    return real.graphicOutline(...args);
+  };
+  return { ...real, graphicOutline };
+});
 
 vi.mock("../../page-objects.js", async (importOriginal) => {
   const real = await importOriginal<typeof import("../../page-objects.js")>();
@@ -105,4 +123,34 @@ describe("a read while a share or an unshare commits has the object once (K6a)",
       expect(hook.after).toBeNull();
     });
   }
+});
+
+describe("a read stores a traced outline outside its snapshot (K6a)", () => {
+  afterEach(() => {
+    hook.tracing = null;
+  });
+
+  it("courseMap.resolveSheet: another request stores the outline while this one traces it, and the read answers", async () => {
+    // A 40 × 40 PNG: an opaque square on a transparent canvas, drawn as a knockout image on every course.
+    const rgba = Buffer.alloc(40 * 40 * 4);
+    for (let y = 10; y < 30; y++) for (let x = 10; x < 30; x++) rgba.set([200, 0, 0, 255], (y * 40 + x) * 4);
+    const png = await sharp(rgba, { raw: { width: 40, height: 40, channels: 4 } }).png().toBuffer();
+    const g = await caller.graphics.upload({ name: "k6a-outline.png", scope: "event", fileDataBase64: png.toString("base64") });
+    await caller.courseObject.create({ kind: "image", geometry: [{ x: -80, y: 0 }, { x: -72, y: 8 }], props: { graphicId: g.id, knockout: true }, scope: { all: true } });
+    const id = BigInt(g.id);
+    await ctx.db.graphic.update({ where: { id }, data: { outline: Prisma.DbNull } });
+
+    // The other request's store commits while this read is tracing: inside a repeatable-read snapshot the
+    // read's own store would then fail its serialisation check, and the read with it.
+    let stored = false;
+    hook.tracing = async () => {
+      await ctx.db.graphic.update({ where: { id }, data: { outline: [] } });
+      stored = true;
+    };
+    const sheet = await caller.courseMap.resolveSheet({ seq: map });
+    expect(stored).toBe(true);
+    expect(sheet.page.objects.filter((o) => o.id === "own")).toHaveLength(1);
+    // The read's own trace is what is stored last.
+    expect((await ctx.db.graphic.findUniqueOrThrow({ where: { id } })).outline).toEqual([[0.25, 0.25, 0.25, 0.75, 0.75, 0.75, 0.75, 0.25]]);
+  });
 });
