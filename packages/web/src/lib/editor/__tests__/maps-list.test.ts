@@ -49,6 +49,17 @@ describe("Layout mode's Maps list (course-layout.md §2; K1)", () => {
     expect(entries.every((e) => e.kind === "course")).toBe(true);
   });
 
+  it("an old class row (K14) is marked frozen wherever it lands; no other entry is", () => {
+    const rows = [row(1, "course", 1), row(2, "course", 1, { class: { seq: 7 }, name: "H21" }), row(3, "course", 99, { class: { seq: 8 }, name: "Stray" }), row(4, "all_controls", null)];
+    const groups = mapsListOf(rows, [{ id: 1, name: "Blå" }]);
+    expect(flatEntries(groups).map((e) => [e.key, e.kind, e.frozen])).toEqual([
+      ["course:1", "course", false],
+      ["sheet:2", "class", true],
+      ["all-controls", "all-controls", false],
+      ["sheet:3", "other", true],
+    ]);
+  });
+
   it("a course's entry is its first own sheet with a template; the others are nested: own sheets, class sheets, variant courses' sheets", () => {
     const [long, short, relay] = groups[0].entries;
     expect(long.children.map((e) => [e.key, e.kind, e.label, e.course])).toEqual([

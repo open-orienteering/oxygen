@@ -9,10 +9,11 @@
  * - `course=<seq>` — the selected course;
  * - `mode=layout|field|map` — absent is Course (a phone with no `mode` opens Field,
  *   so a phone in Course mode writes `mode=course`; Layout and Map are not phone modes);
- * - `view=all|class|variant|all-variations` — absent is Course view, with
- *   `class=<seq>` (Class view) and `variant=<key>` (Variant view; also the
- *   variant Class view and Layout draw, F8); Layout has no view (K1), so
- *   neither `view` nor `class` is written with `mode=layout`;
+ * - `view=all|variant|all-variations` — absent is Course view, with
+ *   `variant=<key>` (Variant view; also the variant Layout draws, F8);
+ *   Layout has no view (K1), so no `view` is written with `mode=layout`.
+ *   `view=class&class=<seq>` was Class view (gone with K14): an old link
+ *   opens Course view of its course and both params are dropped;
  * - `sheet=<seq>` / `template=<seq>` — Layout mode's shown map (the sheet of
  *   its Maps-list entry) or template.
  *
@@ -34,7 +35,6 @@ export interface EditorUrlState {
   /** null: no `mode` in the URL (the device's initial mode). */
   mode: EditorMode | null;
   view: EditorView;
-  classSeq: number | null;
   variantKey: string | null;
   /** Layout mode's sheet or template; null outside Layout or when Layout shows its default. */
   layout: { sheet: number } | { template: number } | null;
@@ -52,11 +52,11 @@ export interface ParsedEditorUrl extends EditorUrlState {
   layoutAllControls: boolean;
 }
 
-/** Every query param the editor owns; others are left as they are. */
+/** Every query param the editor owns; others are left as they are. `class` was Class view's (gone with K14): still owned, so an old link's is dropped. */
 export const EDITOR_URL_PARAMS = ["course", "mode", "view", "class", "variant", "sheet", "template", "control"] as const;
 
 const MODES: readonly EditorMode[] = ["course", "layout", "field", "map"];
-const VIEWS: readonly EditorView[] = ["course", "all", "class", "variant", "all-variations"];
+const VIEWS: readonly EditorView[] = ["course", "all", "variant", "all-variations"];
 /** A variant key (`AC`, `ABA`): its groups' labels; the course's variant list decides whether it is one. */
 const VARIANT_KEY = /^\S{1,64}$/;
 
@@ -93,17 +93,10 @@ export function parseEditorUrl(search: URLSearchParams | string): ParsedEditorUr
     else invalid.push("view");
   }
 
-  // Class view needs its class; a class without Class view is not one.
-  let classSeq = int("class");
-  if (view === "class" && classSeq === null) {
-    view = "course";
-    if (!invalid.includes("view")) invalid.push("view");
-  } else if (view !== "class" && classSeq !== null) {
-    classSeq = null;
-    invalid.push("class");
-  }
+  // An old Class view link (`view=class&class=<seq>`, K14): Course view of its course, both params dropped.
+  if (q.get("class") !== null) invalid.push("class");
 
-  // Variant view needs its key; Class view and Layout may carry one (F8); elsewhere it is not one.
+  // Variant view needs its key; Layout may carry one (F8); elsewhere it is not one.
   const rawVariant = q.get("variant");
   let variantKey: string | null = null;
   if (rawVariant !== null) {
@@ -113,7 +106,7 @@ export function parseEditorUrl(search: URLSearchParams | string): ParsedEditorUr
   if (view === "variant" && variantKey === null) {
     view = "course";
     if (!invalid.includes("view")) invalid.push("view");
-  } else if (variantKey !== null && view !== "variant" && view !== "class" && mode !== "layout") {
+  } else if (variantKey !== null && view !== "variant" && mode !== "layout") {
     variantKey = null;
     invalid.push("variant");
   }
@@ -131,13 +124,13 @@ export function parseEditorUrl(search: URLSearchParams | string): ParsedEditorUr
     if (template !== null) invalid.push("template");
   }
 
-  return { course, mode, view, classSeq, variantKey, layout, control, invalid, layoutAllControls: mode === "layout" && view === "all" && layout === null };
+  return { course, mode, view, variantKey, layout, control, invalid, layoutAllControls: mode === "layout" && view === "all" && layout === null };
 }
 
 /** How the page writes: on a phone Course mode is not the default; a variant key that is the first is (F8). */
 export interface EditorSearchOptions {
   phone?: boolean;
-  /** The selected course's first variant key: Class view's and Layout's default, omitted. */
+  /** The selected course's first variant key: Layout's default, omitted. */
   firstVariant?: string | null;
 }
 
@@ -153,8 +146,7 @@ export function editorSearchFor(s: EditorUrlState, keep?: URLSearchParams | stri
   // Layout has no view (K1): its Maps list chooses the map, which is `sheet=`.
   const view = s.mode === "layout" ? "course" : s.view;
   if (view !== "course") q.set("view", view);
-  if (view === "class" && s.classSeq !== null) q.set("class", String(s.classSeq));
-  if (s.variantKey !== null && (view === "variant" || ((view === "class" || s.mode === "layout") && s.variantKey !== opts.firstVariant))) {
+  if (s.variantKey !== null && (view === "variant" || (s.mode === "layout" && s.variantKey !== opts.firstVariant))) {
     q.set("variant", s.variantKey);
   }
   if (s.mode === "layout" && s.layout) {

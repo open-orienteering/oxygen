@@ -103,6 +103,8 @@ export interface LayoutBindingContext {
   snapping: boolean;
   /** The line above the paper (K1, §2): paper · orientation · scale, a template's name first. */
   paperLine?: string;
+  /** An old class row (K14, §6 "Old class rows"): the page is drawn and nothing on it is selected, moved or placed. */
+  readOnly?: boolean;
   /** An image corner drag keeps the ratio while on; Shift inverts it (J8; live during the drag, J9). */
   aspectLock?: boolean;
   /** The image in crop mode (J9): its edges crop, its corners and knob are hidden. */
@@ -246,6 +248,12 @@ const tolerance = (p: ToolPointer, g: SheetGeometry) => HANDLE_PX * p.mmPerPx * 
 
 export function layoutBinding(c: LayoutBindingContext): EditorToolBinding {
   const g = c.geometry;
+  if (c.readOnly) {
+    // The sheet and the block's place (tests and the canvas mirror read it); no handler, so a drag pans.
+    const shapes: ToolShape[] = [...sheetShapes(g, false, c.paperLine)];
+    if (c.block) shapes.push({ kind: "line", points: rectInView(c.block, g), closed: true, color: "transparent", widthPx: 0, testId: "editor-layout-description" });
+    return { exclusive: true, shapes };
+  }
   const sel = c.selection;
   const sharedRow = sel?.kind === "shared" ? c.shared?.find((r) => r.id === sel.id) ?? null : null;
   const selected = sel?.kind === "object" ? c.editable.find((o) => o.id === sel.id) ?? null : sharedRow?.object ?? null;

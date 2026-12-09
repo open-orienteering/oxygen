@@ -885,6 +885,7 @@ lines drawn by the library; images DeviceRGB in `cmyk`.
 | `print/__tests__/prepared-document.test.ts` (G13) | `prepareDocument`: decode once per key, the last two kept, a concurrent decode shared, a failed one forgotten; `objectsNear` by extent plus margin |
 | `packages/shared/src/__tests__/sheet-rows.test.ts` (G13) | §4.6, §5 (G13): print rows per class, variant and setter sheet |
 | `sheet-rows.test.ts` "shared page objects: scope, paper, order" and `resolve-sheet.test.ts` "shared page objects on the sheet" (K5a) | §5 "Shared page objects": the scope table by kind of map; never a class's map, a course's setter map or a row without its ids; same paper only, a legacy row's key from its template and a flat row's from its layout; order by `z` then `id`, below own objects and above a legacy row's template objects; the sheet unchanged without objects in scope; one shared `{course}` text filled per map; a variant's page and a class's print of a course map (another paper for a class's template: none); the document's objects stay the map's own |
+| `sheet-rows.test.ts` "old class rows (K14)"; `packages/api/src/__tests__/integration/auto-templates.test.ts` "maps.pdf?classes=" (K14) | §4.6, §5 "Printing a class" after K14: `isFrozenMapRow`; a class prints its old rows of the course it runs as they are, else its course's sheets with the header narrowed (a stored override applied on a legacy course row only); `copies=runners`; `courses=` and the unfiltered export leave an old row out, `maps=` prints it |
 | `sheet-rows.test.ts` "the read rule: a flat row is read from its own layout" (K4a) | §5 "The read rule": NULL and absent are legacy; a row made flat resolves to the sheet it had (a course sheet, a part, the all-controls sheet, a setter map with names from `props`); a flat row reads neither template nor legacy columns and needs no template, a legacy row without one throws; an unparsable layout throws; `storedLayoutOf` / `layoutTemplateSource`; `rowForClass` on a flat row |
 | `packages/shared/src/__tests__/resolve-sheet.test.ts` (in the API as `course-print-sheet.test.ts` until G13) | `resolveSheet`: paper / frame / window / tilt, structure and roles, unique sites, label offsets, extras, authored gaps from the structure only (start and finish rows, no GeoJSON, E6), description block / hidden, all-controls, free order, the event's auto cuts off on the view options (D17); "part sheets of a map exchange" (§5.2): the exchange a `map_exchange` site, each part's drawn sites and numbers through the course layer |
 | `packages/shared/src/__tests__/resolve-layout.test.ts` "course sites", "layoutCourseEnds" (E6; the API's `course-map-layout.test.ts` until G13) | §5.2 (E6): course sites and ends from the structure |
@@ -1456,7 +1457,8 @@ device cannot compose). In order:
    variants and their runners from `course.variantList` — each class and
    each sheet of `courseMap.list`; the map entries that are not disabled,
    deduplicated by normalised query. So *This sheet*, *This course*, each
-   variant, *All variations*, *One map per runner*, *This class*, *All
+   variant, *All variations*, *One map per runner*, each class's entry
+   (*Class <name>*, K14), *All
    courses*, *All controls* and *Setter maps* all compose offline, and
    the set cannot drift from the menu.
 3. Each query's job (`GET print-job<query>`, four at a time). A 2xx job

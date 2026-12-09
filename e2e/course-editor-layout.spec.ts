@@ -13,6 +13,7 @@ import { expect, test, type Locator, type Page } from "@playwright/test";
 import { reseed } from "./helpers/reseed";
 import { analysePdf, canvasColourAt, cleanup, clickMap, drag, dragHold, editorReady, geometryOf, inkIn, nameIdOf, openEditor, pageToPaperOf, paperToPageOf, printed, probeTemplate, toPage, toPaper, trpcCall, viewCentre, viewSettled, statsRow, type Frame } from "./helpers/editor";
 import { migrateLegacySheetObjects } from "./helpers/legacy-objects";
+import { markOldClassRow } from "./helpers/old-class-row";
 import { waitForTrpc } from "./helpers/trpc";
 import { type Pt, desktopOnly, courseIdByName, entry, entryOfSheet, listRows, rootCourses } from "./helpers/course-editor-spec";
 
@@ -646,7 +647,7 @@ test.describe("Course editor layout (docs/course-layout.md)", () => {
 test.describe("Course editor auto templates (docs/course-layout.md §5–§7)", () => {
   desktopOnly();
 
-  test("Export ▾ makes a course's first sheet; a class scale gets a class sheet and Class view; an extra template and a move back", async ({ page }) => {
+  test("Export ▾ makes a course's first sheet and lists the course's classes; no class scale, class sheet or Class view (K14); an extra template and a move back", async ({ page }) => {
     await openEditor(page);
     // A course with classes and no sheet yet.
     const courses = await trpcCall<{ id: number; name: string }[]>("course.list", undefined, false);
@@ -677,23 +678,25 @@ test.describe("Course editor auto templates (docs/course-layout.md §5–§7)", 
     await expect(badge).toHaveAttribute("data-auto-key", /^A4-(portrait|landscape)-\d+$/);
     expect(await statsRow(page, "sheet", "key")).toMatch(/^1:\d+ A4 /);
 
-    // A class prints at 1:15000: its class sheet appears.
-    const overridden = waitForTrpc(page, "layout.setClassOverride");
-    await page.getByTestId(`editor-layout-class-scale-${cls!.seq}`).fill("15000");
-    await page.getByTestId(`editor-layout-class-scale-${cls!.seq}`).press("Enter");
-    await overridden;
-    await expect(page.getByTestId(`editor-layout-class-${cls!.seq}`)).toHaveAttribute("data-sheets", "1");
+    // K14: no Classes section, so no class scale and no class sheet.
+    await expect(page.getByTestId("editor-layout-classes")).toHaveCount(0);
+    await expect(page.getByTestId(`editor-layout-class-scale-${cls!.seq}`)).toHaveCount(0);
 
-    // Class view in Course mode: the course as the class prints it.
+    // Course mode has no Class view; Export ▾ lists the course's classes instead, and a class prints its course's map
+    // with the class named (one page, the course's sheet; no class row is made for it).
     await page.getByTestId("editor-mode-course").click();
-    await page.getByTestId("editor-view-class").selectOption(String(cls!.seq));
-    await expect.poll(() => statsRow(page, "sheet", "key"), { timeout: 15_000 }).toMatch(/^1:15000 A4 /);
+    await expect(page.getByTestId("editor-view-course")).toBeVisible();
+    await expect(page.getByTestId("editor-view-class")).toHaveCount(0);
     await page.getByTestId("editor-export").click();
-    const [classDownload] = await Promise.all([page.waitForEvent("download"), page.getByTestId("editor-export-class").click()]);
+    await expect(page.getByTestId("editor-export-class")).toHaveCount(0);
+    const classEntry = page.getByTestId(`editor-export-class-${cls!.seq}`);
+    await expect(classEntry).toHaveText(`Class ${cls!.name} (PDF)`);
+    const [classDownload] = await Promise.all([page.waitForEvent("download"), classEntry.click()]);
     expect(classDownload.suggestedFilename()).toMatch(/\.pdf$/);
+    expect((await analysePdf(await readFile((await classDownload.path())!))).pages).toBe(1);
+    expect((await trpcCall<{ courseId: number | null; class: unknown }[]>("courseMap.list", undefined, false)).filter((r) => r.courseId === course!.id && r.class !== null)).toEqual([]);
 
-    // Back in Course view, Layout: an extra template takes the course; its row moves it back to the auto template.
-    await page.getByTestId("editor-view-course").click();
+    // Layout again: an extra template takes the course; its row moves it back to the auto template.
     await page.getByTestId("editor-mode-layout").click();
     await expect(page.getByTestId("editor-layout-scope")).toHaveAttribute("data-sheet", String(own[0].seq), { timeout: 30_000 });
     const duplicated = waitForTrpc(page, "mapTemplate.applyToCourses");
@@ -1129,7 +1132,7 @@ test.describe("K1: the Maps list", () => {
     await openEditor(page);
     const nameId = nameIdOf(page);
     const f = await fixture();
-    // A class printed at its own scale: its class map (docs/course-layout.md §6), of a course that has a sheet.
+    // An old class row (docs/course-layout.md §6 "Old class rows", K14), of a course that has a sheet of its own too.
     let withClass: { id: number } | null = null;
     let cls: { seq: number } | null = null;
     for (const c of await rootCourses()) {
@@ -1138,7 +1141,7 @@ test.describe("K1: the Maps list", () => {
     }
     expect(cls, "a fixture course with a class").not.toBeNull();
     if (!(await listRows()).some((r) => r.kind === "course" && r.courseId === withClass!.id && r.class === null)) await f.sheet({ kind: "course", courseId: withClass!.id });
-    await trpcCall("layout.setClassOverride", { classId: cls!.seq, printScale: 15000 });
+    await markOldClassRow(nameId, await f.sheet({ kind: "course", courseId: withClass!.id, name: "Old class layout" }), cls!.seq);
     try {
       await page.goto(`/${nameId}/course-editor?course=${f.a.id}&mode=layout`);
       await editorReady(page);
@@ -1180,12 +1183,12 @@ test.describe("K1: the Maps list", () => {
       await entry(page, `course:${f.b.id}`).click();
       await expectShown(page, entry(page, `course:${f.b.id}`));
 
-      // A class map is indented under its course, and gives way too.
+      // An old class row is indented under its course, tagged as one, and gives way too.
       const classEntry = page.locator(`[data-testid="editor-maps-entry"][data-kind="class"][data-course="${withClass!.id}"]`).first();
       await classEntry.click();
       await expectShown(page, classEntry);
       await expect.poll(() => new URL(page.url()).searchParams.get("course")).toBe(String(withClass!.id));
-      await expect(page.getByTestId("editor-layout-class-open-" + cls!.seq)).toHaveCount(0);
+      await expect(classEntry.getByTestId("editor-maps-entry-tag")).toHaveText("old class layout");
       await page.getByTestId("editor-mode-course").click();
       await page.getByTestId("editor-course-picker").selectOption(String(f.b.id));
       await page.getByTestId("editor-mode-layout").click();
@@ -1195,7 +1198,6 @@ test.describe("K1: the Maps list", () => {
       await entry(page, `course:${f.a.id}`).click();
       await expectShown(page, entry(page, `course:${f.a.id}`));
     } finally {
-      await cleanup("layout.setClassOverride", { classId: cls!.seq, printScale: null });
       for (const r of await listRows()) if (r.class !== null && r.courseId === withClass!.id) await cleanup("courseMap.delete", { id: r.seq });
       await f.drop();
     }
@@ -1684,7 +1686,7 @@ test.describe("K3: docked rail and panel", () => {
     }
   });
 
-  /** A fixture course some class runs, with a sheet (made on the fixture's template when it has none): its map shows *Classes*. */
+  /** A fixture course some class runs, with a sheet (made on the fixture's template when it has none). Its map has no *Classes* section since K14. */
   async function classCourse(f: { sheet: (input: Record<string, unknown>) => Promise<number> }): Promise<{ id: number }> {
     for (const c of await rootCourses()) {
       const classes = await trpcCall<{ seq: number }[]>("layout.classOverrides", { courseId: c.id }, false);
@@ -1714,8 +1716,9 @@ test.describe("K3: docked rail and panel", () => {
       await page.goto(`/${nameId}/course-editor?course=${shown.id}&mode=layout`);
       await editorReady(page);
       await expect(page.getByTestId("editor-layout-scope")).toHaveAttribute("data-scope", "sheet", { timeout: 30_000 });
-      // A course's map: the five, then Classes and Setter maps as before.
-      await expect.poll(() => sections(page)).toEqual([...FIVE, "editor-layout-classes", "editor-layout-setter"]);
+      // A course's map: the five, then Setter maps. No Classes section, also for a course with classes (K14).
+      await expect.poll(() => sections(page)).toEqual([...FIVE, "editor-layout-setter"]);
+      await expect(page.getByTestId("editor-layout-classes")).toHaveCount(0);
       for (const [id, text] of [[FIVE[0], "Paper"], [FIVE[1], "Template"], [FIVE[2], "Control description"], [FIVE[3], "Selection"], [FIVE[4], "On this page"]] as const) {
         await expect(title(page, id)).toContainText(text);
       }
@@ -1771,9 +1774,8 @@ test.describe("K3: docked rail and panel", () => {
       await page.goto(`/${nameId}/course-editor?course=${shown.id}&mode=layout`);
       await editorReady(page);
       await expect(page.getByTestId("editor-layout-scope")).toHaveAttribute("data-scope", "sheet", { timeout: 30_000 });
-      await closed([...FIVE, "editor-layout-classes"]);
+      await closed(FIVE);
       // No sentence of explanation stands in the panel: the frame's hint is under Selection's button even with the frame selected.
-      await expect(panel).not.toContainText("A class may print");
       const frame = await pageToPaperOf(page, { x: 8, y: 8, width: 194, height: 281 });
       await clickMap(page, await toPage(page, frame({ x: 100, y: 150 })));
       await expect(page.getByTestId("editor-layout-selected")).toHaveAttribute("data-kind", "frame");
@@ -1802,7 +1804,7 @@ test.describe("K3: docked rail and panel", () => {
       await page.reload();
       await editorReady(page);
       await expect(page.getByTestId("editor-layout-scope")).toHaveAttribute("data-scope", "sheet", { timeout: 30_000 });
-      await closed([...FIVE, "editor-layout-classes"]);
+      await closed(FIVE);
 
       // The template's view: "Previewed with …" is under Paper's button.
       await page.getByTestId("editor-layout-edit-template").click();
@@ -1934,6 +1936,99 @@ test.describe("K3: docked rail and panel", () => {
       await clearOfPage();
       expect((await boxOf(page, "map-viewer")).width).toBeGreaterThanOrEqual(288);
     } finally {
+      await f.drop();
+    }
+  });
+});
+
+test.describe("K14: old class rows (docs/course-layout.md §6)", () => {
+  desktopOnly();
+
+  test("an old class row is tagged in the Maps list, shown read-only with Paper alone, prints for its class, and is deleted", async ({ page }) => {
+    await openEditor(page);
+    const nameId = nameIdOf(page);
+    const f = await fixture();
+    // A course some class runs, with a sheet of its own, and a second sheet that is the class's old row.
+    let course: { id: number } | null = null;
+    let cls: { seq: number; name: string } | null = null;
+    for (const c of await rootCourses()) {
+      const classes = await trpcCall<{ seq: number; name: string }[]>("layout.classOverrides", { courseId: c.id }, false);
+      if (classes.length) { course = c; cls = classes[0]; break; }
+    }
+    expect(cls, "a fixture course with a class").not.toBeNull();
+    if (!(await listRows()).some((r) => r.kind === "course" && r.courseId === course!.id && r.class === null && r.templateId !== null)) await f.sheet({ kind: "course", courseId: course!.id });
+    const text = { id: "k14-text", kind: "text", anchor: "page", x: 60, y: 120, text: "Old class text", fontSizeMm: 8, color: "#000000" };
+    const old = await f.sheet({ kind: "course", courseId: course!.id, name: "Old class layout", objects: [text] });
+    await markOldClassRow(nameId, old, cls!.seq);
+    const stored = async () => JSON.stringify(await trpcCall("courseMap.get", { seq: old }, false));
+    const before = await stored();
+    const writes: string[] = [];
+    page.on("request", (r) => { if (r.method() === "POST" && /\/trpc\/(courseMap\.(saveLayout|update)|pageObject\.)/.test(r.url())) writes.push(r.url()); });
+    try {
+      await page.goto(`/${nameId}/course-editor?course=${course!.id}&mode=layout&sheet=${old}`);
+      await editorReady(page);
+      const scope = page.getByTestId("editor-layout-scope");
+      await expect(scope).toHaveAttribute("data-sheet", String(old), { timeout: 30_000 });
+      await expect(scope).toHaveAttribute("data-frozen", "true");
+
+      // The list: under its course, tagged; the course's own entry has no tag.
+      const row = entryOfSheet(page, old);
+      await expect(row).toHaveAttribute("data-kind", "class");
+      await expect(row).toHaveAttribute("aria-current", "true");
+      await expect(row.getByTestId("editor-maps-entry-tag")).toHaveText("old class layout");
+      await expect(entry(page, `course:${course!.id}`).getByTestId("editor-maps-entry-tag")).toHaveCount(0);
+
+      // The panel: Paper alone, saying what the row is; no name, scale, template, block, selection or setter section.
+      const sections = await page.getByTestId("editor-layout-panel").getByTestId("editor-inspector")
+        .evaluate((el) => [...el.querySelectorAll("section[data-testid]")].filter((x) => !x.parentElement?.closest("section")).map((x) => x.getAttribute("data-testid")));
+      expect(sections).toEqual(["editor-layout-sheet"]);
+      await expect(page.getByTestId("editor-layout-frozen")).toContainText("Old class layout");
+      await expect(page.getByTestId("editor-layout-sheet-toggle")).toContainText("A4");
+      for (const id of ["editor-layout-sheet-name", "editor-layout-print-scale", "editor-layout-add-sheet", "editor-layout-edit-template", "editor-layout-classes"]) {
+        await expect(page.getByTestId(id), id).toHaveCount(0);
+      }
+      // The explanation is behind the section's info button, not in the panel.
+      await expect(page.getByTestId("editor-layout-sheet-info")).toHaveAttribute("aria-expanded", "false");
+
+      // The rail: every tool and the grid are off; the keys arm nothing.
+      for (const key of ["V", "T", "I", "R", "P"]) await expect(page.getByTestId(`editor-layout-tool-${key}`)).toBeDisabled();
+      await expect(page.getByTestId("editor-snapping")).toBeDisabled();
+      await page.keyboard.press("t");
+      await expect(page.getByTestId("editor-layout-tool-T")).toHaveAttribute("aria-pressed", "false");
+
+      // The page: a click places nothing, a drag on the row's text moves nothing, Delete removes nothing.
+      const paper = await pageToPaperOf(page, { x: 8, y: 8, width: 194, height: 281 });
+      const at = await toPage(page, paper({ x: 62, y: 118 }));
+      await clickMap(page, at);
+      await drag(page, at, { x: at.x + 60, y: at.y + 40 });
+      await page.keyboard.press("Delete");
+      await page.keyboard.press("Control+v");
+      await viewSettled(page);
+      expect(writes).toEqual([]);
+      expect(await stored()).toBe(before);
+
+      // It prints: *This sheet*, and its class's entry (the class runs this course, so its old row is its map).
+      for (const id of ["editor-export-sheet", `editor-export-class-${cls!.seq}`]) {
+        await page.getByTestId("editor-export").click();
+        const [download] = await Promise.all([page.waitForEvent("download"), page.getByTestId(id).click()]);
+        expect((await analysePdf(await readFile((await download.path())!))).pages, id).toBe(1);
+      }
+      const job = await page.request.get(`/api/maps/${nameId}/print-job?classes=${cls!.seq}`);
+      expect(job.ok()).toBe(true);
+      expect(await job.text()).toContain("Old class text");
+
+      // Delete: the row goes, Layout shows the course's own map, and the class prints its course's map again.
+      page.once("dialog", (d) => void d.accept());
+      const deleted = waitForTrpc(page, "courseMap.delete");
+      await page.getByTestId("editor-layout-delete-sheet").click();
+      await deleted;
+      await expect(entryOfSheet(page, old)).toHaveCount(0);
+      await expect(entry(page, `course:${course!.id}`)).toHaveAttribute("aria-current", "true");
+      await expect(scope).not.toHaveAttribute("data-frozen", "true");
+      await expect(page.getByTestId("editor-layout-sheet-name")).toHaveCount(1);
+      expect((await listRows()).some((r) => r.class !== null && r.courseId === course!.id)).toBe(false);
+    } finally {
+      await cleanup("courseMap.delete", { id: old });
       await f.drop();
     }
   });

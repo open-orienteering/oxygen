@@ -44,7 +44,7 @@ import { ALL_CONTROLS_KEY, canvasViewOf, entryOf, entryOfSheet, keptPick, mapsLi
 import { LAYOUT_KEYS, layoutBinding, type LayoutChange, type LayoutGesture, type LayoutSelection, type LayoutTarget, type LayoutTool, type PlaceKind } from "../layout/bindings";
 import { LayoutInspector } from "../layout/LayoutInspector";
 import { GraphicsSection, LayoutRail } from "../layout/LayoutRail";
-import { ClassOverridesSection, ClubTemplatesSection, TemplateKeySection } from "../layout/KeySections";
+import { ClubTemplatesSection, TemplateKeySection } from "../layout/KeySections";
 import { NoSheetActions, SheetActions, TemplateActions } from "../layout/SheetActions";
 import { SetterSection } from "../layout/SetterSection";
 import { useCapabilities } from "../../../context/CapabilitiesContext";
@@ -183,6 +183,8 @@ export function useLayoutMode(a: LayoutModeArgs): LayoutMode {
   const key = input ? JSON.stringify(input) : "";
   const query = trpc.courseMap.resolveSheet.useQuery(input ?? { seq: 1 }, { enabled: a.enabled && !!input });
   const data: EditorSheet | null = input && query.data ? query.data : null;
+  /** An old class row (K14, docs/course-layout.md §6 "Old class rows"): shown, printed and deleted, never changed. */
+  const frozen = data?.scope === "sheet" && data.sheet?.classSeq != null;
 
   // ─── The snapshot: stored, the last write until the refetch has it, a drag's preview ──
   // `seq`: the gesture (or undo step) the snapshot is from; a write's reply never replaces a newer gesture's (CRS-053).
@@ -332,7 +334,7 @@ export function useLayoutMode(a: LayoutModeArgs): LayoutMode {
   const { run, record } = a;
   /** One gesture: the whole snapshot written, one undo entry writing back the one it replaced. */
   const commit = useCallback(async (next: LayoutSnapshot) => {
-    if (!writeTarget || !stored || movingRef.current || moves !== movesRef.current) return;
+    if (!writeTarget || !stored || frozen || movingRef.current || moves !== movesRef.current) return;
     const prev = stored, w = writeTarget, since = storedSince;
     const seq = ++localSeq.current;
     setLocal({ key: w.key, snap: next, at: Number.POSITIVE_INFINITY, seq, since });
@@ -341,7 +343,7 @@ export function useLayoutMode(a: LayoutModeArgs): LayoutMode {
     if ((await run(first)) === undefined) { setLocal((l) => (l?.seq === seq ? null : l)); return; }
     const redo = () => save(w, next);
     record(() => save(w, prev), redo, first);
-  }, [writeTarget, stored, storedSince, save, run, record, moves]);
+  }, [writeTarget, stored, storedSince, save, run, record, moves, frozen]);
 
   const apply = useCallback((s: LayoutSnapshot, c: LayoutChange): LayoutSnapshot => {
     let next = s;
@@ -374,7 +376,7 @@ export function useLayoutMode(a: LayoutModeArgs): LayoutMode {
   /** One gesture on a shared object: its body written, one undo entry writing back the one it replaced. */
   const commitShared = useCallback(async (id: number, next: CourseMapObject) => {
     const row = sharedStored.find((r) => r.id === id);
-    if (!row || movingRef.current) return;
+    if (!row || frozen || movingRef.current) return;
     // The row's token is the one its shown body was built on (a body in flight keeps the confirmed one).
     const prev = row.object, since = row.version;
     const seq = ++localSeq.current;
@@ -382,10 +384,10 @@ export function useLayoutMode(a: LayoutModeArgs): LayoutMode {
     const first = () => saveShared(id, next, seq, since);
     if ((await run(first)) === undefined) { setOverlay((o) => withoutPending(o, id, seq)); return; }
     record(() => saveShared(id, prev), () => saveShared(id, next), first);
-  }, [sharedStored, saveShared, run, record, setOverlay]);
+  }, [sharedStored, saveShared, run, record, setOverlay, frozen]);
   /** Delete on a shared object (Q16): the row goes, from every map that draws it; undo makes it again (a new row). */
   const removeShared = useCallback(async (row: SharedPageObject) => {
-    if (!data?.sheet || movingRef.current) return;
+    if (!data?.sheet || frozen || movingRef.current) return;
     const pageKey = key, body = { map: data.sheet.seq, object: row.object, scope: row.scope, z: row.z };
     const remove = async () => {
       const id = writes.rowNow("pageObject", row.id);
@@ -635,7 +637,7 @@ export function useLayoutMode(a: LayoutModeArgs): LayoutMode {
       geometry, editable: scoped.editable, locked: scoped.locked, shared: sharedDrawn, description: snap.description, block, centre: snap.centre,
       // Align map stores a sheet's window; a template has none (its preview follows the course).
       selection: data?.scope === "template" && selection?.kind === "frame" ? null : selection,
-      tool, snapping, gesture, aspectLock, cropMode, onCropMode: setCropMode, paperLine,
+      tool, snapping, gesture, aspectLock, cropMode, onCropMode: setCropMode, paperLine, readOnly: frozen,
       onPreview: (c) => {
         setSharedDraft(c?.shared ?? null);
         setDraft(c && !c.shared && stored ? apply(stored, c) : null);
@@ -730,7 +732,7 @@ export function useLayoutMode(a: LayoutModeArgs): LayoutMode {
   }, [data, stored, geometry, change, utils, a.nameId, a.notify, a.viewCentre]);
 
   const onTool = useCallback((what: PlaceKind | "select", graphicId?: number) => {
-    if (what === "select") { setTool({ kind: "select" }); return; }
+    if (what === "select" || frozen) { setTool({ kind: "select" }); return; }
     if (what === "description" && snap?.description.visible) { setTool({ kind: "select" }); setSelection({ kind: "description" }); return; }
     if (what === "path") {
       // A fresh drawing: no gesture or hover left from an earlier one.
@@ -744,7 +746,7 @@ export function useLayoutMode(a: LayoutModeArgs): LayoutMode {
       const id = graphicId ?? (what === "image" && prev.kind === "place" && prev.what === "image" ? prev.graphicId : undefined);
       return { kind: "place", what, ...(id !== undefined ? { graphicId: id } : {}) };
     });
-  }, [snap]);
+  }, [snap, frozen]);
 
   const onKey = useCallback((e: KeyboardEvent): boolean => {
     // A share or an unshare in flight holds the page's keys too (K6b).
@@ -759,6 +761,11 @@ export function useLayoutMode(a: LayoutModeArgs): LayoutMode {
       if (tool.kind !== "select") { setTool({ kind: "select" }); return true; }
       if (selection) { setSelection(null); return true; }
       return false;
+    }
+    // An old class row (K14): no tool, selection, delete or paste; `F` still fits the page.
+    if (frozen) {
+      if (plain && key === "F") { fit(); return true; }
+      return e.key === "Delete" || e.key === "Backspace" || (plain && (e.key === "Tab" || LAYOUT_KEYS[key] !== undefined));
     }
     if (e.key === "Enter" && plain && tool.kind === "draw") {
       // Through the flow, as Course mode's areas: the minimum and the smooth vertices' settling have one home.
@@ -814,7 +821,7 @@ export function useLayoutMode(a: LayoutModeArgs): LayoutMode {
       return true;
     }
     return false;
-  }, [tool, selection, cropMode, setCropMode, deleteSelected, scoped, sharedDrawn, fit, onTool, geometry, finishPath, selectedPath, focusedVertex, updateObject, a.nameId, canEdit, selectedObject, duplicateObject, pasteObject]);
+  }, [tool, selection, cropMode, setCropMode, deleteSelected, scoped, sharedDrawn, fit, onTool, geometry, finishPath, selectedPath, focusedVertex, updateObject, a.nameId, canEdit, selectedObject, duplicateObject, pasteObject, frozen]);
 
   // ─── Validation (validate.ts, unchanged codes) ───────────
   const issues = useMemo(() => {
@@ -911,7 +918,7 @@ export function useLayoutMode(a: LayoutModeArgs): LayoutMode {
   const templateBack = template && listReady ? shownEntryOf(groups, template.from, selectedCourseId) : null;
   const setterScope = setterScopeOfEntry(shownEntry);
 
-  const rail = <LayoutRail tool={tool} onTool={(w) => onTool(w)} snapping={snapping} onSnapping={() => setSnapping((v) => !v)} imageEnabled={!!a.nameId} />;
+  const rail = <LayoutRail tool={tool} onTool={(w) => onTool(w)} snapping={snapping} onSnapping={() => setSnapping((v) => !v)} imageEnabled={!!a.nameId} disabled={frozen} />;
   // `I` armed: the graphics library, a section the page puts first in the panel (K3).
   const graphics = a.nameId && tool.kind === "place" && tool.what === "image"
     ? <GraphicsSection nameId={a.nameId} canEdit={canEdit} armed={tool.graphicId ?? null} onPick={(id) => onTool("image", id)} />
@@ -952,6 +959,7 @@ export function useLayoutMode(a: LayoutModeArgs): LayoutMode {
       onTransform={transformObject}
       onDelete={deleteSelected}
       canEdit={canEdit}
+      frozen={frozen}
       templateActions={data ? <TemplateActions template={data.template} canEdit={canEdit} run={run} onOpen={open} /> : null}
       noSheet={<NoSheetActions entry={shownEntry} canEdit={canEdit} run={run} onOpen={open} />}
       sheetActions={data?.sheet ? (
@@ -966,12 +974,9 @@ export function useLayoutMode(a: LayoutModeArgs): LayoutMode {
         </>
       ) : null}
     />
-    {data?.sheet?.kind === "course" && data.sheet.courseSeq !== null && (
-      <ClassOverridesSection courseSeq={data.sheet.courseSeq} canEdit={canEdit} run={run} record={record} />
-    )}
-    <SetterSection scope={setterScope} scopeName={setterScope === null ? null : a.courses?.find((c) => c.id === setterScope)?.name ?? null}
+    {!frozen && <SetterSection scope={setterScope} scopeName={setterScope === null ? null : a.courses?.find((c) => c.id === setterScope)?.name ?? null}
       rows={sheets.data ?? []} openSheet={data?.sheet?.seq ?? null}
-      canEdit={canEdit} versions={versions} writes={writes} run={run} record={record} onOpen={open} />
+      canEdit={canEdit} versions={versions} writes={writes} run={run} record={record} onOpen={open} />}
     </div>
   );
 

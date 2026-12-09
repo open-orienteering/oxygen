@@ -97,11 +97,11 @@ test("F29: the top bar fits one row at 1840 × 1090 and collapses by the row's w
   await ensureCoursesAndMap(page);
   await clickTab(page, "Course Editor");
   await editorReady(page);
-  // Bana 1 has classes, so the view group carries its Class ▾ (the widest seeded row).
+  // Bana 1 has classes; the view group has no Class ▾ any more (K14).
   const picker = page.getByTestId("editor-course-picker");
   await picker.selectOption({ label: "Bana 1" });
   await expect(page.getByTestId("editor-sequence")).toBeVisible({ timeout: 15000 });
-  await expect(page.getByTestId("editor-view-class")).toBeVisible();
+  await expect(page.getByTestId("editor-view-class")).toHaveCount(0);
 
   // The user's laptop: one row, whichever tier the row's width gives.
   await expectOneRow(page);

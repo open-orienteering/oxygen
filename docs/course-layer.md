@@ -2155,7 +2155,7 @@ three slice-F site kinds are drawn at once.
   §4.2 "renders only in setter views"): the editor's Course and
   All-controls views, Layout mode on the all-controls sheet, and the
   all-controls and setter sheets in print (`resolveSheet`; F10, a setter
-  sheet its group's, `course-layout.md` §8). A course sheet, a class sheet and Class view never set it.
+  sheet its group's, `course-layout.md` §8). A course sheet and an old class row (`course-layout.md` §6) never set it.
 - **Description rows**: a leg through a crossing point derives a 13.3
   row (13.4 with `section`) after the control the leg leaves
   (`system/control-descriptions-and-editor-geometry.md` "Course-level
@@ -2720,7 +2720,7 @@ label.
   (`course-editor.md` §12) and its picker lists roots only; a variant is
   still an ordinary course in every other course list, a deep link opens
   it in the editor, and a save is refused (`COURSE_IS_VARIANT`).
-  Per-variant pages, the all-variations print and Class view / Layout
+  Per-variant pages, the all-variations print and Layout
   mode per variant landed with F8 (`course-print.md` §4.6), and the
   all-variations numbers (equal forks) with F15 (§12.7); the
   IOF family export landed with F9 (runners' variants and the dealing

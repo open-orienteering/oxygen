@@ -45,6 +45,8 @@ export interface MapsEntry {
   setterIndex: number | null;
   /** The sheet has no template: nothing to show until *Create sheet* gives it one. */
   noLayout: boolean;
+  /** An old class row (K14, docs/course-layout.md §6 "Old class rows"): shown and printed, never changed. */
+  frozen: boolean;
   children: MapsEntry[];
 }
 
@@ -71,7 +73,7 @@ const sheetKey = (seq: number) => `sheet:${seq}`;
 const byOrder = (a: MapsRow, b: MapsRow) => a.sortOrder - b.sortOrder || a.seq - b.seq;
 
 function rowEntry(row: MapsRow, kind: MapsEntryKind, course: number | null, over: Partial<MapsEntry> = {}): MapsEntry {
-  return { key: sheetKey(row.seq), kind, sheet: row.seq, course, label: row.name, setterIndex: null, noLayout: row.templateId === null, children: [], ...over };
+  return { key: sheetKey(row.seq), kind, sheet: row.seq, course, label: row.name, setterIndex: null, noLayout: row.templateId === null, frozen: row.class !== null, children: [], ...over };
 }
 
 /**
@@ -94,7 +96,7 @@ export function mapsListOf(rows: readonly MapsRow[], courses: readonly MapsCours
   const courseEntries = roots.map((c): MapsEntry => {
     const mine = rows.filter((r) => r.kind === "course" && r.courseId !== null && rootOf.get(r.courseId) === c.id);
     const own = mine.filter((r) => r.courseId === c.id && r.class === null).sort(byOrder);
-    const first = defaultSheetFor(rows, { view: "course", courseId: c.id, classSeq: null });
+    const first = defaultSheetFor(rows, { view: "course", courseId: c.id });
     const primary = own.find((r) => r.seq === first) ?? own[0] ?? null;
     if (primary) take(primary);
     const children = [
@@ -104,7 +106,7 @@ export function mapsListOf(rows: readonly MapsRow[], courses: readonly MapsCours
     ];
     return {
       key: courseKey(c.id), kind: "course", sheet: primary?.seq ?? null, course: c.id, label: c.name, setterIndex: null,
-      noLayout: !!primary && primary.templateId === null, children,
+      noLayout: !!primary && primary.templateId === null, frozen: false, children,
     };
   });
 
@@ -113,7 +115,7 @@ export function mapsListOf(rows: readonly MapsRow[], courses: readonly MapsCours
   if (firstAll) take(firstAll);
   const event: MapsEntry = {
     key: ALL_CONTROLS_KEY, kind: "all-controls", sheet: firstAll?.seq ?? null, course: null, label: null, setterIndex: null,
-    noLayout: !!firstAll && firstAll.templateId === null, children: [],
+    noLayout: !!firstAll && firstAll.templateId === null, frozen: false, children: [],
   };
 
   // The event's first, then by course and setter number (as the Field picker, `allSetterSheets`).

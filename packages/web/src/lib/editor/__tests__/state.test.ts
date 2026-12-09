@@ -92,16 +92,12 @@ describe("editorReducer (docs/course-editor.md §3)", () => {
     expect(s.phantom).toBeNull();
   });
 
-  it("Class view (course-layout.md §6): a class enters it, Course / All leave it, another course ends it", () => {
-    let s = editorReducer(initialEditorState, { type: "select-course", id: 1 });
-    expect(editorReducer(s, { type: "view", view: "class" })).toBe(s);
-    s = editorReducer(s, { type: "class", seq: 7 });
-    expect(s).toMatchObject({ view: "class", classSeq: 7 });
-    expect(editorReducer(s, { type: "view", view: "course" })).toMatchObject({ view: "course", classSeq: null });
-    expect(editorReducer(s, { type: "view", view: "all" })).toMatchObject({ view: "all", classSeq: null });
-    expect(editorReducer(s, { type: "class", seq: null })).toMatchObject({ view: "course", classSeq: null });
-    expect(editorReducer(s, { type: "select-course", id: 2 })).toMatchObject({ view: "course", classSeq: null, selectedCourseId: 2 });
-    expect(editorReducer(s, { type: "select", id: 31 })).toMatchObject({ view: "class", classSeq: 7 });
+  it("there is no Class view (K14, course-layout.md §6): the views are Course, All, Variant and All variations", () => {
+    const s = editorReducer(initialEditorState, { type: "select-course", id: 1 });
+    expect("classSeq" in s).toBe(false);
+    for (const view of ["course", "all"] as const) expect(editorReducer(s, { type: "view", view }).view).toBe(view);
+    // Variant view still needs its key.
+    expect(editorReducer(s, { type: "view", view: "variant" })).toBe(s);
   });
 
   it("a tool is dropped first by Escape (back to V), then the multi-selection, then the object (§6)", () => {
@@ -206,33 +202,25 @@ describe("variations (docs/course-editor.md §12, F7)", () => {
     expect([esc.focusGroupId, esc.activeAlternatives, esc.selectedCourseId]).toEqual([null, { v1: "B" }, 1]);
   });
 
-  it("in Class view and Layout mode a key picks the variant drawn, the view and mode kept (F8)", () => {
-    const cls = editorReducer(onCourse, { type: "class", seq: 4 });
-    const ab = editorReducer(cls, { type: "variant", key: "BA" });
-    expect([ab.view, ab.classSeq, ab.variantKey]).toEqual(["class", 4, "BA"]);
-    expect(editorReducer(ab, { type: "variant", key: "BA" })).toBe(ab);
-    expect([editorReducer(ab, { type: "variant", key: null }).view, editorReducer(ab, { type: "variant", key: null }).variantKey]).toEqual(["class", null]);
-    // Another class starts again at the first variant.
-    expect(editorReducer(ab, { type: "class", seq: 5 }).variantKey).toBeNull();
+  it("in Layout mode a key picks the variant drawn, the view and mode kept (F8)", () => {
     const layout = editorReducer(onCourse, { type: "mode", mode: "layout" });
     const ba = editorReducer(layout, { type: "variant", key: "BA" });
     expect([ba.mode, ba.view, ba.variantKey]).toEqual(["layout", "course", "BA"]);
+    expect(editorReducer(ba, { type: "variant", key: "BA" })).toBe(ba);
+    expect([editorReducer(ba, { type: "variant", key: null }).view, editorReducer(ba, { type: "variant", key: null }).variantKey]).toEqual(["course", null]);
     // Variant view entered in Course mode: Layout draws that variant and has no view of its own (K1).
     const v = editorReducer(editorReducer(onCourse, { type: "variant", key: "AB" }), { type: "mode", mode: "layout" });
     expect([v.view, v.variantKey]).toEqual(["course", "AB"]);
   });
 
-  it("Layout has no view (K1, course-layout.md §2): entering it leaves view All and Class view; the view and class actions do nothing there", () => {
+  it("Layout has no view (K1, course-layout.md §2): entering it leaves view All; the view action does nothing there", () => {
     const all = editorReducer(editorReducer(onCourse, { type: "view", view: "all" }), { type: "mode", mode: "layout" });
-    expect([all.mode, all.view, all.classSeq]).toEqual(["layout", "course", null]);
-    const cls = editorReducer(editorReducer(onCourse, { type: "class", seq: 4 }), { type: "mode", mode: "layout" });
-    expect([cls.view, cls.classSeq]).toEqual(["course", null]);
-    expect(editorReducer(cls, { type: "view", view: "all" })).toBe(cls);
-    expect(editorReducer(cls, { type: "class", seq: 4 })).toBe(cls);
+    expect([all.mode, all.view]).toEqual(["layout", "course"]);
+    expect(editorReducer(all, { type: "view", view: "all" })).toBe(all);
     // Map mode keeps the view (its canvas is the course's).
     expect(editorReducer(editorReducer(onCourse, { type: "view", view: "all" }), { type: "mode", mode: "map" }).view).toBe("all");
     // The course stays the editor's.
-    expect(editorReducer(cls, { type: "mode", mode: "course" })).toMatchObject({ mode: "course", view: "course", selectedCourseId: onCourse.selectedCourseId });
+    expect(editorReducer(all, { type: "mode", mode: "course" })).toMatchObject({ mode: "course", view: "course", selectedCourseId: onCourse.selectedCourseId });
   });
 
   it("a course change resets the variant, the alternatives and the overlay", () => {
