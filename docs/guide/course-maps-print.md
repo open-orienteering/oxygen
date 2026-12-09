@@ -5,12 +5,14 @@ Laying out course-map sheets and exporting print-ready PDFs. This page is the de
 ## Course maps and export for printing
 
 There is no separate Maps or Map templates page any more (old links
-redirect): the **Courses** page shows, per course, its map template — one
-picker holding the event's templates, the club library (picked templates are
-copied into the event) and **New template…** (paper, orientation, scale) —
-with the auto / extra badge, whether its maps are ready to print, **Edit
-layout** and the course's PDF; select several courses to give them a template
-at once, and its export menu prints all maps or the all-controls map.
+redirect): the **Courses** page shows, per course, the layout of its map
+as text (paper, orientation and print scale, such as *A4 · Portrait ·
+1:10000*; a second line when the course has a second layout on another
+paper or scale), whether its maps
+are ready to print, **Edit layout** and the course's PDF, and its export
+menu prints all maps or the all-controls map. A map's layout is the map's
+own and is changed in Layout mode; the Courses page no longer has a
+template picker or a Template field in bulk edit.
 **Edit layout** opens the course editor's Layout mode (above): the sheet on
 the map canvas exactly as it prints, with shared fill modes (none / solid /
 white-out / white-out outside for ink saving / ISOM 709 out-of-bounds hatch

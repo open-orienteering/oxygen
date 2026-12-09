@@ -124,8 +124,11 @@ the row mapping `maps.pdf` uses (`sheetInputForMapRow`; both in
 - Returns `scope`, the raw `sheet` (seq, name, kind, course, class,
   `sectionIndex` — the part it prints, F5 —, window centre, overrides,
   objects, and `layout`, the map's own layout, null on a legacy row,
-  K4a) and `template` (page settings, objects) the
-  editor writes back, the resolved `document` and `window`, `page` (the
+  K4a; since K7a also `controlNames`, a setter map's *Show names*
+  whichever form the row has, and `under`, how many of the resolved
+  document's objects, from the bottom, a legacy row takes from its
+  template: 0 on a row with its own layout) and `template` (page
+  settings, objects), the resolved `document` and `window`, `page` (the
   composer's page input: paper, frame, window, the layout objects,
   text values, the block), `block` (rows, header, title, also when
   hidden), `appearance` (the three sizes the map draws and prints with,
@@ -150,13 +153,14 @@ map draws, so a shared page object off the page is an
 `object_outside_page` issue of every map that draws it (K5a).
 
 The editor builds the page request from its snapshot and this read
-(`pages/editor/layout/model.ts` `layoutRequestOf`): objects of both
-scopes with the shared page objects between them (the template's,
-shared, the map's own, as `page.objects`; K6a, §3 "In Layout mode"),
+(`pages/editor/layout/model.ts` `layoutRequestOf`): the shared page
+objects under the map's own (`drawnObjects`, as `page.objects`; K6a,
+§3 "In Layout mode"; on an older map that has not been written yet,
+its template's objects under the shared ones, §2 "An older map"),
 the scale's text value at the snapshot's print scale, the block
 where the snapshot puts it, and a course sheet's part (`section`, from
-`sheet.sectionIndex`; `course-layer.md` §11) — so Layout mode and Class
-view draw a part sheet's part as it prints. `courseMap.list` items carry
+`sheet.sectionIndex`; `course-layer.md` §11) — so Layout mode draws a
+part sheet's part as it prints. `courseMap.list` items carry
 `sectionIndex` too, and their `resolved.window` is the part's.
 
 **What the canvas draws** (K2; 11-layout-model §1 item 5). The request
@@ -170,7 +174,6 @@ layer from it as `resolveSheet` builds the print's:
 | all-controls | `"all"` | every placed control by its kind, labelled by code; no structure; `allControls`, `setterMarks`; the `all`-scoped course objects |
 | setter (the event's or a course's) | the group: `sheet.setter.controls` as strings (the public control ids `resolveSheet` answers beside the block; `[]` without a readable group, which draws no site, as it prints) | the group's placed sites by kind (start, finish, 702 and 710 among them), by code; no structure, so no leg and no sequence number; `allControls`, `setterMarks`; *Show names* (§8) on the group; the `all`-scoped course objects |
 | a course's sheet, a part, an old class row (Layout mode) | `"course"` | the course as before, and only it: the sites it visits (crossing and map-issue points stay in the request; the layer draws the crossings its legs name), never `allControls`, never `setterMarks` — another course's start or finish is not drawn (`docs/bugfixes/layout-sheet-other-starts.md`; the user's pick, decision log 2026-12-08). With its course not among the drawn ones (an *Other maps* row whose course the list lacks) nothing but the page is drawn |
-| template view | absent | as before: the previewed course among the visible controls |
 
 A sheet with a group is drawn from the group whatever course the editor
 has selected: the top-bar course's filters (`visible`, the editor's
@@ -190,9 +193,10 @@ and by its seq in print. Nothing in `resolveSheet`, the print job or
 ## 2. Layout mode
 
 Entered by the mode switch (`editor-mode-layout`) or a deep link
-(`?course=<seq>&mode=layout&sheet=<seq>` / `&template=<seq>`; §4), and
-its URL keeps `mode=layout` with the shown sheet or template while it is
-open (`course-editor.md` §1 "URL").
+(`?course=<seq>&mode=layout&sheet=<seq>`; §4), and its URL keeps
+`mode=layout` with the shown sheet while it is open (`course-editor.md`
+§1 "URL"). Layout mode shows maps and nothing else: there is no
+template view since K7a, and an old link's `template=` is dropped (§4).
 The reducer keeps the selected course and drops the tool, phantom and
 selections of Course mode. Layout has no view (K1): entering it sets the
 view to *Course*, and the `view` action does nothing while it is open;
@@ -255,7 +259,7 @@ controls*, every setter map; K2). Entered from Course mode's view *All controls*
 `mode=layout&view=all` link does. Picking an entry
 that has a course selects that course for the other modes too (the URL's
 `course=`); *All controls* and the event's setter maps leave the course
-alone. A sheet opened by a write (*Add a sheet*, *Generate*, *Create the
+alone. A sheet opened by a write (*Add a second layout*, *Generate*, *Create the
 all-controls sheet*) or by a link (`sheet=`) is picked the same way once
 the list has it (at once when it already does), and brings its course;
 a deleted sheet's entry leaves the list with the delete, so the rule
@@ -274,7 +278,9 @@ never in the URL), and the shown map's name (`editor-map-name`,
 `data-kind`; *No map selected* without one), which stays when the list
 is hidden. Variant ▾ (`editor-view-variant`) stays beside the name when
 the shown map prints a course that has variations (F8; not on *All
-controls*, a setter map or a template). A line above the paper's
+controls* or a setter map). The name is always a map's or *No map
+selected* (`data-kind` `map` or `none`): the *Template: <name>* form and
+its *Back to <map>* button went with the template view (K7a). A line above the paper's
 top-left corner on the canvas (`editor-layout-paper-line`, UI layer)
 reads paper · orientation · scale from the live snapshot.
 
@@ -324,75 +330,133 @@ it remounts the viewer.
   float in the in-map strip (`course-editor.md` §2). The phone has no
   docks.
 
-**Scope.**
+**The map owns its layout** (slice K, K7a; research `11-layout-model.md`
+§2 items 1 and 2, §5). What Layout mode edits is the shown entry's map,
+and all of it: paper, orientation, print scale, margin, map frame,
+control description, the objects on the page, the window centre and, on
+a setter map, *Show names*. Nothing on the page is inherited from a
+template and nothing is locked. One snapshot holds it
+(`LayoutSnapshot { centre, layout, controlNames, older }`,
+`layout/model.ts`; `layout` is the map's whole layout but the overprint
+sizes, which the server keeps, §10), one gesture changes it, and one
+write stores it: the whole-layout form of `courseMap.saveLayout
+{ id, layout, windowCenter, controlNames, baseVersion }`
+(`course-maps.md` "A map's own layout"). The web never sends the fields
+form (`overrides`, `objects`, a print scale alone), and never calls
+`mapTemplate.create`, `update`, `duplicate`, `delete` or
+`applyToCourses`.
 
-- *Sheet* (`courseMap.saveLayout`): the shown entry's sheet. Without a
-  sheet (`editor-layout-no-sheet`) the inspector offers *Create sheet*
-  for a course's entry (`editor-layout-create-sheet`, `layout.autoSheets
-  { courseId }`, which also gives a template-less sheet its template,
-  §6), and on *All controls* *Create the all-controls sheet*
-  (`editor-layout-create-all-controls`, `autoSheets { allControls: true }`).
-  The canvas draws what the shown map prints (K2, §1 "What the canvas
-  draws"): a course's map only that course, *All controls* every placed
-  control, a setter map its group — whatever course is selected for the
-  other modes. `defaultSheetFor`
+- **Without a map** (`editor-layout-no-sheet`) the inspector offers
+  *Create sheet* for a course's entry (`editor-layout-create-sheet`,
+  `layout.autoSheets { courseId }`, which also gives a template-less
+  sheet its template, §6), and on *All controls* *Create the
+  all-controls sheet* (`editor-layout-create-all-controls`,
+  `autoSheets { allControls: true }`).
+- **Drawn**: the canvas draws what the shown map prints (K2, §1 "What
+  the canvas draws"): a course's map only that course, *All controls*
+  every placed control, a setter map its group — whatever course is
+  selected for the other modes. `defaultSheetFor`
   (`lib/editor/frame-fit.ts`, sheets with a template only) is still
   Course mode's *Fit to the map frame* rule (J23, `course-editor.md` §7)
   and the course entry's sheet here.
-  Editable: the sheet's objects, the block (visible, cell size,
-  position), the print scale override, the window centre and, on a
-  setter sheet, **Show names**
-  (`editor-layout-control-names`, `overrides.controlNames`, §8); a sheet
-  write never touches the template (`saveLayout` writes the sheet only).
-  The template's objects are drawn **locked**, with the link
-  `editor-layout-edit-template`. The sheet's actions
-  (`editor-layout-sheet-actions`, `courses.edit`; E-pages, the Maps
-  page's): its **name** (`editor-layout-sheet-name`, `courseMap.update
-  { id, name, baseVersion }`, one undo entry); **Add a sheet**
-  (`editor-layout-add-sheet`, a course's own sheet only: `courseMap.create`
-  on the same template, named `<course> 2`, `<course> 3`, … —
-  `nextSheetName` — and opened); **Delete this sheet**
-  (`editor-layout-delete-sheet`, confirmed; its entry goes and the
-  course's entry is shown). An old class row (§6 "Old class rows", K14)
-  has none of this but *Delete this sheet*: see "An old class row" below.
-  **Recalculate** (`editor-layout-recalculate`, F10) on the all-controls
-  sheet and a setter sheet refits it (`layout.recalculateSheet`, §6, §8).
-  Create, delete and recalculate are not undo entries, as the editor's
-  course create (`course-editor.md` §3).
-- *Template* (`mapTemplate.update`): previewed with the selected course.
-  **While a template is open** (K1, the interim until K7–K9 make
-  templates club page furniture): no list entry is current, the top bar
-  reads *Template: <name>* (`editor-map-name[data-kind="template"]`)
-  with **Back to <map>** (`editor-layout-template-back`) beside it, and
-  the canvas line starts with *Template <name>*. Back returns to the map
-  that was shown when the first template was opened (session state; after
-  a reload, the selected course's entry), and so does deleting the
-  template; a click on any list entry leaves the template too.
-  Editable: the name (`editor-layout-template-name`, in the snapshot:
-  written with the rest, one undo entry), paper, orientation, print scale,
-  margin (the frame keeps its distance to the margin), the block's
-  defaults and the template's objects. The overprint sizes are not a
-  template's fields since K13: they are the event's (§10), and a
-  template that still stores sizes of its own says so in Paper
-  (`editor-layout-own-sizes`).
-  **New template** (`editor-layout-new-template`: paper A3/A4/A5,
-  orientation, scale, margin, the name defaulting to the key's —
-  `NewTemplateForm`; `mapTemplate.create`, then it opens) and **Delete this
-  template** (`editor-layout-delete-template`, confirmed; its sheets keep
-  their layout without a template — `ON DELETE SET NULL` — and the view
-  returns to the map the template was opened from, which is then tagged
-  *no layout*) are not undo entries. No align
-  (a template stores no window). On a coarse pointer the inspector says
-  template editing is optimised for desktop (08 §5.5); window moves on a
-  sheet work by touch (the binding's drag).
+- **Paper** (the Paper section's fields, "Inspector" below; each one
+  write and one undo entry):
+  - *Paper* (`editor-layout-paper-size`: A3, A4, A5; a custom size a map
+    already has is listed and kept, a new one cannot be typed) and
+    *Orientation* (`editor-layout-orientation`). **A change of either
+    puts the map frame on the standard frame inside the margin and the
+    control description on the new page's standard spot (top right
+    inside the margin); the objects on the page stay where they are**,
+    and so do the margin, the scale, the block's visibility and its cell
+    size (`layoutOnPaper`, `@oxygen/shared` `course-maps/template.ts`,
+    the one rule for the web and, later, the server; `withPaper`). This
+    is the user's pick (decision card, 2026-12-09: "Reset both to the
+    standard spot", against keeping the frame's and the block's
+    distances to the page edges; decision log). Choosing the paper the
+    map already has writes nothing. An object left outside the new page
+    is the issue `object_outside_page` of §3, as before.
+  - *Print scale* (`editor-layout-print-scale`, 500 to 100 000).
+  - *Margin* (`editor-layout-margin`, 0 to 50 mm): the frame keeps its
+    distance to the margin, every side at least 10 mm long
+    (`withMargin`).
+  - The **map frame** has no handles: it is moved and sized by the
+    margin and the paper alone, and a drag inside it aligns the map
+    (§4). This is the row's own choice (decision log, K7a); frame
+    handles stay Pending.
+- **Shared objects on another paper** (research 11 §7 Q12). A shared
+  page object is drawn on the paper it was placed on (§3), so a map that
+  changes paper stops drawing the ones in its scope. The Paper section
+  says how many (`editor-layout-other-paper`, `data-count`: *n shared
+  objects are on another paper and are not drawn on A4 · Landscape*),
+  computed from `pageObject.list`: the objects whose scope names the map
+  (`pageObjectInScope`) and whose paper is not the page's
+  (`onOtherPaper`). It is shown whenever that is true, not only right
+  after a paper change (the row's own choice). The offer to move them to
+  the new paper is K7b's.
+- **The map's actions** (`editor-layout-sheet-actions`, `courses.edit`):
+  its **name** (`editor-layout-sheet-name`, `courseMap.update
+  { id, name, baseVersion }`, one undo entry); **Add a second layout**
+  (`editor-layout-add-layout`, a course's own map only, §6 "A second
+  layout of a course": `courseMap.addLayout`, the new map opens);
+  **Delete this sheet** (`editor-layout-delete-sheet`, confirmed; its
+  entry goes and the course's entry is shown). An old class row (§6 "Old
+  class rows", K14) has none of this but *Delete this sheet*: see "An
+  old class row" below. **Recalculate** (`editor-layout-recalculate`,
+  F10) on the all-controls sheet and a setter sheet refits it
+  (`layout.recalculateSheet`, §6, §8). Create, add, delete and
+  recalculate are not undo entries, as the editor's course create
+  (`course-editor.md` §3).
+
+**An older map** (K7a). A map made on a template and not written since
+(a legacy row, `layout` NULL; every map made before K7b, until the
+flatten of §6 or its first edit) is opened as the layout it resolves to:
+the read's `document` without its sizes is the snapshot, so its paper,
+frame, block and objects are on the page as they print, and the objects
+that came from its template are listed and edited as the map's own.
+Opening it writes nothing. `editor-layout-scope[data-own]` is `false`
+for it and `true` for a map that stores its layout.
+
+- **Its first write stores the whole layout on the map** (any gesture;
+  `saveLayout`'s whole-layout form makes the row flat). The columns the
+  row was read from before (`template_id`, `overrides`, `objects`) are
+  not written, by this or any later Layout write, and the template
+  itself is neither written nor followed again: a later change to it no
+  longer reaches the map.
+- **What it prints does not change by that write**, with one recorded
+  exception: the order of the page's objects. A legacy row draws its
+  template's objects under the shared page objects and its own above
+  them; a map with its own layout draws every object of its own above
+  the shared ones (§3 "Shared page objects", "Order"). Until the first
+  write Layout mode draws the older order, as it prints (`older` in the
+  snapshot is the number of leading objects that were the template's,
+  from the read's `sheet.under`; `drawnObjects`); after it, the new one.
+  An object the template drew under a shared object is over it from
+  then on. The same change is the flatten's (§6 "Carrying existing rows
+  over"; decision log, K16a), which lifts instead where every map of
+  the template agrees.
+- **Undo of the first write** writes back the layout the map had, as its
+  own: the row stays flat, and the page is drawn in the new order.
+- A setter map's *Show names* is carried from wherever the row had it
+  (the read's `sheet.controlNames`), and the overprint sizes a legacy
+  row took from its template are kept by the server as the map's own
+  (§10 "Which sizes a map draws"; `carriesShowNames`, `writeFlatLayout`'s
+  rule in `course-maps/flatten.ts`, shared with the flatten).
+- **Sharing an object of an older map** stores the layout first
+  (§3 "Drawn with"): `pageObject.share` takes an object out of a legacy
+  row's `objects` column and refuses its template's objects, so the
+  client saves the whole layout, then shares on the token that write
+  answered. The same for an unshare onto an older map.
+- **Recalculate** on an older all-controls or setter map is the legacy
+  path of §6, unchanged: it re-points the row's template and leaves the
+  row a legacy one.
 
 **Course edits are locked** (08 §5.4): the layout binding is exclusive,
 so the course layer's targets are off, and the keys are Layout's own.
 
-**Writes.** One gesture is one whole-snapshot write and one undo entry on
-the editor's shared stack, whose undo writes back the snapshot it
-replaced (`course-editor.md` §3); numeric fields commit on blur / Enter;
-there is no debounce. The save state is the editor's (the top bar's save
+**Writes.** One gesture is one whole-layout write (`saveLayout`, above)
+and one undo entry on the editor's shared stack, whose undo writes back
+the snapshot it replaced (`course-editor.md` §3); numeric fields commit
+on blur / Enter; there is no debounce. The save state is the editor's (the top bar's save
 indicator, `course-editor.md` §2). A gesture on a shared page object is
 not a snapshot write: it is one `pageObject.update` of that object's
 row with its own undo entry (K6a, §3 "In Layout mode").
@@ -400,18 +464,18 @@ row with its own undo entry (K6a, §3 "In Layout mode").
 **Version tokens** (D8). `course_maps.version` and `map_templates.version`
 are the G1 token for rows that are not journaled: an HLC minted by the
 node clock on every write (`reorder` included), as `course_objects` (`course-layer.md` §8.4).
-`courseMap.saveLayout`, `courseMap.update` (E-pages: the sheet's name)
-and `mapTemplate.update` take an optional `baseVersion`; the row is locked (`FOR UPDATE`) and a stale token is tRPC
+`courseMap.saveLayout`, `courseMap.update` (E-pages: the sheet's name),
+`courseMap.addLayout` (K7a) and `mapTemplate.update` (no longer called by
+the web, K7a) take an optional `baseVersion`; the row is locked (`FOR UPDATE`) and a stale token is tRPC
 `CONFLICT` with `VersionConflictData { kind: "sheet" | "template", id
 (seq), version, current (the row now), differing: null }`. Layout mode
 sends the newest token it has seen (`VersionBook`: the read's, raised by
 every write result — `saveLayout` answers `{ ok, version }`) and shows a
 conflict as the editor's refresh notice: the read is refetched and the
 user redoes the gesture — two whole snapshots are never merged. Without
-`baseVersion` a write is last-writer-wins; every Layout write sends one
-(the Courses page's `applyToCourses` and the class overrides are not
-token-guarded row writes). Layout mode's book is the editor's own (`EditorWrites`,
-`course-editor.md` §3 "Tokens"), and its sheet and template writes go one
+`baseVersion` a write is last-writer-wins; every Layout write sends one.
+Layout mode's book is the editor's own (`EditorWrites`,
+`course-editor.md` §3 "Tokens"), and its sheet writes go one
 per row in flight (`writeRow`, CRS-053): a second gesture inside one round
 trip — a scale field committed by a canvas click, then a block drag —
 waits for the first and sends its token, instead of the token both read
@@ -419,11 +483,12 @@ before. Each gesture is sent on the end of this client's own chain from
 the token its snapshot was built on, so a gesture built on one that was
 refused is refused too rather than sent on the newer token the refusal
 brought (which would overwrite the other setter's change).
-`recalculateSheet` queues with them. An undo or redo of a sheet or
-template follows D6 (`course-editor.md` §3 "Undo after another editor's
-change"): it goes through only while the sheet (or the template, for a
-template gesture) is as this client left it, else it is skipped with the
-notice.
+`recalculateSheet` and `addLayout` queue with them. An undo or redo of a
+sheet follows D6 (`course-editor.md` §3 "Undo after another editor's
+change"): it goes through only while the sheet is as this client left
+it, else it is skipped with the notice. Paper, orientation, scale and
+margin are on the map's one token with the rest (K7a): two setters'
+changes to one map's page are never merged.
 
 A shared page object has a token of its own (`page_objects.version`,
 conflict kind `pageObject`; [`course-maps.md`](course-maps.md) "Shared
@@ -464,20 +529,24 @@ on the 1 mm page grid with it. Duplicate, copy and paste of a shared
 page object give the shown map an own copy, and cut also deletes the
 shared object (§3 "In Layout mode").
 
-**Inspector** (`layout/LayoutInspector.tsx`; K3). The panel has the same
-five sections for a map and for a template, in this order, each an
-`InspectorSection` that collapses:
+**Inspector** (`layout/LayoutInspector.tsx`; K3, K7a). The panel has
+four sections, in this order, each an `InspectorSection` that collapses
+(five until K7a: the *Template* section, with the template's key and
+the club templates nested in it, went with the template view; the
+club's library comes back as *Load template* in K9, §9):
 
-| Section | `data-testid` | A map (sheet scope) | A template |
-|---|---|---|---|
-| **Paper** | `editor-layout-sheet` (kept from before K3; `editor-layout-paper` is the paper's shape on the canvas) | the paper and orientation read in the header (the template's, not editable here until K7); `editor-layout-scope` (`data-scope`, `data-sheet`, `data-section`, `data-template`); the sheet's name and actions (`editor-layout-sheet-actions`: name, *Add a sheet*, *Recalculate*, *Delete*, §6); the print scale (`editor-layout-print-scale`); *Show names* on a setter map (`editor-layout-control-names`, §8, until K11). Without a sheet: `editor-layout-no-sheet` (or `editor-layout-loading`), and none of the other four (Setter maps follows as before) | `editor-layout-paper-size`, `editor-layout-orientation`, `editor-layout-print-scale`, `editor-layout-margin`, `editor-layout-desktop-note` on a coarse pointer. No size fields since K13 (§10): on a map and on a template alike, *Own overprint sizes: circle n %, line n %, number n %* (`editor-layout-own-sizes`) when the shown template stores sizes of its own, and in Paper's info a link to the event's setting (`editor-layout-overprint-link`) |
-| **Template** | `editor-layout-template` | the way into the template (`editor-layout-edit-template`) and the count of its objects locked here (`editor-layout-locked`, `data-count`) | the name (`editor-layout-template-name`) and the actions (`editor-layout-template-actions`: *New template*, *Delete this template*) |
-| | | nested in both: the template's key (`editor-layout-template-key`, §5) and **Club templates** (`editor-layout-club`, collapsed) | |
-| **Control description** | `editor-layout-block` | shown on the page or not (`editor-layout-description-visible`), the cell size (`editor-layout-cell-size`); its place is dragged on the page | the same, as the template's defaults |
-| **Selection** | `editor-layout-selection-panel` | `editor-layout-selected` (`data-kind`, `data-object-id`; for a shared page object `data-kind="shared"` and `data-shared`, its row): *Map frame* or *Control description* named, or the object's properties (text, size, align, colour; fill mode, line colour, width), its style fields (`editor-layout-style-*`, J8, §3 "Style fields"), the transform buttons and *Delete*. A page object on a map that can share has *Drawn with* (`editor-layout-drawn-with`, K6b, §3 "Drawn with"). A shared page object (K6a) has the same fields, the line *Drawn on n of m maps* (`editor-layout-drawn-on`, `data-drawn`, `data-total`; the maps on another paper named in `editor-layout-drawn-on-skipped`) and *Delete on all maps* | the same, without shared objects |
-| **On this page** | `editor-layout-objects` | the scope's objects (`editor-layout-object-row`), then the shared page objects the map draws (the same row with `data-shared`, marked *shared*; K6a), and the validation issues (`editor-layout-issues`, `editor-layout-issue`, `validate.ts`'s codes, computed live from the snapshot and the shared objects) | the template's objects |
+| Section | `data-testid` | What it holds |
+|---|---|---|
+| **Paper** | `editor-layout-sheet` (kept from before K3; `editor-layout-paper` is the paper's shape on the canvas) | the paper and orientation read in the header; `editor-layout-scope` (`data-scope="sheet"`, `data-sheet`, `data-section`, `data-own`: whether the map stores its layout, "An older map" above); the map's name and actions (`editor-layout-sheet-actions`: name, *Add a second layout*, *Recalculate*, *Delete*, §6); the page's own fields (K7a, "The map owns its layout" above): `editor-layout-paper-size`, `editor-layout-orientation`, `editor-layout-print-scale`, `editor-layout-margin`; *Show names* on a setter map (`editor-layout-control-names`, §8, until K11); the shared objects left on another paper (`editor-layout-other-paper`). No size fields since K13 (§10): *Own overprint sizes: circle n %, line n %, number n %* (`editor-layout-own-sizes`) when the map keeps sizes of its own, and in Paper's info a link to the event's setting (`editor-layout-overprint-link`). Without a map: `editor-layout-no-sheet` (or `editor-layout-loading`), and none of the other three (Setter maps follows as before) |
+| **Control description** | `editor-layout-block` | shown on the page or not (`editor-layout-description-visible`), the cell size (`editor-layout-cell-size`); its place is dragged on the page |
+| **Selection** | `editor-layout-selection-panel` | `editor-layout-selected` (`data-kind`, `data-object-id`; for a shared page object `data-kind="shared"` and `data-shared`, its row): *Map frame* or *Control description* named, or the object's properties (text, size, align, colour; fill mode, line colour, width), its style fields (`editor-layout-style-*`, J8, §3 "Style fields"), the transform buttons and *Delete*. A page object on a map that can share has *Drawn with* (`editor-layout-drawn-with`, K6b, §3 "Drawn with"). A shared page object (K6a) has the same fields, the line *Drawn on n of m maps* (`editor-layout-drawn-on`, `data-drawn`, `data-total`; the maps on another paper named in `editor-layout-drawn-on-skipped`) and *Delete on all maps* |
+| **On this page** | `editor-layout-objects` | the map's objects (`editor-layout-object-row`), every one selectable (none is locked, K7a), then the shared page objects the map draws (the same row with `data-shared`, marked *shared*; K6a), and the validation issues (`editor-layout-issues`, `editor-layout-issue`, `validate.ts`'s codes, computed live from the snapshot and the shared objects) |
 
-After the five, as before K3: **Setter maps** (`editor-layout-setter`,
+A hidden `editor-layout-state` mirrors the snapshot for tests
+(`data-centre`, `data-print-scale`, `data-paper`, the paper key,
+`data-margin`, `data-frame`, `data-description`, `data-overprint`).
+
+After the four, as before K3: **Setter maps** (`editor-layout-setter`,
 §8; until K11). The *Classes* section (a class's print scale and
 template) went with class overrides in K14 (§6).
 
@@ -489,8 +558,9 @@ edited. `editor-layout-scope` has `data-frozen="true"`, and:
   (`editor-layout-frozen`), and, with `courses.edit`, *Delete this sheet*
   (`editor-layout-delete-sheet`, confirmed; the course's entry is shown
   after). Why it cannot be changed is behind the section's info button.
-  No name field, print scale, Template, Control description, Selection,
-  On this page or Setter maps section.
+  No name field, paper, orientation, print scale or margin field, no
+  *Add a second layout*, and no Control description, Selection, On this
+  page or Setter maps section.
 - The rail's tools and the grid toggle are disabled, and the tool keys,
   `Tab`, `Delete`, paste and Ctrl+D do nothing; `F` fits the page and
   `Escape` is as elsewhere.
@@ -518,12 +588,11 @@ inline text). A section with an explanation has a second button in its
 header (`<section id>-info`, `aria-expanded`, `aria-controls`, labelled
 *About <section>*); a click shows the text under the header
 (`<section id>-info-text`) and opens the section if it was collapsed.
-Closed on load, not remembered. Behind them: Paper (a map: paper and
-orientation are the template's, the scale the map's own; a template:
-what the settings apply to, and *Previewed with <course>*), Template
-(what a template holds, and the locked objects' sentence), Control
-description, Selection (the frame's and the block's drag hints), On
-this page, and Classes (the class hint). With every one closed the
+Closed on load, not remembered. Behind them: Paper (the page is the
+map's own, and what a change of paper or orientation does to the frame
+and the control description; the way to the event's overprint sizes),
+Control description, Selection (the frame's and the block's drag hints)
+and On this page. With every one closed the
 panel holds labels, fields and state lines (*Nothing selected*, *No
 objects*, an issue, `I`'s *Pick a graphic…* prompt) only.
 
@@ -543,15 +612,15 @@ checked before the file is read; several files can be picked at once
 (*Uploading 2 of 5…*), and a file that fails is named in the error
 while the rest still upload.
 
-**Club templates** (`editor-layout-club`, collapsed, nested in the
-Template section; E-pages): the club library's rows (`editor-layout-club-row-<id>`) with
-*Bring in* (`…-club-import-<id>`: `mapTemplate.loadFromClub` under a free
-name, `base (2)`, …; it opens; the template loads whole — every layout
-object is page-anchored since F12, `course-maps.md` "Base-map changes
-and club templates") and delete (`…-club-delete-<id>`, confirmed), and *Save this
-template to the club library* (`editor-layout-save-to-club`, a name
-prompt). The library is shared between events: none of these is an undo
-entry.
+**No template or club section** (K7a). Until K7a the panel had a
+*Template* section: the way into a template's own view, the count of
+its objects locked on the map, the template's key with its two course
+lists (§5) and, nested, the club's templates (*Bring in*, *Save this
+template to the club library*, delete). All of it is gone from Layout
+mode with the template view: a map's page is the map's own, and the
+club's library is reached again in K9 (*Load template*, §9), on the new
+table. The procedures behind the removed controls (`mapTemplate.*`) are
+still served and are refused or removed by K7b and K17.
 
 ## 3. Page objects
 
@@ -739,7 +808,7 @@ drops it. The pure edits are `lib/editor/geometry-edit.ts`; the legacy
 editor's `insertPolygonVertex` is not used.
 
 Not in D7 / D16 (Pending): Shift-click multi-select, the frame's own
-resize handles in template scope, edge snapping.
+resize handles, edge snapping.
 
 ### Shared page objects
 
@@ -774,9 +843,11 @@ Rows K6a and K6b. Layout mode shows a map's shared page objects and
 edits them where they are (K6a), and the Selection section's *Drawn
 with* chooses which maps draw an object (K6b, "Drawn with" below).
 
-- **Drawn**: the canvas draws the template's objects, the shared ones
-  in their order, then the map's own (`layoutRequestOf`), which is what
-  prints. A template's view draws none.
+- **Drawn**: the canvas draws the shared ones in their order, then the
+  map's own (`layoutRequestOf`, `drawnObjects`), which is what prints.
+  On an older map that has not been written yet the objects that came
+  from its template are under the shared ones, as that row prints, until
+  its first write (§2 "An older map").
 - **Listed and checked**: *On this page* lists them after the map's own
   objects, marked *shared*. Layout's own issue list reads them, so a
   shared object off the page is an issue here as it is in the Maps
@@ -846,7 +917,9 @@ Row K6b. The Selection section of a page object has the boxes Course
 mode has for a course object (`ScopeEditor`, one component for both),
 without classes (`editor-layout-drawn-with`). They show on a map that
 can draw shared objects (not a class's map, not a setter map of one
-course, not a template's view) for a user who may edit.
+course) for a user who may edit. On an older map every own object has
+them, the ones that came from its template too (K7a): they are the
+map's own in Layout mode.
 
 - ***This map only*** (`editor-layout-drawn-with-this`) is set for one
   of the map's own objects and clear for a shared one.
@@ -882,6 +955,17 @@ course, not a template's view) for a user who may edit.
   client both are queued with the sheet's writes
   (`sharePageObject`, `unsharePageObject`), so a `saveLayout` asked for
   right after waits and goes on the token the move returned.
+- **On an older map** (K7a, §2 "An older map"; one made on a template
+  and not written since) a share or an unshare first stores the map's
+  whole layout (`courseMap.saveLayout`), then moves the object on the
+  token that write answered: two requests, one undo entry, and no
+  refresh notice between them. The API's share takes an object out of a
+  legacy row's `objects` column and refuses its template's (below); with
+  the layout stored first every object on the page is the map's own and
+  the older columns are not written. The undo is the move's alone: the
+  map keeps its own layout. So does a move that is then refused (a
+  stale token, a box without its cloud): the layout is stored, as after
+  any first edit, and the object is where it was.
 - **Undo**, one entry each:
   - of a share: `unshare`, and, when the object was not the bottom one
     of the map's own (or came back under another id), one `saveLayout`
@@ -942,7 +1026,10 @@ transaction (`pageObject.share`, `pageObject.unshare`;
   of the layout and its frozen legacy columns.
 - An object of a legacy row's **template** is the template's, not the
   map's, and cannot be shared (`PRECONDITION_FAILED`). Once the map has
-  its own layout the object is its own and can.
+  its own layout the object is its own and can. Layout mode never asks
+  for the first: it stores an older map's layout before it shares
+  (K7a, "Drawn with" above), so the refusal is the API's answer to
+  another caller.
 - **Unshare** names one map that draws the object. The row is deleted
   and the body becomes the *first* of that map's own objects; the
   other maps no longer draw it. If the map's own objects (or, on a
@@ -979,15 +1066,23 @@ record is the same). With nothing selected a drag pans.
 template, as Layout's default) navigates to the
 editor's Layout mode (`layoutEditorHref`, `lib/editor/layout-href.ts`);
 every other map is an entry of Layout's Maps list (§2; K1), the
-all-controls sheet its *All controls* entry; a template
-is reached from a sheet's template link, by *New template* or *Bring in*.
-Layout mode is the only editor of a sheet or a template. The retired
+all-controls sheet its *All controls* entry. A course without a map has
+no *Edit layout* link: its map is made by an export (§7) or by Layout
+mode's *Create sheet* (§2).
+Layout mode is the only editor of a map's layout, and it opens nothing
+but maps (K7a). The retired
 Maps and Map templates pages redirect (`/maps` → the Courses page,
-`/map-templates[?template=]` → Layout mode; `retiredPageHref`, E-pages).
-Layout's shown sheet or template is in the editor's URL (`sheet=` /
-`template=` beside `mode=layout`, F31, `course-editor.md` §1 "URL"), so a
-reload reopens it; a sheet or template that is not the event's gives way
-to the selected course's entry and leaves the URL. A `sheet=` of another
+`/map-templates` → Layout mode, a `?template=` of the old link left out;
+`retiredPageHref`, E-pages).
+Layout's shown sheet is in the editor's URL (`sheet=` beside
+`mode=layout`, F31, `course-editor.md` §1 "URL"), so a
+reload reopens it; a sheet that is not the event's gives way
+to the selected course's entry and leaves the URL. **`template=` is no
+longer a parameter** (K7a): the editor reads an old link's as an invalid
+one, as `class=` since K14: it is dropped from the URL and never
+written, and the link opens what it would open without it (the selected
+course's map; with `view=all` and no sheet, *All controls*; with no
+course, *No map selected*). A `sheet=` of another
 course than `course=` wins and brings its course; an old link's
 `mode=layout&view=all` without a sheet opens *All controls* (K1).
 The legacy `MapLayoutEditor` was deleted in E4c, its map preview
@@ -995,13 +1090,20 @@ The legacy `MapLayoutEditor` was deleted in E4c, its map preview
 
 **What stays in `course-maps.md`:** the data model (templates, sheets,
 overrides), coordinate spaces, validation codes, the Courses page's print
-overview ("Where sheets and templates are managed") and club templates.
+overview ("Where sheets and templates are managed") and the old club
+templates.
 
 ## 5. Templates by key
 
 Templates by key are how a legacy row is laid out. A row with its own
 layout reads none of this, and existing rows get one through the flatten
-(§6 "Carrying existing rows over").
+(§6 "Carrying existing rows over") or through Layout mode's first write
+(§2 "An older map"). **Since K7a nothing in the web shows or edits a
+template**: the key section, its badge, *Create extra template*, the
+two course lists and the Courses page's picker described below are
+gone, and what is left of this section is what the server still does
+for the rows it creates (`autoSheets`, `ensureAutoTemplate`) until K7b
+makes them with a layout of their own.
 
 Research 08 §4.6: the common case ("every A4 portrait 1:10 000 course
 looks the same") is one template, created when first needed; the
@@ -1028,9 +1130,8 @@ with the most sheets (`course_maps` rows), ties to the oldest
 **Migration** (`20261103120000_auto_templates`, 09 §5): every existing
 template gets its key, and per key decision (3) marks all but one
 `is_extra`. No sheet is moved or deleted and **no template is renamed**:
-templates keep their names and the key is shown as a badge (the Courses
-page's `course-template-badge-<course>`, the Layout inspector's
-`editor-layout-template-badge`).
+templates keep their names (the key was shown as a badge on the Courses
+page and in the Layout inspector until K7a).
 
 **Created when needed.** `ensureAutoTemplate` returns a key's auto
 template, creating it named after the key (`A4 portrait 1:10000`; a
@@ -1040,22 +1141,15 @@ class at another scale) — its frame, block and objects too; otherwise the
 frame inside the margin and the block top right
 (`defaultTemplateSettings`).
 
-**Extra templates** are created explicitly. *New template* (§2, and
-"New template…" in the Courses page's picker) makes its key's auto
-template unless the key has one, then an extra — the key rule above. The Layout inspector's
-*Create extra template* (`editor-layout-create-extra`) copies the shown
-template (`mapTemplate.duplicate`, which makes a copy its key's extra) as
-`<name> (extra)` and, in a course sheet, moves the sheet's course to it.
-The section (`editor-layout-template-key`) shows the key, the auto /
-extra badge (`editor-layout-template-badge`, `data-auto-key`,
-`data-extra`) and two lists — **courses in this template** and **other
-courses at this scale** (courses whose own sheets use another template of
-the same key; `templateCourses`). A course moves between them by drag or
-by its row's button (`editor-layout-template-move-<course>`): into the
-shown template, or out of it to the key's auto template (from the auto
-one, to the key's first extra; `moveOutTarget`). A move is
-`mapTemplate.applyToCourses` — the course's own sheets, never a class's —
-and one undo entry.
+**Extra templates** were created explicitly until K7a: by *New
+template* (Layout mode, and "New template…" in the Courses page's
+picker) and by the Layout inspector's *Create extra template*, with a
+key section that listed the courses in the template and moved a course
+between templates of one key (`mapTemplate.applyToCourses`). None of
+that is in the web any more. The API's rule stays until K17:
+`mapTemplate.create` makes its key's auto template unless the key has
+one, then an extra; `mapTemplate.duplicate` makes a copy its key's
+extra.
 
 ## 6. Sheets and class overrides
 
@@ -1097,8 +1191,8 @@ in one transaction (60 s timeout); without `courseId` every course of the event:
    a part that no longer exists (the exchange removed) is **kept**: no
    automation deletes a layout the setter may have edited, and it prints
    the whole course (its `section` is out of range) until the setter
-   deletes it. *Add a sheet* (E-pages) and `courseMap.create` write
-   `section_index` 0. (Decided on the user's standing instruction
+   deletes it. `courseMap.create` writes `section_index` 0; *Add a
+   second layout* (K7a, below) copies its source's. (Decided on the user's standing instruction
    2026-11-07, for review.)
 
 There is no step 2 any more. **Class sheets are retired** (slice K, K14;
@@ -1166,7 +1260,7 @@ section went with K14. `layout.classOverrides { courseId }` still
 answers a course's classes with what is stored and their old class rows
 (`sheets`); Export ▾ reads the class list from it (§7). The Courses
 page's print overview stays per course: old class rows are left out of
-its template and status columns (SLICES "Decided in this split").
+its layout and status columns (SLICES "Decided in this split").
 
 **Printing a class** (`rowForClass`, `@oxygen/shared` `course-maps/sheet-rows.ts`, both
 pipelines): a class prints its course's map, and the description header
@@ -1187,6 +1281,45 @@ still read, because rows and columns made then stay until the drop:
   narrowed (research `11-layout-model.md` §5 interim rules). After the
   flatten (K16a, "Carrying existing rows over") every course row that
   could be read is flat and the stored overrides are read by nothing.
+
+**A second layout of a course** (K7a; research `11-layout-model.md` §2
+item 9, §5's last table row). A course usually has one map. Layout
+mode's *Add a second layout* (`editor-layout-add-layout`, on a course's
+own map) makes another for the same course, for the event that prints a
+course on two papers or at two scales:
+`courseMap.addLayout { id, name?, baseVersion? }` (`courses.edit`),
+which in one transaction, with the source row locked:
+
+- refuses anything but a course's own map: an all-controls or setter
+  map is `BAD_REQUEST`, an old class row `PRECONDITION_FAILED` (its
+  usual answer, before the token is looked at), a row without a template
+  `PRECONDITION_FAILED` (it has no layout to copy and no anchor), an
+  unreadable legacy row `PRECONDITION_FAILED` with the reason, a stale
+  `baseVersion` the sheet's `CONFLICT`, an unknown id `NOT_FOUND`;
+- **makes a legacy source flat first**, with the flatten's own code
+  (`readRowLayoutOrWhy`, `writeFlatLayout`, `course-maps/flatten.ts`):
+  its template's objects become the map's own copies, and its frozen
+  columns are not written. A source with its own layout is not written
+  at all, and keeps its token;
+- creates the new row **with its own layout**: a copy of the source's
+  (paper, orientation, scale, margin, frame, block, sizes of its own if
+  it has any, objects under **new ids**), the same course and
+  `section_index` (a second layout of part 2 prints part 2), the
+  source's window centre, the source's `template_id` as its anchor
+  (`course-maps.md` "A map's own layout"), sorted after the course's
+  other maps;
+- names it `name`, or `<course> 2`, `<course> 3`, …: the first free
+  number after the course's maps (`nextSheetName`'s rule, which the web
+  sends);
+- answers `{ seq, version, source: { id, version } }`.
+
+The new map opens, nested under its course in the Maps list (§2), and
+is edited as any map: its paper is its own, so turning it or changing
+its scale changes nothing on the first. It is not an undo entry (as
+*Add a sheet* was not); *Delete this sheet* removes it. It replaces
+*Add a sheet* (`courseMap.create` on the same template), which made a
+legacy row. The shape of the procedure and its refusals are the row's
+own choice (decision log, K7a).
 
 **Old class rows** (K14; `isFrozenMapRow`, `sheet-rows.ts`: a
 `course_maps` row with a class). Nothing makes one any more, and one
@@ -1255,11 +1388,14 @@ when no sheet is shown.
 ### Carrying existing rows over
 
 Slice K, K16a; research `11-layout-model.md` §5 "The flatten job", "The
-lift". A row made before K7 is a legacy row and stays one until
-something makes it flat (`course-maps.md` "A map's own layout"). The
+lift". A row made before K7b is a legacy row and stays one until
+something makes it flat (`course-maps.md` "A map's own layout"): this
+command, Layout mode's first write of the map (K7a, §2 "An older
+map"), *Add a second layout* on it, or a template loaded onto it (§9). The
 command `layout-flatten` does that for every map of an event at once; an
-operator runs it once per instance, after the release that carries K7
-(`docs/migrations/2026-layout-model.md` has the steps).
+operator runs it once per instance, after the release that carries
+both halves of K7 (`docs/migrations/2026-layout-model.md` has the
+steps).
 `packages/api/src/course-maps/flatten.ts` is the plan, pure;
 `flatten-run.ts` reads an event and writes the plan;
 `packages/api/src/cli/layout-flatten.ts` is the command.
@@ -1336,7 +1472,7 @@ none, they become the event's (`events.overprint`, as multipliers) and no
 converted layout carries them. A map that had its own layout already
 with those sizes counts for "the same" and is not written: it keeps them
 in `layout.appearance`, draws what it drew, and does not follow a later
-change of the event's sizes until K7's action drops them. A map the run
+change of the event's sizes until K7b's action drops them. A map the run
 leaves can still print, and counts: one whose layout no row may store
 prints through its template, so at the default sizes (or at other sizes
 of its own) it would not print what it printed under the event's new
@@ -1354,7 +1490,7 @@ class that has a map of its own, a map that is unreadable through the
 class's template too): holding the value is always safe, each map draws
 what it drew. When the maps differ, or the event has a value
 already, each map that has sizes keeps them as `layout.appearance`; the
-action that drops them is K7's. A template's purple is never kept.
+action that drops them is K7b's. A template's purple is never kept.
 
 **Classes.** A class's old row (K14) is flattened as any row, with
 copies. `classes.print_scale` and `sheet_template_id` are not written
@@ -1669,10 +1805,9 @@ linked to one (decisions 3 to 5 of `11-layout-model.md` §2, its §4).
 What is built is the API: the library (K8a: the payload, the table, the
 list and its writes), saving a map as a template and loading a template
 into maps (K8b: `layout.saveAsTemplate`, `layout.loadTemplate`). **No
-screen shows any of it yet** (the gallery is K9, the club's page K10),
-and until K7 the templates of §5 are what Layout mode lays a map out
-with: a map a template was loaded into has its own layout, which the
-Layout mode of today cannot edit (Pending).
+screen shows any of it yet** (the gallery is K9, the club's page K10).
+A map a template was loaded into has its own layout, which Layout mode
+edits since K7a (§2 "The map owns its layout").
 
 ### The template
 
@@ -2153,8 +2288,9 @@ setter):
 The answer is always `{ circle, line, number }` in that order, so a job
 at the default has the bytes it had before K13 and `PRINT_JOB_VERSION`
 stays at 10 (`course-print.md` §8.4). The print job
-(`buildPrintJob`), the editor's read (`courseMap.resolveSheet`, sheet
-and template view) and every venue-box print go through the one rule.
+(`buildPrintJob`), the editor's read (`courseMap.resolveSheet`, the
+sheet form and the template form the API still answers) and every
+venue-box print go through the one rule.
 
 The flatten of existing rows (K16a, §6 "Carrying existing rows over")
 keeps what each map draws: when every map of an event that prints has
@@ -2251,27 +2387,27 @@ the line nor the link.
 | unit (shared) | `packages/shared/src/__tests__/auto-template.test.ts` | §5, §6: the key, decision (3), `fitOrientation`, `defaultTemplateSettings` |
 | unit (shared) | `auto-template.test.ts` "recalculatedLayout…" (K4a) | §6 Recalculate on a map with its own layout: the scale on its own paper and margin, the block on the standard spot with its visibility and cell size, frame, sizes and objects kept; the standard frame when the page turns; custom paper |
 | integration | `packages/api/src/__tests__/integration/course-map-layout.test.ts` (K4a) | §1 "What the editor reads": `list`, `get` and `resolveSheet` carry `layout`, a flat row resolves from it alone (no template edit reaches it; without a template it lists, validates and prints, and `resolveSheet` is still `PRECONDITION_FAILED`; it counts among its course's sheets). §2: `saveLayout`'s whole-layout form (round trip, the sizes carried, a null centre, Show names in `props`, the three refusals, the fields form on a legacy row as before), `courseMap.update` on a flat row. §6: a class's print of a flat course sheet; Recalculate on a flat all-controls sheet and setter map (no template made or re-pointed), a course sheet refused. §8: Show names through *Generate* by the row's form, kept by a move and an adoption |
-| unit (web) | `lib/editor/__tests__/export-menu.test.ts`, `template-key.test.ts`, `state.test.ts`, `pages/editor/__tests__/layout-model.test.ts` | Export ▾ entries, routes and what is ensured first, the course's classes one entry each (K14); courses in a template / at its key, the move-out target, extra names; no Class view in the reducer (K14); the sheet key |
+| unit (web) | `lib/editor/__tests__/export-menu.test.ts`, `state.test.ts`, `pages/editor/__tests__/layout-model.test.ts` | Export ▾ entries, routes and what is ensured first, the course's classes one entry each (K14); no Class view in the reducer (K14); the sheet key (`template-key.test.ts` went with the key section, K7a) |
 | unit (web) | `lib/editor/__tests__/export-menu.test.ts` "description sheets…", "descriptionSheetsUrl" | F11: the entry opens the dialog, ensures nothing and is never disabled; the URL names the classes, copies mode and cell (and `gap` when given) |
 | E2E | `e2e/course-editor-layout.spec.ts` "F11: description sheets", `e2e/courses.spec.ts` "Export → Description sheets…" | the dialog from Export ▾ and from the Courses page's menu → `…_descriptions.pdf` with one A4 page per class (`course-print.md` §9.1) |
 | integration | `packages/api/src/__tests__/integration/auto-templates.test.ts` | §6 (`autoSheets`, key sync, tokens), §7 `maps.pdf?classes=`; the migration backfill. K14: `setClassOverride` refused for every input, a stored override makes no class sheet or template, `autoSheets` leaves an old class row alone and gives it no part row; `?classes=` prints an old row as it is, the course's sheet with a stored override applied on a legacy row, the new course's sheets after the class is moved, `copies=runners` on an old row, `courses=` and the unfiltered export without it, `maps=` with it; an old row refused by `saveLayout` (both forms, a stale token too), `update` (a stale token too) and `reorder`, unchanged after and after `mapTemplate.applyToCourses` on its course, deleted by `delete`; the old row of a removed class stays listed, `?classes=` not finding the class and `maps=` printing the row; an old row without a template is passed over by `?classes=` (the class prints its course's sheet), refused by `maps=`, listed and still read-only; `resolveSheet { classSeq }` a `BAD_REQUEST` |
 | integration | `packages/api/src/__tests__/integration/setter-maps.test.ts` "Show names" | §8 Show names: `saveLayout` stores, keeps and drops `overrides.controlNames` on setter sheets, never on the all-controls or a course sheet; Recalculate and Generate keep it; the print path's view options and site names |
 | unit (web) | `lib/editor/__tests__/maps-list.test.ts` | §2 "The Maps list", "What is shown" (K1): the groups (Setter and Other only when needed), every row once, a course's entry and its nested sheets (own, class, variant courses'), a sheet without a template, the stable keys, the one rule (no pick; a pick under its course; another course picked; the row deleted; a pick lapses, `keptPick`), the arrow-key steps, the canvas view and the Setter maps scope of an entry |
 | unit (web) | `lib/editor/__tests__/state.test.ts` "Layout has no view", `url.test.ts` "Layout has no view", `layout.test.ts` "the paper line", `pages/editor/__tests__/layout-bindings.test.ts` | §2 (K1): entering Layout leaves view All, the view action does nothing there; no `view` with `mode=layout`, `layoutAllControls`; the paper line's text shape at the paper's top-left (top-most corner when turned), drawn only when given |
-| E2E | `e2e/course-editor-layout.spec.ts` "K1: the Maps list" | §2 (K1), regression tests for 11-layout-model §1: issue 1 — a setter map, *All controls* and an old class row (tagged *old class layout*, K14) each give way to the next pick and to a course picked in Course mode, a lapsed pick does not come back with its course (A, B, A), the list, the inspector, the top bar and `sheet=` agreeing after every pick; issue 2 — the template view is named, has no current entry, and Back returns to the second sheet and to *Setter 2*; issue 4 — the entries' sheets are exactly `courseMap.list`, a second sheet nested, a course without a sheet (*no map yet*) and a sheet without a template (*no layout*); the top bar (no course picker or view group), the Maps toggle (list out of the DOM, the map wider, remembered over a reload, not in the URL), arrows / Home / End / Enter, one entry in the tab order, Tab leaves, a tool key with the focus on an entry |
+| E2E | `e2e/course-editor-layout.spec.ts` "K1: the Maps list" | §2 (K1), regression tests for 11-layout-model §1: issue 1 — a setter map, *All controls* and an old class row (tagged *old class layout*, K14) each give way to the next pick and to a course picked in Course mode, a lapsed pick does not come back with its course (A, B, A), the list, the inspector, the top bar and `sheet=` agreeing after every pick; issue 2 — no template view (K7a): a second sheet and *Setter 2* each show a map with nothing leading into a template and the top bar naming the map, and an old `template=` link opens the course's map and loses the param; issue 4 — the entries' sheets are exactly `courseMap.list`, a second sheet nested, a course without a sheet (*no map yet*) and a sheet without a template (*no layout*); the top bar (no course picker or view group), the Maps toggle (list out of the DOM, the map wider, remembered over a reload, not in the URL), arrows / Home / End / Enter, one entry in the tab order, Tab leaves, a tool key with the focus on an entry |
 | unit (web) | `lib/__tests__/course-layer-request.test.ts` "a sheet that prints no course is drawn from its own group (K2)", "a course's sheet draws that course only (K2)"; `pages/editor/__tests__/layout-model.test.ts` "what the sheet prints of the controls (K2)"; `lib/editor/__tests__/maps-list.test.ts` | §1 "What the canvas draws" (K2): a group with a course highlighted (its sites only, by code, no structure, `allControls`, `setterMarks`), every kind in the group, the top-bar course's filters ignored, the all-controls sheet, Show names on the group, `all`-scoped objects only, an empty group, `layoutSiteFilter`; a course's sheet without other courses' starts, and nothing (no setter marks) when its course is not drawn; `sheetSitesOf` per sheet kind; a course's setter map counts as a map that prints no course |
 | E2E | `e2e/course-editor-layout.spec.ts` "K2: a setter or all-controls map draws what prints" | §1 "What the canvas draws", §8 (K2), regression test for 11-layout-model §1 item 5, with course A selected throughout: *All controls* draws the print job's site count and no leg (and a start made in the test); *Setter 2* draws its group and the code of a control X is purple ink on the canvas; *Setter 1* draws exactly its group (`courseMap.list`'s `setter.controls`), every label a code of `print-job?maps=<seq>`'s sites, no leg, no ink at X's code; a course's setter map draws its group by code without legs; a course's sheet draws the print job's number of starts, finishes and controls and not a second start the course does not visit |
 | unit (web) | `lib/__tests__/map-viewport.test.ts` "contentOrigin" | the pointer's origin is inside the container's border (`docs/bugfixes/map-pointer-border-offset.md`): the border added to the border box's corner, the canvas's centre at the box's centre |
 | unit (web) | `lib/__tests__/map-viewport.test.ts` "refitted" | §1 "A fitted page follows the canvas" (K3): the same bounds fitted at the new size while the view is the fit's by value; null after a pan or a zoom, without a fit, without a canvas |
-| E2E | `e2e/course-editor-layout.spec.ts` "K3: docked rail and panel" | §2 "The rail and the panel", "Inspector" (K3), regression tests for 11-layout-model §1 item 6: list, rail, canvas and panel side by side on one top and bottom, filling the row, the inspector docked and nothing of the editor inside the map box, Course mode as before; a landscape page opens whole and centred, entered twice, follows the canvas while fitted and a zoomed view is left alone, the viewer not remounted; the five sections in order with their titles and fields for a map and for a template, Paper alone without a map; every info button closed on load and after a reload, opening its text and a collapsed section; under 900 px the list takes the panel's place, the canvas keeps 288 px at 800 and 660 px and a refused paste's line stands under the list; fullscreen keeps the docks; the graphics library a panel section while `I` is armed, clear of the page, inside the fullscreen element, under the list in a narrow window |
+| E2E | `e2e/course-editor-layout.spec.ts` "K3: docked rail and panel" | §2 "The rail and the panel", "Inspector" (K3), regression tests for 11-layout-model §1 item 6: list, rail, canvas and panel side by side on one top and bottom, filling the row, the inspector docked and nothing of the editor inside the map box, Course mode as before; a landscape page opens whole and centred, entered twice, follows the canvas while fitted and a zoomed view is left alone, the viewer not remounted; the four sections in order with their titles and fields (K7a: the page's paper, orientation, scale and margin under Paper, no Template section), Paper alone without a map; every info button closed on load and after a reload, opening its text and a collapsed section; under 900 px the list takes the panel's place, the canvas keeps 288 px at 800 and 660 px and a refused paste's line stands under the list; fullscreen keeps the docks; the graphics library a panel section while `I` is armed, clear of the page, inside the fullscreen element, under the list in a narrow window |
 | E2E | `e2e/course-editor-layout.spec.ts` "K2: …" (its K3 step), "J12: …" | §2 (K3): no `description-sheet` and no `map-toggle-descriptions` in Layout mode, the switch's state kept for Course mode; the error line inside `editor-layout-panel`; the paste lands on the pointer's pixel (`docs/bugfixes/map-pointer-border-offset.md`) |
-| E2E | `e2e/editor-url.spec.ts` "Layout has no view", `e2e/course-maps.spec.ts`, `e2e/course-editor-status.spec.ts` | §2, §4 (K1): no `view=` in Layout; a `sheet=` of another course wins and `course=` follows; `mode=layout&view=all` opens *All controls*; a class link in Layout shows the course's map; a template link's Back without a map; a second sheet appears nested and shown, *All controls* created from its entry; part 2 of a map exchange picked from the list |
+| E2E | `e2e/editor-url.spec.ts` "Layout has no view", `e2e/course-maps.spec.ts`, `e2e/course-editor-status.spec.ts` | §2, §4 (K1): no `view=` in Layout; a `sheet=` of another course wins and `course=` follows; `mode=layout&view=all` opens *All controls*; a class link in Layout shows the course's map; an old `template=` link opens the course's map, or *No map selected* without a course, and the param leaves the URL (K7a); a second layout appears nested and shown, *All controls* created from its entry; part 2 of a map exchange picked from the list |
 | E2E | `e2e/course-editor-layout.spec.ts` "Show names on a setter sheet" | §8: the checkbox labels `<code> - <name>` in the preview, is stored, one undo entry, kept by Generate |
 | integration | `auto-templates.test.ts` "the all-controls sheet on demand" | §6, §7: the all-controls sheet on demand (E-pages) |
 | unit (web) | `lib/editor/__tests__/layout-href.test.ts` | §2, §7: the editor URL for a sheet and the retired page links |
 | unit (web) | `lib/editor/__tests__/export-menu.test.ts`, `pages/editor/__tests__/layout-model.test.ts`, `src/__tests__/new-template-form.test.ts`, `lib/__tests__/template-picker.test.ts`, `lib/__tests__/shell-tabs.test.ts`, `lib/structured-search/__tests__/new-anchors.test.ts` | §2, §6, §7: the Export menu, the layout model, the new-template form |
 | E2E | `e2e/course-maps.spec.ts` "the Courses page and Layout mode (E-pages)" | §2, §6, §7: the Courses page and Layout mode (E-pages) |
-| E2E | `e2e/course-maps.spec.ts` "export a course that has no template yet" | §7; `course-print.md` §8.6 (G16): device compose = `maps.pdf`, `deviceMemory` fallback |
+| E2E | `e2e/course-maps.spec.ts` "export a course that has no map yet" | §7; `course-print.md` §8.6 (G16): device compose = `maps.pdf`, `deviceMemory` fallback |
 | unit (web) | `print/__tests__/imports.test.ts` "mapsPdfTarget", `print/__tests__/client.test.ts` | §7 "Where the PDF is made", `course-print.md` §9.1 (G16) |
 | E2E | `e2e/course-maps.spec.ts` "the retired Maps and Map templates pages redirect…" | E-pages: `/maps?course=1` → `/courses?course=1`, `/map-templates` → Layout mode; neither tab is shown |
 | E2E | `e2e/course-editor-layout.spec.ts` "Course editor auto templates" | §5, §6, §7: auto templates, export; K14: no *Classes* section, no Class view, Export ▾ lists the course's classes and a class prints one page of its course's map without a class row being made |
@@ -2291,7 +2427,7 @@ the line nor the link.
 | E2E | `e2e/course-editor-placing.spec.ts` "P1: …" "Layout mode: a toner saver hides…" | P1: on a probe course sheet in Layout mode a 709 `oob_area` (`courseObject.create`) shows purple on the canvas (`inkIn`); with a `toner_saver` elsewhere on the map, no purple pixels are left inside the 709 square (638 purple pixels with the ring at upper white) |
 | E2E | `e2e/course-editor-layout.spec.ts` "P7: a white-out outside crossing the frame…" | P7: two 709 squares, one inside every shape, one outside: a toner saver whose first vertex is left of the frame, then one across the frame's bottom with its first vertex inside — the inside square keeps its purple, the outside one shows none; a page-anchored white-out outside rectangle dragged with `V` past the frame's bottom, then past its left edge (one `saveLayout` each) — the same after each |
 | integration | `auto-templates.test.ts` "part sheets of a map exchange (F5)" | §6 |
-| unit (web) | `pages/editor/__tests__/layout-model.test.ts` "a course sheet's part" | `layoutRequestOf` carries `section` for a course sheet, none in template scope |
+| unit (web) | `pages/editor/__tests__/layout-model.test.ts` "a course sheet's part…" | `layoutRequestOf` carries `section` for a course sheet |
 | unit (shared) | `packages/shared/src/__tests__/setter-groups.test.ts`, `auto-template.test.ts` "fitScale" | §8 |
 | unit (web) | `lib/editor/__tests__/setter-maps.test.ts`, `export-menu.test.ts` "setter maps" | §8 |
 | unit (web) | `lib/editor/__tests__/export-menu.test.ts` "of a course with variants" | §7 (F8) |
@@ -2305,15 +2441,21 @@ the line nor the link.
 | unit (shared) | `packages/shared/src/__tests__/course-maps.test.ts` "shared page objects: scope and paper key", `sheet-rows.test.ts` "shared page objects: scope, paper, order", `resolve-sheet.test.ts` "shared page objects on the sheet" (K5a) | §3 "Shared page objects": the scope's shape, the paper key, which maps draw an object, the order, text filled per map |
 | unit (web) | `packages/web/src/pages/editor/__tests__/layout-shared.test.ts`, `layout-model.test.ts` "shared page objects are drawn between…", `layout-bindings.test.ts` "shared page objects on the page", `packages/web/src/lib/editor/__tests__/write-client.test.ts` "shared page objects" (with "a row made again by an undone delete…"), `undo-guard.test.ts` "an entry of a page object deleted and made again…"; `packages/shared/src/__tests__/sheet-rows.test.ts` "the rule reads public ids…" (K6a) | §3 "In Layout mode": what the page shows ahead of the read, "Drawn on n of m"; the draw order of the request; a press, a drag, the knob, a crop edge and a vertex on a shared object, one id on both lists; §2 "Version tokens" for a shared row; undo steps of a deleted row sent to the row made in its place on that row's own chain, skipped once it changed elsewhere; a made row shown until a later read lacks it |
 | unit (web) | `layout-shared.test.ts` "Drawn with: a page object's scope from the panel's boxes", "a scope change of this client's own takes the row off the page at once"; `write-client.test.ts` "share and unshare" (K6b) | §3 "Drawn with": the first share's scope, the boxes' scopes, the box that would leave no map; a share on the sheet's token with a sheet write behind it waiting for its token, an unshare on both tokens, a stale token as a refresh or a skipped undo, the new row after an undone unshare, the rows tied to their sheet, ties across two maps |
-| E2E | `e2e/course-editor-shared.spec.ts` "K6b: Drawn with on a page object"; `e2e/course-editor-tools.spec.ts` "Drawn with: one object's scope" (the Course-mode boxes, written before `ScopeEditor` was extracted) | §3 "Drawn with": *This map only* cleared and set, the scope's boxes, the disabled last box, the object leaving the page with its map's course, undo and redo of each; undo of a share putting the object back in its place, a skipped undo taking the sheet's older step with it; a routed `CLOUD_UNREACHABLE` on a share and on a scope change changing nothing; a held share during which a drag writes nothing and after which a drag is one accepted `saveLayout`; a refused undo of a share and of an unshare (routed 412) after which the older layout step is gone and nothing is written, with Ctrl+Z pressed from a box; no boxes on a template's object; a first share from All controls and the *Setter maps* box; a share behind another setter's change of the sheet refused as a refresh; a drag and a share asked while an undo of a share is held, neither sent; an undo of an unshare whose `update { z }` is refused, the object a shared row once and the next drag accepted |
+| E2E | `e2e/course-editor-shared.spec.ts` "K6b: Drawn with on a page object"; `e2e/course-editor-tools.spec.ts` "Drawn with: one object's scope" (the Course-mode boxes, written before `ScopeEditor` was extracted) | §3 "Drawn with": *This map only* cleared and set, the scope's boxes, the disabled last box, the object leaving the page with its map's course, undo and redo of each; undo of a share putting the object back in its place, a skipped undo taking the sheet's older step with it; a routed `CLOUD_UNREACHABLE` on a share and on a scope change changing nothing; a held share during which a drag writes nothing and after which a drag is one accepted `saveLayout`; a refused undo of a share and of an unshare (routed 412) after which the older layout step is gone and nothing is written, with Ctrl+Z pressed from a box; an older map's template object has the boxes, and sharing it sends `saveLayout` then `share` with no refresh notice, the older columns unchanged, its undo taking it back as the map's own, the other map of the template still drawing its copy (K7a); a first share from All controls and the *Setter maps* box; a share behind another setter's change of the sheet refused as a refresh; a drag and a share asked while an undo of a share is held, neither sent; an undo of an unshare whose `update { z }` is refused, the object a shared row once and the next drag accepted |
 | E2E | `e2e/course-editor-shared.spec.ts` (K6a) | §3 "In Layout mode": drawn and listed on the maps in scope on the same paper, the line naming the skipped map, an off-page shared object as an issue, `Tab`; a drag as one `pageObject.update` shown on another map and in its print job, one undo step, a stale token as the refresh notice; copy, paste and duplicate as own copies, Delete on every map, undo and redo through a new row; a panel field as one `pageObject.update` and no `saveLayout`, its undo on the row made again, skipped (the `undoSkipped` notice) once another setter changed that row; `Ctrl+X`; a row deleted elsewhere leaves the page after the refused write |
 | integration | `packages/api/src/__tests__/integration/page-objects.test.ts` (K5a) | §1 the read's `sharedObjects` and what the sheet draws (the template read has none; a shared object off the page is the map's `object_outside_page`); §3 "Shared page objects" through the print job; "Share and unshare": from a legacy row and from a map with its own layout, a template's object refused, the returning object first and with a new id when the map uses its id, both tokens, the stale tokens writing nothing, the round trip giving the starting job; "two writers on one row": an unshare that waits for another writer takes back the body that writer saved, a row deleted first is `NOT_FOUND` and the map is not written (`course-maps.md` API for the router's own rules) |
+| integration | `course-map-layout.test.ts` "Layout mode's first write of a legacy row, every shape (K7a)" | §2 "An older map", the proof, on an event with every legacy shape (a course map with overrides and objects of its own on a template with objects and sizes of its own, a part, a plain course map on another template, All controls, a setter map with Show names; a class; shared objects on the courses and on All controls). The read's `under` and `controlNames` per shape. The whole-layout save of exactly what the read drew, for every row: `layout` set, `template_id`, `overrides` and `objects` byte-equal, the resolved layout equal, the print job equal for the rows without template objects and equal but for the order of the page's objects for the others (the template's object above the shared one after), the class's print, the template's sizes and Show names carried. A first real edit and its undo: the row stays flat, the frozen columns stay, a later change of the template is not followed |
+| integration | `packages/api/src/__tests__/integration/course-map-add-layout.test.ts` (K7a) | §6 "A second layout of a course": a flat source (copy under new object ids, the same course, centre and anchor, the source not written), the names, a legacy source made flat in the same write with its frozen columns untouched and the copy printing what the source printed, a part's second layout of the same part, the refusals (All controls, a setter map, an old class row, no template, a stale token, an unknown id) writing nothing, an unreadable row named and left |
+| unit (shared) | `packages/shared/src/__tests__/page-template.test.ts` "a layout on another paper (`layoutOnPaper`, K7a)" | §2 "Paper": the same paper is the same layout; another paper or orientation gives the standard frame inside the margin and the block on the standard spot, with the margin, scale, block visibility, cell size and objects kept; custom sizes carried and dropped |
+| unit (web) | `pages/editor/__tests__/layout-model.test.ts` "Layout model: the map's own layout (… K7a)", `layout-bindings.test.ts` "nothing on the page is locked (K7a)…", `lib/editor/__tests__/url.test.ts` "an old template link (K7a)…", `layout-href.test.ts`, `lib/structured-search/__tests__/new-anchors.test.ts` | §2 "The map owns its layout", "An older map": the snapshot is the read's document without its sizes whatever form the row has, nothing of the legacy columns or the template reaching it; `older` and `written`; `withPaper`, `withMargin`; Q12's count; the draw order of an older map before and after its first write; Show names from the read; a former template object pressed, dragged and deleted as any other. §4: `template=` invalid wherever it is and never written; `/map-templates?template=` to plain Layout mode. The Courses page's `layout:` search key |
+| E2E | `e2e/course-editor-layout.spec.ts` "K7a: an older map's template object can be selected, moved and deleted…", "a sheet from the Courses page…" | §2 "An older map", "Paper": an older map opens without a write (`data-own="false"`), its template's object listed as its own; a drag of it is the first write (`layout` stored, the older columns and the template's token as before, the print job following with the object above the shared one), undo puts it back and keeps the layout, Delete removes it from this map only; a turn to landscape is one write that puts the frame on the standard frame and the block on the standard spot with a text where it was, prints 297 × 210, leaves the template alone and undoes in one step; a margin change keeps the frame's distance; the shared object left on the other paper is counted in Paper and gone from the list and the print, and back with the undo; old `/map-templates?template=` and `?template=` links open a map |
+| E2E | `e2e/course-maps.spec.ts` "the Courses page and Layout mode (E-pages)", `e2e/course-editor-status.spec.ts` (the paper conflict), `e2e/overprint-sizes.spec.ts` | §2, §4, §6 (K7a): no template picker, no *Edit layout* link and "no map" for a course without one; *Create sheet* in Layout mode, then the course's layout as text on the Courses page; *Add a second layout* (`courseMap.addLayout`: nested, shown, named `… 2`, on the first map's paper), its paper changed to A5 alone, *This sheet* one A5 page, both layouts listed on the Courses page, deleted; no Template field in bulk edit; two setters on one map's paper: the second's write on the older token is refused with the refresh notice, the stored layout the first's, the template unwritten |
 | unit (shared) | `packages/shared/src/course/__tests__/symbols.test.ts` "the default sizes are the IOF documents', enlarged with the map" (K13) | §10 "The default" |
 | unit (shared) | `packages/shared/src/__tests__/course-maps.test.ts` "the event's overprint sizes: `events.overprint`", `resolve-sheet.test.ts` and `sheet-rows.test.ts` "the event's overprint sizes on a sheet" (K13) | §10 "Stored" (the schema's bounds, a key of 1 dropped, an unparseable value) and "Which sizes a map draws" (own sizes win whole, purple alone is not a size, each kind of map) |
 | unit (web) | `lib/__tests__/course-layer-request.test.ts` (the event's value on a canvas, nothing sent at the default), `pages/editor/__tests__/layout-model.test.ts` (Layout draws the answer's `appearance`), `lib/__tests__/overprint-settings.test.ts` (K13) | §10 "On screen", "Where it is set" (per cent to one decimal, the bounds, a field at 100 not stored, an untouched field keeps the stored number) |
 | unit (api) | `packages/api/src/__tests__/map-refresh.test.ts`, `event-settings-ownership.test.ts` (K13) | §10 "API and ownership": `course.setOverprint` among the writes that refresh the box's event row, and its column's owner |
 | integration | `packages/api/src/__tests__/integration/event-overprint.test.ts` (K13); `lease.test.ts`, `venue-print.test.ts`, `backup-restore-roundtrip.test.ts` | §10: the column's default and check; the job at the default unchanged; a value on a course, an all-controls and a setter sheet in the print job and in `resolveSheet` (sheet and template read); a template with sizes of its own keeps them, legacy and flat; an unparseable stored value prints IOF sizes; the procedures (round trip, normalised, no token moved, `BAD_REQUEST`, a viewer refused, the kiosk reads and cannot write); the value on a venue box after checkout and refresh, the box's print byte-equal, an older cloud's row leaving it alone; a restore |
-| E2E | `e2e/overprint-sizes.spec.ts` (K13) | §10 "Where it is set" and "On screen": closed and at IOF, an invalid value not sent, 120 % saved and kept over a reload, in the print job, in Layout's `data-overprint` and in Course mode's circle; back to IOF; no size fields on a map or a template, the own-sizes line and its print, the link from Paper's info; a save refused without the cloud (a routed 412) |
+| E2E | `e2e/overprint-sizes.spec.ts` (K13) | §10 "Where it is set" and "On screen": closed and at IOF, an invalid value not sent, 120 % saved and kept over a reload, in the print job, in Layout's `data-overprint` and in Course mode's circle; back to IOF; no size fields in Layout mode, the own-sizes line and its print, the link from Paper's info; a save refused without the cloud (a routed 412) |
 | unit (shared) | `packages/shared/src/__tests__/page-template.test.ts` (K8a) | §9 "The template" (the payload's keys and bounds, custom paper, unknown keys dropped, the references, the paper key), "Built-in templates" (four, on the page, placeholders only, parsed by the schema) and the old payload read as a template (what is carried and dropped, an unparseable one) |
 | unit (api, web) | `packages/api/src/__tests__/venueForwarder.test.ts`, `map-refresh.test.ts`; `packages/web/src/lib/__tests__/trpc-links.test.ts` (K8a) | §9 "On a venue box": `clubTemplate.` is cloud-owned and a prefix of its own (`club.` and `clubMap.` do not match it), a write refreshes nothing, the client routes it as a cloud write |
 | unit (shared) | `packages/shared/src/__tests__/page-template.test.ts` "a template copied into a layout", "a map's page as a template"; `sheet-rows.test.ts` "ownLayoutOfRow…" (K8b) | §9 "Loading a template": add and replace as own and as a shared set, new ids, the frame, margin and spot per Q1, the block's visibility per Q20, the scale and sizes kept, another paper, a custom paper, every built-in onto every paper; "Saving a map as a template": what is kept and dropped, the shared objects first on a map with its own layout and a legacy row's template objects under them (`under`), an id made unique, the round trip; a legacy row's own layout printing the same sheet (course, All controls, a setter map) |
@@ -2327,8 +2469,18 @@ the line nor the link.
 
 ## Pending in this chapter
 
-- **Layout mode on the simpler model (slice K).** One layout per map with nothing inherited or locked, templates as club page furniture that is copied in, shared page objects, setter maps for the event only, no class layouts, event-wide overprint sizes: decided by the user on 2026-12-07 and not built, except the Maps list as the only picker (K1, §2), the canvas drawing what a setter or all-controls map prints (K2, §1), shared page objects (K5a to K6b, §3), no class layouts (K14, §6), the event's overprint sizes (K13, §10) and the club's template library without a screen (K8a, §9). §2, §5, §6 and §8 describe what runs today until the K rows rewrite them (`docs/research/vector-map-pipeline/11-layout-model.md`, `SLICES.md` "Slice K"). Until then the list shows today's rows: a course's setter maps are entries (old class rows too, read-only since K14), and a template is a separate view with a Back link. The rail and the panel are docked and the panel has the model's five sections (K3, §2), still on today's sheet and template scopes: a map's paper and orientation are read, not edited (K7), *Setter maps* follows the five (K11). Class print overrides, class sheets, the *Classes* section and Class view are retired (K14, §6). The data side has a map's own layout (K4a: the `course_maps.layout` column, the read rule, `saveLayout`'s whole-layout form; `course-maps.md` "A map's own layout"), but nothing in the product writes one before K7, so every row is still a legacy row.
-- **Club page templates: the API only** (K8a, K8b, §9). The gallery is K9 and the club's page K10, so until then the library, the save and the load are reached through the API only. **No screen may call `layout.loadTemplate` before K7**: it gives a map its own layout, and the Layout mode of today edits legacy rows only (its saves are refused on a flat row).
+- **Layout mode on the simpler model (slice K).** One layout per map with nothing inherited or locked, templates as club page furniture that is copied in, shared page objects, setter maps for the event only, no class layouts, event-wide overprint sizes: decided by the user on 2026-12-07. Built: the Maps list as the only picker (K1, §2), the canvas drawing what a setter or all-controls map prints (K2, §1), the docked rail and panel (K3, §2), shared page objects (K5a to K6b, §3), no class layouts (K14, §6), the event's overprint sizes (K13, §10), the club's template library without a screen (K8a, K8b, §9), the flatten (K16a, K16b, §6, §9) and **the map's own layout in Layout mode (K7a, §2): whole-layout saves, paper and margin on the map, nothing locked, a second layout, no template view**. Not built: the server half of that (K7b, next item), the gallery and the club's page (K9, K10), setter maps for the event only and *Setter maps* out of the panel (K11), and the removal of what is no longer used (K15, K17, K18). `docs/research/vector-map-pipeline/11-layout-model.md`, `SLICES.md` "Slice K".
+- **The server still makes legacy rows and still serves the template writes** (K7b). K7 was split at the client/server seam (decision log, K7a): K7a is the web, K7b the server, and neither is released without the other. Until K7b: `layout.autoSheets`, the all-controls map, `layout.setterMaps`, `courseMap.create` and `mapTemplate.applyToCourses` create rows on a template (each becomes the map's own at its first Layout write, or by the flatten); `mapTemplate.create`, `update`, `duplicate`, `delete` and `applyToCourses` are served though no screen calls them, so an API caller can still change a template under the legacy rows that read it, and delete one that is a flat row's anchor; `courseMap.update { templateId: null }` is accepted; *Recalculate* on an older all-controls or setter map re-points its template and leaves it a legacy row.
+- **A map with sizes of its own cannot be moved to the event's from Layout mode** (K13, §10; K7b): the line `editor-layout-own-sizes` says so and has no action yet. *Use the event's sizes* is K7b's.
+- **Nothing offers to move shared objects to a map's new paper** (K7b; research 11 §7 Q12): the Paper section counts the ones left behind (§2) and that is all. The count does not name them, and they are changed only from a map that still prints on the old paper.
+- **The map frame has no handles** (K7a, §2): it follows the margin and the paper. A frame of another size (a title strip above the map, say) is made by loading a template that has one (K9) or through the API.
+- **A custom paper size cannot be entered** (K7a): the Paper field lists A3, A4 and A5, and a custom size only when the map already has it.
+- **The order of an older map's objects changes at its first write, and nothing says so** (K7a, §2 "An older map"): an object its template drew under a shared object is over it afterwards. Maps flattened by the command are lifted instead where every map of the template agrees (§6), so this is for a map edited before the flatten is run: the release note says to run the flatten right after the deploy.
+- **A course without a map has no *Edit layout* link on the Courses page** (K7a, §4): its first map is made by an export or by *Create sheet* in Layout mode. The picker that made one from the Courses page went with the templates.
+- **A tab open from before the release** (K7a) still shows the template view and sends the old forms: its saves of a map that has since got its own layout are refused with the conflict answer until the tab is reloaded (release note).
+- **Unused code left for K15** (K7a): `components/NewTemplateForm.tsx` and `lib/template-picker.ts`, with their tests, are no longer imported by any screen.
+- **The Courses page's search key `template:` is `layout:`** (K7a): a saved or typed `template:` filter no longer matches anything; the value is the layout's text (`A4 · Portrait · 1:10000`).
+- **Club page templates: the API only** (K8a, K8b, §9). The gallery is K9 and the club's page K10, so until then the library, the save and the load are reached through the API only. A map a template was loaded into has its own layout, which Layout mode edits since K7a.
 - **Which maps *Use on A* writes when a course has parts and second layouts** (K8b, §9 "Loading a template"): the same layout of every part, by the rows' places. That every part is written is Q10's answer and the confirm for the named map Q2's; **which layout of a part is written and the confirm for a part on another paper are K8b's own rules, not asked of the user**. Nothing links one part's layouts to another's, so they are paired by place: a course whose parts have different numbers of layouts loads the parts that have a row at that place, which can be a layout the user thinks of as another one, and one part cannot be loaded alone while another is on a different paper. No screen shows this yet; the gallery (K9) shows which maps a load will write.
 - **A load can meet `layout.autoSheets` or `mapTemplate.applyToCourses` on the same maps** (K8b): those lock the sheets in course order, a load in seq order. Postgres then ends one of the two with an error and nothing of it is written; it is not retried.
 - **A load or a save through a venue box has half the time** (K8b): the box's forward gives up after 30 s, the cloud's transaction has 60. On a very large event the box can answer a timeout for a load the cloud then finishes; the box's next refresh shows it. A save the cloud finishes after the box gave up has stored the template, and saving again under that name is then a name conflict.
@@ -2336,7 +2488,7 @@ the line nor the link.
 - **A load is not undone** (K8b): `layout.loadTemplate` writes several maps and shared objects in one call and there is no inverse call. The screen that calls it (K9) decides what undo means for it; a *replace* cannot be taken back by the API.
 - **A load onto all courses changes each map's frame and spot** (K8b): with a template that carries them, every course map on that paper gets the template's frame, margin and block spot, also with `add`. A map whose frame was set by hand loses it.
 - **A map made flat by a load draws its old template's objects above the shared ones** (K8b, §9): on a legacy row they were under them. The flatten (K16a, §6) lifts a template's objects under the shared ones where it can, and has the same order change for a map it must copy into, which it names (the user's pick, 2026-12-09, §6 "Carrying existing rows over").
-- **The flatten is not run by anything** (K16a, §6 "Carrying existing rows over"): an operator runs `layout-flatten` once per instance after the release that carries K7 (`docs/migrations/2026-layout-model.md`). **Before K7 is in the serving image only its dry run is safe**: today's Layout mode edits legacy rows only, shows lifted furniture twice on a flattened event and has its saves refused. `mapTemplate.delete` must refuse from the release the flatten runs in (K7a), or a deleted template takes a flat row's anchor.
+- **The flatten is not run by anything** (K16a, §6 "Carrying existing rows over"): an operator runs `layout-flatten` once per instance after the release that carries both halves of K7 (`docs/migrations/2026-layout-model.md`). **Before K7b is in the serving image only its dry run is safe**: Layout mode edits a flattened map since K7a, but the server's creators still make legacy rows on the old template, which draw lifted furniture a second time, and `mapTemplate.delete` must refuse from the release the flatten runs in (K7b), or a deleted template takes a flat row's anchor.
 - **A copied map that already draws shared objects changes its draw order** (K16a, §6): the map is converted and named in the report (the user's pick, 2026-12-09, "Convert it and list it"). Nothing restores the old order; running the flatten right after the deploy avoids the case.
 - **The club's conversion is not run by anything** (K16b, §9 "Converting the old templates"): an operator runs `layout-flatten` (or `layout-flatten --club`) on the cloud; it is safe from the release that carries it, and must have been run before the release that removes the old library's read (K17). A template saved to the old library after the run needs the run again; nothing tells anyone that an unconverted old row exists but the preflight and the dry run.
 - **A converted template draws its pictures in every event** (K16b, §9): an old template's image of an event's graphic drew nothing in another event; the converted template names a club copy. This is 11 §5's promotion, and it is not shown to anyone but in the run's report.
@@ -2346,9 +2498,9 @@ the line nor the link.
 - **A converted template may be larger than the library takes from a caller** (K16b, §9 "Converting the old templates"): an old template of more than 500 objects or 1 000 000 characters is converted as it is, since it was listed and loaded already. `duplicate` copies it whole (as it did the old row: it never checked a bound on what it reads); `update` with a template, and `layout.saveAsTemplate` with `replace`, refuse a template beyond the bounds, so such a row can be renamed, loaded, copied and removed but its page is only replaced by a smaller one.
 - **Two runs at once** (K16b): each old row's transaction checks for a twin and the unique `legacy_id` refuses a second one, so no row is converted twice; the later run names the row as failed. Two runs may each make a club copy of one picture (the plan is read before either writes).
 - **A venue box is not flattened in place** (K16a): the command refuses there; the box's rows follow the cloud at its next refresh, and a box on an image from before slice K must be checked out again (11 §5 risk 5). Nothing tells a box that its cloud was flattened.
-- **A map made while its event is being flattened is not in the plan** (K16a, §6): the locks hold the rows that exist. The next run converts it. On a build before K7, whose creators make legacy rows on the old template, such a map draws furniture that was lifted for every course twice; that is one of the reasons the run is not safe there.
+- **A map made while its event is being flattened is not in the plan** (K16a, §6): the locks hold the rows that exist. The next run converts it. On a build before K7b, whose creators make legacy rows on the old template, such a map draws furniture that was lifted for every course twice; that is one of the reasons the run is not safe there.
 - **A left map that does not print today follows the event's sizes once repaired** (K16a, §6, §10): the sizes rule counts the maps that print. A map that cannot be read at all, at the default sizes, draws a moved value after it is repaired, where its template had the default. The lift does guard a repaired map (no set reaches it).
-- **A map that was flat before the run keeps sizes of its own** (K16a, §6, §10) even when the same value moves to the event: it is not written, draws what it drew, and does not follow a later change of the event's sizes until K7's action drops them.
+- **A map that was flat before the run keeps sizes of its own** (K16a, §6, §10) even when the same value moves to the event: it is not written, draws what it drew, and does not follow a later change of the event's sizes until K7b's action drops them.
 - **Show names on a setter map whose `props` do not parse is not carried** (K16a): such a map draws no controls, so its page is the same.
 - **The flatten's report is text** (K16a): the CLI prints lines; there is no machine-readable output and no record of a run in the database.
 - **The copy of a graphic made by a save is never removed by the library** (K8b): deleting the template leaves the club graphic; club graphics are deleted where they are listed (`graphics.delete`). The old club templates are converted by K16b's run (§9 "Converting the old templates"); until it is run they are listed through the reading rule and each can be duplicated into the new table by hand. The `legacy` reference and the reading rule must be removed a release before `club_map_templates` is dropped (K17, K-drop).
@@ -2358,13 +2510,12 @@ the line nor the link.
 - **No route reads a club graphic without an event** (K8a): the graphic routes and `graphics.list` are an event's (`courses.view`), so a page outside an event (K10) cannot show a template's images, nor can a member without a grant on some event.
 - **The built-ins' names are English constants** (K8a, §9 "Built-in templates"): a screen translates them by id (K9).
 - **Two people editing one template** (K8a): no version token; the last write wins without a notice.
-- **A map with sizes of its own cannot be moved to the event's** (K13, §10): a map on an older template that stores overprint sizes keeps them and Layout mode only says so. The action that drops them (*use the event's sizes*, `11-layout-model.md` §5's mixed case) is K7's, with the rest of a map's own layout; until then the sizes change only through the API (`mapTemplate.update`).
 - **Exports and stored lengths do not follow the setting** (K13): the course exports (IOF XML, OCAD, Purple Pen) carry no overprint sizes, and a course's stored length is measured between control centres, so neither changes with it.
 - **No size in millimetres beside the per cent** (K13, §10 "Where it is set"): the setting shows per cent of the IOF size only; what that is in mm depends on each map's scale.
 - **MTBO and ski maps are not at their IOF sizes** (K13, §10 "The default"): Oxygen draws the ISOM or ISSprOM course symbols on them, and ISMTBOM 2022 and ISSkiOM 2019 ask for a larger circle and a wider line at 1:15 000 and enlarge in steps, not proportionally. A course symbol set per specification is not built and not planned: the user chose to leave it and keep it noted (2026-12-09). The event's setting can bring one scale nearer. The figures of both documents were read from extracted text and should be read from the drawings before a set is built.
 - **A changed size reaches another device late** (K13, §10 "On screen"): no push; a canvas open elsewhere follows on its next mount, focus or reconnect after a minute.
 - **No browser test for a course setter without event rights** (K13): that the section shows and saves with `courses.edit` alone is covered by the integration test of the procedures, not in a browser.
-- **A shared object's paper is fixed** (§3). Nothing changes an object's paper after it is placed: when a map changes paper (K7), its shared objects stay on the old one and stop being drawn on it (Q12's line in the Paper section and its offer to move them are K7's).
+- **A shared object's paper is fixed** (§3). Nothing changes an object's paper after it is placed: when a map changes paper (K7a, §2), its shared objects stay on the old one and stop being drawn on it; the Paper section counts them (Q12), and the offer to move them is K7b's.
 - **No mark on the canvas for a shared object** (K6a, K6b): the panel says it (the *shared* mark in On this page, *Drawn with*, *Drawn on n of m maps*, *Delete on all maps*); the handles are the same as an own object's.
 - **The page waits for a share or an unshare** (K6b, §3 "Drawn with"): a gesture, a field or a key of the page made before it has answered is dropped, not queued, where every other gesture is shown at once and queued. On a venue box that is the round trip to the cloud.
 - **A failed second write of an undo** (K6b): undo of a share is an unshare and then, when needed, a `saveLayout`; undo of an unshare is a share and then, when needed, an update of `z`. If the second write is refused the first has happened: the object is the map's own but first in its order, or shared but on top of the shared objects. The page shows which (it follows the first write). The step is gone from the stack, with the older steps of the map and the object (below).

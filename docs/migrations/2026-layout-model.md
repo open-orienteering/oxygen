@@ -20,15 +20,17 @@ The same command also carries the club's old templates into the club's
 new template library ("The club's old templates" below). That half is
 safe from the release that carries it and does not wait for K7.
 
-> **Do not run it for real before the release that carries K7.** The
-> Layout mode of a build before K7 edits legacy rows only: on a flattened
-> database it shows lifted furniture twice on screen and its saves are
-> refused. The maps the run converted print right on any build that has
-> the flatten, but a map *made* on a build before K7 after the run is a
-> legacy row on the old template, and draws furniture that was lifted for
-> every course twice, in print too. Until K7 is in the image that serves
-> the instance, only `--dry-run` is safe for the maps. (`--club` alone
-> touches no map and may run.)
+> **Do not run it for real before the release that carries K7, both
+> halves (K7a, the web; K7b, the server).** The Layout mode of a build
+> before K7a edits legacy rows only: on a flattened database it shows
+> lifted furniture twice on screen and its saves are refused. From K7a
+> Layout mode edits a flattened map, but until K7b the server still
+> *makes* maps as legacy rows on the old template: one made after the
+> run draws furniture that was lifted for every course twice, in print
+> too, and `mapTemplate.delete` can still take a flat row's anchor. The
+> maps the run converted print right on any build that has the flatten.
+> Until K7b is in the image that serves the instance, only `--dry-run`
+> is safe for the maps. (`--club` alone touches no map and may run.)
 
 ## What the flatten does
 
@@ -144,7 +146,7 @@ On Cloud Run the database is reached through jobs
 (`docs/ops/deploy-gcp-cloud-run.md`); locally the same commands run with
 `pnpm`.
 
-1. **Deploy the release** that carries K7 and the flatten. Its migrations
+1. **Deploy the release** that carries K7 (K7a and K7b) and the flatten. Its migrations
    only add tables and columns.
 2. **Preflight** (read-only):
 
@@ -207,7 +209,7 @@ On Cloud Run the database is reached through jobs
    from the console by accident.
 
    Add `--env LAYOUT_FLATTEN_CLUB=yes` (or `LAYOUT_FLATTEN_EVENT`) to
-   run that part only. On a release before K7 the club's part is the
+   run that part only. On a release before K7b the club's part is the
    only one to run for real:
    `--env LAYOUT_FLATTEN_CLUB=yes --env LAYOUT_FLATTEN_WRITE=yes`.
 
