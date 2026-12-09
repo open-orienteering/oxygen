@@ -1614,13 +1614,16 @@ them (rounded, as before); a row the map lacks keeps what it carries.
 **Graphics.** The snapshot's optional `graphics` part carries every
 `graphics` row of the event and every club graphic (`event_id` NULL) that
 one of the event's layout rows references — an image object's `graphicId`
-in a template's or sheet's `objects` or in a sheet's own `layout.objects`
-(K4b), or a course object's `props.graphicId`. The columns are read as a
+in a template's or sheet's `objects`, in a sheet's own `layout.objects`
+(K4b) or in a shared page object (`page_objects.object`, K5b), or a
+course object's `props.graphicId`. The columns are read as a
 union whatever the row's form: a flat sheet's frozen `objects` and its
 anchor template still count, so a club graphic only they name travels
 too (it costs bytes, never a missing image; they stay on the row until
 the legacy columns are dropped). A `layout` that is not an object, or
-whose `objects` is not an array, names nothing. A club graphic nothing
+whose `objects` is not an array, names nothing. Every `page_objects`
+row counts, read as stored: a parked object, one on a paper no map has
+and one whose scope does not parse included. A club graphic nothing
 references stays behind. Each
 entry is `{ id, club, name, mime, sizeBytes, sha256, createdAt,
 updatedAt }`, without bytes; `id` is the cloud's (decimal), since the JSON

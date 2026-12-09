@@ -650,6 +650,26 @@ describe("checkout maps: failure and interop", () => {
     await expect(exportGraphicSlice(dbB, eventB.id, g(eventGraphicId, EVENT_SVG.length))).rejects.toMatchObject({ code: "BAD_REQUEST" });
   });
 
+  it("exportBlob answers a club graphic that only a shared page object draws, and no longer once the row is gone (K5b)", async () => {
+    const g = { table: "graphics" as const, id: unreferencedClubGraphicId.toString(), start: 0, length: 1024 };
+    await expect(exportGraphicSlice(dbB, eventB.id, g)).rejects.toMatchObject({ code: "NOT_FOUND" });
+    // A parked object on a paper no map has: every row counts, whatever its scope or paper.
+    const row = await dbB.pageObject.create({
+      data: {
+        eventId: eventB.id,
+        object: { id: "shared-logo", anchor: "page", kind: "image", x: 10, y: 10, width: 20, height: 10, graphicId: Number(unreferencedClubGraphicId) },
+        scope: { courses: [] },
+        paper: "A3-landscape",
+      },
+    });
+    try {
+      expect((await exportGraphicSlice(dbB, eventB.id, g)).sizeBytes).toBeGreaterThan(0);
+    } finally {
+      await dbB.pageObject.delete({ where: { id: row.id } });
+    }
+    await expect(exportGraphicSlice(dbB, eventB.id, g)).rejects.toMatchObject({ code: "NOT_FOUND" });
+  });
+
   it("exportBlob answers only for blobs the event pins", async () => {
     const other = await dbB.event.create({
       data: { nameId: `oxygen_test_lease_other_${mapSuffix}`, name: "Other", date: new Date("2026-01-01T00:00:00Z"), kind: "competition" },

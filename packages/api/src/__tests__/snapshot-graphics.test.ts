@@ -34,6 +34,7 @@ describe("referencedGraphicIds", () => {
         sheetObjects: [[{ kind: "image", graphicId: 12 }]],
         sheetLayouts: [],
         courseObjectProps: [{ graphicId: 7 }, { border: "solid" }],
+        pageObjects: [],
       }),
     ).toEqual(["3", "7", "12"]);
   });
@@ -50,6 +51,7 @@ describe("referencedGraphicIds", () => {
           { paper: "A4", objects: [{ kind: "image", graphicId: 5 }] },
         ],
         courseObjectProps: [],
+        pageObjects: [],
       }),
     ).toEqual(["3", "5", "12", "40"]);
   });
@@ -61,6 +63,7 @@ describe("referencedGraphicIds", () => {
         sheetObjects: [],
         sheetLayouts: [null, undefined, "A4", 7, [{ kind: "image", graphicId: 1 }], { paper: "A4" }, { objects: { kind: "image", graphicId: 2 } }, { objects: "x" }, { kind: "image", graphicId: 3 }],
         courseObjectProps: [],
+        pageObjects: [],
       }),
     ).toEqual([]);
   });
@@ -72,6 +75,33 @@ describe("referencedGraphicIds", () => {
         sheetObjects: [undefined],
         sheetLayouts: [],
         courseObjectProps: [null, 5, { graphicId: -1 }],
+        pageObjects: [],
+      }),
+    ).toEqual([]);
+  });
+});
+
+describe("referencedGraphicIds: shared page objects (`page_objects.object`, K5b)", () => {
+  const none = { templateObjects: [], sheetObjects: [], sheetLayouts: [], courseObjectProps: [] };
+
+  it("counts a shared image's graphic, once when a sheet names the same one", () => {
+    expect(
+      referencedGraphicIds({
+        ...none,
+        sheetObjects: [[{ kind: "image", graphicId: 12 }]],
+        pageObjects: [
+          { id: "a", kind: "image", graphicId: 12 },
+          { id: "b", kind: "image", graphicId: 31 },
+        ],
+      }),
+    ).toEqual(["12", "31"]);
+  });
+
+  it("a row that is not an image, not an object, or names no usable id contributes nothing", () => {
+    expect(
+      referencedGraphicIds({
+        ...none,
+        pageObjects: [{ kind: "text", text: "graphicId", graphicId: 9 }, null, "x", 4, [{ kind: "image", graphicId: 5 }], { kind: "image", graphicId: 0 }, { kind: "image", graphicId: 2.5 }, { kind: "image", graphicId: "6" }, { kind: "image" }],
       }),
     ).toEqual([]);
   });
