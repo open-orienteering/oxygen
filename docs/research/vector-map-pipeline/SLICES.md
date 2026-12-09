@@ -135,8 +135,7 @@ One list of maps as the only picker, one layout per map, templates as club page 
 
 | Id | Sub-slice | Status |
 |----|-----------|--------|
-| K7a | The map owns its layout in the UI (web half): flat editing, whole-layout saves, second layout, template scope gone | review |
-| K7b | The map owns its layout (server half): rows created flat, template writes refused, event sizes, the offer to move | blocked: K7a |
+| K7b | The map owns its layout (server half): rows created flat, template writes refused, event sizes, the offer to move | in progress: Rethink layout mode and sheets UX |
 | K9 | *Load template* gallery | blocked: K7b |
 | K10 | The club's *Map templates* page | blocked: K7b |
 | K11 | Setter maps for the event only, in the list | blocked: K9 |
