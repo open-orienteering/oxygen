@@ -34,8 +34,9 @@ const newer = (a: string, b: string) => BigInt(a) > BigInt(b);
  * made (`readAt`, ms) does not have (by `z`, after the rows of the same `z`: a new row's id sorts last), and a
  * gesture's body over its row. A read from after a row was made is believed: a row it lacks was deleted by
  * somebody else. A row keeps its confirmed token under a pending body: that is the token the body was built on.
+ * `map`: the shown map; a row whose scope (as this client last wrote it) no longer names it is not shown.
  */
-export function sharedShown(read: readonly SharedPageObject[], overlay: SharedOverlay, pageKey: string, readAt = 0): SharedPageObject[] {
+export function sharedShown(read: readonly SharedPageObject[], overlay: SharedOverlay, pageKey: string, readAt = 0, map?: ScopeMap): SharedPageObject[] {
   const have = new Set(read.map((r) => r.id));
   const rows = read.map((r) => {
     const mine = overlay.rows.get(r.id);
@@ -49,6 +50,8 @@ export function sharedShown(read: readonly SharedPageObject[], overlay: SharedOv
   }
   return rows.flatMap((r) => {
     if (overlay.removed.has(r.id)) return [];
+    // This client's own scope change took the map out (K6b): the row leaves the page before the read says so.
+    if (map && !pageObjectInScope(r.scope, map)) return [];
     const p = overlay.pending.get(r.id);
     return [p ? { ...r, object: p.object } : r];
   });
@@ -127,3 +130,50 @@ export function drawnOn(scope: PageObjectScope<number>, paper: string, rows: rea
   });
   return { drawn: named.length - skipped.length, total: named.length, skipped };
 }
+
+// ─── *Drawn with* (K6b): the scope the panel's boxes give a page object ──────
+
+/** A map as the scope rules read it (public ids, as `courseMap.list` names them). */
+export interface ScopeMap {
+  kind: string;
+  courseId: number | null;
+  classId?: number | null;
+}
+
+type Scope = PageObjectScope<number>;
+
+/** Whether the map draws shared objects at all: a class's map and a setter map of one course never do (§3). */
+export function canShare(map: ScopeMap): boolean {
+  return pageObjectInScope({ courses: "all", allControls: true, setter: true }, map);
+}
+
+/**
+ * The scope an object of `map` gets when *This map only* is cleared: every course, and the map's own kind when it
+ * is not a course's, so the map it was made on still draws it. The boxes then narrow it.
+ */
+export function firstShareScope(map: ScopeMap): Scope {
+  return { courses: "all", ...(map.kind === "all_controls" ? { allControls: true as const } : {}), ...(map.kind === "setter" ? { setter: true as const } : {}) };
+}
+
+/** *All courses* set or cleared. Cleared, the list starts from the map's own course: the shown map keeps the object. */
+export function withAllCourses(scope: Scope, on: boolean, map: ScopeMap): Scope {
+  return { ...scope, courses: on ? "all" : map.kind === "course" && map.courseId !== null ? [map.courseId] : [] };
+}
+
+/** A course's box toggled (nothing while *All courses* is on: the list is not shown then). */
+export function withCourse(scope: Scope, id: number): Scope {
+  if (scope.courses === "all") return scope;
+  return { ...scope, courses: scope.courses.includes(id) ? scope.courses.filter((c) => c !== id) : [...scope.courses, id] };
+}
+
+/** *All controls* or *Setter maps* set or cleared (Q6: flags of their own, beside the courses). */
+export function withMapKind(scope: Scope, key: "allControls" | "setter", on: boolean): Scope {
+  const { [key]: _was, ...rest } = scope;
+  return on ? { ...rest, [key]: true } : rest;
+}
+
+/** Whether the scope would leave the object drawn on no map: such a tick is not offered (Delete removes an object). */
+export function leavesNoMap(scope: Scope, paper: string, rows: readonly DrawnOnRow[]): boolean {
+  return drawnOn(scope, paper, rows).drawn === 0;
+}
+
