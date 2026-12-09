@@ -24,6 +24,7 @@ import {
   type CourseMapLayout,
   type CourseMapObject,
   type CourseMapOverrides,
+  type MapAppearance,
   type MapPoint,
   type MapWindow,
   courseMapObjectSchema,
@@ -303,20 +304,26 @@ export function layoutTemplateSource(layout: CourseMapLayout): LayoutTemplateSou
 }
 
 /**
- * A resolved document as a map's own layout stores it (K4a): everything,
- * except symbol sizes that are the defaults, which a layout does not
- * carry (`courseMapLayoutSchema`). Sizes that differ in any field, the
- * purple included, stay, so a row made flat prints as it did.
+ * Symbol sizes as a map's own layout keeps them (K4a): undefined when they
+ * are the defaults, which a layout does not carry (`courseMapLayoutSchema`).
+ * Sizes that differ in any field, the purple included, are kept, so a row
+ * made flat prints as it did.
  */
-export function storedLayoutOf(document: CourseMapDocument): CourseMapLayout {
-  const { appearance, ...rest } = document;
+export function legacyAppearanceOf(appearance: MapAppearance): MapAppearance | undefined {
   const d = defaultMapAppearance;
   const standard =
     appearance.purple.toLowerCase() === d.purple.toLowerCase() &&
     appearance.circleRadiusMm === d.circleRadiusMm &&
     appearance.lineWidthMm === d.lineWidthMm &&
     appearance.numberHeightMm === d.numberHeightMm;
-  return standard ? rest : { ...rest, appearance };
+  return standard ? undefined : appearance;
+}
+
+/** A resolved document as a map's own layout stores it (K4a): everything, the symbol sizes by `legacyAppearanceOf`. */
+export function storedLayoutOf(document: CourseMapDocument): CourseMapLayout {
+  const { appearance, ...rest } = document;
+  const kept = legacyAppearanceOf(appearance);
+  return kept ? { ...rest, appearance: kept } : rest;
 }
 
 export function resolveMapLayout(

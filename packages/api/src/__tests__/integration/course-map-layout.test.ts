@@ -221,3 +221,132 @@ describe("the reads carry the layout and follow the read rule (course-layout.md 
     await ctx.db.courseMap.update({ where: { id: setter.id }, data: { props: setter.props as object } });
   });
 });
+
+describe("courseMap.saveLayout, the whole-layout form (course-maps.md API; course-layout.md §2)", () => {
+  /** What Layout mode sends for a map: its resolved document without the symbol sizes. */
+  const inputOf = async (seq: number) => {
+    const { appearance: _sizes, ...layout } = (await listed(seq)).resolved!.document;
+    return layout;
+  };
+  const columns = async (seq: number) => {
+    const row = await rowOf(seq);
+    return { templateId: row.templateId, overrides: JSON.stringify(row.overrides), objects: JSON.stringify(row.objects) };
+  };
+
+  it("makes a legacy row flat without changing what it prints: a course sheet, the all-controls sheet, a setter map with names, a class's print", async () => {
+    const selections: Record<string, string>[] = [{ maps: String(sheet.course) }, { maps: String(sheet.all) }, { maps: String(sheet.setter) }, { classes: String(h21Seq) }];
+    const before = { jobs: await Promise.all(selections.map(printed)), list: await caller.courseMap.list(), columns: await Promise.all([sheet.course, sheet.all, sheet.setter].map(columns)) };
+    for (const seq of [sheet.course, sheet.all, sheet.setter]) {
+      const was = before.list.find((m) => m.seq === seq)!;
+      const saved = await caller.courseMap.saveLayout({ id: seq, layout: await inputOf(seq), windowCenter: was.windowCenter, baseVersion: was.version });
+      const row = await rowOf(seq);
+      expect(saved).toEqual({ ok: true, version: row.version.toString() });
+      expect(saved.version).not.toBe(was.version);
+      // The template's own symbol sizes come along (they are not the defaults); the client did not send them.
+      expect(row.layout).toEqual({ ...(await inputOf(seq)), appearance: { ...defaultMapAppearance, circleRadiusMm: 3 } });
+    }
+    // Nothing else of the row is written: the anchor and the legacy columns are byte for byte what they were.
+    expect(await Promise.all([sheet.course, sheet.all, sheet.setter].map(columns))).toEqual(before.columns);
+    // Show names moved with the row: the client omitted the flag, so the legacy override carried over to props.
+    expect((await rowOf(sheet.setter)).props).toMatchObject({ setter: 1, controlNames: true });
+    expect((await rowOf(sheet.course)).props).toEqual({});
+    expect(await Promise.all(selections.map(printed))).toEqual(before.jobs);
+    const after = await caller.courseMap.list();
+    expect(after.map((m) => m.resolved)).toEqual(before.list.map((m) => m.resolved));
+    expect(after.every((m) => m.layout !== null)).toBe(true);
+    // A template edit no longer reaches them.
+    const template = await ctx.db.mapTemplate.findFirstOrThrow({ where: { eventId: ctx.eventId, seq: templateSeq } });
+    await ctx.db.mapTemplate.update({ where: { id: template.id }, data: { objects: [], printScale: 4000, settings: { ...settings, appearance: { ...defaultMapAppearance, lineWidthMm: 1 } } } });
+    expect(await Promise.all(selections.map(printed))).toEqual(before.jobs);
+    await ctx.db.mapTemplate.update({ where: { id: template.id }, data: { objects: template.objects as object[], printScale: template.printScale, settings: template.settings as object } });
+  });
+
+  it("a flat row takes the layout it is given: paper, scale, frame, block, objects, a null centre; its sizes stay its own", async () => {
+    const was = await listed(sheet.course);
+    const layout = {
+      ...(await inputOf(sheet.course)),
+      paper: "custom" as const,
+      paperWidthMm: 300,
+      paperHeightMm: 400,
+      orientation: "landscape" as const,
+      printScale: 5000,
+      printMarginMm: 5,
+      mapFrame: { x: 6, y: 6, width: 280, height: 380 },
+      description: { visible: false, x: 1, y: 2, cellSizeMm: 7 },
+      objects: [{ ...own, id: "only" }],
+    };
+    // A client cannot set the sizes: the key is stripped.
+    await caller.courseMap.saveLayout({ id: sheet.course, layout: { ...layout, appearance: { ...defaultMapAppearance, circleRadiusMm: 9 } } as typeof layout, windowCenter: null, controlNames: true });
+    const row = await rowOf(sheet.course);
+    expect(row.layout).toEqual({ ...layout, appearance: { ...defaultMapAppearance, circleRadiusMm: 3 } });
+    expect(row.windowCenter).toBeNull();
+    // Show names is a setter map's: a course sheet's props are not touched.
+    expect(row.props).toEqual({});
+    const now = await listed(sheet.course);
+    expect(now.resolved!.document).toEqual({ ...layout, appearance: { ...defaultMapAppearance, circleRadiusMm: 3 } });
+    expect(now.windowCenter).toBeNull();
+    expect(now.overrides).toEqual(was.overrides);
+    // Custom paper needs its size.
+    const { paperWidthMm: _w, ...noWidth } = layout;
+    await expect(caller.courseMap.saveLayout({ id: sheet.course, layout: noWidth, windowCenter: null })).rejects.toMatchObject({ code: "BAD_REQUEST" });
+    // Back to what it was, for the tests below.
+    await caller.courseMap.saveLayout({ id: sheet.course, layout: (({ appearance: _a, ...l }) => l)(was.layout!), windowCenter: was.windowCenter });
+    expect((await listed(sheet.course)).resolved).toEqual(was.resolved);
+  });
+
+  it("Show names of a flat setter map: set, cleared and kept by the flag", async () => {
+    const layout = await inputOf(sheet.setter);
+    const names = async () => (await rowOf(sheet.setter)).props as { controlNames?: boolean };
+    await caller.courseMap.saveLayout({ id: sheet.setter, layout, windowCenter: null, controlNames: false });
+    expect(await names()).toEqual({ setter: 1, controlIds: expect.any(Array) });
+    expect(JSON.stringify(await printed({ maps: String(sheet.setter) }))).not.toContain('"controlNames":true');
+    await caller.courseMap.saveLayout({ id: sheet.setter, layout, windowCenter: null });
+    expect((await names()).controlNames).toBeUndefined();
+    await caller.courseMap.saveLayout({ id: sheet.setter, layout, windowCenter: null, controlNames: true });
+    expect((await names()).controlNames).toBe(true);
+    await caller.courseMap.saveLayout({ id: sheet.setter, layout, windowCenter: null });
+    expect((await names()).controlNames).toBe(true);
+    // The legacy override is as it was: nothing reads or writes it on a flat row.
+    expect((await rowOf(sheet.setter)).overrides).toMatchObject({ controlNames: true });
+  });
+
+  it("a template with the default sizes leaves none in the layout", async () => {
+    const template = await caller.mapTemplate.create({ name: "Plain", paper: "A4", orientation: "portrait", printScale: 10000, objects: [], settings });
+    const made = await caller.courseMap.create({ kind: "course", courseId: courseSeq, templateId: template.seq });
+    await caller.courseMap.saveLayout({ id: made.seq, layout: await inputOf(made.seq), windowCenter: null });
+    expect((await rowOf(made.seq)).layout).not.toHaveProperty("appearance");
+    expect((await listed(made.seq)).resolved!.document.appearance).toEqual(defaultMapAppearance);
+    await caller.courseMap.delete({ id: made.seq });
+    await caller.mapTemplate.delete({ id: template.seq });
+  });
+
+  it("refuses: a stale token (CONFLICT with the row), today's input on a flat row (CONFLICT, the client reloads), a row without a template (PRECONDITION_FAILED); nothing is written", async () => {
+    const was = await rowOf(sheet.course);
+    const layout = { ...(await inputOf(sheet.course)), printScale: 4000 };
+    const data = (extra: object = {}) => expect.objectContaining({ data: expect.objectContaining({ kind: "sheet", id: sheet.course, version: was.version.toString(), differing: null, ...extra }) });
+    await expect(caller.courseMap.saveLayout({ id: sheet.course, layout, windowCenter: null, baseVersion: "1" })).rejects.toMatchObject({
+      code: "CONFLICT",
+      cause: data({ current: expect.objectContaining({ layout: was.layout }) }),
+    });
+    await expect(
+      caller.courseMap.saveLayout({ id: sheet.course, windowCenter: { x: 0, y: 0 }, printScale: 4000, description: { visible: true, x: 1, y: 1, cellSizeMm: 6 }, objects: [], baseVersion: was.version.toString() }),
+    ).rejects.toMatchObject({ code: "CONFLICT", cause: data() });
+    await expect(caller.courseMap.saveLayout({ id: sheet.course, windowCenter: { x: 0, y: 0 }, printScale: 4000, description: { visible: true, x: 1, y: 1, cellSizeMm: 6 }, objects: [] })).rejects.toMatchObject({ code: "CONFLICT" });
+    expect(await rowOf(sheet.course)).toEqual(was);
+
+    // The anchor rule: a row keeps a template until the legacy columns go, so a whole layout is not saved onto a row without one.
+    const bare = await caller.courseMap.create({ kind: "course", courseId: courseSeq, templateId: null });
+    const untouched = await rowOf(bare.seq);
+    await expect(caller.courseMap.saveLayout({ id: bare.seq, layout, windowCenter: null })).rejects.toMatchObject({ code: "PRECONDITION_FAILED" });
+    expect(await rowOf(bare.seq)).toEqual(untouched);
+    await caller.courseMap.delete({ id: bare.seq });
+    await expect(caller.courseMap.saveLayout({ id: 999_999, layout, windowCenter: null })).rejects.toMatchObject({ code: "NOT_FOUND" });
+  });
+
+  it("today's input still writes a legacy row as before", async () => {
+    const made = await caller.courseMap.create({ kind: "course", courseId: courseSeq, templateId: templateSeq });
+    await caller.courseMap.saveLayout({ id: made.seq, windowCenter: { x: 1, y: 2 }, printScale: 5000, description: { visible: true, x: 1, y: 1, cellSizeMm: 6 }, objects: [own] });
+    expect(await rowOf(made.seq)).toMatchObject({ layout: null, windowCenter: { x: 1, y: 2 }, overrides: { printScale: 5000, description: { visible: true, x: 1, y: 1, cellSizeMm: 6 } }, objects: [own] });
+    await caller.courseMap.delete({ id: made.seq });
+  });
+});

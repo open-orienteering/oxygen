@@ -1,11 +1,13 @@
 import { TRPCError } from "@trpc/server";
 import {
   course,
+  courseMapLayoutInputSchema,
   courseMapLayoutSchema,
   courseMapObjectSchema,
   courseMapOverridesSchema,
   isFlatRow,
   layoutSourceOfRow,
+  legacyAppearanceOf,
   mapTemplateSettingsSchema,
   setterSheetPropsSchema,
   validateCourseMap,
@@ -785,35 +787,79 @@ export const courseMapRouter = router({
       });
     }),
 
+  /**
+   * Layout mode's sheet save (docs/course-layout.md §2; docs/course-maps.md "API"), in two forms:
+   *
+   * - **the whole layout** (`layout`, K4a): the map's own layout, written to `course_maps.layout` as given, which
+   *   makes a legacy row flat. `template_id`, `overrides` and `objects` are never written. The symbol sizes are
+   *   not the client's: a flat row keeps its own, a legacy row takes its template's when they are not the defaults.
+   *   A row without a template is refused (it keeps its template as an anchor until the legacy columns go).
+   * - **the fields** (today's input): scale, block and objects into `overrides` / `objects` of a legacy row. On a
+   *   flat row it is refused as a version conflict, so a client that has not read the row's layout reloads.
+   */
   saveLayout: coursesEditProcedure
     .input(
-      z.object({
-        id: z.number().int().positive(),
-        windowCenter: windowCenterSchema,
-        printScale: z.number().int().positive().max(100_000),
-        description: mapTemplateSettingsSchema.shape.description,
-        objects: objectsSchema,
-        /** `overrides.controlNames` (docs/course-layout.md §8): kept when omitted; stored and read on setter sheets only. */
-        controlNames: z.boolean().optional(),
-        /** The sheet's `version` the client edits from (docs/course-layout.md §2); omitted: last writer wins. */
-        baseVersion: baseVersionSchema.optional(),
-      }),
+      z.union([
+        z.object({
+          id: z.number().int().positive(),
+          layout: courseMapLayoutInputSchema,
+          /** Null = centred on the map's controls. */
+          windowCenter: windowCenterSchema.nullable(),
+          /** Show names of a setter map (`props.controlNames`, docs/course-layout.md §8): kept when omitted; other maps ignore it. */
+          controlNames: z.boolean().optional(),
+          /** The sheet's `version` the client edits from (docs/course-layout.md §2); omitted: last writer wins. */
+          baseVersion: baseVersionSchema.optional(),
+        }),
+        z.object({
+          id: z.number().int().positive(),
+          windowCenter: windowCenterSchema,
+          printScale: z.number().int().positive().max(100_000),
+          description: mapTemplateSettingsSchema.shape.description,
+          objects: objectsSchema,
+          /** `overrides.controlNames` (docs/course-layout.md §8): kept when omitted; stored and read on setter sheets only. */
+          controlNames: z.boolean().optional(),
+          /** The sheet's `version` the client edits from (docs/course-layout.md §2); omitted: last writer wins. */
+          baseVersion: baseVersionSchema.optional(),
+        }),
+      ]),
     )
     .mutation(async ({ ctx, input }) => {
       const map = await ctx.db.courseMap.findFirst({
         where: { eventId: ctx.event.id, seq: input.id },
+        select: { id: true, seq: true },
       });
       if (!map) notFound();
-      const overrides = courseMapOverridesSchema.parse(map.overrides);
       const version = nextObjectVersion();
       await ctx.db.$transaction(async (tx) => {
         const rows = await tx.$queryRaw<{ version: bigint }[]>`
           SELECT "version" FROM "oxygen"."course_maps" WHERE "id" = ${map.id}::uuid FOR UPDATE`;
         const now = rows[0]?.version;
-        if (input.baseVersion !== undefined && now !== undefined && now !== BigInt(input.baseVersion)) {
-          const current = await tx.courseMap.findUniqueOrThrow({ where: { id: map.id } });
-          throw versionConflict({ kind: "sheet", id: map.seq, version: now.toString(), current: parseMap(current), differing: null });
+        // The row as it is under the lock: its form (flat or legacy) decides what this write may do.
+        const current = await tx.courseMap.findUniqueOrThrow({ where: { id: map.id }, include: { template: { select: { settings: true } } } });
+        const { template, ...row } = current;
+        const conflict = () => versionConflict({ kind: "sheet", id: map.seq, version: (now ?? row.version).toString(), current: parseMap(row), differing: null });
+        if (input.baseVersion !== undefined && now !== undefined && now !== BigInt(input.baseVersion)) throw conflict();
+        const overrides = courseMapOverridesSchema.parse(row.overrides);
+        if ("layout" in input) {
+          if (!template) throw new TRPCError({ code: "PRECONDITION_FAILED", message: "No map template is assigned" });
+          const appearance = isFlatRow(row)
+            ? courseMapLayoutSchema.parse(row.layout).appearance
+            : legacyAppearanceOf(mapTemplateSettingsSchema.parse(template.settings).appearance);
+          // Show names of a setter map lives in `props` on a flat row; the first whole-layout save carries it over from `overrides`.
+          const props = row.kind === "setter" ? setterSheetPropsSchema.safeParse(row.props) : null;
+          const names = input.controlNames ?? (isFlatRow(row) ? props?.data?.controlNames === true : overrides.controlNames === true);
+          await tx.courseMap.update({
+            where: { id: map.id },
+            data: {
+              layout: json({ ...input.layout, ...(appearance ? { appearance } : {}) }),
+              windowCenter: input.windowCenter === null ? Prisma.DbNull : json(input.windowCenter),
+              ...(props?.success ? { props: json({ ...(row.props as object), controlNames: names || undefined }) } : {}),
+              version,
+            },
+          });
+          return;
         }
+        if (isFlatRow(row)) throw conflict();
         await tx.courseMap.update({
           where: { id: map.id },
           data: {
@@ -823,7 +869,7 @@ export const courseMapRouter = router({
               printScale: input.printScale,
               description: input.description,
               // Stored only when on, on a setter sheet: unticking drops the key, other sheets never carry it.
-              controlNames: map.kind !== "setter" ? undefined
+              controlNames: row.kind !== "setter" ? undefined
                 : input.controlNames === undefined ? overrides.controlNames : input.controlNames || undefined,
             }),
             objects: json(input.objects),
