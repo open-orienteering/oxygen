@@ -1928,6 +1928,90 @@ describe("a box follows the cloud's map rows during a lease (G19)", () => {
     expect((await sheetOnBox()).version).toBe(before.version);
   });
 
+  it("a share on the cloud reaches the box as one move, an unshare as the reverse; the mirror is exact; a cloud without the table leaves the box's rows alone (K5b)", async () => {
+    const before = await sheetOnB();
+    const SHARED_PNG = Buffer.concat([Buffer.from([0x89, 0x50, 0x4e, 0x47]), randomBytes(40)]);
+    const g = await dbB.graphic.create({ data: { eventId: null, name: `shared-${mapSuffix}.png`, mime: "image/png", data: SHARED_PNG, sizeBytes: SHARED_PNG.length }, select: { id: true } });
+    const own = { id: "own-logo", anchor: "page", kind: "image", graphicId: Number(g.id), x: 10, y: 250, width: 12, height: 6 };
+    const MOVE_VERSION = SHEET_VERSION + 20n; // each rounds like SHEET_VERSION over JSON
+    const ROW_VERSION = PAGE_OBJECT_VERSION + 20n;
+    let rowId: string | null = null;
+    cleanup.push(async () => {
+      await dbB.courseMap.update({ where: { id: sheetBId }, data: { objects: before.objects as object, version: before.version } });
+      if (rowId) await dbB.pageObject.deleteMany({ where: { id: rowId } });
+      for (const db of [ctx.db, dbB] as const) await db.graphic.deleteMany({ where: { id: g.id } });
+    });
+    const slice = { table: "graphics" as const, id: g.id.toString(), start: 0, length: 1024 };
+    const strip = <T extends { eventId: bigint }>({ eventId: _e, ...rest }: T) => rest;
+    const boxRows = () => ctx.db.pageObject.findMany({ where: { eventId: box.id }, orderBy: { seq: "asc" } });
+    const cloudRows = () => dbB.pageObject.findMany({ where: { eventId: eventB.id }, orderBy: { seq: "asc" } });
+
+    // The object is the sheet's own first, and on the box with its graphic.
+    await dbB.courseMap.update({ where: { id: sheetBId }, data: { objects: [own], version: MOVE_VERSION } });
+    expect(await refresh()).toMatchObject({ sheets: { updated: 1 }, pageObjects: { created: 0, updated: 0, deleted: 0 }, graphics: { written: 1 }, fetchedBytes: SHARED_PNG.length });
+
+    // A share on the cloud: out of the sheet and into the table in one transaction, both tokens new.
+    const row = await dbB.$transaction(async (tx) => {
+      await tx.courseMap.update({ where: { id: sheetBId }, data: { objects: [], version: MOVE_VERSION + 1n } });
+      return tx.pageObject.create({ data: { eventId: eventB.id, object: own, scope: { courses: "all" }, paper: "A4-portrait", z: 3, version: ROW_VERSION } });
+    });
+    rowId = row.id;
+    const moved = await refresh();
+    expect(moved).toMatchObject({ sheets: { updated: 1 }, pageObjects: { created: 1, updated: 0, deleted: 0 }, graphics: { written: 0 }, fetchedBytes: 0 });
+    expect((await sheetOnBox()).objects).toEqual([]);
+    expect((await sheetOnBox()).version).toBe(MOVE_VERSION + 1n);
+    expect((await boxRows()).map(strip)).toEqual((await cloudRows()).map(strip));
+    expect((await ctx.db.pageObject.findUniqueOrThrow({ where: { id: row.id } })).version).toBe(ROW_VERSION);
+    // A row the box makes later takes a seq past the cloud's.
+    const counter = await ctx.db.eventSeq.findUniqueOrThrow({ where: { eventId_tableName: { eventId: box.id, tableName: "page_objects" } } });
+    expect(counter.nextSeq).toBeGreaterThan(row.seq);
+    // Still drawn by the event: the blob gate answers for the club graphic.
+    expect((await exportGraphicSlice(dbB, eventB.id, slice)).sizeBytes).toBe(SHARED_PNG.length);
+    // The same rows again: nothing written, nothing fetched.
+    const again = await refresh();
+    expect(refreshWrites(again!)).toBe(0);
+    expect(again!.fetchedBytes).toBe(0);
+
+    // `z` moved without a new token is a change all the same.
+    await dbB.pageObject.update({ where: { id: row.id }, data: { z: 9, version: ROW_VERSION } });
+    expect(await refresh()).toMatchObject({ pageObjects: { created: 0, updated: 1, deleted: 0 }, sheets: { updated: 0 } });
+    expect((await ctx.db.pageObject.findUniqueOrThrow({ where: { id: row.id } })).z).toBe(9);
+
+    // A row the box wrote itself is not the cloud's: the next refresh deletes it.
+    const stray = await ctx.db.pageObject.create({ data: { eventId: box.id, object: { id: "stray", anchor: "page", kind: "rectangle", x: 1, y: 1, width: 2, height: 2 }, scope: { courses: [] }, paper: "A4-portrait" } });
+    // Unless the cloud predates the table: no key, so the box's rows are neither compared nor written.
+    const older: LeasePeer = {
+      ...jsonLeasePeerToB(),
+      exportMapRows: async () => {
+        const rows = await exportMapRows(dbB, eventB.id);
+        const { pageObject: _rows, ...tables } = rows.tables;
+        const { pageObject: _tokens, ...versions } = rows.versions;
+        return JSON.parse(JSON.stringify({ ...rows, tables, versions }));
+      },
+    };
+    const fromOlder = await refresh(older);
+    expect(fromOlder!.pageObjects).toEqual({ created: 0, updated: 0, deleted: 0 });
+    expect((await boxRows()).map((r) => r.id)).toContain(stray.id);
+    expect(await refresh()).toMatchObject({ pageObjects: { created: 0, updated: 0, deleted: 1 } });
+    expect(await ctx.db.pageObject.findUnique({ where: { id: stray.id } })).toBeNull();
+
+    // An unshare on the cloud: the row gone, the body the sheet's own again.
+    await dbB.$transaction(async (tx) => {
+      await tx.pageObject.delete({ where: { id: row.id } });
+      await tx.courseMap.update({ where: { id: sheetBId }, data: { objects: [own], version: MOVE_VERSION + 2n } });
+    });
+    expect(await refresh()).toMatchObject({ sheets: { updated: 1 }, pageObjects: { created: 0, updated: 0, deleted: 1 }, graphics: { written: 0, deleted: 0 } });
+    expect((await sheetOnBox()).objects).toEqual([own]);
+    expect((await boxRows()).map((r) => r.id)).toEqual([pageObjectBId]);
+    expect(await ctx.db.graphic.findUnique({ where: { id: g.id } })).not.toBeNull();
+
+    // Nothing draws the club graphic once the sheet lets go of it: the gate closes.
+    await dbB.courseMap.update({ where: { id: sheetBId }, data: { objects: before.objects as object, version: before.version } });
+    await refresh();
+    expect((await sheetOnBox()).version).toBe(before.version);
+    await expect(exportGraphicSlice(dbB, eventB.id, slice)).rejects.toMatchObject({ code: "NOT_FOUND" });
+  });
+
   it("templates: a key change that promotes an extra and a name swap apply in any seq order; a delete nulls the box's references", async () => {
     const KEY = `k-${mapSuffix}`;
     // On the cloud: extra X (lower seq) and auto Y of one key.

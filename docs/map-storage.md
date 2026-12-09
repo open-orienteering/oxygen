@@ -1826,7 +1826,8 @@ cloud-owned map rows equal to what a fresh checkout would hold:
   event's graphics the export lacks deleted; a club graphic never
   deleted; the id sequence moved past the largest id. (5) Templates,
   (6) the classes' `print_scale` / `sheet_template_id`, (7) sheets,
-  (8) course objects, each mirrored by id: rows the cloud lacks deleted,
+  (8) course objects and (9) shared page objects (`page_objects`, K5b),
+  each mirrored by id: rows the cloud lacks deleted,
   new rows created, changed rows updated in place (never delete and
   reinsert: a template delete would null the classes' and sheets'
   references). `UNIQUE (event_id, name)` and the one-auto-template-per-key
@@ -1838,8 +1839,12 @@ cloud-owned map rows equal to what a fresh checkout would hold:
   template the export lacks becomes NULL, as at checkout. A sheet whose
   `course_id` or `class_id` is not on the box (the box owns courses and
   classes during the lease) is skipped and counted, and the next refresh
-  tries again. (9) The `event_seqs` counters of `map_templates`,
-  `course_maps` and `course_objects` are raised past the largest `seq` of
+  tries again. The shared page objects are written in the same
+  transaction as the sheets, so an object that a share or an unshare
+  moved on the cloud changes tables on the box in one step: the sheet
+  updated and the row created, or the row deleted and the sheet
+  updated. (10) The `event_seqs` counters of `map_templates`,
+  `course_maps`, `course_objects` and `page_objects` are raised past the largest `seq` of
   the export's rows (skipped sheets included) and the box's, so a row the
   box itself creates later does not collide; a counter already past it is
   not written.
@@ -1876,6 +1881,10 @@ cloud-owned map rows equal to what a fresh checkout would hold:
   A cloud that predates `course_maps.layout` sends sheet rows without
   the key: only the cloud row's columns are compared, so the box's
   `layout` is neither compared nor written.
+  A cloud that predates `page_objects` sends no `tables.pageObject`:
+  the box's rows are then neither compared nor written, the one
+  exception to the exact mirror (an absent key says the cloud does not
+  know the table, not that the event has no shared objects).
 
 `lease.checkout` returns, next to `imported` (which now counts
 `mapTemplate`, `courseMap` and `pageObject` too),

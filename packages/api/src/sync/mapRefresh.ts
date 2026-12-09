@@ -3,7 +3,8 @@
  * docs/map-storage.md §7.2 "Following the cloud during a lease").
  *
  * The event's map files, documents and sources, its patch, templates,
- * sheets, course objects, graphics and the classes' print overrides are
+ * sheets, shared page objects (K5b), course objects, graphics and the
+ * classes' print overrides are
  * cloud-owned: their writes are forwarded from a box (row G18). While this
  * node holds the event's lease and the cloud answers, the refresh pulls
  * them through `lease.exportMapRows` (rows without bytes, built by the
@@ -91,6 +92,8 @@ export interface MapRefreshResult {
   /** `skipped`: cloud sheets whose course or class is not on the box. */
   sheets: TableCounts & { skipped: number };
   objects: TableCounts;
+  /** Shared page objects (`page_objects`, K5b); all 0 when the cloud's export has no such table. */
+  pageObjects: TableCounts;
   /** Blob and graphic bytes fetched from the cloud. */
   fetchedBytes: number;
 }
@@ -107,7 +110,8 @@ export function refreshWrites(r: MapRefreshResult): number {
     t(r.templates) +
     r.classes +
     t(r.sheets) +
-    t(r.objects)
+    t(r.objects) +
+    t(r.pageObjects)
   );
 }
 
@@ -425,6 +429,22 @@ export async function applyMapRows(
     (r) => withDbNulls(r, NULLABLE_JSON_OBJECT_FIELDS),
   );
 
+  // (9) Shared page objects, in the transaction that wrote the sheets: an object a share or unshare moved on the
+  // cloud changes tables here in one step. A cloud that predates the table sends no key: the box's rows are then
+  // neither compared nor written (an absent key says "I do not know the table", not "the event has none").
+  let pageObjects: TableCounts = { created: 0, updated: 0, deleted: 0 };
+  if (rows.tables.pageObject !== undefined) {
+    const cloudPageObjects = applyTokens(rows.tables.pageObject, rows.versions.pageObject).map((r) => knownFields("pageObject", r));
+    pageObjects = await mirrorLayoutTable(
+      tx,
+      eventId,
+      "pageObject",
+      cloudPageObjects,
+      planMirror(await layoutDelegate(tx, "pageObject").findMany({ where: { eventId } }), cloudPageObjects),
+      (r) => r,
+    );
+  }
+
   return {
     mapFiles,
     patch,
@@ -433,6 +453,7 @@ export async function applyMapRows(
     classes,
     sheets: { ...sheetCounts, skipped: sheetSkipped },
     objects,
+    pageObjects,
     fetchedBytes: 0,
   };
 }
