@@ -367,11 +367,11 @@ from; a club graphic another template draws must stay).
   its objects, and without one it takes the event's usual page; it no
   longer makes a map without a template. `mapTemplate.applyToCourses`
   answers `CONFLICT`, and writes nothing, when any course it names has a
-  map with its own layout, which is every map made or edited since the
-  deploy and every map after the flatten; it no longer re-points a
-  course's setter maps.
-- A new setter map always shows its control list, also in an event
-  whose course maps hide their description block.
+  course map (not a setter map) with its own layout, which is every
+  course map made or edited since the deploy and every one after the
+  flatten; it no longer re-points a course's setter maps.
+- A new setter map is made with its control list shown, also in an
+  event whose course maps hide their description block.
 - Adding a part to a course whose first part is a map from before the
   release (a map exchange added, then Export) makes that first part the
   map's own layout, with the two effects of a first edit: logos and

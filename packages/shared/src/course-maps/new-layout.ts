@@ -82,7 +82,7 @@ export function newMapLayout(common: NewMapLayout | null, fit: NewLayoutFit): Ne
 /**
  * A setter map (docs/course-layout.md §8): A4 at the largest standard scale that holds the group (`fitScale`),
  * the most common layout's orientation tried first and its margin kept; its frame and block spot too when that
- * layout is the same page, else the standard ones; 5 mm description cells. The block is always shown: it is
+ * layout is the same page, else the standard ones; 5 mm description cells. The block is shown on a new setter map: it is
  * the list of the setter's controls, and a description hidden on the courses' maps (printed loose, say) says
  * nothing about a setter's. A block the common layout hides has no spot worth keeping, so it goes on the
  * page's standard spot.

@@ -531,10 +531,13 @@ describe("courseMap.create and mapTemplate.applyToCourses make maps with their o
     const huge = await f.template("Too small a scale", { ...furnished, printScale: 200_000 });
     const one = await f.course("Ny 1");
     const two = await f.course("Ny 2");
-    const e = await errorOf(f.caller.mapTemplate.applyToCourses({ templateId: huge.seq, courseIds: [one.seq, two.seq] }));
+    // With an older course in the same call: whichever is handled first, its re-pointing is not kept either.
+    const legacy = await f.t.db.courseMap.findFirstOrThrow({ where: { eventId: f.t.eventId, name: "Gul" }, include: { course: true } });
+    const e = await errorOf(f.caller.mapTemplate.applyToCourses({ templateId: huge.seq, courseIds: [legacy.course!.seq, one.seq, two.seq] }));
     expect(e.code).toBe("BAD_REQUEST");
     expect(e.message).toContain("Too small a scale");
     expect(await f.t.db.courseMap.count({ where: { courseId: { in: [one.id, two.id] } } })).toBe(0);
+    expect(await f.row(legacy.seq)).toMatchObject({ templateId: legacy.templateId, version: legacy.version });
   });
 
   it("applyToCourses reads a course's maps, not its setter maps: a course with only setter maps gets a map, and no setter map is re-pointed or a reason to refuse", async () => {

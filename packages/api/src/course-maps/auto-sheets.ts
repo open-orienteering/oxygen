@@ -546,7 +546,8 @@ export interface SetterMapsResult {
  * (`groupSites`, west → east), one `kind = 'setter'` row per group with its
  * own layout (`newSetterLayout`: A4 at the largest standard scale that holds
  * the group, the most common course layout's orientation tried first and its
- * margin kept, 5 mm description cells, no objects), the auto template of
+ * margin kept, 5 mm description cells in a block that is shown whatever
+ * the courses' maps do with theirs, no objects), the auto template of
  * that layout's key as its anchor (`anchorFor`), window centre NULL (centred
  * on the group), `props { setter, controlIds }`, named `Setter n` (event) /
  * `<course> · Setter n` (English, as *All controls*), after the scope's

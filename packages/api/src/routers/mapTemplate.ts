@@ -120,7 +120,7 @@ export const mapTemplateRouter = router({
         .object({
           id: z.number().int().positive(),
           ...templateFields,
-          /** The `version` the client edits from (docs/course-layout.md §2); omitted: last writer wins. */
+          /** The `version` the client edited from. Kept in the input until K17; the procedure refuses every input (K7b). */
           baseVersion: baseVersionSchema,
         })
         .partial()

@@ -1350,7 +1350,7 @@ The creators and what each adds:
 | `layout.autoSheets` (a course's first map) | the rule, fitted to the course |
 | `layout.autoSheets` (a new part) | a copy of part 1's (above) |
 | `layout.autoSheets { allControls: true }` | the rule, fitted to every placed control of the event |
-| `layout.setterMaps` | `newSetterLayout` (§8): A4 at the largest standard scale that holds the group, its description block always shown |
+| `layout.setterMaps` | `newSetterLayout` (§8): A4 at the largest standard scale that holds the group, made with its description block shown |
 | `courseMap.addLayout` | a copy of its source's (K7a, below) |
 | `courseMap.create { templateId }` | the template's page, margin, frame, block and its sizes when they differ from the default, **none of its objects**, with the input's `overrides` and `objects` resolved onto it (`layoutOnPage`: what a legacy row with those values would resolve to); the template is the anchor |
 | `courseMap.create` without a template | the rule for its course (every placed control for All controls), with the input's `overrides` and `objects` on it |
@@ -1856,8 +1856,10 @@ scope's placed sites (else `BAD_REQUEST`; no placed site →
    common course layout's orientation tried first and its margin kept
    (3 mm without a course map); its frame and block spot too when that
    layout is the same page, else the standard ones; 5 mm description
-   cells; no objects, no sizes of its own. **The description block is
-   always shown**: it is the list of that setter's controls. Where the
+   cells; no objects, no sizes of its own. **A new setter map's
+   description block is shown** (it can be unticked on the map
+   afterwards like any map's, and *Recalculate* keeps what the map has):
+   it is the list of that setter's controls. Where the
    common layout shows its block the setter map has it on the same spot
    (on the same page); where the common layout hides it (descriptions
    handed out loose, say) the setter map still shows its own, on the
@@ -2684,7 +2686,7 @@ the line nor the link.
 - **An anchor is not kept in step with its map** (K7b, §5). A map's anchor is chosen when the map is made (the auto template of its layout's key; part 1's for a new part and the source's for a second layout; the named template for `courseMap.create { templateId }` and `applyToCourses`), so already then it need not have the map's page: a part copied from a part 1 whose paper was changed keeps part 1's first anchor. A later paper or scale change, or *Recalculate*, does not re-point it either (nothing of this image reads it). An image from before slice K that is rolled back to reads such a map through its anchor: at the anchor's page and scale, with the anchor's objects and sizes, a setter map with the anchor's description cells (6 mm on an anchor made with the standard look, else the busiest template's) and without Show names. The release notes say so.
 
 - **Two creating calls at once can make two maps, or fail one of them untyped** (older than K7b and unchanged by it; found in its review). `layout.autoSheets` reads a course's maps and then writes without a lock on the course, so two exports of a course without a map at the same moment can each make its first map (the second is then a second layout nobody asked for; delete it). Two `{ allControls: true }` at the same moment end with one map: the index `course_maps_one_all_controls_per_event` refuses the second, which answers an untyped 500 and succeeds when called again. The repair of a course none of whose maps has a template is not under a row lock either. No test runs two creators at once.
-- **A base map beyond 1:100 000 gives a first map that cannot be read** (as before K7b, where it gave an auto template no row could resolve on). The first layout of an event is at the map's scale, a stored layout takes a print scale up to 1:100 000, and `autoSheets`, All controls and `setterMaps` store what the rule gives without parsing it, so on such a map the row they make is listed as unreadable and prints nothing until it is deleted. `courseMap.create` and `applyToCourses` refuse instead (`BAD_REQUEST`). No orienteering map has such a scale; the creators should refuse the same way if one ever does.
+- **A base map beyond 1:100 000 gives a first map that cannot be read** (as before K7b, where it gave an auto template no row could resolve on). The first layout of an event is at the map's scale, a stored layout takes a print scale up to 1:100 000, and `autoSheets` (a course's first map and All controls) stores what the rule gives without parsing it, so on such a map the row it makes is listed as unreadable and prints nothing until it is deleted. A setter map is not affected (its scale is one of the standard five), and `courseMap.create` without a template refuses instead (`BAD_REQUEST`). `setterMaps` stores without parsing too, which cannot fail on scale. No orienteering map has such a scale; `autoSheets` should refuse the same way if one ever does.
 
 - **A map with sizes of its own cannot be moved to the event's from Layout mode** (K13, §10; K7c): the line `editor-layout-own-sizes` says so and has no action yet. *Use the event's sizes* is K7c's.
 - **Nothing offers to move shared objects to a map's new paper** (K7c; research 11 §7 Q12): the Paper section counts the ones left behind (§2) and that is all. The count does not name them, and they are changed only from a map that still prints on the old paper.
