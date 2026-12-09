@@ -191,6 +191,25 @@ again), `integration/backup-restore-roundtrip.test.ts` (a flat map lost
 and restored) and `integration/course-map-layout.test.ts` (the print
 job's graphics by the read rule).
 
+**Shared page objects** (`page_objects`, slice K row K5a; research
+`11-layout-model.md` §4). A page object that several maps draw is a row
+of its own, not a copy in each map. Two values say where it is drawn:
+
+- `scope` is `{ courses: "all" | uuid[], allControls?: true, setter?:
+  true }` (`pageObjectScopeSchemaOf`, strict, camelCase): every course
+  (courses added later included) or a list of them, the all-controls
+  map by its flag, every setter map of the event by its flag. It is the
+  Course-mode scope ([`course-layer.md`](course-layer.md) §8.2) without
+  classes. A flag is `true` or absent, never `false`; an empty course
+  list without flags is a parked object, drawn nowhere. Course ids are
+  uuids in the row and seqs on the wire.
+- `paper` is the paper the object was placed on, as a key: size and
+  orientation, a custom size in whole millimetres (`paperKeyOf`,
+  `paperKeySchema`: `A4-portrait`, `custom210x297-portrait`). It is
+  `templateAutoKey` without the scale. A map draws a shared object only
+  when its own key is the same ("same paper only", the user's decision
+  of 2026-12-07): a logo placed for A4 portrait is not on an A3 map.
+
 `Class` carries the print override: `print_scale` and
 `sheet_template_id` (`ON DELETE SET NULL`). Layout data, not journaled.
 

@@ -322,6 +322,42 @@ export const setterSheetPropsSchema = z.object({
 });
 export type SetterSheetProps = z.infer<typeof setterSheetPropsSchema>;
 
+/**
+ * The maps a shared page object is drawn on (`page_objects.scope`, K5a; docs/course-maps.md "Shared page
+ * objects"; research 11 §4): every course (`"all"`, courses added later included) or a list of them, the
+ * all-controls map by its flag, every setter map of the event by its flag. The Course-mode scope without
+ * classes: a class's map never draws a shared object. Course ids are uuids in the row and seqs on the wire.
+ */
+export function pageObjectScopeSchemaOf<S extends z.ZodType<string | number>>(id: S) {
+  return z.strictObject({
+    courses: z.union([z.literal("all"), z.array(id)]),
+    allControls: z.literal(true).optional(),
+    setter: z.literal(true).optional(),
+  });
+}
+export type PageObjectScope<Id = number> = { courses: "all" | Id[]; allControls?: true; setter?: true };
+
+/**
+ * The paper a shared page object was placed on (`page_objects.paper`): size and orientation, a custom size in
+ * whole millimetres (`A4-portrait`, `custom210x297-portrait`). A map draws a shared object only when its own
+ * key is the same ("same paper only", user 2026-12-07). `templateAutoKey` is this key plus the scale.
+ */
+export function paperKeyOf(p: { paper: string; orientation: string; paperWidthMm?: number | null; paperHeightMm?: number | null }): string {
+  const paper = p.paper === "custom" ? `custom${Math.round(p.paperWidthMm ?? 0)}x${Math.round(p.paperHeightMm ?? 0)}` : p.paper;
+  return `${paper}-${p.orientation}`;
+}
+export const paperKeySchema = z.string().regex(/^(A3|A4|A5|custom\d+x\d+)-(portrait|landscape)$/);
+
+/** A shared page object on the wire (`pageObject.list`, `courseMap.resolveSheet`): `id` is the row's seq, `version` its token. */
+export interface SharedPageObject {
+  id: number;
+  object: CourseMapObject;
+  scope: PageObjectScope<number>;
+  paper: string;
+  z: number;
+  version: string;
+}
+
 /** Cell size of a setter sheet's description block (08 §4.6 "5 mm description cells"), as the row's `overrides.description`. */
 export const SETTER_DESCRIPTION_CELL_MM = 5;
 
