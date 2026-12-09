@@ -385,7 +385,9 @@ export function EditorPage() {
   /** An undo / redo refused under D6: its row's entries go, and the notice says who changed it and when. */
   const undoSkipped = useCallback((e: UndoSkipped) => {
     const row = { kind: e.kind, id: e.id };
-    undoStack.remove((entry) => writesRow(entry, row, (r) => (r.kind === "pageObject" ? writes.rowNow("pageObject", r.id) : r.id)));
+    // With it go the entries of the rows a share or an unshare tied to it (K6b, `EditorWrites.tiedRows`).
+    const gone = [row, ...writes.tiedRows(e.kind, e.id)];
+    undoStack.remove((entry) => gone.some((g) => writesRow(entry, g, (r) => (r.kind === "pageObject" ? writes.rowNow("pageObject", r.id) : r.id))));
     bumpHistory();
     const { courses: list, coords } = latestNames.current;
     const name = e.kind === "course" ? list.find((c) => c.id === e.id)?.name ?? null : e.kind === "control" ? coords.get(e.id)?.code ?? String(e.id) : null;
