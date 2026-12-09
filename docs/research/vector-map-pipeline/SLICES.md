@@ -135,9 +135,10 @@ One list of maps as the only picker, one layout per map, templates as club page 
 
 | Id | Sub-slice | Status |
 |----|-----------|--------|
-| K7 | The map owns its layout in the UI; rows created flat; second layout; template scope gone | in progress: project-thread-7cy2b9 |
-| K9 | *Load template* gallery | blocked: K7 |
-| K10 | The club's *Map templates* page | blocked: K7 |
+| K7a | The map owns its layout in the UI (web half): flat editing, whole-layout saves, second layout, template scope gone | in progress: project-thread-7cy2b9 |
+| K7b | The map owns its layout (server half): rows created flat, template writes refused, event sizes, the offer to move | blocked: K7a |
+| K9 | *Load template* gallery | blocked: K7b |
+| K10 | The club's *Map templates* page | blocked: K7b |
 | K11 | Setter maps for the event only, in the list | blocked: K9 |
 | K12 | Moved control numbers on All controls and setter maps | blocked: K11 |
 | K15 | Courses page: paper · scale, bulk *Load template* | blocked: K12 |
