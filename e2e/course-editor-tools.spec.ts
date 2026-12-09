@@ -9,7 +9,7 @@
 import { expect, test } from "@playwright/test";
 import { PNG } from "pngjs";
 import { reseed } from "./helpers/reseed";
-import { allControlsSheet, arm, cleanup, clickMap, controlRows, coveredBy, drag, dragHold, dragMm, editorReady, emptyPoint, geometryOf, inkIn, legMidpoint, legPieces, nameIdOf, objectRow, openEditor, place, pressInside, pressOnEdge, printed, probeTemplate, regularCodes, select, selectedCode, siteCuts, site, sitePoint, sites, toolShapes, toPage, toPaper, trpcCall, newCourse, mapScale, type Site } from "./helpers/editor";
+import { allControlsSheet, arm, cleanup, clickMap, controlRows, coveredBy, drag, dragHold, dragMm, editorReady, emptyPoint, geometryOf, inkIn, legBetween, legMidpoint, legPieces, nameIdOf, objectRow, openEditor, place, pressInside, pressOnEdge, printed, probeTemplate, regularCodes, select, selectedCode, siteCuts, site, sitePoint, sites, toolShapes, toPage, toPaper, trpcCall, newCourse, mapScale, type Site } from "./helpers/editor";
 import { waitForTrpc } from "./helpers/trpc";
 import { type Pt, desktopOnly, dropSelection, dragTarget } from "./helpers/course-editor-spec";
 
@@ -247,9 +247,10 @@ test.describe("tools", () => {
     await dragMm(page, at(0.35), at(0.55));
     await legSaved;
     const near = (p: Pt, q: Pt) => Math.hypot(p.x - q.x, p.y - q.y) < 0.3;
+    // Only the leg a → b: with a, b and the finish in line, the leg to the finish runs back over the gap.
     const covered = async (f: number) => {
       const q = at(f);
-      return (await legPieces(page, name)).some((l) => l.points.some((p, i) => {
+      return (await legBetween(page, name, A, B)).some((l) => l.points.some((p, i) => {
         if (i === 0) return false;
         const o = l.points[i - 1];
         const t = ((q.x - o.x) * (p.x - o.x) + (q.y - o.y) * (p.y - o.y)) / ((p.x - o.x) ** 2 + (p.y - o.y) ** 2 || 1);
