@@ -488,20 +488,25 @@ edited. `editor-layout-scope` has `data-frozen="true"`, and:
   No name field, print scale, Template, Control description, Selection,
   On this page or Setter maps section.
 - The rail's tools and the grid toggle are disabled, and the tool keys,
-  `Tab`, `Delete` and paste do nothing; `F` fits the page and `Escape`
-  is as elsewhere.
+  `Tab`, `Delete`, paste and Ctrl+D do nothing; `F` fits the page and
+  `Escape` is as elsewhere.
 - The page is drawn as it prints and nothing on it is selected, moved or
   placed: the binding has no pointer handler, so a drag pans
   (`layoutBinding` `readOnly`). No write is sent; the API would refuse
   one (§6).
 - Export ▾'s *This sheet* prints it.
-- **Without a template** there is no page to show. The entry keeps the
-  tag *old class layout* (`mapsEntryTag`, `maps-list.ts`: the old-class
-  tag comes before *no layout*), the rail is disabled, and Paper has one
-  line (`editor-layout-frozen`: "Old class layout without a template:
-  it cannot be shown or printed, only deleted") and *Delete this sheet*.
-  *Create sheet* is not offered: it would give the course's own rows a
-  template and leave this one as it is.
+- **Without a template** a legacy old row has no page to show. The
+  entry keeps the tag *old class layout* (`mapsEntryTag`,
+  `maps-list.ts`: the old-class tag comes before *no layout*), the rail
+  is disabled, and Paper has one line (`editor-layout-frozen`: "Old
+  class layout without a template: it cannot be shown or printed, only
+  deleted") and *Delete this sheet*. *Create sheet* is not offered: it
+  would give the course's own rows a template and leave this one as it
+  is. (The web reads "without a template" from `templateId` alone. No
+  writer makes an old class row flat today; if the flatten, K16, ever
+  does, this line and `noLayout` must follow the read rule.) An old row
+  that has a template and whose read failed shows the ordinary line and
+  *Delete this sheet*, not this one.
 
 **Explanations are behind info buttons** (K3; the user's rule of little
 inline text). A section with an explanation has a second button in its
@@ -1201,8 +1206,9 @@ that exists is kept as it was left:
 - **Without a template** (its template was deleted: `template_id`
   `ON DELETE SET NULL`) a legacy old row cannot be resolved or printed:
   `resolveSheet` and `maps=` refuse it as any template-less legacy row,
-  and `?classes=` passes it over, so its class prints the course's
-  sheets. Nothing gives it a template again (`autoSheets` reads a
+  and `?classes=` passes it over: its class prints its other old rows
+  of that course that can print, and with none the course's sheets.
+  Nothing gives it a template again (`autoSheets` reads a
   course's own rows only). It is still listed and still deleted
   (§2 "An old class row").
 - No automation writes it: `autoSheets` and a template applied to

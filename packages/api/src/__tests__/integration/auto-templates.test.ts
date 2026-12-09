@@ -595,9 +595,12 @@ describe("maps.pdf?classes= (course-layout.md §7)", () => {
   it("an old row of a removed class stays: `?classes=` no longer finds the class, `maps=` still prints the row (K14)", async () => {
     const h21 = await cls(h21Seq);
     const row = await oldRow();
-    await t.db.class.update({ where: { id: h21.id }, data: { removed: true } });
+    // Removed as the product removes it, so a later hard delete (which would cascade to the row) fails here.
+    await caller.class.delete({ id: h21Seq });
     try {
       // A class is removed by a flag, so nothing cascades to its row and no automation deletes it.
+      expect((await t.db.class.findUniqueOrThrow({ where: { id: h21.id } })).removed).toBe(true);
+      expect((await caller.layout.autoSheets({ courseId: courseSeq })).createdSheets).toEqual([]);
       expect(await t.db.courseMap.count({ where: { id: row.id } })).toBe(1);
       expect((await caller.courseMap.list()).some((m) => m.seq === row.seq)).toBe(true);
       await expect(sheetsOf({ classes: String(h21Seq) })).rejects.toThrow(/classes were not found/);

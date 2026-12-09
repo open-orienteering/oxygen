@@ -187,12 +187,13 @@ export function NoSheetActions(p: {
       </div>
     );
   }
-  // An old class row without a template (K14): `autoSheets` gives it none, so the only thing left is to delete it.
+  // An old class row with nothing to show (K14). Without a template `autoSheets` gives it none, so the only thing
+  // left is to delete it; with one, its read failed, and it is still not a row to create a sheet for.
   if (p.entry.frozen && p.entry.sheet !== null) {
-    const { sheet, label } = p.entry;
+    const { sheet, label, noLayout } = p.entry;
     return (
       <div className="space-y-1" data-testid="editor-layout-sheet-actions">
-        <p data-testid="editor-layout-frozen" className="text-[11px] text-slate-600">{t("layoutFrozenClassNoLayout")}</p>
+        <p data-testid="editor-layout-frozen" className="text-[11px] text-slate-600">{t(noLayout ? "layoutFrozenClassNoLayout" : "layoutFrozenClass")}</p>
         {p.canEdit && (
           <button type="button" data-testid="editor-layout-delete-sheet" className="text-[11px] text-red-600 hover:underline cursor-pointer"
             onClick={() => {
