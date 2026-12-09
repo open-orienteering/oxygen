@@ -120,6 +120,18 @@ describe("newSetterLayout", () => {
     expect(got).toEqual({ ...common, printScale: 4000, description: { ...common.description, cellSizeMm: 5 } });
   });
 
+  it("always shows its block: where the common layout hides it, on the standard spot of the page, at 5 mm, the frame kept", () => {
+    const hidden = mostCommonLayout(counted(a4({ description: { visible: false, x: 20, y: 30, cellSizeMm: 7 } })))!;
+    const got = newSetterLayout(hidden, { mapScale: 10000, extentMm: { width: 30, height: 40 } });
+    const spot = defaultTemplateSettings(getPaperDimensions("A4", "portrait"), 5).description;
+    expect(got.description).toEqual({ visible: true, x: spot.x, y: spot.y, cellSizeMm: 5 });
+    expect(got.mapFrame).toEqual(hidden.mapFrame);
+    // Turned as well: the standard spot of the turned page.
+    const turned = newSetterLayout({ ...hidden, orientation: "landscape", mapFrame: { x: 5, y: 5, width: 287, height: 200 } }, { mapScale: 10000, extentMm: { width: 30, height: 200 } });
+    const turnedSpot = defaultTemplateSettings(getPaperDimensions("A4", "portrait"), 5).description;
+    expect(turned).toMatchObject({ orientation: "portrait", description: { visible: true, x: turnedSpot.x, y: turnedSpot.y, cellSizeMm: 5 } });
+  });
+
   it("tries the common layout's orientation first and turns when the other holds a larger scale", () => {
     const landscape = mostCommonLayout(counted(a4({ orientation: "landscape", mapFrame: { x: 5, y: 5, width: 287, height: 200 } })))!;
     expect(newSetterLayout(landscape, { mapScale: 10000, extentMm: { width: 30, height: 30 } }).orientation).toBe("landscape");

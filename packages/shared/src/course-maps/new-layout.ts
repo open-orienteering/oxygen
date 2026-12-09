@@ -82,11 +82,15 @@ export function newMapLayout(common: NewMapLayout | null, fit: NewLayoutFit): Ne
 /**
  * A setter map (docs/course-layout.md §8): A4 at the largest standard scale that holds the group (`fitScale`),
  * the most common layout's orientation tried first and its margin kept; its frame and block spot too when that
- * layout is the same page, else the standard ones; 5 mm description cells.
+ * layout is the same page, else the standard ones; 5 mm description cells. The block is always shown: it is
+ * the list of the setter's controls, and a description hidden on the courses' maps (printed loose, say) says
+ * nothing about a setter's. A block the common layout hides has no spot worth keeping, so it goes on the
+ * page's standard spot.
  */
 export function newSetterLayout(common: NewMapLayout | null, fit: NewLayoutFit): NewMapLayout {
   const base = common ?? firstLayout(fit.mapScale);
   const fitted = fitScale(fit.extentMm, fit.mapScale ?? 10000, "A4", base.orientation, base.printMarginMm);
   const { paperWidthMm: _w, paperHeightMm: _h, ...page } = layoutOnPaper(base, { paper: "A4", orientation: fitted.orientation });
-  return { ...page, printScale: fitted.printScale, description: { ...page.description, cellSizeMm: SETTER_DESCRIPTION_CELL_MM } };
+  const spot = page.description.visible ? page.description : defaultTemplateSettings(getPaperDimensions("A4", fitted.orientation), page.printMarginMm).description;
+  return { ...page, printScale: fitted.printScale, description: { visible: true, x: spot.x, y: spot.y, cellSizeMm: SETTER_DESCRIPTION_CELL_MM } };
 }

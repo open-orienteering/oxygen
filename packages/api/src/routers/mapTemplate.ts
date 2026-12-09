@@ -15,6 +15,7 @@ import {
 } from "../generated/prisma/client.js";
 import { layoutOnPage, syncTemplateKey } from "../course-maps/auto-sheets.js";
 import { nextObjectVersion } from "../course-objects.js";
+import { whyUnreadable } from "../unreadable.js";
 import { baseVersionSchema } from "../version-conflict.js";
 import {
   coursesEditProcedure,
@@ -171,13 +172,24 @@ export const mapTemplateRouter = router({
           message: "One or more courses were not found",
         });
       }
+      // The layout a course without a map gets: the template's page. A template whose values make no layout a
+      // row may store (a scale out of range, custom paper without sizes) is refused, as `courseMap.create` does.
+      const newLayout = () => {
+        try {
+          return layoutOnPage(template, "course");
+        } catch (error) {
+          throw new TRPCError({ code: "BAD_REQUEST", message: `Template "${template.name}" does not make a layout: ${whyUnreadable(error)}` });
+        }
+      };
       return ctx.db.$transaction(async (tx) => {
         let created = 0;
         let updated = 0;
         for (const course of courses) {
           // The course's own sheets; class sheets keep their class's template (docs/course-layout.md §6).
+          // A setter map of the course is not the course's map (K7b): it is fitted to its own group and, made
+          // since K7b, has its own layout. It is neither re-pointed nor a reason to refuse.
           const existing = await tx.courseMap.findMany({
-            where: { eventId: ctx.event.id, courseId: course.id, classId: null },
+            where: { eventId: ctx.event.id, courseId: course.id, classId: null, kind: "course" },
             select: { id: true, seq: true, name: true, layout: true },
           });
           // A map with its own layout reads nothing of a template: re-pointing it would change nothing it prints,
@@ -197,7 +209,7 @@ export const mapTemplateRouter = router({
                 eventId: ctx.event.id,
                 courseId: course.id,
                 templateId: template.id,
-                layout: json(layoutOnPage(template, "course")),
+                layout: json(newLayout()),
                 name: course.name,
                 kind: "course",
                 version: nextObjectVersion(),

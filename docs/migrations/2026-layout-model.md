@@ -318,12 +318,17 @@ overprint sizes and edits made after the deploy are not seen by an image
 from before the row that added them (11 §5 risk 2).
 
 A map **made** after the deploy (K7b) has no old columns of its own: an
-image from before slice K reads it through its anchor, the auto
-template of the page it was made on. It then prints on that template's
-paper and scale as they were when the map was made (a later paper or
-scale change of the map is in its layout only), with that template's
-objects and sizes where it has any, a setter map with 6 mm description
-cells instead of 5 and without *Show names*. The map is not lost and
+image from before slice K reads it through its anchor. That is the auto
+template of the page it was made on for a course's first map, *All
+controls* and a setter map; the template of part 1 for a new part and
+of the source for a second layout; and the named template for a map
+made through `courseMap.create { templateId }` or
+`mapTemplate.applyToCourses`. It then prints on that template's paper
+and scale (a later paper or scale change of the map, or of the part 1
+it was copied from, is in its layout only), with that template's
+objects and sizes where it has any, a setter map with that template's
+description cells (6 mm on a standard one) instead of 5 and without
+*Show names*. The map is not lost and
 prints right again on the new image.
 
 Rolling the *data* back (making a flat row legacy again) is not a
@@ -357,6 +362,21 @@ from; a club graphic another template draws must stay).
 - An event's templates can no longer be created, changed, copied or
   deleted through the API (no screen did since the Layout mode change),
   and a map's template cannot be removed.
+- For API clients: `courseMap.create` makes a map with its own layout.
+  With a template it takes the template's page and sizes and none of
+  its objects, and without one it takes the event's usual page; it no
+  longer makes a map without a template. `mapTemplate.applyToCourses`
+  answers `CONFLICT`, and writes nothing, when any course it names has a
+  map with its own layout, which is every map made or edited since the
+  deploy and every map after the flatten; it no longer re-points a
+  course's setter maps.
+- A new setter map always shows its control list, also in an event
+  whose course maps hide their description block.
+- Adding a part to a course whose first part is a map from before the
+  release (a map exchange added, then Export) makes that first part the
+  map's own layout, with the two effects of a first edit: logos and
+  texts of its old template are drawn over shared objects instead of
+  under them, and a class's stored print override stops applying.
 - *Recalculate* on an older *All controls* or setter map makes it the
   map's own layout; on one without a template it is refused.
 - After a rollback to an image from before this release, a map made

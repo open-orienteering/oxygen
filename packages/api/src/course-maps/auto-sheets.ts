@@ -399,9 +399,9 @@ export async function autoSheets(db: Db, eventId: bigint, courseUuid: string): P
         if (!isFlatRow(source.row)) {
           // Under the row's lock and read again: a save may have landed since the list was read.
           await db.$queryRaw`SELECT "id" FROM "oxygen"."course_maps" WHERE "id" = ${source.row.id}::uuid FOR UPDATE`;
-          const now = await db.courseMap.findUniqueOrThrow({ where: { id: source.row.id }, include: { template: true } });
-          const read = readRowLayout(now);
-          if (typeof read === "string") throw new TRPCError({ code: "CONFLICT", message: `Map "${now.name}" changed while its parts were made; try again` });
+          const now = await db.courseMap.findUnique({ where: { id: source.row.id }, include: { template: true } });
+          const read = now ? readRowLayout(now) : "noLayout";
+          if (!now || typeof read === "string") throw new TRPCError({ code: "CONFLICT", message: `Map "${source.row.name}" changed while its parts were made; try again` });
           layout = read.layout;
           if (!isFlatRow(now)) await writeFlatLayout(db, now, layout);
         }
@@ -635,7 +635,7 @@ export async function recalculateSheet(db: Db, eventId: bigint, seq: number): Pr
   }
   const read = readRowLayoutOrWhy(row);
   if (read === "noLayout") {
-    throw new TRPCError({ code: "PRECONDITION_FAILED", message: `Map "${row.name}" has no layout to recalculate; open it in Layout mode first` });
+    throw new TRPCError({ code: "PRECONDITION_FAILED", message: `Map "${row.name}" has no template and so no layout to recalculate; delete it and make it again` });
   }
   if ("unreadable" in read) {
     throw new TRPCError({ code: "PRECONDITION_FAILED", message: `Map "${row.name}" cannot be read (${read.unreadable}), so it is not recalculated` });

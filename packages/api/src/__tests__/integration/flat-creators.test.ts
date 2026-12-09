@@ -17,6 +17,7 @@ import { applyEventMap } from "../../event-map.js";
 import { clearEventDocumentCaches } from "../../map-store/event-document.js";
 import { createTestEvent, disconnect, type TestEventContext } from "../helpers/test-db.js";
 import { makeCaller } from "../helpers/caller.js";
+import { Prisma } from "../../generated/prisma/client.js";
 
 const text = (id: string, t: string) => ({ id, anchor: "page" as const, kind: "text" as const, x: 12, y: 284, text: t, fontSizeMm: 5, color: "#000000" });
 const box = { id: "own", anchor: "page" as const, kind: "rectangle" as const, x: 30, y: 200, width: 40, height: 20, fillMode: "whiteout" as const };
@@ -28,6 +29,9 @@ const furnished = {
   settings: { printMarginMm: 5, mapFrame: { x: 10, y: 40, width: 190, height: 247 }, description: { visible: false, x: 20, y: 30, cellSizeMm: 7 }, appearance: big },
   objects: [text("title", "furniture")],
 };
+
+/** The IOF circle in a job: a map that takes no sizes of a template prints it. */
+const SIZES_IOF = '"appearance":{"circle":1,';
 
 async function errorOf(p: Promise<unknown>): Promise<{ code?: string; message: string }> {
   try {
@@ -65,6 +69,9 @@ async function eventOf(name: string) {
     const event = await t.db.event.findUniqueOrThrow({ where: { id: t.eventId } });
     return JSON.stringify((await buildPrintJob(t.db, event, query, { graphicBytes: false })).job);
   };
+  /** What a job draws on each sheet's page, in order: an object's text, or its kind. */
+  const drawn = async (query: Record<string, string>) =>
+    (JSON.parse(await job(query)) as { sheets: { objects: { kind: string; text?: string }[] }[] }).sheets.map((s) => s.objects.map((o) => o.text ?? o.kind));
   /** A flat row with an anchor and nothing in the older columns: what every creator must leave. */
   const expectFlat = async (seq: number) => {
     const r = await row(seq);
@@ -74,7 +81,7 @@ async function eventOf(name: string) {
     expect([r.overrides, r.objects], `map ${seq}`).toEqual([{}, []]);
     return { ...r, layout: courseMapLayoutSchema.parse(r.layout), template: r.template! };
   };
-  return { t, caller, mapScale, course, row, layoutOf, frozen, template, job, expectFlat };
+  return { t, caller, mapScale, course, row, layoutOf, frozen, template, job, drawn, expectFlat };
 }
 type Fixture = Awaited<ReturnType<typeof eventOf>>;
 
@@ -162,6 +169,20 @@ describe("layout.autoSheets: a course's first map (Q8)", () => {
     expect(made.layout.printScale).not.toBe(4000);
     expect(await f.t.db.courseMap.count({ where: { eventId: f.t.eventId } })).toBe(before + 4);
   });
+
+  it("an old class layout and a map that cannot be read are not counted either", async () => {
+    // Seven of each at 1:4000, more than any page has now: counted, either kind would win the vote.
+    const tpl = await f.template("Class look", { ...furnished, printScale: 4000 });
+    const host = await f.course("Värd");
+    for (let i = 1; i <= 7; i++) {
+      const cls = await f.t.db.class.create({ data: { eventId: f.t.eventId, name: `K${i}`, courseId: host.id } });
+      await f.t.db.courseMap.create({ data: { eventId: f.t.eventId, name: `Värd · K${i}`, kind: "course", courseId: host.id, classId: cls.id, templateId: tpl.id } });
+      await f.t.db.courseMap.create({ data: { eventId: f.t.eventId, name: `Trasig ${i}`, kind: "course", courseId: host.id, templateId: tpl.id, overrides: { mapFrame: "none" } } });
+    }
+    const next = await f.course("Orange");
+    const made = await f.expectFlat((await f.caller.layout.autoSheets({ courseId: next.seq })).createdSheets[0]);
+    expect(made.layout.printScale).toBe(5000);
+  });
 });
 
 describe("layout.autoSheets: parts (Q10) and rows without a template", () => {
@@ -217,6 +238,9 @@ describe("layout.autoSheets: parts (Q10) and rows without a template", () => {
     expect(two).toMatchObject({ sectionIndex: 1, templateId: tpl.id });
     expect(new Set([...two.layout.objects.map((o) => o.id), "title", "own"]).size).toBe(4);
     expect({ ...two.layout, objects: two.layout.objects.map((o, i) => ({ ...o, id: stored.objects[i].id })) }).toEqual(stored);
+    // Through the print job too: no shared object here, so both parts draw the furniture, then the map's own.
+    expect(await f.drawn({ maps: String(p1.seq) })).toEqual([["furniture", "rectangle"]]);
+    expect(await f.drawn({ maps: String(two.seq) })).toEqual([["furniture", "rectangle"]]);
   });
 
   it("an older map without a template gets the new-map page with its own scale and objects, stored as its layout in the same write; one that cannot be read is left as it is", async () => {
@@ -235,6 +259,30 @@ describe("layout.autoSheets: parts (Q10) and rows without a template", () => {
     const bad = await f.t.db.courseMap.create({ data: { eventId: f.t.eventId, name: "Trasig", kind: "course", courseId: broken.id, overrides: { printScale: "big" } } });
     await f.caller.layout.autoSheets({ courseId: broken.seq });
     expect(await f.row(bad.seq)).toMatchObject({ layout: null, templateId: null, version: bad.version });
+  });
+
+  it("a new part draws what part 1 draws; where the page also has a shared object, making an older part 1 the map's own is the one order change of any first write", async () => {
+    const tpl = await f.t.db.mapTemplate.findFirstOrThrow({ where: { eventId: f.t.eventId, name: "Furnished" } });
+    const c = await f.course("Delad", { exchange: true });
+    const p1 = await f.t.db.courseMap.create({ data: { eventId: f.t.eventId, name: "Delad", kind: "course", courseId: c.id, templateId: tpl.id, objects: [box] } });
+    await f.t.db.pageObject.create({ data: { eventId: f.t.eventId, object: text("shared", "shared") as never, scope: { courses: "all" } as never, paper: "A4-portrait", z: 1 } });
+    // An older map: its template's furniture under what is shared, its own on top.
+    expect(await f.drawn({ maps: String(p1.seq) })).toEqual([["furniture", "shared", "rectangle"]]);
+    const r = await f.caller.layout.autoSheets({ courseId: c.seq });
+    expect(r.createdSheets).toHaveLength(1);
+    // Its own layout: the furniture is the map's now and is drawn above the shared object (§2 "An older map").
+    expect(await f.drawn({ maps: String(p1.seq) })).toEqual([["shared", "furniture", "rectangle"]]);
+    // Part 2 prints the same page: paper, scale, frame, block, sizes and the same objects in the same order.
+    expect(await f.drawn({ maps: String(r.createdSheets[0]) })).toEqual([["shared", "furniture", "rectangle"]]);
+    const page = async (seq: number) => {
+      const job = await f.job({ maps: String(seq) });
+      const sheet = (JSON.parse(job) as { sheets: { paper: unknown; frame: unknown; description: unknown; textValues: { scale: string } }[] }).sheets[0];
+      return { paper: sheet.paper, frame: sheet.frame, description: sheet.description, scale: sheet.textValues.scale, sizes: /"appearance":\{[^}]*\}/.exec(job)?.[0] };
+    };
+    const one = await page(p1.seq);
+    expect(one).toMatchObject({ paper: { widthMm: 210, heightMm: 297 }, frame: furnished.settings.mapFrame, description: null, scale: "1:10000" });
+    expect(one.sizes).toContain('"circle":1.2,');
+    expect(await page(r.createdSheets[0])).toEqual(one);
   });
 
   it("a map with its own layout whose anchor was deleted gets one back, of its own key, and its layout is not written", async () => {
@@ -272,6 +320,28 @@ describe("All controls and setter maps", () => {
     expect(await f.caller.layout.autoSheets({ allControls: true })).toMatchObject({ createdSheets: [], createdTemplates: [], allControlsSheet: r.allControlsSheet });
   });
 
+  it("a made map draws nothing of its anchor: the anchor holds the event's furniture for an older image, the print job of the map none of it", async () => {
+    const all = await f.t.db.courseMap.findFirstOrThrow({ where: { eventId: f.t.eventId, kind: "all_controls" }, include: { template: true } });
+    const green = await f.course("Grön");
+    const made = await f.expectFlat((await f.caller.layout.autoSheets({ courseId: green.seq })).createdSheets[0]);
+    // The anchor was made with the busiest template's look, objects and sizes included.
+    for (const anchor of [all.template!, made.template]) {
+      expect(JSON.stringify(anchor.objects)).toContain("furniture");
+      expect(JSON.stringify(anchor.settings)).toContain('"circleRadiusMm":3');
+    }
+    for (const seq of [all.seq, made.seq]) {
+      const job = await f.job({ maps: String(seq) });
+      expect(await f.drawn({ maps: String(seq) }), `map ${seq}`).toEqual([[]]);
+      expect(job, `map ${seq}`).not.toContain("furniture");
+      expect(job, `map ${seq}`).toContain(SIZES_IOF);
+    }
+    // An older map on the furnished template still draws it, at the template's sizes.
+    const older = await f.t.db.courseMap.findFirstOrThrow({ where: { eventId: f.t.eventId, kind: "course", layout: { equals: Prisma.DbNull } } });
+    const olderJob = await f.job({ maps: String(older.seq) });
+    expect(await f.drawn({ maps: String(older.seq) })).toEqual([["furniture"]]);
+    expect(olderJob).not.toContain(SIZES_IOF);
+  });
+
   it("an All controls row without a template: an older one gets the page and its own layout in one write, one with a layout gets its anchor back", async () => {
     const all = await f.t.db.courseMap.findFirstOrThrow({ where: { eventId: f.t.eventId, kind: "all_controls" } });
     await f.t.db.courseMap.update({ where: { id: all.id }, data: { templateId: null } });
@@ -295,7 +365,9 @@ describe("All controls and setter maps", () => {
       const made = await f.expectFlat(s.seq);
       expect(made).toMatchObject({ kind: "setter", courseId: null, windowCenter: null, name: `Setter ${s.setter}` });
       expect(made.layout).toMatchObject({ paper: "A4", printMarginMm: 5, objects: [] });
-      expect(made.layout.description.cellSizeMm).toBe(5);
+      // The courses' maps hide their block (at 20, 30, 7 mm cells): a setter map shows its own, on the standard spot.
+      const spot = standard(made.layout.orientation, 5).description;
+      expect(made.layout.description).toEqual({ visible: true, x: spot.x, y: spot.y, cellSizeMm: 5 });
       expect(made.layout).not.toHaveProperty("appearance");
       expect([4000, 5000, 7500, 10000, 15000]).toContain(made.layout.printScale);
       expect(made.props).toMatchObject({ setter: s.setter });
@@ -427,6 +499,68 @@ describe("courseMap.create and mapTemplate.applyToCourses make maps with their o
     expect(stored.layout).toEqual({ paper: "A4", orientation: "portrait", printScale: 10000, ...page, objects: [], appearance: big });
     expect(await f.row(legacy.seq)).toMatchObject({ layout: null, templateId: tpl.id });
   });
+
+  it("a made map draws none of its template's objects, where an older map on the same template draws them", async () => {
+    const tpl = await f.t.db.mapTemplate.findFirstOrThrow({ where: { eventId: f.t.eventId, name: "Furnished" } });
+    const made = await f.t.db.courseMap.findFirstOrThrow({ where: { eventId: f.t.eventId, name: "Blå, egen" } });
+    const legacy = await f.t.db.courseMap.findFirstOrThrow({ where: { eventId: f.t.eventId, name: "Gul" } });
+    expect([made.templateId, legacy.templateId]).toEqual([tpl.id, tpl.id]);
+    expect(await f.drawn({ maps: String(made.seq) })).toEqual([["rectangle"]]);
+    expect(await f.drawn({ maps: String(legacy.seq) })).toEqual([["furniture"]]);
+  });
+
+  it("applyToCourses is refused whole when one of its courses has a map with its own layout: nothing is made and nothing re-pointed", async () => {
+    const other = await f.template("Other");
+    const flat = await f.course("Egen");
+    await f.caller.layout.autoSheets({ courseId: flat.seq });
+    const mapless = await f.course("Utan karta");
+    const legacy = await f.t.db.courseMap.findFirstOrThrow({ where: { eventId: f.t.eventId, name: "Gul" }, include: { course: true } });
+    const maps = await f.t.db.courseMap.count({ where: { eventId: f.t.eventId } });
+    // In either order: the refusal comes before or after the other two courses were handled.
+    for (const courseIds of [[legacy.course!.seq, mapless.seq, flat.seq], [flat.seq, mapless.seq, legacy.course!.seq]]) {
+      const e = await errorOf(f.caller.mapTemplate.applyToCourses({ templateId: other.seq, courseIds }));
+      expect(e.code).toBe("CONFLICT");
+      expect(e.message).toContain("Egen");
+    }
+    expect(await f.row(legacy.seq)).toMatchObject({ templateId: legacy.templateId, version: legacy.version });
+    expect(await f.t.db.courseMap.count({ where: { eventId: f.t.eventId } })).toBe(maps);
+    expect(await f.t.db.courseMap.count({ where: { courseId: mapless.id } })).toBe(0);
+  });
+
+  it("applyToCourses with a template no map can store as its layout is a BAD_REQUEST that makes no map", async () => {
+    const huge = await f.template("Too small a scale", { ...furnished, printScale: 200_000 });
+    const one = await f.course("Ny 1");
+    const two = await f.course("Ny 2");
+    const e = await errorOf(f.caller.mapTemplate.applyToCourses({ templateId: huge.seq, courseIds: [one.seq, two.seq] }));
+    expect(e.code).toBe("BAD_REQUEST");
+    expect(e.message).toContain("Too small a scale");
+    expect(await f.t.db.courseMap.count({ where: { courseId: { in: [one.id, two.id] } } })).toBe(0);
+  });
+
+  it("applyToCourses reads a course's maps, not its setter maps: a course with only setter maps gets a map, and no setter map is re-pointed or a reason to refuse", async () => {
+    const tpl = await f.t.db.mapTemplate.findFirstOrThrow({ where: { eventId: f.t.eventId, name: "Furnished" } });
+    const other = await f.t.db.mapTemplate.findFirstOrThrow({ where: { eventId: f.t.eventId, name: "Other" } });
+    // A course with one setter map of its own layout and nothing else.
+    const lone = await f.course("Bara utsättare");
+    const [setter] = (await f.caller.layout.setterMaps({ courseId: lone.seq, groups: 1 })).sheets;
+    const was = await f.expectFlat(setter.seq);
+    expect(was.courseId).toBe(lone.id);
+    // A course with an older map and an older setter map.
+    const both = await f.course("Båda");
+    const map = await f.t.db.courseMap.create({ data: { eventId: f.t.eventId, name: "Båda", kind: "course", courseId: both.id, templateId: tpl.id } });
+    const controls = await f.t.db.courseControl.findMany({ where: { courseId: both.id }, select: { controlId: true } });
+    const olderSetter = await f.t.db.courseMap.create({
+      data: { eventId: f.t.eventId, name: "Båda · utsättare 1", kind: "setter", courseId: both.id, templateId: tpl.id, props: { setter: 1, controlIds: controls.map((c) => c.controlId) } },
+    });
+    const r = await f.caller.mapTemplate.applyToCourses({ templateId: other.seq, courseIds: [lone.seq, both.seq] });
+    expect(r).toMatchObject({ created: 1, updated: 1 });
+    expect(r.sheets.map((s) => s.seq)).toEqual([map.seq]);
+    const made = await f.t.db.courseMap.findFirstOrThrow({ where: { courseId: lone.id, kind: "course" } });
+    expect((await f.expectFlat(made.seq)).templateId).toBe(other.id);
+    expect(await f.row(setter.seq)).toMatchObject({ templateId: was.templateId, version: was.version });
+    expect(await f.row(map.seq)).toMatchObject({ templateId: other.id, layout: null });
+    expect(await f.row(olderSetter.seq)).toMatchObject({ templateId: tpl.id, version: olderSetter.version, layout: null });
+  });
 });
 
 describe("what exists is left as it prints", () => {
@@ -448,5 +582,22 @@ describe("what exists is left as it prints", () => {
     expect(await f.caller.layout.autoSheets({ allControls: true })).toMatchObject({ createdSheets: [], createdTemplates: [] });
     const after = await Promise.all(seqs.map(async (s) => [await f.job({ maps: String(s) }), (await f.row(s)).version] as const));
     expect(after).toEqual(before);
+  });
+
+  it("a call that makes maps writes no map that was there: a course's first map, a second map by hand, setter maps and applyToCourses leave every job and token", async () => {
+    const tpl = await f.t.db.mapTemplate.findFirstOrThrow({ where: { eventId: f.t.eventId, name: "Furnished" } });
+    // The new courses first: their controls are on All controls from here on.
+    const yellow = await f.course("Gul");
+    const white = await f.course("Vit");
+    const seqs = (await f.t.db.courseMap.findMany({ where: { eventId: f.t.eventId }, orderBy: { seq: "asc" } })).map((m) => m.seq);
+    expect(seqs).toHaveLength(3);
+    const state = () => Promise.all(seqs.map(async (s) => [await f.job({ maps: String(s) }), (await f.row(s)).version, await f.frozen(s), JSON.stringify((await f.row(s)).layout)] as const));
+    const before = await state();
+    expect((await f.caller.layout.autoSheets({ courseId: yellow.seq })).createdSheets).toHaveLength(1);
+    await f.caller.courseMap.create({ kind: "course", courseId: yellow.seq, templateId: null, name: "Gul, extra" });
+    expect((await f.caller.layout.setterMaps({ groups: 2 })).sheets).toHaveLength(2);
+    expect(await f.caller.mapTemplate.applyToCourses({ templateId: tpl.seq, courseIds: [white.seq] })).toMatchObject({ created: 1, updated: 0 });
+    expect(await f.t.db.courseMap.count({ where: { eventId: f.t.eventId } })).toBe(8);
+    expect(await state()).toEqual(before);
   });
 });

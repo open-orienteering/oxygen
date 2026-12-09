@@ -214,8 +214,10 @@ most common layout's two votes and ties, what is taken, the turn, a
 setter map's page); `integration/flat-creators.test.ts` (every creator
 leaves a row with its own layout, an anchor and empty older columns;
 parts; rows without a template; Recalculate on an older map;
-`courseMap.create` and `applyToCourses`; no existing map's print job
-changes); `integration/course-maps.test.ts` (the four template writes
+`courseMap.create` and `applyToCourses`, its refusals and a course's
+setter maps left out of it; a made map's print job without its
+anchor's furniture; no existing map's print job changes, neither when
+nothing is made nor when maps are); `integration/course-maps.test.ts` (the four template writes
 refuse and write nothing; `applyToCourses` refused for a map with its
 own layout; `templateId: null` refused); `integration/layout-flatten.test.ts`
 (a course made through `layout.autoSheets` after a run draws the lifted
@@ -502,9 +504,11 @@ Event-scoped tRPC routers:
   since K7b (`PRECONDITION_FAILED`, nothing read or written): an event's
   templates are not edited any more (`course-layout.md` §5 "The template
   writes"). `applyToCourses` gives a course without a map one with its
-  own layout on the template's page, re-points a course's older maps,
+  own layout on the template's page (`BAD_REQUEST` when the template
+  makes no layout a row may store), re-points a course's older maps,
   and is `CONFLICT` as a whole when a named course has a map with its
-  own layout.
+  own layout. It reads a course's maps only: a setter map made for the
+  course is neither re-pointed nor a reason to refuse.
 - `mapTemplate.list` returns `autoKey`, `isExtra`, `version` and
   `sheetCount`
 - `courseMap.create { name?, kind, courseId?, templateId?,
