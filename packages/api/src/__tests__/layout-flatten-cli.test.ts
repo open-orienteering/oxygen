@@ -96,7 +96,7 @@ describe("what layout-flatten prints", () => {
   it("sizes held for a map that is left: the line says why the maps keep them", () => {
     const base = report();
     const lines = formatFlattenEvent({ ...base, plan: { ...base.plan!, overprint: { outcome: "leftMap", set: null } } });
-    expect(lines).toContain("  overprint sizes: the converted maps have the same, but a map that is left as it is can still print and would follow the event's; 1 map keeps sizes of its own");
+    expect(lines).toContain("  overprint sizes: the converted maps have the same, but a map that is left as it is can still print without them; 1 map keeps sizes of its own");
   });
 
   it("the summary and the exit code: 0 clean, 1 when an event failed or a map could not be read", () => {

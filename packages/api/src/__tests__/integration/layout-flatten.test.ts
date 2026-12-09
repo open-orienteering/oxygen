@@ -421,6 +421,38 @@ describe("layout-flatten: the plain case, sizes, and which events a run takes (K
     expect(after.get(red.seq)).toBe(before.get(red.seq));
   }, 120_000);
 
+  it("a class with a stored scale prints a map that is unreadable for its scale alone: its sizes count, and the class's print is the same after", async () => {
+    const f = await fixture("class_scale", ["Blå", "Röd"]);
+    const { db, ctx } = f;
+    const sized = await f.template("Sized", [text("title")], { settings: { ...settings, appearance: big } });
+    const plain = await f.template("Plain", [text("plain")]);
+    const blue = await f.map("Blå", sized.id, { courseId: f.course("Blå").id });
+    // Röd's map does not read for its own scale; H21 runs Röd with a scale of its own and prints it at that.
+    const red = await f.map("Röd", plain.id, { courseId: f.course("Röd").id, overrides: { printScale: "big" } });
+    const h21 = await db.class.create({ data: { eventId: ctx.eventId, name: "H21", courseId: f.course("Röd").id, printScale: 5000 } });
+    const classJob = async () => {
+      const event = await db.event.findUniqueOrThrow({ where: { id: ctx.eventId } });
+      return JSON.stringify((await buildPrintJob(db, event, { classes: String(h21.seq) }, { graphicBytes: false })).job.sheets);
+    };
+    const before = { blue: (await sheets(ctx, [blue.seq])).get(blue.seq), h21: await classJob() };
+    expect(drawn(before.h21)).toEqual(["plain"]);
+    const run = await runLayoutFlatten(db, { eventIds: [ctx.eventId], dryRun: false });
+    const plan = run.events[0]!.plan!;
+    expect(plan.rows.map((p) => [p.seq, p.form])).toEqual([[blue.seq, "flatten"], [red.seq, "unreadable"]]);
+    // Blå's sizes are the only converted map's, but Röd's map prints for H21 at the default: nothing is moved.
+    expect(plan.overprint).toEqual({ outcome: "leftMap", set: null });
+    expect((await db.event.findUniqueOrThrow({ where: { id: ctx.eventId } })).overprint).toEqual({});
+    expect(await classJob()).toBe(before.h21);
+    expect((await sheets(ctx, [blue.seq])).get(blue.seq)).toBe(before.blue);
+    // Without the class nothing prints Röd's map, and the value moves (a second event, the same maps).
+    const g = await fixture("class_scale_none", ["Blå", "Röd"]);
+    const gSized = await g.template("Sized", [text("title")], { settings: { ...settings, appearance: big } });
+    const gPlain = await g.template("Plain", [text("plain")]);
+    await g.map("Blå", gSized.id, { courseId: g.course("Blå").id });
+    await g.map("Röd", gPlain.id, { courseId: g.course("Röd").id, overrides: { printScale: "big" } });
+    expect((await runLayoutFlatten(g.db, { eventIds: [g.ctx.eventId], dryRun: false })).events[0]!.plan!.overprint.outcome).toBe("moved");
+  }, 180_000);
+
   it("classes with a stored template: a left map they print keeps its page (no set names its course there), and the report names a class by the print's rule", async () => {
     const f = await fixture("class_prints", ["Blå", "Röd", "Gul"]);
     const { db, ctx } = f;

@@ -7,7 +7,8 @@
  * `sheetObjects`, `sheetOverprintSizes`). The page, the objects in draw order, the sizes and Show names must be
  * the same, but for the one order change the plan names (`reordered`). That holds for a map the run leaves
  * too (one whose layout no row may store still prints), and for a left map as a class with a stored template
- * of its own prints it (`rowForClass`).
+ * or scale of its own prints it (`rowForClass`); a matrix of every kind of left map against every class
+ * override is the second test.
  *
  * The generator is seeded, so a failure names an event that can be made again.
  */

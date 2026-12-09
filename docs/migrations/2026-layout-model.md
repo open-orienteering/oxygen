@@ -42,7 +42,7 @@ For every legacy map of an event that has a template
   same, they become the event's (`events.overprint`); when the maps
   differ, each keeps its own. They also stay on the maps when a map the
   run leaves can still print (as itself, or for a class with a stored
-  scale or template) and would follow the event's value. A
+  scale or template) without those sizes. A
   template's purple is never kept (it never printed).
 - Show names of a setter map moves from the row's overrides to its props.
 
@@ -177,7 +177,7 @@ layout-flatten dry run: 1 event, nothing written, 0 failed, 0 maps unreadable
 | `copied:` | A map keeps its template's objects as its own, with the reason | Nothing; the objects can be shared by hand later (*Drawn with*) |
 | `order changed:` | A copied map already drew shared objects; its template's objects are now above them | Look at that map's page after the run |
 | `left as it is:` | A map without a template, or one that cannot be read | A map without a template that "holds objects or overrides" is refused by the later guard: give it a layout or delete it |
-| `overprint sizes:` | The sizes became the event's, or the maps differ and each keeps its own, or the converted maps agree but a map that is left can still print (as itself, or for a class with a stored scale or template) and would follow the event's, or the event had sizes already | Mixed sizes: a map that keeps its own says so in Layout mode's Paper section |
+| `overprint sizes:` | The sizes became the event's, or the maps differ and each keeps its own, or the converted maps agree but a map that is left can still print without those sizes (as itself, or for a class with a stored scale or template), or the event had sizes already | Mixed sizes: a map that keeps its own says so in Layout mode's Paper section. Held for a left map: repair or delete that map; the sizes stay on the maps until the action that drops them (from K7) |
 | `purple:` | A template had a purple of its own, which is not kept | Nothing: it never printed |
 | `class override stops applying:` | Classes that had their own print scale or template and print their course's maps (no map of their own for the course they run that can print) | Tell the organiser: the class prints its course's map. A course can have a second layout (from K7) |
 | `images:` | The graphics the pages draw. One that is another event's or missing draws nothing today either | Replace the image in Layout mode if it matters |
