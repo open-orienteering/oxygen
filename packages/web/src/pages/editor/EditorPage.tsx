@@ -382,13 +382,13 @@ export function EditorPage() {
 
   /** The rows each gesture's write produced tokens for, by the op `run` ran (`record` reads them for the entry). */
   const ranRows = useRef(new WeakMap<() => Promise<unknown>, WrittenRow[]>());
-  /** An undo / redo refused under D6: its row's entries go, and the notice says who changed it and when. */
   /** The undo entries of `rows` go, and with them those of the rows a share or an unshare tied to them (K6b, `EditorWrites.tiedRows`). */
   const dropEntries = useCallback((rows: Pick<WrittenRow, "kind" | "id">[]) => {
     const gone = rows.flatMap((r) => [r, ...writes.tiedRows(r.kind, r.id)]);
     undoStack.remove((entry) => gone.some((g) => writesRow(entry, g, (r) => (r.kind === "pageObject" ? writes.rowNow("pageObject", r.id) : r.id))));
     bumpHistory();
   }, [undoStack, bumpHistory, writes]);
+  /** An undo / redo refused under D6: its row's entries go, and the notice says who changed it and when. */
   const undoSkipped = useCallback((e: UndoSkipped) => {
     const row = { kind: e.kind, id: e.id };
     dropEntries([row]);

@@ -473,6 +473,8 @@ export function useLayoutMode(a: LayoutModeArgs): LayoutMode {
     const after = withEditable(data, before, own.filter((o) => o.id !== objectId));
     const at = { row: 0 };
     const first = async () => {
+      // Asked before another share or unshare went through (an undo of one, while this waited): not sent, as `commit`.
+      if (moves !== movesRef.current) return undefined;
       const res = await writes.sharePageObject({ map, objectId, scope }, { since });
       at.row = res.object.id;
       shared(w, after, res);
@@ -512,6 +514,7 @@ export function useLayoutMode(a: LayoutModeArgs): LayoutMode {
     const at = { objectId: row.object.id };
     const withIt = (id: string) => withEditable(data, before, [{ ...row.object, id } as CourseMapObject, ...own]);
     const first = async () => {
+      if (moves !== movesRef.current) return undefined;
       const res = await writes.unsharePageObject({ id: row.id, map }, { since });
       at.objectId = res.objectId;
       unshared(w, withIt(res.objectId), writes.rowNow("pageObject", row.id), res);
@@ -523,9 +526,14 @@ export function useLayoutMode(a: LayoutModeArgs): LayoutMode {
     if (keyRef.current === w.key && sel?.kind === "shared" && sel.id === row.id) setSelection({ kind: "object", id: res.objectId });
     const undo = async (): Promise<true> => {
       const res = await writes.sharePageObject({ map, objectId: at.objectId, scope: row.scope }, { was: row.id });
+      // The object is a row again from here, whatever becomes of its place: the page follows before the second write.
+      shared(w, before, res);
       // A share puts the row on top of the event's shared objects: back to the place it had.
-      const object = res.object.z === row.z ? res.object : await writes.updatePageObject({ id: res.object.id, z: row.z });
-      shared(w, before, { object, map: res.map });
+      if (res.object.z !== row.z) {
+        const placed = await writes.updatePageObject({ id: res.object.id, z: row.z });
+        setOverlay((o) => withReply(o, placed));
+        sharedWritten();
+      }
       return true;
     };
     const redo = async (): Promise<true> => {
@@ -537,7 +545,7 @@ export function useLayoutMode(a: LayoutModeArgs): LayoutMode {
     };
     const rows = () => [{ kind: "sheet" as const, id: map }, { kind: "pageObject" as const, id: writes.rowNow("pageObject", row.id) }];
     record(step(undo, rows), step(redo, rows), first);
-  }, [data, key, stored, storedSince, writes, move, shared, unshared, record, step, moves]);
+  }, [data, key, stored, storedSince, writes, move, shared, unshared, record, step, moves, setOverlay, sharedWritten]);
   /** A box of *Drawn with* on a shared object: its scope, one `pageObject.update`, one undo entry. */
   const rescope = useCallback(async (row: SharedPageObject, scope: PageObjectScope<number>) => {
     if (movingRef.current || scopingRef.current) return;
