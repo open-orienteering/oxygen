@@ -198,8 +198,8 @@ export const BACKUP_TABLES = [
   "course_objects",
   "leg_routes",
   "course_maps",
-  // Shared page objects (K5a): after the graphics they draw. A shared
-  // image's `graphicId` is rewritten by the restore from K5b.
+  // Shared page objects (K5a): after the graphics they draw. The restore
+  // rewrites a shared image's `graphicId` (K5b, restore.ts).
   "page_objects",
   "card_readouts",
   "cards",

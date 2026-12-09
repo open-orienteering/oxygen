@@ -102,6 +102,8 @@ describe("shouldForwardToCloud", () => {
     ["layout", "autoSheets", "classOverrides"],
     ["graphics", "upload", "list"],
     ["courseObject", "update", "list"],
+    // The page objects several maps share (K5b).
+    ["pageObject", "share", "list"],
   ])("forwards %s.%s and serves %s locally (G18, map-storage.md §7.2)", (router, mutation, query) => {
     expect(isCloudOwnedMutation(`${router}.${mutation}`)).toBe(true);
     expect(shouldForwardToCloud("POST", `/trpc/${router}.${mutation}`)).toBe(true);
@@ -119,6 +121,8 @@ describe("isMixedCloudBatch", () => {
   it("is a POSTed batch with cloud-owned and local procedures", () => {
     expect(isMixedCloudBatch("POST", "/trpc/course.presence,courseObject.update?batch=1")).toBe(true);
     expect(isMixedCloudBatch("POST", "/trpc/courseObject.update,courseMap.saveLayout?batch=1")).toBe(false);
+    expect(isMixedCloudBatch("POST", "/trpc/course.presence,pageObject.unshare?batch=1")).toBe(true);
+    expect(isMixedCloudBatch("POST", "/trpc/pageObject.share,courseMap.saveLayout?batch=1")).toBe(false);
     expect(isMixedCloudBatch("POST", "/trpc/runner.update,course.presence?batch=1")).toBe(false);
     expect(isMixedCloudBatch("GET", "/trpc/courseMap.list,course.list?batch=1")).toBe(false);
     expect(isMixedCloudBatch("POST", "/health")).toBe(false);

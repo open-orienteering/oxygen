@@ -264,7 +264,8 @@ $fn$;
  * one from the target's sequence, and `pg_temp.oxygen_remap_graphic` /
  * `oxygen_remap_graphics_in`
  * rewrites a `graphicId` in layout JSON (template and sheet `objects`,
- * a sheet's own `layout.objects`, course object `props`) through it. An
+ * a sheet's own `layout.objects`, a shared page object's `object` (K5b),
+ * course object `props`) through it. An
  * id the dump does not carry (a club graphic) is kept as it is.
  */
 const GRAPHICS_FUNCTIONS = String.raw`
@@ -302,6 +303,9 @@ BEGIN
     SELECT o->>'graphicId' FROM oxygen.course_maps t, jsonb_array_elements(CASE WHEN jsonb_typeof(t.layout -> 'objects') = 'array' THEN t.layout -> 'objects' ELSE '[]' END) o
      WHERE t.event_id = current_setting('oxygen.restore_event')::bigint AND o ? 'graphicId'
     UNION ALL
+    SELECT object->>'graphicId' FROM oxygen.page_objects
+     WHERE event_id = current_setting('oxygen.restore_event')::bigint AND jsonb_typeof(object) = 'object' AND object ? 'graphicId'
+    UNION ALL
     SELECT props->>'graphicId' FROM oxygen.course_objects
      WHERE event_id = current_setting('oxygen.restore_event')::bigint AND jsonb_typeof(props) = 'object' AND props ? 'graphicId'
   ) r
@@ -318,7 +322,8 @@ END $$;
  * in the column the objects are: the column is an array of objects, one
  * object, or a sheet's own layout (`course_maps.layout`, K4b) whose
  * `objects` is the array. A sheet names graphics in both of its columns
- * whatever its form: a flat row keeps its frozen `objects`.
+ * whatever its form: a flat row keeps its frozen `objects`. A shared page
+ * object (`page_objects`, K5b) is one layout object per row.
  */
 type GraphicReference = { column: string; shape: "array" | "object" | "layout" };
 const GRAPHIC_REFERENCES: Readonly<Partial<Record<BackupTable, readonly GraphicReference[]>>> = {
@@ -327,6 +332,7 @@ const GRAPHIC_REFERENCES: Readonly<Partial<Record<BackupTable, readonly GraphicR
     { column: "objects", shape: "array" },
     { column: "layout", shape: "layout" },
   ],
+  page_objects: [{ column: "object", shape: "object" }],
   course_objects: [{ column: "props", shape: "object" }],
 };
 

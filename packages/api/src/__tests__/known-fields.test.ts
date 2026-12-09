@@ -38,6 +38,12 @@ describe("knownFields", () => {
     expect(knownFields("courseMap", { id: "m1", layout: null })).toEqual({ id: "m1", layout: null });
   });
 
+  it("keeps every column of a shared page object (`page_objects`, K5b) and drops one this schema lacks", () => {
+    vi.spyOn(console, "warn").mockImplementation(() => {});
+    const row = { id: "p1", seq: 3, object: { id: "a", kind: "image", graphicId: 4 }, scope: { courses: "all" }, paper: "A4-portrait", z: 2, version: 7, createdAt: "2026-12-09T00:00:00.000Z", updatedAt: "2026-12-09T00:00:00.000Z" };
+    expect(knownFields("pageObject", { ...row, fromANewerCloud: true })).toEqual(row);
+  });
+
   it("warns once per model and name", () => {
     const warn = vi.spyOn(console, "warn").mockImplementation(() => {});
     knownFields("runner", { name: "a", brandNew: 1 });

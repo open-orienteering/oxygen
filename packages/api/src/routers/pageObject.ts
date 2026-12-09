@@ -5,8 +5,9 @@
  * and the sheets. Per-row last-write-wins with a token: `update` / `remove` with a stale `baseVersion` are a
  * `CONFLICT` carrying the row now (`differing` is always null: nothing is journaled).
  *
- * Until the prefix is forwarded and the table travels to a box (K5b), every write is refused on a venue box:
- * it would run locally and be lost at check-in.
+ * On a venue box these writes do not run: `pageObject.` is cloud-owned (shared/cloud-ownership.ts), so the
+ * forwarder sends them to the cloud and the box mirrors both tables before the reply (row K5b,
+ * docs/map-storage.md §7.2 "Writes during a lease"). With the cloud unreachable they are the typed 412.
  */
 
 import { randomUUID } from "node:crypto";
@@ -27,7 +28,6 @@ import {
 import { Prisma } from "../generated/prisma/client.js";
 import { nextObjectVersion } from "../course-objects.js";
 import { type PageScopeIds, loadPageObjects, loadPageScopeIds, pageObjectToWire, storedPageObjectOf, storedPageScope } from "../page-objects.js";
-import { nodeRole } from "../sync/nodeIdentity.js";
 import { coursesEditProcedure, coursesViewProcedure, router } from "../trpc.js";
 import { baseVersionSchema, lockPageObjectVersion, versionConflict } from "../version-conflict.js";
 import { parseMap } from "./courseMap.js";
@@ -40,13 +40,6 @@ const objectsSchema = z.array(courseMapObjectSchema);
 const json = (v: unknown) => v as Prisma.InputJsonValue;
 
 type Db = Parameters<typeof loadPageObjects>[0];
-
-/** K5a: no write on a venue box until K5b forwards the prefix to the cloud. */
-function assertNotVenue(): void {
-  if (nodeRole() === "venue") {
-    throw new TRPCError({ code: "PRECONDITION_FAILED", message: "Shared page objects cannot be changed on a venue box" });
-  }
-}
 
 const notFound = (seq: number) => new TRPCError({ code: "NOT_FOUND", message: `Page object ${seq} not found` });
 
@@ -149,7 +142,6 @@ export const pageObjectRouter = router({
   create: coursesEditProcedure
     .input(z.object({ map: seqSchema, object: courseMapObjectSchema, scope: scopeWireSchema, z: zSchema.optional() }))
     .mutation(async ({ ctx, input }): Promise<SharedPageObject> => {
-      assertNotVenue();
       const ids = await loadPageScopeIds(ctx.db, ctx.event.id);
       const scope = storedPageScope(input.scope, ids);
       return ctx.db.$transaction(async (tx) => {
@@ -165,7 +157,6 @@ export const pageObjectRouter = router({
   update: coursesEditProcedure
     .input(z.object({ id: seqSchema, baseVersion: baseVersionSchema.optional(), object: courseMapObjectSchema.optional(), scope: scopeWireSchema.optional(), z: zSchema.optional() }))
     .mutation(async ({ ctx, input }): Promise<SharedPageObject> => {
-      assertNotVenue();
       const ids = await loadPageScopeIds(ctx.db, ctx.event.id);
       const scope = input.scope ? storedPageScope(input.scope, ids) : undefined;
       return ctx.db.$transaction(async (tx) => {
@@ -186,7 +177,6 @@ export const pageObjectRouter = router({
   remove: coursesEditProcedure
     .input(z.object({ id: seqSchema, baseVersion: baseVersionSchema.optional() }))
     .mutation(async ({ ctx, input }): Promise<{ id: number }> => {
-      assertNotVenue();
       const ids = await loadPageScopeIds(ctx.db, ctx.event.id);
       await ctx.db.$transaction(async (tx) => {
         const row = await lockRow(tx, ctx.event.id, input.id, ids, input.baseVersion);
@@ -204,7 +194,6 @@ export const pageObjectRouter = router({
   share: coursesEditProcedure
     .input(z.object({ map: seqSchema, objectId: z.string().min(1), scope: scopeWireSchema, mapBaseVersion: baseVersionSchema.optional() }))
     .mutation(async ({ ctx, input }): Promise<{ object: SharedPageObject; map: { id: number; version: string } }> => {
-      assertNotVenue();
       const ids = await loadPageScopeIds(ctx.db, ctx.event.id);
       const scope = storedPageScope(input.scope, ids);
       return ctx.db.$transaction(async (tx) => {
@@ -234,7 +223,6 @@ export const pageObjectRouter = router({
   unshare: coursesEditProcedure
     .input(z.object({ id: seqSchema, baseVersion: baseVersionSchema.optional(), map: seqSchema, mapBaseVersion: baseVersionSchema.optional() }))
     .mutation(async ({ ctx, input }): Promise<{ id: number; objectId: string; map: { id: number; version: string } }> => {
-      assertNotVenue();
       const ids = await loadPageScopeIds(ctx.db, ctx.event.id);
       return ctx.db.$transaction(async (tx) => {
         // Lock order: the sheet row, then the page object row (as `share` writes them). Both are read under their locks.

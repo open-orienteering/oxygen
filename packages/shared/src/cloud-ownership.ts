@@ -27,6 +27,9 @@ export const CLOUD_OWNED_MUTATION_PREFIXES: readonly string[] = [
   "layout.",
   "graphics.",
   "courseObject.",
+  // The page objects several maps share (`page_objects`, row K5b; docs/map-storage.md §7.2 "Writes during a
+  // lease"): the table travels to the box, its writes go to the cloud. `share` and `unshare` write a sheet too.
+  "pageObject.",
   // The event's GPS tracks (docs/map-gps-tracks.md §1.3; row G24): not
   // journaled, not in the checkout snapshot.
   "mapTrack.",

@@ -12,6 +12,9 @@ import { type CourseMapObject, type PageObjectScope, type VersionConflictData, d
 import { buildPrintJob } from "../../course-maps/routes.js";
 import { applyEventMap } from "../../event-map.js";
 import { clearEventDocumentCaches } from "../../map-store/event-document.js";
+import type { PrismaClient } from "../../generated/prisma/client.js";
+import { exportEventSnapshot } from "../../sync/lease.js";
+import { exportMapRows } from "../../sync/mapRefresh.js";
 import { createTestEvent, disconnect, type TestEventContext } from "../helpers/test-db.js";
 import { makeCaller } from "../helpers/caller.js";
 import { VersionConflictError } from "../../version-conflict.js";
@@ -315,23 +318,20 @@ describe("pageObject: list, create, update, remove (course-maps.md API)", () => 
     await clear();
   });
 
-  it("on a venue box every write is refused and nothing is written (until the writes are forwarded, K5b)", async () => {
-    const a = await caller.pageObject.create({ map: sheet.blue, object: rect("A"), scope: { courses: "all" } });
+  it("a venue-role node without a forwarder in front runs the writes itself, as the other layout routers do (the forwarder is what sends them to the cloud, K5b)", async () => {
     const previous = process.env.NODE_ROLE;
     process.env.NODE_ROLE = "venue";
     try {
-      const refused = { code: "PRECONDITION_FAILED", message: expect.stringContaining("venue") };
-      await expect(caller.pageObject.create({ map: sheet.blue, object: rect("B"), scope: { courses: "all" } })).rejects.toMatchObject(refused);
-      await expect(caller.pageObject.update({ id: a.id, z: 3 })).rejects.toMatchObject(refused);
-      await expect(caller.pageObject.remove({ id: a.id })).rejects.toMatchObject(refused);
-      await expect(caller.pageObject.unshare({ id: a.id, map: sheet.blue })).rejects.toMatchObject(refused);
-      // Reading is not a write.
-      expect(await caller.pageObject.list()).toEqual([a]);
+      const a = await caller.pageObject.create({ map: sheet.blue, object: rect("A"), scope: { courses: "all" } });
+      expect((await caller.pageObject.update({ id: a.id, z: 3 })).z).toBe(3);
+      const shared = await caller.pageObject.share({ map: sheet.blue, objectId: "own", scope: { courses: [blue.seq] } });
+      expect(await caller.pageObject.unshare({ id: shared.object.id, map: sheet.blue })).toMatchObject({ objectId: "own" });
+      expect(await caller.pageObject.remove({ id: a.id })).toEqual({ id: a.id });
+      expect(await caller.pageObject.list()).toEqual([]);
     } finally {
       if (previous === undefined) delete process.env.NODE_ROLE;
       else process.env.NODE_ROLE = previous;
     }
-    await clear();
   });
 });
 
@@ -402,14 +402,6 @@ describe("pageObject: share and unshare move an object in one transaction (cours
     const stale = await conflictOf(caller.pageObject.share({ map: sheet.blue, objectId: "own", scope: { courses: "all" }, mapBaseVersion: (was.version + 1n).toString() }));
     expect(stale).toMatchObject({ kind: "sheet", id: sheet.blue, version: was.version.toString(), differing: null });
     expect((stale.current as { objects: { id: string }[] }).objects.map((o) => o.id)).toEqual(["own"]);
-    const previous = process.env.NODE_ROLE;
-    process.env.NODE_ROLE = "venue";
-    try {
-      await expect(caller.pageObject.share({ map: sheet.blue, objectId: "own", scope: { courses: "all" } })).rejects.toMatchObject({ code: "PRECONDITION_FAILED", message: expect.stringContaining("venue") });
-    } finally {
-      if (previous === undefined) delete process.env.NODE_ROLE;
-      else process.env.NODE_ROLE = previous;
-    }
     const now = await rowOf(sheet.blue);
     expect({ version: now.version, objects: now.objects }).toEqual({ version: was.version, objects: was.objects });
     expect(await ctx.db.pageObject.count({ where: { eventId: ctx.eventId } })).toBe(0);
@@ -599,5 +591,49 @@ describe("pageObject: two writers on one row, and rows the readers skip", () => 
     expect(a.z).toBe(1_000_000);
     expect((await caller.pageObject.update({ id: a.id, z: a.z })).z).toBe(1_000_000);
     await clear();
+  });
+
+  it("an export that began before a share or an unshare committed has the object where it was: never in both tables, never in neither (map-storage.md §7.2, K5b)", async () => {
+    type Exported = { maps: Record<string, unknown>[]; rows: Record<string, unknown>[] | undefined };
+    const exporters: Array<(db: PrismaClient) => Promise<Exported>> = [
+      async (db) => {
+        const snapshot = await exportEventSnapshot(db, ctx.event);
+        return { maps: snapshot.tables.courseMap, rows: snapshot.tables.pageObject };
+      },
+      async (db) => {
+        const rows = await exportMapRows(db, ctx.eventId);
+        return { maps: rows.tables.courseMap ?? [], rows: rows.tables.pageObject };
+      },
+    ];
+    /** Run an export while `write` commits on another connection right after the export read the sheets. */
+    const racing = async (run: (db: PrismaClient) => Promise<Exported>, write: () => Promise<unknown>) => {
+      let fired = 0;
+      const db = ctx.db.$extends({
+        query: {
+          courseMap: {
+            async findMany({ args, query }) {
+              const out = await query(args);
+              if (fired++ === 0) await write();
+              return out;
+            },
+          },
+        },
+      });
+      const { maps, rows } = await run(db as unknown as PrismaClient);
+      expect(fired).toBeGreaterThan(0);
+      expect(rows).toBeDefined();
+      return { own: (maps.find((m) => m.seq === sheet.blue)!.objects as { id: string }[]).map((o) => o.id), rows: (rows ?? []).map((r) => (r.object as { id: string }).id) };
+    };
+    for (const run of exporters) {
+      // A share: the export still has the object in the map, and no row.
+      expect(await racing(run, () => caller.pageObject.share({ map: sheet.blue, objectId: "own", scope: { courses: "all" } }))).toEqual({ own: ["own"], rows: [] });
+      // The share itself went through.
+      expect((await mapOf(sheet.blue)).objects).toEqual([]);
+      const [row] = await ctx.db.pageObject.findMany({ where: { eventId: ctx.eventId } });
+      // An unshare: the export still has the row, and the map without the object.
+      expect(await racing(run, () => caller.pageObject.unshare({ id: row.seq, map: sheet.blue }))).toEqual({ own: [], rows: ["own"] });
+      expect((await mapOf(sheet.blue)).objects).toEqual([rect("own")]);
+      expect(await ctx.db.pageObject.count({ where: { eventId: ctx.eventId } })).toBe(0);
+    }
   });
 });

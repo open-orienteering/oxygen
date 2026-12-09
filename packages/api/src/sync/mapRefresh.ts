@@ -3,7 +3,8 @@
  * docs/map-storage.md §7.2 "Following the cloud during a lease").
  *
  * The event's map files, documents and sources, its patch, templates,
- * sheets, course objects, graphics and the classes' print overrides are
+ * sheets, shared page objects (K5b), course objects, graphics and the
+ * classes' print overrides are
  * cloud-owned: their writes are forwarded from a box (row G18). While this
  * node holds the event's lease and the cloud answers, the refresh pulls
  * them through `lease.exportMapRows` (rows without bytes, built by the
@@ -65,8 +66,8 @@ export interface ClassOverride {
 export interface MapRows {
   /** The snapshot's `maps` part, without `decisions`. */
   maps: SnapshotMaps;
-  /** Rows verbatim, as in the snapshot's `tables`. */
-  tables: Record<LayoutTable, Row[]>;
+  /** Rows verbatim, as in the snapshot's `tables`. A cloud that predates a table sends no key for it. */
+  tables: Partial<Record<LayoutTable, Row[]>>;
   /** Exact tokens by row id, decimal strings (the rows' `version` is rounded over JSON). */
   versions: Partial<Record<LayoutTable, Record<string, string>>>;
   /** The snapshot's `graphics` part. */
@@ -91,6 +92,8 @@ export interface MapRefreshResult {
   /** `skipped`: cloud sheets whose course or class is not on the box. */
   sheets: TableCounts & { skipped: number };
   objects: TableCounts;
+  /** Shared page objects (`page_objects`, K5b); all 0 when the cloud's export has no such table. */
+  pageObjects: TableCounts;
   /** Blob and graphic bytes fetched from the cloud. */
   fetchedBytes: number;
 }
@@ -107,7 +110,8 @@ export function refreshWrites(r: MapRefreshResult): number {
     t(r.templates) +
     r.classes +
     t(r.sheets) +
-    t(r.objects)
+    t(r.objects) +
+    t(r.pageObjects)
   );
 }
 
@@ -224,7 +228,9 @@ function samePatch(
 /**
  * `lease.exportMapRows`: the parts a checkout would carry for the event's
  * cloud-owned map rows, read in one repeatable-read transaction so a sheet
- * never arrives without the template it names.
+ * never arrives without the template it names, and an object that
+ * `pageObject.share` or `unshare` moves is in exactly one of `course_maps`
+ * and `page_objects`.
  */
 export async function exportMapRows(db: PrismaClient, eventId: bigint): Promise<MapRows> {
   return db.$transaction((tx) => readMapRows(tx, eventId), {
@@ -237,12 +243,14 @@ async function readMapRows(tx: Prisma.TransactionClient, eventId: bigint): Promi
   const mapTemplate = await tx.mapTemplate.findMany({ where: { eventId }, orderBy: { seq: "asc" } });
   const courseMap = await tx.courseMap.findMany({ where: { eventId }, orderBy: { seq: "asc" } });
   const courseObject = await tx.courseObject.findMany({ where: { eventId }, orderBy: { seq: "asc" } });
+  // In the same snapshot as the sheets: an object a share or unshare moves is in exactly one of the two.
+  const pageObject = await tx.pageObject.findMany({ where: { eventId }, orderBy: { seq: "asc" } });
   const classOverrides = await tx.class.findMany({
     where: { eventId },
     select: { id: true, printScale: true, sheetTemplateId: true },
     orderBy: { seq: "asc" },
   });
-  const tables = { mapTemplate, courseMap, courseObject } as unknown as Record<LayoutTable, Row[]>;
+  const tables = { mapTemplate, courseMap, courseObject, pageObject } as unknown as Record<LayoutTable, Row[]>;
   return {
     maps: await exportSnapshotMaps(tx, eventId, { decisions: false }),
     tables,
@@ -268,6 +276,7 @@ const SEQ_TABLE_NAMES: Record<LayoutTable, string> = {
   mapTemplate: "map_templates",
   courseMap: "course_maps",
   courseObject: "course_objects",
+  pageObject: "page_objects",
 };
 
 /** The row as an update writes it: neither identity, event, nor the trigger's `updated_at`. */
@@ -420,6 +429,22 @@ export async function applyMapRows(
     (r) => withDbNulls(r, NULLABLE_JSON_OBJECT_FIELDS),
   );
 
+  // (9) Shared page objects, in the transaction that wrote the sheets: an object a share or unshare moved on the
+  // cloud changes tables here in one step. A cloud that predates the table sends no key: the box's rows are then
+  // neither compared nor written (an absent key says "I do not know the table", not "the event has none").
+  let pageObjects: TableCounts = { created: 0, updated: 0, deleted: 0 };
+  if (rows.tables.pageObject !== undefined) {
+    const cloudPageObjects = applyTokens(rows.tables.pageObject, rows.versions.pageObject).map((r) => knownFields("pageObject", r));
+    pageObjects = await mirrorLayoutTable(
+      tx,
+      eventId,
+      "pageObject",
+      cloudPageObjects,
+      planMirror(await layoutDelegate(tx, "pageObject").findMany({ where: { eventId } }), cloudPageObjects),
+      (r) => r,
+    );
+  }
+
   return {
     mapFiles,
     patch,
@@ -428,6 +453,7 @@ export async function applyMapRows(
     classes,
     sheets: { ...sheetCounts, skipped: sheetSkipped },
     objects,
+    pageObjects,
     fetchedBytes: 0,
   };
 }

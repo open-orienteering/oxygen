@@ -1453,7 +1453,9 @@ device cannot compose). In order:
 5. The faces: `loadMapFonts()`, and their files added to `map-fonts`.
 6. The graphics: those of the jobs' resolved sheets, so a map with its
    own layout stores what its layout draws (§8.5 "Graphics", K4b; no
-   change in the store). A PNG's `print.png` (no box) once per graphic. An SVG's
+   change in the store), and a shared page object's image is among them
+   too (K5a, K5b: it is an entry of the sheet's objects, so the store
+   needed no change for it either). A PNG's `print.png` (no box) once per graphic. An SVG's
    box depends on the composed page (§8.5 "No pixel box in the job"), so
    the boxes are **learned by composing once**: the distinct sheets that
    draw an SVG graphic (a sheet without its `copies`, the same sheet
@@ -1599,7 +1601,10 @@ sheets are byte-equal to the cloud's, its `print-job` equal and every
 `print.png` equal (`venue-print.test.ts`); the event's local id on the box
 differs and appears in none of them. That holds for a map with its own
 layout as well (K4b): the row arrives flat with its `layout`, and a club
-graphic only that layout draws is among the graphics that travel.
+graphic only that layout draws is among the graphics that travel. And
+for shared page objects (K5b): the `page_objects` rows arrive verbatim
+with their exact tokens, the box draws them by the same rule (§5), and a
+club graphic only a shared image draws travels too.
 
 What the box prints is its copy, which follows the cloud's (row G19,
 `map-storage.md` §7.2 "Following the cloud during a lease"): a sheet or
@@ -1639,8 +1644,8 @@ back to the box's `maps.pdf`.
 | `packages/api/src/__tests__/print-worker.test.ts` | the worker on `e2e/test.ocd`: bytes equal in-process; with a patch (G14): equal to the in-process bytes over the patched document and unlike the unpatched ones, the blob read once per hash + version and again for a new version (which shows), a disabled patch the unpatched bytes; a `raster` request equals the in-process `rasteriseSvgGraphic` at the exact box (G15); the blob read and sent once per worker; `page` order; an error keeps the worker usable; `CourseStackError` re-created (a document with palette ids stripped); a reset rejects the request in flight and the next call recovers; the main thread's event-loop delay stays under 25 ms (or half a page) during a 10-page A3 print; `PRINT_WORKERS` parsing |
 | `packages/api/src/__tests__/integration/print-job.test.ts` (G15) | §8.5: the job's shape (version, document hash and rotation, sheets in print order, graphics ascending with the image course object's and without another event's, `cmyk`, `info`, file name), JSON-safe, `no-store`; `buildPrintJob`'s in-memory job holds no `undefined`, non-finite number, `Map`, `Date` or typed array and equals its JSON round trip and the route's body; composed over HTTP through `renderPrintJob` (document from `/api/map-documents/:hash`, graphics from `print.png`, the bundled faces) it equals `maps.pdf`'s bytes (both `deterministic`) for every sheet, one sheet, `allControls`, `classes`, `copies=runners&spare=1`, and on a butterfly root `courses`, `variants` and `allVariations` (labels `Long AB` / `Long BA`, `_Long_A4_AB_BA.pdf`), the SVG fetched at `svgRasterBox`'s box and only the foreign graphic `IMAGE_MISSING`; the caps and selection 400s word for word `maps.pdf`'s (201 sheets, `spare=501`, `spare` alone, two selections, unknown map, `copies=all`); no pin 400, unknown event 404; `print.png`: SVG = `rasteriseSvgGraphic` at w × h, PNG as stored, the `w`/`h` 400s, `crop` = `rasteriseSvgGraphic` over that window (unlike the whole raster) and its 400s, a PNG ignoring it, club graphic 200, another event's / unknown 404, bad id 400; 401 / 403 / 200 under `AUTH_MODE=proxy` on the job and `print.png` |
 | `packages/api/src/__tests__/course-map-graphics.test.ts` (G15 part) | §6.3 (G15): `parseRasterBox`, `sheetGraphicIds`; regression for `docs/bugfixes/course-object-image-print.md`; K4b: over `sheetForMapRow` a legacy row needs its template's and its own objects' graphics, the same row with a layout of its own only what the layout draws |
-| `packages/api/src/__tests__/integration/page-objects.test.ts` (K5a) | §5 "Shared page objects" through the print job and the editor's read: below a map's own objects by `z` then id, above a legacy row's template objects, on a flat row with the layout's objects alone; All controls and the event's setter maps by their flags, never a class's map or a setter map of one course, same paper only; a shared image's graphic in `job.graphics`; the job unchanged once the rows are gone; `courseMap.resolveSheet`'s `page`, `document` and `sharedObjects`, none for a template's preview; `courseMap.list`'s document and an off-page shared object |
-| `packages/api/src/__tests__/integration/venue-print.test.ts` (G18) | §8.7 (G14); K4b: with the all-controls map a flat row whose layout draws a club graphic nothing else names |
+| `packages/api/src/__tests__/integration/page-objects.test.ts` (K5a) | §5 "Shared page objects" through the print job and the editor's read: below a map's own objects by `z` then id, above a legacy row's template objects, on a flat row with the layout's objects alone; All controls and the event's setter maps by their flags, never a class's map or a setter map of one course, same paper only; a shared image's graphic in `job.graphics`; the job unchanged once the rows are gone; `courseMap.resolveSheet`'s `page`, `document` and `sharedObjects`, none for a template's preview; `courseMap.list`'s document and an off-page shared object K5b: an export that began before a share committed (`exportEventSnapshot`, `exportMapRows`) has the object in the map and no row; a venue-role node without a forwarder runs the writes itself. |
+| `packages/api/src/__tests__/integration/venue-print.test.ts` (G18) | §8.7 (G14); K4b: with the all-controls map a flat row whose layout draws a club graphic nothing else names K5b: with three shared page objects, one an image of a club graphic nothing else draws: the box's rows equal the cloud's and every print is byte-equal. |
 | `e2e/course-maps.spec.ts` "export on a venue box whose cloud is unreachable" (G18) | §8.7 |
 | `packages/shared/src/print/__tests__/course-pages.test.ts` (CRS-010) | a hiding attached image without bytes (PNG, and SVG without a rasteriser) throws `PrintGraphicMissingError` naming the control; the same image without hide flags, a page logo and a free image with the flags still warn |
 | `packages/api/src/__tests__/integration/descriptions-pdf.test.ts` (CRS-009) | a forked class: one block per variant (`H21 AB` 3, `H21 BA` 3 from 3 + 1 runners and 2 vacancies; rows differ), `courses=<root>` the per-variant sum, `courses=<child>` one block on the parent's class, a withdrawn runner not counted, a plain class unchanged, page labels per variant |
@@ -2088,6 +2093,18 @@ The tool's own tests (`print-run.test.ts`, `measure-print.test.mjs`,
   is not. The editor's canvas sends the exchange as `map_exchange` and
   does cut. To be confirmed on a printed page and fixed in
   `shared/course-maps` (not slice K's K2).
+- **A shared page object may be read half moved** (found by the K5b
+  spec review on 2026-12-09, by a probe that committed a share between
+  the two reads). `buildPrintJob` reads the sheets and then the shared
+  page objects in two statements with no transaction, and so do the
+  editor's reads `courseMap.list` and `resolveSheet`. A share, an
+  unshare or a venue box's refresh that commits between the two moves
+  the object from one table to the other, so one job or one read can
+  have the object twice (the sheet's own copy and the shared row) or
+  not at all. The tables themselves are never in that state
+  ([`course-maps.md`](course-maps.md) "Off the cloud"). No event has a
+  shared page object before K6 gives them a screen; K6 reads both in
+  one repeatable-read transaction at the three sites.
 - **Print warnings stay in the log** (CRS-010 follow-up): only a graphic
   that replaces a control's circle or number fails a print; the other
   warnings (`IMAGE_MISSING` for a logo, `SVG_RASTER`, `NO_FONT`) reach no

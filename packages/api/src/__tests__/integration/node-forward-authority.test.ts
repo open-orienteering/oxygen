@@ -89,6 +89,15 @@ describe("a forwarded call holds capabilities only where its node holds the leas
     await expect(forwarded(held.event, null).mapPatch.promote({ label: "x" })).rejects.toMatchObject({ code: "FORBIDDEN" });
   });
 
+  it("a forwarded pageObject write reaches the real router for the node that holds the lease, and only for it (K5b)", async () => {
+    // Past the gate: the router's own answer for a row that does not exist.
+    await expect(forwarded(held.event).pageObject.remove({ id: 99999 })).rejects.toMatchObject({ code: "NOT_FOUND" });
+    await expect(forwarded(held.event).pageObject.unshare({ id: 99999, map: 99999 })).rejects.toMatchObject({ code: "NOT_FOUND" });
+    expect(await forwarded(held.event).pageObject.list()).toEqual([]);
+    await expect(forwarded(other.event).pageObject.remove({ id: 99999 })).rejects.toMatchObject({ code: "FORBIDDEN" });
+    await expect(forwarded(held.event, null).pageObject.remove({ id: 99999 })).rejects.toMatchObject({ code: "FORBIDDEN" });
+  });
+
   it("an anonymous call, or a marked one with a wrong secret, gets nothing", async () => {
     const anon = makeCaller(held.event, { user: null, identityEmail: null, authEnabled: true, authMode: "proxy", nodeForward: null });
     await expect(anon.event.updateType({ kind: "training" })).rejects.toMatchObject({ code: "UNAUTHORIZED" });

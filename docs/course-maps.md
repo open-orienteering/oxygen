@@ -234,9 +234,28 @@ never reads it, so an image rollback is safe (it then prints without
 the shared objects).
 
 The table is in the per-event dump (`BACKUP_TABLES`, after
-`course_maps`) and restores as a plain event-scoped section. Not yet
-(row K5b): the venue checkout and refresh, the graphics that travel with
-them, and the rewrite of a shared image's graphic id at restore.
+`course_maps`) and restores as a plain event-scoped section.
+
+**Off the cloud** (K5b) the table goes where the sheets go
+([`map-storage.md`](map-storage.md) §7.2). The venue checkout snapshot
+carries the rows verbatim with their exact tokens, and the lease-time
+refresh mirrors them by id in the transaction that writes the sheets,
+so an object that a share or unshare moved is never on a box in both
+tables or in neither. That is a statement about the tables: a read that
+takes the sheets and the shared objects in two statements can still
+see the move half done (Pending in [`course-print.md`](course-print.md)). A club graphic that only a shared image draws
+travels with the checkout and passes the blob gate; every row counts
+for that, whatever its scope or paper. The box draws shared objects by
+the same rule as the cloud and prints the cloud's bytes
+([`course-print.md`](course-print.md) §8.7). Writes from a box go to
+the cloud (API below). A restore writes the renumbered graphic ids
+into `page_objects.object` ([`ops/backup-restore.md`](ops/backup-restore.md)).
+A cloud that predates the table sends none: the
+box then keeps the rows it has. A box that predates it ignores the
+rows and prints without shared objects. Deleting a graphic a shared
+image draws is not refused, as for any other image (the picker does not
+check use, API `graphics` below): the object then points at a missing
+graphic and print reports `IMAGE_MISSING`.
 
 Tests (K5a): `packages/shared/src/__tests__/course-maps.test.ts` "shared
 page objects: scope and paper key", `sheet-rows.test.ts` "shared page
@@ -249,6 +268,17 @@ create, update and remove with tokens, rights and the venue refusal;
 share and unshare; two writers on one row, a row that does not parse,
 the courses a scope can name, the bound of `z`) and `integration/backup-restore-roundtrip.test.ts`
 (a shared object lost and restored).
+
+Tests (K5b): `packages/api/src/__tests__/snapshot-graphics.test.ts`,
+`known-fields.test.ts`, `map-refresh.test.ts`, `restore.test.ts`,
+`venueForwarder.test.ts` and
+`packages/web/src/lib/__tests__/trpc-links.test.ts` (the prefix is
+cloud-owned); `integration/venue-print.test.ts` (shared objects on the
+box, prints byte-equal), `integration/lease.test.ts` (the checkout, the
+blob gate, a share and an unshare through the refresh, the forwarded
+writes), `integration/backup-restore-roundtrip.test.ts` (a shared
+image's graphic renumbered) and `integration/page-objects.test.ts` (an
+export racing a share).
 
 `Class` carries the print override: `print_scale` and
 `sheet_template_id` (`ON DELETE SET NULL`). Layout data, not journaled.
@@ -430,7 +460,7 @@ Event-scoped tRPC routers:
 **`pageObject`** (K5a; "Shared page objects" in Data model;
 `routers/pageObject.ts`). Reads need `courses.view`, writes
 `courses.edit`; the writes are not lease-guarded (cloud-owned layout
-data, as `courseObject`). An object on the wire is `SharedPageObject`:
+data, as `courseObject`: forwarded from a venue box, below). An object on the wire is `SharedPageObject`:
 `{ id, object, scope, paper, z, version }`, where `id` is the row's
 `seq`, the scope's courses are course seqs and `version` is the row's
 token as a decimal string.
@@ -482,10 +512,18 @@ token as a decimal string.
 - The default `z` stops at the bound an input may carry (±1 000 000):
   an object placed on top of one at the bound shares its `z` (the row
   id then orders them).
-- **On a venue box every write is `PRECONDITION_FAILED`** and nothing
-  is written. The table does not travel to a box and the prefix is not
-  forwarded to the cloud before row K5b, so a write there would be lost
-  at check-in. `list` answers (an empty list on a box).
+- **On a venue box** (K5b) with a cloud peer configured every write
+  is forwarded to the cloud (`pageObject.` is a cloud-owned prefix,
+  `shared/cloud-ownership.ts`) and does not run on the box (the router
+  itself has no venue check: a venue-role node without a peer runs the
+  write, as it runs every other layout write); with the cloud unreachable it is the
+  typed 412 `CLOUD_UNREACHABLE` and nothing is written, and in a batch
+  with a local mutation it is `MIXED_BATCH`
+  ([`map-storage.md`](map-storage.md) §7.2 "Writes during a lease").
+  After the cloud's 2xx the box mirrors both `page_objects` and the
+  sheets before it replies, so a refetch reads the write and its
+  tokens, of a share or unshare in both tables. `list` answers from the
+  box's copy.
 
 **`saveLayout` and `update` by the row's form** (K4a; "A map's own
 layout" in Data model). `courseMap.saveLayout` takes one of two inputs:
