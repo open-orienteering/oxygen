@@ -136,7 +136,7 @@ One list of maps as the only picker, one layout per map, templates as club page 
 | Id | Sub-slice | Status |
 |----|-----------|--------|
 | K7 | The map owns its layout in the UI; rows created flat; second layout; template scope gone | blocked: K16 |
-| K8a | Club template library: `club_page_templates`, `clubTemplate`, built-ins | in progress: project-thread-7cy2b9 |
+| K8a | Club template library: `club_page_templates`, `clubTemplate`, built-ins | review |
 | K8b | Load and save: `layout.loadTemplate`, `layout.saveAsTemplate` | blocked: K8a |
 | K9 | *Load template* gallery | blocked: K7, K8b |
 | K10 | The club's *Map templates* page | blocked: K7, K8b |

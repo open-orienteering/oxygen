@@ -1515,9 +1515,123 @@ of the event, course seq (the event's last), sort order, seq.
 
 ## 9. Club page templates
 
-Reserved for the club's template library, loading a template into a map
-and saving a map as one (slice K, row K8). Nothing of it is built; §5
-describes the templates that run today.
+A club page template is page furniture kept by the club: a paper with
+objects on it and, optionally, where the control description, the map
+frame and the margin go. A template is copied into a map; no map is ever
+linked to one (decisions 3 to 5 of `11-layout-model.md` §2, its §4).
+
+What is built is the library (K8a): the payload, the table, the list
+and its writes. **Loading a template into a map and saving a map as one
+are not built** (K8b: `layout.loadTemplate`, `layout.saveAsTemplate`),
+and no screen shows the library yet (the gallery is K9, the club's page
+K10). Until K7 the templates of §5 are what a map is laid out with.
+
+### The template
+
+`pageTemplateSchema` (`shared/course-maps/template.ts`), the payload of
+a `club_page_templates` row:
+
+| Key | |
+|---|---|
+| `paper`, `orientation` | as a map's (`A3`, `A4`, `A5`, `custom`; `portrait` / `landscape`) |
+| `paperWidthMm`, `paperHeightMm` | both required with `custom` paper |
+| `objects` | page objects in page mm, as a map's own (`courseMapObjectSchema`); an image names a club graphic |
+| `description` | optional: `{ x, y, cellSizeMm? }`, the block's spot and cell size |
+| `mapFrame` | optional rectangle |
+| `printMarginMm` | optional, 0 to 50 |
+
+Keys are camelCase, there is no version tag, and unknown keys are
+dropped on parse, not refused. A template has **no print scale** (the
+map's), **no overprint sizes and no purple** (the event's, §10; Q9) and
+does **not say whether the block is shown** (the map's, Q20). The
+frame, the margin and the block's spot are optional (Q1): what a
+template without them does to a map is the load's rule (K8b).
+
+A template's paper as a key is `pageTemplatePaperKey`, the key shared
+page objects carry (§3: `A4-portrait`, `custom210x297-portrait`).
+
+A template is named by a `TemplateRef` (`templateRefSchema`):
+`{ source: "club", id }` (the row's uuid), `{ source: "legacy", id }`
+(an old club template's number as a decimal string) or
+`{ source: "builtin", id }`.
+
+### Built-in templates
+
+Four starter templates are constants of the code (Q7,
+`BUILTIN_PAGE_TEMPLATES`): `a4-portrait`, `a4-landscape`, `a3-portrait`,
+`a3-landscape`, named *A4 portrait* and so on. Each has a 5 mm margin, a
+12 mm strip above the map frame with one line of text placeholders
+(`{event}` left, `{course}` centred, `{scale}` right) and the control
+description top right inside the frame at 6 mm cells. They hold no
+image. A built-in is listed and can be duplicated; it is never stored
+and cannot be changed or removed.
+
+### The library
+
+`clubTemplate` (`routers/clubTemplate.ts`, `api/src/club-templates.ts`).
+Every procedure is for any signed-in user, as the club's maps: the
+library is the club's and no event is named. An item is
+`ClubTemplateItem`: `{ ref, name, paper, template, updatedAt }`, with
+the payload whole and `updatedAt` null for a built-in.
+
+| Procedure | Input | Does |
+|---|---|---|
+| `list` | | the club's templates by name, then the old club templates that are not converted, by name, then the built-ins |
+| `create` | `{ name, template }` | a new row; answers `{ template }` (the item) |
+| `update` | `{ id, name?, template? }` | replaces what is sent on a club row; one of the two is required |
+| `duplicate` | `{ from, name }` | a new club row from any template of the list; answers `{ template, skippedImages }` |
+| `remove` | `{ ref }` | deletes a club row, or an old template that is not converted; answers `{ ok: true }` |
+
+- A name is 1 to 120 characters after trimming and unique in the
+  table, exactly as written (*Sprint* and *sprint* are two names). A
+  taken name is a `CONFLICT`. An old template may carry the name of a
+  club row: the two tables do not see each other.
+- A template holds at most 500 objects.
+- **A stored template's images are club graphics.** `create` and
+  `update` refuse (`BAD_REQUEST`) a template with an image whose graphic
+  is an event's or does not exist: a template is loaded into other
+  events, which cannot read another event's graphic. `duplicate` leaves
+  such images out of the copy and counts them in `skippedImages` (an old
+  template may name an event's graphic; a club graphic may have been
+  deleted since). Nothing in the library copies an event's graphic into
+  the club's: its callers hold no grant on any event. Bringing a map's
+  own images along is the save's (K8b), which knows the event.
+- There is no version token: the last write wins. A row that is gone
+  is `NOT_FOUND`.
+- **Old club templates** (`club_map_templates`, written by
+  `mapTemplate.saveToClub`, which runs until K17) are listed through
+  `pageTemplateOfLegacy`: the paper, the objects, the frame, the margin
+  and the block's spot and cell size are read; the print scale, the
+  overprint sizes and whether the block is shown are not. An old
+  template can be duplicated and removed, not updated. A payload that
+  does not read as a template is not listed (the server logs it once).
+- **A converted template** is a club row whose `legacy_id` names the
+  old row it was made from (the conversion is K16's; nothing sets the
+  column before it). The old row is then not listed and cannot be named
+  (`NOT_FOUND`), and removing the club row removes the old row with it,
+  so the old one does not come back.
+- `remove` takes a `club` or a `legacy` reference; a built-in's is
+  refused by the input's shape (`BAD_REQUEST`).
+
+The old library's own procedures (`mapTemplate.listClub`, `saveToClub`,
+`loadFromClub`, `deleteClub`) are unchanged and still read and write
+`club_map_templates` only.
+
+### On a venue box
+
+The library is the cloud's (`clubTemplate.` in
+`CLOUD_OWNED_MUTATION_PREFIXES`): a venue box forwards every write to
+its cloud, without an event, and without its cloud refuses it
+(`412 CLOUD_UNREACHABLE`); a batch that mixes one with a local write is
+refused as any mixed batch. The forward is made as the box and the
+cloud takes it as signed in: with sign-in on at the box the caller must
+be signed in there, with sign-in off every device on the box's network
+is trusted, as for the box's other writes (`localForwardGate`); the box
+needs no lease for it. No write of the library refreshes anything
+on the box: the table is not in the checkout snapshot, the lease-time
+refresh or an event's backup. A box's `clubTemplate.list` answers from
+the box's own table, so it lists the built-ins (and whatever the box's
+own database holds), not the cloud's library.
 
 ## 10. Overprint sizes
 
@@ -1753,10 +1867,17 @@ the line nor the link.
 | unit (api) | `packages/api/src/__tests__/map-refresh.test.ts`, `event-settings-ownership.test.ts` (K13) | §10 "API and ownership": `course.setOverprint` among the writes that refresh the box's event row, and its column's owner |
 | integration | `packages/api/src/__tests__/integration/event-overprint.test.ts` (K13); `lease.test.ts`, `venue-print.test.ts`, `backup-restore-roundtrip.test.ts` | §10: the column's default and check; the job at the default unchanged; a value on a course, an all-controls and a setter sheet in the print job and in `resolveSheet` (sheet and template read); a template with sizes of its own keeps them, legacy and flat; an unparseable stored value prints IOF sizes; the procedures (round trip, normalised, no token moved, `BAD_REQUEST`, a viewer refused, the kiosk reads and cannot write); the value on a venue box after checkout and refresh, the box's print byte-equal, an older cloud's row leaving it alone; a restore |
 | E2E | `e2e/overprint-sizes.spec.ts` (K13) | §10 "Where it is set" and "On screen": closed and at IOF, an invalid value not sent, 120 % saved and kept over a reload, in the print job, in Layout's `data-overprint` and in Course mode's circle; back to IOF; no size fields on a map or a template, the own-sizes line and its print, the link from Paper's info; a save refused without the cloud (a routed 412) |
+| unit (shared) | `packages/shared/src/__tests__/page-template.test.ts` (K8a) | §9 "The template" (the payload's keys and bounds, custom paper, unknown keys dropped, the references, the paper key), "Built-in templates" (four, on the page, placeholders only, parsed by the schema) and the old payload read as a template (what is carried and dropped, an unparseable one) |
+| unit (api, web) | `packages/api/src/__tests__/venueForwarder.test.ts`, `map-refresh.test.ts`; `packages/web/src/lib/__tests__/trpc-links.test.ts` (K8a) | §9 "On a venue box": `clubTemplate.` is cloud-owned and a prefix of its own (`club.` and `clubMap.` do not match it), a write refreshes nothing, the client routes it as a cloud write |
+| integration | `packages/api/src/__tests__/integration/club-templates.test.ts` (K8a); `router-auth-sweep.test.ts`; `lease.test.ts` "forwards every clubTemplate write…" | §9 "The library": the table (defaults, the two checks, the unique name and `legacy_id`, `updated_at`, `created_by` nulled with its user); any member reaches every procedure and an anonymous caller none; the list's order, an old row as a template, a converted and an unparseable one not listed; each write, the name conflict, an event's graphic refused, `duplicate` from each source with `skippedImages`, `remove` of a converted row taking its old row; the old procedures untouched. "On a venue box": each write forwarded with its body and no event, the list served by the box, the typed 412 offline |
 
 ## Pending in this chapter
 
-- **Layout mode on the simpler model (slice K).** One layout per map with nothing inherited or locked, templates as club page furniture that is copied in, shared page objects, setter maps for the event only, no class layouts, event-wide overprint sizes: decided by the user on 2026-12-07 and not built, except the Maps list as the only picker (K1, §2), the canvas drawing what a setter or all-controls map prints (K2, §1), shared page objects (K5a to K6b, §3), no class layouts (K14, §6) and the event's overprint sizes (K13, §10). §2, §5, §6 and §8 describe what runs today until the K rows rewrite them (`docs/research/vector-map-pipeline/11-layout-model.md`, `SLICES.md` "Slice K"). Until then the list shows today's rows: a course's setter maps are entries (old class rows too, read-only since K14), and a template is a separate view with a Back link. The rail and the panel are docked and the panel has the model's five sections (K3, §2), still on today's sheet and template scopes: a map's paper and orientation are read, not edited (K7), *Setter maps* follows the five (K11). Class print overrides, class sheets, the *Classes* section and Class view are retired (K14, §6). The data side has a map's own layout (K4a: the `course_maps.layout` column, the read rule, `saveLayout`'s whole-layout form; `course-maps.md` "A map's own layout"), but nothing in the product writes one before K7, so every row is still a legacy row.
+- **Layout mode on the simpler model (slice K).** One layout per map with nothing inherited or locked, templates as club page furniture that is copied in, shared page objects, setter maps for the event only, no class layouts, event-wide overprint sizes: decided by the user on 2026-12-07 and not built, except the Maps list as the only picker (K1, §2), the canvas drawing what a setter or all-controls map prints (K2, §1), shared page objects (K5a to K6b, §3), no class layouts (K14, §6), the event's overprint sizes (K13, §10) and the club's template library without a screen (K8a, §9). §2, §5, §6 and §8 describe what runs today until the K rows rewrite them (`docs/research/vector-map-pipeline/11-layout-model.md`, `SLICES.md` "Slice K"). Until then the list shows today's rows: a course's setter maps are entries (old class rows too, read-only since K14), and a template is a separate view with a Back link. The rail and the panel are docked and the panel has the model's five sections (K3, §2), still on today's sheet and template scopes: a map's paper and orientation are read, not edited (K7), *Setter maps* follows the five (K11). Class print overrides, class sheets, the *Classes* section and Class view are retired (K14, §6). The data side has a map's own layout (K4a: the `course_maps.layout` column, the read rule, `saveLayout`'s whole-layout form; `course-maps.md` "A map's own layout"), but nothing in the product writes one before K7, so every row is still a legacy row.
+- **Club page templates: the library only** (K8a, §9). Loading a template into a map and saving a map as one are K8b (`layout.loadTemplate`, `layout.saveAsTemplate`); the gallery is K9 and the club's page K10, so until then the library is reached through the API only. The old club templates are converted by K16; until then they are listed through the reading rule and each can be duplicated into the new table by hand. The `legacy` reference and the reading rule must be removed a release before `club_map_templates` is dropped (K17, K-drop).
+- **An old club template's event images are not carried** (K8a, §9 "The library"): `duplicate` leaves out an image that is not a club graphic. Copying such a graphic into the club's needs an event the caller may read (the save, K8b) or an operator (the conversion, K16).
+- **A venue box does not show the club's library** (K8a, §9 "On a venue box"): its list is the built-ins. Whether a box should read the cloud's library when it has its cloud is for the rows that put the library on a screen (K9, K10).
+- **Two people editing one template** (K8a): no version token; the last write wins without a notice.
 - **A map with sizes of its own cannot be moved to the event's** (K13, §10): a map on an older template that stores overprint sizes keeps them and Layout mode only says so. The action that drops them (*use the event's sizes*, `11-layout-model.md` §5's mixed case) is K7's, with the rest of a map's own layout; until then the sizes change only through the API (`mapTemplate.update`).
 - **Exports and stored lengths do not follow the setting** (K13): the course exports (IOF XML, OCAD, Purple Pen) carry no overprint sizes, and a course's stored length is measured between control centres, so neither changes with it.
 - **No size in millimetres beside the per cent** (K13, §10 "Where it is set"): the setting shows per cent of the IOF size only; what that is in mm depends on each map's scale.

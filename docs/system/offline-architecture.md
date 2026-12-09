@@ -145,7 +145,9 @@ tRPC, never journaled, and **cloud-owned even during a lease**:
   prints from its copy with the uplink down (`docs/course-print.md`
   §8.7): **print reads local, writes go to the cloud**. `courseMap.`,
   `mapTemplate.`, `layout.`, `graphics.`, `courseObject.` and
-  `pageObject.` mutations are forwarded; offline they answer the typed error, so nothing edited on a
+  `pageObject.` mutations are forwarded, and so are the writes of the
+  club's page template library (`clubTemplate.`, slice K row K8a), which
+  is not in the snapshot: a box lists the built-in templates only; offline they answer the typed error, so nothing edited on a
   box is lost at checkin. The box follows the cloud's copy (row G19,
   `docs/map-storage.md` §7.2 "Following the cloud during a lease"): on
   the settings cadence it mirrors the event's map files and documents,
