@@ -154,6 +154,18 @@ whole document, nothing inherited:
   saves the fields form, and the creators (`courseMap.create`,
   `autoSheets`, `setterMaps`, `ensureAllControlsSheet`) still make legacy
   rows (K7a, K14). The flatten of existing rows is K16.
+- **Off the cloud** (K4b) the column goes wherever the row goes, as it
+  is: the venue checkout and the lease-time refresh carry it verbatim
+  (a flat row arrives flat, a legacy row with SQL NULL), and the
+  per-event dump has it. The graphics a layout's `objects` draw are
+  counted with the row's other columns: a club graphic among them
+  travels to the box, and a restore writes the event's renumbered
+  graphic ids into `layout.objects` as into `objects`
+  ([`map-storage.md`](map-storage.md) §7.2 "Layout rows" and "Graphics";
+  [`ops/backup-restore.md`](ops/backup-restore.md) "Restoring an
+  event"). A print loads what the resolved sheet draws, so for a flat
+  row that is the layout's graphics only
+  ([`course-print.md`](course-print.md) §8.5).
 - The migration is additive (a nullable column and a check over it; no
   row is rewritten). An older image ignores the column, so an image
   rollback is safe; the column itself can be dropped only while no row is
@@ -166,6 +178,18 @@ form, a setter's props); `sheet-rows.test.ts` "the read rule…";
 column and its check; the reads; `saveLayout`'s whole-layout form;
 `courseMap.update` on a flat row; Recalculate and the setter-map writers);
 `integration/lease.test.ts` (the import with the column).
+
+Tests (K4b): `packages/api/src/__tests__/snapshot-graphics.test.ts`
+(the images in `layout.objects`), `known-fields.test.ts` and
+`map-refresh.test.ts` (the column kept, compared and written as SQL
+NULL), `restore.test.ts` (the statement over `layout.objects`),
+`course-map-graphics.test.ts` (a flat row's print graphics);
+`integration/venue-print.test.ts` (a flat all-controls map and its club
+graphic on the box, prints byte-equal), `integration/lease.test.ts` (an
+exporter without the column; the refresh makes a sheet flat and legacy
+again), `integration/backup-restore-roundtrip.test.ts` (a flat map lost
+and restored) and `integration/course-map-layout.test.ts` (the print
+job's graphics by the read rule).
 
 `Class` carries the print override: `print_scale` and
 `sheet_template_id` (`ON DELETE SET NULL`). Layout data, not journaled.

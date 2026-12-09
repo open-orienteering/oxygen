@@ -80,7 +80,7 @@ import {
 } from "../../routers/events.js";
 import { nodeId } from "../../sync/nodeIdentity.js";
 import { grantSystemGroup } from "../../permissions.js";
-import { SYSTEM_GROUP_IDS } from "@oxygen/shared";
+import { SYSTEM_GROUP_IDS, courseMapLayoutSchema } from "@oxygen/shared";
 import type { EventRef } from "../../db.js";
 import { importAndStoreOcad } from "../../map-store/documents.js";
 import { exportBlobSlice } from "../../sync/snapshotMaps.js";
@@ -539,6 +539,32 @@ describe("checkout maps: failure and interop", () => {
       const local = await ctx.db.event.findUniqueOrThrow({ where: { nameId: CHECKOUT_NAME }, select: { id: true } });
       expect(await ctx.db.mapFile.findMany({ where: { eventId: local.id }, select: { sourceHash: true } })).toEqual([{ sourceHash }]);
       expect(await ctx.db.course.count({ where: { eventId: local.id } })).toBe(await dbB.course.count({ where: { eventId: eventB.id } }));
+    } finally {
+      _setLeasePeerFactory(() => leasePeerToB());
+      await undoCheckout();
+      // The lifecycle below fetches the blobs afresh and counts the bytes.
+      await ctx.db.mapDocument.deleteMany({ where: { hash: documentHash } });
+      await ctx.db.mapSource.deleteMany({ where: { fileHash: sourceHash } });
+    }
+  });
+
+  it("checks out from an exporter whose sheet rows have no layout column (before K4a): the sheets are legacy rows", async () => {
+    _setLeasePeerFactory(() => ({
+      ...leasePeerToB(),
+      exportSnapshot: async () => {
+        const snap = await exportEventSnapshot(dbB, eventB);
+        expect(snap.tables.courseMap.length).toBeGreaterThan(0);
+        expect(snap.tables.courseMap.every((m) => "layout" in m)).toBe(true);
+        return { ...snap, tables: { ...snap.tables, courseMap: snap.tables.courseMap.map(({ layout: _layout, ...m }) => m) } };
+      },
+    }));
+    try {
+      await caller.lease.checkout({ nameId: CHECKOUT_NAME });
+      const local = await ctx.db.event.findUniqueOrThrow({ where: { nameId: CHECKOUT_NAME }, select: { id: true } });
+      const sheets = await ctx.db.$queryRaw<{ n: bigint; legacy: bigint }[]>`
+        SELECT count(*) AS n, count(*) FILTER (WHERE "layout" IS NULL) AS legacy FROM "oxygen"."course_maps" WHERE "event_id" = ${local.id}`;
+      expect(Number(sheets[0].n)).toBe(await dbB.courseMap.count({ where: { eventId: eventB.id } }));
+      expect(Number(sheets[0].legacy)).toBe(Number(sheets[0].n));
     } finally {
       _setLeasePeerFactory(() => leasePeerToB());
       await undoCheckout();
@@ -1806,6 +1832,53 @@ describe("a box follows the cloud's map rows during a lease (G19)", () => {
     expect(await ctx.db.courseMap.findUnique({ where: { id: extra.id } })).toBeNull();
     expect(await ctx.db.graphic.findUnique({ where: { id: newGraphic.id } })).toBeNull();
     expect(await ctx.db.graphic.findUnique({ where: { id: unreferencedClubGraphicId } })).not.toBeNull();
+  });
+
+  it("a sheet made flat on the cloud reaches the box with its layout, exact token and the club graphic only that layout draws; back to a legacy row is SQL NULL (K4b)", async () => {
+    const before = await sheetOnB();
+    const FLAT_VERSION = SHEET_VERSION + 7n; // rounds like SHEET_VERSION over JSON
+    const LAYOUT_PNG = Buffer.concat([Buffer.from([0x89, 0x50, 0x4e, 0x47]), randomBytes(48)]);
+    const g = await dbB.graphic.create({ data: { eventId: null, name: `layout-${mapSuffix}.png`, mime: "image/png", data: LAYOUT_PNG, sizeBytes: LAYOUT_PNG.length }, select: { id: true } });
+    cleanup.push(async () => {
+      await dbB.courseMap.update({ where: { id: sheetBId }, data: { layout: Prisma.DbNull } });
+      for (const db of [ctx.db, dbB] as const) await db.graphic.deleteMany({ where: { id: g.id } });
+    });
+    const slice = { table: "graphics" as const, id: g.id.toString(), start: 0, length: 1024 };
+    // Nothing draws it yet: the blob gate does not answer for it.
+    await expect(exportGraphicSlice(dbB, eventB.id, slice)).rejects.toMatchObject({ code: "NOT_FOUND" });
+    const layout = courseMapLayoutSchema.parse({
+      paper: "A4",
+      orientation: "portrait",
+      printScale: 7500,
+      printMarginMm: 3,
+      mapFrame: { x: 8, y: 8, width: 194, height: 281 },
+      description: { visible: true, x: 150, y: 12, cellSizeMm: 6 },
+      objects: [{ id: "layout-image", anchor: "page", kind: "image", graphicId: Number(g.id), x: 10, y: 250, width: 12, height: 6 }],
+    });
+    await dbB.courseMap.update({ where: { id: sheetBId }, data: { layout, version: FLAT_VERSION } });
+
+    const res = await refresh();
+    expect(res).toMatchObject({ sheets: { updated: 1 }, graphics: { written: 1 }, fetchedBytes: LAYOUT_PNG.length });
+    expect(await sheetOnBox()).toMatchObject({ layout: (await sheetOnB()).layout, version: FLAT_VERSION });
+    const onBox = await ctx.db.graphic.findUniqueOrThrow({ where: { id: g.id } });
+    expect(onBox.eventId).toBeNull();
+    expect(Buffer.from(onBox.data).equals(LAYOUT_PNG)).toBe(true);
+    expect(Buffer.from((await exportGraphicSlice(dbB, eventB.id, slice)).base64, "base64").equals(LAYOUT_PNG)).toBe(true);
+    // The same layout again: nothing written, nothing fetched.
+    const again = await refresh();
+    expect(refreshWrites(again!)).toBe(0);
+    expect(again!.fetchedBytes).toBe(0);
+
+    // Back to a legacy row on the cloud: SQL NULL on the box (the column's check refuses a JSON null), and the gate closes.
+    await dbB.courseMap.update({ where: { id: sheetBId }, data: { layout: Prisma.DbNull, version: FLAT_VERSION + 1n } });
+    expect(await refresh()).toMatchObject({ sheets: { updated: 1 } });
+    const nulls = await ctx.db.$queryRaw<{ n: bigint }[]>`SELECT count(*) AS n FROM "oxygen"."course_maps" WHERE "id" = ${sheetBId}::uuid AND "layout" IS NULL`;
+    expect(Number(nulls[0].n)).toBe(1);
+    expect((await sheetOnBox()).version).toBe(FLAT_VERSION + 1n);
+    await expect(exportGraphicSlice(dbB, eventB.id, slice)).rejects.toMatchObject({ code: "NOT_FOUND" });
+    await dbB.courseMap.update({ where: { id: sheetBId }, data: { version: before.version } });
+    await refresh();
+    expect((await sheetOnBox()).version).toBe(before.version);
   });
 
   it("templates: a key change that promotes an extra and a name swap apply in any seq order; a delete nulls the box's references", async () => {

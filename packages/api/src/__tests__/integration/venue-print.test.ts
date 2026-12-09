@@ -20,7 +20,7 @@ import { resolve } from "node:path";
 import Fastify, { type FastifyInstance } from "fastify";
 import sharp from "sharp";
 import { afterAll, beforeAll, describe, expect, it } from "vitest";
-import { defaultMapAppearance } from "@oxygen/shared";
+import { defaultMapAppearance, storedLayoutOf } from "@oxygen/shared";
 import type { PrintJob } from "@oxygen/shared/print";
 import { registerCourseMapRoutes } from "../../course-maps/routes.js";
 import { renderCoursePagesInWorker } from "../../course-maps/print-worker-host.js";
@@ -33,6 +33,7 @@ import { exportEventSnapshot, importEventSnapshot, type EventSnapshot } from "..
 import { fetchSnapshotBlobs } from "../../sync/snapshotMaps.js";
 import { exportPeerBlobSlice, fetchSnapshotGraphics } from "../../sync/snapshotGraphics.js";
 import { EXPORT_BLOB_MAX_BYTES } from "../../sync/snapshotMaps.js";
+import { makeCaller } from "../helpers/caller.js";
 import { createTestEvent, disconnect, type TestEventContext } from "../helpers/test-db.js";
 
 const fixture = resolve(__dirname, "../../../../../e2e/test.ocd");
@@ -42,6 +43,8 @@ const suffix = randomBytes(4).toString("hex");
 let vec: TestEventContext;
 let server: FastifyInstance;
 let clubId: number;
+/** A club graphic that only the all-controls sheet's own layout draws (K4b). */
+let layoutClubId: number;
 
 /** Everything the box prints, as the routes answer it. */
 interface Prints {
@@ -91,6 +94,8 @@ beforeAll(async () => {
   const pngId = await graphic(vec.eventId, "logo.png", "image/png", PNG);
   const svgId = await graphic(vec.eventId, "logo.svg", "image/svg+xml", SVG);
   clubId = await graphic(null, `club-${suffix}.png`, "image/png", PNG);
+  const PNG2 = await sharp({ create: { width: 6, height: 3, channels: 4, background: "#0000a0" } }).png().toBuffer();
+  layoutClubId = await graphic(null, `club-layout-${suffix}.png`, "image/png", PNG2);
 
   const mk = (codes: string, xpos: number, ypos: number, extra: Record<string, unknown> = {}) => db.control.create({ data: { eventId: vec.eventId, codes, xpos, ypos, ...extra } });
   const c31 = await mk("31", -80, 0, { description: { d: "2.004" } });
@@ -115,6 +120,12 @@ beforeAll(async () => {
   await db.courseMap.create({ data: { eventId: vec.eventId, name: "Blå A4", kind: "course", courseId: blue.id, templateId: template.id, windowCenter: { x: -70, y: 5 } } });
   await db.courseMap.create({ data: { eventId: vec.eventId, name: "Alla", kind: "all_controls", templateId: template.id, windowCenter: { x: -70, y: 5 }, sortOrder: 1 } });
   await db.class.create({ data: { eventId: vec.eventId, name: "H21", courseId: blue.id, sheetTemplateId: template.id } });
+  // The all-controls sheet as a flat row (K4a; nothing in the product writes one before K7): its resolved document
+  // as its own layout, plus an image of a club graphic that no template, no `objects` and no course object draws.
+  const alla = (await makeCaller(vec.event).courseMap.list()).find((m) => m.kind === "all_controls")!;
+  const layout = storedLayoutOf(alla.resolved!.document);
+  layout.objects = [...layout.objects, { id: "layout-club", anchor: "page", kind: "image", graphicId: layoutClubId, x: 90, y: 260, width: 12, height: 6 }];
+  await db.courseMap.update({ where: { id: alla.id }, data: { layout: JSON.parse(JSON.stringify(layout)) } });
   // An image course object drawing the event's SVG: its graphic travels too.
   await writeCourseObject(db, vec.eventId, {
     body: { kind: "image", geometry: [{ x: -90, y: -5 }, { x: -78, y: 1 }], props: { graphicId: svgId } },
@@ -128,7 +139,7 @@ beforeAll(async () => {
 
 afterAll(async () => {
   await server?.close();
-  await vec?.db.graphic.deleteMany({ where: { id: BigInt(clubId) } });
+  await vec?.db.graphic.deleteMany({ where: { id: { in: [BigInt(clubId), BigInt(layoutClubId)] } } });
   await vec?.db.event.deleteMany({ where: { nameId: vec.nameId } });
   await disconnect();
 });
@@ -137,17 +148,23 @@ describe("printing on a venue box from its checkout copy (course-print.md §8.7)
   it("answers maps.pdf, print-job, print.png and the description sheets with the cloud's exact bytes", async () => {
     const cloud = await printAll(vec.nameId);
     expect(cloud.job.graphics.map((g) => g.id)).toContain(clubId);
-    expect(cloud.job.graphics).toHaveLength(3);
+    // The flat all-controls sheet's own image too (the read rule, course-print.md §5).
+    expect(cloud.job.graphics.map((g) => g.id)).toContain(layoutClubId);
+    expect(cloud.job.graphics).toHaveLength(4);
+    const allaOf = (eventId: bigint) => vec.db.courseMap.findFirstOrThrow({ where: { eventId, kind: "all_controls" } });
+    const cloudAlla = await allaOf(vec.eventId);
     expect(Object.keys(cloud.job.document.patch?.patch.ops ?? {})).toEqual(["hide:3"]);
 
     // The checkout: the snapshot as HTTP delivers it, the graphics' bytes from the cloud's rows.
     const snapshot = JSON.parse(JSON.stringify(await exportEventSnapshot(vec.db, vec.event))) as EventSnapshot;
-    expect(snapshot.graphics?.map((g) => g.club)).toEqual([false, false, true]);
+    // A club graphic drawn only by a sheet's `layout.objects` travels (map-storage.md §7.2 "Graphics", K4b).
+    expect(snapshot.graphics?.map((g) => g.club)).toEqual([false, false, true, true]);
+    expect(snapshot.graphics?.map((g) => g.id)).toContain(String(layoutClubId));
     const cloudBytes = new Map(
       (await vec.db.graphic.findMany({ where: { id: { in: snapshot.graphics!.map((g) => BigInt(g.id)) } } })).map((g) => [g.id.toString(), Buffer.from(g.data)]),
     );
-    // The box never held the club graphic.
-    await vec.db.graphic.delete({ where: { id: BigInt(clubId) } });
+    // The box never held the club graphics.
+    await vec.db.graphic.deleteMany({ where: { id: { in: [BigInt(clubId), BigInt(layoutClubId)] } } });
     const blobs = await fetchSnapshotBlobs(vec.db, snapshot.maps!, async () => {
       throw new Error("the box holds the map blobs already");
     });
@@ -158,6 +175,10 @@ describe("printing on a venue box from its checkout copy (course-print.md §8.7)
     expect([...graphicBlobs.bytes.keys()].sort()).toEqual([...cloudBytes.keys()].sort());
     const box = await importEventSnapshot(vec.db, snapshot, blobs, graphicBlobs);
     expect(box.id).not.toBe(vec.eventId); // the box's own event row
+    // The flat row arrives as it was; the legacy row's layout is SQL NULL, not a JSON null ("Layout rows").
+    expect((await allaOf(box.id)).layout).toEqual(cloudAlla.layout);
+    const nulls = await vec.db.$queryRaw<{ n: bigint }[]>`SELECT count(*) AS n FROM "oxygen"."course_maps" WHERE "event_id" = ${box.id} AND "kind" = 'course' AND "layout" IS NULL`;
+    expect(Number(nulls[0].n)).toBe(1);
 
     const venue = await printAll(vec.nameId);
     expect(venue.job).toEqual(cloud.job);

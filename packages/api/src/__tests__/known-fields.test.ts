@@ -31,6 +31,13 @@ describe("knownFields", () => {
     expect(knownFields("course", row)).toEqual({ id: "c1", name: "A", climbM: 120, climbSource: "computed", winnerPaceSPerKm: 330 });
   });
 
+  it("keeps a sheet's own layout (`course_maps.layout`, K4a/K4b) whole", () => {
+    vi.spyOn(console, "warn").mockImplementation(() => {});
+    const layout = { paper: "A4", objects: [{ kind: "image", graphicId: 4 }] };
+    expect(knownFields("courseMap", { id: "m1", layout, nope: 1 })).toEqual({ id: "m1", layout });
+    expect(knownFields("courseMap", { id: "m1", layout: null })).toEqual({ id: "m1", layout: null });
+  });
+
   it("warns once per model and name", () => {
     const warn = vi.spyOn(console, "warn").mockImplementation(() => {});
     knownFields("runner", { name: "a", brandNew: 1 });
