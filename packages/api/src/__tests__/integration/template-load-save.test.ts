@@ -8,10 +8,11 @@ import { randomBytes } from "node:crypto";
 import { readFileSync } from "node:fs";
 import { resolve } from "node:path";
 import sharp from "sharp";
-import { afterAll, beforeAll, beforeEach, describe, expect, it } from "vitest";
+import { afterAll, beforeAll, beforeEach, describe, expect, it, vi } from "vitest";
 import { ALL_CAPABILITIES, type CourseMapLayout, type CourseMapObject, type PageObjectScope, type PageTemplate, courseMapLayoutSchema, defaultMapAppearance } from "@oxygen/shared";
 import { buildPrintJob } from "../../course-maps/routes.js";
 import { Prisma } from "../../generated/prisma/client.js";
+import { prisma } from "../../db.js";
 import { applyEventMap } from "../../event-map.js";
 import { clearEventDocumentCaches } from "../../map-store/event-document.js";
 import { acquireLease } from "../../sync/lease.js";
@@ -247,7 +248,7 @@ describe("`layout.loadTemplate` onto one map (K8b)", () => {
     const before = await rowOf(sheet.blue);
     const res = await caller.layout.loadTemplate({ template: await club("furniture", furniture()), target: { map: sheet.blue }, mode: "add" });
     expect(res).toMatchObject({ shared: [], removedShared: [], sharedKept: 0, skippedImages: 0 });
-    // The named map and the other map of its course on the same paper (the part, Q10); not the class's old row.
+    // The named map and the same layout of its course's other part (Q10); not the class's old row.
     expect(res.maps.map((m) => m.id).sort()).toEqual([sheet.blue, sheet.bluePart].sort());
     const after = await rowOf(sheet.blue);
     expect(after.version).not.toBe(before.version);
@@ -323,11 +324,18 @@ describe("`layout.loadTemplate` onto one map (K8b)", () => {
     const both = await caller.layout.loadTemplate({ template, target: { map: sheet.blue }, mode: "add", changePaper: true });
     expect(both.maps.map((m) => m.id).sort()).toEqual([sheet.blue, sheet.bluePart].sort());
     expect(await layoutOf(sheet.bluePart)).toMatchObject({ paper: "A4", orientation: "portrait" });
-    // A part without a layout, or with one that does not parse, is named and the rest is loaded.
-    await ctx.db.courseMap.update({ where: { id: (await rowOf(sheet.bluePart)).id }, data: { layout: Prisma.DbNull, overrides: { printScale: "big" } } });
+    // A part without a layout to load into is named and the rest is loaded.
+    await ctx.db.courseMap.update({ where: { id: (await rowOf(sheet.bluePart)).id }, data: { layout: Prisma.DbNull, templateId: null } });
+    const bare = await caller.layout.loadTemplate({ template, target: { map: sheet.blue }, mode: "add" });
+    expect(bare.maps.map((m) => m.id)).toEqual([sheet.blue]);
+    expect(bare.skipped).toEqual([{ id: sheet.bluePart, name: "Blå del 2", paper: null, reason: "noLayout" }]);
+    expect((await rowOf(sheet.bluePart)).layout).toBeNull();
+    // So is a part whose stored layout does not parse.
+    await ctx.db.courseMap.update({ where: { id: (await rowOf(sheet.bluePart)).id }, data: { templateId: a4.id, overrides: { printScale: "big" } } });
     const partly = await caller.layout.loadTemplate({ template, target: { map: sheet.blue }, mode: "add" });
     expect(partly.maps.map((m) => m.id)).toEqual([sheet.blue]);
     expect(partly.skipped).toEqual([{ id: sheet.bluePart, name: "Blå del 2", paper: null, reason: "unreadable" }]);
+    expect((await rowOf(sheet.bluePart)).layout).toBeNull();
   });
 
   it("a built-in and an old club template load; All controls and a setter map take one, Show names kept", async () => {
@@ -352,13 +360,18 @@ describe("`layout.loadTemplate` onto one map (K8b)", () => {
     expect(texts((await layoutOf(sheet.red)).objects)).toEqual([`image ${clubLogo}`, `image ${logo}`]);
   });
 
-  it("refusals write nothing: a stale token, an old class row, a map without a layout, an unknown template or map", async () => {
+  it("refusals write nothing: a stale token, an old class row, a map without a layout or with one that does not parse, an unknown template or map", async () => {
     const template = await club("refused", furniture());
     const before = await rowOf(sheet.blue);
     const stale = await caller.layout.loadTemplate({ template, target: { map: sheet.blue, mapBaseVersion: "1" }, mode: "add" }).catch((e: unknown) => e as { code: string; cause: { data: unknown } });
     expect(stale).toMatchObject({ code: "CONFLICT", cause: { data: { kind: "sheet", id: sheet.blue, version: before.version.toString() } } });
     await expect(caller.layout.loadTemplate({ template, target: { map: sheet.classOwn }, mode: "add" })).rejects.toMatchObject({ code: "PRECONDITION_FAILED", message: expect.stringContaining("old class layout") });
     await expect(caller.layout.loadTemplate({ template, target: { map: sheet.bare }, mode: "add" })).rejects.toMatchObject({ code: "PRECONDITION_FAILED" });
+    // The named map's stored layout does not parse: refused by name, and its readable part is not written either.
+    const part = await rowOf(sheet.bluePart);
+    await ctx.db.courseMap.update({ where: { id: part.id }, data: { overrides: { printScale: "big" } } });
+    await expect(caller.layout.loadTemplate({ template, target: { map: sheet.bluePart }, mode: "add" })).rejects.toMatchObject({ code: "PRECONDITION_FAILED", message: expect.stringContaining("Blå del 2") });
+    await ctx.db.courseMap.update({ where: { id: part.id }, data: { overrides: part.overrides as Prisma.InputJsonValue } });
     await expect(caller.layout.loadTemplate({ template: { source: "club", id: "018f0000-0000-7000-8000-000000000000" }, target: { map: sheet.blue }, mode: "add" })).rejects.toMatchObject({ code: "NOT_FOUND" });
     await expect(caller.layout.loadTemplate({ template, target: { map: 99_999 }, mode: "add" })).rejects.toMatchObject({ code: "NOT_FOUND" });
     expect(await rowOf(sheet.blue)).toEqual(before);
@@ -470,6 +483,29 @@ describe("`layout.loadTemplate` onto all courses (K8b)", () => {
       expect((await rowOf(sheet.red)).layout).toBeNull();
     } finally {
       await ctx.db.course.update({ where: { id: red.id }, data: { removed: false } });
+    }
+  });
+});
+
+describe("a save or a load that runs out of time (K8b)", () => {
+  it("is answered as a timeout, not a server error, and leaves nothing", async () => {
+    // Prisma ends a transaction past its time with P2028; here the two long ones end so at once.
+    const db = prisma();
+    const real = db.$transaction.bind(db) as (...args: unknown[]) => Promise<unknown>;
+    const spy = vi.spyOn(db, "$transaction").mockImplementation(((...args: unknown[]) =>
+      (args[1] as { timeout?: number } | undefined)?.timeout === 60_000
+        ? Promise.reject(new Prisma.PrismaClientKnownRequestError("Transaction already closed", { code: "P2028", clientVersion: "test" }))
+        : real(...args)) as never);
+    try {
+      const template = await club("slow", furniture());
+      const before = await rowOf(sheet.blue);
+      await expect(caller.layout.saveAsTemplate({ map: sheet.blue, name: named("slow save") })).rejects.toMatchObject({ code: "TIMEOUT", message: expect.stringContaining("nothing was changed") });
+      await expect(caller.layout.loadTemplate({ template, target: { map: sheet.blue }, mode: "add" })).rejects.toMatchObject({ code: "TIMEOUT" });
+      await expect(caller.layout.loadTemplate({ template, target: { courses: "all" }, mode: "replace" })).rejects.toMatchObject({ code: "TIMEOUT" });
+      expect(await ctx.db.clubPageTemplate.count({ where: { name: named("slow save") } })).toBe(0);
+      expect(await rowOf(sheet.blue)).toEqual(before);
+    } finally {
+      spy.mockRestore();
     }
   });
 });

@@ -50,6 +50,16 @@ const LONG_TX = { timeout: 60_000, maxWait: 10_000 };
 const seqSchema = z.number().int().positive();
 const json = (v: unknown) => v as Prisma.InputJsonValue;
 
+/**
+ * P2028 (the transaction ran past its time, or waited too long to start) as `TIMEOUT`, as the course import
+ * answers it; anything else is thrown on. Nothing of the transaction is kept.
+ */
+function timedOut(error: unknown, what: string): void {
+  if (error instanceof Prisma.PrismaClientKnownRequestError && error.code === "P2028") {
+    throw new TRPCError({ code: "TIMEOUT", message: `${what} timed out and was undone; nothing was changed. Try again in a minute.`, cause: error });
+  }
+}
+
 type MapRow = Awaited<ReturnType<typeof lockMap>>;
 type Tx = Prisma.TransactionClient;
 
@@ -157,18 +167,20 @@ export const layoutTemplateProcedures = {
           return { template, promoted, skippedImages: drawn.objects.length - objects.length };
         }, LONG_TX);
       } catch (error) {
+        timedOut(error, "Saving the template");
         if (error instanceof Prisma.PrismaClientKnownRequestError && error.code === "P2025") throw new TRPCError({ code: "NOT_FOUND", message: "Template not found" });
         nameConflict(error, input.name);
       }
     }),
 
   /**
-   * A template of the club's library copied in (docs/course-layout.md §9 "Loading a template", which also says
-   * which of these rules are the user's and which are still asked of him).
+   * A template of the club's library copied in (docs/course-layout.md §9 "Loading a template"; the decision log
+   * says which of these rules are the user's answers, which are this row's own and which are still asked).
    *
-   * - `target: { map }`: into that map and the same layout of the other parts of its course (Q10); the
-   *   template's objects become each map's own. When any of them is on another paper than the template's the
-   *   load is refused unless `changePaper` is set (Q2: the screen confirms first).
+   * - `target: { map }`: into that map and the other parts of its course (Q10); of each part the row at the
+   *   named row's place, which is this row's rule (the parts' layouts are not linked). The template's objects
+   *   become each map's own. When the named map is on another paper than the template's the load is refused
+   *   unless `changePaper` is set (Q2: the screen confirms first); the same for a part, this row's rule.
    * - `target: { courses: "all" }`: onto every course map on the template's paper; the template's objects
    *   become one set of shared page objects drawn on every course (decision 6). Maps on another paper are left
    *   alone and named in `skipped`. All controls and setter maps are not courses.
@@ -201,7 +213,7 @@ export const layoutTemplateProcedures = {
       const ids = await loadPageScopeIds(ctx.db, eventId);
       const { target, mode } = input;
 
-      return ctx.db.$transaction(async (tx) => {
+      const run = ctx.db.$transaction(async (tx) => {
         const out: LoadTemplateResult = { maps: [], shared: [], removedShared: [], sharedKept: 0, skipped: [], skippedImages };
         const written: MapRow[] = [];
         const skip = (row: MapRow, reason: "paper" | "noLayout" | "unreadable", key: string | null = null) => out.skipped.push({ id: row.seq, name: row.name, paper: key, reason });
@@ -293,5 +305,9 @@ export const layoutTemplateProcedures = {
         out.sharedKept = after.filter((o) => !made.has(o.seq) && o.paper === paper && written.some((row) => pageObjectInScope(o.scope, row))).length;
         return out;
       }, LONG_TX);
+      return run.catch((error: unknown) => {
+        timedOut(error, "Loading the template");
+        throw error;
+      });
     }),
 };
