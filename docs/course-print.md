@@ -509,7 +509,9 @@ objects, shared page objects) in one repeatable-read snapshot
 (`inOneSnapshot`, K6a), so an object that a share or an unshare moves
 while the job is built is on its page once
 ([`bugfixes/shared-page-object-half-moved-read.md`](bugfixes/shared-page-object-half-moved-read.md)).
-The pinned document and the graphics' bytes are read after it.
+The pinned document and the graphics' bytes are read after it, and a
+knockout image's outline is added after it too (`withOutlines`: it may
+trace a graphic and store the outline, a write).
 
 ### 5.1 Fields
 

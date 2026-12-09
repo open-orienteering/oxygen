@@ -17,8 +17,11 @@ export interface SharedOverlay {
   pending: ReadonlyMap<number, { object: CourseMapObject; gesture: number }>;
   /** Rows this client removed. */
   removed: ReadonlySet<number>;
-  /** Rows this client made (an undone delete), by the page they were made on, until a read has them. */
-  added: ReadonlyMap<number, string>;
+  /**
+   * Rows this client made (an undone delete): the page they were made on and when (ms). Shown there until a read
+   * taken after that has answered: that read has the row, or somebody deleted it since.
+   */
+  added: ReadonlyMap<number, { page: string; at: number }>;
 }
 
 export const NO_OVERLAY: SharedOverlay = { rows: new Map(), pending: new Map(), removed: new Set(), added: new Map() };
@@ -27,19 +30,20 @@ const newer = (a: string, b: string) => BigInt(a) > BigInt(b);
 
 /**
  * The shared rows page `pageKey` shows, in draw order: the read's, each replaced by this client's reply when that
- * is newer (by token), without the removed ones, with the rows made on this page the read does not have yet (by
- * `z`, after the rows of the same `z`: a new row's id sorts last), and a gesture's body over its row. A row keeps
- * its confirmed token under a pending body: that is the token the body was built on.
+ * is newer (by token), without the removed ones, with the rows made on this page that a read from before they were
+ * made (`readAt`, ms) does not have (by `z`, after the rows of the same `z`: a new row's id sorts last), and a
+ * gesture's body over its row. A read from after a row was made is believed: a row it lacks was deleted by
+ * somebody else. A row keeps its confirmed token under a pending body: that is the token the body was built on.
  */
-export function sharedShown(read: readonly SharedPageObject[], overlay: SharedOverlay, pageKey: string): SharedPageObject[] {
+export function sharedShown(read: readonly SharedPageObject[], overlay: SharedOverlay, pageKey: string, readAt = 0): SharedPageObject[] {
   const have = new Set(read.map((r) => r.id));
   const rows = read.map((r) => {
     const mine = overlay.rows.get(r.id);
     return mine && newer(mine.version, r.version) ? mine : r;
   });
-  for (const [id, key] of overlay.added) {
+  for (const [id, { page, at }] of overlay.added) {
     const made = overlay.rows.get(id);
-    if (key !== pageKey || have.has(id) || !made) continue;
+    if (page !== pageKey || have.has(id) || !made || readAt > at) continue;
     const after = rows.findIndex((r) => r.z > made.z);
     rows.splice(after < 0 ? rows.length : after, 0, made);
   }
@@ -75,9 +79,9 @@ export function withRemoved(o: SharedOverlay, id: number): SharedOverlay {
   return withoutPending({ ...o, removed: new Set(o.removed).add(id) }, id, Number.POSITIVE_INFINITY);
 }
 
-/** A row this client made on page `pageKey` (`pageObject.create`'s reply). */
-export function withAdded(o: SharedOverlay, row: SharedPageObject, pageKey: string): SharedOverlay {
-  return { ...withReply(o, row), added: new Map(o.added).set(row.id, pageKey) };
+/** A row this client made on page `pageKey` (`pageObject.create`'s reply), at `at` (ms). */
+export function withAdded(o: SharedOverlay, row: SharedPageObject, pageKey: string, at: number): SharedOverlay {
+  return { ...withReply(o, row), added: new Map(o.added).set(row.id, { page: pageKey, at }) };
 }
 
 /** A page's paper as a layout names it (`paperKeyOf`'s input). */

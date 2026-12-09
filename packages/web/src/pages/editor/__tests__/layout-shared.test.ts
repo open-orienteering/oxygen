@@ -44,12 +44,15 @@ describe("Layout mode's shared page objects: what the page shows (docs/course-la
 
   it("a row made on this page shows on it, by z, until the read has it; never on another page", () => {
     const made = row(9, "30", { z: 0 });
-    const overlay = withAdded(NO_OVERLAY, made, "k");
+    const overlay = withAdded(NO_OVERLAY, made, "k", 1000);
     const read = [row(1, "10", { z: 0 }), row(2, "11", { z: 5 })];
     expect(sharedShown(read, overlay, "k").map((r) => r.id)).toEqual([1, 9, 2]);
     expect(sharedShown(read, overlay, "other").map((r) => r.id)).toEqual([1, 2]);
     // The read has it now, in the server's order.
     expect(sharedShown([made, ...read], overlay, "k").map((r) => r.id)).toEqual([9, 1, 2]);
+    // A read from before the row was made does not have it yet; one taken after is believed: somebody deleted it.
+    expect(sharedShown(read, overlay, "k", 1000).map((r) => r.id)).toEqual([1, 9, 2]);
+    expect(sharedShown(read, overlay, "k", 1001).map((r) => r.id)).toEqual([1, 2]);
   });
 });
 

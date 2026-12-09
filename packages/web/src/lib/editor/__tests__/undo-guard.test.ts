@@ -33,6 +33,13 @@ describe("writesRow: the entries a skipped undo drops (D6)", () => {
     expect(writesRow({ rows: [{ kind: "course", id: 2 }] }, { kind: "course", id: 1 })).toBe(false);
     expect(writesRow({}, { kind: "course", id: 1 })).toBe(false);
   });
+
+  it("an entry of a page object deleted and made again goes with the row it is now (K6a)", () => {
+    const rowNow = (r: { kind: string; id: number }) => (r.kind === "pageObject" && r.id === 5 ? 9 : r.id);
+    expect(writesRow({ rows: [{ kind: "pageObject", id: 5 }] }, { kind: "pageObject", id: 9 })).toBe(false);
+    expect(writesRow({ rows: [{ kind: "pageObject", id: 5 }] }, { kind: "pageObject", id: 9 }, rowNow)).toBe(true);
+    expect(writesRow({ rows: [{ kind: "object", id: 5 }] }, { kind: "pageObject", id: 9 }, rowNow)).toBe(false);
+  });
 });
 
 describe("createdControlElsewhere: the created-control undo rule (D6)", () => {

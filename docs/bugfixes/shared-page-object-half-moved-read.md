@@ -37,7 +37,17 @@ looked up by the ids the sheets name, and holding a snapshot over them
 would hold a transaction over megabytes.
 
 Readers hold no locks, so a writer never waits for a reader and the
-readers never fail a serialisation check (they write nothing).
+readers never fail a serialisation check: they write nothing. One read
+used to write: a knockout image whose graphic has no stored outline yet
+is traced and the outline stored on the first load (`withOutlines`).
+That step stays outside the snapshot. A print job adds the outlines
+after its snapshot; `courseMap.resolveSheet` traces before it opens
+(`traceOutlines`) and takes the stored outlines inside. Inside the
+snapshot a second tracer that committed first would fail the store
+("could not serialize access due to concurrent update") and the read
+with it, and a trace that waits for the print worker could outlive the
+snapshot's 30 s limit. A graphic that loses its outline between the two
+steps is cut by its box in that one read.
 
 ## Tests
 
@@ -48,4 +58,12 @@ readers never fail a serialisation check (they write nothing).
   same for `courseMap.list` and `courseMap.resolveSheet`, with the write
   committed before and after the shared rows are read.
 
-All of them failed on the code before the fix (twice, or not at all).
+  The last case stores a graphic's outline from another request while
+  the read is tracing it: the read answers.
+
+The print job test failed on the code before the fix in both
+directions; of the reader tests, one case per reader did (`list` with
+the write before the shared rows are read: twice; `resolveSheet` with
+the write after: not at all). The other two cases pass on the old code
+too and are there for the new one. The outline case failed while the
+trace ran inside the snapshot.

@@ -232,7 +232,7 @@ export function LayoutInspector(p: {
               {p.drawnOn.skipped.length > 0 && (
                 <span data-testid="editor-layout-drawn-on-skipped" className="block text-amber-700">
                   {t("layoutDrawnOnSkipped", {
-                    maps: p.drawnOn.skipped.slice(0, DRAWN_ON_NAMED).map((m) => (m.paper ? `${m.name} (${paperName(m.paper, t)})` : m.name)).join(", "),
+                    maps: p.drawnOn.skipped.slice(0, DRAWN_ON_NAMED).map((m) => `${m.name} (${m.paper ? paperName(m.paper, t) : t("layoutDrawnOnNoPaper")})`).join(", "),
                   })}
                   {p.drawnOn.skipped.length > DRAWN_ON_NAMED && ` ${t("layoutDrawnOnMore", { count: p.drawnOn.skipped.length - DRAWN_ON_NAMED })}`}
                 </span>

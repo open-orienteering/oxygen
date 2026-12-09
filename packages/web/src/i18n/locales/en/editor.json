@@ -285,6 +285,7 @@
   "layoutSharedInfo": "An object marked shared is drawn on several maps. An edit here shows on every one of them.",
   "layoutDrawnOn": "Drawn on {{drawn}} of {{total}} maps",
   "layoutDrawnOnSkipped": "Other paper: {{maps}}",
+  "layoutDrawnOnNoPaper": "no layout yet",
   "layoutDrawnOnMore_one": "and {{count}} more",
   "layoutDrawnOnMore_other": "and {{count}} more",
   "layoutNoObjects": "No objects",

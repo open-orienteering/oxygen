@@ -283,4 +283,88 @@ test.describe("K6a: shared page objects on the page", () => {
       await f.drop();
     }
   });
+
+  test("a panel field writes the shared row; undo follows a row made again and is skipped once another setter changed it; Ctrl+X; a row deleted elsewhere leaves the page", async ({ page }) => {
+    await openEditor(page);
+    const f = await fixture();
+    try {
+      const made = await trpcCall<Shared>("pageObject.create", { map: f.sheet.a, object: stamp, scope: f.scope });
+      await openMap(page, f.a.id, f.sheet.a);
+      const sent = mutations(page);
+      const strokeOf = async () => ((await sharedList())[0].object as Rect & { strokeWidthMm?: number }).strokeWidthMm;
+
+      // A field of the Selection section on a shared object: one write of its row, never the map's layout.
+      await sharedRow(page, made.id).click();
+      await expect(selected(page)).toHaveAttribute("data-shared", String(made.id));
+      const wrote = waitForTrpc(page, "pageObject.update");
+      await page.getByTestId("editor-layout-stroke-width").fill("1.5");
+      await page.getByTestId("editor-layout-stroke-width").press("Enter");
+      await wrote;
+      await expect.poll(strokeOf).toBe(1.5);
+      expect(sent.filter((p) => p === "pageObject.update")).toHaveLength(1);
+      expect(sent).not.toContain("courseMap.saveLayout");
+      expect(await ownObjects(f.sheet.a)).toEqual([]);
+
+      // Delete, Ctrl+Z: a new row. Ctrl+Z again: the field's edit is undone on the new row.
+      await sharedRow(page, made.id).click();
+      const removed = waitForTrpc(page, "pageObject.remove");
+      await page.keyboard.press("Delete");
+      await removed;
+      const remade = waitForTrpc(page, "pageObject.create");
+      await page.keyboard.press("Control+z");
+      await remade;
+      await expect.poll(async () => (await sharedList()).length).toBe(1);
+      const again = (await sharedList())[0];
+      expect(again.id).not.toBe(made.id);
+      expect(await strokeOf()).toBe(1.5);
+      const undone = waitForTrpc(page, "pageObject.update");
+      await page.keyboard.press("Control+z");
+      await undone;
+      await expect.poll(strokeOf).toBeUndefined();
+      expect((await sharedList())[0].id).toBe(again.id);
+      const redone = waitForTrpc(page, "pageObject.update");
+      await page.keyboard.press("Control+y");
+      await redone;
+      await expect.poll(strokeOf).toBe(1.5);
+
+      // Another setter changes the new row: the earlier step's undo is skipped (D6), their body stays.
+      await viewSettled(page);
+      const theirs = await trpcCall<Shared>("pageObject.update", { id: again.id, object: { ...stamp, strokeWidthMm: 1.5, y: 14 } });
+      await page.keyboard.press("Control+z");
+      await expect(page.getByTestId("editor-conflict")).toHaveAttribute("data-kind", "undoSkipped", { timeout: 15_000 });
+      const now = (await sharedList())[0];
+      expect(now.version).toBe(theirs.version);
+      expect(now.object).toMatchObject({ y: 14, strokeWidthMm: 1.5 });
+      await expect.poll(async () => (await bodyOf(page, again.id)).y).toBe(14);
+
+      // Ctrl+X on a shared object: the copy, then the delete on all maps; Ctrl+V pastes an own object.
+      await sharedRow(page, again.id).click();
+      await expect(selected(page)).toHaveAttribute("data-shared", String(again.id));
+      const cut = waitForTrpc(page, "pageObject.remove");
+      await page.keyboard.press("Control+x");
+      await cut;
+      await expect.poll(async () => (await sharedList()).length).toBe(0);
+      await expect(rows(page)).toHaveCount(0);
+      const at = await onScreen(page, { x: 100, y: 150 });
+      await page.mouse.move(Math.round(at.x) - 1, Math.round(at.y));
+      await page.mouse.move(Math.round(at.x), Math.round(at.y));
+      const pasted = waitForTrpc(page, "courseMap.saveLayout");
+      await page.keyboard.press("Control+v");
+      await pasted;
+      await expect.poll(async () => (await ownObjects(f.sheet.a)).length).toBe(1);
+      expect(await sharedList()).toEqual([]);
+
+      // A row another setter deleted: the write is refused, and the page reads again and drops the row.
+      const other = await trpcCall<Shared>("pageObject.create", { map: f.sheet.a, object: { ...stamp, id: "k6-other" }, scope: f.scope });
+      await openMap(page, f.a.id, f.sheet.a);
+      await expect(sharedRow(page, other.id)).toHaveCount(1);
+      await trpcCall("pageObject.remove", { id: other.id });
+      const refused = page.waitForResponse((r) => trpcProcedures(r.url()).includes("pageObject.update") && r.request().method() === "POST");
+      await drag(page, await onScreen(page, { x: 50, y: 20 }), await onScreen(page, { x: 60, y: 20 }));
+      expect((await refused).ok()).toBe(false);
+      await expect(sharedRow(page, other.id)).toHaveCount(0, { timeout: 15_000 });
+    } finally {
+      await f.drop();
+    }
+  });
 });

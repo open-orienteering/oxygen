@@ -285,6 +285,7 @@
   "layoutSharedInfo": "Ett objekt märkt delad ritas på flera kartor. En ändring här syns på alla.",
   "layoutDrawnOn": "Ritas på {{drawn}} av {{total}} kartor",
   "layoutDrawnOnSkipped": "Annat papper: {{maps}}",
+  "layoutDrawnOnNoPaper": "ingen layout än",
   "layoutDrawnOnMore_one": "och {{count}} till",
   "layoutDrawnOnMore_other": "och {{count}} till",
   "layoutNoObjects": "Inga objekt",
