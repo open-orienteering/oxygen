@@ -135,15 +135,15 @@ One list of maps as the only picker, one layout per map, templates as club page 
 
 | Id | Sub-slice | Status |
 |----|-----------|--------|
-| K7 | The map owns its layout in the UI; rows created flat; second layout; template scope gone | blocked: K16 |
-| K8b | Load and save: `layout.loadTemplate`, `layout.saveAsTemplate` | review |
-| K9 | *Load template* gallery | blocked: K7, K8b |
-| K10 | The club's *Map templates* page | blocked: K7, K8b |
+| K7 | The map owns its layout in the UI; rows created flat; second layout; template scope gone | blocked: K16a |
+| K9 | *Load template* gallery | blocked: K7 |
+| K10 | The club's *Map templates* page | blocked: K7 |
 | K11 | Setter maps for the event only, in the list | blocked: K9 |
 | K12 | Moved control numbers on All controls and setter maps | blocked: K11 |
 | K15 | Courses page: paper · scale, bulk *Load template* | blocked: K12 |
-| K16 | `layout-flatten` CLI and migration record | blocked: K8b |
-| K17 | Leftovers out; guides, showcase | blocked: K15, K10 |
+| K16a | `layout-flatten` CLI: an event's maps; preflight; migration record | ready |
+| K16b | `layout-flatten` CLI: the club's old templates | blocked: K16a |
+| K17 | Leftovers out; guides, showcase | blocked: K15, K10, K16b |
 | K-gate | The user's check on the club's instance | manual |
 | K18 | Nothing reads the legacy columns (own release) | blocked: K-gate |
 | K-drop | The drop release | blocked: K18 |
