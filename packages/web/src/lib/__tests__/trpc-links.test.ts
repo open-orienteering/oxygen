@@ -16,6 +16,8 @@ describe("isCloudOwnedOp", () => {
     expect(isCloudOwnedOp({ type: "mutation", path: "layout.autoSheets" })).toBe(true);
     expect(isCloudOwnedOp({ type: "mutation", path: "pageObject.share" })).toBe(true);
     expect(isCloudOwnedOp({ type: "query", path: "pageObject.list" })).toBe(false);
+    expect(isCloudOwnedOp({ type: "mutation", path: "clubTemplate.duplicate" })).toBe(true);
+    expect(isCloudOwnedOp({ type: "query", path: "clubTemplate.list" })).toBe(false);
     expect(isCloudOwnedOp({ type: "mutation", path: "club.update" })).toBe(true);
     expect(isCloudOwnedOp({ type: "query", path: "courseMap.list" })).toBe(false);
     expect(isCloudOwnedOp({ type: "mutation", path: "course.presence" })).toBe(false);

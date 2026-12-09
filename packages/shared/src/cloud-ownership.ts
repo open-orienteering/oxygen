@@ -30,6 +30,10 @@ export const CLOUD_OWNED_MUTATION_PREFIXES: readonly string[] = [
   // The page objects several maps share (`page_objects`, row K5b; docs/map-storage.md §7.2 "Writes during a
   // lease"): the table travels to the box, its writes go to the cloud. `share` and `unshare` write a sheet too.
   "pageObject.",
+  // The club's page templates (`club_page_templates`, row K8a; docs/course-layout.md §9): a venue box has no
+  // club library, so every write goes to the cloud. Not an event's rows: nothing on the box is refreshed after.
+  // (`club.` above does not cover it: the prefix ends in the dot. `clubMap.` stays local.)
+  "clubTemplate.",
   // The event's GPS tracks (docs/map-gps-tracks.md §1.3; row G24): not
   // journaled, not in the checkout snapshot.
   "mapTrack.",

@@ -2719,6 +2719,51 @@ describe("layout writes on a venue box are forwarded to the cloud (G18)", () => 
     }
   });
 
+  it("forwards every clubTemplate write with its body and without an event, serves clubTemplate.list from the box; offline the typed 412 (K8a)", async () => {
+    const seen: Array<{ url: string; body: unknown; event: unknown }> = [];
+    const cloud = Fastify({ logger: false });
+    cloud.post("/trpc/*", async (req) => {
+      seen.push({ url: req.url, body: req.body, event: req.headers["x-event-id"] });
+      return { result: { data: "cloud" } };
+    });
+    const address = await cloud.listen({ port: 0, host: "127.0.0.1" });
+    const { box, local } = await venueBox(address);
+    const headers = { "content-type": "application/json" };
+    const create = { name: "Club page", template: { paper: "A4", orientation: "portrait", objects: [] } };
+    try {
+      for (const [name, payload] of [["create", create], ["update", { id: "0193a1b2-c3d4-7e5f-8a9b-0c1d2e3f4a5b", name: "x" }], ["duplicate", { from: { source: "builtin", id: "a4-portrait" }, name: "y" }], ["remove", { ref: { source: "legacy", id: "3" } }]] as const) {
+        const res = await box.inject({ method: "POST", url: `/trpc/clubTemplate.${name}`, headers, payload });
+        expect(res.json(), name).toEqual({ result: { data: "cloud" } });
+      }
+      expect(seen.map((s) => s.url)).toEqual(["create", "update", "duplicate", "remove"].map((n) => `/trpc/clubTemplate.${n}`));
+      expect(seen[0]).toEqual({ url: "/trpc/clubTemplate.create", body: create, event: undefined });
+      // The list is the box's own read (this stub has no GET route): the box's table and the built-ins, never the cloud.
+      const list = await box.inject({ method: "GET", url: "/trpc/clubTemplate.list", headers });
+      expect(list.statusCode).toBe(404);
+      expect(seen).toHaveLength(4);
+      expect(local).toEqual([]);
+    } finally {
+      await box.close();
+      await cloud.close();
+    }
+    // Without the cloud: refused, typed, nothing run on the box; with a local call in the batch, both refused.
+    const probe = Fastify({ logger: false });
+    const dead = await probe.listen({ port: 0, host: "127.0.0.1" });
+    await probe.close();
+    const offlineBox = await venueBox(dead);
+    try {
+      const offline = await offlineBox.box.inject({ method: "POST", url: "/trpc/clubTemplate.create", headers, payload: create });
+      expect(offline.statusCode).toBe(412);
+      expect(offline.json()).toMatchObject({ error: { data: { code: "PRECONDITION_FAILED", reason: "CLOUD_UNREACHABLE", path: "clubTemplate.create" } } });
+      const mixed = await offlineBox.box.inject({ method: "POST", url: "/trpc/course.presence,clubTemplate.remove?batch=1", headers, payload: { 0: {}, 1: {} } });
+      expect(mixed.statusCode).toBe(412);
+      expect((mixed.json() as Array<{ error: { data: { reason: string } } }>).map((e) => e.error.data.reason)).toEqual(["MIXED_BATCH", "MIXED_BATCH"]);
+      expect(offlineBox.local).toEqual([]);
+    } finally {
+      await offlineBox.box.close();
+    }
+  });
+
   it("a pageObject write offline is the typed 412 and writes nothing; one batched with a local call is refused (K5b)", async () => {
     const probe = Fastify({ logger: false });
     const dead = await probe.listen({ port: 0, host: "127.0.0.1" });
