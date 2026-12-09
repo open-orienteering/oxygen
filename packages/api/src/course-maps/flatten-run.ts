@@ -28,6 +28,8 @@ export interface FlattenEventReport {
   dryRun: boolean;
   /** Present unless the event failed. */
   plan?: FlattenPlan;
+  /** The names of the event's courses by id, for reading a shared set's scope. */
+  courseNames: Record<string, string>;
   /** Classes with a stored print override and no map of their own, whose course's map is made flat: the override stops applying. */
   classOverrides: { name: string; printScale: number | null; ownTemplate: boolean }[];
   /** The graphics the event's page objects draw after the run, by where they live, and on how many objects. */
@@ -57,6 +59,7 @@ async function planAndApply(tx: Tx, event: { id: bigint; nameId: string; name: s
   const stored = await tx.event.findUniqueOrThrow({ where: { id: event.id }, select: { overprint: true } });
   const plan = planEventFlatten({ rows, pageObjects, overprint: eventOverprintOf(stored.overprint), courses: [...scopeIds.courseSeq.keys()] });
   const byId = new Map(plan.rows.map((p) => [p.id, p]));
+  const courseNames = Object.fromEntries((await tx.course.findMany({ where: { eventId: event.id }, select: { id: true, name: true } })).map((c) => [c.id, c.name]));
 
   const classes = await tx.class.findMany({
     where: { eventId: event.id, removed: false, OR: [{ printScale: { not: null } }, { sheetTemplateId: { not: null } }] },
@@ -115,7 +118,7 @@ async function planAndApply(tx: Tx, event: { id: bigint; nameId: string; name: s
       written.overprint = true;
     }
   }
-  return { event: { nameId: event.nameId, name: event.name, removed: event.removed }, dryRun, plan, classOverrides, images, unusedTemplates, blocked, written };
+  return { event: { nameId: event.nameId, name: event.name, removed: event.removed }, dryRun, plan, courseNames, classOverrides, images, unusedTemplates, blocked, written };
 }
 
 /**
@@ -164,6 +167,7 @@ export async function runLayoutFlatten(db: PrismaClient, opts: FlattenRunOptions
       report = {
         event: { nameId: event.nameId, name: event.name, removed: event.removed },
         dryRun: opts.dryRun,
+        courseNames: {},
         classOverrides: [],
         images: [],
         unusedTemplates: [],
