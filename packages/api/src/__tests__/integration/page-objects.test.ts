@@ -332,3 +332,149 @@ describe("pageObject: list, create, update, remove (course-maps.md API)", () => 
   });
 });
 
+describe("pageObject: share and unshare move an object in one transaction (course-layout.md §3)", () => {
+  const rowOf = (seq: number) => ctx.db.courseMap.findFirstOrThrow({ where: { eventId: ctx.eventId, seq } });
+  const tokenOf = async (seq: number) => (await rowOf(seq)).version.toString();
+  const ownIds = async (seq: number) => {
+    const row = await rowOf(seq);
+    return ((row.layout ? (row.layout as { objects: { id: string }[] }).objects : (row.objects as { id: string }[])) ?? []).map((o) => o.id);
+  };
+  const setOwn = (seq: number, objects: CourseMapObject[]) => ctx.db.courseMap.updateMany({ where: { eventId: ctx.eventId, seq }, data: { objects: objects as never } });
+  const makeFlat = async (seq: number) => {
+    const doc = (await caller.courseMap.list()).find((m) => m.seq === seq)!.resolved!.document;
+    const layout = { ...storedLayoutOf(doc), appearance: { ...defaultMapAppearance, circleRadiusMm: 3 } };
+    await ctx.db.courseMap.updateMany({ where: { eventId: ctx.eventId, seq }, data: { layout: JSON.parse(JSON.stringify(layout)) } });
+    return layout;
+  };
+  const makeLegacy = (seq: number) => ctx.db.$executeRawUnsafe(`UPDATE "oxygen"."course_maps" SET "layout" = NULL WHERE "event_id" = ${ctx.eventId} AND "seq" = ${seq}`);
+
+  it("share from a legacy map: the object leaves the map's objects and is a row on the map's paper, drawn by the maps in scope", async () => {
+    await setOwn(sheet.blue, [rect("first"), rect("own")]);
+    const was = await rowOf(sheet.blue);
+    const other = await caller.pageObject.create({ map: sheet.red, object: rect("other"), scope: { courses: [] }, z: 4 });
+    const shared = await caller.pageObject.share({ map: sheet.blue, objectId: "own", scope: { courses: [blue.seq, red.seq] }, mapBaseVersion: was.version.toString() });
+    const now = await rowOf(sheet.blue);
+    expect(shared).toEqual({
+      object: { id: expect.any(Number), object: rect("own"), scope: { courses: [blue.seq, red.seq] }, paper: "A4-portrait", z: 5, version: expect.stringMatching(/^\d+$/) },
+      map: { id: sheet.blue, version: now.version.toString() },
+    });
+    expect(BigInt(shared.object.version)).toBeGreaterThan(0n);
+    expect(now.version).not.toBe(was.version);
+    // The row stays in its form and keeps its template.
+    expect(now.objects).toEqual([rect("first")]);
+    expect(now.layout).toBeNull();
+    expect({ templateId: now.templateId, overrides: now.overrides }).toEqual({ templateId: was.templateId, overrides: was.overrides });
+    // The body keeps its id; both maps print it, below their own objects.
+    expect(await drawnOn(sheet.blue)).toEqual(["title", "own", "first"]);
+    expect(await drawnOn(sheet.red)).toEqual(["title", "own"]);
+    expect((await caller.pageObject.list()).map((o) => o.id)).toEqual([other.id, shared.object.id]);
+    await clear();
+    await setOwn(sheet.blue, [rect("own")]);
+  });
+
+  it("share from a map with its own layout: the object leaves layout.objects; the rest of the layout is kept", async () => {
+    const layout = await makeFlat(sheet.blue);
+    expect(layout.objects.map((o) => o.id)).toEqual(["title", "own"]);
+    const was = await rowOf(sheet.blue);
+    const shared = await caller.pageObject.share({ map: sheet.blue, objectId: "title", scope: { courses: "all", allControls: true } });
+    const now = await rowOf(sheet.blue);
+    expect(now.layout).toEqual(JSON.parse(JSON.stringify({ ...layout, objects: layout.objects.filter((o) => o.id !== "title") })));
+    // Its frozen legacy columns are not touched.
+    expect({ objects: now.objects, overrides: now.overrides, templateId: now.templateId }).toEqual({ objects: was.objects, overrides: was.overrides, templateId: was.templateId });
+    expect(shared.map).toEqual({ id: sheet.blue, version: now.version.toString() });
+    expect(shared.object.object.id).toBe("title");
+    await makeLegacy(sheet.blue);
+    await clear();
+  });
+
+  it("refuses a template's object, an unknown object, a map that never shares, and a stale map token; nothing is written", async () => {
+    const was = await rowOf(sheet.blue);
+    await expect(caller.pageObject.share({ map: sheet.blue, objectId: "title", scope: { courses: "all" } })).rejects.toMatchObject({ code: "PRECONDITION_FAILED", message: expect.stringContaining("template") });
+    await expect(caller.pageObject.share({ map: sheet.blue, objectId: "nope", scope: { courses: "all" } })).rejects.toMatchObject({ code: "NOT_FOUND" });
+    await expect(caller.pageObject.share({ map: sheet.blue, objectId: "own", scope: { courses: [99999] } })).rejects.toMatchObject({ code: "BAD_REQUEST" });
+    await setOwn(sheet.classOwn, [rect("mine")]);
+    await expect(caller.pageObject.share({ map: sheet.classOwn, objectId: "mine", scope: { courses: "all" } })).rejects.toMatchObject({ code: "PRECONDITION_FAILED" });
+    await setOwn(sheet.classOwn, []);
+    await expect(caller.pageObject.share({ map: 99999, objectId: "own", scope: { courses: "all" } })).rejects.toMatchObject({ code: "NOT_FOUND" });
+    const stale = await conflictOf(caller.pageObject.share({ map: sheet.blue, objectId: "own", scope: { courses: "all" }, mapBaseVersion: (was.version + 1n).toString() }));
+    expect(stale).toMatchObject({ kind: "sheet", id: sheet.blue, version: was.version.toString(), differing: null });
+    expect((stale.current as { objects: { id: string }[] }).objects.map((o) => o.id)).toEqual(["own"]);
+    const previous = process.env.NODE_ROLE;
+    process.env.NODE_ROLE = "venue";
+    try {
+      await expect(caller.pageObject.share({ map: sheet.blue, objectId: "own", scope: { courses: "all" } })).rejects.toMatchObject({ code: "PRECONDITION_FAILED", message: expect.stringContaining("venue") });
+    } finally {
+      if (previous === undefined) delete process.env.NODE_ROLE;
+      else process.env.NODE_ROLE = previous;
+    }
+    const now = await rowOf(sheet.blue);
+    expect({ version: now.version, objects: now.objects }).toEqual({ version: was.version, objects: was.objects });
+    expect(await ctx.db.pageObject.count({ where: { eventId: ctx.eventId } })).toBe(0);
+  });
+
+  it("unshare puts the object back as the first of a map's own objects; the other maps no longer draw it", async () => {
+    await setOwn(sheet.red, [rect("reds")]);
+    const shared = (await caller.pageObject.share({ map: sheet.blue, objectId: "own", scope: { courses: "all" } })).object;
+    expect(await drawnOn(sheet.red)).toEqual(["title", "own", "reds"]);
+    const was = await rowOf(sheet.red);
+    const back = await caller.pageObject.unshare({ id: shared.id, baseVersion: shared.version, map: sheet.red, mapBaseVersion: was.version.toString() });
+    const now = await rowOf(sheet.red);
+    expect(back).toEqual({ id: shared.id, objectId: "own", map: { id: sheet.red, version: now.version.toString() } });
+    expect(now.version).not.toBe(was.version);
+    expect(now.objects).toEqual([rect("own"), rect("reds")]);
+    expect(await ctx.db.pageObject.count({ where: { eventId: ctx.eventId } })).toBe(0);
+    // It is the red map's alone now: the map it came from no longer draws it.
+    expect(await drawnOn(sheet.red)).toEqual(["title", "own", "reds"]);
+    expect(await drawnOn(sheet.blue)).toEqual(["title"]);
+    await setOwn(sheet.red, []);
+    await setOwn(sheet.blue, [rect("own")]);
+  });
+
+  it("unshare onto a map that already has an object of that id gives the returning one a new id", async () => {
+    const a = await caller.pageObject.create({ map: sheet.blue, object: rect("own", 70), scope: { courses: [blue.seq] } });
+    const back = await caller.pageObject.unshare({ id: a.id, map: sheet.blue });
+    expect(back.objectId).not.toBe("own");
+    expect(back.objectId).toMatch(/^[0-9a-f-]{36}$/);
+    expect((await rowOf(sheet.blue)).objects).toEqual([{ ...rect("own", 70), id: back.objectId }, rect("own")]);
+    // A legacy row's template objects count too: their ids are in the same document.
+    const t = await caller.pageObject.create({ map: sheet.blue, object: rect("title"), scope: { courses: [blue.seq] } });
+    expect((await caller.pageObject.unshare({ id: t.id, map: sheet.blue })).objectId).not.toBe("title");
+    await setOwn(sheet.blue, [rect("own")]);
+  });
+
+  it("unshare refuses a map that does not draw the object and stale tokens; neither table changes", async () => {
+    const a = await caller.pageObject.create({ map: sheet.blue, object: rect("A"), scope: { courses: [blue.seq], allControls: true } });
+    const a3 = await ctx.db.pageObject.create({ data: { eventId: ctx.eventId, object: rect("A3") as never, scope: { courses: "all" }, paper: "A3-portrait", version: 5n } });
+    const before = { blue: await tokenOf(sheet.blue), red: await tokenOf(sheet.red) };
+    // Out of scope, a class's map, another paper.
+    await expect(caller.pageObject.unshare({ id: a.id, map: sheet.red })).rejects.toMatchObject({ code: "PRECONDITION_FAILED" });
+    await expect(caller.pageObject.unshare({ id: a.id, map: sheet.classOwn })).rejects.toMatchObject({ code: "PRECONDITION_FAILED" });
+    await expect(caller.pageObject.unshare({ id: a3.seq, map: sheet.blue })).rejects.toMatchObject({ code: "PRECONDITION_FAILED" });
+    await expect(caller.pageObject.unshare({ id: 99999, map: sheet.blue })).rejects.toMatchObject({ code: "NOT_FOUND" });
+    await expect(caller.pageObject.unshare({ id: a.id, map: 99999 })).rejects.toMatchObject({ code: "NOT_FOUND" });
+    const staleObject = await conflictOf(caller.pageObject.unshare({ id: a.id, baseVersion: "1", map: sheet.blue }));
+    expect(staleObject).toMatchObject({ kind: "pageObject", id: a.id, version: a.version, current: a });
+    const staleMap = await conflictOf(caller.pageObject.unshare({ id: a.id, baseVersion: a.version, map: sheet.blue, mapBaseVersion: "1" }));
+    expect(staleMap).toMatchObject({ kind: "sheet", id: sheet.blue, version: before.blue });
+    expect({ blue: await tokenOf(sheet.blue), red: await tokenOf(sheet.red) }).toEqual(before);
+    expect(await ownIds(sheet.blue)).toEqual(["own"]);
+    expect((await caller.pageObject.list()).map((o) => o.id).sort()).toEqual([a.id, a3.seq].sort());
+    await clear();
+  });
+
+  it("sharing the bottom object of a map with its own layout and taking it back gives the job it started with", async () => {
+    await makeFlat(sheet.blue);
+    const before = await printed({ maps: String(sheet.blue) });
+    expect(before.sheets[0].objects.map((o) => o.id)).toEqual(["title", "own"]);
+    const shared = (await caller.pageObject.share({ map: sheet.blue, objectId: "title", scope: { courses: [blue.seq] } })).object;
+    // Shared objects are below the map's own, so the bottom object keeps its place.
+    expect(await printed({ maps: String(sheet.blue) })).toEqual(before);
+    expect(await ownIds(sheet.blue)).toEqual(["own"]);
+    await caller.pageObject.unshare({ id: shared.id, map: sheet.blue });
+    expect(await ownIds(sheet.blue)).toEqual(["title", "own"]);
+    expect(await printed({ maps: String(sheet.blue) })).toEqual(before);
+    expect((await rowOf(sheet.blue)).layout).toMatchObject({ appearance: { circleRadiusMm: 3 } });
+    await makeLegacy(sheet.blue);
+  });
+});
+

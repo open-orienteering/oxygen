@@ -225,7 +225,7 @@ function json(value: unknown): Prisma.InputJsonValue {
   return value as Prisma.InputJsonValue;
 }
 
-type ParsedMap<T> = Omit<T, "version" | "windowCenter" | "overrides" | "objects" | "layout"> & {
+export type ParsedMap<T> = Omit<T, "version" | "windowCenter" | "overrides" | "objects" | "layout"> & {
   version: string;
   windowCenter: MapPoint | null;
   overrides: CourseMapOverrides;
@@ -233,7 +233,8 @@ type ParsedMap<T> = Omit<T, "version" | "windowCenter" | "overrides" | "objects"
   layout: CourseMapLayout | null;
 };
 
-function parseMap<T extends {
+/** A sheet row on the wire; also the `current` of a sheet `CONFLICT` (`pageObject.share` / `unshare` raise one too). */
+export function parseMap<T extends {
   windowCenter: unknown;
   overrides: unknown;
   objects: unknown;

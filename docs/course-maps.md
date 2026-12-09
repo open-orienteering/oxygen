@@ -429,16 +429,29 @@ token as a decimal string.
 | `create` | `{ map, object, scope, z? }` | a new row on the paper of the map `map` (its seq): the server takes the paper key from the map, a client never writes one. Without `z` the object goes on top of the event's shared objects (highest `z` + 1) |
 | `update` | `{ id, baseVersion?, object?, scope?, z? }` | replaces what is sent; the paper is fixed |
 | `remove` | `{ id, baseVersion? }` | deletes the row; answers `{ id }` |
+| `share` | `{ map, objectId, scope, mapBaseVersion? }` | moves the map's own object `objectId` into the table, on the map's paper and on top (highest `z` + 1); answers `{ object, map: { id, version } }` with the map's new token ([`course-layout.md`](course-layout.md) §3 "Share and unshare") |
+| `unshare` | `{ id, baseVersion?, map, mapBaseVersion? }` | deletes the row and puts its body first among the own objects of the map `map`, which must draw it; answers `{ id, objectId, map: { id, version } }`, `objectId` being the body's id on the map (a new one when the map already used it) |
 
 - `object` is a layout object (`courseMapObjectSchema`); anything else,
   an `anchor` other than `"page"` included, is `BAD_REQUEST`. A scope
   naming a course the event does not have is `BAD_REQUEST` naming it; a
   course removed later simply drops out of the scope on the wire.
-- `create` on a map that never draws shared objects (a class's map, a
-  setter map of one course) and on a legacy map without a template is
-  `PRECONDITION_FAILED`; an unknown map or object is `NOT_FOUND`.
-- **Tokens**: every write mints a new `version`. `update` and `remove`
-  with a stale `baseVersion` are `CONFLICT` with
+- `create` and `share` on a map that never draws shared objects (a
+  class's map, a setter map of one course) and on a legacy map without
+  a template are `PRECONDITION_FAILED`; an unknown map or object is
+  `NOT_FOUND`.
+- `share` of an object of a legacy row's template is
+  `PRECONDITION_FAILED` (the object is the template's); an `objectId`
+  the map does not have is `NOT_FOUND`. `unshare` onto a map that does
+  not draw the object (out of its scope, another paper, a class's map)
+  is `PRECONDITION_FAILED`.
+- `share` and `unshare` write the map row too, in the same transaction:
+  a stale `mapBaseVersion` is the sheet's `CONFLICT`
+  (`kind: "sheet"`, `current` the map as `courseMap.list` answers a
+  row), and the map's new token comes back in `map.version`. The map
+  row is locked before the page object row.
+- **Tokens**: every write mints a new `version`. `update`, `remove`
+  and `unshare` with a stale `baseVersion` are `CONFLICT` with
   `VersionConflictData { kind: "pageObject", id, version, current,
   differing: null }`, `current` being the row now, and write nothing;
   without `baseVersion` the last writer wins, as for a course object

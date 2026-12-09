@@ -711,6 +711,38 @@ The rule is `sharedObjectsOfMapRow` (`course-print.md` §5 "Shared page
 objects"), which print, the print job and `courseMap.resolveSheet` all
 go through.
 
+#### Share and unshare
+
+An object changes hands between a map and the shared table in one
+transaction (`pageObject.share`, `pageObject.unshare`;
+[`course-maps.md`](course-maps.md) API):
+
+- **Share** takes one of a map's *own* objects: out of `layout.objects`
+  on a map with its own layout, out of the `objects` column on a legacy
+  row. It becomes a row on that map's paper with the scope given, on
+  top of the event's shared objects (highest `z` + 1). The body keeps
+  its id. The map keeps its form: a legacy row keeps `layout` NULL, its
+  template and its overrides; a map with its own layout keeps the rest
+  of the layout and its frozen legacy columns.
+- An object of a legacy row's **template** is the template's, not the
+  map's, and cannot be shared (`PRECONDITION_FAILED`). Once the map has
+  its own layout the object is its own and can.
+- **Unshare** names one map that draws the object. The row is deleted
+  and the body becomes the *first* of that map's own objects; the
+  other maps no longer draw it. If the map's own objects (or, on a
+  legacy row, its template's) already use the body's id, the returning
+  object gets a new id, which the answer carries.
+- **Order on the page**: shared objects are below a map's own, so
+  sharing an object puts it below the map's other own objects, and
+  unsharing gives it the bottom place among them. Sharing the bottom
+  own object of a map with its own layout and taking it back gives the
+  print job the map started with.
+- **Tokens**: both rows get a new `version`. A stale `mapBaseVersion`
+  is the sheet's `CONFLICT` (`kind: "sheet"`, the map now), a stale
+  `baseVersion` of the object is the page object's
+  (`kind: "pageObject"`); either way neither table changes. The map row
+  is locked first, then the page object row.
+
 ## 4. Align map and entry points
 
 **Align map** (08 §4.6 "moving the window is align map as today"): select

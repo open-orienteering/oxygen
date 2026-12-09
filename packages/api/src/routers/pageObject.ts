@@ -9,19 +9,33 @@
  * it would run locally and be lost at check-in.
  */
 
+import { randomUUID } from "node:crypto";
 import { TRPCError } from "@trpc/server";
 import { z } from "zod";
-import { type SharedPageObject, type StoredPageObject, courseMapObjectSchema, layoutSourceOfRow, pageObjectInScope, pageObjectScopeSchemaOf, paperKeyOf } from "@oxygen/shared";
+import {
+  type CourseMapObject,
+  type SharedPageObject,
+  type StoredPageObject,
+  courseMapLayoutSchema,
+  courseMapObjectSchema,
+  isFlatRow,
+  layoutSourceOfRow,
+  pageObjectInScope,
+  pageObjectScopeSchemaOf,
+  paperKeyOf,
+} from "@oxygen/shared";
 import { Prisma } from "../generated/prisma/client.js";
 import { loadScopeIds, nextObjectVersion, type ScopeIds } from "../course-objects.js";
 import { loadPageObjects, pageObjectToWire, storedPageObjectOf, storedPageScope } from "../page-objects.js";
 import { nodeRole } from "../sync/nodeIdentity.js";
 import { coursesEditProcedure, coursesViewProcedure, router } from "../trpc.js";
 import { baseVersionSchema, lockPageObjectVersion, versionConflict } from "../version-conflict.js";
+import { parseMap } from "./courseMap.js";
 
 const seqSchema = z.number().int().positive();
 const scopeWireSchema = pageObjectScopeSchemaOf(seqSchema);
 const zSchema = z.number().int().min(-1_000_000).max(1_000_000);
+const objectsSchema = z.array(courseMapObjectSchema);
 const json = (v: unknown) => v as Prisma.InputJsonValue;
 
 type Db = Parameters<typeof loadPageObjects>[0];
@@ -67,6 +81,40 @@ function paperOfSharingMap(row: Awaited<ReturnType<typeof findMap>>): string {
   }
   if (row.layout === null && !row.template) throw new TRPCError({ code: "PRECONDITION_FAILED", message: "No map template is assigned" });
   return paperKeyOf(layoutSourceOfRow(row).template);
+}
+
+/**
+ * The map for a write that moves an object: locked for the rest of the transaction and read under the lock. A
+ * stale `mapBaseVersion` is the sheet's version `CONFLICT` (`kind: "sheet"`, the row now), as `saveLayout`'s.
+ */
+async function lockMap(db: Db, eventId: bigint, seq: number, mapBaseVersion: string | undefined) {
+  const { id } = await findMap(db, eventId, seq);
+  const rows = await db.$queryRaw<{ version: bigint }[]>`
+    SELECT "version" FROM "oxygen"."course_maps" WHERE "id" = ${id}::uuid FOR UPDATE`;
+  const row = await db.courseMap.findUnique({ where: { id }, include: { template: true } });
+  if (!row || !rows[0]) throw new TRPCError({ code: "NOT_FOUND", message: "Course map not found" });
+  if (mapBaseVersion !== undefined && rows[0].version !== BigInt(mapBaseVersion)) {
+    const { template: _template, ...current } = row;
+    throw versionConflict({ kind: "sheet", id: seq, version: rows[0].version.toString(), current: parseMap(current), differing: null });
+  }
+  return row;
+}
+
+type MapRow = Awaited<ReturnType<typeof lockMap>>;
+
+/** The objects that are the map's own: `layout.objects` of a map with its own layout, the `objects` column of a legacy row. */
+function ownObjectsOf(row: MapRow): CourseMapObject[] {
+  return isFlatRow(row) ? courseMapLayoutSchema.parse(row.layout).objects : objectsSchema.parse(row.objects);
+}
+
+/** Write the map's own objects where its form keeps them, with a new token; the row stays in its form. */
+async function writeOwnObjects(db: Db, row: MapRow, objects: CourseMapObject[]): Promise<string> {
+  const version = nextObjectVersion();
+  await db.courseMap.update({
+    where: { id: row.id },
+    data: isFlatRow(row) ? { layout: json({ ...(row.layout as object), objects }), version } : { objects: json(objects), version },
+  });
+  return version.toString();
 }
 
 /** One more than the highest `z` among the event's shared objects: on top of them. */
@@ -135,5 +183,63 @@ export const pageObjectRouter = router({
         await tx.pageObject.delete({ where: { id: o.id } });
       });
       return { id: input.id };
+    }),
+
+  /**
+   * Share one of a map's own objects (docs/course-layout.md §3 "Share and unshare"): it leaves the map's own
+   * objects and becomes a row on the map's paper, on top of the event's shared objects, in one transaction that
+   * gives both rows a new token. The body keeps its id. A legacy row's template objects are the template's,
+   * not the map's: refused.
+   */
+  share: coursesEditProcedure
+    .input(z.object({ map: seqSchema, objectId: z.string().min(1), scope: scopeWireSchema, mapBaseVersion: baseVersionSchema.optional() }))
+    .mutation(async ({ ctx, input }): Promise<{ object: SharedPageObject; map: { id: number; version: string } }> => {
+      assertNotVenue();
+      const ids = await loadScopeIds(ctx.db, ctx.event.id);
+      const scope = storedPageScope(input.scope, ids);
+      return ctx.db.$transaction(async (tx) => {
+        const map = await lockMap(tx, ctx.event.id, input.map, input.mapBaseVersion);
+        const paper = paperOfSharingMap(map);
+        const own = ownObjectsOf(map);
+        const object = own.find((o) => o.id === input.objectId);
+        if (!object) {
+          const templates = !isFlatRow(map) && map.template && objectsSchema.safeParse(map.template.objects).data?.some((o) => o.id === input.objectId);
+          if (templates) throw new TRPCError({ code: "PRECONDITION_FAILED", message: "An object of the map's template cannot be shared" });
+          throw new TRPCError({ code: "NOT_FOUND", message: `Object ${input.objectId} not found on the map` });
+        }
+        const version = await writeOwnObjects(tx, map, own.filter((o) => o !== object));
+        const row = await tx.pageObject.create({
+          data: { eventId: ctx.event.id, object: json(object), scope: json(scope), paper, z: await topZ(tx, ctx.event.id), version: nextObjectVersion() },
+        });
+        return { object: pageObjectToWire(storedPageObjectOf(row)!, ids), map: { id: input.map, version } };
+      });
+    }),
+
+  /**
+   * Take a shared object back onto one map that draws it: the row is deleted and its body becomes the first of
+   * the map's own objects (shared objects are drawn below a map's own, so it keeps its place), in one
+   * transaction. The other maps no longer draw it. An id the map's own objects (or a legacy row's template
+   * objects) already use is replaced with a new one, returned as `objectId`.
+   */
+  unshare: coursesEditProcedure
+    .input(z.object({ id: seqSchema, baseVersion: baseVersionSchema.optional(), map: seqSchema, mapBaseVersion: baseVersionSchema.optional() }))
+    .mutation(async ({ ctx, input }): Promise<{ id: number; objectId: string; map: { id: number; version: string } }> => {
+      assertNotVenue();
+      const ids = await loadScopeIds(ctx.db, ctx.event.id);
+      return ctx.db.$transaction(async (tx) => {
+        // Lock order: the sheet row, then the page object row (as `share` writes them).
+        const map = await lockMap(tx, ctx.event.id, input.map, input.mapBaseVersion);
+        const o = await findObject(tx, ctx.event.id, input.id);
+        await assertObjectVersion(tx, ctx.event.id, o, ids, input.baseVersion);
+        if (!pageObjectInScope(o.scope, map) || paperOfSharingMap(map) !== o.paper) {
+          throw new TRPCError({ code: "PRECONDITION_FAILED", message: "The map does not draw this shared page object" });
+        }
+        const own = ownObjectsOf(map);
+        const taken = new Set([...own, ...(isFlatRow(map) ? [] : (objectsSchema.safeParse(map.template?.objects).data ?? []))].map((x) => x.id));
+        const object = taken.has(o.object.id) ? { ...o.object, id: randomUUID() } : o.object;
+        const version = await writeOwnObjects(tx, map, [object, ...own]);
+        await tx.pageObject.delete({ where: { id: o.id } });
+        return { id: input.id, objectId: object.id, map: { id: input.map, version } };
+      });
     }),
 });
