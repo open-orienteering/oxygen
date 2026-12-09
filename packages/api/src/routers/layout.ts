@@ -23,6 +23,7 @@ import {
   type SetterMapsResult,
 } from "../course-maps/auto-sheets.js";
 import { coursesEditProcedure, coursesViewProcedure, router } from "../trpc.js";
+import { layoutTemplateProcedures } from "./layoutTemplates.js";
 
 /** "All courses" on a large event creates many sheets in one transaction: more than Prisma's 5 s default. */
 const AUTO_SHEETS_TX = { timeout: 60_000, maxWait: 10_000 };
@@ -38,6 +39,8 @@ export interface ClassOverrideRow {
 }
 
 export const layoutRouter = router({
+  // `saveAsTemplate`, `loadTemplate` (K8b; docs/course-layout.md §9).
+  ...layoutTemplateProcedures,
   /**
    * Ensure a course's first sheet on its key's auto template and its part
    * sheets (`autoSheets`; no class sheets since K14); without `courseId`,

@@ -23,6 +23,7 @@ import {
   isFlatRow,
   isFrozenMapRow,
   layoutSourceOfRow,
+  ownLayoutOfRow,
   rowForClass,
   rowForVariant,
   setterControlIds,
@@ -245,6 +246,19 @@ describe("the read rule: a flat row is read from its own layout (K4a, course-pri
     // A purple of its own alone is kept too (K16 drops it at the flatten); its spelling's case alone is not a difference.
     expect(storedLayoutOf({ ...plain, appearance: { ...defaultMapAppearance, purple: "#aa00ff" } }).appearance).toEqual({ ...defaultMapAppearance, purple: "#aa00ff" });
     expect(storedLayoutOf({ ...plain, appearance: { ...defaultMapAppearance, purple: defaultMapAppearance.purple.toUpperCase() } })).not.toHaveProperty("appearance");
+  });
+
+  it("ownLayoutOfRow: a flat row's layout as stored; a legacy row's resolved document, which printed as a flat row is the same sheet (K8b)", () => {
+    const flat = flatOf(legacy());
+    expect(ownLayoutOfRow(flat)).toEqual(flat.layout);
+    for (const r of [legacy(), legacy({ sectionIndex: 1 }), legacy({ kind: "all_controls", course: null }), legacy({ kind: "setter", course: null, props: { setter: 1, controlIds: ["A", "C"] } }), row()]) {
+      const made: PrintMapRow = { ...r, layout: ownLayoutOfRow(r) };
+      expect(made.layout, r.kind).toEqual(storedLayoutOf(docOf(r)));
+      expect(sheetForMapRow(made, ctx), r.kind).toEqual(sheetForMapRow(r, ctx));
+    }
+    // The template's objects come first, then the row's own; a legacy row without a template has no layout to give.
+    expect(ownLayoutOfRow(legacy()).objects.map((o) => o.id)).toEqual(["t", "r"]);
+    expect(() => ownLayoutOfRow(legacy({ template: null }))).toThrow(/no template/);
   });
 
   it("rowForClass leaves a flat row's layout alone: the header names the class, no template or scale is swapped (course-layout.md §6)", () => {

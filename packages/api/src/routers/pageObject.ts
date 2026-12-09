@@ -34,7 +34,7 @@ import { parseMap } from "./courseMap.js";
 
 const seqSchema = z.number().int().positive();
 const scopeWireSchema = pageObjectScopeSchemaOf(seqSchema);
-const Z_MAX = 1_000_000;
+export const Z_MAX = 1_000_000;
 const zSchema = z.number().int().min(-Z_MAX).max(Z_MAX);
 const objectsSchema = z.array(courseMapObjectSchema);
 const json = (v: unknown) => v as Prisma.InputJsonValue;
@@ -69,7 +69,7 @@ async function lockObject(db: Db, eventId: bigint, seq: number, ids: PageScopeId
 }
 
 /** A map as the rule reads it: its kind, ids and the parts the read rule takes its paper from. */
-async function findMap(db: Db, eventId: bigint, seq: number) {
+export async function findMap(db: Db, eventId: bigint, seq: number) {
   const row = await db.courseMap.findUnique({ where: { eventId_seq: { eventId, seq } }, include: { template: true } });
   if (!row) throw new TRPCError({ code: "NOT_FOUND", message: "Course map not found" });
   return row;
@@ -92,7 +92,7 @@ function paperOfSharingMap(row: Awaited<ReturnType<typeof findMap>>): string {
  * The map for a write that moves an object: locked for the rest of the transaction and read under the lock. A
  * stale `mapBaseVersion` is the sheet's version `CONFLICT` (`kind: "sheet"`, the row now), as `saveLayout`'s.
  */
-async function lockMap(db: Db, eventId: bigint, seq: number, mapBaseVersion: string | undefined) {
+export async function lockMap(db: Db, eventId: bigint, seq: number, mapBaseVersion: string | undefined) {
   const { id } = await findMap(db, eventId, seq);
   const rows = await db.$queryRaw<{ version: bigint }[]>`
     SELECT "version" FROM "oxygen"."course_maps" WHERE "id" = ${id}::uuid FOR UPDATE`;
@@ -123,7 +123,7 @@ async function writeOwnObjects(db: Db, row: MapRow, objects: CourseMapObject[]):
 }
 
 /** One more than the highest `z` among the event's shared objects: on top of them (at the bound, beside the top one). */
-async function topZ(db: Db, eventId: bigint): Promise<number> {
+export async function topZ(db: Db, eventId: bigint): Promise<number> {
   const { _max } = await db.pageObject.aggregate({ where: { eventId }, _max: { z: true } });
   return Math.min((_max.z ?? 0) + 1, Z_MAX);
 }

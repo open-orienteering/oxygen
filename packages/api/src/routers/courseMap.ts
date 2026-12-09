@@ -306,7 +306,7 @@ function notFound(): never {
  * An old class row (`class_id` set) is frozen (slice K, K14; docs/course-layout.md §6 "Old class rows"): it is
  * listed, printed and deletable, and no write changes it. Checked under the row lock, before the version token.
  */
-function frozenRow(): TRPCError {
+export function frozenRow(): TRPCError {
   return new TRPCError({ code: "PRECONDITION_FAILED", message: "This is an old class layout: it can be printed or deleted, not changed" });
 }
 

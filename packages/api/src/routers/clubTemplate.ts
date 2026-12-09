@@ -21,12 +21,13 @@ import { clubTemplateItem, findClubTemplate, listClubTemplates, notClubGraphics,
 const NUL = "\u0000";
 const hasNul = (v: unknown): boolean =>
   typeof v === "string" ? v.includes(NUL) : Array.isArray(v) ? v.some(hasNul) : v !== null && typeof v === "object" ? Object.values(v).some(hasNul) : false;
-const nameSchema = z.string().trim().min(1).max(120).refine((n) => !n.includes(NUL), { message: "A name holds no NUL character" });
+export const templateNameSchema = z.string().trim().min(1).max(120).refine((n) => !n.includes(NUL), { message: "A name holds no NUL character" });
 /** More objects than any page holds. */
 const MAX_TEMPLATE_OBJECTS = 500;
 /** The stored payload's size as JSON text: the list answers every payload whole to every caller. */
 const MAX_TEMPLATE_CHARS = 1_000_000;
-const templateSchema = pageTemplateSchema
+/** A template as the library stores one: the payload with the bounds above. */
+export const storedTemplateSchema = pageTemplateSchema
   .refine((t) => t.objects.length <= MAX_TEMPLATE_OBJECTS, { message: `A template holds at most ${MAX_TEMPLATE_OBJECTS} objects` })
   .superRefine((t, ctx) => {
     const text = JSON.stringify(t);
@@ -48,7 +49,7 @@ const clubWriteProcedure = authedProcedure.use(({ ctx, next }) => {
 
 const json = (value: unknown) => value as Prisma.InputJsonValue;
 
-function nameConflict(error: unknown, name: string): never {
+export function nameConflict(error: unknown, name: string): never {
   if (error instanceof Prisma.PrismaClientKnownRequestError && error.code === "P2002") {
     throw new TRPCError({ code: "CONFLICT", message: `A template named "${name}" already exists` });
   }
@@ -76,7 +77,7 @@ export const clubTemplateRouter = router({
   list: authedProcedure.query(() => listClubTemplates(prisma())),
 
   create: clubWriteProcedure
-    .input(z.object({ name: nameSchema, template: templateSchema }))
+    .input(z.object({ name: templateNameSchema, template: storedTemplateSchema }))
     .mutation(async ({ ctx, input }) => {
       await requireClubGraphics(input.template);
       try {
@@ -89,7 +90,7 @@ export const clubTemplateRouter = router({
 
   /** The name, the template or both. Last writer wins: the library has no version token. */
   update: clubWriteProcedure
-    .input(z.object({ id: z.string().uuid(), name: nameSchema.optional(), template: templateSchema.optional() }).refine((v) => v.name !== undefined || v.template !== undefined, { message: "Nothing to change" }))
+    .input(z.object({ id: z.string().uuid(), name: templateNameSchema.optional(), template: storedTemplateSchema.optional() }).refine((v) => v.name !== undefined || v.template !== undefined, { message: "Nothing to change" }))
     .mutation(async ({ input }) => {
       if (input.template) await requireClubGraphics(input.template);
       try {
@@ -113,7 +114,7 @@ export const clubTemplateRouter = router({
    * id they cannot read, and nothing here may copy an event's graphic for a caller who holds no grant on it.
    */
   duplicate: clubWriteProcedure
-    .input(z.object({ from: templateRefSchema, name: nameSchema }))
+    .input(z.object({ from: templateRefSchema, name: templateNameSchema }))
     .mutation(async ({ ctx, input }) => {
       const source = await findClubTemplate(prisma(), input.from);
       if (!source) throw notFound();
