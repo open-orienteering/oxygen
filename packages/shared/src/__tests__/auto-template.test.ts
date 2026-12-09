@@ -1,5 +1,6 @@
 import { describe, expect, it } from "vitest";
-import { COURSE_FIT_MARGIN_MM, STANDARD_PRINT_SCALES, defaultTemplateSettings, fitOrientation, fitScale, pickAutoTemplate, templateAutoKey, templateKeyName } from "../course-maps/auto-template.js";
+import { type CourseMapLayout, type CourseMapObject, defaultMapAppearance } from "../course-maps/schema.js";
+import { COURSE_FIT_MARGIN_MM, STANDARD_PRINT_SCALES, defaultTemplateSettings, fitOrientation, fitScale, pickAutoTemplate, recalculatedLayout, templateAutoKey, templateKeyName } from "../course-maps/auto-template.js";
 
 describe("templateAutoKey (course-layout.md §5)", () => {
   it("is paper-orientation-scale", () => {
@@ -125,5 +126,41 @@ describe("defaultTemplateSettings", () => {
     const s = defaultTemplateSettings({ width: 210, height: 297 }, 5);
     expect(s.mapFrame).toEqual({ x: 5, y: 5, width: 200, height: 287 });
     expect(s.description).toMatchObject({ visible: true, x: 157, y: 9, cellSizeMm: 6 });
+  });
+});
+
+describe("recalculatedLayout: Recalculate on a map with its own layout (K4a; course-layout.md §6, §8)", () => {
+  const furniture = [{ id: "t", anchor: "page", kind: "text", x: 12, y: 284, text: "{map}", fontSizeMm: 5, color: "#000000" }] as CourseMapObject[];
+  const layout: CourseMapLayout = {
+    paper: "A4",
+    orientation: "portrait",
+    printScale: 15000,
+    printMarginMm: 5,
+    mapFrame: { x: 10, y: 30, width: 190, height: 250 },
+    description: { visible: false, x: 20, y: 200, cellSizeMm: 5 },
+    appearance: { ...defaultMapAppearance, circleRadiusMm: 3 },
+    objects: furniture,
+  };
+
+  it("fits the scale on the layout's own paper and margin; the block goes to the page's standard spot, shown or hidden and sized as it was; the frame, sizes and objects stay", () => {
+    // 100 × 100 map mm at 1:10 000 with a 5 mm margin: 1:7 500 on A4 portrait, as fitScale says.
+    expect(fitScale({ width: 100, height: 100 }, 10000, "A4", "portrait", 5)).toEqual({ orientation: "portrait", printScale: 7500 });
+    const out = recalculatedLayout(layout, { width: 100, height: 100 }, 10000);
+    const spot = defaultTemplateSettings({ width: 210, height: 297 }, 5).description;
+    expect(out).toEqual({ ...layout, printScale: 7500, description: { visible: false, x: spot.x, y: spot.y, cellSizeMm: 5 } });
+    expect(out.objects).toBe(furniture);
+  });
+
+  it("turns the page when only the other orientation holds the sites: the frame becomes the standard one inside the margin", () => {
+    const out = recalculatedLayout(layout, { width: 270, height: 150 }, 10000);
+    const turned = defaultTemplateSettings({ width: 297, height: 210 }, 5);
+    expect(out).toEqual({ ...layout, orientation: "landscape", printScale: 10000, mapFrame: turned.mapFrame, description: { visible: false, x: turned.description.x, y: turned.description.y, cellSizeMm: 5 } });
+  });
+
+  it("a custom paper keeps its size and is fitted as that paper", () => {
+    const custom: CourseMapLayout = { ...layout, paper: "custom", paperWidthMm: 400, paperHeightMm: 500, mapFrame: { x: 5, y: 5, width: 390, height: 490 } };
+    const out = recalculatedLayout(custom, { width: 270, height: 150 }, 10000);
+    expect(out).toMatchObject({ paper: "custom", paperWidthMm: 400, paperHeightMm: 500, orientation: "portrait", mapFrame: custom.mapFrame });
+    expect(out.printScale).toBe(fitScale({ width: 270, height: 150 }, 10000, "custom", "portrait", 5, { width: 400, height: 500 }).printScale);
   });
 });

@@ -7,7 +7,7 @@
  */
 
 import { defaultMapFrame, getPaperDimensions, type PaperDimensions } from "./geometry.js";
-import { defaultMapAppearance, type MapAppearance, type MapTemplateSettings, type PaperOrientation, type PaperSize } from "./schema.js";
+import { defaultMapAppearance, type CourseMapLayout, type MapAppearance, type MapTemplateSettings, type PaperOrientation, type PaperSize } from "./schema.js";
 
 export interface TemplateKeyFields {
   paper: PaperSize | string;
@@ -148,4 +148,27 @@ export function fitScale(
   }
   const last = STANDARD_PRINT_SCALES[STANDARD_PRINT_SCALES.length - 1];
   return { orientation: fitOrientation(extentMm, mapScale / last, paper, preferred, marginMm, custom), printScale: last };
+}
+
+/**
+ * *Recalculate* on a map with its own layout (slice K, K4a;
+ * docs/course-layout.md §6, §8): the scale and orientation `fitScale`
+ * picks for `extentMm` on the layout's own paper and margin (its
+ * orientation first); the description block back on the page's standard
+ * spot (`defaultTemplateSettings`), shown or hidden and sized as it was;
+ * the frame kept, or the standard frame inside the margin when the page
+ * turns. Symbol sizes and objects stay as they are. No template is read or
+ * made: the map is its own layout. The caller clears the window centre.
+ */
+export function recalculatedLayout(layout: CourseMapLayout, extentMm: { width: number; height: number }, mapScale: number): CourseMapLayout {
+  const custom = layout.paper === "custom" ? { width: layout.paperWidthMm ?? 0, height: layout.paperHeightMm ?? 0 } : undefined;
+  const fit = fitScale(extentMm, mapScale, layout.paper, layout.orientation, layout.printMarginMm, custom);
+  const standard = defaultTemplateSettings(getPaperDimensions(layout.paper, fit.orientation, custom), layout.printMarginMm);
+  return {
+    ...layout,
+    orientation: fit.orientation,
+    printScale: fit.printScale,
+    mapFrame: fit.orientation === layout.orientation ? layout.mapFrame : standard.mapFrame,
+    description: { ...layout.description, x: standard.description.x, y: standard.description.y },
+  };
 }

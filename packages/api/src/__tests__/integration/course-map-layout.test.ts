@@ -8,7 +8,7 @@ import { readFileSync } from "node:fs";
 import { resolve } from "node:path";
 import sharp from "sharp";
 import { afterAll, beforeAll, describe, expect, it } from "vitest";
-import { type CourseMapLayout, defaultMapAppearance, storedLayoutOf } from "@oxygen/shared";
+import { type CourseMapLayout, STANDARD_PRINT_SCALES, defaultMapAppearance, defaultTemplateSettings, storedLayoutOf } from "@oxygen/shared";
 import { buildPrintJob } from "../../course-maps/routes.js";
 import { applyEventMap } from "../../event-map.js";
 import { clearEventDocumentCaches } from "../../map-store/event-document.js";
@@ -374,5 +374,71 @@ describe("courseMap.update on a flat row (course-maps.md API)", () => {
     const made = await caller.courseMap.create({ kind: "course", courseId: courseSeq, templateId: templateSeq });
     await expect(caller.courseMap.update({ id: made.seq, templateId: null, overrides: { printScale: 4000 }, objects: [own] })).resolves.toMatchObject({ templateId: null, overrides: { printScale: 4000 }, objects: [own], layout: null });
     await caller.courseMap.delete({ id: made.seq });
+  });
+});
+
+describe("Recalculate and the setter-map writers on a flat row (course-layout.md §6, §8)", () => {
+  const inputOf = async (seq: number) => (({ appearance: _a, ...l }) => l)((await listed(seq)).resolved!.document);
+  const spot = defaultTemplateSettings({ width: 210, height: 297 }, 3).description;
+
+  it("Recalculate refits a flat all-controls sheet in its own layout: a standard scale, the block on the standard spot, centred; no template is read, made or re-pointed", async () => {
+    const layout = { ...(await inputOf(sheet.all)), printScale: 15000, description: { visible: false, x: 20, y: 200, cellSizeMm: 5 } };
+    await caller.courseMap.saveLayout({ id: sheet.all, layout, windowCenter: { x: 400, y: 400 } });
+    const was = await rowOf(sheet.all);
+    const templates = await ctx.db.mapTemplate.count({ where: { eventId: ctx.eventId } });
+    const r = await caller.layout.recalculateSheet({ sheet: sheet.all });
+    const row = await rowOf(sheet.all);
+    expect(r).toEqual({ seq: sheet.all, version: row.version.toString(), templateSeq: templateSeq, createdTemplate: null });
+    expect(row.version).not.toBe(was.version);
+    const now = row.layout as unknown as CourseMapLayout;
+    // The fixture's sites span 45 × 50 map mm at 1:7 500: they fit A4 portrait at the largest standard scale.
+    expect(now).toEqual({ ...(was.layout as object), printScale: 4000, description: { visible: false, x: spot.x, y: spot.y, cellSizeMm: 5 } });
+    expect(STANDARD_PRINT_SCALES).toContain(now.printScale);
+    expect(row.windowCenter).toBeNull();
+    expect({ templateId: row.templateId, overrides: row.overrides, objects: row.objects }).toEqual({ templateId: was.templateId, overrides: was.overrides, objects: was.objects });
+    expect(await ctx.db.mapTemplate.count({ where: { eventId: ctx.eventId } })).toBe(templates);
+    // What it prints is that layout.
+    expect((await listed(sheet.all)).resolved!.document).toMatchObject({ printScale: 4000, description: { visible: false, x: spot.x, y: spot.y } });
+  });
+
+  it("Recalculate refits a flat setter map to its group and keeps its props; a flat course sheet is refused as a legacy one is", async () => {
+    await caller.courseMap.saveLayout({ id: sheet.setter, layout: { ...(await inputOf(sheet.setter)), printScale: 15000 }, windowCenter: { x: 1, y: 1 }, controlNames: true });
+    const was = await rowOf(sheet.setter);
+    const r = await caller.layout.recalculateSheet({ sheet: sheet.setter });
+    expect(r).toMatchObject({ seq: sheet.setter, templateSeq, createdTemplate: null });
+    const row = await rowOf(sheet.setter);
+    expect(row.layout).toMatchObject({ printScale: 4000, description: { x: spot.x, y: spot.y, cellSizeMm: (was.layout as unknown as CourseMapLayout).description.cellSizeMm } });
+    expect(row.windowCenter).toBeNull();
+    expect(row.props).toEqual(was.props);
+    await expect(caller.layout.recalculateSheet({ sheet: sheet.course })).rejects.toMatchObject({ code: "BAD_REQUEST" });
+  });
+
+  it("Show names survives a regeneration by the row's form, and a move or an adoption keeps it on a flat setter map", async () => {
+    const id = (await rowOf(sheet.setter)).id;
+    // A flat row without the key: its legacy override (still true) is not read, so the new maps show no names.
+    await caller.courseMap.saveLayout({ id: sheet.setter, layout: await inputOf(sheet.setter), windowCenter: null, controlNames: false });
+    expect((await rowOf(sheet.setter)).overrides).toMatchObject({ controlNames: true });
+    let made = await caller.layout.setterMaps({ groups: 1 });
+    expect((await rowOf(made.sheets[0].seq)).overrides).not.toHaveProperty("controlNames");
+    expect(await ctx.db.courseMap.count({ where: { id } })).toBe(0);
+    // A flat row with the key in props and none in its legacy overrides: the new maps show names.
+    await caller.courseMap.saveLayout({ id: made.sheets[0].seq, layout: await inputOf(made.sheets[0].seq), windowCenter: null, controlNames: true });
+    expect(await rowOf(made.sheets[0].seq)).toMatchObject({ props: { controlNames: true } });
+    expect((await rowOf(made.sheets[0].seq)).overrides).not.toHaveProperty("controlNames");
+    made = await caller.layout.setterMaps({ groups: 2 });
+    for (const s of made.sheets) expect((await rowOf(s.seq)).overrides).toMatchObject({ controlNames: true });
+
+    // Both made flat (the first whole-layout save carries Show names to props), then a control moves between them.
+    for (const s of made.sheets) await caller.courseMap.saveLayout({ id: s.seq, layout: await inputOf(s.seq), windowCenter: null });
+    const [a, b] = made.sheets;
+    await caller.layout.moveToSetter({ controlId: a.controls[0], sheet: b.seq });
+    for (const s of made.sheets) expect((await rowOf(s.seq)).props, `setter ${s.setter}`).toMatchObject({ setter: s.setter, controlNames: true });
+    expect(((await rowOf(b.seq)).props as { controlIds: string[] }).controlIds).toHaveLength(b.controls.length + 1);
+    // A control added afterwards is adopted by the nearest map; the map keeps its names.
+    await ctx.db.control.create({ data: { eventId: ctx.eventId, codes: "34", xpos: -58, ypos: 14 } });
+    const adopted = await caller.layout.adoptToSetters({});
+    expect(adopted.sheets).toHaveLength(1);
+    expect((await rowOf(adopted.sheets[0].seq)).props).toMatchObject({ controlNames: true });
+    expect(JSON.stringify(await printed({ setter: "1" }))).toContain('"controlNames":true');
   });
 });
