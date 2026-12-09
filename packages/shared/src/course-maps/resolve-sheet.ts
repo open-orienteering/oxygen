@@ -16,6 +16,7 @@ import * as course from "../course/index.js";
 import type { PageInput } from "../print/page.js";
 import { getPaperDimensions } from "./geometry.js";
 import { type LayoutControlSource, type ResolveMapLayoutInput, type ResolvedMapLayout, resolveMapLayout } from "./resolve-layout.js";
+import type { CourseMapObject } from "./schema.js";
 
 export type SheetInput = Omit<PageInput, "map" | "geo">;
 
@@ -30,6 +31,12 @@ export interface ResolveSheetInput extends ResolveMapLayoutInput {
   courseObjects?: readonly course.CourseLayerObject[];
   /** Stable id carried into the structure (the course's uuid or seq); default `course`. */
   courseId?: string;
+  /**
+   * The shared page objects this map draws (`page_objects` in scope and on its paper, K5a;
+   * `sharedObjectsOfMapRow`), in draw order. They are drawn below the map's own objects (`objects`) and above
+   * the template's, and are on the sheet only: the layout's `document` stays the map's own.
+   */
+  sharedObjects?: readonly CourseMapObject[];
   /**
    * `Event.autoOverprintCuts` (course-layer.md §3.4): `false` puts
    * `autoCuts: false` on the sheet's view options, so the composer draws no
@@ -217,6 +224,17 @@ function circleGapsOf(controls: readonly { id: string; circleGaps?: unknown }[])
 }
 
 /**
+ * The sheet's page objects in draw order (docs/course-print.md §5): the document's (the template's, then the
+ * map's own `own` last ones) with the shared ones between the two. Without shared objects it is the document's
+ * list itself.
+ */
+function sheetObjects(document: CourseMapObject[], own: number, shared: readonly CourseMapObject[] | undefined): CourseMapObject[] {
+  if (!shared?.length) return document;
+  const split = Math.max(0, document.length - own);
+  return [...document.slice(0, split), ...shared, ...document.slice(split)];
+}
+
+/**
  * `resolveMapLayout` → the page input without the map document
  * (docs/course-print.md §5). Base-map scale and meridian tilt arrive in
  * `input.mapScale` / `input.meridianTiltDeg` from `getBaseMapInfo`.
@@ -277,7 +295,7 @@ export function resolveSheet(input: ResolveSheetInput): ResolvedSheet {
       },
       ...(input.courseObjects?.length ? { objects: input.courseObjects } : {}),
     },
-    objects: document.objects,
+    objects: sheetObjects(document.objects, input.objects?.length ?? 0, input.sharedObjects),
     textValues: layout.textValues,
     description: document.description.visible
       ? {

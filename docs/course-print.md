@@ -474,6 +474,36 @@ column), `courseMap.list` and `courseMap.resolveSheet`. A class's print
 the header of a flat row: the class's template and scale are not applied
 to it.
 
+**Shared page objects** (slice K, K5a; `sharedObjectsOfMapRow` and
+`pageObjectInScope` in `course-maps/sheet-rows.ts`). A map also draws
+the event's shared page objects (`page_objects`,
+[`course-maps.md`](course-maps.md) "Shared page objects") that are in
+scope and on its paper, from `MapRowContext.pageObjects`:
+
+- **Scope**, read against the row's own `course_id` and `class_id`
+  (`PrintMapRow.courseId`, `classId`): a course map (`kind = 'course'`)
+  when `scope.courses` is `"all"` or lists its course; the all-controls
+  map when `scope.allControls`; a setter map of the event when
+  `scope.setter`. Never a class's map (`class_id`), a setter map of one
+  course (`course_id`), or a row given without its ids (a template's
+  preview): those keep what they have. A variant's page and a class's
+  print of a course map are the course map's row, so they draw what it
+  draws.
+- **Same paper only**: the object's `paper` equals `paperKeyOf` of the
+  paper the page prints on by the read rule: a flat row's own, a legacy
+  row's template's (for a class with a print template of its own, that
+  template's).
+- **Order**: by `z`, then the row's `id`; below the map's own objects.
+  On a legacy row that is template objects, shared, own; on a flat row
+  shared, own.
+
+They reach `resolveSheet` as `sharedObjects` (the bodies) and are put on
+the sheet only (`sheet.objects`); `layout.document` stays the map's own
+document, so storing it (`storedLayoutOf`) never copies a shared object
+into a map. Placeholders in a shared text are filled per sheet
+(`textValues`), so one `{course}` names each map's course. Without
+`pageObjects`, or with none in scope, the sheet is exactly what it was.
+
 ### 5.1 Fields
 
 | Page input | From |
@@ -482,7 +512,7 @@ to it.
 | `frame`, `window` | `document.mapFrame`, `layout.window` (`mapScale` and `meridianTiltDeg` from `getBaseMapInfo`) |
 | `course.appearance` | `appearanceFromTemplate(document.appearance)` — multipliers of the library sizes (`docs/course-layer.md` §2) |
 | `course.viewOptions` | `allControls` = `kind` is `"all_controls"` or `"setter"` (F10), `setterMarks` likewise (F4: the map-issue points and every crossing point among the sheet's sites, `course-layer.md` §10.3), `labelMode` from the layout; `controlNames` = `layout.controlNames` (a setter sheet with `overrides.controlNames`, or `props.controlNames` on a flat row, §5 "The read rule"; no key otherwise; each site then carries its `name`, `course-layer.md` §3.5); `autoCuts: false` when the event's **Auto cuts** toggle is off (`ResolveSheetInput.autoCuts` from `MapRowContext.autoCuts`; no key when on — `docs/course-layer.md` §3.4, D17); `section` = the row's `section_index` when the course has ≥ 2 parts and it is in range (`layout.section`, F5 — `course-layer.md` §11; no key otherwise, so a one-part course's stream is unchanged) |
-| `objects`, `textValues` | `document.objects` (template + sheet; a flat row's `layout.objects` alone), `layout.textValues` |
+| `objects`, `textValues` | `document.objects` (template + sheet; a flat row's `layout.objects` alone), with `input.sharedObjects` put in before the map's own objects (§5 "Shared page objects"; the list itself when there are none); `layout.textValues` |
 | `description` | `document.description` position and cell size, `layout.descriptionRows` / `descriptionHeader`, title = course name, else map name; null when the template hides the block |
 | `label` | course name, else map name (page label and outline title, §7.2) |
 
@@ -837,6 +867,7 @@ lines drawn by the library; images DeviceRGB in `cmyk`.
 | `print/__tests__/course-pages.test.ts` (G13) | §4.5, §8.2 (G13): `renderCoursePages`, determinism, copies, yielding |
 | `print/__tests__/prepared-document.test.ts` (G13) | `prepareDocument`: decode once per key, the last two kept, a concurrent decode shared, a failed one forgotten; `objectsNear` by extent plus margin |
 | `packages/shared/src/__tests__/sheet-rows.test.ts` (G13) | §4.6, §5 (G13): print rows per class, variant and setter sheet |
+| `sheet-rows.test.ts` "shared page objects: scope, paper, order" and `resolve-sheet.test.ts` "shared page objects on the sheet" (K5a) | §5 "Shared page objects": the scope table by kind of map; never a class's map, a course's setter map or a row without its ids; same paper only, a legacy row's key from its template and a flat row's from its layout; order by `z` then `id`, below own objects and above a legacy row's template objects; the sheet unchanged without objects in scope; one shared `{course}` text filled per map; a variant's page and a class's print of a course map (another paper for a class's template: none); the document's objects stay the map's own |
 | `sheet-rows.test.ts` "the read rule: a flat row is read from its own layout" (K4a) | §5 "The read rule": NULL and absent are legacy; a row made flat resolves to the sheet it had (a course sheet, a part, the all-controls sheet, a setter map with names from `props`); a flat row reads neither template nor legacy columns and needs no template, a legacy row without one throws; an unparsable layout throws; `storedLayoutOf` / `layoutTemplateSource`; `rowForClass` on a flat row |
 | `packages/shared/src/__tests__/resolve-sheet.test.ts` (in the API as `course-print-sheet.test.ts` until G13) | `resolveSheet`: paper / frame / window / tilt, structure and roles, unique sites, label offsets, extras, authored gaps from the structure only (start and finish rows, no GeoJSON, E6), description block / hidden, all-controls, free order, the event's auto cuts off on the view options (D17) |
 | `packages/shared/src/__tests__/resolve-layout.test.ts` "course sites", "layoutCourseEnds" (E6; the API's `course-map-layout.test.ts` until G13) | §5.2 (E6): course sites and ends from the structure |

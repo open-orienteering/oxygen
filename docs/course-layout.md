@@ -674,6 +674,32 @@ editor's `insertPolygonVertex` is not used.
 Not in D7 / D16 (Pending): Shift-click multi-select, the frame's own
 resize handles in template scope, edge snapping.
 
+### Shared page objects
+
+A page object can belong to several maps at once (slice K, row K5a;
+research `11-layout-model.md` §4; the user's model of 2026-12-07: mark a
+page object with the maps it is drawn on, as *Drawn with* marks a course
+object). Such an object is a `page_objects` row
+([`course-maps.md`](course-maps.md) "Shared page objects"), not a copy
+in each map: moving it moves it on every map that draws it.
+
+- **Where it is drawn**: on the maps its scope names (every course or a
+  list of courses, the all-controls map, the event's setter maps) that
+  print on the paper it was placed on: same size and orientation. A
+  title placed on an A4 portrait map is not on an A3 map of a course in
+  its scope.
+- **Never** on a class's map or on a setter map of one course: those
+  keep their own objects.
+- **Order**: shared objects are drawn below a map's own objects, among
+  themselves by `z` and then by row id. On a map that still reads a
+  template (a legacy row), the template's objects are below them.
+- **Text** is filled per map: one shared `{course}` shows each map's
+  course name.
+
+The rule is `sharedObjectsOfMapRow` (`course-print.md` §5 "Shared page
+objects"), which print, the print job and `courseMap.resolveSheet` all
+go through.
+
 ## 4. Align map and entry points
 
 **Align map** (08 §4.6 "moving the window is align map as today"): select
