@@ -1,114 +1,184 @@
 import { describe, expect, it } from "vitest";
 import { course, defaultMapAppearance, type CourseMapObject } from "@oxygen/shared";
 import { cropChange, sizeChange } from "../../../lib/editor/style-fields";
-import { duplicatePageObject, pastePageObject, FILL_MODES, geometryOf, rectOfStyleGeometry, transformPathOf, styleChangeOf, styleGeometryOf, styleShowOf, layoutRequestOf, namesSheet, nextSheetName, pathObject, templateWriteOf, placeObject, scopeObjects, sheetKeyOf, snapshotOf, withEditable, type EditorSheet } from "../layout/model";
+import { drawnObjects, duplicatePageObject, pastePageObject, FILL_MODES, geometryOf, rectOfStyleGeometry, transformPathOf, styleChangeOf, styleGeometryOf, styleShowOf, layoutRequestOf, namesSheet, nextSheetName, onOtherPaper, pathObject, placeObject, sheetKeyOf, snapshotOf, withMargin, withObjects, withPaper, written, type EditorSheet } from "../layout/model";
 
-const settings = { printMarginMm: 3, mapFrame: { x: 10, y: 10, width: 190, height: 277 }, description: { visible: false, x: 150, y: 12, cellSizeMm: 6 }, appearance: defaultMapAppearance };
-const sheetText = { id: "s", kind: "text" as const, anchor: "page" as const, x: 20, y: 30, text: "{course}", fontSizeMm: 4, color: "#000000" };
-const templateText = { id: "t", kind: "text" as const, anchor: "page" as const, x: 20, y: 280, text: "{event}", fontSizeMm: 3, color: "#000000" };
+const own = { id: "s", kind: "text" as const, anchor: "page" as const, x: 20, y: 30, text: "{course}", fontSizeMm: 4, color: "#000000" };
+const furniture = { id: "t", kind: "text" as const, anchor: "page" as const, x: 20, y: 280, text: "{event}", fontSizeMm: 3, color: "#000000" };
+const layout = {
+  paper: "A4" as const, orientation: "portrait" as const, printScale: 10000, printMarginMm: 3,
+  mapFrame: { x: 10, y: 10, width: 190, height: 277 }, description: { visible: true, x: 140, y: 12, cellSizeMm: 6 },
+};
 
-function sheet(scope: "sheet" | "template" = "sheet"): EditorSheet {
+/**
+ * The read of a map (`courseMap.resolveSheet`). `flat`: the map stores its layout. Otherwise an older map: its
+ * document is its template's object under its own, and its legacy columns hold values no model may read.
+ */
+function sheet(form: "flat" | "older" = "flat"): EditorSheet {
   const window = { minX: 30 - 142.5, minY: 10 - 207.75, width: 285, height: 415.5 };
+  const objects = form === "flat" ? [own] : [furniture, own];
   return {
-    scope,
-    sheet: scope === "sheet" ? { seq: 4, name: "A", kind: "course", courseSeq: 2, classSeq: null, version: "5", windowCenter: { x: 30, y: 10 }, overrides: { printScale: 10000, description: { visible: true, x: 140, y: 12, cellSizeMm: 6 } }, objects: [sheetText] } : null,
-    template: { seq: 1, name: "A4", paper: "A4", orientation: "portrait", paperWidthMm: null, paperHeightMm: null, printScale: 7500, settings, objects: [templateText], autoKey: "A4-portrait-7500", isExtra: false, version: "3" },
+    scope: "sheet",
+    sheet: {
+      seq: 4, name: "A", kind: "course", courseSeq: 2, classSeq: null, sectionIndex: 0, setter: null, version: "5", windowCenter: { x: 30, y: 10 },
+      // Stale on a flat row, and not the model's on an older one: the document is what the map is.
+      overrides: { printScale: 4000, description: { visible: false, x: 1, y: 1, cellSizeMm: 9 }, controlNames: true }, objects: [{ ...own, id: "stale" }],
+      layout: form === "flat" ? { ...layout, objects } : null, controlNames: false, under: form === "flat" ? 0 : 1,
+    },
+    template: { seq: 1, name: "A4", paper: "A3", orientation: "landscape", paperWidthMm: null, paperHeightMm: null, printScale: 7500, settings: { printMarginMm: 9, mapFrame: { x: 1, y: 1, width: 5, height: 5 }, description: { visible: false, x: 150, y: 12, cellSizeMm: 6 }, appearance: defaultMapAppearance }, objects: [{ ...furniture, id: "stale-t" }], autoKey: "A4-portrait-7500", isExtra: false, version: "3" },
     variantKey: null,
     courseSeq: 2,
-    document: { description: scope === "sheet" ? { visible: true, x: 140, y: 12, cellSizeMm: 6 } : settings.description } as EditorSheet["document"],
+    document: { ...layout, objects, appearance: { ...defaultMapAppearance, circleRadiusMm: 3 } },
     window,
     page: { textValues: { course: "A", scale: "1:10000" } } as EditorSheet["page"],
     sharedObjects: [],
     block: { rows: [{ code: "31", kind: "control", sequence: 1 }], header: null, title: "A" },
-    appearance: { circle: 1, line: 1, number: 1 }, overprintScale: 1.5, labelMode: "sequence", windows: [window], controls: [], descriptionRowCount: 1, descriptionHeaderRows: 1, mapScale: 15000,
-  } as EditorSheet;
+    appearance: { circle: 1, line: 1, number: 1 }, labelMode: "sequence", windows: [window], controls: [], descriptionRowCount: 1, descriptionHeaderRows: 1, mapScale: 15000,
+  } as unknown as EditorSheet;
 }
 
-describe("Layout model (docs/course-layout.md §2)", () => {
-  it("sheet scope: the sheet's print scale and block, its objects editable, the template's locked", () => {
-    const s = sheet();
-    const snap = snapshotOf(s);
-    expect(snap.centre).toEqual({ x: 30, y: 10 });
-    expect(snap.printScale).toBe(10000);
-    expect(snap.description.visible).toBe(true);
-    expect(scopeObjects(s, snap)).toEqual({ editable: [sheetText], locked: [templateText] });
-    expect(withEditable(s, snap, []).sheetObjects).toEqual([]);
+describe("Layout model: the map's own layout (docs/course-layout.md §2; K7a)", () => {
+  it("the snapshot is the map's document without its symbol sizes: paper, scale, margin, frame, block and objects, whatever form the row has", () => {
+    for (const form of ["flat", "older"] as const) {
+      const snap = snapshotOf(sheet(form));
+      expect(snap.centre).toEqual({ x: 30, y: 10 });
+      expect(snap.layout).toEqual({ ...layout, objects: form === "flat" ? [own] : [furniture, own] });
+      expect(snap.layout).not.toHaveProperty("appearance");
+      expect(snap.controlNames).toBe(false);
+    }
+  });
+
+  it("nothing of the legacy columns or the template reaches it: other values there change nothing", () => {
+    const s = sheet("older");
+    const other = { ...s, sheet: { ...s.sheet!, overrides: {}, objects: [] }, template: { ...s.template, paper: "A5", printScale: 500, objects: [], settings: { ...s.template.settings, printMarginMm: 1 } } } as EditorSheet;
+    expect(snapshotOf(other)).toEqual(snapshotOf(s));
+    const g = geometryOf(s, snapshotOf(s));
+    expect(geometryOf(other, snapshotOf(other))).toEqual(g);
+    expect(layoutRequestOf(other, snapshotOf(other), g)).toEqual(layoutRequestOf(s, snapshotOf(s), g));
+  });
+
+  it("a map that stores its layout is not an older one; an older map says how many of its objects were its template's", () => {
+    expect(snapshotOf(sheet("flat")).older).toBeNull();
+    expect(snapshotOf(sheet("older")).older).toBe(1);
+    // A read from a server that does not say (a box on an earlier image): none under.
+    const s = sheet("older");
+    const { under: _u, ...unsaid } = s.sheet!;
+    expect(snapshotOf({ ...s, sheet: unsaid } as EditorSheet).older).toBe(0);
+    // Never more than the map has.
+    expect(snapshotOf({ ...s, sheet: { ...s.sheet!, under: 9 } } as EditorSheet).older).toBe(2);
+  });
+
+  it("once written the layout is the map's own (`written`); a snapshot that already is stays the same object", () => {
+    const older = snapshotOf(sheet("older"));
+    expect(written(older)).toEqual({ ...older, older: null });
+    const flat = snapshotOf(sheet("flat"));
+    expect(written(flat)).toBe(flat);
+  });
+
+  it("withObjects replaces the map's objects and nothing else", () => {
+    const snap = snapshotOf(sheet("older"));
+    expect(withObjects(snap, [own])).toEqual({ ...snap, layout: { ...snap.layout, objects: [own] } });
   });
 
   it("the sheet key names the print scale, paper and orientation (course-layout.md §5)", () => {
-    expect(sheetKeyOf(snapshotOf(sheet()))).toBe("1:10000 A4 portrait");
+    expect(sheetKeyOf(snapshotOf(sheet()).layout)).toBe("1:10000 A4 portrait");
     expect(sheetKeyOf({ printScale: 4000, paper: "custom", orientation: "landscape", paperWidthMm: 300.2, paperHeightMm: 200 })).toBe("1:4000 300×200 landscape");
   });
 
-  it("template scope: the template's objects editable, nothing locked", () => {
-    const s = sheet("template");
-    const snap = snapshotOf(s);
-    expect(snap.printScale).toBe(7500);
-    expect(scopeObjects(s, snap)).toEqual({ editable: [templateText], locked: [] });
-    expect(withEditable(s, snap, []).templateObjects).toEqual([]);
-  });
-
-  it("template scope: the name is part of the snapshot and of the template write (E-pages)", () => {
-    const s = sheet("template");
-    const snap = snapshotOf(s);
-    expect(snap.templateName).toBe("A4");
-    const write = templateWriteOf({ ...snap, templateName: "Sprint A4" });
-    expect(write).toMatchObject({ name: "Sprint A4", paper: "A4", orientation: "portrait", printScale: 7500, objects: [templateText] });
-    expect(write.settings.description).toEqual(snap.description);
-    expect(write).not.toHaveProperty("paperWidthMm");
-    expect(templateWriteOf({ ...snap, paper: "custom", paperWidthMm: 200, paperHeightMm: 300 })).toMatchObject({ paperWidthMm: 200, paperHeightMm: 300 });
-  });
-
-  it("geometry: A4 portrait, the printable margin, the window at the print scale", () => {
+  it("geometry: A4 portrait, the printable margin, the map's own frame, the window at the print scale", () => {
     const g = geometryOf(sheet(), snapshotOf(sheet()));
     expect(g.paper).toEqual({ widthMm: 210, heightMm: 297 });
     expect(g.printable).toEqual({ x: 3, y: 3, width: 204, height: 291 });
+    expect(g.frame).toEqual(layout.mapFrame);
     expect(g.window.width).toBeCloseTo(190 / 1.5, 9);
     expect(g.window.minX + g.window.width / 2).toBeCloseTo(30, 9);
+    // A custom paper's page is its own sizes.
+    const snap = snapshotOf(sheet());
+    const custom = geometryOf(sheet(), { ...snap, layout: { ...snap.layout, paper: "custom", orientation: "landscape", paperWidthMm: 300, paperHeightMm: 200 } });
+    expect(custom.paper).toEqual({ widthMm: 300, heightMm: 200 });
   });
 
-  it("the layout request: both scopes' objects, the scale's text value, the block where the snapshot puts it", () => {
+  it("another paper or orientation: the frame inside the margin and the block on the standard spot of the new page, the objects where they were; the same paper is no change", () => {
+    const snap = snapshotOf(sheet());
+    expect(withPaper(snap, { paper: "A4", orientation: "portrait" })).toBe(snap);
+    const a3 = withPaper(snap, { paper: "A3", orientation: "landscape" });
+    expect(a3.layout).toMatchObject({ paper: "A3", orientation: "landscape", printScale: 10000, printMarginMm: 3, mapFrame: { x: 3, y: 3, width: 414, height: 291 }, description: { visible: true, x: 420 - 3 - 48, y: 7, cellSizeMm: 6 } });
+    expect(a3.layout.objects).toBe(snap.layout.objects);
+    expect(a3.centre).toEqual(snap.centre);
+    expect(geometryOf(sheet(), a3).paper).toEqual({ widthMm: 420, heightMm: 297 });
+    expect(withPaper(snap, { paper: "A4", orientation: "landscape" }).layout.mapFrame).toEqual({ x: 3, y: 3, width: 291, height: 204 });
+  });
+
+  it("another margin: the frame keeps its distance to it; the same margin is no change", () => {
+    const snap = snapshotOf(sheet());
+    expect(withMargin(snap, 3)).toBe(snap);
+    expect(withMargin(snap, 8).layout).toMatchObject({ printMarginMm: 8, mapFrame: { x: 15, y: 15, width: 180, height: 267 } });
+    expect(withMargin(snap, 0).layout.mapFrame).toEqual({ x: 7, y: 7, width: 196, height: 283 });
+    // Never thinner than 10 mm.
+    expect(withMargin(snap, 50).layout.mapFrame).toMatchObject({ width: 96, height: 183 });
+    expect(withMargin({ ...snap, layout: { ...snap.layout, mapFrame: { x: 10, y: 10, width: 40, height: 40 } } }, 28).layout.mapFrame).toEqual({ x: 35, y: 35, width: 10, height: 10 });
+  });
+
+  it("Q12: the shared objects that name the map and are on another paper are counted", () => {
+    const rows = [{ paper: "A4-portrait" }, { paper: "A3-landscape" }, { paper: "A4-landscape" }, { paper: "custom300x200-landscape" }];
+    expect(onOtherPaper(rows, { paper: "A4", orientation: "portrait" })).toBe(3);
+    expect(onOtherPaper(rows, { paper: "A3", orientation: "landscape" })).toBe(3);
+    expect(onOtherPaper(rows, { paper: "custom", orientation: "landscape", paperWidthMm: 300, paperHeightMm: 200 })).toBe(3);
+    expect(onOtherPaper([], { paper: "A4", orientation: "portrait" })).toBe(0);
+    expect(onOtherPaper([{ paper: "A4-portrait" }], { paper: "A4", orientation: "portrait" })).toBe(0);
+  });
+
+  it("the layout request: the map's objects, the scale's text value, the block where the snapshot puts it", () => {
     const s = sheet();
-    const snap = { ...snapshotOf(s), printScale: 5000, description: { visible: true, x: 100, y: 20, cellSizeMm: 7 } };
+    const base = snapshotOf(s);
+    const snap = { ...base, layout: { ...base.layout, printScale: 5000, description: { visible: true, x: 100, y: 20, cellSizeMm: 7 } } };
     const r = layoutRequestOf(s, snap, geometryOf(s, snap));
-    expect(r.page.objects).toEqual([templateText, sheetText]);
+    expect(r.page.objects).toEqual([own]);
     expect(r.page.textValues).toMatchObject({ course: "A", scale: "1:5000" });
     expect(r).not.toHaveProperty("overprintScale");
     expect(r.page.description).toMatchObject({ x: 100, y: 20, cellSizeMm: 7, title: "A" });
     expect(r.page.description!.rows).toHaveLength(1);
-    expect(layoutRequestOf(s, { ...snap, description: { ...snap.description, visible: false } }, geometryOf(s, snap)).page.description).toBeNull();
+    const hidden = { ...snap, layout: { ...snap.layout, description: { ...snap.layout.description, visible: false } } };
+    expect(layoutRequestOf(s, hidden, geometryOf(s, snap)).page.description).toBeNull();
     expect(r.appearance).toEqual({ circle: 1, line: 1, number: 1 });
   });
 
-  it("the overprint sizes are the read's (the map's own or the event's, K13), not the snapshot settings'", () => {
+  it("the overprint sizes are the read's (the map's own or the event's, K13); the snapshot holds none", () => {
     const s = { ...sheet(), appearance: { circle: 1.2, line: 1, number: 0.9 } };
     const snap = snapshotOf(s);
-    expect(snap.settings.appearance).toEqual(defaultMapAppearance);
     expect(layoutRequestOf(s, snap, geometryOf(s, snap)).appearance).toEqual({ circle: 1.2, line: 1, number: 0.9 });
   });
 
-  it("shared page objects are drawn between the template's objects and the map's own: the read's, or the ones Layout mode shows (K6a)", () => {
+  it("shared page objects are drawn under the map's own: the read's, or the ones Layout mode shows (K6a)", () => {
     const stamp = { id: "stamp", kind: "rectangle" as const, anchor: "page" as const, x: 5, y: 5, width: 20, height: 10, fillMode: "none" as const };
     const s = { ...sheet(), sharedObjects: [{ id: 7, object: stamp, scope: { courses: "all" as const }, paper: "A4-portrait", z: 0, version: "9" }] };
     const snap = snapshotOf(s);
-    expect(layoutRequestOf(s, snap, geometryOf(s, snap)).page.objects).toEqual([templateText, stamp, sheetText]);
+    expect(layoutRequestOf(s, snap, geometryOf(s, snap)).page.objects).toEqual([stamp, own]);
     // The page's own state wins: a body mid-drag, a row removed.
     const moved = { ...stamp, x: 50 };
-    expect(layoutRequestOf(s, snap, geometryOf(s, snap), [moved]).page.objects).toEqual([templateText, moved, sheetText]);
-    expect(layoutRequestOf(s, snap, geometryOf(s, snap), []).page.objects).toEqual([templateText, sheetText]);
+    expect(layoutRequestOf(s, snap, geometryOf(s, snap), [moved]).page.objects).toEqual([moved, own]);
+    expect(layoutRequestOf(s, snap, geometryOf(s, snap), []).page.objects).toEqual([own]);
     // Never part of what a gesture stores.
-    expect(snap.sheetObjects).toEqual([sheetText]);
+    expect(snap.layout.objects).toEqual([own]);
   });
 
-  it("a course sheet's part reaches the layer request (course-layer.md §11, F5); a template has none", () => {
+  it("an older map is drawn as it prints until its first write: its template's objects under the shared ones; written, every object of the map is above them", () => {
+    const stamp = { id: "stamp", kind: "rectangle" as const, anchor: "page" as const, x: 5, y: 5, width: 20, height: 10, fillMode: "none" as const };
+    const snap = snapshotOf(sheet("older"));
+    expect(drawnObjects(snap, [stamp])).toEqual([furniture, stamp, own]);
+    expect(drawnObjects(written(snap), [stamp])).toEqual([stamp, furniture, own]);
+    expect(drawnObjects(snap, [])).toEqual([furniture, own]);
+    const s = sheet("older");
+    expect(layoutRequestOf(s, snap, geometryOf(s, snap), [stamp]).page.objects).toEqual([furniture, stamp, own]);
+  });
+
+  it("a course sheet's part reaches the layer request (course-layer.md §11, F5)", () => {
     const s = sheet();
     const part = { ...s, sheet: { ...s.sheet!, sectionIndex: 1 } };
     expect(layoutRequestOf(part, snapshotOf(part), geometryOf(part, snapshotOf(part))).section).toBe(1);
-    const tpl = sheet("template");
-    expect(layoutRequestOf(tpl, snapshotOf(tpl), geometryOf(tpl, snapshotOf(tpl))).section).toBeUndefined();
   });
 
-  it("what the sheet prints of the controls (K2): every control on All controls, the group on a setter sheet, the course on a course's sheet, nothing said for a template", () => {
+  it("what the sheet prints of the controls (K2): every control on All controls, the group on a setter sheet, the course on a course's sheet", () => {
     const of = (over: object) => {
       const s = sheet();
       const e = { ...s, sheet: { ...s.sheet!, ...over } } as EditorSheet;
@@ -119,24 +189,21 @@ describe("Layout model (docs/course-layout.md §2)", () => {
     expect(of({ kind: "setter", setter: null })).toEqual([]);
     expect(of({ kind: "course" })).toBe("course");
     expect(of({ kind: "course", classSeq: 7 })).toBe("course");
-    const tpl = sheet("template");
-    expect(layoutRequestOf(tpl, snapshotOf(tpl), geometryOf(tpl, snapshotOf(tpl)))).not.toHaveProperty("sites");
   });
 
-  it("controlNames (course-layout.md §8): a setter sheet's override is in the snapshot and the layer request; an all-controls or course sheet or a template never", () => {
+  it("controlNames (course-layout.md §8): a setter sheet's Show names as the read says it, in the snapshot and the layer request; an all-controls or course sheet never", () => {
     const named = (kind: string, on: boolean) => {
       const s = sheet();
-      return { ...s, sheet: { ...s.sheet!, kind, overrides: { ...s.sheet!.overrides, ...(on ? { controlNames: true } : {}) } } } as EditorSheet;
+      // The read's own answer, not the legacy override (which says the opposite here).
+      return { ...s, sheet: { ...s.sheet!, kind, controlNames: on, overrides: { controlNames: !on || undefined } } } as EditorSheet;
     };
-    for (const kind of ["setter"]) {
-      const s = named(kind, true);
-      expect(namesSheet(s)).toBe(true);
-      expect(snapshotOf(s).controlNames).toBe(true);
-      expect(layoutRequestOf(s, snapshotOf(s), geometryOf(s, snapshotOf(s))).controlNames).toBe(true);
-      const off = named(kind, false);
-      expect(snapshotOf(off).controlNames).toBe(false);
-      expect(layoutRequestOf(off, snapshotOf(off), geometryOf(off, snapshotOf(off))).controlNames).toBeUndefined();
-    }
+    const s = named("setter", true);
+    expect(namesSheet(s)).toBe(true);
+    expect(snapshotOf(s).controlNames).toBe(true);
+    expect(layoutRequestOf(s, snapshotOf(s), geometryOf(s, snapshotOf(s))).controlNames).toBe(true);
+    const off = named("setter", false);
+    expect(snapshotOf(off).controlNames).toBe(false);
+    expect(layoutRequestOf(off, snapshotOf(off), geometryOf(off, snapshotOf(off))).controlNames).toBeUndefined();
     expect(namesSheet(named("all_controls", true))).toBe(false);
     expect(snapshotOf(named("all_controls", true)).controlNames).toBe(false);
     const course = named("course", true);
@@ -144,9 +211,6 @@ describe("Layout model (docs/course-layout.md §2)", () => {
     expect(snapshotOf(course).controlNames).toBe(false);
     // A stale snapshot value still draws nothing on a course sheet.
     expect(layoutRequestOf(course, { ...snapshotOf(course), controlNames: true }, geometryOf(course, snapshotOf(course))).controlNames).toBeUndefined();
-    const tpl = sheet("template");
-    expect(namesSheet(tpl)).toBe(false);
-    expect(snapshotOf(tpl).controlNames).toBe(false);
   });
 
   it("the white-out-outside fill mode stays in the inspector although the O tool is gone (D14)", () => {
@@ -172,7 +236,7 @@ describe("Layout model (docs/course-layout.md §2)", () => {
   });
 });
 
-describe("nextSheetName (E-pages: Add a sheet)", () => {
+describe("nextSheetName (a second layout's name)", () => {
   it("numbers after the course's sheets and skips taken names", () => {
     expect(nextSheetName("Blue", ["Blue"])).toBe("Blue 2");
     expect(nextSheetName("Blue", ["Blue", "Blue 2"])).toBe("Blue 3");

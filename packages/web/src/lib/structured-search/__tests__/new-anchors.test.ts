@@ -104,16 +104,16 @@ describe("course anchors", () => {
   });
 
   // E-pages: the Maps page's template and print-status filters live on the Courses page.
-  it("filters by template and print status (the Courses page's overview)", () => {
-    const withMaps = createCourseAnchors(lbl, ["A4 1:10000"]);
+  it("filters by layout and print status (the Courses page's overview)", () => {
+    const withMaps = createCourseAnchors(lbl, ["A4 · Portrait · 1:10000"]);
     const rows = courses.map((c, i) => ({
       ...c,
-      templateNames: i === 0 ? ["A4 1:10000"] : [],
+      layouts: i === 0 ? ["A4 · Portrait · 1:10000"] : [],
       printStatus: (["ready", "noMap", "issues"] as const)[i],
     }));
-    expect(withMaps.find((a) => a.key === "template")!.suggest!("", undefined)).toEqual([{ key: "A4 1:10000", label: "A4 1:10000" }]);
-    const byTemplate = [{ id: "1", anchor: "template", operator: "eq" as const, value: "a4 1:10000" }];
-    expect(applyFilters(rows, byTemplate, withMaps).map((c) => c.id)).toEqual([1]);
+    expect(withMaps.find((a) => a.key === "layout")!.suggest!("", undefined)).toEqual([{ key: "A4 · Portrait · 1:10000", label: "A4 · Portrait · 1:10000" }]);
+    const byLayout = [{ id: "1", anchor: "layout", operator: "eq" as const, value: "a4 · portrait · 1:10000" }];
+    expect(applyFilters(rows, byLayout, withMaps).map((c) => c.id)).toEqual([1]);
     const byStatus = [{ id: "1", anchor: "status", operator: "eq" as const, value: "issues" }];
     expect(applyFilters(rows, byStatus, withMaps).map((c) => c.id)).toEqual([3]);
     // Rows without the overview fields match neither.

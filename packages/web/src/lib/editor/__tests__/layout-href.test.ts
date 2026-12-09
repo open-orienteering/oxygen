@@ -8,11 +8,6 @@ describe("layoutEditorHref", () => {
     expect(layoutEditorHref("my-event", { sheet: 7 }, 3)).toBe("/my-event/course-editor?course=3&mode=layout&sheet=7");
   });
 
-  it("opens a template, previewed with a course when one is given", () => {
-    expect(layoutEditorHref("my-event", { template: 2 })).toBe("/my-event/course-editor?mode=layout&template=2");
-    expect(layoutEditorHref("my-event", { template: 2 }, 5)).toBe("/my-event/course-editor?course=5&mode=layout&template=2");
-  });
-
   it("omits a null course (the all-controls sheet) and encodes the event name", () => {
     expect(layoutEditorHref("vår cup/1", { sheet: 1 }, null)).toBe("/v%C3%A5r%20cup%2F1/course-editor?mode=layout&sheet=1");
   });
@@ -24,8 +19,8 @@ describe("retiredPageHref (E-pages: /maps and /map-templates redirect)", () => {
     expect(retiredPageHref("my-event", "maps", "")).toBe("/my-event/courses");
   });
 
-  it("/map-templates goes to Layout mode, on the template when ?template= names one", () => {
-    expect(retiredPageHref("my-event", "map-templates", "?template=2")).toBe("/my-event/course-editor?mode=layout&template=2");
+  it("/map-templates goes to Layout mode; a ?template= is dropped (K7a: a template is not opened there)", () => {
+    expect(retiredPageHref("my-event", "map-templates", "?template=2")).toBe("/my-event/course-editor?mode=layout");
     expect(retiredPageHref("my-event", "map-templates", "")).toBe("/my-event/course-editor?mode=layout");
     expect(retiredPageHref("my-event", "map-templates", "?template=x")).toBe("/my-event/course-editor?mode=layout");
   });

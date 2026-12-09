@@ -45,8 +45,7 @@ export interface TopBarProps {
   allVariations?: boolean;
   /**
    * Layout mode (K1, docs/course-layout.md §2): the Maps list's toggle and the shown map's name, in place of the
-   * course picker and the view group. `name` is the map's, *Template: <name>* or *No map selected*; `back` the way
-   * out of a template.
+   * course picker and the view group. `name` is the map's, or *No map selected*.
    */
   layout?: {
     listOpen: boolean;
@@ -54,8 +53,7 @@ export interface TopBarProps {
     /** The list's DOM id (`aria-controls`). */
     listId: string;
     name: string;
-    kind: "map" | "template" | "none";
-    back?: { label: string; onBack: () => void } | null;
+    kind: "map" | "none";
   } | null;
   exportState: ExportState;
   onExportError: (message: string) => void;
@@ -118,12 +116,6 @@ export function TopBar(p: TopBarProps) {
             className={`max-w-[16rem] truncate text-xs ${p.layout.kind === "none" ? "text-slate-400" : "font-medium text-slate-800"}`}>
             {p.layout.name}
           </span>
-          {p.layout.back && (
-            <button type="button" data-testid="editor-layout-template-back" onClick={p.layout.back.onBack}
-              className="max-w-[14rem] truncate rounded-md border border-purple-200 px-2 py-1 text-xs text-purple-700 hover:bg-purple-50 cursor-pointer">
-              {p.layout.back.label}
-            </button>
-          )}
           {(p.variants?.length ?? 0) > 0 && (
             <select
               data-testid="editor-view-variant"
