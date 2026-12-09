@@ -8,7 +8,8 @@
  * `club_map_templates` rows read through `pageTemplateOfLegacy`, and the built-ins below.
  */
 import { z } from "zod";
-import { defaultMapFrame, getPaperDimensions } from "./geometry.js";
+import { standardDescriptionSpot } from "./auto-template.js";
+import { defaultMapFrame, getPaperDimensions, type PaperDimensions } from "./geometry.js";
 import {
   courseMapObjectSchema,
   customPaperNeedsSize,
@@ -16,7 +17,9 @@ import {
   paperOrientationSchema,
   paperSizeSchema,
   rectSchema,
+  type CourseMapLayout,
   type CourseMapObject,
+  type MapRect,
   type PaperOrientation,
   type PaperSize,
 } from "./schema.js";
@@ -162,4 +165,93 @@ export function builtinTemplateItems(): ClubTemplateItem[] {
     template: b.template,
     updatedAt: null,
   }));
+}
+
+/** How a template is copied into a layout (`applyPageTemplate`). */
+export interface ApplyPageTemplateOptions {
+  /** Add to what the map has, or replace it (Q5). */
+  mode: "add" | "replace";
+  /**
+   * Where the template's objects go: among the map's own (one map), or back to the caller, who places them once
+   * as shared page objects (all courses: decision 6, "one shared set, not a copy per course").
+   */
+  place: "own" | "shared";
+  /** A fresh object id for each copy: nothing remembers which template an object came from. */
+  newId: () => string;
+}
+
+/** The page of a template or a layout in mm. */
+function pageOf(p: { paper: PaperSize; orientation: PaperOrientation; paperWidthMm?: number; paperHeightMm?: number }): PaperDimensions {
+  const custom = p.paper === "custom" ? { width: p.paperWidthMm ?? 0, height: p.paperHeightMm ?? 0 } : undefined;
+  return getPaperDimensions(p.paper, p.orientation, custom);
+}
+
+/** The standard frame inside the margin; the whole page when the margin leaves none. */
+function standardFrame(page: PaperDimensions, marginMm: number): MapRect {
+  return page.width - marginMm * 2 > 0 && page.height - marginMm * 2 > 0 ? defaultMapFrame(page, marginMm) : { x: 0, y: 0, width: page.width, height: page.height };
+}
+
+/**
+ * A template copied into a map's layout (slice K, K8b; docs/course-layout.md §9 "Loading a template"). Pure:
+ * the caller stores the result and, for `place: "shared"`, makes the shared page objects from `placed`.
+ *
+ * - **Paper**: the template's (Q2; whether a map may change paper is the caller's rule).
+ * - **Margin, frame, block spot** (Q1): the template's where it has them. Where it has none they stay on the
+ *   same paper; on another paper the frame is the standard one inside the margin and the block goes to the
+ *   page's standard spot (as *Recalculate*, `recalculatedLayout`), since the old ones were for another page.
+ * - **The block**: its cell size is the template's when given; whether it is shown is the map's, never a
+ *   template's (Q20).
+ * - **Never touched**: the print scale and the map's own overprint sizes (`appearance`).
+ * - **Objects**: copies with new ids. As the map's own they go *under* the map's own objects (page furniture
+ *   is the background of what a setter added by hand), or alone with `replace`. As a shared set the layout
+ *   gets none of them: `add` keeps the map's own objects and `replace` empties them.
+ */
+export function applyPageTemplate(layout: CourseMapLayout, t: PageTemplate, opts: ApplyPageTemplateOptions): { layout: CourseMapLayout; placed: CourseMapObject[] } {
+  const samePaper = paperKeyOf(layout) === pageTemplatePaperKey(t);
+  const page = pageOf(t);
+  const printMarginMm = t.printMarginMm ?? layout.printMarginMm;
+  const mapFrame = t.mapFrame ?? (samePaper ? layout.mapFrame : standardFrame(page, printMarginMm));
+  const spot = t.description ?? (samePaper ? layout.description : standardDescriptionSpot(page, printMarginMm));
+  const placed = t.objects.map((o) => ({ ...o, id: opts.newId() }));
+  const kept = opts.mode === "add" ? layout.objects : [];
+  const { paperWidthMm: _w, paperHeightMm: _h, ...rest } = layout;
+  return {
+    layout: {
+      ...rest,
+      paper: t.paper,
+      orientation: t.orientation,
+      ...(t.paper === "custom" ? { paperWidthMm: t.paperWidthMm, paperHeightMm: t.paperHeightMm } : {}),
+      printMarginMm,
+      mapFrame,
+      description: { visible: layout.description.visible, x: spot.x, y: spot.y, cellSizeMm: t.description?.cellSizeMm ?? layout.description.cellSizeMm },
+      objects: opts.place === "own" ? [...placed, ...kept] : kept,
+    },
+    placed,
+  };
+}
+
+/**
+ * A map's page as a template (K8b; docs/course-layout.md §9 "Saving a map as a template"): the paper, the
+ * frame, the margin, the block's spot and cell size, and the objects the map draws: the shared page objects
+ * first, then its own, which is the order they are drawn in (Q11). Left out: the print scale, the overprint
+ * sizes and whether the block is shown. An object id that occurs twice (a shared object and an own one may
+ * share one) is made unique; the graphics of images are the caller's to check.
+ */
+export function pageTemplateOfSheet(layout: CourseMapLayout, shared: readonly CourseMapObject[]): PageTemplate {
+  const seen = new Set<string>();
+  const objects = [...shared, ...layout.objects].map((o) => {
+    let id = o.id;
+    for (let n = 2; seen.has(id); n += 1) id = `${o.id}-${n}`;
+    seen.add(id);
+    return id === o.id ? o : { ...o, id };
+  });
+  return {
+    paper: layout.paper,
+    ...(layout.paper === "custom" ? { paperWidthMm: layout.paperWidthMm, paperHeightMm: layout.paperHeightMm } : {}),
+    orientation: layout.orientation,
+    objects,
+    description: { x: layout.description.x, y: layout.description.y, cellSizeMm: layout.description.cellSizeMm },
+    mapFrame: layout.mapFrame,
+    printMarginMm: layout.printMarginMm,
+  };
 }

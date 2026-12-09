@@ -13,9 +13,20 @@ import { z } from "zod";
 import * as course from "../course/index.js";
 import { type StoredCourseObject, objectsInScope } from "../course/objects.js";
 import { rowKind } from "../course/sequence.js";
-import { type LayoutControlSource, type LayoutTemplateSource, centerOfControls, layoutControlsFromCourseControls, layoutCourseEnds, layoutCrossings, layoutTemplateSource } from "./resolve-layout.js";
+import {
+  type LayoutControlSource,
+  type LayoutTemplateSource,
+  centerOfControls,
+  layoutControlsFromCourseControls,
+  layoutCourseEnds,
+  layoutCrossings,
+  layoutTemplateSource,
+  resolveMapLayout,
+  storedLayoutOf,
+} from "./resolve-layout.js";
 import { type ResolveSheetInput, type SheetInput, allVariationNumbers, resolveSheet } from "./resolve-sheet.js";
 import {
+  type CourseMapLayout,
   type CourseMapObject,
   type CourseMapOverrides,
   type EventOverprint,
@@ -116,6 +127,19 @@ export function layoutSourceOfRow(row: Pick<PrintMapRow, "name" | "kind" | "prop
   }
   if (!row.template) throw new Error(`Map "${row.name}" has no template`);
   return { template: row.template, overrides: courseMapOverridesSchema.parse(row.overrides), objects: mapObjectsSchema.parse(row.objects) };
+}
+
+/**
+ * A row's layout as a map's own (slice K, K8b; docs/course-layout.md §9 "Loading a template"): a flat row's
+ * stored layout; a legacy row's resolved document (its template with the row's overrides, the template's
+ * objects and then the row's own) as `storedLayoutOf` keeps it. Stored on the row it makes the row flat, and the
+ * row prints the sheet it printed before, except that a template's objects are then the map's own and so are
+ * drawn above the shared page objects, not below them. A legacy row without a template throws. A setter map's
+ * Show names is not in a layout: the caller carries `overrides.controlNames` to `props` (as `saveLayout` does).
+ */
+export function ownLayoutOfRow(row: Pick<PrintMapRow, "name" | "kind" | "props" | "overrides" | "objects" | "layout" | "template">): CourseMapLayout {
+  if (isFlatRow(row)) return courseMapLayoutSchema.parse(row.layout);
+  return storedLayoutOf(resolveMapLayout({ kind: row.kind, ...layoutSourceOfRow(row) }).document);
 }
 
 /** A `page_objects` row as the sheets read it (K5a; docs/course-maps.md "Shared page objects"): the scope's courses are uuids. */

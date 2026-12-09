@@ -1,7 +1,12 @@
 import { describe, expect, it } from "vitest";
 import {
+  applyPageTemplate,
   BUILTIN_PAGE_TEMPLATES,
+  courseMapLayoutSchema,
   courseMapObjectPageBounds,
+  defaultMapAppearance,
+  pageTemplateOfSheet,
+  type CourseMapLayout,
   getPaperDimensions,
   pageTemplateOfLegacy,
   pageTemplatePaperKey,
@@ -158,5 +163,138 @@ describe("the built-in templates (`BUILTIN_PAGE_TEMPLATES`, Q7, K8a)", () => {
       expect(d.y, b.id).toBeGreaterThanOrEqual(f.y);
       expect(d.x, b.id).toBeLessThan(f.x + f.width);
     }
+  });
+});
+
+// Slice K, K8b (docs/course-layout.md §9 "Loading a template", "Saving a map as a template"; research 11 §2
+// decisions 4 to 6, §7 Q1, Q2, Q5, Q20): a template copied into a map's layout, and a map's page as a template.
+
+describe("a template copied into a layout (`applyPageTemplate`, K8b)", () => {
+  const own = text("own", 30, 30);
+  const layout = (over: Partial<CourseMapLayout> = {}): CourseMapLayout => ({
+    paper: "A4", orientation: "portrait", printScale: 7500, printMarginMm: 3,
+    mapFrame: { x: 3, y: 3, width: 204, height: 291 },
+    description: { visible: false, x: 150, y: 7, cellSizeMm: 5 },
+    objects: [own],
+    ...over,
+  });
+  const ids = () => { let n = 0; return () => `new-${++n}`; };
+  const furniture: PageTemplate = { paper: "A4", orientation: "portrait", objects: [text("t1"), text("t2", 100, 10)] };
+  const whole: PageTemplate = { ...furniture, description: { x: 160, y: 22, cellSizeMm: 7 }, mapFrame: frame, printMarginMm: 5 };
+
+  it("add, as the map's own: the template's objects under the map's own, each with a new id, their bodies unchanged", () => {
+    const { layout: out, placed } = applyPageTemplate(layout(), furniture, { mode: "add", place: "own", newId: ids() });
+    expect(out.objects.map((o) => o.id)).toEqual(["new-1", "new-2", "own"]);
+    expect(out.objects[0]).toEqual({ ...furniture.objects[0], id: "new-1" });
+    expect(placed).toEqual(out.objects.slice(0, 2));
+    // Loading the same template again adds a second copy: nothing remembers where an object came from (Q5).
+    const again = applyPageTemplate(out, furniture, { mode: "add", place: "own", newId: () => "x" + out.objects.length });
+    expect(again.layout.objects).toHaveLength(5);
+  });
+
+  it("replace, as the map's own: the template's objects alone", () => {
+    const { layout: out } = applyPageTemplate(layout(), furniture, { mode: "replace", place: "own", newId: ids() });
+    expect(out.objects.map((o) => o.id)).toEqual(["new-1", "new-2"]);
+  });
+
+  it("as a shared set: the layout gets none of the objects (add keeps its own, replace empties them); they are handed back", () => {
+    const add = applyPageTemplate(layout(), furniture, { mode: "add", place: "shared", newId: ids() });
+    expect(add.layout.objects).toEqual([own]);
+    expect(add.placed.map((o) => o.id)).toEqual(["new-1", "new-2"]);
+    const replace = applyPageTemplate(layout(), furniture, { mode: "replace", place: "shared", newId: ids() });
+    expect(replace.layout.objects).toEqual([]);
+    expect(replace.placed).toHaveLength(2);
+  });
+
+  it("a template without frame, margin and spot leaves them alone on the same paper (Q1)", () => {
+    const before = layout();
+    const { layout: out } = applyPageTemplate(before, furniture, { mode: "add", place: "own", newId: ids() });
+    expect({ ...out, objects: [] }).toEqual({ ...before, objects: [] });
+  });
+
+  it("a template's frame, margin and spot are the map's after the load; the block stays hidden or shown as it was (Q20)", () => {
+    for (const visible of [false, true]) {
+      const { layout: out } = applyPageTemplate(layout({ description: { visible, x: 150, y: 7, cellSizeMm: 5 } }), whole, { mode: "add", place: "own", newId: ids() });
+      expect(out.mapFrame).toEqual(frame);
+      expect(out.printMarginMm).toBe(5);
+      expect(out.description).toEqual({ visible, x: 160, y: 22, cellSizeMm: 7 });
+    }
+    // A spot without a cell size keeps the map's.
+    const spot = applyPageTemplate(layout(), { ...furniture, description: { x: 1, y: 2 } }, { mode: "add", place: "own", newId: ids() }).layout;
+    expect(spot.description).toEqual({ visible: false, x: 1, y: 2, cellSizeMm: 5 });
+  });
+
+  it("never touches the scale or the map's own overprint sizes", () => {
+    const sized = layout({ appearance: { ...defaultMapAppearance, circleRadiusMm: 3 } });
+    const { layout: out } = applyPageTemplate(sized, { ...whole, paper: "A3", orientation: "landscape" }, { mode: "replace", place: "own", newId: ids() });
+    expect(out.printScale).toBe(7500);
+    expect(out.appearance).toEqual(sized.appearance);
+    expect(applyPageTemplate(layout(), whole, { mode: "add", place: "own", newId: ids() }).layout).not.toHaveProperty("appearance");
+  });
+
+  it("another paper: the map takes the template's paper (Q2); without a frame and a spot they are the standard ones of the new page", () => {
+    const { layout: out } = applyPageTemplate(layout(), { ...furniture, paper: "A3", orientation: "landscape" }, { mode: "add", place: "own", newId: ids() });
+    expect(out).toMatchObject({ paper: "A3", orientation: "landscape", printMarginMm: 3 });
+    expect(out.mapFrame).toEqual({ x: 3, y: 3, width: 414, height: 291 });
+    // The standard spot: top right inside the margin; the size and the visibility are the map's.
+    expect(out.description).toEqual({ visible: false, x: 420 - 3 - 48, y: 7, cellSizeMm: 5 });
+    // With its own frame and spot those apply.
+    const framed = applyPageTemplate(layout(), { ...whole, paper: "A3", orientation: "landscape" }, { mode: "add", place: "own", newId: ids() }).layout;
+    expect(framed.mapFrame).toEqual(frame);
+    expect(framed.description).toMatchObject({ x: 160, y: 22 });
+  });
+
+  it("a custom paper carries its sizes in and out; a margin that leaves no page gives a frame on the whole page, never a throw", () => {
+    const custom: PageTemplate = { ...furniture, paper: "custom", paperWidthMm: 300, paperHeightMm: 500 };
+    const to = applyPageTemplate(layout(), custom, { mode: "add", place: "own", newId: ids() }).layout;
+    expect(to).toMatchObject({ paper: "custom", paperWidthMm: 300, paperHeightMm: 500 });
+    expect(to.mapFrame).toEqual({ x: 3, y: 3, width: 294, height: 494 });
+    const back = applyPageTemplate(to, furniture, { mode: "add", place: "own", newId: ids() }).layout;
+    expect(back).not.toHaveProperty("paperWidthMm");
+    expect(back).not.toHaveProperty("paperHeightMm");
+    const tiny = applyPageTemplate(layout(), { ...furniture, paper: "custom", paperWidthMm: 40, paperHeightMm: 40, printMarginMm: 30 }, { mode: "add", place: "own", newId: ids() }).layout;
+    expect(tiny.mapFrame).toEqual({ x: 0, y: 0, width: 40, height: 40 });
+  });
+
+  it("the result is a layout the schema takes, for every built-in onto every paper", () => {
+    for (const b of BUILTIN_PAGE_TEMPLATES) {
+      for (const start of [layout(), layout({ paper: "A3", orientation: "landscape", mapFrame: { x: 3, y: 3, width: 414, height: 291 } })]) {
+        const { layout: out } = applyPageTemplate(start, b.template, { mode: "replace", place: "own", newId: ids() });
+        expect(courseMapLayoutSchema.parse(out), b.id).toEqual(out);
+      }
+    }
+  });
+});
+
+describe("a map's page as a template (`pageTemplateOfSheet`, K8b)", () => {
+  const layout: CourseMapLayout = {
+    paper: "A4", orientation: "landscape", printScale: 7500, printMarginMm: 4,
+    mapFrame: { x: 4, y: 16, width: 289, height: 190 },
+    description: { visible: false, x: 240, y: 18, cellSizeMm: 5 },
+    appearance: { ...defaultMapAppearance, circleRadiusMm: 3 },
+    objects: [text("own"), text("b")],
+  };
+
+  it("keeps the paper, the frame, the margin and the block's spot and size; drops the scale, the sizes and whether the block is shown", () => {
+    const t = pageTemplateOfSheet(layout, []);
+    expect(t).toEqual({
+      paper: "A4", orientation: "landscape", objects: layout.objects,
+      description: { x: 240, y: 18, cellSizeMm: 5 }, mapFrame: layout.mapFrame, printMarginMm: 4,
+    });
+    expect(pageTemplateSchema.parse(t)).toEqual(t);
+  });
+
+  it("the shared objects the map draws go in under its own, as they are drawn (Q11); an id used twice is made unique", () => {
+    const t = pageTemplateOfSheet(layout, [text("s1"), text("own", 50, 50)]);
+    expect(t.objects.map((o) => o.id)).toEqual(["s1", "own", "own-2", "b"]);
+    expect(t.objects[1]).toMatchObject({ x: 50, y: 50 });
+    expect(new Set(t.objects.map((o) => o.id)).size).toBe(4);
+  });
+
+  it("a custom paper keeps its sizes; a template saved and loaded onto its own map changes nothing but the ids", () => {
+    const custom: CourseMapLayout = { ...layout, paper: "custom", paperWidthMm: 300, paperHeightMm: 200 };
+    expect(pageTemplateOfSheet(custom, [])).toMatchObject({ paper: "custom", paperWidthMm: 300, paperHeightMm: 200 });
+    const round = applyPageTemplate(layout, pageTemplateOfSheet(layout, []), { mode: "replace", place: "own", newId: (() => { let n = 0; return () => `n${++n}`; })() }).layout;
+    expect({ ...round, objects: round.objects.map((o) => ({ ...o, id: "" })) }).toEqual({ ...layout, objects: layout.objects.map((o) => ({ ...o, id: "" })) });
   });
 });

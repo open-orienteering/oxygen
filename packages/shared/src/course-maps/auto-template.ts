@@ -64,6 +64,11 @@ export function pickAutoTemplate(candidates: readonly AutoCandidate[]): string |
   return best?.id ?? null;
 }
 
+/** The control description's standard spot on a page: top right inside the margin (the room is the block's width at 6 mm cells). */
+export function standardDescriptionSpot(paper: PaperDimensions, marginMm: number): { x: number; y: number } {
+  return { x: Math.max(marginMm, paper.width - marginMm - 48), y: marginMm + 4 };
+}
+
 /** A new template's settings: the frame inside the margin, the block top right (as the Map templates page creates one). */
 export function defaultTemplateSettings(
   paper: PaperDimensions,
@@ -73,7 +78,7 @@ export function defaultTemplateSettings(
   return {
     printMarginMm: marginMm,
     mapFrame: defaultMapFrame(paper, marginMm),
-    description: { visible: true, x: Math.max(marginMm, paper.width - marginMm - 48), y: marginMm + 4, cellSizeMm: 6 },
+    description: { visible: true, ...standardDescriptionSpot(paper, marginMm), cellSizeMm: 6 },
     appearance,
   };
 }
