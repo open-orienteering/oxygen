@@ -1,5 +1,6 @@
 import { describe, expect, it } from "vitest";
 import { courseSymbols } from "../symbols.js";
+import { getSymbolLibrary } from "../../symbol-library/index.js";
 import { arcPath, circleWithGaps } from "../arcs.js";
 import { courseColourStack } from "../colour-stack.js";
 import { paletteStack } from "../../symbol-library/palette.js";
@@ -28,6 +29,30 @@ describe("courseSymbols (course-layer.md §3.1)", () => {
     expect((s.symbols[s.idx.markedRoute] as LineSymbol).main!.colour).toBe(index.get("purple-upper"));
     expect((s.symbols[s.idx.whiteout] as { fill?: number }).fill).toBe(index.get("white-upper"));
     expect((s.symbols[s.idx.start] as PointSymbol).orientation).toBe("object");
+  });
+
+  // K13 (course-layout.md §10 "The default"): the default sizes checked against the IOF documents on 2026-12-09.
+  // ISOM 2017-2 (adjusted January 2019) §3.7: "The dimensions of the course planning symbols are specified in mm at
+  // the printed scale of 1:15 000. For larger map scales the symbols shall be enlarged proportionally (to 150% for
+  // 1:10 000, to 300% for 1:5 000)"; §2.9.1 says the same of an enlarged map. ISSprOM 2019-2 §4.7: "… at the printed
+  // scale of 1:4 000 … (to 133% for 1:3 000)". The millimetres are the documents' figure labels (701 side, 703 and
+  // 706 centre-line diameters, 705 width) and text (703 footprint 75 m / 24 m, 704 "Arial, 4.0 mm").
+  it.each([
+    ["ISOM2017-2", 15000, { side: 6.0, circle: 5.0, finish: 6.0, line: 0.35, digit: 4.0 }, [15000, 10000, 7500, 5000]],
+    ["ISSprOM2019-2", 4000, { side: 7.0, circle: 6.0, finish: 7.0, line: 0.35, digit: 4.0 }, [4000, 3000]],
+  ] as const)("the default sizes are the IOF documents', enlarged with the map: %s", (libraryId, reference, mm, scales) => {
+    expect(getSymbolLibrary(libraryId).referenceScale).toBe(reference);
+    const { index } = stack(libraryId);
+    // Within half a micrometre: the symbols are built in whole micrometres.
+    for (const scale of scales) {
+      const f = reference / scale;
+      const s = courseSymbols({ libraryId, documentFactor: f }, index, {});
+      expect(s.circleRadiusUm, `703 at 1:${scale}`).toBeCloseTo((mm.circle * 1000 * f) / 2, 0);
+      expect(s.finishRadiusUm, `706 at 1:${scale}`).toBeCloseTo((mm.finish * 1000 * f) / 2, 0);
+      expect(s.startRadiusUm, `701 at 1:${scale}`).toBeCloseTo((mm.side * 1000 * f) / Math.sqrt(3), -1);
+      expect(s.lineWidthUm, `705 at 1:${scale}`).toBeCloseTo(mm.line * 1000 * f, 0);
+      expect(s.digitHeightUm, `704 at 1:${scale}`).toBeCloseTo(mm.digit * 1000 * f, 0);
+    }
   });
 
   it("scales by the document factor (ISOM at 1:10 000 → 7.5 mm circles)", () => {
