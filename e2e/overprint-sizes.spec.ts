@@ -10,6 +10,7 @@ import { reseed } from "./helpers/reseed";
 import { cleanup, editorReady, nameIdOf, openEditor, select, toolShapes, trpcCall } from "./helpers/editor";
 import { desktopOnly, entryOfSheet, rootCourses, twoControlCourse } from "./helpers/course-editor-spec";
 import { trpcProcedures, waitForTrpc } from "./helpers/trpc";
+import { insertTemplate, dropTemplate } from "./helpers/legacy-map";
 
 test.beforeAll(reseed);
 
@@ -20,7 +21,7 @@ const settingsOf = (circleRadiusMm: number) => ({
   appearance: { purple: "#a626ff", circleRadiusMm, lineWidthMm: 0.35, numberHeightMm: 4 },
 });
 const templateOf = (name: string, circleRadiusMm: number) =>
-  trpcCall<{ seq: number }>("mapTemplate.create", { name: `${name} ${Date.now() % 100000}`, paper: "A4", orientation: "portrait", printScale: 10000, objects: [], settings: settingsOf(circleRadiusMm) });
+  insertTemplate({ name: `${name} ${Date.now() % 100000}`, paper: "A4", orientation: "portrait", printScale: 10000, objects: [], settings: settingsOf(circleRadiusMm) });
 
 /** The sizes the sheet's print job says (`maps=<seq>`). */
 async function printedSizes(page: Page, nameId: string, sheet: number): Promise<unknown> {
@@ -116,7 +117,7 @@ test.describe("K13: the event's overprint sizes", () => {
     } finally {
       await cleanup("course.setOverprint", { overprint: {} });
       await cleanup("courseMap.delete", { id: sheet });
-      await cleanup("mapTemplate.delete", { id: template.seq });
+      await dropTemplate(template.seq);
     }
   });
 
@@ -173,8 +174,8 @@ test.describe("K13: the event's overprint sizes", () => {
     } finally {
       await cleanup("course.setOverprint", { overprint: {} });
       for (const seq of made) await cleanup("courseMap.delete", { id: seq });
-      await cleanup("mapTemplate.delete", { id: plain.seq });
-      await cleanup("mapTemplate.delete", { id: own.seq });
+      await dropTemplate(plain.seq);
+      await dropTemplate(own.seq);
     }
   });
 

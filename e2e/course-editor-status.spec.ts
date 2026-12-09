@@ -13,6 +13,7 @@ import { reseed } from "./helpers/reseed";
 import { analysePdf, arm, cleanup, clickMap, controlRows, desktopContext, drag, editorReady, emptyPoint, freezeExternalPoll, nameIdOf, openEditor, pageToPaperOf, place, probeTemplate, regularCodes, select, selectCompetition, selectedCode, site, sitePoint, toPage, trpcCall, newCourse, statsRow, type Frame } from "./helpers/editor";
 import { isTrpcResponse, waitForTrpc } from "./helpers/trpc";
 import { type Pt, desktopOnly, act, appendClear, dropSelection, dragTarget } from "./helpers/course-editor-spec";
+import { dropTemplate } from "./helpers/legacy-map";
 
 test.beforeAll(async () => {
   await reseed();
@@ -207,7 +208,7 @@ test.describe("conflicts (two contexts)", () => {
     } finally {
       await b.close();
       await cleanup("courseMap.delete", { id: sheet.seq });
-      await cleanup("mapTemplate.delete", { id: template.seq });
+      await dropTemplate(template.seq);
     }
   });
 });

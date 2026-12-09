@@ -13,6 +13,7 @@ import { reseed } from "./helpers/reseed";
 import { analysePdf, arm, canvasInCircle, cleanup, clickMap, clickTab, controlRows, coveredBy, drag, editorReady, emptyPoint, ensureCoursesAndMap, labelOf, legMidpoint, legPieces, nameIdOf, openEditor, place, placeOneShot, probeTemplate, regularCodes, select, selectCompetition, selectedCode, selectedPosition, siteCuts, site, sitePoint, sites, toolShapes, toPage, toPaper, trpcCall, viewCentre, viewSettled, newCourse, mapScale, statsRow, sheetBoxes, type Site } from "./helpers/editor";
 import { waitForTrpc } from "./helpers/trpc";
 import { type Pt, desktopOnly, courseIdByName, act, appendClear, dropSelection, dragNumber, dragTarget, selectLeg, twoControlCourse } from "./helpers/course-editor-spec";
+import { dropTemplate } from "./helpers/legacy-map";
 
 test.beforeAll(async () => {
   await reseed();
@@ -640,7 +641,7 @@ test.describe("Course mode descriptions (§4)", () => {
       expect(rows[at + 1]).toMatchObject({ kind: "special", symbolKey: "13.1", lengthM: 60 });
       expect(rows.at(-1)).toMatchObject({ kind: "finish", symbolKey: "14.1" });
     } finally {
-      await cleanup("mapTemplate.delete", { id: template.seq });
+      await dropTemplate(template.seq);
     }
 
     // Ctrl+Z: one entry back — the special is after the start again; the variant stays.

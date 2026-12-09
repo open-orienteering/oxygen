@@ -10,6 +10,7 @@ import { reseed } from "./helpers/reseed";
 import { canvasColourAt, cleanup, clickMap, drag, editorReady, nameIdOf, openEditor, pageToPaperOf, toPage, trpcCall, viewSettled, type Frame } from "./helpers/editor";
 import { trpcProcedures, waitForTrpc } from "./helpers/trpc";
 import { type Pt, desktopOnly, entryOfSheet, listRows, rootCourses } from "./helpers/course-editor-spec";
+import { insertTemplate, insertLegacySheet, dropTemplate } from "./helpers/legacy-map";
 
 test.beforeAll(async () => {
   await reseed();
@@ -92,16 +93,18 @@ async function fixture(ownOnA: Rect[] = [], onA4Template: Rect[] = []) {
   expect(courses.length, "three courses in the fixture event").toBeGreaterThanOrEqual(3);
   const [a, b, c] = courses;
   const stampName = `K6a ${Date.now() % 100000}`;
-  const a4 = await trpcCall<{ seq: number }>("mapTemplate.create", {
+  const a4 = await insertTemplate({
     name: `${stampName} A4`, paper: "A4", orientation: "portrait", printScale: 10000, objects: onA4Template,
     settings: { printMarginMm: 5, mapFrame: frame, description: { visible: false, x: 150, y: 12, cellSizeMm: 6 }, appearance: { purple: "#a626ff", circleRadiusMm: 2.5, lineWidthMm: 0.35, numberHeightMm: 4 } },
   });
-  const a3 = await trpcCall<{ seq: number }>("mapTemplate.create", {
+  const a3 = await insertTemplate({
     name: `${stampName} A3`, paper: "A3", orientation: "portrait", printScale: 10000, objects: [],
     settings: { printMarginMm: 5, mapFrame: { x: 10, y: 40, width: 277, height: 370 }, description: { visible: false, x: 150, y: 12, cellSizeMm: 6 }, appearance: { purple: "#a626ff", circleRadiusMm: 2.5, lineWidthMm: 0.35, numberHeightMm: 4 } },
   });
+  // Older maps, read from their template (rows as they were made before K7b), written as rows: the tests that
+  // need a map with its own layout store it first (`storeLayout`), as Layout mode's first write does.
   const map = async (courseId: number, templateId: number, name: string, objects: Rect[] = []) =>
-    (await trpcCall<{ seq: number }>("courseMap.create", { kind: "course", courseId, templateId, name, overrides: {}, objects })).seq;
+    (await insertLegacySheet({ courseId, templateId, name, objects })).seq;
   const sheet = { a: await map(a.id, a4.seq, `${stampName} A`, ownOnA), b: await map(b.id, a4.seq, `${stampName} B`), c: await map(c.id, a3.seq, `${stampName} C`) };
   const scope = { courses: [a.id, b.id, c.id] };
   return {
@@ -109,8 +112,8 @@ async function fixture(ownOnA: Rect[] = [], onA4Template: Rect[] = []) {
     drop: async () => {
       for (const o of await sharedList().catch(() => [])) await cleanup("pageObject.remove", { id: o.id });
       for (const seq of Object.values(sheet)) await cleanup("courseMap.delete", { id: seq });
-      await cleanup("mapTemplate.delete", { id: a4.seq });
-      await cleanup("mapTemplate.delete", { id: a3.seq });
+      await dropTemplate(a4.seq);
+      await dropTemplate(a3.seq);
     },
   };
 }
@@ -757,7 +760,7 @@ test.describe("K6b: Drawn with on a page object", () => {
     const onTemplate: Rect = { ...other, id: "k6-template", x: 160 };
     const onAll: Rect = { ...stamp, id: "k6-all" };
     const f = await fixture([stamp], [onTemplate]);
-    const all = await trpcCall<{ seq: number }>("courseMap.create", { kind: "all_controls", templateId: f.templates.a4, overrides: {}, objects: [onAll] });
+    const all = await insertLegacySheet({ kind: "all_controls", templateId: f.templates.a4, objects: [onAll] });
     try {
       // K7a: no template view. On an older map the template's object is listed as the map's own, with the boxes.
       // Sharing it stores the map's whole layout first (the older columns are never written), then shares on

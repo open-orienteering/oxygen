@@ -16,6 +16,7 @@ import { migrateLegacySheetObjects } from "./helpers/legacy-objects";
 import { clearSheetTemplate, markOldClassRow } from "./helpers/old-class-row";
 import { trpcProcedures, waitForTrpc } from "./helpers/trpc";
 import { type Pt, desktopOnly, courseIdByName, entry, entryOfSheet, listRows, rootCourses } from "./helpers/course-editor-spec";
+import { insertTemplate, insertLegacySheet, dropTemplate } from "./helpers/legacy-map";
 
 test.beforeAll(async () => {
   await reseed();
@@ -27,17 +28,22 @@ test.describe("Course editor layout (docs/course-layout.md)", () => {
   desktopOnly();
   const frame: Frame = { x: 10, y: 40, width: 190, height: 247 };
 
-  /** A template with `frame` and a sheet on it for the first imported course, as the Maps page would make them. */
-  async function sheetFixture(name: string): Promise<{ template: { seq: number }; sheet: { seq: number }; drop: () => Promise<void> }> {
+  /**
+   * A template with `frame` and a map on its page for the first imported course. `older`: the map is an older
+   * one, read from the template (a row as they were made before K7b), written as a row since no procedure makes one.
+   */
+  async function sheetFixture(name: string, older = false): Promise<{ template: { seq: number }; sheet: { seq: number }; drop: () => Promise<void> }> {
     const courses = await trpcCall<{ id: number }[]>("course.list", undefined, false);
     expect(courses.length).toBeGreaterThan(0);
     const template = await probeTemplate(name, frame, 5);
-    const sheet = await trpcCall<{ seq: number }>("courseMap.create", { kind: "course", courseId: courses[0].id, templateId: template.seq, overrides: {}, objects: [] });
+    const sheet = older
+      ? await insertLegacySheet({ courseId: courses[0].id, templateId: template.seq })
+      : await trpcCall<{ seq: number }>("courseMap.create", { kind: "course", courseId: courses[0].id, templateId: template.seq, overrides: {}, objects: [] });
     return {
       template, sheet,
       drop: async () => {
         await cleanup("courseMap.delete", { id: sheet.seq });
-        await cleanup("mapTemplate.delete", { id: template.seq });
+        await dropTemplate(template.seq);
       },
     };
   }
@@ -45,7 +51,7 @@ test.describe("Course editor layout (docs/course-layout.md)", () => {
   test("a sheet from the Courses page: page text drawn as printed, align map saves the window centre, undo, one A4 page", async ({ page }) => {
     await openEditor(page);
     const nameId = nameIdOf(page);
-    const { template, sheet, drop } = await sheetFixture("Layout");
+    const { template, sheet, drop } = await sheetFixture("Layout", true);
     try {
       // The Courses page's Edit layout opens the course's first sheet in Layout mode (E-pages); the /maps link redirects there.
       const courseId = (await trpcCall<{ courseId: number | null; seq: number }[]>("courseMap.list", undefined, false)).find((m) => m.seq === sheet.seq)!.courseId!;
@@ -190,11 +196,11 @@ test.describe("Course editor layout (docs/course-layout.md)", () => {
     type Rect = { id: string; anchor: "page"; kind: "rectangle"; x: number; y: number; width: number; height: number; fillMode: string; fill?: string };
     const furniture: Rect = { id: "k7-furniture", anchor: "page", kind: "rectangle", x: 30, y: 12, width: 40, height: 16, fillMode: "solid", fill: "#00a000" };
     const common: Rect = { id: "k7-shared", anchor: "page", kind: "rectangle", x: 120, y: 12, width: 30, height: 16, fillMode: "none" };
-    const template = await trpcCall<{ seq: number }>("mapTemplate.create", {
+    const template = await insertTemplate({
       name: `K7a ${Date.now() % 100000}`, paper: "A4", orientation: "portrait", printScale: 10000, objects: [furniture],
       settings: { printMarginMm: 5, mapFrame: frame, description: { visible: false, x: 150, y: 12, cellSizeMm: 6 }, appearance: { purple: "#a626ff", circleRadiusMm: 2.5, lineWidthMm: 0.35, numberHeightMm: 4 } },
     });
-    const sheet = await trpcCall<{ seq: number }>("courseMap.create", { kind: "course", courseId: course.id, templateId: template.seq, name: "K7a older map", overrides: {}, objects: [] });
+    const sheet = await insertLegacySheet({ courseId: course.id, templateId: template.seq, name: "K7a older map" });
     const shared = await trpcCall<{ id: number }>("pageObject.create", { map: sheet.seq, object: common, scope: { courses: [course.id] } });
     type Row = { templateId: number | null; overrides: unknown; objects: unknown; layout: { objects: Rect[]; orientation: string } | null };
     const row = () => trpcCall<Row>("courseMap.get", { seq: sheet.seq }, false);
@@ -289,7 +295,7 @@ test.describe("Course editor layout (docs/course-layout.md)", () => {
     } finally {
       await cleanup("pageObject.remove", { id: shared.id });
       await cleanup("courseMap.delete", { id: sheet.seq });
-      await cleanup("mapTemplate.delete", { id: template.seq });
+      await dropTemplate(template.seq);
     }
   });
 
@@ -654,7 +660,7 @@ test.describe("Course editor layout (docs/course-layout.md)", () => {
       kind: "course", courseId: courses[0].id, templateId: template.seq, overrides: {},
       objects: [{ id: "j12-r", anchor: "page", kind: "rectangle", x: 120, y: 10, width: 20, height: 10, fillMode: "whiteout" }],
     });
-    const drop = async () => { await cleanup("courseMap.delete", { id: sheet.seq }); await cleanup("mapTemplate.delete", { id: template.seq }); };
+    const drop = async () => { await cleanup("courseMap.delete", { id: sheet.seq }); await dropTemplate(template.seq); };
     const objects = () => ownObjectsOf<Record<string, number | string>>(sheet.seq);
     try {
       await page.goto(`/${nameId}/course-editor?mode=layout&sheet=${sheet.seq}`);
@@ -954,7 +960,7 @@ test.describe("P7: a white-out outside crossing the frame hides only what is out
       for (const id of ids) await cleanup("courseObject.delete", { id });
       await cleanup("courseMap.delete", { id: sheet.seq });
       await cleanup("courseMap.delete", { id: sheet2.seq });
-      await cleanup("mapTemplate.delete", { id: template.seq });
+      await dropTemplate(template.seq);
     }
   });
 });
@@ -1214,7 +1220,7 @@ test.describe("F12: a legacy map-anchored white-out is a course object (docs/cou
     } finally {
       for (const id of moved) await cleanup("courseObject.delete", { id });
       await cleanup("courseMap.delete", { id: sheet.seq });
-      await cleanup("mapTemplate.delete", { id: template.seq });
+      await dropTemplate(template.seq);
     }
   });
 });
@@ -1245,7 +1251,7 @@ async function fixture() {
     drop: async () => {
       for (const r of await listRows()) if (r.kind === "setter") await cleanup("courseMap.delete", { id: r.seq });
       for (const seq of made) await cleanup("courseMap.delete", { id: seq });
-      await cleanup("mapTemplate.delete", { id: template.seq });
+      await dropTemplate(template.seq);
     },
   };
 }
@@ -1750,7 +1756,7 @@ test.describe("K3: docked rail and panel", () => {
     await openEditor(page);
     const nameId = nameIdOf(page);
     const [a] = await rootCourses();
-    const template = await trpcCall<{ seq: number }>("mapTemplate.create", {
+    const template = await insertTemplate({
       name: `K3 landscape ${Date.now() % 100000}`, paper: "A4", orientation: "landscape", printScale: 10000, objects: [],
       settings: {
         printMarginMm: 5, mapFrame: { x: 8, y: 8, width: 281, height: 194 }, description: { visible: false, x: 150, y: 12, cellSizeMm: 6 },
@@ -1808,7 +1814,7 @@ test.describe("K3: docked rail and panel", () => {
       expect(await handle.evaluate((el) => el.isConnected)).toBe(true);
     } finally {
       await cleanup("courseMap.delete", { id: sheet.seq });
-      await cleanup("mapTemplate.delete", { id: template.seq });
+      await dropTemplate(template.seq);
     }
   });
 

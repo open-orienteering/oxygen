@@ -13,6 +13,7 @@ import { canvasInCircle, cleanup, clickMap, controlRows, coveredBy, drag, dragHo
 import { touchEnd, touchMove, touchStart, touchTap } from "./helpers/touch";
 import { trpcProcedures, waitForTrpc } from "./helpers/trpc";
 import { type Pt, desktopOnly, appendClear, dropSelection, dragTarget, legClickPoint, selectLeg, twoControlCourse } from "./helpers/course-editor-spec";
+import { dropTemplate } from "./helpers/legacy-map";
 
 test.beforeAll(async () => {
   await reseed();
@@ -270,7 +271,7 @@ test.describe("F3: legs — styles, bends, corridors (docs/course-editor.md §6.
       expect((await printed(page, nameId, `maps=${sheet.seq}`)).pages).toBe(1);
     } finally {
       await cleanup("courseMap.delete", { id: sheet.seq });
-      await cleanup("mapTemplate.delete", { id: template.seq });
+      await dropTemplate(template.seq);
     }
   });
 
@@ -504,7 +505,7 @@ test.describe("F3: legs — styles, bends, corridors (docs/course-editor.md §6.
       await expect(page.getByTestId("editor-leg-corridor-remove")).toBeVisible({ timeout: 15000 });
     } finally {
       await cleanup("courseMap.delete", { id: sheet.seq });
-      await cleanup("mapTemplate.delete", { id: template.seq });
+      await dropTemplate(template.seq);
     }
   });
 
@@ -1009,7 +1010,7 @@ test.describe("F13: Bézier bends (docs/course-layer.md §10.1)", () => {
       expect((await printed(page, nameId, `maps=${sheet.seq}`)).pages).toBe(1);
     } finally {
       await cleanup("courseMap.delete", { id: sheet.seq });
-      await cleanup("mapTemplate.delete", { id: template.seq });
+      await dropTemplate(template.seq);
       await cleanup("course.delete", { id });
     }
   });

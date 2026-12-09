@@ -12,6 +12,7 @@ import { reseed } from "./helpers/reseed";
 import { allControlsSheet, arm, canvasInCircle, cleanup, clickMap, controlRows, dragHold, editorReady, emptyPoint, inkIn, legBetween, legMidpoint, legPieces, nameIdOf, openEditor, pageToPaperOf, place, placeOneShot, printed, probeTemplate, regularCodes, site, sitePoint, sites, toolShapes, toPage, toPaper, trpcCall, viewCentre, viewSettled, newCourse, nextFrames, type Frame, type Site } from "./helpers/editor";
 import { waitForTrpc } from "./helpers/trpc";
 import { type Pt, desktopOnly, appendClear, dropSelection, dragTarget } from "./helpers/course-editor-spec";
+import { dropTemplate } from "./helpers/legacy-map";
 
 test.beforeAll(async () => {
   await reseed();
@@ -99,7 +100,7 @@ test.describe("P1: no blue circle on placing; the toner saver covers everything 
     } finally {
       for (const id of ids) await cleanup("courseObject.delete", { id });
       await cleanup("courseMap.delete", { id: sheet.seq });
-      await cleanup("mapTemplate.delete", { id: template.seq });
+      await dropTemplate(template.seq);
     }
   });
 });
@@ -356,7 +357,7 @@ test.describe("F4: crossing and map-issue points (docs/course-editor.md §6.8)",
       if (created !== null) await cleanup("control.delete", { id: created });
       await all.drop();
       await cleanup("courseMap.delete", { id: sheet.seq });
-      await cleanup("mapTemplate.delete", { id: template.seq });
+      await dropTemplate(template.seq);
     }
   });
 });
