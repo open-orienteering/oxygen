@@ -13,7 +13,7 @@
  * tRPC; the page passes `utils.client`.
  */
 
-import type { course, CourseDescriptionInstructions, CourseMapObject, gpsTrack, mapDocument, PageObjectScope, SharedPageObject } from "@oxygen/shared";
+import type { course, CourseDescriptionInstructions, CourseMapObject, gpsTrack, mapDocument, PageObjectScope, SharedPageObject, TemplateRef } from "@oxygen/shared";
 import { VersionBook, publicIdAfterCodes, versionConflictOfError, type VersionedKind } from "../version-book";
 import { conflictDecision, MOVE_FIELDS, type ConflictDecision } from "./conflict";
 
@@ -73,6 +73,26 @@ export interface PageObjectsMoved {
 }
 
 /** A new shared page object (`pageObject.create`, docs/course-maps.md "Shared page objects"): on the paper of `map`, on top unless `z` says. */
+/** A template loaded onto one map (`layout.loadTemplate`'s map target, docs/course-layout.md §9; K9a). */
+export interface TemplateLoadInput {
+  template: TemplateRef;
+  map: number;
+  mode: "add" | "replace";
+  /** Only after the setter confirmed that the load changes a map's paper (Q2). */
+  changePaper?: boolean;
+}
+
+/** `layout.loadTemplate`'s reply. */
+export interface TemplateLoaded {
+  /** The maps written, each with its new token. */
+  maps: { id: number; version: string }[];
+  shared: SharedPageObject[];
+  removedShared: number[];
+  sharedKept: number;
+  skipped: { id: number; name: string; paper: string | null; reason: "paper" | "noLayout" | "unreadable" }[];
+  skippedImages: number;
+}
+
 export interface PageObjectCreateInput {
   map: number;
   object: CourseMapObject;
@@ -155,6 +175,12 @@ export interface EditorClient {
     unshare: { mutate(input: PageObjectUnshareInput & { baseVersion?: string; mapBaseVersion?: string }): Promise<PageObjectUnshared> };
     moveToPaper: { mutate(input: { map: number; objects: { id: number; baseVersion?: string }[] }): Promise<PageObjectsMoved> };
     moveBack: { mutate(input: { objects: { id: number; baseVersion?: string; paper: string }[] }): Promise<PageObjectsMoved> };
+  };
+  /** Layout mode's template load (docs/course-layout.md §9; K9a). */
+  layout?: {
+    loadTemplate: {
+      mutate(input: { template: TemplateRef; target: { map: number; mapBaseVersion?: string }; mode: "add" | "replace"; changePaper?: boolean }): Promise<TemplateLoaded>;
+    };
   };
   /** Map mode's corrections (docs/course-editor.md §13; docs/map-patches.md §3.2). */
   mapPatch?: {
@@ -788,7 +814,7 @@ export class EditorWrites {
     return !guardedRow && since !== undefined ? this.chainEnd("sheet", map, since) : this.baseFor("sheet", map, undefined);
   }
 
-  /** A share's or an unshare's refusal: a stale token of the sheet or the object is a `refresh` of that row; inside an undo, skipped. */
+  /** A refusal of a write that names rows by token (a share, an unshare, a move, a template load): a stale token is a `refresh` of that row; inside an undo, skipped. */
   private movedElsewhere(e: unknown): never {
     const conflict = versionConflictOfError(e);
     if (!conflict) throw e;
@@ -879,6 +905,34 @@ export class EditorWrites {
     const byId = new Map(rows.map((r) => [this.rowNow("pageObject", r.id), r.paper]));
     const back = [...byId].map(([id, paper]) => ({ id, paper })).sort((a, b) => a.id - b.id);
     return this.serialRows("pageObject", back.map((r) => r.id), () => this.sendMove(back, (objects) => this.pageObjects().moveBack.mutate({ objects })));
+  }
+
+  /**
+   * `layout.loadTemplate` onto one map (docs/course-layout.md §9 "In Layout mode", K9a): the template is copied
+   * into the map and into the same layout of its course's other parts (`parts`: the maps the caller expects the
+   * server to write beside it, `sameLayoutOfParts`). One write, queued in every one of those maps' queues (a save
+   * of any of them asked for meanwhile waits and goes on the token the load answers), sent on the named map's
+   * token as `writeRow` sends a save: `since` is the token the page was built on. The parts carry no token (the
+   * server takes none for them). A stale token is a `refresh` of the map, never re-sent. Every token of the reply
+   * is this client's own: the named map's links from the token sent, a part's from the book's.
+   */
+  loadTemplateOnMap(input: TemplateLoadInput, parts: readonly number[], since?: string): Promise<TemplateLoaded> {
+    const client = this.client.layout;
+    if (!client) throw new Error("template loads are not available");
+    const { map, template, mode, changePaper } = input;
+    const ids = [...new Set([map, ...parts])].sort((a, b) => a - b);
+    return this.serialRows("sheet", ids, async () => {
+      const base = this.sheetBase(map, since);
+      const before = new Map(ids.map((id) => [id, id === map ? base : this.versions.get("sheet", id)]));
+      let res: TemplateLoaded;
+      try {
+        res = await client.loadTemplate.mutate({ template, target: { map, mapBaseVersion: base }, mode, ...(changePaper ? { changePaper: true } : {}) });
+      } catch (e) {
+        this.movedElsewhere(e);
+      }
+      for (const m of res.maps) this.noteOwn("sheet", m.id, before.has(m.id) ? before.get(m.id) : this.versions.get("sheet", m.id), m.version);
+      return res;
+    });
   }
 
   /** `pageObject.remove` with the row's token: the object leaves every map that draws it. */
