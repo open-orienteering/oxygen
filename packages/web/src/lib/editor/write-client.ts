@@ -191,7 +191,7 @@ export interface EditorClient {
       mutate(input: { template: TemplateRef; target: { map: number; mapBaseVersion?: string } | { courses: "all" }; mode: "add" | "replace"; changePaper?: boolean }): Promise<TemplateLoaded>;
     };
     /** Never with `replace` from the editor: saving over a template is the club's page (K10). */
-    saveAsTemplate?: { mutate(input: { map: number; name: string }): Promise<TemplateSaved> };
+    saveAsTemplate?: { mutate(input: { map: number; name: string; replace?: string; own?: boolean }): Promise<TemplateSaved> };
   };
   /** Map mode's corrections (docs/course-editor.md §13; docs/map-patches.md §3.2). */
   mapPatch?: {
@@ -1006,13 +1006,19 @@ export class EditorWrites {
    * A map saved into the club's library (`layout.saveAsTemplate`; course-layout.md §9 "In Layout mode", K9b). The
    * server reads the map and the shared objects it draws (`objects`, their rows) and writes neither, so the save is
    * queued behind this client's writes of them, which it would otherwise read half done, and sends and notes no
-   * token. A refusal (a taken name, no cloud) is the caller's to show.
+   * token. A refusal (a taken name, no cloud) is the caller's to show. `replace` and `own` are the save back of
+   * a template's edit session (K10b): stored over that club template, the map's own objects only. Layout mode's
+   * ordinary *Save as template* sends neither.
    */
-  saveAsTemplate(input: { map: number; name: string }, objects: readonly number[]): Promise<TemplateSaved> {
+  saveAsTemplate(input: { map: number; name: string; replace?: string; own?: boolean }, objects: readonly number[]): Promise<TemplateSaved> {
     const save = this.client.layout?.saveAsTemplate;
     if (!save) throw new Error("template saves are not available");
     const rows = [...new Set(objects.map((id) => this.rowNow("pageObject", id)))].sort((a, b) => a - b);
-    return this.serialRow("sheet", input.map, () => this.serialRows("pageObject", rows, () => save.mutate({ map: input.map, name: input.name })));
+    return this.serialRow("sheet", input.map, () => this.serialRows("pageObject", rows, () => save.mutate({
+      map: input.map, name: input.name,
+      ...(input.replace !== undefined ? { replace: input.replace } : {}),
+      ...(input.own !== undefined ? { own: input.own } : {}),
+    })));
   }
 
   /** `pageObject.remove` with the row's token: the object leaves every map that draws it. */

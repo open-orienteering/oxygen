@@ -2,7 +2,7 @@ import { describe, expect, it, vi } from "vitest";
 import { checkInbound, editorSearchFor, fetchIfIdle, parseEditorUrl, type EditorUrlState } from "../url";
 
 // The editor's URL (docs/course-editor.md §1 "URL"; F31).
-const BASE: EditorUrlState = { course: null, mode: null, view: "course", variantKey: null, layout: null };
+const BASE: EditorUrlState = { course: null, mode: null, view: "course", variantKey: null, layout: null, editTemplate: null };
 const state = (s: Partial<EditorUrlState>): EditorUrlState => ({ ...BASE, ...s });
 const strip = ({ control: _c, invalid: _i, layoutAllControls: _a, ...rest }: ReturnType<typeof parseEditorUrl>): EditorUrlState => rest;
 
@@ -156,6 +156,32 @@ describe("parseEditorUrl", () => {
   it("is what the cleaned URL says: an invalid param is gone from the next write", () => {
     const p = parseEditorUrl("course=2&mode=bogus&view=class&sheet=3&control=x");
     expect(editorSearchFor(strip(p))).toBe("course=2");
+  });
+});
+
+describe("editTemplate (K10b, course-layout.md §9 \"Editing a template on a map\")", () => {
+  const id = "018f0000-0000-7000-8000-00000000abcd";
+  const layout = { course: 4, mode: "layout" as const, view: "course" as const, variantKey: null, layout: { sheet: 9 } };
+
+  it("is written with mode=layout only, after the sheet, and round-trips", () => {
+    expect(editorSearchFor({ ...layout, editTemplate: id })).toBe(`course=4&mode=layout&sheet=9&editTemplate=${id}`);
+    expect(editorSearchFor({ ...layout, layout: null, course: null, editTemplate: id })).toBe(`mode=layout&editTemplate=${id}`);
+    expect(parseEditorUrl(editorSearchFor({ ...layout, editTemplate: id }))).toMatchObject({ mode: "layout", layout: { sheet: 9 }, editTemplate: id, invalid: [] });
+    // Another mode writes none (the page keeps the session while the editor is open), and a phone never does.
+    expect(editorSearchFor({ ...layout, mode: "course", editTemplate: id })).toBe("course=4");
+    expect(editorSearchFor({ ...layout, editTemplate: id }, undefined, { phone: true })).toBe("course=4&mode=layout&sheet=9");
+    expect(editorSearchFor({ ...layout, editTemplate: null })).toBe("course=4&mode=layout&sheet=9");
+    expect(editorSearchFor(layout)).toBe("course=4&mode=layout&sheet=9");
+  });
+
+  it("is an owned param: one that is not a uuid, or outside Layout mode, is dropped and named; an old value is never carried over", () => {
+    expect(parseEditorUrl("mode=layout&editTemplate=12")).toMatchObject({ editTemplate: null, invalid: ["editTemplate"] });
+    expect(parseEditorUrl("mode=layout&editTemplate=")).toMatchObject({ editTemplate: null, invalid: ["editTemplate"] });
+    expect(parseEditorUrl(`course=4&editTemplate=${id}`)).toMatchObject({ mode: null, editTemplate: null, invalid: ["editTemplate"] });
+    expect(parseEditorUrl(`mode=field&editTemplate=${id}`)).toMatchObject({ editTemplate: null, invalid: ["editTemplate"] });
+    expect(parseEditorUrl("mode=layout").editTemplate).toBeNull();
+    expect(parseEditorUrl(`mode=layout&editTemplate=${id.toUpperCase()}`).editTemplate).toBe(id);
+    expect(editorSearchFor(layout, `editTemplate=${id}&x=1`)).toBe("course=4&mode=layout&sheet=9&x=1");
   });
 });
 
