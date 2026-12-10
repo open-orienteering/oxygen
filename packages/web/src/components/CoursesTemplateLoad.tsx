@@ -74,7 +74,13 @@ export function CoursesTemplateLoad({ closeRef, ...p }: {
   const heading = (text: string) => <h4 className="text-[10px] uppercase tracking-wide text-slate-400">{text}</h4>;
   return (
     <section data-testid="courses-template-load" aria-label={t("loadTemplate")} className="mb-4 rounded-lg border border-slate-200 bg-white p-4 space-y-3"
-      onKeyDown={(e) => { if (e.key === "Escape") { e.stopPropagation(); p.onEscape(); } }}>
+      onKeyDown={(e) => {
+        if (e.key !== "Escape") return;
+        e.stopPropagation();
+        // The load's buttons go with the pick: the keyboard goes back to the card, so a further Escape still reaches the block.
+        if (p.picked !== null && p.armed === null) e.currentTarget.querySelector<HTMLElement>('[data-testid="courses-template-card"][aria-pressed="true"]')?.focus();
+        p.onEscape();
+      }}>
       <div className="flex items-center gap-2">
         <h3 className="flex-1 text-sm font-medium text-slate-700">{t("loadTemplateTitle")}</h3>
         <button type="button" data-testid="courses-template-load-info" aria-expanded={told} aria-controls="courses-template-load-info-text" aria-label={t("loadTemplateAbout")}

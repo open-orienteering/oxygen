@@ -25,6 +25,19 @@ async function clickTab(page: import("@playwright/test").Page, name: string) {
 }
 
 test.describe("Courses Page", () => {
+  // docs/course-layout.md §9 "On the Courses page" (K15a): the seeded event has no map, so no course map has a layout.
+  test("Load template… is in the toolbar and off, with the reason, while no course has a map with a layout", async ({ page }) => {
+    await selectCompetition(page);
+    await clickTab(page, "Courses");
+    await expect(page.getByText("3 courses")).toBeVisible({ timeout: 10000 });
+    const opener = page.getByTestId("courses-load-template");
+    await expect(opener).toBeVisible();
+    await expect(opener).toBeDisabled();
+    await expect(opener).toHaveAttribute("title", "No course has a map with a layout yet. Make one with Edit layout or an export.");
+    await expect(opener).toHaveAttribute("aria-expanded", "false");
+    await expect(page.getByTestId("courses-template-load")).toHaveCount(0);
+  });
+
   test("lists courses, expands details, and deep-links", async ({ page }) => {
     await selectCompetition(page);
     await clickTab(page, "Courses");
