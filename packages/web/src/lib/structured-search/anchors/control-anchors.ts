@@ -4,7 +4,7 @@ import {
   type ControlInfo,
   type RadioType,
 } from "@oxygen/shared";
-import type { AnchorDef, FilterOperator } from "../types";
+import type { AnchorDef, FilterNode, FilterOperator } from "../types";
 
 const BATTERY_LOW = 2.5;
 const BATTERY_WARN = 2.7;
@@ -129,6 +129,24 @@ export function coursesMatchingName<C extends CourseControlsRow>(
 }
 
 /**
+ * The one course a filter picks with `course:`: a single root `course`
+ * atom, not negated and not inside an OR group, whose value names exactly
+ * one course. Null for anything else (no course filter, two, a list that
+ * names two courses, a negated one).
+ */
+export function focusedCourse<C extends CourseControlsRow>(
+  roots: ReadonlyArray<FilterNode>,
+  courses: ReadonlyArray<C>,
+): C | null {
+  const atoms = roots.filter((n) => n.kind !== "or" && n.anchor === "course");
+  if (atoms.length !== 1) return null;
+  const atom = atoms[0];
+  if (atom.kind === "or" || atom.negated) return null;
+  const matched = coursesMatchingName(courses, atom.operator, atom.value);
+  return matched.length === 1 ? matched[0] : null;
+}
+
+/**
  * 1-based positions of each control on one course, counted from the first
  * control after the start. A control visited twice (a butterfly loop) has
  * two positions.
@@ -173,11 +191,11 @@ export function buildControlOrdinals(
 export function createControlAnchors(
   getLabel: (key: string) => string,
   ordinalsById?: ReadonlyMap<number, ReadonlySet<number>>,
-  courses: ReadonlyArray<CourseControlsRow> = [],
+  courses?: ReadonlyArray<CourseControlsRow>,
 ): AnchorDef<ControlInfo>[] {
   // Control ids per course, built once per course list, for `course:`.
   const idsByCourse = new Map<CourseControlsRow, Set<number>>(
-    courses.map((c) => [c, new Set(parseCourseControls(c.controls))]),
+    (courses ?? []).map((c) => [c, new Set(parseCourseControls(c.controls))]),
   );
   return [
     {
@@ -230,25 +248,29 @@ export function createControlAnchors(
     },
     {
       // The controls on a course: course:Gul, course:"Vuxen lång",
-      // course:Gul,Vuxen (on either). Matches no control when no course
-      // has that name.
+      // course:Gul,Vuxen (on either), course:V* (wildcard). Matches no
+      // control when no course has that name. Start and finish are not in
+      // a course's `controls` string, so they are not matched. Courses not
+      // loaded yet (undefined): the filter keeps every control rather than
+      // flashing an empty list.
       key: "course",
       label: getLabel("course"),
       type: "string",
-      operators: ["eq", "in", "contains", "wildcard"],
+      operators: ["eq", "in", "wildcard"],
       defaultOperator: "eq",
       color: "purple",
       suggest: (query) => {
         const lower = query.toLowerCase();
-        return courses
+        return (courses ?? [])
           .filter((c) => c.name.toLowerCase().includes(lower))
-          .slice(0, 25)
+          .slice(0, 100)
           .map((c) => ({ key: c.name, label: c.name }));
       },
       match: (item, op, value) =>
-        coursesMatchingName(courses, op, value).some((c) =>
-          idsByCourse.get(c)?.has(item.id),
-        ),
+        courses === undefined
+          || coursesMatchingName(courses, op, value).some((c) =>
+            idsByCourse.get(c)?.has(item.id),
+          ),
     },
     {
       key: "name",

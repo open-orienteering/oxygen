@@ -1,5 +1,5 @@
 import { useState, useMemo, useCallback, useEffect, useRef } from "react";
-import { Link, useParams } from "react-router-dom";
+import { Link, useParams, useSearchParams } from "react-router-dom";
 import { useTranslation } from "react-i18next";
 import { trpc } from "../lib/trpc";
 import {
@@ -34,7 +34,7 @@ import { useStructuredSearch } from "../hooks/useStructuredSearch";
 import {
   createControlAnchors,
   buildControlOrdinals,
-  coursesMatchingName,
+  focusedCourse,
   courseControlPositions,
 } from "../lib/structured-search/anchors/control-anchors";
 import { runBackupFlow } from "../lib/backup-readout";
@@ -84,7 +84,7 @@ export function ControlsPage() {
   );
 
   const anchors = useMemo(
-    () => createControlAnchors((key) => t(key as never), ordinalsById, courses.data ?? []),
+    () => createControlAnchors((key) => t(key as never), ordinalsById, courses.data),
     [t, ordinalsById, courses.data],
   );
   const { tokens, setTokens, filterItems } = useStructuredSearch<ControlInfo>(
@@ -186,23 +186,36 @@ export function ControlsPage() {
   // One course picked with `course:` (a single, not negated filter that
   // names exactly one course): the list shows each control's place on that
   // course and is in course order until a column header is clicked.
-  const focusCourse = useMemo(() => {
-    const courseAtoms = tokens.filter(
-      (n) => n.kind !== "or" && n.anchor === "course" && !n.negated,
+  const focusCourse = useMemo(
+    () => focusedCourse(tokens, courses.data ?? []),
+    [tokens, courses.data],
+  );
+  // A newly picked course starts in course order: a column sort chosen
+  // before (or on another course) is dropped when the picked course changes.
+  const [, setSearchParams] = useSearchParams();
+  const focusName = focusCourse?.name ?? null;
+  const prevFocusName = useRef(focusName);
+  useEffect(() => {
+    if (prevFocusName.current === focusName) return;
+    prevFocusName.current = focusName;
+    if (focusName === null) return;
+    setSearchParams(
+      (prev) => {
+        if (!prev.has("sort")) return prev;
+        const p = new URLSearchParams(prev);
+        p.delete("sort");
+        return p;
+      },
+      { replace: true },
     );
-    if (courseAtoms.length !== 1) return null;
-    const atom = courseAtoms[0];
-    if (atom.kind === "or") return null;
-    const matched = coursesMatchingName(courses.data ?? [], atom.operator, atom.value);
-    return matched.length === 1 ? matched[0] : null;
-  }, [tokens, courses.data]);
+  }, [focusName, setSearchParams]);
   const positionsById = useMemo(
     () => (focusCourse ? courseControlPositions(focusCourse.controls) : null),
     [focusCourse],
   );
   const sortComparators = useMemo(() => {
     if (!positionsById) return comparators;
-    const first = (c: Ctrl) => positionsById.get(c.id)?.[0] ?? Number.POSITIVE_INFINITY;
+    const first = (c: Ctrl) => positionsById.get(c.id)?.[0] ?? Number.MAX_SAFE_INTEGER;
     return { ...comparators, position: (a: Ctrl, b: Ctrl) => first(a) - first(b) };
   }, [comparators, positionsById]);
   const defaultSort = useMemo(

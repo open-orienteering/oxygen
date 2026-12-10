@@ -327,6 +327,19 @@ test.describe("Controls Page", () => {
     await page.getByRole("columnheader", { name: "Code" }).click();
     await expect(rows.nth(0).locator("td").nth(2)).toHaveText("40");
 
+    // Another course starts in course order again: the column sort is dropped.
+    // Bana 1 visits one control twice, which shows both places in one row.
+    await expect(page).toHaveURL(/sort=code/);
+    await page.getByRole("button", { name: "Clear all filters" }).click();
+    await input.click();
+    await input.fill("course:Bana");
+    await page.getByRole("option", { name: "Bana 1" }).click();
+    await page.getByRole("button", { name: "Apply" }).click();
+    const positions = page.getByTestId("control-course-position");
+    await expect(positions.first()).toHaveText("1", { timeout: 5000 });
+    await expect(page).not.toHaveURL(/sort=/);
+    await expect(positions.filter({ hasText: /^\d+, \d+$/ })).toHaveCount(1);
+
     // Two courses at once: the list is their union and the "#" column goes.
     await page.goto(`/itest/controls?q=${encodeURIComponent('course:"Bana 1","Bana 2"')}`);
     await expect(page.getByTestId("control-course-position")).toHaveCount(0, { timeout: 15000 });
