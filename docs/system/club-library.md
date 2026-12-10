@@ -19,7 +19,12 @@ page templates: page furniture (a paper with logos, texts and frames, and
 where the map frame and the control description go) that the course
 editor's Layout mode copies into a map. The tab shows them as cards by
 paper and renames, duplicates and deletes them; every signed-in user may.
-A template is made from a map with **Save as template** in Layout mode.
+A template is made from a map with **Save as template** in Layout mode, or
+blank with **New template** on the tab. What a template holds is changed
+on a map of an event: **New template** and **Edit on a map** ask the
+event and open its course editor in Layout mode with the template's edit
+session (`?mode=layout&editTemplate=<uuid>`), where **Save back** stores
+the map's own objects over the template.
 The rules, the API (`clubTemplate`) and the two reads that draw the
 cards' pictures without an event are in
 [course-layout.md](../course-layout.md) §9; the user's page is

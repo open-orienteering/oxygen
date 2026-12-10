@@ -43,8 +43,6 @@ export interface TemplateEditArgs {
 export interface TemplateEdit {
   /** The session's section, first in the panel; null without a session. */
   section: ReactNode;
-  /** A save back is being checked or sent: the page's other writes wait. */
-  busy: boolean;
 }
 
 export function useTemplateEdit(a: TemplateEditArgs): TemplateEdit {
@@ -128,5 +126,5 @@ export function useTemplateEdit(a: TemplateEditArgs): TemplateEdit {
       onDone={a.onDone}
     />
   ) : null;
-  return { section, busy };
+  return { section };
 }
