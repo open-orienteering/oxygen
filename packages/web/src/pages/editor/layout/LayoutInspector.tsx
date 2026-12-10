@@ -159,7 +159,7 @@ export function LayoutInspector(p: {
     return (
       <>
         <InspectorSection title={t("layoutPaper")} testId="editor-layout-sheet" aside={`${paperLine} · 1:${l.printScale.toLocaleString("sv-SE")}`}
-          info={<p>{t("layoutFrozenClassInfo")}</p>}>
+          info={<p>{t(data.sheet?.kind === "setter" ? "layoutFrozenSetterInfo" : "layoutFrozenClassInfo")}</p>}>
           <div className="px-2.5 pb-2 space-y-1.5" {...scope} data-frozen="true">
             {p.sheetActions}
           </div>

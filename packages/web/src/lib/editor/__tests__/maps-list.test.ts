@@ -1,5 +1,5 @@
 import { describe, expect, it } from "vitest";
-import { ALL_CONTROLS_KEY, canvasViewOf, courseKey, entryOf, entryOfSheet, flatEntries, keptPick, mapsEntryTag, mapsListOf, pickOf, setterScopeOfEntry, shownEntryOf, stepEntry, type MapsCourse, type MapsRow } from "../maps-list";
+import { ALL_CONTROLS_KEY, canvasViewOf, courseKey, entryOf, entryOfSheet, flatEntries, keptPick, mapsEntryTag, mapsListOf, pickOf, shownEntryOf, stepEntry, type MapsCourse, type MapsRow } from "../maps-list";
 
 const row = (seq: number, kind: string, courseId: number | null, over: Partial<MapsRow> = {}): MapsRow => ({
   seq, name: `Row ${seq}`, kind, courseId, class: null, templateId: 1, sortOrder: 0, setter: null, ...over,
@@ -31,10 +31,10 @@ const rows: MapsRow[] = [
 describe("Layout mode's Maps list (course-layout.md §2; K1)", () => {
   const groups = mapsListOf(rows, courses);
 
-  it("groups: Courses, Whole event, Setter maps, Other maps; the last two only when they hold something", () => {
+  it("groups: Courses, Whole event, Setter maps (always: it is where setter maps are made, K11), Other maps only when it holds something", () => {
     expect(groups.map((g) => g.id)).toEqual(["courses", "event", "setter", "other"]);
-    expect(mapsListOf([], courses).map((g) => g.id)).toEqual(["courses", "event"]);
-    expect(mapsListOf([], []).map((g) => [g.id, g.entries.length])).toEqual([["courses", 0], ["event", 1]]);
+    expect(mapsListOf([], courses).map((g) => g.id)).toEqual(["courses", "event", "setter"]);
+    expect(mapsListOf([], []).map((g) => [g.id, g.entries.length])).toEqual([["courses", 0], ["event", 1], ["setter", 0]]);
   });
 
   it("every row is in the list exactly once", () => {
@@ -58,6 +58,30 @@ describe("Layout mode's Maps list (course-layout.md §2; K1)", () => {
       ["all-controls", "all-controls", false],
       ["sheet:3", "other", true],
     ]);
+  });
+
+  it("an old setter map of one course (K11) is frozen and named as one, in the Setter maps group after the event's; a removed course's is in Other maps; the event's setter maps are not frozen", () => {
+    const rows = [
+      row(1, "course", 1),
+      row(2, "setter", null, { setter: { index: 1 } }),
+      row(3, "setter", 1, { setter: { index: 1 }, name: "Blå · Setter 1" }),
+      row(4, "setter", 99, { setter: { index: 1 }, name: "Borta · Setter 1" }),
+      row(5, "setter", 1, { setter: { index: 2 }, name: "Blå · Setter 2", templateId: null }),
+    ];
+    const groups = mapsListOf(rows, [{ id: 1, name: "Blå" }]);
+    expect(groups.map((g) => [g.id, g.entries.map((e) => [e.key, e.kind, e.course, e.frozen, e.oldSetter, mapsEntryTag(e)])])).toEqual([
+      ["courses", [["course:1", "course", 1, false, false, null]]],
+      ["event", [["all-controls", "all-controls", null, false, false, "noMap"]]],
+      ["setter", [
+        ["sheet:2", "setter", null, false, false, null],
+        ["sheet:3", "setter", 1, true, true, "oldSetter"],
+        // Named as an old setter map also without a template: Delete is all that is left for it.
+        ["sheet:5", "setter", 1, true, true, "oldSetter"],
+      ]],
+      ["other", [["sheet:4", "other", null, true, true, "oldSetter"]]],
+    ]);
+    // The stored name, never the list's "Setter n".
+    expect(entryOf(groups, "sheet:3")).toMatchObject({ label: "Blå · Setter 1", setterIndex: null });
   });
 
   it("the tag beside a name: no map, an old class row (also one whose template is gone), no layout, else none", () => {
@@ -90,7 +114,7 @@ describe("Layout mode's Maps list (course-layout.md §2; K1)", () => {
     expect(mapsListOf([], courses)[1].entries).toMatchObject([{ key: ALL_CONTROLS_KEY, sheet: null, noLayout: false }]);
   });
 
-  it("Setter maps: the event's first by setter number (the list's own words), then the courses' under their stored names", () => {
+  it("Setter maps: the event's first by setter number (the list's own words), then the old ones of a course under their stored names", () => {
     expect(groups[2].entries.map((e) => [e.sheet, e.course, e.label, e.setterIndex])).toEqual([
       [17, null, null, 1], [16, null, null, 2], [18, 2, "Short setter 1", null],
     ]);
@@ -159,7 +183,7 @@ describe("Layout mode's Maps list (course-layout.md §2; K1)", () => {
     expect(stepEntry([], null, "down")).toBeNull();
   });
 
-  it("the canvas and the Setter maps scope follow the shown map", () => {
+  it("the canvas follows the shown map", () => {
     expect(canvasViewOf(entryOf(groups, ALL_CONTROLS_KEY))).toBe("all");
     expect(canvasViewOf(entryOf(groups, "sheet:17"))).toBe("all");
     // K2: a course's setter map prints no course either.
@@ -167,9 +191,5 @@ describe("Layout mode's Maps list (course-layout.md §2; K1)", () => {
     expect(canvasViewOf(entryOf(groups, "sheet:13"))).toBe("course");
     expect(canvasViewOf(entryOf(groups, courseKey(1)))).toBe("course");
     expect(canvasViewOf(null)).toBe("course");
-    expect(setterScopeOfEntry(entryOf(groups, ALL_CONTROLS_KEY))).toBeNull();
-    expect(setterScopeOfEntry(entryOf(groups, "sheet:17"))).toBeNull();
-    expect(setterScopeOfEntry(entryOf(groups, "sheet:13"))).toBe(1);
-    expect(setterScopeOfEntry(null)).toBeNull();
   });
 });

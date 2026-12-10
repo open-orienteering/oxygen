@@ -1,5 +1,5 @@
 import { describe, expect, it } from "vitest";
-import { allSetterSheets, nextSetterSheet, setterRowInputs, setterSheetsOf, type SetterSheetRow } from "../setter-maps";
+import { nextSetterSheet, setterRowInputs, setterSheetsOf, type SetterSheetRow } from "../setter-maps";
 import { fieldRows } from "../field";
 
 const row = (seq: number, courseId: number | null, index: number | null, kind = "setter"): SetterSheetRow => ({
@@ -7,11 +7,10 @@ const row = (seq: number, courseId: number | null, index: number | null, kind = 
 });
 
 describe("setter maps in the editor (course-layout.md §8)", () => {
-  it("lists a scope's setter sheets by setter number; other kinds and scopes are left out", () => {
+  it("lists the event's setter sheets by setter number; other kinds and an old setter map of one course (K11) are left out", () => {
     const rows = [row(9, null, 2), row(4, null, 1), row(5, 3, 1), row(6, null, null, "all_controls"), row(7, 3, 1, "course")];
-    expect(setterSheetsOf(rows, null).map((r) => r.seq)).toEqual([4, 9]);
-    expect(setterSheetsOf(rows, 3).map((r) => r.seq)).toEqual([5]);
-    expect(allSetterSheets(rows).map((r) => r.seq)).toEqual([4, 9, 5]);
+    expect(setterSheetsOf(rows).map((r) => r.seq)).toEqual([4, 9]);
+    expect(setterSheetsOf([row(5, 3, 1)])).toEqual([]);
   });
 
   it("the next setter wraps from the last to the first; none with one sheet", () => {

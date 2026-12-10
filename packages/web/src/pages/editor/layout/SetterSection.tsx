@@ -1,82 +1,141 @@
 /**
- * Layout mode's *Setter maps* section (docs/course-layout.md §8; research
- * 08 §4.6 "Setter maps"; F10):
+ * Setter maps in Layout mode's Maps list (docs/course-layout.md §8 "In the
+ * Maps list"; research 08 §4.6 "Setter maps", 11-layout-model §2; F10, K11).
+ * Setter maps are the event's only, so nothing here names a course and both
+ * parts work whatever map is shown:
  *
- * - the scope follows the shown map (K1, `setterScopeOfEntry`) — every
- *   placed control of the event on *All controls*, an event setter map or
- *   with nothing shown, else the shown map's course;
- * - a number of setters and *Generate* / *Regenerate*
- *   (`layout.setterMaps`; regenerating replaces the scope's setter maps
- *   after a confirm) — not an undo entry, as a sheet's create / delete;
- * - how many setter maps the scope has (the maps themselves are entries of
- *   the Maps list, the only chooser — K1);
- * - with a setter sheet open, its controls in code order, each with
- *   **Move to next setter** (`layout.moveToSetter`, the next sheet in
- *   setter order, the last's next the first): one undo entry, undo moves
- *   it back; the windows stay until *Recalculate* (`SheetActions`);
- * - a warning when controls of the scope are in no setter map (added after
- *   generation, CRS-002) with **Add to nearest setter map**
- *   (`layout.adoptToSetters`; not an undo entry, like Generate).
+ * - `SetterHeader`, under the *Setter maps* group's heading: a number of
+ *   setters and *Generate* / *Regenerate* (`layout.setterMaps`; regenerating
+ *   replaces the event's setter maps after a confirm) — not an undo entry,
+ *   as a sheet's create / delete — and a warning when controls of the event
+ *   are in no setter map (added after generation, CRS-002) with **Add to
+ *   nearest setter map** (`layout.adoptToSetters`; not an undo entry
+ *   either);
+ * - `SetterControls`, under the shown setter map's entry: its controls in
+ *   code order behind one disclosure, each with **Move to next setter**
+ *   (`layout.moveToSetter`, the next sheet in setter order, the last's next
+ *   the first): one undo entry, undo moves it back; the windows stay until
+ *   *Recalculate* (`SheetActions`).
+ *
+ * Until K11 these were a sixth section of the panel whose scope followed the
+ * shown map. An old setter map of one course is none of the event's: it is
+ * not counted, not replaced and offers no controls.
  */
 
 import { useMemo, useState } from "react";
 import { useTranslation } from "react-i18next";
 import { displayCode } from "@oxygen/shared";
 import { trpc } from "../../../lib/trpc";
-import type { VersionBook } from "../../../lib/version-book";
 import type { EditorWrites } from "../../../lib/editor/write-client";
 import { nextSetterSheet, setterSheetsOf, type SetterSheetRow } from "../../../lib/editor/setter-maps";
-import { InspectorSection } from "../Inspector";
 import type { LayoutTarget } from "./bindings";
 import { useRefresh, type Record_, type Run } from "./refresh";
 
 const LINK = "text-[11px] text-purple-700 hover:underline cursor-pointer disabled:opacity-40 disabled:no-underline disabled:cursor-default";
 
-export function SetterSection(p: {
-  /** The scope: a course (its seq), null for the event. */
-  scope: number | null;
-  /** The scope's course name; null for the event. */
-  scopeName: string | null;
+/** A control's code by its public id (`control.list`), its id until the list has answered. */
+function useCodeOf(): (id: number) => string {
+  const controls = trpc.control.list.useQuery();
+  return useMemo(() => {
+    const m = new Map((controls.data ?? []).map((c) => [c.id, displayCode({ codes: c.codes, name: c.name, seq: c.id, kind: c.kind })]));
+    return (id: number) => m.get(id) ?? String(id);
+  }, [controls.data]);
+}
+
+export function SetterHeader(p: {
   /** `courseMap.list`. */
   rows: readonly SetterSheetRow[];
-  /** The shown sheet (its seq), null without one. */
-  openSheet: number | null;
   canEdit: boolean;
-  versions: VersionBook;
+  /** The template gallery is open, or a share holds the page: nothing is sent. */
+  disabled: boolean;
   /** The editor's writes: the sheets these procedures answer are this client's own (D6, docs/course-editor.md §3). */
   writes: EditorWrites;
   run: Run;
-  record: Record_;
   onOpen: (t: LayoutTarget | null) => void;
 }) {
   const { t } = useTranslation("editor");
   const client = trpc.useUtils().client;
   const refresh = useRefresh();
-  const controls = trpc.control.list.useQuery();
-  const { scope } = p;
-  const sheets = useMemo(() => setterSheetsOf(p.rows, scope), [p.rows, scope]);
+  const codeOf = useCodeOf();
+  const sheets = useMemo(() => setterSheetsOf(p.rows), [p.rows]);
   const [groups, setGroups] = useState<number | null>(null);
   const count = groups ?? (sheets.length || 2);
-  const open = p.rows.find((r) => r.seq === p.openSheet && r.kind === "setter" && r.setter) ?? null;
-  const openScope = useMemo(() => (open ? setterSheetsOf(p.rows, open.courseId) : []), [p.rows, open]);
-  const codeOf = useMemo(() => {
-    const m = new Map((controls.data ?? []).map((c) => [c.id, displayCode({ codes: c.codes, name: c.name, seq: c.id, kind: c.kind })]));
-    return (id: number) => m.get(id) ?? String(id);
-  }, [controls.data]);
 
   const generate = async () => {
     if (sheets.length > 0 && !window.confirm(t("layoutSetterRegenerateConfirm", { count: sheets.length }))) return;
     await p.run(async () => {
-      const r = await client.layout.setterMaps.mutate({ ...(scope !== null ? { courseId: scope } : {}), groups: count });
+      const r = await client.layout.setterMaps.mutate({ groups: count });
       await refresh(true);
       p.onOpen(r.sheets[0] ? { sheet: r.sheets[0].seq } : null);
       return r;
     });
   };
 
+  const unassigned = sheets[0]?.setter?.unassigned ?? [];
+  const adopt = async () => {
+    await p.run(async () => {
+      const r = await client.layout.adoptToSetters.mutate({});
+      p.writes.adoptOwn("sheet", r.sheets);
+      await refresh(true);
+      return r;
+    });
+  };
+
+  if (!p.canEdit && unassigned.length === 0) return null;
+  return (
+    <div className="px-2 pb-1 space-y-1" data-testid="editor-layout-setter-tools" data-count={sheets.length}>
+      {p.canEdit && (
+        <div className="flex items-center gap-2">
+          <label className="flex items-center gap-1 text-[11px] text-slate-600">
+            {t("layoutSetterGroups")}
+            <input type="number" min={1} max={20} step={1} value={count} disabled={p.disabled} data-testid="editor-layout-setter-groups"
+              onChange={(e) => { const v = Math.round(Number(e.target.value)); if (Number.isFinite(v)) setGroups(Math.max(1, Math.min(20, v))); }}
+              className="w-11 px-1 py-0.5 border border-slate-200 rounded bg-white tabular-nums disabled:opacity-50" />
+          </label>
+          <button type="button" data-testid="editor-layout-setter-generate" disabled={p.disabled} onClick={() => void generate()} className={LINK}>
+            {sheets.length > 0 ? t("layoutSetterRegenerate") : t("layoutSetterGenerate")}
+          </button>
+        </div>
+      )}
+      {unassigned.length > 0 && (
+        <div className="space-y-0.5" data-testid="editor-layout-setter-unassigned" data-count={unassigned.length}>
+          <p className="text-[11px] text-amber-700">{t("layoutSetterUnassigned", { count: unassigned.length, codes: unassigned.map(codeOf).join(", ") })}</p>
+          {p.canEdit && (
+            <button type="button" data-testid="editor-layout-setter-adopt" disabled={p.disabled} onClick={() => void adopt()} className={LINK}>
+              {t("layoutSetterAdopt")}
+            </button>
+          )}
+        </div>
+      )}
+    </div>
+  );
+}
+
+export function SetterControls(p: {
+  /** `courseMap.list`. */
+  rows: readonly SetterSheetRow[];
+  /** The shown setter map (its seq): one of the event's. */
+  sheet: number;
+  /** The disclosure: closed at first, the page keeps it open once opened. */
+  open: boolean;
+  onToggle: () => void;
+  canEdit: boolean;
+  disabled: boolean;
+  writes: EditorWrites;
+  run: Run;
+  record: Record_;
+}) {
+  const { t } = useTranslation("editor");
+  const client = trpc.useUtils().client;
+  const refresh = useRefresh();
+  const codeOf = useCodeOf();
+  const sheets = useMemo(() => setterSheetsOf(p.rows), [p.rows]);
+  const shown = sheets.find((r) => r.seq === p.sheet) ?? null;
+  if (!shown?.setter) return null;
+  const next = nextSetterSheet(sheets, shown.seq);
+  const nextIndex = next?.setter?.index ?? null;
+
   const move = async (controlId: number) => {
-    if (!open) return;
-    const next = nextSetterSheet(openScope, open.seq);
     if (!next) return;
     const to = (sheet: number) => async () => {
       const r = await client.layout.moveToSetter.mutate({ controlId, sheet });
@@ -85,74 +144,32 @@ export function SetterSection(p: {
       return true;
     };
     const redo = to(next.seq);
-    if ((await p.run(redo)) !== undefined) p.record(to(open.seq), redo);
+    if ((await p.run(redo)) !== undefined) p.record(to(shown.seq), redo);
   };
 
-  const unassigned = sheets[0]?.setter?.unassigned ?? [];
-  const adopt = async () => {
-    await p.run(async () => {
-      const r = await client.layout.adoptToSetters.mutate(scope !== null ? { courseId: scope } : {});
-      p.writes.adoptOwn("sheet", r.sheets);
-      await refresh(true);
-      return r;
-    });
-  };
-
-  const nextIndex = open ? nextSetterSheet(openScope, open.seq)?.setter?.index ?? null : null;
+  const listId = `editor-layout-setter-controls-${shown.seq}`;
   return (
-    <InspectorSection title={t("layoutSetter")} testId="editor-layout-setter" defaultOpen={sheets.length > 0 || scope === null}>
-      <div className="px-2.5 pb-2 space-y-1.5" data-scope={scope ?? "event"}>
-        <p className="text-[11px] text-slate-500" data-testid="editor-layout-setter-scope">
-          {scope === null ? t("layoutSetterScopeEvent") : t("layoutSetterScopeCourse", { course: p.scopeName ?? "" })}
-        </p>
-        {p.canEdit && (
-          <div className="flex items-center gap-2">
-            <label className="flex items-center gap-1 text-[11px] text-slate-600">
-              {t("layoutSetterGroups")}
-              <input type="number" min={1} max={20} step={1} value={count} data-testid="editor-layout-setter-groups"
-                onChange={(e) => { const v = Math.round(Number(e.target.value)); if (Number.isFinite(v)) setGroups(Math.max(1, Math.min(20, v))); }}
-                className="w-12 px-1 py-0.5 border border-slate-200 rounded bg-white tabular-nums" />
-            </label>
-            <button type="button" data-testid="editor-layout-setter-generate" onClick={() => void generate()} className={LINK}>
-              {sheets.length > 0 ? t("layoutSetterRegenerate") : t("layoutSetterGenerate")}
-            </button>
-          </div>
-        )}
-        {sheets.length === 0 ? (
-          <p className="text-[11px] text-slate-400" data-testid="editor-layout-setter-none">{t("layoutSetterNone")}</p>
-        ) : (
-          <p className="text-[11px] text-slate-500" data-testid="editor-layout-setter-count" data-count={sheets.length}>{t("layoutSetterCount", { count: sheets.length })}</p>
-        )}
-        {unassigned.length > 0 && (
-          <div className="space-y-1" data-testid="editor-layout-setter-unassigned" data-count={unassigned.length}>
-            <p className="text-[11px] text-amber-700">{t("layoutSetterUnassigned", { count: unassigned.length, codes: unassigned.map(codeOf).join(", ") })}</p>
-            {p.canEdit && (
-              <button type="button" data-testid="editor-layout-setter-adopt" onClick={() => void adopt()} className={LINK}>
-                {t("layoutSetterAdopt")}
-              </button>
-            )}
-          </div>
-        )}
-        {open && (
-          <div className="pt-1 border-t border-slate-100" data-testid="editor-layout-setter-controls" data-sheet={open.seq}>
-            <p className="text-[11px] text-slate-500 pb-0.5">{t("layoutSetterControls")}</p>
-            <ul className="space-y-0.5">
-              {open.setter!.controls.map((id) => (
-                <li key={id} data-testid="editor-layout-setter-control" data-control-id={id} className="flex items-center gap-2 text-[11px]">
-                  <span className="w-10 font-medium text-slate-700 truncate">{codeOf(id)}</span>
-                  {p.canEdit && (
-                    <button type="button" data-testid="editor-layout-setter-move" disabled={nextIndex === null}
-                      title={nextIndex === null ? undefined : t("layoutSetterMoveTitle", { code: codeOf(id), n: nextIndex })}
-                      onClick={() => void move(id)} className={LINK}>
-                      {t("layoutSetterMove")}
-                    </button>
-                  )}
-                </li>
-              ))}
-            </ul>
-          </div>
-        )}
-      </div>
-    </InspectorSection>
+    <div className="pl-5 pr-2 pb-1" data-testid="editor-layout-setter-controls" data-sheet={shown.seq} data-open={String(p.open)}>
+      <button type="button" data-testid="editor-layout-setter-controls-toggle" aria-expanded={p.open} aria-controls={listId} onClick={p.onToggle}
+        className="text-[11px] text-slate-500 hover:text-slate-700 cursor-pointer">
+        {t("layoutSetterControls", { n: shown.setter.controls.length })}
+      </button>
+      {p.open && (
+        <ul id={listId} className="pt-0.5 space-y-0.5">
+          {shown.setter.controls.map((id) => (
+            <li key={id} data-testid="editor-layout-setter-control" data-control-id={id} className="flex items-center gap-2 text-[11px]">
+              <span className="w-9 shrink-0 font-medium text-slate-700 truncate">{codeOf(id)}</span>
+              {p.canEdit && (
+                <button type="button" data-testid="editor-layout-setter-move" disabled={p.disabled || nextIndex === null}
+                  title={nextIndex === null ? undefined : t("layoutSetterMoveTitle", { code: codeOf(id), n: nextIndex })}
+                  onClick={() => void move(id)} className={LINK}>
+                  {t("layoutSetterMove")}
+                </button>
+              )}
+            </li>
+          ))}
+        </ul>
+      )}
+    </div>
   );
 }
