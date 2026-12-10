@@ -2866,6 +2866,81 @@ is the panel's.
   objects the map draws are stored as objects of the template. An old
   class row has no Template section, so saving one is the API's only.
 
+### The club's page
+
+Row K10a. The library has a page of its own: the **Map templates** tab
+of Settings (`/settings?tab=templates`, `library-tab-templates`,
+`pages/LibraryTemplatesTab.tsx`), among the club's tabs and for every
+signed-in user, as the library's procedures are. No event is named and
+no map is shown: the page lists, shows, renames, copies and deletes.
+Making a template and changing what one holds need a map and are Layout
+mode's (*Save as template* above; *New* and *Edit on a map* are K10b).
+
+- **The list** is `clubTemplate.list`, read when the tab opens, when
+  the window gets the focus again and after each write of the page. It
+  is never stored in the browser.
+- **One group per paper** that has a template
+  (`libraryGroupsOf`, `lib/template-library.ts`), in the gallery's
+  paper order (A4 first, then A3, A5, custom sizes; portrait before
+  landscape). In a group: the club's rows in the list's order, an old
+  club template tagged *old*, then the built-ins under *Oxygen*, named
+  in the user's language. The grouping is the page's; the gallery in
+  Layout mode groups by the shown map's paper first.
+- **A card** is `TemplateCard`, the gallery's sketch
+  (`library-template-card`, `data-ref`, `aria-pressed`). Picking one
+  shows it larger in a panel docked beside the cards
+  (`library-template-panel`) with its name, its paper, when it was last
+  changed and what it holds (objects, pictures, whether it places the
+  block, the frame and the margin). Nothing opens over the page: there
+  is no dialog, and what the page's words leave out is behind one info
+  button.
+- **Pictures.** An image on a card draws as the thumbnail of its club
+  graphic (below). A graphic that is gone draws as a crossed box, and
+  the panel says how many pictures of the template are missing
+  (`data-missing`): loading such a template leaves them out ("Loading a
+  template").
+- **Rename** (club rows only): the name becomes a field in the panel;
+  one `clubTemplate.update { id, name }`, never with `template`, so a
+  rename cannot store over what another browser changed in the
+  template. A taken name (`CONFLICT`) is said at the field, as *Save
+  as template* says it; a row that is gone (`NOT_FOUND`) is on the
+  tab's error line and the list is read again.
+- **Duplicate** (every card: a club row, an old template, a built-in):
+  a name is asked, starting as the template's name with *copy*; one
+  `clubTemplate.duplicate { from, name }`; pictures left out
+  (`skippedImages`) are said in one line; the copy is the picked card
+  after.
+- **Delete** (a club row or an old template, never a built-in): the
+  button in the panel arms on the first click and sends on a second,
+  separate click of the same button (a double-click or a held key does
+  not send); one `clubTemplate.remove { ref }`. There is no way back,
+  and the armed button says so. A row already gone (`NOT_FOUND`) is
+  treated as deleted. Moving to another card or leaving the tab
+  disarms.
+- **A refused write** (a venue box, "On a venue box" above; no cloud)
+  is on the tab's error line in the server's words, and nothing on the
+  page changes. On a venue box the page lists what the box's own list
+  answers, the built-ins: the page does not read the cloud's library
+  and cannot tell that it is on a box before a write is refused.
+
+**The club's pictures outside an event.** A card's pictures are club
+graphics, and the event's graphic routes need an event. Two reads
+serve the page:
+
+| | For | Answers |
+|---|---|---|
+| `clubTemplate.graphics` | any signed-in user | `{ id, version }` of every club graphic (no event's), by id. Writes nothing: it does not size unsized rows as `graphics.list` does |
+| `GET /api/club/graphics/:id/thumb.png` | any signed-in user (`assertClubRestAccess`; 401 anonymous) | the club graphic at most 256 px, as the event's thumbnail route answers it (same headers, `private, immutable`; the page asks it with `?v=<version>`); 400 for an id that is not a number, 404 for an event's graphic or one that does not exist |
+
+Only the thumbnail is served this way: the full picture and a
+graphic's name, size and bytes stay behind an event's `courses.view`.
+This is wider than `11-layout-model.md` §4, which has no read of a
+graphic without an event: every signed-in member sees a small copy of
+each club graphic that is asked for by id, whether or not a template
+uses it. **Built as recommended on a card open with the user
+(2026-12-10); the pick is pending.** The other option draws every
+picture as a crossed box on this page and drops both reads.
+
 ## 10. Overprint sizes
 
 The circle, the line and the number of the course overprint are drawn at
