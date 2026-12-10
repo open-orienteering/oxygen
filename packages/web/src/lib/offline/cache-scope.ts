@@ -32,6 +32,54 @@ export function ownerOfPersisted(client: PersistedClient | undefined): string | 
   return typeof q?.state.data === "string" ? q.state.data : null;
 }
 
+/**
+ * Which build of the web app wrote the cached answers (`docs/bugfixes/saved-layout-answers-of-an-older-build.md`).
+ * A marker query like the owner's, so it is persisted with the data it describes.
+ */
+export const CACHE_BUILD_KEY = ["oxygen", "cacheBuild"] as const;
+
+/** The build recorded inside a persisted blob; null for a blob from before the marker. */
+export function buildOfPersisted(client: PersistedClient | undefined): string | null {
+  const q = client?.clientState.queries.find(
+    (x) => JSON.stringify(x.queryKey) === JSON.stringify(CACHE_BUILD_KEY),
+  );
+  return typeof q?.state.data === "string" ? q.state.data : null;
+}
+
+/** Record this build in the live cache, before anything is persisted from it. */
+export function claimCacheBuild(queryClient: QueryClient, build: string): void {
+  queryClient.setQueryDefaults(CACHE_BUILD_KEY, { gcTime: Infinity, staleTime: Infinity });
+  queryClient.setQueryData(CACHE_BUILD_KEY, build);
+}
+
+/**
+ * Answers that are read only by the build that saved them: the course editor's maps, layouts and page objects.
+ * Their shape changes with the editor (slice K added `sharedObjects` to `courseMap.resolveSheet`), a page renders a
+ * saved answer before the fresh one arrives, and a page that throws on it never fetches the fresh one, so the saved
+ * one came back at every reload. No station reads these: what a station needs offline is kept across builds.
+ */
+const SAME_BUILD_ONLY = ["courseMap.", "pageObject.", "layout.", "mapTemplate."];
+
+export function isSameBuildOnly(key: readonly unknown[]): boolean {
+  const path = queryPath(key);
+  return SAME_BUILD_ONLY.some((prefix) => path.startsWith(prefix));
+}
+
+/**
+ * What a restore hands to this build: the blob as it is when this build wrote it, else the blob without the answers
+ * only their own build reads and without the other build's marker. Mutations (paused offline writes) are always kept.
+ */
+export function readableBy(client: PersistedClient | undefined, build: string): PersistedClient | undefined {
+  if (!client || buildOfPersisted(client) === build) return client;
+  return {
+    ...client,
+    clientState: {
+      ...client.clientState,
+      queries: client.clientState.queries.filter((q) => !isSameBuildOnly(q.queryKey) && !isBuildMarker(q.queryKey)),
+    },
+  };
+}
+
 /** Queries that belong to the user or the app, not to an event: kept across switches, never in an event's blob. */
 function isUserKey(key: readonly unknown[]): boolean {
   const path = Array.isArray(key[0]) ? (key[0] as string[]).join(".") : "";
@@ -62,7 +110,8 @@ export function isPersistableQuery(q: { queryKey: readonly unknown[]; state: { s
 }
 
 const isMarker = (key: readonly unknown[]) => JSON.stringify(key) === JSON.stringify(CACHE_OWNER_KEY);
-const isGlobalKey = (key: readonly unknown[]) => isUserKey(key) || isMarker(key);
+const isBuildMarker = (key: readonly unknown[]) => JSON.stringify(key) === JSON.stringify(CACHE_BUILD_KEY);
+const isGlobalKey = (key: readonly unknown[]) => isUserKey(key) || isMarker(key) || isBuildMarker(key);
 
 let suspended = 0;
 /** True while the cache is being swapped: the persister must not write a half-swapped snapshot. */

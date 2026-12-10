@@ -681,6 +681,13 @@ Stations are clients, not replicas. When a station loses its node
   swapped on every event switch. Offline reads never mix events, and a
   readout computed locally is only queued against the event whose cache it
   was computed from. See `registration-and-readout.md` §2c.
+- **The blob names the build that wrote it** (a second marker query,
+  `CACHE_BUILD_KEY`). A restore under another build leaves out the answers
+  of the course editor's maps, layouts and page objects (`courseMap.`,
+  `pageObject.`, `layout.`, `mapTemplate.`), whose shape follows the
+  editor; every other answer and every paused mutation is restored as
+  before, so an update does not empty a station's cache. See
+  `docs/bugfixes/saved-layout-answers-of-an-older-build.md`.
 - **The kiosk route drains its own outbox** and queues `card.read` (and, when
   the device may write results, `result.applied`) under the event in the URL.
   Queue writes are awaited: a failed IndexedDB write is never reported as

@@ -6,7 +6,8 @@ import { PersistQueryClientProvider } from "@tanstack/react-query-persist-client
 import { httpBatchLink } from "@trpc/client";
 import { eventScopedTrpcFetch, trpc } from "./lib/trpc";
 import { cloudOwnedApart } from "./lib/trpc-links";
-import { queryCachePersister } from "./lib/offline/persister";
+import { queryCachePersister, WEB_BUILD } from "./lib/offline/persister";
+import { claimCacheBuild } from "./lib/offline/cache-scope";
 import { isPersistableQuery } from "./lib/offline/cache-scope";
 import { startNodeDiscovery } from "./lib/node-discovery";
 import { dropLegacyCaches } from "./lib/legacy-caches";
@@ -30,6 +31,8 @@ const queryClient = new QueryClient({
 });
 
 const persister = queryCachePersister;
+// Before the first restore and the first write: what is persisted from here on names this build.
+claimCacheBuild(queryClient, WEB_BUILD);
 
 // In dev, Vite proxies /trpc → localhost:3002.
 // In Docker, nginx proxies /trpc → localhost:3001.
