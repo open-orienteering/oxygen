@@ -261,7 +261,6 @@ describe("what a load onto all courses will do, said before it is sent (K9b)", (
     const s = all({ shown: { seq: 3, paper: "A4-portrait", objects: 0 }, shared: rows });
     expect(s.sharedLeaving).toEqual({ deleted: 2, kept: 2 });
     expect(s.replaces).toBe(true);
-    // What the shown map draws now, which Add keeps: rows 1, 3 and 4 (row 2 is another course's).
   });
 
   it("counts the pictures the event cannot draw, and says when the template moves the frame, the margin or the block", () => {

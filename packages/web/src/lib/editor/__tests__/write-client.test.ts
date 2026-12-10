@@ -1330,6 +1330,26 @@ describe("EditorWrites: a template loaded onto all courses (docs/course-layout.m
     expect(w.versions.get("sheet", 3)).toBe("12");
   });
 
+  it("waits behind this client's write of the shown map, also when the summary did not name it, and is then sent on its own chain", async () => {
+    const f = fakeClient();
+    const w = new EditorWrites(f.client);
+    w.versions.seed("sheet", 3, "10");
+    const sheet = deferred<{ version: string }>();
+    const save = w.writeRow("sheet", 3, () => sheet.p);
+    f.ok(loaded([[3, "12"]]));
+    let ranBefore = false;
+    const load = w.loadTemplateOnCourses({ template: T, mode: "add" }, { sheets: [], objects: [] }, { id: 3, since: "10" }, async () => { ranBefore = true; });
+    for (let i = 0; i < 10; i++) await Promise.resolve();
+    // Neither the read before the send nor the send: the save of the shown map has not answered.
+    expect(ranBefore).toBe(false);
+    expect(f.calls).toEqual([]);
+    sheet.resolve({ version: "11" });
+    await save;
+    await load;
+    // The save's reply is on this client's chain from the token the page was built on: the load goes.
+    expect(f.calls.map((c) => c.proc)).toEqual(["loadTemplate"]);
+  });
+
   it("the shared rows the load made are this client's own from the start; the written maps are not tied (there is no undo entry to lose)", async () => {
     const f = fakeClient();
     const w = new EditorWrites(f.client);

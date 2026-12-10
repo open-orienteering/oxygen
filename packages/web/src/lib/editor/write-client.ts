@@ -977,7 +977,8 @@ export class EditorWrites {
    * `shown`: the map the page shows and the token its page was built on (`since`). The page becomes the load's at
    * the reply, so the load is sent only while that map is where this client's own writes left it: `before` runs
    * inside the queues just before the send (the page reads the maps there, which seeds their tokens), and a map
-   * somebody else has written since is a refresh, as a stale token is, with nothing sent.
+   * somebody else has written since is a refresh, as a stale token is, with nothing sent. A page with no token to
+   * start from (`since` undefined; Layout mode always has one) is not checked.
    */
   loadTemplateOnCourses(
     input: { template: TemplateRef; mode: "add" | "replace" },
