@@ -165,6 +165,21 @@ describe("resolveSheet", () => {
     expect("controlNames" in course.sheet.course.viewOptions).toBe(false);
   });
 
+  it("labelOffsets (K12, course-layout.md §8): the all-controls and setter sheets carry the entries of their drawn sites in site order; a course sheet never does", () => {
+    const allControls = [
+      { id: "a", codes: "41", name: "", xpos: 1, ypos: 2 },
+      { id: "b", codes: "42", name: "", xpos: 3, ypos: 4 },
+    ];
+    const labelOffsets = { b: { dx: 2, dy: -3 }, a: { dx: -1, dy: 1 }, gone: { dx: 9, dy: 9 } };
+    for (const kind of ["all_controls", "setter"] as const) {
+      const view = resolveSheet(base({ kind, course: null, allControls, labelOffsets })).sheet.course.viewOptions;
+      expect(JSON.stringify(view.labelOffsets)).toBe('{"a":{"dx":-1,"dy":1},"b":{"dx":2,"dy":-3}}');
+      expect("labelOffsets" in resolveSheet(base({ kind, course: null, allControls, labelOffsets: { gone: { dx: 9, dy: 9 } } })).sheet.course.viewOptions).toBe(false);
+      expect("labelOffsets" in resolveSheet(base({ kind, course: null, allControls })).sheet.course.viewOptions).toBe(false);
+    }
+    expect("labelOffsets" in resolveSheet(base({ labelOffsets: { [controls[0].id]: { dx: 1, dy: 1 } } })).sheet.course.viewOptions).toBe(false);
+  });
+
   it("the event's auto cuts off reach the sheet's view options (course-layer.md §3.4); on or absent adds no key", () => {
     expect(resolveSheet(base({ autoCuts: false })).sheet.course.viewOptions.autoCuts).toBe(false);
     expect("autoCuts" in resolveSheet(base({ autoCuts: true })).sheet.course.viewOptions).toBe(false);

@@ -8,7 +8,7 @@
  */
 
 import { describe, expect, it } from "vitest";
-import { defaultMapAppearance, type CourseMapObject } from "../course-maps/schema.js";
+import { allControlsSheetPropsSchema, defaultMapAppearance, labelOffsetsSchema, setterSheetPropsSchema, type CourseMapObject } from "../course-maps/schema.js";
 import { layoutTemplateSource, storedLayoutOf } from "../course-maps/resolve-layout.js";
 import { resolveSheet } from "../course-maps/resolve-sheet.js";
 import { courseLayer } from "../course/layer.js";
@@ -23,6 +23,7 @@ import {
   isFlatRow,
   frozenKindOf,
   isFrozenMapRow,
+  labelOffsetsOfRow,
   layoutSourceOfRow,
   ownLayoutOfRow,
   rowForClass,
@@ -505,5 +506,57 @@ describe("shared page objects left on another paper (K7c, Q12)", () => {
       { id: 2, scope: { courses: "all" as const }, paper: A4 },
     ];
     expect(leftOnAnotherPaper(objects, one, [one, two]).map((o) => o.id)).toEqual([3, 2]);
+  });
+});
+
+describe("moved numbers of an all-controls or setter map (K12, course-layout.md §8)", () => {
+  const moved = { A: { dx: -4, dy: 1.5 }, C: { dx: 0, dy: 6 } };
+  const allRow = (props: unknown) => row({ kind: "all_controls", course: null, props });
+  const setterRow = (props: Record<string, unknown>) => row({ kind: "setter", course: null, props: { setter: 1, controlIds: ["A", "B"], ...props } });
+  const offsetsOf = (r: PrintMapRow) => sheetForMapRow(r, ctx).course.viewOptions.labelOffsets;
+
+  it("the props schemas carry the record, so a mover that rewrites a setter map's props keeps it", () => {
+    expect(setterSheetPropsSchema.parse({ setter: 2, controlIds: ["A"], controlNames: true, labelOffsets: moved })).toEqual({ setter: 2, controlIds: ["A"], controlNames: true, labelOffsets: moved });
+    expect(allControlsSheetPropsSchema.parse({ labelOffsets: moved, other: 1 })).toEqual({ labelOffsets: moved });
+    expect(allControlsSheetPropsSchema.parse({})).toEqual({});
+    expect(labelOffsetsSchema.safeParse({ A: { dx: Number.NaN, dy: 0 } }).success).toBe(false);
+    expect(labelOffsetsSchema.safeParse({ A: { dx: 10_001, dy: 0 } }).success).toBe(false);
+    expect(labelOffsetsSchema.safeParse({ A: { dx: -10_000, dy: 10_000 } }).success).toBe(true);
+  });
+
+  it("a record that does not parse is no record, and a setter map still has its group", () => {
+    const bad = { setter: 1, controlIds: ["A", "B"], labelOffsets: { A: { dx: "left" } } };
+    expect(setterSheetPropsSchema.parse(bad)).toEqual({ setter: 1, controlIds: ["A", "B"] });
+    expect(setterControlIds(bad)).toEqual(new Set(["A", "B"]));
+    expect(labelOffsetsOfRow({ kind: "setter", props: bad })).toEqual({});
+    expect(labelOffsetsOfRow({ kind: "all_controls", props: { labelOffsets: "nonsense" } })).toEqual({});
+    expect(labelOffsetsOfRow({ kind: "all_controls", props: null })).toEqual({});
+  });
+
+  it("labelOffsetsOfRow reads the two kinds only", () => {
+    expect(labelOffsetsOfRow({ kind: "all_controls", props: { labelOffsets: moved } })).toEqual(moved);
+    expect(labelOffsetsOfRow({ kind: "setter", props: { setter: 1, controlIds: [], labelOffsets: moved } })).toEqual(moved);
+    expect(labelOffsetsOfRow({ kind: "course", props: { labelOffsets: moved } })).toEqual({});
+    expect(labelOffsetsOfRow({ kind: "all_controls", props: {} })).toEqual({});
+    expect(labelOffsetsOfRow({ kind: "all_controls" })).toEqual({});
+  });
+
+  it("the sheet's view options carry the entries of the sites it draws, and no key when none is left", () => {
+    // All controls draws every placed control; an entry of a control that is gone is left out.
+    expect(offsetsOf(allRow({ labelOffsets: { ...moved, gone: { dx: 1, dy: 1 } } }))).toEqual(moved);
+    // A setter map draws its group: C's entry stays in props and is not on the sheet.
+    expect(offsetsOf(setterRow({ labelOffsets: moved }))).toEqual({ A: moved.A });
+    expect("labelOffsets" in sheetForMapRow(setterRow({ labelOffsets: { C: moved.C } }), ctx).course.viewOptions).toBe(false);
+    expect("labelOffsets" in sheetForMapRow(allRow({}), ctx).course.viewOptions).toBe(false);
+    expect("labelOffsets" in sheetForMapRow(allRow({ labelOffsets: {} }), ctx).course.viewOptions).toBe(false);
+    // A course's map never reads the key: its numbers are the course's.
+    expect("labelOffsets" in sheetForMapRow(row({ props: { labelOffsets: moved } }), ctx).course.viewOptions).toBe(false);
+  });
+
+  it("a legacy row and the same row with its own layout draw the same moved numbers", () => {
+    const legacy = allRow({ labelOffsets: moved });
+    const flat: PrintMapRow = { ...legacy, layout: storedLayoutOf(resolveSheet(sheetInputForMapRow(legacy, ctx)).layout.document) };
+    expect(sheetForMapRow(flat, ctx)).toEqual(sheetForMapRow(legacy, ctx));
+    expect(offsetsOf(flat)).toEqual(moved);
   });
 });
