@@ -48,9 +48,10 @@ test.describe("Course editor: the template gallery (docs/course-layout.md §9)",
     await expect(page.getByTestId("editor-layout-scope")).toHaveAttribute("data-sheet", String(seq), { timeout: 30_000 });
     await viewSettled(page);
   }
+  /** The page's writes of maps, page objects and templates (its presence and session calls are not the test's). */
   const posts = (page: Page): string[] => {
     const sent: string[] = [];
-    page.on("request", (r) => { if (r.method() === "POST") sent.push(...trpcProcedures(r.url())); });
+    page.on("request", (r) => { if (r.method() === "POST") sent.push(...trpcProcedures(r.url()).filter((p) => /^(layout|courseMap|pageObject|clubTemplate|mapTemplate)\./.test(p))); });
     return sent;
   };
 

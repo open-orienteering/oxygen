@@ -872,8 +872,10 @@ course (its own sheets; old class rows are left out,
 rename, *Add a second layout*, delete, *Create sheet* for a
 course without one, *Create the all-controls sheet* on *All controls*,
 Export ▾ *This sheet*; and the map's own paper, orientation, scale and
-margin (K7a). It has no template view and no club section: the club's
-library comes back as *Load template* (K9, `course-layout.md` §9).
+margin (K7a). It has no template view and no club section. The club's
+library is loaded from the **Template** section's gallery, onto the
+shown map (K9a, `course-layout.md` §9 "In Layout mode"); loading onto
+all courses and saving a map as a template have no screen until K9b.
 
 **Old links.** `/:nameId/maps[?course=N]` redirects to
 `/:nameId/courses[?course=N]`; `/:nameId/map-templates[?template=N]` to

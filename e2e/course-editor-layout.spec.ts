@@ -1953,8 +1953,9 @@ test.describe("K3: docked rail and panel", () => {
     throw new Error("no fixture course with a class");
   }
 
-  /** A map's sections (K7a: no Template section; the club's templates come back as one with K9). */
+  /** A map's sections but Template (K9a's, the second: `TEMPLATE`), which a map without a layout and an old class row do not have. */
   const FOUR = ["editor-layout-sheet", "editor-layout-block", "editor-layout-selection-panel", "editor-layout-objects"];
+  const TEMPLATE = "editor-layout-template";
   /** The panel's sections from the top: those of the inspector that are inside no other section. */
   const sections = (page: Page): Promise<string[]> => page.getByTestId("editor-layout-panel").getByTestId("editor-inspector")
     .evaluate((el) => [...el.querySelectorAll("section[data-testid]")].filter((s) => !s.parentElement?.closest("section")).map((s) => s.getAttribute("data-testid")!));
@@ -1964,7 +1965,7 @@ test.describe("K3: docked rail and panel", () => {
     for (const id of ids) await expect(page.getByTestId(section).getByTestId(id), `${id} in ${section}`).toHaveCount(1);
   }
 
-  test("the panel's sections: Paper, Control description, Selection, On this page, each field in its own; the page's paper, orientation, scale and margin under Paper; no map, Paper alone", async ({ page }) => {
+  test("the panel's sections: Paper, Template, Control description, Selection, On this page, each field in its own; the page's paper, orientation, scale and margin under Paper; no map, Paper alone", async ({ page }) => {
     await openEditor(page);
     const nameId = nameIdOf(page);
     const f = await fixture();
@@ -1973,11 +1974,11 @@ test.describe("K3: docked rail and panel", () => {
       await page.goto(`/${nameId}/course-editor?course=${shown.id}&mode=layout`);
       await editorReady(page);
       await expect(page.getByTestId("editor-layout-scope")).toHaveAttribute("data-scope", "sheet", { timeout: 30_000 });
-      // A course's map: the four, then Setter maps. No Template section (K7a) and no Classes section, also for a course with classes (K14).
-      await expect.poll(() => sections(page)).toEqual([...FOUR, "editor-layout-setter"]);
+      // A course's map: the five (Template the second, K9a), then Setter maps. No Classes section, also for a course with classes (K14).
+      await expect.poll(() => sections(page)).toEqual([FOUR[0], TEMPLATE, ...FOUR.slice(1), "editor-layout-setter"]);
       await expect(page.getByTestId("editor-layout-classes")).toHaveCount(0);
-      await expect(page.getByTestId("editor-layout-template")).toHaveCount(0);
-      for (const [id, text] of [[FOUR[0], "Paper"], [FOUR[1], "Control description"], [FOUR[2], "Selection"], [FOUR[3], "On this page"]] as const) {
+      await expectIn(page, TEMPLATE, ["editor-layout-load-template"]);
+      for (const [id, text] of [[FOUR[0], "Paper"], [TEMPLATE, "Template"], [FOUR[1], "Control description"], [FOUR[2], "Selection"], [FOUR[3], "On this page"]] as const) {
         await expect(title(page, id)).toContainText(text);
       }
       // The page is the map's own: its name and actions, then paper, orientation, scale and margin (no size fields since K13).
@@ -2007,7 +2008,7 @@ test.describe("K3: docked rail and panel", () => {
       await editorReady(page);
       await expect(page.getByTestId(FOUR[0]).getByTestId("editor-layout-no-sheet")).toBeVisible({ timeout: 30_000 });
       await expect(title(page, FOUR[0])).toContainText("Paper");
-      for (const id of FOUR.slice(1)) await expect(page.getByTestId(id)).toHaveCount(0);
+      for (const id of [TEMPLATE, ...FOUR.slice(1)]) await expect(page.getByTestId(id)).toHaveCount(0);
     } finally {
       await f.drop();
     }
@@ -2028,7 +2029,7 @@ test.describe("K3: docked rail and panel", () => {
       await page.goto(`/${nameId}/course-editor?course=${shown.id}&mode=layout`);
       await editorReady(page);
       await expect(page.getByTestId("editor-layout-scope")).toHaveAttribute("data-scope", "sheet", { timeout: 30_000 });
-      await closed(FOUR);
+      await closed([...FOUR, TEMPLATE]);
       // No sentence of explanation stands in the panel: the frame's hint is under Selection's button even with the frame selected.
       const frame = await pageToPaperOf(page, { x: 8, y: 8, width: 194, height: 281 });
       await clickMap(page, await toPage(page, frame({ x: 100, y: 150 })));
@@ -2058,7 +2059,7 @@ test.describe("K3: docked rail and panel", () => {
       await page.reload();
       await editorReady(page);
       await expect(page.getByTestId("editor-layout-scope")).toHaveAttribute("data-scope", "sheet", { timeout: 30_000 });
-      await closed(FOUR);
+      await closed([...FOUR, TEMPLATE]);
 
       // What a change of paper does is under Paper's button, not a sentence in the panel.
       await expect(panel).not.toContainText("standard spots");
@@ -2243,7 +2244,7 @@ test.describe("K14: old class rows (docs/course-layout.md §6)", () => {
       expect(sections).toEqual(["editor-layout-sheet"]);
       await expect(page.getByTestId("editor-layout-frozen")).toContainText("Old class layout");
       await expect(page.getByTestId("editor-layout-sheet-toggle")).toContainText("A4");
-      for (const id of ["editor-layout-sheet-name", "editor-layout-print-scale", "editor-layout-add-layout", "editor-layout-paper-size", "editor-layout-margin", "editor-layout-classes"]) {
+      for (const id of ["editor-layout-sheet-name", "editor-layout-print-scale", "editor-layout-add-layout", "editor-layout-paper-size", "editor-layout-margin", "editor-layout-classes", "editor-layout-template"]) {
         await expect(page.getByTestId(id), id).toHaveCount(0);
       }
       // The explanation is behind the section's info button, not in the panel.
