@@ -5,11 +5,25 @@ event. Identity (when `AUTH_MODE` is on) comes from the same invite-only
 `users` table as the rest of Oxygen — see [system/authentication.md](authentication.md).
 
 The library lives on the **Settings** page (`/settings`), reached from the
-button under the event list on the start page. Its four tabs — Maps,
-Controls, Classes, Groups — are open to any signed-in user; three further
-tabs (Users, Eventor, Maintenance) are instance-admin only. Users and the
+button under the event list on the start page. Its five tabs — Maps,
+Map templates, Controls, Classes, Groups — are open to any signed-in user;
+further tabs (Users, Eventor, Height data, Maintenance) are instance-admin
+only. Users and the
 Eventor API keys are described in [system/authentication.md](authentication.md)
 and [the platform guide](../guide/platform.md#eventor-api-keys).
+
+## Map templates
+
+**Settings → Map templates** (`/settings?tab=templates`) lists the club's
+page templates: page furniture (a paper with logos, texts and frames, and
+where the map frame and the control description go) that the course
+editor's Layout mode copies into a map. The tab shows them as cards by
+paper and renames, duplicates and deletes them; every signed-in user may.
+A template is made from a map with **Save as template** in Layout mode.
+The rules, the API (`clubTemplate`) and the two reads that draw the
+cards' pictures without an event are in
+[course-layout.md](../course-layout.md) §9; the user's page is
+[guide/course-maps-print.md](../guide/course-maps-print.md).
 
 ## Maps
 

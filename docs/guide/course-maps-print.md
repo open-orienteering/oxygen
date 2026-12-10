@@ -4,8 +4,10 @@ Laying out course-map sheets and exporting print-ready PDFs. This page is the de
 
 ## Course maps and export for printing
 
-There is no separate Maps or Map templates page any more (old links
-redirect): the **Courses** page shows, per course, the layout of its map
+An event has no Maps or Map templates page of its own any more (old links
+redirect; the club's templates are listed under **Settings → Map
+templates**, see [the course editor guide](course-editor.md)): the
+**Courses** page shows, per course, the layout of its map
 as text (paper, orientation and print scale, such as *A4 · Portrait ·
 1:10000*; a second line when the course has a second layout on another
 paper or scale), whether its maps
