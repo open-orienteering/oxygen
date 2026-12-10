@@ -48,7 +48,7 @@ import { LayoutInspector } from "../layout/LayoutInspector";
 import { GraphicsSection, LayoutRail } from "../layout/LayoutRail";
 import { NoSheetActions, SheetActions, UseEventSizes } from "../layout/SheetActions";
 import { SetterControls, SetterHeader } from "../layout/SetterSection";
-import { setterSheetsOf } from "../../../lib/editor/setter-maps";
+import { setterSheetsOf, setterToolsOf, type SetterTools } from "../../../lib/editor/setter-maps";
 import { useTemplateLoad } from "../layout/useTemplateLoad";
 import { useCapabilities } from "../../../context/CapabilitiesContext";
 import { NO_OVERLAY, canShare, drawnOn, leavesNoMap, movableToPaper, sharedListed, sharedShown, withAdded, withOffCourses, withPending, withRemoved, withReply, withoutPending, type ScopeMap, type SharedOverlay } from "../layout/shared";
@@ -104,7 +104,7 @@ export interface LayoutMode {
   /** The Maps list (K1): its groups, the shown entry (null with nothing shown), a pick. */
   maps: { groups: readonly MapsGroup[]; shown: MapsEntry | null; /** The lists have answered and nothing is waiting to be picked. */ ready: boolean; pick: (entry: MapsEntry) => void };
   /** The Maps list's Setter maps group (K11, §8 "In the Maps list"): what goes under its heading and under the shown setter map's entry. */
-  setterParts: { header: ReactNode; controls: ReactNode };
+  setterParts: { tools: SetterTools | null; header: ReactNode; controls: ReactNode };
   /** Show *All controls* (an old `mode=layout&view=all` link; Layout entered from view All). */
   pickAllControls: () => void;
   /** Whether the shown map prints a course (`canvasViewOf`, K2): "all" for All controls and every setter map. */
@@ -1240,9 +1240,12 @@ export function useLayoutMode(a: LayoutModeArgs): LayoutMode {
   const [setterControlsOpen, setSetterControlsOpen] = useState(false);
   const setterHeld = templates.open || moving;
   const shownSetter = shownEntry?.kind === "setter" && !shownEntry.frozen && shownEntry.sheet !== null && eventSetters.some((r) => r.seq === shownEntry.sheet) ? shownEntry.sheet : null;
+  // Nothing before the list has answered (not `listReady`, which a failed read also sets: Regenerate would go out as Generate).
+  const setterTools = a.courseReady ? setterToolsOf(sheets.data, canEdit) : null;
   const setterParts = {
-    header: listReady && (canEdit || (eventSetters[0]?.setter?.unassigned.length ?? 0) > 0)
-      ? <SetterHeader rows={sheets.data ?? []} canEdit={canEdit} disabled={setterHeld} writes={writes} run={run} onOpen={open} />
+    tools: setterTools,
+    header: setterTools
+      ? <SetterHeader tools={setterTools} disabled={setterHeld} writes={writes} run={run} onOpen={open} />
       : null,
     controls: shownSetter !== null
       ? <SetterControls rows={sheets.data ?? []} sheet={shownSetter} open={setterControlsOpen} onToggle={() => setSetterControlsOpen((v) => !v)}

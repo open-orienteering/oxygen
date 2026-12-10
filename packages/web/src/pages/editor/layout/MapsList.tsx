@@ -17,6 +17,7 @@
 
 import { useRef, useState, type KeyboardEvent, type ReactNode } from "react";
 import { useTranslation } from "react-i18next";
+import { setterGroupListed, type SetterTools } from "../../../lib/editor/setter-maps";
 import { MAPS_LIST_ID, flatEntries, mapsEntryLabel, mapsEntryTag, stepEntry, type MapsEntry, type MapsGroup } from "../../../lib/editor/maps-list";
 
 const STEP: Record<string, "up" | "down" | "home" | "end"> = { ArrowUp: "up", ArrowDown: "down", Home: "home", End: "end" };
@@ -27,10 +28,11 @@ export function MapsList(p: {
   shownKey: string | null;
   onPick: (entry: MapsEntry) => void;
   /**
-   * The Setter maps group's parts (K11): `header` under its heading (null: nothing to show there, and the group is
-   * left out while it has no entry), `controls` under the shown entry when that is one of the group's (null: none).
+   * The Setter maps group's parts (K11): `tools` (`setterToolsOf`; null: none, and the group is left out while it
+   * has no entry) drawn by `header` under the group's heading, `controls` under the shown entry when that is one
+   * of the group's (null: none).
    */
-  setter?: { header: ReactNode; controls: ReactNode };
+  setter?: { tools: SetterTools | null; header: ReactNode; controls: ReactNode };
 }) {
   const { t } = useTranslation("editor");
   const buttons = useRef(new Map<string, HTMLButtonElement>());
@@ -91,11 +93,12 @@ export function MapsList(p: {
       className="w-56 shrink-0 min-h-0 flex flex-col border-r border-slate-200 bg-white text-xs"
     >
       <div className="flex-1 min-h-0 overflow-y-auto py-1">
-        {p.groups.filter((g) => g.id !== "setter" || g.entries.length > 0 || !!p.setter?.header).map((g) => (
+        {p.groups.filter((g) => g.id !== "setter" || setterGroupListed(g.entries.length, p.setter?.tools ?? null)).map((g) => (
           <section key={g.id} data-testid={`editor-maps-group-${g.id}`} className="px-1 pb-1.5">
             <h3 id={`${MAPS_LIST_ID}-${g.id}`} className="px-2 pt-1.5 pb-0.5 text-[10px] font-semibold uppercase tracking-wide text-slate-400">{t(`mapsGroup_${g.id}`)}</h3>
-            {g.id === "setter" && p.setter?.header}
-            <ul aria-labelledby={`${MAPS_LIST_ID}-${g.id}`}>
+            {g.id === "setter" && p.setter?.tools && p.setter.header}
+            {/* No list without an entry (the Setter maps group before the first Generate): an empty one is announced as a list of nothing. */}
+            {g.entries.length > 0 && <ul aria-labelledby={`${MAPS_LIST_ID}-${g.id}`}>
               {g.entries.map((e) => (
                 <li key={e.key}>
                   {entry(e, false)}
@@ -107,7 +110,7 @@ export function MapsList(p: {
                   )}
                 </li>
               ))}
-            </ul>
+            </ul>}
           </section>
         ))}
       </div>

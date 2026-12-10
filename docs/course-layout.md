@@ -245,8 +245,13 @@ sheet is created or deleted) and `sheet:<seq>` for every other row. The
 list is a `<nav>` with headed groups and nested lists; one entry is in
 the tab order (roving `tabindex`), `ArrowUp` / `ArrowDown` / `Home` /
 `End` move the focus, `Enter` / `Space` pick, `Tab` moves on from the
-entries (to the list's disclosure, then out of the list; Layout's own
-`Tab` does not take it while the focus is in the list).
+entries (Layout's own `Tab` does not take it while the focus is in the
+list). The *Setter maps* group's controls are tab stops of their own
+(K11, §8 "In the Maps list": the number field, *Generate*, *Add to
+nearest setter map*, the controls' disclosure and each *Move to next
+setter*), in the list's order, so `Tab` reaches them before and after
+the one entry and the list's disclosure last; the arrow keys, `Home`
+and `End` act only while the focus is on an entry.
 What the groups mean is under one closed disclosure (`editor-maps-info`).
 
 **What is shown** (K1, one rule, `shownEntryOf`): the entry last picked,
@@ -684,8 +689,8 @@ edited. `editor-layout-scope` has `data-frozen="true"`, and:
 **An old setter map of one course** (K11, §8 "Old setter maps of one
 course") is shown and not edited in the same way: `data-frozen="true"`
 on `editor-layout-scope` and on its entry, Paper alone with one line
-(`editor-layout-frozen`: "Old setter map of one course: it can be
-printed or deleted, not changed") and *Delete this sheet*, the reason
+(`editor-layout-frozen`: "Old setter map of one course: it prints as
+it is and can be deleted, not changed") and *Delete this sheet*, the reason
 behind the section's info button, the rail, the grid and the tool keys
 off, a drag pans, no write, and Export ▾'s *This sheet* prints it. No
 *Show names*, *Recalculate* or *Use the event's sizes*, and no Template
@@ -2027,7 +2032,8 @@ kind.
 transaction, 60 s): `groups` 1 … 20 (`MAX_SETTER_GROUPS`) and at most the
 event's placed sites (else `BAD_REQUEST`; no placed site →
 `PRECONDITION_FAILED`). It takes **no course** (K11; research
-`11-layout-model.md` §2, Q18): the input is strict, so a call that names
+`11-layout-model.md` §2 item 9, "Setter maps exist for the whole event
+only", the user's decision): the input is strict, so a call that names
 `courseId` is `BAD_REQUEST` and writes nothing, where an input that
 dropped the unknown key would have replaced the event's setter maps for
 a caller that asked for one course's. Until K11 `courseId` made setter
@@ -2184,18 +2190,28 @@ own layout: scale and orientation, the window centre NULL, the block on
 the page's standard spot at its cell size. An older setter map is stored
 as its own layout by the same write (§6).
 
-**The locks.** `setterMaps`, `moveToSetter` and `adoptToSetters` take
-the event's setter rows in one statement (`lockEventSetterRows`: `WHERE
-"kind" = 'setter' AND "course_id" IS NULL ORDER BY "seq" FOR UPDATE`;
-K11: until then the two movers locked every setter row of the event in
-no stated order and the generator none), so two of them on one event
-queue. `moveToSetter` then locks the sheet it was given too, which is
+**The locks.** `setterMaps`, `moveToSetter` and `adoptToSetters` first
+take the event's own setter lock (`lockEventSetterRows`: a
+transaction's advisory lock, `pg_advisory_xact_lock(hashtext(
+'setter-maps:<event id>'))`, released at commit or rollback), so two of
+them on one event queue **also while the event has no setter map**: of
+two first *Generate*s the second waits, reads the first's rows and
+replaces them, and a mover that waited for a *Regenerate* reads the new
+rows. Then they lock the event's setter rows in one statement (`WHERE
+"kind" = 'setter' AND "course_id" IS NULL ORDER BY "seq" FOR UPDATE`),
+which is what a writer of one of those rows waits for (`saveLayout`,
+`update`). K11: until then the two movers locked every setter row of
+the event in no stated order and the generator none.
+`moveToSetter` then locks the sheet it was given too, which is
 another row only when that is an old setter map of one course, and
 refuses it under that lock.
 
 **Old setter maps of one course** (K11; research `11-layout-model.md`
-§2 and §7 Q18: "existing course-scoped setter sheets stay as legacy
-rows, printable and deletable"). A row of kind `setter` with a
+§5, "Setter maps of one course: **Freeze**: rows stay as list entries
+`<course> · Setter n`, read-only and deletable, printable through
+`?setter=1`; generation becomes event-only", and §7 Q18, a default the
+user did not object to: "read-only (they print as they are) and
+deletable"). A row of kind `setter` with a
 `course_id` was made by `layout.setterMaps { courseId }` before K11.
 Nothing makes one any more and nothing converts one. It is **frozen**
 as an old class row is (§6; `isFrozenMapRow` is true for a row with a
@@ -2206,24 +2222,30 @@ class and for a setter row with a course, and `frozenKindOf` says which:
 - **Read and printed as before.** `courseMap.list` and `resolveSheet
   { seq }` answer it with `setter { index, controls, unassigned: [] }`
   (its `index` and controls from its own `props`); `maps.pdf?maps=` and
-  `?setter=1` print it (§7's order: after the event's, by course seq);
+  `?setter=1` print it (§7's order: by course seq, so before the
+  event's own, which have no course and print last);
   `?courses=` and the unfiltered export leave it out as they leave every
   setter map out.
 - **Every write refuses it**, `PRECONDITION_FAILED` naming it ("This is
   an old setter map of one course: it can be printed or deleted, not
   changed"; `frozenRow`, `course-maps/frozen-row.ts`, which names an old
-  class row in the same sentence), under the row lock and before the
-  version token is looked at: `courseMap.update`, `saveLayout` (both forms), `addLayout`,
-  `useEventSizes` and `reorder`; `layout.loadTemplate { target: { map } }`
-  (§9); and, new with K11, `layout.recalculateSheet` and
+  class row in the same sentence), whatever version token came with
+  the call: `courseMap.update`, `saveLayout` (both forms), `addLayout`
+  and `useEventSizes` under the row lock and before the token is looked
+  at; `layout.loadTemplate { target: { map } }` (§9) before it locks
+  the row (nothing writes the ids that make a row frozen, so the read
+  needs no lock, and the lock is where a stale token is answered);
+  `courseMap.reorder`, which takes no lock and no token, for a list that
+  names one; and, new with K11, `layout.recalculateSheet` and
   `layout.moveToSetter` (as the sheet moved to, and as the sheet that
   holds the control: the movers look at the event's setter rows only, so
   a control of an old row's group is "in no setter map" to them).
   `pageObject.create`, `share`, `unshare` and `moveToPaper` refuse it
-  already (§3: no scope names it). Refusing the three `layout.` writes
-  goes beyond Q18's "printable and deletable", which names no write: it
-  is the row's own choice (decision log, "K11: …"), since a row that no
-  screen can edit should not be editable by a call either.
+  already (§3: no scope names it). The record says read-only and names
+  no procedure: that the API refuses these writes, as it does for an
+  old class row since K14, is the row's own choice (decision log,
+  "K11: …"), since a row that no screen can edit should not be editable
+  by a call either.
 - **Deleted** by `courseMap.delete` as any map.
 - **Left alone by the rest**: `layout.loadTemplate { courses: "all" }`
   reads maps of kind `course` only, `layout.saveAsTemplate` reads it and
@@ -2255,7 +2277,12 @@ its count (`editor-layout-setter-count`) and its empty line are gone.
   has no setter map**, since it is the only place to make them; a reader
   sees it only when it has entries. The list's model always has the
   group (`mapsListOf`); `MapsList` leaves it out while it has neither an
-  entry nor a heading part.
+  entry nor tools (`setterGroupListed`). What is offered under the
+  heading is one rule, `setterToolsOf` (`lib/editor/setter-maps.ts`):
+  nothing before `courseMap.list` has answered (also after a failed
+  read, where *Regenerate* would otherwise go out as *Generate* without
+  its question), the number field and *Generate* for an editor, the
+  warning for everyone and its button for an editor.
 - **Under the group's heading** (`editor-layout-setter-tools`,
   `data-count`: the event's setter maps), for an editor: the number of setters
   (`editor-layout-setter-groups`, default the event's count of setter
@@ -3374,11 +3401,11 @@ the line nor the link.
 | integration | `auto-templates.test.ts` "part sheets of a map exchange (F5)" | §6 |
 | unit (web) | `pages/editor/__tests__/layout-model.test.ts` "a course sheet's part…" | `layoutRequestOf` carries `section` for a course sheet |
 | unit (shared) | `packages/shared/src/__tests__/setter-groups.test.ts`, `auto-template.test.ts` "fitScale" | §8 |
-| unit (web) | `lib/editor/__tests__/setter-maps.test.ts`, `export-menu.test.ts` "setter maps" | §8 (`setterSheetsOf`: the event's setter sheets only, K11) |
+| unit (web) | `lib/editor/__tests__/setter-maps.test.ts`, `export-menu.test.ts` "setter maps" | §8 (`setterSheetsOf`: the event's setter sheets only, K11; "In the Maps list": `setterToolsOf`, what the group offers an editor and a reader and nothing before the list is read, and `setterGroupListed`, a reader of an event without setter maps does not see the group) |
 | unit (shared) | `packages/shared/src/__tests__/sheet-rows.test.ts` "old setter maps of one course (K11)" | §8 "Old setter maps of one course": `isFrozenMapRow` and `frozenKindOf` for a setter row with and without a course, a course's own map, All controls, a row that is both |
 | unit (web) | `lib/editor/__tests__/export-menu.test.ts` "of a course with variants" | §7 (F8) |
 | integration | `packages/api/src/__tests__/integration/variant-pages.test.ts` | §1 `resolveSheet { variantKey }`, `courseMap.list` per variant, §7 the selection (`course-print.md` §9.1 lists it) |
-| integration | `packages/api/src/__tests__/integration/setter-maps.test.ts` | §6, §8 (CRS-002: `unassigned`, the `setter_unassigned` issue, the 400, `adoptToSetters`, also when none of the event's setter maps' props parse). K11: `setterMaps` and `adoptToSetters` refuse a call that names `courseId` and write nothing. "an old setter map of one course": one with its own layout and an older one, written by the test, listed and read with their own group and nothing missing while their course holds a control they lack, the event's setter maps not flagged for it; printed by `maps=` and `setter=1`, left out of `courses=` and the unfiltered export, never blocking `setter=1`; every write refused with the row byte-equal (`update`, `saveLayout` in both forms and with Show names, `addLayout`, `useEventSizes`, `reorder`, `loadTemplate` onto it, `recalculateSheet`, `moveToSetter` onto it; a stale token gets the same answer); a move between the event's setter maps leaving it alone; *Add to nearest* and Generate leaving it as it is and not taking its Show names; a removed course's still listed, printed and deleted |
+| integration | `packages/api/src/__tests__/integration/setter-maps.test.ts` | §6, §8 (CRS-002: `unassigned`, the `setter_unassigned` issue, the 400, `adoptToSetters`, also when none of the event's setter maps' props parse). K11: `setterMaps` and `adoptToSetters` refuse a call that names `courseId` and write nothing. "an old setter map of one course": one with its own layout and an older one, written by the test, listed and read with their own group and nothing missing while their course holds a control they lack, the event's setter maps not flagged for it; printed by `maps=` and `setter=1` (before the event's own, the selection's order asserted), left out of `courses=` and the unfiltered export, never blocking `setter=1`; every write refused with the row byte-equal (`update`, `saveLayout` in both forms and with Show names, `addLayout`, `useEventSizes`, `reorder`, `loadTemplate` onto it with and without a stale token, `recalculateSheet`, `moveToSetter` onto it; a stale token gets the same answer); a move between the event's setter maps leaving it alone; *Add to nearest* with a control missing going to the event's setter map and leaving it byte-equal, Generate leaving it as it is and not taking its Show names; a removed course's still listed, printed and deleted; "two first Generates at once": with no setter map in the event the second waits for the first and replaces its rows, so two maps are left, not four (the event's advisory lock) |
 | unit (shared) | `packages/shared/src/__tests__/setter-groups.test.ts` | `groupSites`, `nearestGroupIndex` |
 | E2E | `e2e/course-editor-layout.spec.ts` "F10: setter maps" "a control added after generation…" | §8: with a course's map shown the warning in the Maps list's group, *Add to nearest setter map* as one call with an empty input |
 | E2E | `e2e/course-editor-layout.spec.ts` "F10: setter maps" "the Maps list's Setter maps group…" (K11) | §8 "In the Maps list", with a course's own map shown: the group there without a setter map, no section and none of its ids in the panel; the number field's arrows step the number and move no entry, Enter picks nothing; the field and Generate disabled while the template gallery is open; Generate as one call `{ groups: 2 }` with no question, rows without a course, the first new map shown, Show names in Paper; the controls behind a disclosure closed at first and still open on the next setter map; *Move to next setter* and its undo; Recalculate; Export ▾ → Setter maps; Regenerate after one question |
@@ -3524,8 +3551,9 @@ the line nor the link.
 - **With the Maps list hidden nothing in Layout mode says that controls are in no setter map** (K11, §8 "In the Maps list"): the warning moved into the list with the rest of the group. Export ▾ → Setter maps still refuses and names them, and Field mode still shows its line.
 - **An old setter map of one course is not checked for controls added to its course** (K11, §8): it reports nothing and `setter=1` prints it as it is. Its info text says so. Until K11 it was flagged and blocked the export.
 - **No constraint stops a setter row with a course** (K11, §8): the API makes none and refuses every write of one, but a restore of an older backup, a venue box's sync from an older cloud, or a hand-written row can still hold one. It is then an old setter map.
-- **No browser test for some of K11's states**: a reader's view of the Setter maps group (entries and the warning without its button, no group without entries); the group held while a share is on its way (the gallery's hold is tested); a removed course's old setter map in *Other maps* (the list's unit test and the integration test cover the two halves); a refused Generate's error line.
-- **Stale members of a setter group**: a control removed from a course stays in the group's `controlIds`; only missing controls are reported.
+- **A refused write of the Setter maps group says so in the panel, not in the list** (K11, §8): Generate, *Add to nearest* and *Move to next setter* go through the page's one write wrapper, whose error line is the panel's. With the panel in view that is next to nothing; a line in the group itself is not built.
+- **No browser test for some of K11's states**: a reader's view of the Setter maps group (entries and the warning without its button, no group without entries: the rule is unit-tested, `setterToolsOf` and `setterGroupListed`, and no browser test signs in as a reader); the group held while a share is on its way (the gallery's hold is tested); a removed course's old setter map in *Other maps* (the list's unit test and the integration test cover the two halves); a refused Generate's error line.
+- **Stale members of a setter group**: a removed control stays in the group's `controlIds`; only missing controls are reported.
 
 - **A per-runner named map** (the runner's name on her map): F8 prints
   the per-variant stack sized by the assigned runners

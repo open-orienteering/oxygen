@@ -1198,12 +1198,20 @@ test.describe("F10: setter maps (docs/course-layout.md §8)", () => {
     await page.getByTestId("editor-layout-templates-close").click();
     await expect(generate).toBeEnabled();
 
-    // Generate: one call that names no course, no question the first time, the first new map opens.
+    // Generate: one call that names no course, no question the first time, the first new map opens. By a held
+    // Enter: the key's repeats press nothing, so one call goes out.
+    let generates = 0;
+    page.on("request", (r) => { if (trpcProcedures(r.url()).includes("layout.setterMaps")) generates += 1; });
     const generated = waitForTrpc(page, "layout.setterMaps");
-    await generate.click();
+    await generate.focus();
+    await page.keyboard.down("Enter");
+    await page.keyboard.down("Enter");
+    await page.keyboard.down("Enter");
+    await page.keyboard.up("Enter");
     expect(inputOf(await generated, "layout.setterMaps")).toEqual({ groups: 2 });
     await expect(rows).toHaveCount(2, { timeout: 30_000 });
     expect(dialogs).toBe(0);
+    expect(generates).toBe(1);
     const [s1, s2] = await setterSheets();
     expect((await listRows()).filter((r) => r.kind === "setter").map((r) => r.courseId)).toEqual([null, null]);
     await expect(rows.nth(0)).toHaveAttribute("data-sheet", String(s1.seq));
@@ -1226,8 +1234,11 @@ test.describe("F10: setter maps (docs/course-layout.md §8)", () => {
     await expect(page.getByTestId("editor-layout-setter-control")).toHaveCount(0);
     const toggle = controls.getByTestId("editor-layout-setter-controls-toggle");
     await expect(toggle).toHaveAttribute("aria-expanded", "false");
+    // It names the list it opens only while there is one.
+    expect(await toggle.getAttribute("aria-controls")).toBeNull();
     await toggle.click();
     await expect(controls.getByTestId("editor-layout-setter-control")).toHaveCount(s1.setter!.controls.length);
+    await expect(controls.locator(`#${await toggle.getAttribute("aria-controls")}`)).toHaveCount(1);
 
     // Setter 2: its controls, the disclosure still open; Move to next setter wraps to setter 1; undo moves it back.
     await rows.nth(1).click();
@@ -1237,12 +1248,15 @@ test.describe("F10: setter maps (docs/course-layout.md §8)", () => {
     const control = controls.getByTestId("editor-layout-setter-control").first();
     await expect(control).toBeVisible();
     const id = Number(await control.getAttribute("data-control-id"));
+    // By the keyboard: the pressed button leaves with its control, and the disclosure takes the focus.
     const moved = waitForTrpc(page, "layout.moveToSetter");
-    await control.getByTestId("editor-layout-setter-move").click();
+    await control.getByTestId("editor-layout-setter-move").focus();
+    await page.keyboard.press("Enter");
     await moved;
     await expect.poll(async () => (await setterSheets())[0].setter!.controls.includes(id), { timeout: 15000 }).toBe(true);
     expect((await setterSheets())[1].setter!.controls).not.toContain(id);
     await expect(page.locator(`[data-testid="editor-layout-setter-control"][data-control-id="${id}"]`)).toHaveCount(0, { timeout: 15000 });
+    await expect(toggle).toBeFocused();
     const back = waitForTrpc(page, "layout.moveToSetter");
     await page.getByTestId("editor-undo").click();
     await back;

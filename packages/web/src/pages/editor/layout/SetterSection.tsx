@@ -22,14 +22,25 @@
  * not counted, not replaced and offers no controls.
  */
 
-import { useMemo, useState } from "react";
+import { useMemo, useRef, useState, type KeyboardEvent } from "react";
 import { useTranslation } from "react-i18next";
 import { displayCode } from "@oxygen/shared";
 import { trpc } from "../../../lib/trpc";
 import type { EditorWrites } from "../../../lib/editor/write-client";
-import { nextSetterSheet, setterSheetsOf, type SetterSheetRow } from "../../../lib/editor/setter-maps";
+import { nextSetterSheet, setterSheetsOf, type SetterSheetRow, type SetterTools } from "../../../lib/editor/setter-maps";
 import type { LayoutTarget } from "./bindings";
 import { useRefresh, type Record_, type Run } from "./refresh";
+
+/** A held key presses a button once: its repeats would send the write again (Generate past its question, a second Add). */
+const once = (e: KeyboardEvent<HTMLButtonElement>) => { if (e.repeat) e.preventDefault(); };
+
+/**
+ * Focus for the keyboard after a write that took the pressed button away (*Move* with its control, *Add to
+ * nearest* with its warning): `to` gets it when what had it is gone. A pointer's press is left alone.
+ */
+function refocus(had: Element | null, to: HTMLElement | null): void {
+  if (had instanceof HTMLElement && !had.isConnected) to?.focus();
+}
 
 const LINK = "text-[11px] text-purple-700 hover:underline cursor-pointer disabled:opacity-40 disabled:no-underline disabled:cursor-default";
 
@@ -43,9 +54,8 @@ function useCodeOf(): (id: number) => string {
 }
 
 export function SetterHeader(p: {
-  /** `courseMap.list`. */
-  rows: readonly SetterSheetRow[];
-  canEdit: boolean;
+  /** What the group offers (`setterToolsOf`): the page draws the header only with tools to show. */
+  tools: SetterTools;
   /** The template gallery is open, or a share holds the page: nothing is sent. */
   disabled: boolean;
   /** The editor's writes: the sheets these procedures answer are this client's own (D6, docs/course-editor.md §3). */
@@ -57,12 +67,13 @@ export function SetterHeader(p: {
   const client = trpc.useUtils().client;
   const refresh = useRefresh();
   const codeOf = useCodeOf();
-  const sheets = useMemo(() => setterSheetsOf(p.rows), [p.rows]);
+  const { tools } = p;
   const [groups, setGroups] = useState<number | null>(null);
-  const count = groups ?? (sheets.length || 2);
+  const count = groups ?? (tools.count || 2);
+  const generateRef = useRef<HTMLButtonElement>(null);
 
   const generate = async () => {
-    if (sheets.length > 0 && !window.confirm(t("layoutSetterRegenerateConfirm", { count: sheets.length }))) return;
+    if (tools.count > 0 && !window.confirm(t("layoutSetterRegenerateConfirm", { count: tools.count }))) return;
     await p.run(async () => {
       const r = await client.layout.setterMaps.mutate({ groups: count });
       await refresh(true);
@@ -71,20 +82,21 @@ export function SetterHeader(p: {
     });
   };
 
-  const unassigned = sheets[0]?.setter?.unassigned ?? [];
+  const { unassigned } = tools;
   const adopt = async () => {
+    const had = document.activeElement;
     await p.run(async () => {
       const r = await client.layout.adoptToSetters.mutate({});
       p.writes.adoptOwn("sheet", r.sheets);
       await refresh(true);
       return r;
     });
+    requestAnimationFrame(() => refocus(had, generateRef.current));
   };
 
-  if (!p.canEdit && unassigned.length === 0) return null;
   return (
-    <div className="px-2 pb-1 space-y-1" data-testid="editor-layout-setter-tools" data-count={sheets.length}>
-      {p.canEdit && (
+    <div className="px-2 pb-1 space-y-1" data-testid="editor-layout-setter-tools" data-count={tools.count}>
+      {tools.generate && (
         <div className="flex items-center gap-2">
           <label className="flex items-center gap-1 text-[11px] text-slate-600">
             {t("layoutSetterGroups")}
@@ -92,16 +104,16 @@ export function SetterHeader(p: {
               onChange={(e) => { const v = Math.round(Number(e.target.value)); if (Number.isFinite(v)) setGroups(Math.max(1, Math.min(20, v))); }}
               className="w-11 px-1 py-0.5 border border-slate-200 rounded bg-white tabular-nums disabled:opacity-50" />
           </label>
-          <button type="button" data-testid="editor-layout-setter-generate" disabled={p.disabled} onClick={() => void generate()} className={LINK}>
-            {sheets.length > 0 ? t("layoutSetterRegenerate") : t("layoutSetterGenerate")}
+          <button ref={generateRef} type="button" data-testid="editor-layout-setter-generate" disabled={p.disabled} onKeyDown={once} onClick={() => void generate()} className={LINK}>
+            {tools.count > 0 ? t("layoutSetterRegenerate") : t("layoutSetterGenerate")}
           </button>
         </div>
       )}
       {unassigned.length > 0 && (
         <div className="space-y-0.5" data-testid="editor-layout-setter-unassigned" data-count={unassigned.length}>
           <p className="text-[11px] text-amber-700">{t("layoutSetterUnassigned", { count: unassigned.length, codes: unassigned.map(codeOf).join(", ") })}</p>
-          {p.canEdit && (
-            <button type="button" data-testid="editor-layout-setter-adopt" disabled={p.disabled} onClick={() => void adopt()} className={LINK}>
+          {tools.adopt && (
+            <button type="button" data-testid="editor-layout-setter-adopt" disabled={p.disabled} onKeyDown={once} onClick={() => void adopt()} className={LINK}>
               {t("layoutSetterAdopt")}
             </button>
           )}
@@ -131,6 +143,7 @@ export function SetterControls(p: {
   const codeOf = useCodeOf();
   const sheets = useMemo(() => setterSheetsOf(p.rows), [p.rows]);
   const shown = sheets.find((r) => r.seq === p.sheet) ?? null;
+  const toggleRef = useRef<HTMLButtonElement>(null);
   if (!shown?.setter) return null;
   const next = nextSetterSheet(sheets, shown.seq);
   const nextIndex = next?.setter?.index ?? null;
@@ -144,13 +157,15 @@ export function SetterControls(p: {
       return true;
     };
     const redo = to(next.seq);
+    const had = document.activeElement;
     if ((await p.run(redo)) !== undefined) p.record(to(shown.seq), redo);
+    requestAnimationFrame(() => refocus(had, toggleRef.current));
   };
 
   const listId = `editor-layout-setter-controls-${shown.seq}`;
   return (
     <div className="pl-5 pr-2 pb-1" data-testid="editor-layout-setter-controls" data-sheet={shown.seq} data-open={String(p.open)}>
-      <button type="button" data-testid="editor-layout-setter-controls-toggle" aria-expanded={p.open} aria-controls={listId} onClick={p.onToggle}
+      <button ref={toggleRef} type="button" data-testid="editor-layout-setter-controls-toggle" aria-expanded={p.open} aria-controls={p.open ? listId : undefined} onClick={p.onToggle}
         className="text-[11px] text-slate-500 hover:text-slate-700 cursor-pointer">
         {t("layoutSetterControls", { n: shown.setter.controls.length })}
       </button>
@@ -162,7 +177,7 @@ export function SetterControls(p: {
               {p.canEdit && (
                 <button type="button" data-testid="editor-layout-setter-move" disabled={p.disabled || nextIndex === null}
                   title={nextIndex === null ? undefined : t("layoutSetterMoveTitle", { code: codeOf(id), n: nextIndex })}
-                  onClick={() => void move(id)} className={LINK}>
+                  onKeyDown={once} onClick={() => void move(id)} className={`${LINK} whitespace-nowrap`}>
                   {t("layoutSetterMove")}
                 </button>
               )}

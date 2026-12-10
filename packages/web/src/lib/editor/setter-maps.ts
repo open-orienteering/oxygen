@@ -31,6 +31,36 @@ export function setterSheetsOf<T extends SetterSheetRow>(rows: readonly T[]): T[
     .sort((a, b) => a.setter!.index - b.setter!.index || a.seq - b.seq);
 }
 
+/** What the Maps list's *Setter maps* group offers above its entries (docs/course-layout.md §8 "In the Maps list"). */
+export interface SetterTools {
+  /** The event's setter maps now: *Generate* with none, *Regenerate* (after a confirm) with some. */
+  count: number;
+  /** The number field and *Generate* / *Regenerate*: for who may edit courses. */
+  generate: boolean;
+  /** Controls of the event in no setter map (CRS-002), by public id: the warning, shown to a reader too. */
+  unassigned: number[];
+  /** *Add to nearest setter map* under the warning. */
+  adopt: boolean;
+}
+
+/**
+ * The tools of the *Setter maps* group (K11): null for none. Nothing is offered before `courseMap.list` has
+ * answered (`rows` undefined, also after a failed read: *Regenerate* would then go out as *Generate*, without
+ * its question). A reader gets the warning without its button, and nothing while no control is missing.
+ */
+export function setterToolsOf(rows: readonly SetterSheetRow[] | undefined, canEdit: boolean): SetterTools | null {
+  if (rows === undefined) return null;
+  const sheets = setterSheetsOf(rows);
+  const unassigned = sheets[0]?.setter?.unassigned ?? [];
+  if (!canEdit && unassigned.length === 0) return null;
+  return { count: sheets.length, generate: canEdit, unassigned, adopt: canEdit && unassigned.length > 0 };
+}
+
+/** Whether the Maps list shows its *Setter maps* group: with a setter map in it, or with tools to show above them. */
+export function setterGroupListed(entries: number, tools: SetterTools | null): boolean {
+  return entries > 0 || tools !== null;
+}
+
 /** *Move to next setter*: the sheet after `currentSeq` among `sheets` (setter order), the last one's next is the first; null with fewer than two. */
 export function nextSetterSheet<T extends { seq: number }>(sheets: readonly T[], currentSeq: number): T | null {
   if (sheets.length < 2) return null;
