@@ -3,11 +3,12 @@
  * wire and the row: `courseMap.saveLayout` and `courseMap.resolveSheet` name a control by its public id (as
  * text, the id `sheet.setter.controls` lists), `course_maps.props.labelOffsets` by its `controls.id`.
  *
- * Two controls can share a public id (one's code equal to another's seq, `publicControlId`): the first by seq
- * is the one named, both ways, so what the read answers is what a save of it stores.
+ * Two controls can share a public id (one's code equal to another's seq, `publicControlId`; new writes refuse
+ * such a clash, older or imported data may hold one): the control whose code it is is the one named, else the
+ * first by seq, both ways, so what the read answers is what a save of it stores.
  */
 import type { LabelOffsets } from "@oxygen/shared";
-import { publicControlId } from "../control-id.js";
+import { firstCode, publicControlId } from "../control-id.js";
 
 export interface OffsetControl {
   id: string;
@@ -15,10 +16,11 @@ export interface OffsetControl {
   codes: string;
 }
 
-/** The event's controls (not removed) by public id as text, the first by seq when two share one. */
+/** The event's controls (not removed) by public id as text; when two share one, the control with a code, then the first by seq. */
 function byPublicId(controls: readonly OffsetControl[]): Map<string, OffsetControl> {
   const out = new Map<string, OffsetControl>();
-  for (const c of [...controls].sort((a, b) => a.seq - b.seq)) {
+  const coded = (c: OffsetControl) => (firstCode(c.codes) ? 0 : 1);
+  for (const c of [...controls].sort((a, b) => coded(a) - coded(b) || a.seq - b.seq)) {
     const key = String(publicControlId(c));
     if (!out.has(key)) out.set(key, c);
   }

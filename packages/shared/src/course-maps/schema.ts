@@ -312,8 +312,8 @@ export type CourseMapOverrides = z.infer<typeof courseMapOverridesSchema>;
 /**
  * The moved numbers of an all-controls or setter map (K12, docs/course-layout.md §8 "Moved numbers"): by
  * control, the number's centre relative to the control in map millimetres, y up. Keyed by `controls.id` in
- * `course_maps.props.labelOffsets` and by the public control id (as text) on the wire. The bound keeps
- * nonsense out; a drag stays inside the map frame.
+ * `course_maps.props.labelOffsets` and by the public control id (as text) on the wire. The bound only keeps
+ * nonsense out: nothing here holds a number inside the map frame (Layout mode's drag does, K12b).
  */
 const labelOffsetMm = z.number().min(-10_000).max(10_000);
 export const labelOffsetsSchema = z.record(z.string(), z.object({ dx: labelOffsetMm, dy: labelOffsetMm }));

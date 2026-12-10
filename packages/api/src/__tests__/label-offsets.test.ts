@@ -6,7 +6,7 @@ const controls = [
   { id: "u-start", seq: 4, codes: "" },
   { id: "u-31", seq: 1, codes: "31" },
   { id: "u-32", seq: 2, codes: "32;132" },
-  // A control without a code whose seq is another's code: the public id 31 names the first by seq.
+  // A control without a code whose seq is another's code: the public id 31 names the control with the code.
   { id: "u-clash", seq: 31, codes: "" },
 ];
 const a = { dx: -4, dy: 2.5 };
@@ -30,7 +30,13 @@ describe("labelOffsetsToWire", () => {
     expect(labelOffsetsToWire({}, controls)).toEqual({});
   });
 
-  it("what it answers, stored again, is the same record; a shared public id names the first control by seq both ways", () => {
+  it("a shared public id names the control whose code it is, whatever the seqs; two without a code cannot clash", () => {
+    const early = [{ id: "u-bare", seq: 7, codes: "" }, { id: "u-7", seq: 90, codes: "7" }];
+    expect(labelOffsetsToStored({ "7": a }, early)).toEqual({ "u-7": a });
+    expect(labelOffsetsToWire({ "u-7": a, "u-bare": b }, early)).toEqual({ "7": a });
+  });
+
+  it("what it answers, stored again, is the same record; a shared public id names one control both ways", () => {
     const stored = { "u-31": a, "u-32": b };
     expect(labelOffsetsToStored(labelOffsetsToWire(stored, controls), controls)).toEqual(stored);
     // The clashing control's own entry cannot be named: it is not answered, and a save of the answer drops it.

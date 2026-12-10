@@ -431,6 +431,12 @@ describe("setter maps (course-layout.md §8, F10)", () => {
     expect((await propsOf(west.id)).labelOffsets).toEqual(record);
     expect(await inJob()).toEqual([{ [c.c31.id]: moved["31"], [c.c32.id]: moved["32"] }, undefined]);
 
+    // A loaded template replaces the layout and never the props (§9): the numbers stay.
+    const held = await propsOf(west.id);
+    await caller.layout.loadTemplate({ template: { source: "builtin", id: "a4-portrait" }, target: { map: west.seq }, mode: "replace" });
+    expect(await propsOf(west.id)).toEqual(held);
+    expect(await inJob()).toEqual([{ [c.c31.id]: moved["31"], [c.c32.id]: moved["32"] }, undefined]);
+
     // Regenerate makes new maps: the moved numbers are gone (research 11 §7 Q13).
     await caller.layout.setterMaps({ groups: 2 });
     for (const row of await setterRows()) expect(row.props).not.toHaveProperty("labelOffsets");

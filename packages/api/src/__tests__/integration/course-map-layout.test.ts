@@ -539,6 +539,27 @@ describe("moved numbers of the all-controls map (K12; course-layout.md §8 \"Mov
     await caller.courseMap.saveLayout({ id: sheet.all, layout: await inputOf(sheet.all), windowCenter: await centreOf(sheet.all), labelOffsets: {} });
   });
 
+  it("an older setter map's first whole-layout save takes the record beside its group and carries Show names over; unreadable props ignore the field", async () => {
+    const template = await ctx.db.mapTemplate.findFirstOrThrow({ where: { eventId: ctx.eventId, seq: templateSeq } });
+    const [c31, c32] = [await uuidOf("31"), await uuidOf("32")];
+    const older = await ctx.db.courseMap.create({
+      data: { eventId: ctx.eventId, name: "Äldre utsättare", kind: "setter", templateId: template.id, props: { setter: 9, controlIds: [c31, c32] }, overrides: { controlNames: true, description: { cellSizeMm: 5 } } },
+    });
+    try {
+      await caller.courseMap.saveLayout({ id: older.seq, layout: await inputOf(older.seq), windowCenter: null, labelOffsets: { "31": moved["31"] } });
+      const row = await rowOf(older.seq);
+      expect(row.layout).not.toBeNull();
+      expect(row.props).toEqual({ setter: 9, controlIds: [c31, c32], controlNames: true, labelOffsets: { [c31]: moved["31"] } });
+      expect(await inJob(older.seq)).toEqual({ [c31]: moved["31"] });
+      // Props that are not a setter map's: the save goes through and stores no record.
+      await ctx.db.courseMap.update({ where: { id: older.id }, data: { props: { broken: true } } });
+      await caller.courseMap.saveLayout({ id: older.seq, layout: await inputOf(older.seq), windowCenter: null, labelOffsets: { "31": moved["31"] } });
+      expect((await rowOf(older.seq)).props).toEqual({ broken: true });
+    } finally {
+      await ctx.db.courseMap.delete({ where: { id: older.id } });
+    }
+  });
+
   it("refuses a stale token and an offset out of bounds and writes nothing; a course's map ignores the field", async () => {
     const layout = await inputOf(sheet.all);
     await caller.courseMap.saveLayout({ id: sheet.all, layout, windowCenter: null, labelOffsets: moved });

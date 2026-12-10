@@ -451,8 +451,11 @@ describe("numbers (§3.5)", () => {
     });
 
     it("does nothing for a site without a number, and carries the name with Show names", () => {
-      const d = derive({ structure: null, viewOptions: { allControls: true, labelOffsets: { S: { dx: 5, dy: 5 }, gone: { dx: 1, dy: 1 } } } });
-      expect(label(d, "S")).toBeUndefined();
+      const marks = [...SITES, site("X", "crossing_point", 70, 70), site("M", "map_issue", 75, 75)];
+      const everywhere = { S: { dx: 5, dy: 5 }, F: { dx: 5, dy: 5 }, X: { dx: 5, dy: 5 }, M: { dx: 5, dy: 5 }, gone: { dx: 1, dy: 1 } };
+      const d = derive({ sites: marks, structure: null, viewOptions: { allControls: true, setterMarks: true, labelOffsets: everywhere } });
+      for (const id of ["S", "F", "X", "M"]) expect(label(d, id), id).toBeUndefined();
+      expect(d.sites.map((s) => s.label)).toEqual(derive({ sites: marks, structure: null, viewOptions: { allControls: true, setterMarks: true } }).sites.map((s) => s.label));
       const named = SITES.map((s) => (s.id === "32" ? { ...s, name: "K" } : s));
       const n = derive({ sites: named, structure: null, viewOptions: { allControls: true, controlNames: true, labelOffsets: { "32": { dx: -4, dy: -1 } } } });
       expect(label(n, "32")).toEqual({ text: "32 - K", x: 56, y: 39 });
