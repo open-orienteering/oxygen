@@ -81,7 +81,7 @@ export function CoursesTemplateLoad({ closeRef, ...p }: {
   const cards = (items: readonly ClubTemplateItem[], testId: string): ReactNode =>
     items.length > 0 && <ul data-testid={testId} className="grid grid-cols-[repeat(auto-fill,minmax(9rem,1fr))] gap-2">{items.map(card)}</ul>;
   const heading = (text: string) => <h4 className="text-[10px] uppercase tracking-wide text-slate-400">{text}</h4>;
-  // *Ticked courses (0)* cannot be chosen; when it is the target already (the ticks were taken off since) it stays, and nothing can be sent.
+  // *Selected courses (0)* cannot be chosen; when it is the target already (the ticks were taken off since) it stays, and nothing can be sent.
   const option = (value: "all" | "ticked", text: string, why?: string) => {
     const on = p.target === value;
     return (

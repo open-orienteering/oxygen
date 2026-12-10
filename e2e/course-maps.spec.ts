@@ -729,8 +729,8 @@ test.describe("the Courses page and Layout mode (E-pages)", () => {
       await expect(onTicked).toHaveAttribute("aria-checked", "false");
       await expect(onTicked).toHaveAttribute("data-count", "0");
       await expect(onTicked).toBeDisabled();
-      await expect(onTicked).toHaveAttribute("title", /Tick courses/);
-      await expect(onTicked).toHaveText("Ticked courses (0)");
+      await expect(onTicked).toHaveAttribute("title", /Select courses/);
+      await expect(onTicked).toHaveText("Selected courses (0)");
       await page.keyboard.press("Escape");
       await expect(block).toHaveCount(0);
 
@@ -751,14 +751,14 @@ test.describe("the Courses page and Layout mode (E-pages)", () => {
       await expect(all).toHaveAttribute("data-left", `${landscape[0].seq}:A4-landscape`);
       await expect(all).toHaveAttribute("data-no-map", "");
       await expect(all).toHaveAttribute("data-makes", "2");
-      await expect(all).toContainText("2 objects become shared by the ticked courses.");
+      await expect(all).toContainText("2 objects become shared by the selected courses.");
       await expect(all).toHaveAttribute("data-shared-narrowed", "1");
       await expect(all).toHaveAttribute("data-shared-from-all", "1");
       await expect(all).toHaveAttribute("data-shared-deleted", "1");
       await expect(page.getByTestId("courses-template-all-narrowed")).toHaveText(
-        "Replace takes 1 shared object off the ticked courses; the other courses keep it. 1 of them was for all courses: it will not reach a course added later.",
+        "Replace takes 1 shared object off the selected courses; the other courses keep it. 1 of them was for all courses: it will not reach a course added later.",
       );
-      await expect(page.getByTestId("courses-template-all-shared")).toHaveText("Replace removes 1 shared object that no other course has.");
+      await expect(page.getByTestId("courses-template-all-shared")).toHaveText("Replace takes 1 shared object off the courses: no other course has it.");
       await expect(all).toContainText("This cannot be undone.");
 
       // A tick taken off while a button is armed takes the confirm back at once: the words it was for are gone.
@@ -815,7 +815,7 @@ test.describe("the Courses page and Layout mode (E-pages)", () => {
       await expect(result).toHaveAttribute("data-shared-made", "2");
       await expect(result).toHaveAttribute("data-shared-narrowed", "1");
       await expect(result).toHaveAttribute("data-shared-removed", "1");
-      await expect(result).toContainText("1 shared object was taken off the ticked courses and stays on the others.");
+      await expect(result).toContainText("1 shared object was taken off the selected courses and stays on the others.");
       await expect(result).toContainText("1 shared object that no other course had was taken off the courses.");
       await expect(tick(mine)).not.toBeChecked();
       await expect(page.getByTestId("course-maps-error")).toHaveCount(0);

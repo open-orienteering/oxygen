@@ -69,7 +69,7 @@ export interface CoursesSummary {
  * the others from `maps` (`courseMap.list`); with no shown map (the Courses page, K15a) every map is read from the list. `courses`: the ids of the event's courses (`course.list`, which has
  * no removed one), null while not read. `shared`: the event's shared objects as this client last wrote them.
  *
- * With `target` a list (the Courses page's *Ticked courses*, K15b) it is the load with `courses: [ids]`: the maps
+ * With `target` a list (the Courses page's *Selected courses*, K15b) it is the load with `courses: [ids]`: the maps
  * of those courses alone are written or named, and under Replace each shared object on the paper leaves the ticked
  * courses by the server's own rule (`sharedAfterReplace`). `roots`: the event's live root courses in seq order,
  * what an all-courses object is narrowed to and what a ticked course without a map is named from.

@@ -641,12 +641,15 @@ describe("`layout.loadTemplate` onto ticked courses (K15b)", () => {
     try {
       const before = await everything();
       const load = (courses: number[]) => caller.layout.loadTemplate({ template, target: { courses }, mode: "replace" });
-      await expect(load([])).rejects.toMatchObject({ code: "BAD_REQUEST" });
+      // The list's own bounds, answered by the input's check (not as unknown ids).
+      await expect(load([])).rejects.toMatchObject({ code: "BAD_REQUEST", message: expect.stringContaining("too_small") });
       await expect(load([blue.seq, red.seq, blue.seq])).rejects.toMatchObject({ code: "BAD_REQUEST", message: expect.stringContaining(`course ${blue.seq}`) });
       await expect(load([blue.seq, 99_999])).rejects.toMatchObject({ code: "BAD_REQUEST", message: "Unknown in scope: course 99999" });
       await expect(load([green.seq, red.seq])).rejects.toMatchObject({ code: "BAD_REQUEST", message: `Unknown in scope: course ${green.seq}` });
       await expect(load([variant.seq])).rejects.toMatchObject({ code: "BAD_REQUEST", message: `Unknown in scope: course ${variant.seq}` });
-      await expect(load(Array.from({ length: 501 }, (_, i) => i + 1))).rejects.toMatchObject({ code: "BAD_REQUEST" });
+      await expect(load(Array.from({ length: 501 }, (_, i) => i + 1))).rejects.toMatchObject({ code: "BAD_REQUEST", message: expect.stringContaining("too_big") });
+      // 500 ids pass that check and are then refused for the ids they are.
+      await expect(load(Array.from({ length: 500 }, (_, i) => 100_000 + i))).rejects.toMatchObject({ code: "BAD_REQUEST", message: expect.stringContaining("Unknown in scope: course 100000") });
       await expect(caller.layout.loadTemplate({ template: { source: "club", id: "018f0000-0000-7000-8000-000000000000" }, target: { courses: [blue.seq] }, mode: "add" })).rejects.toMatchObject({ code: "NOT_FOUND" });
       // A reader of the courses may not load.
       const viewer = await ctx.db.user.create({ data: { email: `viewer-list-${suffix}@tpl.example`, displayName: "Viewer", isAdmin: false, active: true } });
@@ -722,6 +725,23 @@ describe("`layout.loadTemplate` onto ticked courses (K15b)", () => {
       caller.layout.loadTemplate({ template, target: { courses: "all" }, mode: "add" }),
     ]);
     expect(results.map((r) => r.status)).toEqual(Array(4).fill("fulfilled"));
+  });
+
+  it("two Replace loads onto different courses at once both narrow the same object: its scope is read under its lock", async () => {
+    const forAll = await shared(text("a", "every course"), { courses: "all" });
+    const both = await shared(text("b", "blue and red"), { courses: [blue.id, red.id], allControls: true });
+    const template = await club("narrow at once", furniture());
+    const results = await Promise.allSettled([
+      caller.layout.loadTemplate({ template, target: { courses: [blue.seq] }, mode: "replace" }),
+      caller.layout.loadTemplate({ template, target: { courses: [red.seq] }, mode: "replace" }),
+    ]);
+    expect(results.map((r) => r.status)).toEqual(["fulfilled", "fulfilled"]);
+    // Neither load's narrowing is lost to the other's.
+    expect((await stored(forAll.id))!.scope).toEqual({ courses: [green.id] });
+    expect((await stored(both.id))!.scope).toEqual({ courses: [], allControls: true });
+    // Each course draws its own new set and nothing of the other's.
+    expect(texts(await drawnOn(sheet.red))).toEqual(["{course}", "{scale}"]);
+    expect(texts(await drawnOn(sheet.blue))).toEqual(["{course}", "{scale}"]);
   });
 });
 

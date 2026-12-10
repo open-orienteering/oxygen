@@ -17,7 +17,7 @@ own and is changed in Layout mode.
 **Load template…** in the Courses page's toolbar puts one of the club's
 templates on the maps of all courses at once, or of the courses you have
 ticked in the table, without opening a map. **Load onto** at the top of
-the block says which: it starts on **Ticked courses** when you have
+the block says which: it starts on **Selected courses** when you have
 ticked any, otherwise on **All courses**, and you can switch. It
 opens a block above the table with the templates as cards: first the ones
 for a paper your courses' maps are on, the rest behind one line you can
