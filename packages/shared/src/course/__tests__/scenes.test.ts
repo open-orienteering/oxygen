@@ -209,6 +209,20 @@ describe("course scenes", () => {
     expect(m.regions).toHaveLength(1);
   });
 
+  it("course-moved-numbers (K12): no course; 42's and 100's numbers at their offsets without a leader, the others placed clear of them", () => {
+    const { scene } = run("course-moved-numbers");
+    const d = scene.layer.derivation;
+    expect(d.courses).toEqual([]);
+    const label = (id: string) => d.sites.find((s) => s.id === id)!.label!;
+    expect(label("42")).toEqual({ text: "42", x: 28, y: 9 });
+    expect(label("100")).toEqual({ text: "100", x: 22, y: 18.5 });
+    // The same sites without the offsets: those two numbers sit elsewhere, and no placed number collides either way.
+    const auto = courseScene("course-all-controls").layer.derivation;
+    expect(auto.sites.find((s) => s.id === "42")!.label).not.toMatchObject({ x: 28, y: 9 });
+    for (const s of d.sites) expect(s.label?.collides, s.id).toBeUndefined();
+    expect(d.sites.filter((s) => s.label).map((s) => s.label!.text).sort()).toEqual(["100", "41", "42", "57", "63"]);
+  });
+
   it("course-knockout-veil (J21, J22): the region and the veil keep clear of lucka 31's footprint only", () => {
     const { scene } = run("course-knockout-veil");
     expect(scene.layer.regions).toHaveLength(1);
