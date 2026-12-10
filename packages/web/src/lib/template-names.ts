@@ -1,11 +1,11 @@
 /**
  * How the template gallery names a paper and a template (docs/course-layout.md §9 "In Layout mode"; K9a), for the
- * section, the gallery and the page's paper line alike.
+ * section, the gallery, the page's paper line and the Courses page's *Load template…* (K15a) alike.
  */
 
 import type { useTranslation } from "react-i18next";
 import type { ClubTemplateItem } from "@oxygen/shared";
-import { builtinNameKey, paperOfKey } from "./templates";
+import { builtinNameKey, paperOfKey } from "./template-library";
 
 type T = ReturnType<typeof useTranslation<"editor">>["t"];
 

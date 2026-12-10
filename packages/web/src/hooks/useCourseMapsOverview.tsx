@@ -168,5 +168,7 @@ export function useCourseMapsOverview(nameId: string, canEdit: boolean) {
     /** The explicit action's progress (null when no run). */
     offlineProgress: storing ? offlineProgress : null,
     messages,
+    /** Another action of the page says a refusal on the same error line (`course-maps-error`; K15a's *Load template…*); null clears it. */
+    fail: setError,
   };
 }
