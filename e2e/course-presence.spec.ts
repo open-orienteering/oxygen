@@ -191,8 +191,12 @@ test("an undo after another context changed the course is skipped and keeps thei
     await expect(rows(b.page)).toHaveCount(count + 2);
     // The course's entries are gone: nothing left to undo.
     await expect(a.page.getByTestId("editor-undo")).toBeDisabled();
-    // CRS-065: the notice stays until dismissed; another edit does not clear it.
-    await select(a.page, codes[2]!);
+    // CRS-065: the notice stays until dismissed; another edit does not clear it. The third control is picked
+    // now: the two appended legs and the notice are on the page, and either can lie over a control that was
+    // clear when `codes` was read (the click then selects the leg, or lands on the notice).
+    const third = (await clearCodes(a.page)).find((c) => c !== codes[0] && c !== codes[1]);
+    expect(third, "a third control clear of the chrome, the notice and the legs as they are now").toBeDefined();
+    await select(a.page, third!);
     saved = waitForTrpc(a.page, "course.setStructure");
     await a.page.getByTestId("editor-action-bar").getByTestId("editor-action-append").click();
     await saved;
