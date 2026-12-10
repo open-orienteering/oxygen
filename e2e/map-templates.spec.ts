@@ -357,6 +357,137 @@ test.describe("Settings: the club's Map templates (docs/course-layout.md §9)", 
     await expect(page.getByTestId("library-template-panel-empty")).toBeVisible();
   });
 
+  // K10b (docs/course-layout.md §9 "The club's page", "Editing a template on a map"): the page has no map, so
+  // *New* and *Edit on a map* ask the event in the docked panel and open Layout mode there with the edit session.
+  test("New asks the name, the paper and the event in the panel, says a taken name at the field and a refused write on the page, stores one blank template and opens the editor's edit session on the event", async ({ page, isMobile }) => {
+    test.skip(!!isMobile, "Layout mode is not on a phone: the page offers neither button there (its own test)");
+    await openEditor(page);
+    const nameId = nameIdOf(page);
+    const taken = await clubTemplate("taken by new", portrait([box("a")]));
+    const sent = posts(page);
+    await open(page);
+    const fresh = page.getByTestId("library-template-new");
+    const form = page.getByTestId("library-template-form");
+    const field = page.getByTestId("library-template-form-name");
+    const event = page.getByTestId("library-template-form-event");
+
+    // The form is the panel's, no card stays picked, the keyboard is in the name field and nothing floats.
+    await card(page, key(taken.ref)).click();
+    await fresh.click();
+    await expect(form).toHaveAttribute("data-kind", "new");
+    await expect(panel(page).getByTestId("library-template-form")).toBeVisible();
+    await expect(card(page, key(taken.ref))).toHaveAttribute("aria-pressed", "false");
+    await expect(field).toBeFocused();
+    await expect(page.locator("[role='dialog']")).toHaveCount(0);
+    await expect(page.getByTestId("library-template-form-paper").locator("option")).toHaveText(["A4", "A3", "A5"]);
+    // Every event is offered and one is picked from the start (the next to come, else the latest).
+    await expect(event).not.toHaveAttribute("data-count", "");
+    await expect(event.locator(`option[value="${nameId}"]`)).toHaveCount(1);
+    await expect(event).not.toHaveValue("");
+    // No name, no write.
+    await expect(page.getByTestId("library-template-form-submit")).toBeDisabled();
+    // Escape closes it and the keyboard is back on the button.
+    await field.press("Escape");
+    await expect(form).toHaveCount(0);
+    await expect(fresh).toBeFocused();
+    expect(sent).toEqual([]);
+
+    // A name the club has: said at the field, the page stays.
+    await fresh.click();
+    await field.fill(taken.name);
+    let refusedCall = page.waitForResponse((r) => trpcProcedures(r.url()).includes("clubTemplate.create"));
+    await page.getByTestId("library-template-form-submit").click();
+    await refusedCall;
+    await expect(page.getByTestId("library-template-form-taken")).toContainText(taken.name);
+    await expect(field).toBeFocused();
+    await expect(page.getByTestId("library-templates-error")).toHaveCount(0);
+    expect(new URL(page.url()).pathname).toBe("/settings");
+
+    // A venue box without its cloud: refused in the server's words on the page, the form stays as filled.
+    const name = `K10 new ${stamp()}`;
+    await field.fill(name);
+    await page.getByTestId("library-template-form-paper").selectOption("A3");
+    await page.getByTestId("library-template-form-orientation").selectOption("landscape");
+    await event.selectOption(nameId);
+    const offline = await refuseAsOfflineBox(page, "clubTemplate.create");
+    await page.getByTestId("library-template-form-submit").click();
+    await expect(page.getByTestId("library-templates-error")).toContainText("requires connectivity to the cloud");
+    await expect(field).toHaveValue(name);
+    await expect(page.getByTestId("library-template-form-paper")).toHaveValue("A3");
+    await page.unroute(offline);
+    expect((await library()).some((i) => i.name === name)).toBe(false);
+
+    // Sent: one write, a blank template of that paper, and the editor opens on the event with the session.
+    sent.length = 0;
+    await page.getByTestId("library-template-form-submit").click();
+    await page.waitForURL(new RegExp(`/${nameId}/course-editor\\?.*editTemplate=`), { timeout: 30_000 });
+    expect(named(sent, "clubTemplate.create").map((s) => s.body)).toEqual([{ name, template: { paper: "A3", orientation: "landscape", objects: [] } }]);
+    expect(sent).toHaveLength(1);
+    const made = (await library()).find((i) => i.name === name)!;
+    expect(made.paper).toBe("A3-landscape");
+    expect(made.template.objects).toEqual([]);
+    const url = new URL(page.url());
+    expect(url.searchParams.get("mode")).toBe("layout");
+    expect(url.searchParams.get("editTemplate")).toBe(made.ref.id);
+    await editorReady(page);
+    await expect(page.getByTestId("editor-template-session-name")).toHaveText(name, { timeout: 30_000 });
+  });
+
+  test("Edit on a map is offered for a club row only, asks the event, writes nothing and opens the editor's edit session; at a phone's width neither button is offered", async ({ page, isMobile }) => {
+    test.skip(!!isMobile, "a desktop flow; the phone's width is tried here by the window's size");
+    await openEditor(page);
+    const nameId = nameIdOf(page);
+    const mine = await clubTemplate("edited", portrait([box("a")]));
+    const oldName = `K10 old not edited ${stamp()}`;
+    const old = await insertOldClubTemplate(oldName, oldPayload);
+    const sent = posts(page);
+    await open(page);
+    const edit = page.getByTestId("library-template-edit");
+    // At a phone's width Layout mode is not offered by the editor, so the page does not send anyone there.
+    const desk = page.viewportSize()!;
+    await card(page, key(mine.ref)).click();
+    await expect(edit).toBeVisible();
+    await expect(page.getByTestId("library-template-new")).toBeVisible();
+    await page.setViewportSize({ width: 390, height: 800 });
+    await expect(page.getByTestId("library-template-rename")).toBeVisible();
+    await expect(edit).toHaveCount(0);
+    await expect(page.getByTestId("library-template-new")).toHaveCount(0);
+    await page.setViewportSize(desk);
+    await expect(edit).toBeVisible();
+    // Not a built-in and not an old template: those are duplicated first.
+    await card(page, "builtin:a4-portrait").click();
+    await expect(page.getByTestId("library-template-duplicate")).toBeVisible();
+    await expect(edit).toHaveCount(0);
+    await card(page, `legacy:${old.id}`).click();
+    await expect(page.getByTestId("library-template-delete")).toBeVisible();
+    await expect(edit).toHaveCount(0);
+
+    await card(page, key(mine.ref)).click();
+    await edit.click();
+    const form = page.getByTestId("library-template-form");
+    const event = page.getByTestId("library-template-form-event");
+    await expect(form).toHaveAttribute("data-kind", "edit");
+    await expect(event).toBeFocused();
+    await expect(page.getByTestId("library-template-panel-name")).toHaveText(mine.name);
+    await expect(page.getByTestId("library-template-form-name")).toHaveCount(0);
+    await expect(event.locator(`option[value="${nameId}"]`)).toHaveCount(1);
+    // Cancel: back to the buttons, the keyboard on the one that opened the form.
+    await page.getByTestId("library-template-form-cancel").click();
+    await expect(form).toHaveCount(0);
+    await expect(edit).toBeFocused();
+
+    await edit.click();
+    await event.selectOption(nameId);
+    await page.getByTestId("library-template-form-submit").click();
+    await page.waitForURL(new RegExp(`/${nameId}/course-editor\\?.*editTemplate=${mine.ref.id}`), { timeout: 30_000 });
+    expect(new URL(page.url()).searchParams.get("mode")).toBe("layout");
+    await editorReady(page);
+    await expect(page.getByTestId("editor-template-session-name")).toHaveText(mine.name, { timeout: 30_000 });
+    // The page wrote nothing: the template is as it was.
+    expect(sent).toEqual([]);
+    expect((await library()).find((i) => key(i.ref) === key(mine.ref))!.template.objects).toHaveLength(1);
+  });
+
   test("Delete arms on the first click and sends on a second, separate one; never for a built-in; an old template and a row already gone are deleted too; Layout mode's gallery lists what the page left", async ({ page, isMobile }) => {
     test.skip(!!isMobile, "a desktop flow: the same panel and writes on a phone");
     const doomed = await clubTemplate("doomed", portrait([box("a")]));

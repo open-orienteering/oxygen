@@ -5,7 +5,7 @@
  * (a template's key, a built-in's name, a paper's label, a taken name), which the gallery re-exports.
  */
 
-import type { BuiltinTemplateId, ClubTemplateItem, PageTemplate, TemplateRef } from "@oxygen/shared";
+import type { BuiltinTemplateId, ClubTemplateItem, PageTemplate, PaperOrientation, PaperSize, TemplateRef } from "@oxygen/shared";
 import { versionConflictOfError } from "./version-book";
 
 /** A template's key in a list: where it is from and its id (a built-in's id, an old row's number and a uuid never collide). */
@@ -90,8 +90,41 @@ export function libraryGroupsOf(items: readonly ClubTemplateItem[]): LibraryGrou
  * What the page offers on a card, by where the template is from: the library renames a club row only
  * (`clubTemplate.update`), removes a club row or an old template, and copies anything.
  */
-export function libraryOffers(ref: TemplateRef): { rename: boolean; duplicate: boolean; remove: boolean } {
-  return { rename: ref.source === "club", duplicate: true, remove: ref.source !== "builtin" };
+export function libraryOffers(ref: TemplateRef): { rename: boolean; duplicate: boolean; remove: boolean; edit: boolean } {
+  return { rename: ref.source === "club", duplicate: true, remove: ref.source !== "builtin", edit: ref.source === "club" };
+}
+
+/** The papers *New* offers (K10b): the sizes a club prints on. A custom size comes from a map, with *Save as template*. */
+export const NEW_TEMPLATE_PAPERS = ["A4", "A3", "A5"] as const satisfies readonly PaperSize[];
+export type NewTemplatePaper = (typeof NEW_TEMPLATE_PAPERS)[number];
+
+/** A new template as the page makes it (K10b): the paper, no object, nothing placed. It is filled on a map (*Edit on a map*). */
+export function blankTemplateOf(paper: NewTemplatePaper, orientation: PaperOrientation): PageTemplate {
+  return { paper, orientation, objects: [] };
+}
+
+/** An event as *New* and *Edit on a map* offer it. */
+export interface EventChoice {
+  nameId: string;
+  name: string;
+  /** `competition.list`'s date: a day, or a day with a time. */
+  date: string;
+}
+
+/**
+ * The events a template can be edited on (K10b), newest first (events of one day in the list's order), and the
+ * one the form starts on: the next to come (`today` as `YYYY-MM-DD`; today counts), else the latest. Null
+ * without events. Every event of `competition.list` is offered: the list does not say whose courses a member
+ * may edit, and Layout mode says so where they may not.
+ */
+export function eventChoicesOf<E extends EventChoice>(events: readonly E[], today: string): { events: E[]; initial: string | null } {
+  const day = (e: EventChoice) => e.date.slice(0, 10);
+  const sorted = events.map((e, i) => ({ e, i })).sort((a, b) => (day(a.e) < day(b.e) ? 1 : day(a.e) > day(b.e) ? -1 : a.i - b.i)).map((x) => x.e);
+  const coming = sorted.filter((e) => day(e) >= today);
+  const initial = coming.length > 0 ? coming[coming.length - 1] : sorted[0];
+  // Of several events on the day that comes next, the first in the list.
+  const first = initial ? sorted.find((e) => day(e) === day(initial)) : undefined;
+  return { events: sorted, initial: first?.nameId ?? null };
 }
 
 export interface TemplateHolds {

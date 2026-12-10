@@ -1,13 +1,19 @@
 import { useCallback, useEffect, useMemo, useRef, useState, type FormEvent, type KeyboardEvent, type ReactNode } from "react";
+import { useNavigate } from "react-router-dom";
 import { useTranslation } from "react-i18next";
-import type { ClubTemplateItem, TemplateRef } from "@oxygen/shared";
+import type { ClubTemplateItem, PaperOrientation, TemplateRef } from "@oxygen/shared";
 import { trpc } from "../lib/trpc";
+import { useMediaQuery } from "../hooks/useMediaQuery";
+import { templateEditHref } from "../lib/editor/layout-href";
 import { TemplateCard } from "../components/TemplateCard";
 import {
+  NEW_TEMPLATE_PAPERS,
   TEMPLATE_NAME_MAX,
+  blankTemplateOf,
   builtinNameKey,
   clubGraphicThumbUrl,
   copyNameOf,
+  eventChoicesOf,
   isNameTaken,
   libraryGroupsOf,
   libraryOffers,
@@ -15,18 +21,33 @@ import {
   refKey,
   sameRef,
   templateHolds,
+  type NewTemplatePaper,
 } from "../lib/template-library";
 
-/** The panel's name field while it is open: a rename of the picked row, or the name of a copy of the picked template. */
-interface NameForm {
-  kind: "rename" | "duplicate";
-  name: string;
-  /** The name the club refused as taken; typing takes the line away. */
-  taken: string | null;
-}
+/**
+ * The panel's form while it is open. With a name field: a rename of the picked row, the name of a copy of the
+ * picked template, or a new template (K10b: its paper too, and the event whose map it is filled on). Without:
+ * *Edit on a map* (K10b), which only asks the event.
+ */
+type PanelForm =
+  | {
+      kind: "rename" | "duplicate";
+      name: string;
+      /** The name the club refused as taken; typing takes the line away. */
+      taken: string | null;
+    }
+  | { kind: "new"; name: string; taken: string | null; paper: NewTemplatePaper; orientation: PaperOrientation; event: string | null }
+  | { kind: "edit"; event: string | null };
+type FormKind = PanelForm["kind"];
 
-/** Where the keyboard goes after the next render: into the field as a form opens, back to its opener as it closes. */
-type FocusTarget = "field" | "rename" | "duplicate";
+/** Where the keyboard goes after the next render: into the form's first field as it opens, back to its opener as it closes. */
+type FocusTarget = "field" | "event" | FormKind;
+
+/** Today as the events' dates are written, in the browser's own day. */
+const today = () => {
+  const d = new Date();
+  return `${d.getFullYear()}-${String(d.getMonth() + 1).padStart(2, "0")}-${String(d.getDate()).padStart(2, "0")}`;
+};
 
 const codeOf = (error: unknown): string | null => {
   const code = (error as { data?: { code?: unknown } | null } | null)?.data?.code;
@@ -44,13 +65,20 @@ const oncePerPress = (e: KeyboardEvent) => {
 /**
  * The club's Map templates page (docs/course-layout.md §9 "The club's page"; slice K row K10a): the library as
  * cards by paper, the picked one larger in a panel docked beside them, and Rename, Duplicate and Delete there.
- * No event and no map: making a template and changing what one holds are Layout mode's. Nothing opens over the
- * page: no dialog, the explanations behind one info button, Delete on a second click of the same button.
+ * Nothing opens over the page: no dialog, the explanations behind one info button, Delete on a second click of
+ * the same button.
+ *
+ * The page has no map, so what a template holds is changed on a map of an event (K10b, "Editing a template on a
+ * map"): *New* stores a blank template and *Edit on a map* writes nothing, and both open Layout mode on the
+ * event picked in the panel with the template's edit session (`templateEditHref`). Not on a phone, where the
+ * editor has no Layout mode.
  */
 export function LibraryTemplatesTab() {
   const { t, i18n } = useTranslation("library");
   const { t: te } = useTranslation("editor");
   const utils = trpc.useUtils();
+  const navigate = useNavigate();
+  const phone = useMediaQuery("(max-width: 639px)");
   // The list answers every template whole and is the club's: read as the tab opens and when the window gets the
   // focus again, never restored from the persisted cache (`cache-scope.ts`).
   const list = trpc.clubTemplate.list.useQuery(undefined, { staleTime: 0, refetchOnMount: "always", refetchOnWindowFocus: "always" });
@@ -58,12 +86,19 @@ export function LibraryTemplatesTab() {
   const update = trpc.clubTemplate.update.useMutation();
   const duplicate = trpc.clubTemplate.duplicate.useMutation();
   const remove = trpc.clubTemplate.remove.useMutation();
+  const create = trpc.clubTemplate.create.useMutation();
   /** A write and the read after it: the page is held until what it shows is what is stored. */
   const [working, setWorking] = useState(false);
-  const busy = working || update.isPending || duplicate.isPending || remove.isPending;
+  const busy = working || update.isPending || duplicate.isPending || remove.isPending || create.isPending;
 
   const [picked, setPicked] = useState<TemplateRef | null>(null);
-  const [form, setForm] = useState<NameForm | null>(null);
+  const [form, setForm] = useState<PanelForm | null>(null);
+  // The events a template can be edited on: read when a form that asks one opens.
+  const asksEvent = form?.kind === "new" || form?.kind === "edit";
+  const eventList = trpc.competition.list.useQuery(undefined, { enabled: asksEvent, staleTime: 60_000 });
+  const events = useMemo(() => (eventList.data ? eventChoicesOf(eventList.data, today()) : null), [eventList.data]);
+  // The form starts on the next event to come once the list is read (state adjusted while rendering); a pick stays.
+  if (form && (form.kind === "new" || form.kind === "edit") && form.event === null && events?.initial) setForm({ ...form, event: events.initial });
   const [armed, setArmed] = useState(false);
   const [error, setError] = useState<string | null>(null);
   /** Pictures the last copy left out, said at the copy until another card is picked. */
@@ -73,6 +108,9 @@ export function LibraryTemplatesTab() {
   const fieldRef = useRef<HTMLInputElement>(null);
   const renameRef = useRef<HTMLButtonElement>(null);
   const duplicateRef = useRef<HTMLButtonElement>(null);
+  const newRef = useRef<HTMLButtonElement>(null);
+  const editRef = useRef<HTMLButtonElement>(null);
+  const eventRef = useRef<HTMLSelectElement>(null);
   const panelRef = useRef<HTMLElement>(null);
   const focusNext = useRef<FocusTarget | null>(null);
   /** A card was just picked: bring the panel into view where it is not (a phone, where it stands above the cards). */
@@ -89,7 +127,7 @@ export function LibraryTemplatesTab() {
     if (!target) return;
     // Asked once: a target that is not on the page now (its row went with the read) is not focused later.
     focusNext.current = null;
-    const el = target === "field" ? fieldRef.current : target === "rename" ? renameRef.current : duplicateRef.current;
+    const el = { field: fieldRef, event: eventRef, rename: renameRef, duplicate: duplicateRef, new: newRef, edit: editRef }[target].current;
     if (!el) return;
     el.focus();
     if (target === "field") fieldRef.current?.select();
@@ -124,7 +162,7 @@ export function LibraryTemplatesTab() {
     setSkipped(null);
   };
 
-  const openForm = (kind: NameForm["kind"]) => {
+  const openForm = (kind: "rename" | "duplicate") => {
     if (!item) return;
     const name = kind === "rename" ? item.name : copyNameOf(nameOf(item), t("templateCopyWord"), (items ?? []).filter((i) => i.ref.source === "club").map((i) => i.name));
     setForm({ kind, name, taken: null });
@@ -132,7 +170,23 @@ export function LibraryTemplatesTab() {
     setError(null);
     focusNext.current = "field";
   };
-  const closeForm = (kind: NameForm["kind"]) => {
+  /** *New*: the panel is the form's, so no card stays picked. */
+  const openNew = () => {
+    setPicked(null);
+    setSkipped(null);
+    setForm({ kind: "new", name: "", taken: null, paper: "A4", orientation: "portrait", event: events?.initial ?? null });
+    setArmed(false);
+    setError(null);
+    focusNext.current = "field";
+  };
+  const openEdit = () => {
+    if (!item || item.ref.source !== "club") return;
+    setForm({ kind: "edit", event: events?.initial ?? null });
+    setArmed(false);
+    setError(null);
+    focusNext.current = "event";
+  };
+  const closeForm = (kind: FormKind) => {
     setForm(null);
     focusNext.current = kind;
   };
@@ -140,7 +194,7 @@ export function LibraryTemplatesTab() {
   /** A write the server refused: a taken name at the field, a row that is gone said and the list read again, anything else in the server's words. */
   const refused = async (e: unknown, name: string) => {
     if (isNameTaken(e)) {
-      setForm((f) => (f ? { ...f, taken: name } : f));
+      setForm((f) => (f && f.kind !== "edit" ? { ...f, taken: name } : f));
       focusNext.current = "field";
       return;
     }
@@ -155,9 +209,30 @@ export function LibraryTemplatesTab() {
 
   const submit = async (event: FormEvent) => {
     event.preventDefault();
-    if (!form || !item || busy) return;
+    if (!form || busy) return;
+    if (form.kind === "edit") {
+      // Nothing is written: the editor opens on the event with the template's edit session.
+      if (item?.ref.source === "club" && form.event) void navigate(templateEditHref(form.event, item.ref.id));
+      return;
+    }
     const name = form.name.trim();
     if (!name) return;
+    if (form.kind === "new") {
+      if (!form.event) return;
+      setError(null);
+      setWorking(true);
+      try {
+        // One write, a blank template; it is filled on a map of the event, where the editor opens now.
+        const made = await create.mutateAsync({ name, template: blankTemplateOf(form.paper, form.orientation) });
+        if (made.template.ref.source === "club") void navigate(templateEditHref(form.event, made.template.ref.id));
+      } catch (e) {
+        await refused(e, name);
+      } finally {
+        setWorking(false);
+      }
+      return;
+    }
+    if (!item) return;
     setError(null);
     setWorking(true);
     try {
@@ -264,9 +339,83 @@ export function LibraryTemplatesTab() {
     </div>
   );
 
+  /** A form's name field, with the line for a name the club already has. */
+  const nameField = (f: Extract<PanelForm, { name: string }>, label: string) => (
+    <>
+      <label className="block text-sm text-slate-600">
+        {label}
+        <input
+          ref={fieldRef}
+          data-testid="library-template-form-name"
+          value={f.name}
+          maxLength={TEMPLATE_NAME_MAX}
+          readOnly={busy}
+          aria-invalid={f.taken !== null}
+          aria-describedby={f.taken !== null ? "library-template-form-taken" : undefined}
+          onChange={(e) => setForm({ ...f, name: e.target.value, taken: null })}
+          onKeyDown={(e) => {
+            // A held Enter does not send (Space repeats as in any field).
+            if (e.repeat && e.key === "Enter") e.preventDefault();
+          }}
+          className="mt-1 w-full rounded-lg border border-slate-200 px-3 py-1.5 text-sm text-slate-900"
+        />
+      </label>
+      {f.taken !== null && (
+        <p id="library-template-form-taken" data-testid="library-template-form-taken" role="alert" className="mt-1 text-sm text-red-600">
+          {t("templateNameTaken", { name: f.taken })}
+        </p>
+      )}
+    </>
+  );
+  const selectClass = "mt-1 w-full rounded-lg border border-slate-200 bg-white px-3 py-1.5 text-sm text-slate-900 disabled:opacity-50";
+  /** The event whose map the template is edited on (K10b): every event of the list, the next to come first picked. */
+  const eventField = (f: Extract<PanelForm, { event: string | null }>) => (
+    <label className="mt-2 block text-sm text-slate-600">
+      {t("templateEvent")}
+      <select
+        ref={eventRef}
+        data-testid="library-template-form-event"
+        data-count={events?.events.length ?? ""}
+        value={f.event ?? ""}
+        aria-disabled={busy}
+        onChange={(e) => {
+          if (!busy && e.target.value) setForm({ ...f, event: e.target.value });
+        }}
+        className={selectClass}
+      >
+        {!events && <option value="">{t(eventList.isError ? "templateEventsFailed" : "templateEventsLoading")}</option>}
+        {events?.events.length === 0 && <option value="">{t("templateEventsNone")}</option>}
+        {events?.events.map((e) => (
+          <option key={e.nameId} value={e.nameId}>
+            {e.name} · {e.date.slice(0, 10)}
+          </option>
+        ))}
+      </select>
+    </label>
+  );
+  const formButtons = (kind: FormKind, label: string, ready: boolean) => (
+    <div className="mt-2 flex gap-2">
+      <button type="submit" data-testid="library-template-form-submit" disabled={busy || !ready} onKeyDown={oncePerPress} className="rounded-lg bg-blue-600 px-3 py-1.5 text-sm text-white hover:bg-blue-700 cursor-pointer disabled:opacity-50">
+        {label}
+      </button>
+      <button type="button" data-testid="library-template-form-cancel" disabled={busy} onClick={() => closeForm(kind)} onKeyDown={oncePerPress} className={actionClass}>
+        {t("templateCancel")}
+      </button>
+    </div>
+  );
+  /** Escape closes a form; not during a write, whose answer (a taken name) needs the form to be said in. */
+  const escapeCloses = (e: KeyboardEvent) => {
+    if (e.key === "Escape" && !busy && form) closeForm(form.kind);
+  };
+
   return (
     <div data-testid="library-templates-tab" data-count={items?.length ?? ""} data-reading={list.isFetching || graphics.isFetching ? "true" : "false"}>
       <div className="mb-4 flex items-start gap-2">
+        {!phone && (
+          <button ref={newRef} type="button" data-testid="library-template-new" disabled={busy || form?.kind === "new"} onClick={openNew} onKeyDown={oncePerPress} className={`flex-none ${actionClass}`}>
+            {t("templateNew")}
+          </button>
+        )}
         <button
           type="button"
           data-testid="library-templates-info"
@@ -281,6 +430,7 @@ export function LibraryTemplatesTab() {
         {infoOpen && (
           <div data-testid="library-templates-info-text" className="space-y-2 text-sm text-slate-600">
             <p>{t("templatesInfoText")}</p>
+            <p>{t("templatesInfoEdit")}</p>
             <p>{t("templatesInfoWrites")}</p>
           </div>
         )}
@@ -312,7 +462,53 @@ export function LibraryTemplatesTab() {
           data-missing={holds?.missing ?? ""}
           className="order-first rounded-xl border border-slate-200 bg-white p-4 lg:sticky lg:top-4 lg:order-last lg:w-80 lg:flex-none"
         >
-          {!item || !offers || !holds ? (
+          {form?.kind === "new" ? (
+            <form data-testid="library-template-form" data-kind="new" onSubmit={(e) => void submit(e)} onKeyDown={escapeCloses}>
+              <div className="flex max-h-80 items-center justify-center rounded bg-slate-100 p-2">
+                <TemplateCard template={blankTemplateOf(form.paper, form.orientation)} imageUrl={imageUrl} className="max-h-72 max-w-full shadow" />
+              </div>
+              <h3 className="mb-2 mt-3 text-base font-semibold text-slate-900">{t("templateNew")}</h3>
+              {nameField(form, t("templateName"))}
+              <div className="mt-2 flex gap-2">
+                <label className="block min-w-0 flex-1 text-sm text-slate-600">
+                  {t("templatePaper")}
+                  <select
+                    data-testid="library-template-form-paper"
+                    value={form.paper}
+                    aria-disabled={busy}
+                    onChange={(e) => {
+                      const paper = NEW_TEMPLATE_PAPERS.find((p) => p === e.target.value);
+                      if (!busy && paper) setForm({ ...form, paper });
+                    }}
+                    className={selectClass}
+                  >
+                    {NEW_TEMPLATE_PAPERS.map((p) => (
+                      <option key={p} value={p}>
+                        {p}
+                      </option>
+                    ))}
+                  </select>
+                </label>
+                <label className="block min-w-0 flex-1 text-sm text-slate-600">
+                  {t("templateOrientation")}
+                  <select
+                    data-testid="library-template-form-orientation"
+                    value={form.orientation}
+                    aria-disabled={busy}
+                    onChange={(e) => {
+                      if (!busy) setForm({ ...form, orientation: e.target.value === "landscape" ? "landscape" : "portrait" });
+                    }}
+                    className={selectClass}
+                  >
+                    <option value="portrait">{te("layoutPortrait")}</option>
+                    <option value="landscape">{te("layoutLandscape")}</option>
+                  </select>
+                </label>
+              </div>
+              {eventField(form)}
+              {formButtons("new", t("templateNewSubmit"), form.name.trim() !== "" && form.event !== null)}
+            </form>
+          ) : !item || !offers || !holds ? (
             <p data-testid="library-template-panel-empty" className="text-sm text-slate-500">
               {t("templatePanelEmpty")}
             </p>
@@ -321,41 +517,10 @@ export function LibraryTemplatesTab() {
               <div className="flex max-h-80 items-center justify-center rounded bg-slate-100 p-2">
                 <TemplateCard template={item.template} imageUrl={imageUrl} className="max-h-72 max-w-full shadow" />
               </div>
-              {form ? (
-                <form data-testid="library-template-form" data-kind={form.kind} className="mt-3" onSubmit={(e) => void submit(e)}>
-                  <label className="block text-sm text-slate-600">
-                    {t(form.kind === "rename" ? "templateName" : "templateCopyName")}
-                    <input
-                      ref={fieldRef}
-                      data-testid="library-template-form-name"
-                      value={form.name}
-                      maxLength={TEMPLATE_NAME_MAX}
-                      readOnly={busy}
-                      aria-invalid={form.taken !== null}
-                      aria-describedby={form.taken !== null ? "library-template-form-taken" : undefined}
-                      onChange={(e) => setForm({ ...form, name: e.target.value, taken: null })}
-                      onKeyDown={(e) => {
-                        // A held Enter does not send (Space repeats as in any field).
-                        if (e.repeat && e.key === "Enter") e.preventDefault();
-                        // Not during a write: its answer (a taken name) needs the form to be said in.
-                        if (e.key === "Escape" && !busy) closeForm(form.kind);
-                      }}
-                      className="mt-1 w-full rounded-lg border border-slate-200 px-3 py-1.5 text-sm text-slate-900"
-                    />
-                  </label>
-                  {form.taken !== null && (
-                    <p id="library-template-form-taken" data-testid="library-template-form-taken" role="alert" className="mt-1 text-sm text-red-600">
-                      {t("templateNameTaken", { name: form.taken })}
-                    </p>
-                  )}
-                  <div className="mt-2 flex gap-2">
-                    <button type="submit" data-testid="library-template-form-submit" disabled={busy || !form.name.trim()} onKeyDown={oncePerPress} className="rounded-lg bg-blue-600 px-3 py-1.5 text-sm text-white hover:bg-blue-700 cursor-pointer disabled:opacity-50">
-                      {t(form.kind === "rename" ? "templateSave" : "templateMakeCopy")}
-                    </button>
-                    <button type="button" data-testid="library-template-form-cancel" disabled={busy} onClick={() => closeForm(form.kind)} onKeyDown={oncePerPress} className={actionClass}>
-                      {t("templateCancel")}
-                    </button>
-                  </div>
+              {form && form.kind !== "edit" ? (
+                <form data-testid="library-template-form" data-kind={form.kind} className="mt-3" onSubmit={(e) => void submit(e)} onKeyDown={escapeCloses}>
+                  {nameField(form, t(form.kind === "rename" ? "templateName" : "templateCopyName"))}
+                  {formButtons(form.kind, t(form.kind === "rename" ? "templateSave" : "templateMakeCopy"), form.name.trim() !== "")}
                 </form>
               ) : (
                 <h3 data-testid="library-template-panel-name" className="mt-3 break-words text-base font-semibold text-slate-900">
@@ -383,9 +548,20 @@ export function LibraryTemplatesTab() {
                   {t("templateCopySkipped", { count: skipped.count })}
                 </p>
               )}
+              {form?.kind === "edit" && (
+                <form data-testid="library-template-form" data-kind="edit" className="mt-3" onSubmit={(e) => void submit(e)} onKeyDown={escapeCloses}>
+                  {eventField(form)}
+                  {formButtons("edit", t("templateEditSubmit"), form.event !== null)}
+                </form>
+              )}
               {!form && (
                 <div className="mt-4 space-y-2">
                   <div className="flex flex-wrap gap-2">
+                    {offers.edit && !phone && (
+                      <button ref={editRef} type="button" data-testid="library-template-edit" disabled={busy} onClick={openEdit} onKeyDown={oncePerPress} className={actionClass}>
+                        {t("templateEdit")}
+                      </button>
+                    )}
                     {offers.rename && (
                       <button ref={renameRef} type="button" data-testid="library-template-rename" disabled={busy} onClick={() => openForm("rename")} onKeyDown={oncePerPress} className={actionClass}>
                         {t("templateRename")}
