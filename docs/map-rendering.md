@@ -4005,7 +4005,8 @@ assertions in `packages/shared/src/course/__tests__/scenes.test.ts`.
 WebGL2 per-pass path against the golden, measured at introduction
 (headless Chromium, 2026-10-24): `course-legs` 0.085 %, `course-cuts`
 0.239 %, `course-objects` 0.076 %, `course-sprint` 0.039 %,
-`course-all-controls` 0.056 %.
+`course-all-controls` 0.056 %. `course-moved-numbers` at introduction
+(K12, 2026-12-10): 0.062 %.
 
 | Scene | Objects | Asserted |
 |---|---|---|
@@ -4020,6 +4021,7 @@ WebGL2 per-pass path against the golden, measured at introduction
 | `course-graphics` | ISOM 406, 505, 106; S → 31 → 32 → F with three `image` course objects (J5, J6): the 64 px lucka PNG (opaque red band, half-opaque gold band, transparent middle) framing 31, the striped 32 × 16 px RGB graphic cropped to its middle half, flipped and turned 20°, a lucka at 80 % Multiply framing 32; graphics `goldenSceneGraphics` | one image pass each in `course:graphics` after every map colour and lower purple, before upper purple: the circles and numbers over the luckas, the map's green through the middle, the stripes over the brown line and the lucka under them; drawn on the arena path only (§6.2 "Image tier") |
 | `course-knockout` | the `course-graphics` map and course; three `image` course objects (J15): the opaque striped graphic over the whole map (the overlay), a lucka marked `knockout` framing 31, a plain lucka framing 32; graphics `goldenSceneGraphics` | the overlay's pass alone is masked, by lucka 31's footprint (§4.11 "Knockout footprints"); the map's green and the lower-purple circle and legs show through lucka 31's middle, the overlay through lucka 32's; outside the luckas the opaque overlay hides the map and the lower-purple course, upper-purple numbers draw over it; arena path only (§6.2 "Image tier") |
 | `course-knockout-veil` | `course-knockout` with the overlay on Multiply, a whole-sheet `filter_region` "show only the 505" (clip, inverted) and a 68 % `whiteout`, both `exceptCutouts` (J21, J22) | one region with a hole at lucka 31's footprint, the veil the same shape; outside lucka 31 the overlay shows the faded 505 only, through its middle the whole map at full strength; lucka 32 cuts nothing, so its middle is filtered and veiled; arena path only (§6.2 "Image tier") |
+| `course-moved-numbers` | `course-all-controls`' map and sites with no course (`structure: null`) and `viewOptions.labelOffsets` for 42 and 100 (K12, `course-layer.md` §3.5) | no legs; 42's and 100's numbers at site + offset without a leader, the other numbers placed with no collision |
 
 The **filter scenes** (D3, 04 §8 row "Filter regions", §4.11) draw one
 ISOM base map — a 407 area (0–60 × 0–40 mm), 101 contours (a straight

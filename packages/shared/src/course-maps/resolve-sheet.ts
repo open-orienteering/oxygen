@@ -57,6 +57,12 @@ export interface ResolveSheetInput extends ResolveMapLayoutInput {
    * the block lists each once (by number when the variants number alike).
    */
   allVariations?: boolean;
+  /**
+   * The map's moved numbers by site id (K12, docs/course-layout.md §8 "Moved numbers"; `labelOffsetsOfRow`):
+   * read on the all-controls and setter kinds only, where the entries of the sites the sheet draws go to
+   * `viewOptions.labelOffsets`. A course sheet's offsets are its structure's.
+   */
+  labelOffsets?: Readonly<Record<string, { dx: number; dy: number }>>;
 }
 
 export interface ResolvedSheet {
@@ -278,6 +284,9 @@ export function resolveSheet(input: ResolveSheetInput): ResolvedSheet {
     }
   }
   const title = input.course?.name ?? input.mapName ?? "";
+  // K12: the moved numbers of the sites drawn, in site order (the stream does not depend on the record's key order).
+  const kept = input.kind === "all_controls" || input.kind === "setter" ? sites.flatMap((s) => (input.labelOffsets?.[s.id] ? [[s.id, input.labelOffsets[s.id]] as const] : [])) : [];
+  const moved = kept.length ? Object.fromEntries(kept.map(([id, o]) => [id, { dx: o.dx, dy: o.dy }])) : null;
   const sheet: SheetInput = {
     paper: { widthMm: paper.width, heightMm: paper.height },
     frame: document.mapFrame,
@@ -294,6 +303,7 @@ export function resolveSheet(input: ResolveSheetInput): ResolvedSheet {
         ...(labels ? { labels } : {}),
         // §3.5: a setter sheet's "Show names" (overrides.controlNames).
         ...(layout.controlNames ? { controlNames: true } : {}),
+        ...(moved ? { labelOffsets: moved } : {}),
         ...(input.autoCuts === false ? { autoCuts: false } : {}),
         // §11: a part sheet draws its part; numbers and the block stay the whole course's.
         ...(layout.section !== undefined ? { section: layout.section } : {}),

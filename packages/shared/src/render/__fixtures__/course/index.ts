@@ -16,7 +16,7 @@ import type { DocumentColour } from "../../../map-document/header.js";
 import { courseLayer, courseRenderInput } from "../../../course/layer.js";
 import type { CourseDocumentContext, CourseLayer, CourseLayerInput, CourseSite, CourseStructure } from "../../../course/types.js";
 
-export const courseSceneNames = ["course-legs", "course-cuts", "course-objects", "course-sprint", "course-all-controls", "course-leg-styles", "course-corridor", "course-corridor-translucent", "course-exchange", "course-legs-curved", "course-graphics", "course-knockout", "course-knockout-veil"] as const;
+export const courseSceneNames = ["course-legs", "course-cuts", "course-objects", "course-sprint", "course-all-controls", "course-leg-styles", "course-corridor", "course-corridor-translucent", "course-exchange", "course-legs-curved", "course-graphics", "course-knockout", "course-knockout-veil", "course-moved-numbers"] as const;
 export type CourseSceneName = (typeof courseSceneNames)[number];
 
 export interface CourseScene {
@@ -157,6 +157,24 @@ function allControls(): CourseScene {
   ];
   const structure: CourseStructure = { version: 1, id: "free", orderMode: "free_order", items: ["S", "41", "57", "63", "F"].map((siteId) => ({ siteId })) };
   return scene("course-all-controls", base, { structure, sites, objects: [], appearance: {}, viewOptions: { allControls: true } });
+}
+
+/**
+ * Moved numbers (K12, course-layer.md §3.5): `course-all-controls`' map and sites with no course at all, as an
+ * all-controls or setter sheet draws them, and two numbers where the setter put them
+ * (`viewOptions.labelOffsets`): 42's to the lower right, out of the pair 41 / 42, and 100's left of its
+ * circle. No leader; the other numbers are placed clear of them.
+ */
+function movedNumbers(): CourseScene {
+  const base = new BaseMap("ISOM2017-2").add("403", area(0, 0, 44, 0, 44, 30, 0, 30)).add("304", area(26, 4, 36, 4, 36, 12, 26, 12));
+  const sites = [
+    site("S", "start", 6, 6, "S1"), site("41", "control", 18, 8), site("42", "control", 21, 12), site("57", "control", 14, 22),
+    site("63", "control", 38, 24), site("100", "control", 30, 18), site("F", "finish", 6, 24, "F1"),
+  ];
+  return scene("course-moved-numbers", base, {
+    structure: null, sites, objects: [], appearance: {},
+    viewOptions: { allControls: true, labelOffsets: { "42": { dx: 7, dy: -3 }, "100": { dx: -8, dy: 0.5 } } },
+  });
 }
 
 /** Leg styles and bends (F1): a bent 705 over a black path, a bent 707 marked route over a power line, a `none` leg with a stored gap. */
@@ -344,6 +362,7 @@ const builders: Record<CourseSceneName, () => CourseScene> = {
   "course-graphics": graphics,
   "course-knockout": knockout,
   "course-knockout-veil": knockoutVeil,
+  "course-moved-numbers": movedNumbers,
 };
 
 export function courseScene(name: CourseSceneName): CourseScene {

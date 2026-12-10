@@ -8,14 +8,14 @@
  * nothing makes any more, so the tests write such rows themselves.
  */
 
-import { randomBytes } from "node:crypto";
+import { createHash, randomBytes } from "node:crypto";
 import { readFileSync } from "node:fs";
 import { resolve } from "node:path";
 import Fastify, { type FastifyInstance } from "fastify";
-import { PDFDocument } from "pdf-lib";
+import { PDFDocument, PDFName, PDFRawStream } from "pdf-lib";
 import { afterAll, beforeAll, describe, expect, it } from "vitest";
 import { STANDARD_PRINT_SCALES, courseMapLayoutSchema, defaultTemplateSettings, getPaperDimensions, setterSheetPropsSchema, resolveSheet, sheetInputForMapRow, templateAutoKey } from "@oxygen/shared";
-import { registerCourseMapRoutes, selectPrintPages } from "../../course-maps/routes.js";
+import { buildPrintJob, registerCourseMapRoutes, selectPrintPages } from "../../course-maps/routes.js";
 import { createTestEvent, disconnect, type TestEventContext } from "../helpers/test-db.js";
 import { makeCaller } from "../helpers/caller.js";
 import { applyEventMap } from "../../event-map.js";
@@ -374,6 +374,74 @@ describe("setter maps (course-layout.md §8, F10)", () => {
     expect((await server.inject({ method: "GET", url: pdfUrl("?setter=1") })).statusCode).toBe(200);
     expect((await caller.layout.adoptToSetters({})).sheets).toEqual([]);
   }, 90_000);
+
+  it("moved numbers (K12, §8): saved on a setter map beside its group, printed, kept by a move, an adoption and Recalculate, lost by Regenerate", async () => {
+    clearEventDocumentCaches();
+    const event = await t.db.event.findUniqueOrThrow({ where: { id: t.eventId } });
+    const [west, east] = await setterRows();
+    const layoutOf = (row: { layout: unknown }) => (({ appearance: _a, ...l }) => l)(courseMapLayoutSchema.parse(row.layout));
+    const propsOf = async (id: string) => setterSheetPropsSchema.parse((await t.db.courseMap.findUniqueOrThrow({ where: { id } })).props);
+    /** The moved numbers on the job's setter sheets, west then east (uuids; no key = undefined). */
+    const inJob = async () =>
+      (JSON.parse(JSON.stringify((await buildPrintJob(t.db, event, { setter: "1" }, { graphicBytes: false })).job)) as { sheets: { course: { viewOptions: { labelOffsets?: unknown } } }[] }).sheets.map((s) => s.course.viewOptions.labelOffsets);
+    /** What the file draws: every stream but the metadata (whose dates differ from one request to the next), hashed. */
+    const pdf = async () => {
+      const res = await server.inject({ method: "GET", url: pdfUrl("?setter=1") });
+      expect(res.statusCode).toBe(200);
+      const doc = await PDFDocument.load(res.rawPayload);
+      return doc.context
+        .enumerateIndirectObjects()
+        .flatMap(([, o]) => (o instanceof PDFRawStream && o.dict.get(PDFName.of("Type")) !== PDFName.of("Metadata") ? [createHash("sha1").update(o.contents).digest("hex")] : []))
+        .sort();
+    };
+    const plain = await pdf();
+    expect(await pdf()).toEqual(plain);
+    expect(await inJob()).toEqual([undefined, undefined]);
+
+    // 41 is the east map's: its entry is stored and answered, and not drawn on the west map.
+    const moved = { "31": { dx: -5, dy: 3 }, "32": { dx: 4, dy: -4 }, "41": { dx: 1, dy: 1 } };
+    const record = { [c.c31.id]: moved["31"], [c.c32.id]: moved["32"], [c.c41.id]: moved["41"] };
+    const group = (await propsOf(west.id)).controlIds;
+    await caller.courseMap.saveLayout({ id: west.seq, layout: layoutOf(west), windowCenter: null, controlNames: true, labelOffsets: moved });
+    expect(await propsOf(west.id)).toEqual({ setter: 1, controlIds: group, controlNames: true, labelOffsets: record });
+    expect((await caller.courseMap.resolveSheet({ seq: west.seq })).sheet?.labelOffsets).toEqual(moved);
+    expect((await caller.courseMap.resolveSheet({ seq: east.seq })).sheet?.labelOffsets).toEqual({});
+    expect(await inJob()).toEqual([{ [c.c31.id]: moved["31"], [c.c32.id]: moved["32"] }, undefined]);
+    expect(await pdf()).not.toEqual(plain);
+    // Show names changed alone: the record stays.
+    await caller.courseMap.saveLayout({ id: west.seq, layout: layoutOf(west), windowCenter: null, controlNames: false });
+    expect(await propsOf(west.id)).toEqual({ setter: 1, controlIds: group, labelOffsets: record });
+
+    // A move keeps each map's record as it is: the entry neither follows its control nor is pruned.
+    await caller.layout.moveToSetter({ controlId: 32, sheet: east.seq });
+    expect((await propsOf(west.id)).labelOffsets).toEqual(record);
+    expect((await propsOf(east.id)).labelOffsets).toBeUndefined();
+    expect(await inJob()).toEqual([{ [c.c31.id]: moved["31"] }, undefined]);
+    // Moved back, the number is where it was.
+    await caller.layout.moveToSetter({ controlId: 32, sheet: west.seq });
+    expect(await inJob()).toEqual([{ [c.c31.id]: moved["31"], [c.c32.id]: moved["32"] }, undefined]);
+
+    // An adoption rewrites the adopting map's props: 33 left out of both groups comes back to the west map.
+    const now = await propsOf(west.id);
+    await t.db.courseMap.update({ where: { id: west.id }, data: { props: { ...now, controlIds: now.controlIds.filter((id) => id !== c.c33.id) } } });
+    expect((await caller.layout.adoptToSetters({})).sheets.map((x) => [x.seq, x.added])).toEqual([[west.seq, [33]]]);
+    expect((await propsOf(west.id)).labelOffsets).toEqual(record);
+    // Recalculate moves the window; the offsets are relative to the controls.
+    await caller.layout.recalculateSheet({ sheet: west.seq });
+    expect((await propsOf(west.id)).labelOffsets).toEqual(record);
+    expect(await inJob()).toEqual([{ [c.c31.id]: moved["31"], [c.c32.id]: moved["32"] }, undefined]);
+
+    // A loaded template replaces the layout and never the props (§9): the numbers stay.
+    const held = await propsOf(west.id);
+    await caller.layout.loadTemplate({ template: { source: "builtin", id: "a4-portrait" }, target: { map: west.seq }, mode: "replace" });
+    expect(await propsOf(west.id)).toEqual(held);
+    expect(await inJob()).toEqual([{ [c.c31.id]: moved["31"], [c.c32.id]: moved["32"] }, undefined]);
+
+    // Regenerate makes new maps: the moved numbers are gone (research 11 §7 Q13).
+    await caller.layout.setterMaps({ groups: 2 });
+    for (const row of await setterRows()) expect(row.props).not.toHaveProperty("labelOffsets");
+    expect(await inJob()).toEqual([undefined, undefined]);
+  }, 120_000);
 
   it("layout.adoptToSetters leaves the event's setter maps alone when none of their props parse (CRS-002)", async () => {
     const rows = await setterRows();

@@ -22,6 +22,9 @@ import {
   type MapTemplateSettings,
   type MapWindow,
   type SharedPageObject,
+  labelOffsetsOfRow,
+  labelOffsetsSchema,
+  type LabelOffsets,
   layoutControlsFromCourseControls,
   layoutCourseEnds,
   resolveMapLayout,
@@ -39,6 +42,7 @@ import { Prisma } from "../generated/prisma/client.js";
 import { getBaseMapInfoOrNull } from "../course-maps/map-source.js";
 import { anchorFor, layoutOnPage, newMapPageFor, setterUnassigned } from "../course-maps/auto-sheets.js";
 import { frozenRow } from "../course-maps/frozen-row.js";
+import { labelOffsetsToStored, labelOffsetsToWire } from "../course-maps/label-offsets.js";
 import { carriesShowNames, readRowLayoutOrWhy, writeFlatLayout } from "../course-maps/flatten.js";
 import { readEventOverprint } from "../course-maps/overprint.js";
 import { displayCode, publicControlId } from "../control-id.js";
@@ -157,6 +161,12 @@ export interface EditorSheet {
     layout: CourseMapLayout | null;
     /** Show names as the map prints it (§8), whichever form the row has: a flat row's `props.controlNames`, a legacy row's override. False on any map but a setter's. */
     controlNames: boolean;
+    /**
+     * The map's moved numbers (K12, §8 "Moved numbers"): by public control id (as text), the number's centre
+     * relative to the control in map mm. Every stored entry whose control is still in the event, so sending it
+     * back with `saveLayout` changes nothing; `{}` on any map but All controls and a setter map.
+     */
+    labelOffsets: LabelOffsets;
     /**
      * On a legacy row, how many of `document.objects`, from the bottom, are its template's (they are drawn under
      * the shared page objects, the row's own above them); 0 on a flat row. Layout mode edits the document as the
@@ -590,6 +600,7 @@ export const courseMapRouter = router({
               objects: parsed.objects,
               layout: parsed.layout,
               controlNames: row.kind === "setter" && source.overrides.controlNames === true,
+              labelOffsets: labelOffsetsToWire(labelOffsetsOfRow(row), allControls),
               under: isFlatRow(row) ? 0 : resolved.layout.document.objects.length - source.objects.length,
             },
             template: row.template,
@@ -839,6 +850,12 @@ export const courseMapRouter = router({
           windowCenter: windowCenterSchema.nullable(),
           /** Show names of a setter map (`props.controlNames`, docs/course-layout.md §8): kept when omitted; other maps ignore it. */
           controlNames: z.boolean().optional(),
+          /**
+           * The moved numbers of an all-controls or setter map (`props.labelOffsets`, K12; docs/course-layout.md §8
+           * "Moved numbers") by public control id: kept when omitted, the whole record replaced when given (`{}`
+           * drops it), ids that name no control of the event left out; other maps ignore it.
+           */
+          labelOffsets: labelOffsetsSchema.optional(),
           /** The sheet's `version` the client edits from (docs/course-layout.md §2); omitted: last writer wins. */
           baseVersion: baseVersionSchema.optional(),
         }),
@@ -883,12 +900,19 @@ export const courseMapRouter = router({
           // Show names of a setter map lives in `props` on a flat row; the first whole-layout save carries it over from `overrides`.
           const props = row.kind === "setter" ? setterSheetPropsSchema.safeParse(row.props) : null;
           const names = input.controlNames ?? (isFlatRow(row) ? props?.data?.controlNames === true : carriesShowNames(row));
+          // Moved numbers (K12): on All controls and a setter map whose props read; a frozen row was refused above.
+          const takesNumbers = input.labelOffsets !== undefined && (row.kind === "all_controls" || props?.success === true);
+          const moved = takesNumbers
+            ? { labelOffsets: labelOffsetsToStored(input.labelOffsets!, await tx.control.findMany({ where: { eventId: ctx.event.id, removed: false }, select: { id: true, seq: true, codes: true } })) }
+            : null;
+          const held = typeof row.props === "object" && row.props !== null && !Array.isArray(row.props) ? row.props : {};
           await tx.courseMap.update({
             where: { id: map.id },
             data: {
               layout: json({ ...input.layout, ...(appearance ? { appearance } : {}) }),
               windowCenter: input.windowCenter === null ? Prisma.DbNull : json(input.windowCenter),
-              ...(props?.success ? { props: json({ ...(row.props as object), controlNames: names || undefined }) } : {}),
+              // A key that is `undefined` is not stored: Show names off and an empty record leave none.
+              ...(props?.success || moved ? { props: json({ ...held, ...(props?.success ? { controlNames: names || undefined } : {}), ...moved }) } : {}),
               version,
             },
           });

@@ -35,6 +35,8 @@ import {
   courseMapObjectSchema,
   courseMapOverridesSchema,
   paperKeyOf,
+  type LabelOffsets,
+  allControlsSheetPropsSchema,
   setterSheetPropsSchema,
 } from "./schema.js";
 
@@ -438,6 +440,7 @@ export function sheetInputForMapRow(row: PrintMapRow, ctx: MapRowContext): Resol
     kind: row.kind,
     ...source,
     ...sharedInput(row, ctx, source),
+    ...movedInput(row),
     course: row.course
       ? {
           name: row.course.name,
@@ -470,6 +473,23 @@ export function sheetInputForMapRow(row: PrintMapRow, ctx: MapRowContext): Resol
   };
 }
 
+/**
+ * The moved numbers of a row (K12, docs/course-layout.md §8 "Moved numbers"): `props.labelOffsets` of an
+ * all-controls or setter row by control uuid, `{}` for every other kind and for props that do not parse. A
+ * course's map has none: its numbers are the course's (course-layer.md §3.5).
+ */
+export function labelOffsetsOfRow(row: Pick<PrintMapRow, "kind" | "props">): LabelOffsets {
+  const schema = row.kind === "setter" ? setterSheetPropsSchema : row.kind === "all_controls" ? allControlsSheetPropsSchema : null;
+  const parsed = schema?.safeParse(row.props ?? {});
+  return (parsed?.success ? parsed.data.labelOffsets : undefined) ?? {};
+}
+
+/** `labelOffsets` of the `resolveSheet` input: the row's moved numbers, or no key when it has none. */
+function movedInput(row: PrintMapRow): { labelOffsets?: LabelOffsets } {
+  const labelOffsets = labelOffsetsOfRow(row);
+  return Object.keys(labelOffsets).length ? { labelOffsets } : {};
+}
+
 /** A setter sheet's group: the uuids of `props.controlIds`, empty when the props are not a setter's. */
 export function setterControlIds(props: unknown): Set<string> {
   const parsed = setterSheetPropsSchema.safeParse(props);
@@ -490,6 +510,7 @@ function setterSheetInput(row: PrintMapRow, ctx: MapRowContext, source: ReturnTy
     kind: "setter",
     ...source,
     ...sharedInput(row, ctx, source),
+    ...movedInput(row),
     course: null,
     allControls: ctx.allControls.filter((c) => group.has(c.id)),
     windowCenter: row.windowCenter && typeof row.windowCenter === "object" ? z.object({ x: z.number(), y: z.number() }).parse(row.windowCenter) : null,

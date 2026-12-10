@@ -310,18 +310,36 @@ export const courseMapOverridesSchema = z.object({
 export type CourseMapOverrides = z.infer<typeof courseMapOverridesSchema>;
 
 /**
+ * The moved numbers of an all-controls or setter map (K12, docs/course-layout.md §8 "Moved numbers"): by
+ * control, the number's centre relative to the control in map millimetres, y up. Keyed by `controls.id` in
+ * `course_maps.props.labelOffsets` and by the public control id (as text) on the wire. The bound only keeps
+ * nonsense out: nothing here holds a number inside the map frame (Layout mode's drag does, K12b).
+ */
+const labelOffsetMm = z.number().min(-10_000).max(10_000);
+export const labelOffsetsSchema = z.record(z.string(), z.object({ dx: labelOffsetMm, dy: labelOffsetMm }));
+export type LabelOffsets = z.infer<typeof labelOffsetsSchema>;
+/** The key as a props schema reads it: a record that does not parse is no record, so the rest of the props still reads. */
+const storedLabelOffsets = labelOffsetsSchema.optional().catch(undefined);
+
+/**
  * `course_maps.props` of a `kind = 'setter'` sheet (docs/course-layout.md
  * §8; 08 §4.6): its number among the scope's setter maps (1 …) and the
  * control sites of its group (`controls.id` uuids); on a flat row also
- * Show names.
+ * Show names; the map's moved numbers (K12).
  */
 export const setterSheetPropsSchema = z.object({
   setter: z.number().int().positive(),
   controlIds: z.array(z.string()),
   /** Show names (docs/course-layout.md §8) on a flat row, which has no `overrides` to keep it in (K4a). A legacy row keeps it in `overrides.controlNames`. */
   controlNames: z.boolean().optional(),
+  /** Moved numbers (K12): in this schema so `moveToSetter` and `adoptToSetters`, which rewrite the props through it, keep them. */
+  labelOffsets: storedLabelOffsets,
 });
 export type SetterSheetProps = z.infer<typeof setterSheetPropsSchema>;
+
+/** `course_maps.props` of the `kind = 'all_controls'` sheet: its moved numbers (K12), nothing else. */
+export const allControlsSheetPropsSchema = z.object({ labelOffsets: storedLabelOffsets });
+export type AllControlsSheetProps = z.infer<typeof allControlsSheetPropsSchema>;
 
 /**
  * The maps a shared page object is drawn on (`page_objects.scope`, K5a; docs/course-maps.md "Shared page

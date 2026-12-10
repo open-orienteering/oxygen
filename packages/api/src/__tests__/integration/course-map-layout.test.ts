@@ -473,6 +473,112 @@ describe("Recalculate and the setter-map writers on a flat row (course-layout.md
   });
 });
 
+describe("moved numbers of the all-controls map (K12; course-layout.md §8 \"Moved numbers\", course-print.md §5.1)", () => {
+  type Offsets = Record<string, { dx: number; dy: number }>;
+  const inputOf = async (seq: number) => (({ appearance: _a, ...l }) => l)((await listed(seq)).resolved!.document);
+  const centreOf = async (seq: number) => (await rowOf(seq)).windowCenter as { x: number; y: number } | null;
+  const uuidOf = async (codes: string) => (await ctx.db.control.findFirstOrThrow({ where: { eventId: ctx.eventId, codes } })).id;
+  const stored = async (seq: number) => ((await rowOf(seq)).props as { labelOffsets?: Offsets }).labelOffsets;
+  const read = async (seq: number) => (await caller.courseMap.resolveSheet({ seq })).sheet!.labelOffsets;
+  const inJob = async (seq: number) => ((await printed({ maps: String(seq) })).sheets[0] as { course: { viewOptions: { labelOffsets?: Offsets } } }).course.viewOptions.labelOffsets;
+  const moved = { "31": { dx: -4, dy: 2.5 }, "33": { dx: 0, dy: -6 } };
+
+  it("saved by public control id, stored by uuid, read back and in the print job; omitted keeps it, a new record replaces it, {} drops the key", async () => {
+    const layout = await inputOf(sheet.all);
+    const windowCenter = await centreOf(sheet.all);
+    const before = await printed({ maps: String(sheet.all) });
+    expect(await stored(sheet.all)).toBeUndefined();
+    expect(await read(sheet.all)).toEqual({});
+    const [c31, c33] = [await uuidOf("31"), await uuidOf("33")];
+
+    // An id that names no control of the event is left out, not refused.
+    const saved = await caller.courseMap.saveLayout({ id: sheet.all, layout, windowCenter, labelOffsets: { ...moved, "999999": { dx: 1, dy: 1 } } });
+    expect((await rowOf(sheet.all)).version.toString()).toBe(saved.version);
+    expect((await rowOf(sheet.all)).props).toEqual({ labelOffsets: { [c31]: moved["31"], [c33]: moved["33"] } });
+    expect(await read(sheet.all)).toEqual(moved);
+    expect(await inJob(sheet.all)).toEqual({ [c31]: moved["31"], [c33]: moved["33"] });
+    // Nothing else of the job moved.
+    const after = await printed({ maps: String(sheet.all) });
+    const without = JSON.parse(JSON.stringify(after)) as { sheets: { course: { viewOptions: { labelOffsets?: Offsets } } }[] };
+    delete without.sheets[0].course.viewOptions.labelOffsets;
+    expect(without).toEqual(before);
+
+    // Omitted: the record stays, whatever else the save changes.
+    await caller.courseMap.saveLayout({ id: sheet.all, layout: { ...layout, printScale: 5000 }, windowCenter });
+    expect(await read(sheet.all)).toEqual(moved);
+    // Given: the whole record is replaced.
+    await caller.courseMap.saveLayout({ id: sheet.all, layout, windowCenter, labelOffsets: { "33": { dx: 2, dy: 2 } } });
+    expect(await stored(sheet.all)).toEqual({ [c33]: { dx: 2, dy: 2 } });
+    // What the read answers, sent back, changes nothing.
+    await caller.courseMap.saveLayout({ id: sheet.all, layout, windowCenter, labelOffsets: await read(sheet.all) });
+    expect(await stored(sheet.all)).toEqual({ [c33]: { dx: 2, dy: 2 } });
+    // {}: no key, and the job is the one from before.
+    await caller.courseMap.saveLayout({ id: sheet.all, layout, windowCenter, labelOffsets: {} });
+    expect((await rowOf(sheet.all)).props).toEqual({});
+    expect(await read(sheet.all)).toEqual({});
+    expect(await printed({ maps: String(sheet.all) })).toEqual(before);
+  });
+
+  it("an older all-controls map takes the record with its first whole-layout save; a control without a code is named by its seq", async () => {
+    await writeLegacy(sheet.all);
+    const start = await ctx.db.control.findFirstOrThrow({ where: { eventId: ctx.eventId, status: "start" } });
+    const c32 = await uuidOf("32");
+    await caller.courseMap.saveLayout({ id: sheet.all, layout: await inputOf(sheet.all), windowCenter: await centreOf(sheet.all), labelOffsets: { "32": { dx: 3, dy: 3 }, [String(start.seq)]: { dx: 1, dy: 0 } } });
+    const row = await rowOf(sheet.all);
+    expect(row.layout).not.toBeNull();
+    expect(row.props).toEqual({ labelOffsets: { [c32]: { dx: 3, dy: 3 }, [start.id]: { dx: 1, dy: 0 } } });
+    expect(await read(sheet.all)).toEqual({ "32": { dx: 3, dy: 3 }, [String(start.seq)]: { dx: 1, dy: 0 } });
+    // A removed control's entry is no longer answered, and the next save that sends the record drops it.
+    await ctx.db.control.update({ where: { id: c32 }, data: { removed: true } });
+    try {
+      expect(await read(sheet.all)).toEqual({ [String(start.seq)]: { dx: 1, dy: 0 } });
+      expect(await inJob(sheet.all)).toEqual({ [start.id]: { dx: 1, dy: 0 } });
+    } finally {
+      await ctx.db.control.update({ where: { id: c32 }, data: { removed: false } });
+    }
+    await caller.courseMap.saveLayout({ id: sheet.all, layout: await inputOf(sheet.all), windowCenter: await centreOf(sheet.all), labelOffsets: {} });
+  });
+
+  it("an older setter map's first whole-layout save takes the record beside its group and carries Show names over; unreadable props ignore the field", async () => {
+    const template = await ctx.db.mapTemplate.findFirstOrThrow({ where: { eventId: ctx.eventId, seq: templateSeq } });
+    const [c31, c32] = [await uuidOf("31"), await uuidOf("32")];
+    const older = await ctx.db.courseMap.create({
+      data: { eventId: ctx.eventId, name: "Äldre utsättare", kind: "setter", templateId: template.id, props: { setter: 9, controlIds: [c31, c32] }, overrides: { controlNames: true, description: { cellSizeMm: 5 } } },
+    });
+    try {
+      await caller.courseMap.saveLayout({ id: older.seq, layout: await inputOf(older.seq), windowCenter: null, labelOffsets: { "31": moved["31"] } });
+      const row = await rowOf(older.seq);
+      expect(row.layout).not.toBeNull();
+      expect(row.props).toEqual({ setter: 9, controlIds: [c31, c32], controlNames: true, labelOffsets: { [c31]: moved["31"] } });
+      expect(await inJob(older.seq)).toEqual({ [c31]: moved["31"] });
+      // Props that are not a setter map's: the save goes through and stores no record.
+      await ctx.db.courseMap.update({ where: { id: older.id }, data: { props: { broken: true } } });
+      await caller.courseMap.saveLayout({ id: older.seq, layout: await inputOf(older.seq), windowCenter: null, labelOffsets: { "31": moved["31"] } });
+      expect((await rowOf(older.seq)).props).toEqual({ broken: true });
+    } finally {
+      await ctx.db.courseMap.delete({ where: { id: older.id } });
+    }
+  });
+
+  it("refuses a stale token and an offset out of bounds and writes nothing; a course's map ignores the field", async () => {
+    const layout = await inputOf(sheet.all);
+    await caller.courseMap.saveLayout({ id: sheet.all, layout, windowCenter: null, labelOffsets: moved });
+    const was = await rowOf(sheet.all);
+    await expect(caller.courseMap.saveLayout({ id: sheet.all, layout, windowCenter: null, labelOffsets: {}, baseVersion: "1" })).rejects.toMatchObject({ code: "CONFLICT" });
+    await expect(caller.courseMap.saveLayout({ id: sheet.all, layout, windowCenter: null, labelOffsets: { "31": { dx: 10_001, dy: 0 } } })).rejects.toMatchObject({ code: "BAD_REQUEST" });
+    await expect(caller.courseMap.saveLayout({ id: sheet.all, layout, windowCenter: null, labelOffsets: { "31": { dx: Number.NaN, dy: 0 } } })).rejects.toMatchObject({ code: "BAD_REQUEST" });
+    expect(await rowOf(sheet.all)).toEqual(was);
+    await caller.courseMap.saveLayout({ id: sheet.all, layout, windowCenter: null, labelOffsets: {} });
+
+    // A course's numbers are the course's: the map stores nothing and answers nothing.
+    const props = (await rowOf(sheet.course)).props;
+    await caller.courseMap.saveLayout({ id: sheet.course, layout: await inputOf(sheet.course), windowCenter: await centreOf(sheet.course), labelOffsets: moved });
+    expect((await rowOf(sheet.course)).props).toEqual(props);
+    expect(await read(sheet.course)).toEqual({});
+    expect(await inJob(sheet.course)).toBeUndefined();
+  });
+});
+
 describe("the graphics a print loads follow the read rule (K4b; course-print.md §8.5)", () => {
   it("a flat row's job lists and loads the graphic only its layout draws, and not one only its earlier objects draw", async () => {
     const png = (background: string) => sharp({ create: { width: 3, height: 3, channels: 4, background } }).png().toBuffer();

@@ -419,6 +419,49 @@ describe("numbers (§3.5)", () => {
     expect(d.sites.find((s) => s.id === "32")!.label).toMatchObject({ x: 56, y: 39 });
   });
 
+  describe("viewOptions.labelOffsets (§3.5, K12)", () => {
+    const label = (d: ReturnType<typeof derive>, id: string) => d.sites.find((s) => s.id === id)!.label;
+
+    it("with no structure a moved number sits at site + offset, without a leader, and the others are placed", () => {
+      const d = derive({ structure: null, viewOptions: { allControls: true, labelOffsets: { "32": { dx: -4, dy: -1 } } } });
+      expect(label(d, "32")).toEqual({ text: "32", x: 56, y: 39 });
+      const auto = derive({ structure: null, viewOptions: { allControls: true } });
+      expect(label(auto, "32")).not.toMatchObject({ x: 56, y: 39 });
+      expect(label(d, "31")).toEqual(label(auto, "31"));
+    });
+
+    it("is an obstacle for the numbers the placer places", () => {
+      const sites = [site("31", "control", 50, 50), site("32", "control", 80, 50)];
+      const free = derive({ sites, structure: null, viewOptions: { allControls: true } });
+      const spot = label(free, "31")!;
+      // 32's number moved onto the spot 31's number would take.
+      const d = derive({ sites, structure: null, viewOptions: { allControls: true, labelOffsets: { "32": { dx: spot.x - 80, dy: spot.y - 50 } } } });
+      expect(label(d, "32")).toMatchObject({ x: spot.x, y: spot.y });
+      expect(label(d, "31")).not.toMatchObject({ x: spot.x, y: spot.y });
+    });
+
+    it("is read with several structures, and never with exactly one (a course's numbers are the course's)", () => {
+      const labelOffsets = { "32": { dx: -4, dy: -1 } };
+      const many = derive({ structure: [linear(), linear(["S", "32", "F"], { id: "c2" })], viewOptions: { labelOffsets } });
+      expect(label(many, "32")).toMatchObject({ x: 56, y: 39 });
+      const one = derive({ viewOptions: { labelOffsets } });
+      expect(label(one, "32")).toEqual(label(derive(), "32"));
+      const own = derive({ structure: linear(undefined, { labelOffsets: { "32": { dx: 3, dy: 3 } } }), viewOptions: { labelOffsets } });
+      expect(label(own, "32")).toMatchObject({ x: 63, y: 43 });
+    });
+
+    it("does nothing for a site without a number, and carries the name with Show names", () => {
+      const marks = [...SITES, site("X", "crossing_point", 70, 70), site("M", "map_issue", 75, 75)];
+      const everywhere = { S: { dx: 5, dy: 5 }, F: { dx: 5, dy: 5 }, X: { dx: 5, dy: 5 }, M: { dx: 5, dy: 5 }, gone: { dx: 1, dy: 1 } };
+      const d = derive({ sites: marks, structure: null, viewOptions: { allControls: true, setterMarks: true, labelOffsets: everywhere } });
+      for (const id of ["S", "F", "X", "M"]) expect(label(d, id), id).toBeUndefined();
+      expect(d.sites.map((s) => s.label)).toEqual(derive({ sites: marks, structure: null, viewOptions: { allControls: true, setterMarks: true } }).sites.map((s) => s.label));
+      const named = SITES.map((s) => (s.id === "32" ? { ...s, name: "K" } : s));
+      const n = derive({ sites: named, structure: null, viewOptions: { allControls: true, controlNames: true, labelOffsets: { "32": { dx: -4, dy: -1 } } } });
+      expect(label(n, "32")).toEqual({ text: "32 - K", x: 56, y: 39 });
+    });
+  });
+
   it("viewOptions.labels (F15) wins over the sequence and over codes with several structures; a site it omits keeps its code; the start is never labelled", () => {
     const labels = { "31": "7", "32": "2", S: "x" };
     const one = derive({ viewOptions: { labels } });

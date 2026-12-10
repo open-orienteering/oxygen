@@ -144,7 +144,10 @@ whole document, nothing inherited:
   (`section_index`), and `props`. *Show names* of a flat setter map is
   `props.controlNames` (`setterSheetPropsSchema`), since a flat row has
   no `overrides` to keep it in; a legacy row keeps
-  `overrides.controlNames`.
+  `overrides.controlNames`. The moved numbers of an all-controls or
+  setter map are `props.labelOffsets` (K12, `labelOffsetsSchema`:
+  control uuid to `{ dx, dy }` in map mm; `course-layout.md` §8 "Moved
+  numbers"), whichever form the row has.
 - The column takes SQL NULL or a JSON object: the constraint
   `course_maps_layout_check` (`layout IS NULL OR jsonb_typeof(layout) =
   'object'`) refuses a JSON `null`, an array and a scalar, so "no
@@ -558,6 +561,8 @@ Event-scoped tRPC routers:
   `course-layout.md` §1, §6; the `{ classSeq }` form went with K14; the
   web asks the sheet form only since K7a, and its `sheet` also says
   `controlNames`, a setter map's Show names whichever form the row has,
+  `labelOffsets`, the moved numbers of an all-controls or setter map by
+  public control id (K12; `{}` on other kinds),
   and `under`, how many of the document's objects a legacy row takes
   from its template, 0 on a flat row);
   `addLayout { id, name?, baseVersion? }` (K7a: a second layout of a
@@ -687,7 +692,7 @@ layout" in Data model). `courseMap.saveLayout` takes one of two inputs:
 
 | Form | Input | Writes |
 |---|---|---|
-| the whole layout | `{ id, layout, windowCenter, controlNames?, baseVersion? }`: `layout` is `courseMapLayoutInputSchema` (the stored layout without `appearance`); `windowCenter` is a point or null (centred on the map's controls) | `layout` as given, `window_center` (SQL NULL for null), `version`; on a setter map also `props.controlNames` (set when true, dropped when false, kept when omitted; the first such save of a legacy row carries `overrides.controlNames` over). Never `template_id`, `overrides` or `objects`. A legacy row becomes flat by this write |
+| the whole layout | `{ id, layout, windowCenter, controlNames?, labelOffsets?, baseVersion? }`: `layout` is `courseMapLayoutInputSchema` (the stored layout without `appearance`); `windowCenter` is a point or null (centred on the map's controls) | `layout` as given, `window_center` (SQL NULL for null), `version`; on a setter map also `props.controlNames` (set when true, dropped when false, kept when omitted; the first such save of a legacy row carries `overrides.controlNames` over); on an all-controls map and an event's setter map also `props.labelOffsets` (K12, `course-layout.md` §8 "Moved numbers": public control ids in, uuids stored; kept when omitted, replaced when given, the key dropped for `{}`; unknown ids left out; other maps ignore it). Never `template_id`, `overrides` or `objects`. A legacy row becomes flat by this write |
 | the fields (as before K4a) | `{ id, windowCenter, printScale, description, objects, controlNames?, baseVersion? }` | a legacy row's `window_center`, `overrides`, `objects`, `version` |
 
 - The server stores the layout it is given. The first whole-layout save

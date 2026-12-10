@@ -2138,6 +2138,58 @@ box reads the read's `sheet.controlNames` (§1), which is the map's own
 key once its layout is stored. `overrides.controlNames` is written by
 `saveLayout`'s fields form alone, which no screen sends any more.
 
+**Moved numbers** (K12; research 11 §2 item 8, §4, §7 Q13). On the
+*All controls* map and on the event's setter maps a control's number
+can sit where the setter put it, per map: the same control may be moved
+on *Setter 2* and not on *All controls*. (A course's own map takes its
+numbers from the course, `course-layer.md` §3.5; nothing here changes
+that.) What is stored, drawn and printed is K12a; the drag in Layout
+mode is K12b (Pending).
+
+- *Stored*: `course_maps.props.labelOffsets`, a record from the
+  control's uuid to `{ dx, dy }`, the number's centre relative to the
+  control in map millimetres, y up (`labelOffsetsSchema`; the key is in
+  `setterSheetPropsSchema` and `allControlsSheetPropsSchema`). No key =
+  no moved number, and a stored record that does not parse reads as
+  none (the rest of the props, a setter map's group among it, still
+  reads). No migration: `props` is the row's JSON column.
+- *Drawn*: `labelOffsetsOfRow` reads the key of an all-controls or
+  setter row and `sheetInputForMapRow` hands it to `resolveSheet`, which
+  puts the entries of the sites the sheet draws in
+  `viewOptions.labelOffsets` (`course-print.md` §5.1); `derive` places
+  such a number where the offset says, without a leader, and the placer
+  keeps the other numbers clear of it (`course-layer.md` §3.5). So
+  `maps.pdf`, the print job and the offline print agree; the job's
+  version is 11 (`course-print.md` §8.5). With *Show names* the
+  position is the centre of the whole text, `31 - K`.
+- *Written*: `courseMap.saveLayout`'s whole-layout form takes
+  `labelOffsets`, a record from the control's public id (as text, the
+  id `sheet.setter.controls` lists) to `{ dx, dy }`, each within
+  ±10 000 mm. Omitted, the stored record stays. Given, it replaces the
+  map's whole record: `{}` drops the key. A key that names no control of
+  the event is left out, not refused, since a control deleted elsewhere
+  between the read and the write must not fail the save. A map of a
+  course ignores the field, and so does a setter map whose `props` do
+  not read (it has no group and draws no control); an old setter map of one course and an old
+  class row are refused as for every write (§6 "Old class rows", "An
+  old setter map of one course"). The token and the row lock are the
+  save's own, so a stale `baseVersion` leaves the record as it was.
+- *Read*: `courseMap.resolveSheet` answers `sheet.labelOffsets` in the
+  same form (public ids): every stored entry whose control is still in
+  the event, drawn on the map or not, so sending the answer back changes
+  nothing. `{}` on every other kind.
+- *What keeps it*: *Move to next setter* and *Add to nearest setter map*
+  rewrite `props` through the schema and keep each map's record as it
+  is; an entry does not follow its control to the other map, and is not
+  pruned from the one it left, so a control moved away and back finds
+  its number where it was. *Recalculate* keeps the record (the window
+  moves, the offsets are relative to the controls). A loaded template
+  replaces the layout and never `props` (§9), so the numbers stay.
+  Dragging the control itself in Course mode takes its number along.
+- *What loses it*: *Regenerate* (the rows are new and their groups are
+  others, Q13). A deleted control's entry is dead weight until the next
+  save that sends the field.
+
 **Move to next setter** (`layout.moveToSetter { controlId, sheet }`; 08
 "a manual 'move to next setter' click"): the control (public id) leaves
 the event's setter sheet that holds it and joins `sheet`; both
@@ -3408,7 +3460,7 @@ setter):
 
 The answer is always `{ circle, line, number }` in that order, so a job
 at the default has the bytes it had before K13 and `PRINT_JOB_VERSION`
-stays at 10 (`course-print.md` §8.4). The print job
+did not move with it (it was 10 then; `course-print.md` §8.5). The print job
 (`buildPrintJob`), the editor's read (`courseMap.resolveSheet`, the
 sheet form and the template form the API still answers) and every
 venue-box print go through the one rule.
@@ -3542,6 +3594,10 @@ the line nor the link.
 | unit (web) | `lib/editor/__tests__/export-menu.test.ts` "description sheets…", "descriptionSheetsUrl" | F11: the entry opens the dialog, ensures nothing and is never disabled; the URL names the classes, copies mode and cell (and `gap` when given) |
 | E2E | `e2e/course-editor-layout.spec.ts` "F11: description sheets", `e2e/courses.spec.ts` "Export → Description sheets…" | the dialog from Export ▾ and from the Courses page's menu → `…_descriptions.pdf` with one A4 page per class (`course-print.md` §9.1) |
 | integration | `packages/api/src/__tests__/integration/auto-templates.test.ts` | §6 (`autoSheets` as the editor calls it: a first map with its own layout and its key's anchor, the next course turned to fit, parts as copies of part 1, All controls; the fields form's token on an older map), §5 (a template loaded from the club's old library keyed, a second of its key extra), §7 `maps.pdf?classes=` on older maps; the migration backfill. K14: `setClassOverride` refused for every input, a stored override makes no class sheet or template, `autoSheets` leaves an old class row alone and gives it no part row; `?classes=` prints an old row as it is, the course's sheet with a stored override applied on a legacy row, the new course's sheets after the class is moved, `copies=runners` on an old row, `courses=` and the unfiltered export without it, `maps=` with it; an old row refused by `saveLayout` (both forms, a stale token too), `update` (a stale token too) and `reorder`, unchanged after and after `mapTemplate.applyToCourses` on its course, deleted by `delete`; the old row of a removed class stays listed, `?classes=` not finding the class and `maps=` printing the row; an old row without a template is passed over by `?classes=` (the class prints its course's sheet), refused by `maps=`, listed and still read-only; `resolveSheet { classSeq }` a `BAD_REQUEST` |
+| integration | `course-map-layout.test.ts` "moved numbers of the all-controls map (K12…)" | §8 "Moved numbers" on All controls: saved by public id and stored by uuid, an unknown id left out, read back, in the job and nothing else of the job moved; omitted keeps, a record replaces, the read sent back changes nothing, `{}` drops the key; an older map takes it with its first whole-layout save, a control without a code is named by its seq, a removed control's entry is not answered; an older setter map's first whole-layout save stores it beside the group with Show names carried over, and props that do not read ignore the field; a stale token and an offset out of bounds write nothing; a course's map ignores the field |
+| integration | `setter-maps.test.ts` "moved numbers (K12, §8)…" | §8 "Moved numbers" on a setter map: stored beside the group and Show names, another map's control stored and answered and not drawn, the PDF differs, Show names saved alone keeps the record, a move keeps each map's record (the entry neither follows nor is pruned; moved back, the number is where it was), an adoption, *Recalculate* and a loaded template keep it, *Regenerate* loses it |
+| unit (api) | `packages/api/src/__tests__/label-offsets.test.ts` | §8 "Moved numbers", the wire and the row: public ids (first code, else seq), unknown keys left out, a control that is gone not answered, the answer stored again is the same record, a shared public id names the control whose code it is, else the first by seq, both ways |
+| unit (shared) | `sheet-rows.test.ts` "moved numbers of an all-controls or setter map (K12…)" | §8 "Moved numbers": the props schemas carry the record (a mover that rewrites a setter map's props keeps it), a record that does not parse is no record and the group still reads, `labelOffsetsOfRow` on the two kinds only, a legacy row and the same row with its own layout draw the same |
 | integration | `packages/api/src/__tests__/integration/setter-maps.test.ts` "Show names…", "Show names of an older setter map…" | §8 Show names: on a made setter map (its own layout) `saveLayout` stores, keeps and drops `props.controlNames`, never on the all-controls or a course map; Recalculate and Generate keep it; the print path's view options and site names. On an older setter map the fields form stores and keeps `overrides.controlNames`, and Generate carries it into the new maps' `props` |
 | unit (web) | `lib/editor/__tests__/maps-list.test.ts` | §2 "The Maps list", "What is shown" (K1): the groups (Setter always since K11, Other only when needed), an old setter map of one course frozen and tagged in the Setter group after the event's, a removed course's in Other (K11), every row once, a course's entry and its nested sheets (own, class, variant courses'), a sheet without a template, the stable keys, the one rule (no pick; a pick under its course; another course picked; the row deleted; a pick lapses, `keptPick`), the arrow-key steps, the canvas view of an entry |
 | unit (web) | `lib/editor/__tests__/state.test.ts` "Layout has no view", `url.test.ts` "Layout has no view", `layout.test.ts` "the paper line", `pages/editor/__tests__/layout-bindings.test.ts` | §2 (K1): entering Layout leaves view All, the view action does nothing there; no `view` with `mode=layout`, `layoutAllControls`; the paper line's text shape at the paper's top-left (top-most corner when turned), drawn only when given |
@@ -3639,6 +3695,8 @@ the line nor the link.
 | E2E | `e2e/course-editor-templates.spec.ts` (K9a); `course-editor-layout.spec.ts` "the panel's sections", "explanations under info buttons", "an old class row is tagged…" | §9 "In Layout mode": the Template section second in the panel with its info, none on a map without a layout or on an old class row; the list read when the gallery opens; the gallery in the panel in the sections' place, no dialog; this paper's club templates and the built-in under *Oxygen* by its translated name; a card's shapes; the other papers behind a counted disclosure, each with its paper; the focus on the gallery's close button as it opens and back on *Load template…* when it is closed; nothing written by opening and closing. The preview: the page's state and a pixel of the template's red box, no write and the map's token unchanged, the rail disabled and a tool key ignored; Escape, a second click and another map drop it, and the gallery stays closed on the way back. *Use on <map>*: asked only with own objects, Add previewed and Replace under the pointer; one `layout.loadTemplate` on the page's token without `changePaper`; the template's objects under the map's own in the stored layout and the print job; the result line; the next gesture one accepted save; Ctrl+Z the gesture, Ctrl+Z the load (one save, the map as it was, the result line gone), Ctrl+Y (the load's layout, the same ids); with a card picked the undo button is disabled and Ctrl+Z and Ctrl+Y send nothing; the question's line with several objects; Replace. Another paper: the summary names both maps (a second map made the course's part 2 in the test's database), the first click arms and writes nothing, Escape takes it back, a double-click arms and does not send; refused as an offline box with the preview kept; refused on a stale token with the refresh notice; the second click sends `changePaper`, both maps turned, the older map its own; Ctrl+Z turns both back by one save each, Ctrl+Y forward |
 
 ## Pending in this chapter
+
+- **Moved numbers have no screen yet** (K12a, §8 "Moved numbers"): the record is stored, drawn and printed, and `courseMap.saveLayout` takes it, but nothing in Layout mode drags a number or puts it back, and Layout mode's canvas does not draw a stored moved number (its request carries no `labelOffsets`), so a record written through the API prints moved and shows unmoved; both are K12b. A control that is deleted and then restored (an undone delete) finds its number where it was only if no save sent the record in between: the read does not answer a removed control's entry, and a given record replaces the whole one. Also not in K12a: a moved number keeps its distance in map millimetres, so after the print scale is changed it sits nearer to or farther from its circle on paper; two controls that share a public id (one's code equal to another's seq) cannot both be named in `labelOffsets`: the one whose code it is is taken, else the first by seq (new writes refuse such a clash, so this is older or imported data); nothing marks a moved number in the setter map's control list.
 
 - **Layout mode on the simpler model (slice K).** One layout per map with nothing inherited or locked, templates as club page furniture that is copied in, shared page objects, setter maps for the event only, no class layouts, event-wide overprint sizes: decided by the user on 2026-12-07. Built: the Maps list as the only picker (K1, §2), the canvas drawing what a setter or all-controls map prints (K2, §1), the docked rail and panel (K3, §2), shared page objects (K5a to K6b, §3), no class layouts (K14, §6), the event's overprint sizes (K13, §10), the club's template library without a screen (K8a, K8b, §9), the flatten (K16a, K16b, §6, §9) and **the map's own layout in Layout mode (K7a, §2): whole-layout saves, paper and margin on the map, nothing locked, a second layout, no template view**. Also built: the server half (K7b, §5, §6, §8): every map the server makes has its own layout, chosen from the event's most common course layout, and the event's template writes refuse. Also built: the two Paper actions (K7c, §2, §3, §10) and the template gallery for one map (K9a, §9 "In Layout mode"). Also built: *Use on all courses* and *Save as template* (K9b, §9 "In Layout mode") and the club's Map templates page in Settings (K10a, §9 "The club's page"). Also built: setter maps for the event only, made in the Maps list, with the panel's *Setter maps* section gone and an old setter map of one course read-only (K11, §8, §2). Also built: *New* and *Edit on a map* from that page and a template's edit session in Layout mode (K10b, §9 "Editing a template on a map"). Not built: the removal of what is no longer used (K15, K17, K18). `docs/research/vector-map-pipeline/11-layout-model.md`, `SLICES.md` "Slice K".
 - **Template procedures that are still served** (K7b, §5 "The template writes"; K17 removes them). `mapTemplate.applyToCourses` still re-points a course's older maps at another template; `mapTemplate.loadFromClub` still makes an event template from the club's old library; `courseMap.update { templateId: <a template> }` still re-points one older map. Both re-pointing writes also give a template to an older map that has none, which then reads as that template with its own overrides. These two are the ways left to end with a row read from a template that it was not made on. No screen calls any of them. The fields form of `courseMap.saveLayout` and `courseMap.update { overrides, objects }` are served for older maps the same way.

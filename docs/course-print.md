@@ -523,7 +523,7 @@ trace a graphic and store the outline, a write).
 | `paper` | `getPaperDimensions(paper, orientation, custom)` |
 | `frame`, `window` | `document.mapFrame`, `layout.window` (`mapScale` and `meridianTiltDeg` from `getBaseMapInfo`) |
 | `course.appearance` | `sheetOverprintSizes(document.appearance, input.overprint)` (K13, `course-layout.md` §10): the map's own sizes when the document's differ from the default (`legacySizesOf`, whole), else the event's `events.overprint` (`ResolveSheetInput.overprint` from `MapRowContext.overprint`; a missing key 1) — multipliers of the library sizes (`docs/course-layer.md` §2), always `circle`, `line`, `number` in that order |
-| `course.viewOptions` | `allControls` = `kind` is `"all_controls"` or `"setter"` (F10), `setterMarks` likewise (F4: the map-issue points and every crossing point among the sheet's sites, `course-layer.md` §10.3), `labelMode` from the layout; `controlNames` = `layout.controlNames` (a setter sheet with `overrides.controlNames`, or `props.controlNames` on a flat row, §5 "The read rule"; no key otherwise; each site then carries its `name`, `course-layer.md` §3.5); `autoCuts: false` when the event's **Auto cuts** toggle is off (`ResolveSheetInput.autoCuts` from `MapRowContext.autoCuts`; no key when on — `docs/course-layer.md` §3.4, D17); `section` = the row's `section_index` when the course has ≥ 2 parts and it is in range (`layout.section`, F5 — `course-layer.md` §11; no key otherwise, so a one-part course's stream is unchanged) |
+| `course.viewOptions` | `allControls` = `kind` is `"all_controls"` or `"setter"` (F10), `setterMarks` likewise (F4: the map-issue points and every crossing point among the sheet's sites, `course-layer.md` §10.3), `labelMode` from the layout; `controlNames` = `layout.controlNames` (a setter sheet with `overrides.controlNames`, or `props.controlNames` on a flat row, §5 "The read rule"; no key otherwise; each site then carries its `name`, `course-layer.md` §3.5); `labelOffsets` = the row's moved numbers (K12: `ResolveSheetInput.labelOffsets`, which `sheetInputForMapRow` reads from `props.labelOffsets` of an all-controls or setter row, `labelOffsetsOfRow`; only the entries of sites the sheet draws, keyed by site id, and no key when none is left, so a map without moved numbers has the stream it had; a course sheet never carries the key, its offsets are its structure's, §5.2; `course-layer.md` §3.5); `autoCuts: false` when the event's **Auto cuts** toggle is off (`ResolveSheetInput.autoCuts` from `MapRowContext.autoCuts`; no key when on — `docs/course-layer.md` §3.4, D17); `section` = the row's `section_index` when the course has ≥ 2 parts and it is in range (`layout.section`, F5 — `course-layer.md` §11; no key otherwise, so a one-part course's stream is unchanged) |
 | `objects`, `textValues` | `document.objects` (template + sheet; a flat row's `layout.objects` alone), with `input.sharedObjects` put in before the map's own objects (§5 "Shared page objects"; the list itself when there are none); `layout.textValues` |
 | `description` | `document.description` position and cell size, `layout.descriptionRows` / `descriptionHeader`, title = course name, else map name; null when the template hides the block |
 | `label` | course name, else map name (page label and outline title, §7.2) |
@@ -1122,7 +1122,7 @@ selection, order, copies and set of caps for both routes.
 
 ```ts
 interface PrintJob {
-  version: 10;                      // PRINT_JOB_VERSION; a host refuses another (1: G15, no patch; 2: before J5's image passes; 3: before J13's translucent band; 4: before the SVG windows; 5: before J15's knockout images; 6: before J18's hidden circles and numbers and J19's outline cuts; 7: before J21/J22's keep clear of cut-outs; 8: before control names on setter sheets; 9: before part sheets kept the exchange's kind)
+  version: 11;                      // PRINT_JOB_VERSION; a host refuses another (1: G15, no patch; 2: before J5's image passes; 3: before J13's translucent band; 4: before the SVG windows; 5: before J15's knockout images; 6: before J18's hidden circles and numbers and J19's outline cuts; 7: before J21/J22's keep clear of cut-outs; 8: before control names on setter sheets; 9: before part sheets kept the exchange's kind; 10: before moved numbers on the all-controls and setter sheets)
   document: {
     hash: string;
     rotationCorrectionDeg: number;
@@ -1263,10 +1263,20 @@ number (`PrintGraphicMissingError`, §8.2 item 5; CRS-010).
 `course-layout.md` §10). The job's shape did not change with
 `events.overprint`: `sheets[].course.appearance` is the three sizes as
 before, in the same key order, so a job at the default has the bytes it
-had and `PRINT_JOB_VERSION` stays at 10. A job stored on a device
+had and `PRINT_JOB_VERSION` did not move with it (it was 10). A job stored on a device
 before the setting was changed (G17, §8.6) composes with the sizes it
 was stored with, as it keeps every other thing it was stored with; the
 next store run replaces it.
+
+**Moved numbers and the version** (K12, `course-layout.md` §8 "Moved
+numbers"). `sheets[].course.viewOptions.labelOffsets` is a new key on an
+all-controls or setter sheet whose map has a moved number; a sheet
+without one has no key and the bytes it had. A composer built before
+K12 would not read the key and would print such a sheet with every
+number where the placer puts it, not where the setter did, without a
+word. So `PRINT_JOB_VERSION` is 11 (research 11 §4 wrote "9 to 10";
+`main` took 10 for the part sheets meanwhile, decision log): a device at
+10 refuses the job and a job stored at 10 is prepared again (§8.6).
 
 ### 8.6 Composing on the device (G16)
 
@@ -1377,7 +1387,7 @@ downloads from the server already differ (§3.2).
 - *Patch* (G14): the job's own `document.patch` (§8.5), applied by the
   same `prepareDocument` the server's worker runs, so an event's
   corrections print the same on the device; the client composes job
-  version 10 (`DEVICE_PRINT_JOB_VERSION`; J5 raised it to 3, since a
+  version 11 (`DEVICE_PRINT_JOB_VERSION`; J5 raised it to 3, since a
   device built before image passes would print graphics without their
   rotation, opacity or place under upper purple; J13 to 4, since a device
   built before it would print a translucent corridor band as the opaque
@@ -1387,7 +1397,7 @@ downloads from the server already differ (§3.2).
   since a device built before knockout images would print the overlay
   whole over the hatches' openings; J18 and J19 to 7, since a device built
   before them would draw an attached hatch's hidden circle and number and
-  cut by the box instead of the outline the objects now carry; J21 and J22 to 8, since a device built before them would let a flagged region act inside the hatches and draw a flagged white-out over them; control names (2026-12-07) to 9, since a device built before them would print a setter sheet's labels without the names, `course-layer.md` §3.5; part sheets (2026-12-08) to 10, since a job stored before them holds a map exchange's part sheet with the exchange as a plain control site and would print the whole course on every part, `docs/bugfixes/part-sheet-whole-course.md`). A job stored offline at an older version reads as not stored and
+  cut by the box instead of the outline the objects now carry; J21 and J22 to 8, since a device built before them would let a flagged region act inside the hatches and draw a flagged white-out over them; control names (2026-12-07) to 9, since a device built before them would print a setter sheet's labels without the names, `course-layer.md` §3.5; part sheets (2026-12-08) to 10, since a job stored before them holds a map exchange's part sheet with the exchange as a plain control site and would print the whole course on every part, `docs/bugfixes/part-sheet-whole-course.md`; moved numbers (K12, 2026-12-10) to 11, since a device built before them would print an all-controls or setter sheet's moved numbers where the placer puts them, §8.5). A job stored offline at an older version reads as not stored and
   is prepared again.
 - *Writer*: `@cantoo/pdf-lib` with fflate's `zlibSync` — pure
   JavaScript, the same code in Node and the browser (§3.2).
@@ -1683,6 +1693,8 @@ back to the box's `maps.pdf`.
 | `packages/shared/src/print/__tests__/course-pages.test.ts` (CRS-010) | a hiding attached image without bytes (PNG, and SVG without a rasteriser) throws `PrintGraphicMissingError` naming the control; the same image without hide flags, a page logo and a free image with the flags still warn |
 | `packages/api/src/__tests__/integration/descriptions-pdf.test.ts` (CRS-009) | a forked class: one block per variant (`H21 AB` 3, `H21 BA` 3 from 3 + 1 runners and 2 vacancies; rows differ), `courses=<root>` the per-variant sum, `courses=<child>` one block on the parent's class, a withdrawn runner not counted, a plain class unchanged, page labels per variant |
 | `packages/shared/src/course/__tests__/derive.test.ts` (CRS-024) | an unplaced control takes its number (1, 2, 4, 5), the second part's first number counts it, a `numberHidden` visit keeps its number |
+| `packages/api/src/__tests__/integration/course-map-layout.test.ts` "moved numbers of the all-controls map" (K12), `setter-maps.test.ts` "moved numbers (K12, §8)…" | §5.1 `viewOptions.labelOffsets` through the print job: the entries of the drawn sites by site id, no key without one (the job is then the one from before, compared as JSON), a course sheet never; `maps.pdf?setter=1` draws something else once a number is moved (every stream but the metadata, hashed) |
+| `packages/shared/src/print/__tests__/print-job.test.ts` "reads the document once per hash and refuses another job version" (K12 part), `packages/web/src/print/__tests__/client.test.ts` "composes the version the shared pipeline writes" | §8.5 "Moved numbers and the version": the version is 11 on both sides and a version-10 job is refused |
 | `packages/shared/src/print/__tests__/print-job.test.ts` (G15, G14) | `renderPrintJob` equals `renderCoursePages` for the same inputs (copies, a PNG and an SVG; the PNG fetched once without a box, the SVG once per box by id; a cropped SVG asked with its window); a JSON round trip gives equal bytes; an unfetchable graphic gives `SVG_RASTER` / `IMAGE_MISSING` and a PDF; the document read once per hash; version 1 refused; with a patch (G14): `renderCoursePages`' bytes over the patched prepared document and not the unpatched ones, a JSON round trip equal, a disabled patch the unpatched bytes, a skipped op a `PATCH_ISSUE` warning and still a PDF |
 | `packages/shared/src/print/__tests__/prepared-document.test.ts` (G13, G14) | §8.2 (G13, G14): the prepared document cache, with and without a patch |
 | `e2e/course-maps.spec.ts` "export a course that has no template yet" (G15, G14 part) | §8.5 (G14, G15): the print job of a course with no template yet |
@@ -1770,6 +1782,12 @@ pixels beyond 16 levels; scenes not listed are 0.000 % in all columns):
 | `page-rotated` | 0.027 | — | 0.015 |
 | `page-objects-alpha` (J4) | 0.008 | — | 0.003 |
 | `page-graphics` (J5) | 0.025 | — | 0.014 |
+
+K12 (2026-12-10): `course-moved-numbers` is `course-all-controls`
+without a course and with two numbers at stored offsets, a text scene
+held to the same budgets as its sibling (embedded fonts to the text
+budget, outlines to 0.5 %); it passes all three columns and was not
+measured apart.
 
 J1 (2026-11-18; poppler 24.02): the alpha scenes `alpha-passes`,
 `alpha-text` and `blend-multiply` measure 0.000 % in all three columns;
