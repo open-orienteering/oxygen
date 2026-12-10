@@ -208,8 +208,6 @@ export function CoursesPage() {
   const canEdit = useCapabilities().has("courses.edit");
   // The print overview (E-pages): the maps' layout, status, Edit layout, the course's PDF.
   const overview = useCourseMapsOverview(nameId ?? "", canEdit);
-  // *Load template…* (K15a, docs/course-layout.md §9 "On the Courses page"): a block in the page, nothing floats.
-  const templateLoad = useCoursesTemplateLoad({ nameId: nameId ?? "", canEdit, onError: overview.fail });
 
   const anchors = useMemo(() => createCourseAnchors<CourseRow>((key) => t(key as never), overview.layouts), [t, overview.layouts]);
   const { tokens, setTokens, filterItems } = useStructuredSearch<CourseRow>(
@@ -283,6 +281,11 @@ export function CoursesPage() {
   }, [expandedId, items, variantsOf]);
 
   const selection = useTableSelection(items);
+  // *Load template…* (K15a, K15b; docs/course-layout.md §9 "On the Courses page"): a block in the page, nothing
+  // floats. The ticked courses are the selection among the live root rows, those a search hides included (as a
+  // bulk change sends them), by id ascending.
+  const tickedIds = useMemo(() => rows.filter((c) => selection.isSelected(c.id)).map((c) => c.id).sort((x, y) => x - y), [rows, selection]);
+  const templateLoad = useCoursesTemplateLoad({ nameId: nameId ?? "", canEdit, onError: overview.fail, ticked: tickedIds, onTickedLoaded: selection.clearSelection });
 
   const bulkUpdateMutation = trpc.course.bulkUpdate.useMutation({
     onSuccess: () => {

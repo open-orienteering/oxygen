@@ -664,6 +664,179 @@ test.describe("the Courses page and Layout mode (E-pages)", () => {
       await sweep();
     }
   });
+
+  // docs/course-layout.md §9 "On the Courses page" (slice K row K15b). After the test above every course map but
+  // the last is on A4 portrait with no objects of its own, the last is on A4 landscape, and nothing is shared.
+  test("Load template… onto the ticked courses: the switch, what the load will narrow, a tick changed takes the confirm back, one load with the ticked ids, the ticks cleared", async ({ page }) => {
+    test.setTimeout(180_000);
+    page.setDefaultTimeout(15_000);
+    type Obj = { id: string; kind: string };
+    type Listed = { seq: number; name: string; kind: string; courseId: number | null; resolved: { document: { paper: string; orientation: string } } | null };
+    type Shared = { id: number; scope: { courses: "all" | number[]; allControls?: true }; object: Obj };
+    type Item = { ref: { source: "club" | "builtin"; id: string }; name: string; paper: string };
+    const listed = async () => (await trpcCall<Listed[]>("courseMap.list", undefined, false)).filter((m) => m.kind === "course");
+    const sharedList = () => trpcCall<Shared[]>("pageObject.list", undefined, false);
+    const sweep = async () => {
+      for (const item of await trpcCall<Item[]>("clubTemplate.list", undefined, false)) if (item.ref.source === "club" && item.name.startsWith("K15b ")) await cleanup("clubTemplate.remove", { ref: item.ref });
+    };
+    await sweep();
+    try {
+      const maps = await listed();
+      const portrait = maps.filter((m) => m.resolved?.document.paper === "A4" && m.resolved.document.orientation === "portrait");
+      const landscape = maps.filter((m) => m.resolved?.document.orientation === "landscape");
+      expect(portrait.length).toBeGreaterThanOrEqual(2);
+      expect(landscape).toHaveLength(1);
+      const roots = (await trpcCall<{ id: number; parentCourseId: number | null }[]>("course.list", undefined, false)).filter((c) => c.parentCourseId === null).map((c) => c.id).sort((x, y) => x - y);
+      // The course the load is for, one on the other paper, and the others, which keep what they draw.
+      const mine = portrait[0].courseId!;
+      const wide = landscape[0].courseId!;
+      expect(mine).not.toBe(wide);
+      const mineMaps = portrait.filter((m) => m.courseId === mine).map((m) => m.seq).sort((x, y) => x - y);
+      const box = (id: string, x: number) => ({ id, anchor: "page", kind: "rectangle", x, y: 10, width: 40, height: 16, fillMode: "solid", fill: "#ff0000" });
+      // Shared before the load: one object of all courses (Replace narrows it), one of this course alone (Replace deletes it).
+      const forAll = await trpcCall<Shared>("pageObject.create", { map: portrait[0].seq, object: box("k15b-all", 20), scope: { courses: "all" } });
+      const forMine = await trpcCall<Shared>("pageObject.create", { map: portrait[0].seq, object: box("k15b-mine", 70), scope: { courses: [mine] } });
+      const item = (await trpcCall<{ template: Item }>("clubTemplate.create", {
+        name: `K15b ticked ${Date.now() % 1_000_000}`,
+        template: { paper: "A4", orientation: "portrait", objects: [box("k15b-box", 120), { id: "k15b-line", anchor: "page", kind: "line", x1: 10, y1: 34, x2: 200, y2: 34, stroke: "#000000", strokeWidthMm: 0.5 }] },
+      })).template;
+      const ref = `club:${item.ref.id}`;
+      const loads: unknown[] = [];
+      page.on("request", (r) => {
+        if (r.method() !== "POST" || !trpcProcedures(r.url()).includes("layout.loadTemplate")) return;
+        const body = r.postDataJSON() as Record<string, unknown>;
+        loads.push("0" in body ? body["0"] : body);
+      });
+
+      await selectEvent(page);
+      await openTab(page, "Courses");
+      const tick = (id: number) => rowOf(page, id).locator("td").first().locator("input[type=checkbox]");
+      const opener = page.getByTestId("courses-load-template");
+      const block = page.getByTestId("courses-template-load");
+      const onAll = page.getByTestId("courses-template-target-all");
+      const onTicked = page.getByTestId("courses-template-target-ticked");
+      const none = page.getByTestId("courses-template-target-none");
+      const all = page.getByTestId("courses-template-all");
+      const card = page.locator(`[data-testid="courses-template-card"][data-ref="${ref}"]`);
+      const add = page.getByTestId("courses-template-all-add");
+      const replace = page.getByTestId("courses-template-all-replace");
+
+      // No course ticked: the block opens on all courses, and the ticked target is in place, off, with its reason.
+      await opener.click();
+      await expect(block).toBeVisible();
+      await expect(page.getByTestId("courses-template-target")).toHaveAttribute("data-target", "all");
+      await expect(onAll).toHaveAttribute("aria-checked", "true");
+      await expect(onTicked).toHaveAttribute("aria-checked", "false");
+      await expect(onTicked).toHaveAttribute("data-count", "0");
+      await expect(onTicked).toBeDisabled();
+      await expect(onTicked).toHaveAttribute("title", /Tick courses/);
+      await expect(onTicked).toHaveText("Ticked courses (0)");
+      await page.keyboard.press("Escape");
+      await expect(block).toHaveCount(0);
+
+      // Two courses ticked: the block opens on them.
+      await tick(mine).check();
+      await tick(wide).check();
+      await opener.click();
+      await expect(onTicked).toHaveAttribute("aria-checked", "true");
+      await expect(onTicked).toHaveAttribute("data-count", "2");
+      await expect(onAll).toHaveAttribute("aria-checked", "false");
+      await expect(none).toHaveCount(0);
+      await card.click();
+      await expect(all).toHaveAttribute("data-reading", "false");
+      // What the load will do: this course's maps, the other ticked course's map left out by its paper, a set for
+      // the ticked courses, and under Replace one object narrowed (it was for all courses) and one removed.
+      await expect(all).toHaveAttribute("data-target", [mine, wide].sort((x, y) => x - y).join(","));
+      await expect(all).toHaveAttribute("data-writes", mineMaps.join(","));
+      await expect(all).toHaveAttribute("data-left", `${landscape[0].seq}:A4-landscape`);
+      await expect(all).toHaveAttribute("data-no-map", "");
+      await expect(all).toHaveAttribute("data-makes", "2");
+      await expect(all).toContainText("2 objects become shared by the ticked courses.");
+      await expect(all).toHaveAttribute("data-shared-narrowed", "1");
+      await expect(all).toHaveAttribute("data-shared-from-all", "1");
+      await expect(all).toHaveAttribute("data-shared-deleted", "1");
+      await expect(page.getByTestId("courses-template-all-narrowed")).toHaveText(
+        "Replace takes 1 shared object off the ticked courses; the other courses keep it. 1 of them was for all courses: it will not reach a course added later.",
+      );
+      await expect(all).toContainText("This cannot be undone.");
+
+      // A tick taken off while a button is armed takes the confirm back at once: the words it was for are gone.
+      await replace.click();
+      await expect(replace).toHaveAttribute("data-armed", "true");
+      await tick(wide).uncheck();
+      await expect(replace).toHaveAttribute("data-armed", "false");
+      await expect(onTicked).toHaveAttribute("data-count", "1");
+      await expect(all).toHaveAttribute("data-target", String(mine));
+      await expect(all).toHaveAttribute("data-left", "");
+      expect(loads).toEqual([]);
+
+      // The switch takes the confirm back too, keeps the card, and the summary is the other load's.
+      await add.click();
+      await expect(add).toHaveAttribute("data-armed", "true");
+      await onAll.click();
+      await expect(add).toHaveAttribute("data-armed", "false");
+      await expect(card).toHaveAttribute("aria-pressed", "true");
+      await expect(all).toHaveAttribute("data-target", "all");
+      await expect(all).toHaveAttribute("data-shared-narrowed", "0");
+      await expect(all).toHaveAttribute("data-shared-deleted", "2");
+      await expect(page.getByTestId("courses-template-all-narrowed")).toHaveCount(0);
+      await expect(all).toContainText("2 objects become shared by all courses.");
+      await onTicked.click();
+      await expect(all).toHaveAttribute("data-target", String(mine));
+
+      // The last tick taken off: the target stays, says that no course is ticked, and nothing can be sent.
+      await tick(mine).uncheck();
+      await expect(onTicked).toHaveAttribute("aria-checked", "true");
+      await expect(onTicked).toHaveAttribute("data-count", "0");
+      await expect(none).toBeVisible();
+      await expect(all).toHaveAttribute("data-writes", "");
+      await expect(add).toHaveCount(0);
+      for (const b of await all.locator("button[data-armed]").all()) await expect(b).toBeDisabled();
+      await tick(mine).check();
+      await expect(none).toHaveCount(0);
+      await expect(all).toHaveAttribute("data-writes", mineMaps.join(","));
+      expect(loads).toEqual([]);
+
+      // Replace, by a second click: one write with the ticked course's id. The block closes, the page says what
+      // was done, and the ticks are taken off.
+      const loaded = waitForTrpc(page, "layout.loadTemplate");
+      await replace.click();
+      await expect(replace).toHaveAttribute("data-armed", "true");
+      await replace.click();
+      await loaded;
+      const result = page.getByTestId("courses-template-result");
+      await expect(result).toBeVisible();
+      await expect(block).toHaveCount(0);
+      expect(loads).toEqual([{ template: { source: "club", id: item.ref.id }, target: { courses: [mine] }, mode: "replace" }]);
+      await expect(result).toHaveAttribute("data-target", "ticked");
+      await expect(result).toHaveAttribute("data-maps", String(mineMaps.length));
+      await expect(result).toHaveAttribute("data-skipped", "");
+      await expect(result).toHaveAttribute("data-shared-made", "2");
+      await expect(result).toHaveAttribute("data-shared-narrowed", "1");
+      await expect(result).toHaveAttribute("data-shared-removed", "1");
+      await expect(result).toContainText("1 shared object was taken off the ticked courses and stays on the others.");
+      await expect(tick(mine)).not.toBeChecked();
+      await expect(page.getByTestId("course-maps-error")).toHaveCount(0);
+
+      // Stored: the object of all courses is for every other course now, the course's own shared object is gone,
+      // and the template's two objects are shared by the ticked course alone.
+      const after = await sharedList();
+      expect(after.find((r) => r.id === forAll.id)?.scope).toEqual({ courses: roots.filter((id) => id !== mine) });
+      expect(after.some((r) => r.id === forMine.id)).toBe(false);
+      const made = after.filter((r) => r.id !== forAll.id);
+      expect(made.map((r) => r.object.kind).sort()).toEqual(["line", "rectangle"]);
+      for (const r of made) expect(r.scope).toEqual({ courses: [mine] });
+
+      // Opened again with no tick: on all courses.
+      await opener.click();
+      await expect(onAll).toHaveAttribute("aria-checked", "true");
+      await expect(onTicked).toBeDisabled();
+      await page.keyboard.press("Escape");
+    } finally {
+      for (const row of await sharedList().catch(() => [])) await cleanup("pageObject.remove", { id: row.id });
+      await sweep();
+    }
+  });
 });
 
 test.describe("auto templates (docs/course-layout.md §5–§7)", () => {

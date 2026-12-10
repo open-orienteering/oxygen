@@ -432,6 +432,16 @@ from; a club graphic another template draws must stay).
   procedure and no change to the print job. Unlike the bulk *Template*
   field of before K7a it never changes a map's paper (a map on another
   paper is left out and named) and it cannot be undone.
+- `layout.loadTemplate` takes a third target, `{ courses: [ids] }`
+  (K15b; 1 to 500 public ids of live root courses), which the Courses
+  page sends for the ticked courses, and its answer has one more
+  field, `narrowedShared`: the shared page objects a Replace took off
+  the named courses and left on others (empty for the other targets).
+  A client that sends the earlier targets needs no change. No
+  migration and no change to the print job (version 11). A shared
+  object that was for all courses and is narrowed is stored with a
+  list of courses from then on, which an image from before this change
+  reads as it reads any such list.
 - The Demo Competition's fixture changed (K17c): its *Showcase* course
   comes with a map that holds its own layout (A4 portrait, 1:10 000) and
   one shared page object. A demo loaded from an earlier release keeps

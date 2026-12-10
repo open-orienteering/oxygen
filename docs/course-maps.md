@@ -602,7 +602,7 @@ Event-scoped tRPC routers:
   `layout.loadTemplate { template, target, mode, changePaper? }` (K8b) —
   a map's page saved as a club page template (`own`, K10b: its own
   objects only, what an edit session's *Save back* stores), and a
-  template copied into one map or onto every course; a load gives each map it writes
+  template copied into one map, onto every course or onto named courses (K15b); a load gives each map it writes
   its own layout ([`course-layout.md`](course-layout.md) §9)
 - `clubTemplate` — the club's page template library (K8a). Not
   event-scoped, listed here with the layout routers: `list`, `create`,
@@ -906,12 +906,14 @@ course (its own sheets; old class rows are left out,
    K7a.
 5. **Load template…** (`courses-load-template`, K15a) in the toolbar
    opens a block in the page that loads a club template onto the maps
-   of all courses: the cards, what the load will write and leave out,
-   Add or Replace, and one `layout.loadTemplate` behind a second click
-   (`course-layout.md` §9 "On the Courses page"). It does, in the
-   copy-in model, what the bulk *Template* field did until K7a (it is
-   in the toolbar, not the bulk bar): the template's objects become
-   one set shared by all courses, and no map changes paper.
+   of all courses, or of the courses ticked in the table (K15b; a
+   switch in the block): the cards, what the load will write and leave
+   out, Add or Replace, and one `layout.loadTemplate` behind a second
+   click (`course-layout.md` §9 "On the Courses page"). It does, in
+   the copy-in model, what the bulk *Template* field did until K7a (it
+   is in the toolbar, not the bulk bar): the template's objects become
+   one set shared by all courses, or by the ticked ones, and no map
+   changes paper.
 
 **Layout mode** (`course-layout.md` §2) holds the per-map actions:
 rename, *Add a second layout*, delete, *Create sheet* for a

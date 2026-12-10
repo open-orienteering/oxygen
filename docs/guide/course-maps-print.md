@@ -15,7 +15,10 @@ are ready to print, **Edit layout** and the course's PDF, and its export
 menu prints all maps or the all-controls map. A map's layout is the map's
 own and is changed in Layout mode.
 **Load template…** in the Courses page's toolbar puts one of the club's
-templates on the maps of all courses at once, without opening a map. It
+templates on the maps of all courses at once, or of the courses you have
+ticked in the table, without opening a map. **Load onto** at the top of
+the block says which: it starts on **Ticked courses** when you have
+ticked any, otherwise on **All courses**, and you can switch. It
 opens a block above the table with the templates as cards: first the ones
 for a paper your courses' maps are on, the rest behind one line you can
 open. Click a card and the block tells you what loading it will do: how
@@ -26,7 +29,12 @@ click **Add** or **Replace** and then click the same button once more to
 confirm (a double-click does not count as both), because a load from this
 page cannot be undone. Afterwards one line says what was done. The
 template's objects become one shared set, so a later change to one of them
-in Layout mode shows on all those maps. A map's paper is never changed
+in Layout mode shows on all those maps. Onto ticked courses the set is
+shared by those courses only, and **Replace** takes the shared objects that
+were there off the ticked courses and leaves them on the others (the block
+says how many; one that was for all courses is then for the other courses
+only, so a course you add later does not get it). The ticks are taken off
+after the load. A map's paper is never changed
 from here, and All controls and the setter maps are not touched; to see a
 template on a real page first, open a map with **Edit layout** and use
 Load template there. The button is greyed out, with the reason when you
