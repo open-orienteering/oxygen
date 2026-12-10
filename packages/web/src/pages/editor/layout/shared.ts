@@ -23,11 +23,25 @@ export interface SharedOverlay {
    * (or moved it away) since.
    */
   added: ReadonlyMap<number, { page: string; at: number }>;
+  /**
+   * Rows a template load onto every course took off the courses (`layout.loadTemplate`'s `removedShared`, K9b): the
+   * token this client knew of each when the load answered. The reply names the rows and not what became of them:
+   * one only the courses drew is deleted, one All controls or a setter map draws is kept and names no course. So
+   * a row is read with no course in its scope while what the page holds of it is not newer than that token; a
+   * read from after the load, or this client's own later write, is believed.
+   */
+  offCourses: ReadonlyMap<number, string>;
 }
 
-export const NO_OVERLAY: SharedOverlay = { rows: new Map(), pending: new Map(), removed: new Set(), added: new Map() };
+export const NO_OVERLAY: SharedOverlay = { rows: new Map(), pending: new Map(), removed: new Set(), added: new Map(), offCourses: new Map() };
 
 const newer = (a: string, b: string) => BigInt(a) > BigInt(b);
+
+/** `row` as the page reads it: with no course in its scope while a load onto all courses took it off them (`offCourses`). */
+function afterLoads(row: SharedPageObject, overlay: SharedOverlay): SharedPageObject {
+  const at = overlay.offCourses.get(row.id);
+  return at === undefined || newer(row.version, at) ? row : { ...row, scope: { ...row.scope, courses: [] } };
+}
 
 /**
  * The shared rows page `pageKey` shows, in draw order: the read's, each replaced by this client's reply when that
@@ -44,13 +58,13 @@ export function sharedShown(read: readonly SharedPageObject[], overlay: SharedOv
   const have = new Set(read.map((r) => r.id));
   const rows = read.map((r) => {
     const mine = overlay.rows.get(r.id);
-    return mine && newer(mine.version, r.version) ? mine : r;
+    return afterLoads(mine && newer(mine.version, r.version) ? mine : r, overlay);
   });
   for (const [id, { page, at }] of overlay.added) {
     const made = overlay.rows.get(id);
     if (page !== pageKey || have.has(id) || !made || readAt > at) continue;
     const after = rows.findIndex((r) => r.z > made.z);
-    rows.splice(after < 0 ? rows.length : after, 0, made);
+    rows.splice(after < 0 ? rows.length : after, 0, afterLoads(made, overlay));
   }
   return rows.flatMap((r) => {
     if (overlay.removed.has(r.id)) return [];
@@ -87,6 +101,23 @@ export function withRemoved(o: SharedOverlay, id: number): SharedOverlay {
   return withoutPending({ ...o, removed: new Set(o.removed).add(id) }, id, Number.POSITIVE_INFINITY);
 }
 
+/**
+ * A load onto every course answered: `rows` are the shared rows it took off the courses, each with the token this
+ * client knew of it then (a row it never heard of is not named: the read has it). A later load's token stands.
+ */
+export function withOffCourses(o: SharedOverlay, rows: readonly { id: number; version: string }[]): SharedOverlay {
+  if (rows.length === 0) return o;
+  const offCourses = new Map(o.offCourses);
+  for (const r of rows) {
+    const known = offCourses.get(r.id);
+    if (known === undefined || newer(r.version, known)) offCourses.set(r.id, r.version);
+  }
+  let next: SharedOverlay = { ...o, offCourses };
+  // A gesture's body on such a row has nothing to land on.
+  for (const r of rows) next = withoutPending(next, r.id, Number.POSITIVE_INFINITY);
+  return next;
+}
+
 /** A row this client made on page `pageKey` (`pageObject.create`'s reply), at `at` (ms). */
 export function withAdded(o: SharedOverlay, row: SharedPageObject, pageKey: string, at: number): SharedOverlay {
   return { ...withReply(o, row), added: new Map(o.added).set(row.id, { page: pageKey, at }) };
@@ -97,7 +128,7 @@ export function sharedListed(list: readonly SharedPageObject[], overlay: SharedO
   return list.flatMap((r) => {
     if (overlay.removed.has(r.id)) return [];
     const mine = overlay.rows.get(r.id);
-    return [mine && newer(mine.version, r.version) ? mine : r];
+    return [afterLoads(mine && newer(mine.version, r.version) ? mine : r, overlay)];
   });
 }
 
