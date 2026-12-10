@@ -1,8 +1,8 @@
-import type { FastifyInstance } from "fastify";
+import type { FastifyInstance, FastifyReply, FastifyRequest } from "fastify";
 import { allVariationsRow, allVariationsSuffix, isFlatRow, rowForClass, rowForVariant, sheetForMapRow } from "@oxygen/shared";
 import { prisma } from "../db.js";
 import type { Prisma } from "../generated/prisma/client.js";
-import { assertRestAccess } from "../restGuard.js";
+import { assertClubRestAccess, assertRestAccess } from "../restGuard.js";
 import { renderGate } from "../map-render-limits.js";
 import { type PinnedPrintSource, pinnedPrintSource } from "./pdf-page.js";
 import { PRINT_JOB_VERSION, type PrintGraphic, type PrintJob, type PrintJobGraphicMime, type PrintSheet } from "@oxygen/shared/print";
@@ -531,8 +531,8 @@ export function registerCourseMapRoutes(
     // The kiosk key too (J2, user 2026-11-18 Q2: kiosk and viewer draw images).
     const event = await assertRestAccess(req, reply, { nameId, cap: "courses.view", allowKiosk: true });
     if (!event) return;
-    const id = Number(req.params.id);
-    if (!Number.isInteger(id) || id <= 0) {
+    const id = graphicIdOf(req.params.id);
+    if (id === null) {
       return reply.code(400).send({ error: "Invalid graphic id" });
     }
     const db = prisma();
@@ -566,8 +566,8 @@ export function registerCourseMapRoutes(
     const { nameId } = req.params;
     const event = await assertRestAccess(req, reply, { nameId, cap: "courses.view", allowKiosk: true });
     if (!event) return;
-    const id = Number(req.params.id);
-    if (!Number.isInteger(id) || id <= 0) {
+    const id = graphicIdOf(req.params.id);
+    if (id === null) {
       return reply.code(400).send({ error: "Invalid graphic id" });
     }
     const graphic = await prisma().graphic.findFirst({
@@ -610,41 +610,70 @@ export function registerCourseMapRoutes(
     const { nameId } = req.params;
     const event = await assertRestAccess(req, reply, { nameId, cap: "courses.view", allowKiosk: true });
     if (!event) return;
-    const id = Number(req.params.id);
-    if (!Number.isInteger(id) || id <= 0) {
+    const id = graphicIdOf(req.params.id);
+    if (id === null) {
       return reply.code(400).send({ error: "Invalid graphic id" });
     }
-    const graphic = await prisma().graphic.findFirst({
-      where: { id: BigInt(id), OR: [{ eventId: event.id }, { eventId: null }] },
-      select: { mime: true, data: true, widthPx: true, heightPx: true },
-    });
-    if (!graphic) {
-      return reply.code(404).send({ error: "Graphic not found" });
-    }
-    const size =
-      graphic.widthPx && graphic.heightPx
-        ? { widthPx: graphic.widthPx, heightPx: graphic.heightPx }
-        : graphicPixelSize(graphic.data, graphic.mime);
-    if (!size) return reply.code(400).send({ error: "The graphic could not be read" });
-    const [w, h] = thumbBox(size.widthPx, size.heightPx, GRAPHIC_THUMB_PX);
-    let png: Uint8Array;
-    try {
-      if (graphic.mime === "image/svg+xml") {
-        png = await printGate(() => rasteriseSvgInWorker(new Uint8Array(graphic.data), w, h));
-      } else {
-        const sharp = (await import("sharp")).default;
-        png = await printGate(() =>
-          sharp(Buffer.from(graphic.data), { limitInputPixels: GRAPHIC_MAX_INPUT_PIXELS }).resize({ width: w, height: h, fit: "fill" }).png().toBuffer(),
-        );
-      }
-    } catch (error) {
-      req.log.error(error);
-      return reply.code(400).send({ error: error instanceof Error ? error.message : "Could not make the thumbnail" });
-    }
-    untrustedImageHeaders(reply);
-    return reply
-      .header("Content-Type", "image/png")
-      .header("Cache-Control", "private, max-age=31536000, immutable")
-      .send(Buffer.from(png));
+    return sendGraphicThumb(req, reply, { id: BigInt(id), OR: [{ eventId: event.id }, { eventId: null }] });
   });
+
+  // A club graphic's thumbnail with no event named (K10a, docs/course-layout.md §9 "The club's page"): the
+  // club's Map templates page draws its cards with it. Any signed-in user, as the club's other assets; never
+  // an event's graphic, and only this small copy: the bytes stay behind an event's `courses.view`.
+  server.get<{
+    Params: { id: string };
+  }>("/api/club/graphics/:id/thumb.png", async (req, reply) => {
+    if (!(await assertClubRestAccess(req, reply))) return reply;
+    const id = graphicIdOf(req.params.id);
+    if (id === null) {
+      return reply.code(400).send({ error: "Invalid graphic id" });
+    }
+    return sendGraphicThumb(req, reply, { id: BigInt(id), eventId: null });
+  });
+}
+
+/**
+ * A graphic's id from a URL: decimal digits naming a positive number the database can hold, or null. `Number()`
+ * alone reads `1e30`, `0x10` and ` 12`, and an id past the column's range is the database's error, not a 404.
+ */
+function graphicIdOf(raw: string): number | null {
+  if (!/^\d{1,15}$/.test(raw)) return null;
+  const id = Number(raw);
+  return id > 0 ? id : null;
+}
+
+/** The thumbnail of the one graphic `where` names: at most `GRAPHIC_THUMB_PX`, immutable, or 404. */
+async function sendGraphicThumb(req: FastifyRequest, reply: FastifyReply, where: Prisma.GraphicWhereInput) {
+  const graphic = await prisma().graphic.findFirst({
+    where,
+    select: { mime: true, data: true, widthPx: true, heightPx: true },
+  });
+  if (!graphic) {
+    return reply.code(404).send({ error: "Graphic not found" });
+  }
+  const size =
+    graphic.widthPx && graphic.heightPx
+      ? { widthPx: graphic.widthPx, heightPx: graphic.heightPx }
+      : graphicPixelSize(graphic.data, graphic.mime);
+  if (!size) return reply.code(400).send({ error: "The graphic could not be read" });
+  const [w, h] = thumbBox(size.widthPx, size.heightPx, GRAPHIC_THUMB_PX);
+  let png: Uint8Array;
+  try {
+    if (graphic.mime === "image/svg+xml") {
+      png = await printGate(() => rasteriseSvgInWorker(new Uint8Array(graphic.data), w, h));
+    } else {
+      const sharp = (await import("sharp")).default;
+      png = await printGate(() =>
+        sharp(Buffer.from(graphic.data), { limitInputPixels: GRAPHIC_MAX_INPUT_PIXELS }).resize({ width: w, height: h, fit: "fill" }).png().toBuffer(),
+      );
+    }
+  } catch (error) {
+    req.log.error(error);
+    return reply.code(400).send({ error: error instanceof Error ? error.message : "Could not make the thumbnail" });
+  }
+  untrustedImageHeaders(reply);
+  return reply
+    .header("Content-Type", "image/png")
+    .header("Cache-Control", "private, max-age=31536000, immutable")
+    .send(Buffer.from(png));
 }

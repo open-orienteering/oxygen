@@ -12,30 +12,14 @@ import {
   pageObjectInScope,
   paperKeyOf,
   sameLayoutOfParts,
-  type BuiltinTemplateId,
   type ClubTemplateItem,
   type CourseMapLayoutInput,
   type SharedPageObject,
-  type TemplateRef,
 } from "@oxygen/shared";
-import { versionConflictOfError } from "../../../lib/version-book";
 import type { LayoutSnapshot } from "./model";
 
-/** A template's key in a list: where it is from and its id (a built-in's id, an old row's number and a uuid never collide). */
-export const refKey = (ref: TemplateRef): string => `${ref.source}:${ref.id}`;
-
-export const sameRef = (a: TemplateRef | null, b: TemplateRef | null): boolean => a !== null && b !== null && refKey(a) === refKey(b);
-
-/** A built-in's name: a translation by its id (Q7). The server's English name is for the API's readers. */
-export const builtinNameKey = (id: BuiltinTemplateId) => `layoutTemplateBuiltin_${id}` as const;
-
-/** A paper key (`paperKeyOf`: `A4-portrait`, `custom210x297-portrait`) as a panel names a paper: its size (`A4`, `210×297 mm`) and its orientation. */
-export function paperOfKey(key: string): { size: string; orientation: "portrait" | "landscape" } {
-  const at = key.lastIndexOf("-");
-  const paper = at < 0 ? key : key.slice(0, at);
-  const custom = /^custom(\d+)x(\d+)$/.exec(paper);
-  return { size: custom ? `${custom[1]}×${custom[2]} mm` : paper, orientation: key.endsWith("-landscape") ? "landscape" : "portrait" };
-}
+// Shared with the club's Map templates page (K10a), which lives outside the editor.
+export { builtinNameKey, isNameTaken, paperOfKey, refKey, sameRef } from "../../../lib/template-library";
 
 /** The club's templates (its library's rows and the old ones not converted yet) and the built-ins ("Oxygen"), each in the list's order. */
 export interface GalleryGroup {
@@ -240,13 +224,4 @@ export function previewOnCoursesOf(stored: LayoutSnapshot, item: ClubTemplateIte
   const top = kept.reduce((z, r) => Math.max(z, r.z), -1) + 1;
   const made = applied.placed.map((object, i): SharedPageObject => ({ id: -(i + 1), object, scope: { courses: "all" }, paper: item.paper, z: top + i, version: "0" }));
   return { snap: { ...stored, layout: layout as CourseMapLayoutInput, older: null }, shared: [...kept, ...made] };
-}
-
-/**
- * A save refused because the club has a template of that name (`CONFLICT` from `layout.saveAsTemplate`,
- * course-layout.md §9 "Saving a map as a template"). A stale token is a `CONFLICT` too, with a version payload: not this.
- */
-export function isNameTaken(error: unknown): boolean {
-  const code = (error as { data?: { code?: unknown } | null } | null)?.data?.code;
-  return code === "CONFLICT" && versionConflictOfError(error) === null;
 }

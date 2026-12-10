@@ -15,6 +15,7 @@ import { templateRefSchema, type ClubTemplateItem, type PageTemplate } from "@ox
 import { router, authedProcedure } from "../trpc.js";
 import { prisma } from "../db.js";
 import { Prisma } from "../generated/prisma/client.js";
+import { graphicVersion } from "../course-maps/graphics.js";
 import { clubTemplateItem, findClubTemplate, listClubTemplates, notClubGraphics, storedTemplateSchema, templateGraphicIds, templateNameSchema } from "../club-templates.js";
 
 // The bounds of a template a caller sends and of its name are the library's own (`club-templates.ts`): the
@@ -61,6 +62,18 @@ const notFound = () => new TRPCError({ code: "NOT_FOUND", message: "Template not
 export const clubTemplateRouter = router({
   /** The library: the club's templates by name, the old club templates not yet converted, the built-ins. */
   list: authedProcedure.query(() => listClubTemplates(prisma())),
+
+  /**
+   * The club's graphics by id, for the cards of the club's page (K10a): the id and the bytes' version, which
+   * keys `GET /api/club/graphics/:id/thumb.png`. The version is `graphics.list`'s: the byte count and the time
+   * of the last change, so a member reads those two of every club graphic. No name, pixel size or bytes, no
+   * event's graphic, and nothing is written: `graphics.list` sizes unsized rows as it reads, and this query is
+   * asked without an event.
+   */
+  graphics: authedProcedure.query(async (): Promise<{ id: number; version: string }[]> => {
+    const rows = await prisma().graphic.findMany({ where: { eventId: null }, orderBy: { id: "asc" }, select: { id: true, sizeBytes: true, updatedAt: true } });
+    return rows.map((row) => ({ id: Number(row.id), version: graphicVersion(row) }));
+  }),
 
   create: clubWriteProcedure
     .input(z.object({ name: templateNameSchema, template: storedTemplateSchema }))

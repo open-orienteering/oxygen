@@ -227,6 +227,10 @@ instead.
   layout edit like the others: forwarded, refused without internet.
   **Save as template** on a box is forwarded too: the template lands
   in the cloud's library, and the box's own gallery does not list it.
+  **Settings → Map templates** on a box lists the built-in templates
+  only, and Rename, Duplicate and Delete there are refused ("Do this on
+  the cloud", or the connectivity error without internet): manage the
+  club's templates on the cloud.
   Printing needs no internet: **Export ▾** on the box prints from its
   copy.
 - After upgrading the box, reload the station and admin tabs that use it:
