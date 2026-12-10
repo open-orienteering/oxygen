@@ -34,6 +34,8 @@ import { useStructuredSearch } from "../hooks/useStructuredSearch";
 import {
   createControlAnchors,
   buildControlOrdinals,
+  coursesMatchingName,
+  courseControlPositions,
 } from "../lib/structured-search/anchors/control-anchors";
 import { runBackupFlow } from "../lib/backup-readout";
 import { ControlStatusHelp } from "../components/ControlStatusHelp";
@@ -82,8 +84,8 @@ export function ControlsPage() {
   );
 
   const anchors = useMemo(
-    () => createControlAnchors((key) => t(key as never), ordinalsById),
-    [t, ordinalsById],
+    () => createControlAnchors((key) => t(key as never), ordinalsById, courses.data ?? []),
+    [t, ordinalsById, courses.data],
   );
   const { tokens, setTokens, filterItems } = useStructuredSearch<ControlInfo>(
     anchors,
@@ -180,7 +182,34 @@ export function ControlsPage() {
     () => filterItems(controls.data ?? []),
     [controls.data, filterItems],
   );
-  const { sorted: items, sort, toggle } = useSort(filteredControls, { key: "code", dir: "asc" }, comparators);
+
+  // One course picked with `course:` (a single, not negated filter that
+  // names exactly one course): the list shows each control's place on that
+  // course and is in course order until a column header is clicked.
+  const focusCourse = useMemo(() => {
+    const courseAtoms = tokens.filter(
+      (n) => n.kind !== "or" && n.anchor === "course" && !n.negated,
+    );
+    if (courseAtoms.length !== 1) return null;
+    const atom = courseAtoms[0];
+    if (atom.kind === "or") return null;
+    const matched = coursesMatchingName(courses.data ?? [], atom.operator, atom.value);
+    return matched.length === 1 ? matched[0] : null;
+  }, [tokens, courses.data]);
+  const positionsById = useMemo(
+    () => (focusCourse ? courseControlPositions(focusCourse.controls) : null),
+    [focusCourse],
+  );
+  const sortComparators = useMemo(() => {
+    if (!positionsById) return comparators;
+    const first = (c: Ctrl) => positionsById.get(c.id)?.[0] ?? Number.POSITIVE_INFINITY;
+    return { ...comparators, position: (a: Ctrl, b: Ctrl) => first(a) - first(b) };
+  }, [comparators, positionsById]);
+  const defaultSort = useMemo(
+    () => ({ key: positionsById ? "position" : "code", dir: "asc" as const }),
+    [positionsById],
+  );
+  const { sorted: items, sort, toggle } = useSort(filteredControls, defaultSort, sortComparators);
 
   // Select-all operates on the currently filtered/sorted view, not the full
   // dataset — declared after `items` so the closure captures it without a TDZ.
@@ -341,6 +370,9 @@ export function ControlsPage() {
                       className="rounded border-slate-300 cursor-pointer"
                     />
                   </th>
+                  {positionsById && (
+                    <SortHeader label={t("coursePosition")} active={sort.key === "position"} direction={sort.dir} onClick={() => toggle("position")} className="w-14" />
+                  )}
                   <SortHeader label={t("code")} active={sort.key === "code"} direction={sort.dir} onClick={() => toggle("code")} className="w-20" />
                   <SortHeader label={t("name")} active={sort.key === "name"} direction={sort.dir} onClick={() => toggle("name")} />
                   <SortHeader label={t("status")} active={sort.key === "status"} direction={sort.dir} onClick={() => toggle("status")} className="w-28" />
@@ -362,6 +394,7 @@ export function ControlsPage() {
                     onToggleExpand={() => handleToggleExpand(ctrl.id)}
                     onToggleSelect={(e) => toggleSelect(ctrl.id, e)}
                     onDelete={() => handleDelete(ctrl.id)}
+                    coursePositions={positionsById ? (positionsById.get(ctrl.id) ?? []) : undefined}
                   />
                 ))}
               </tbody>
@@ -421,6 +454,7 @@ function ControlRow({
   onToggleExpand,
   onToggleSelect,
   onDelete,
+  coursePositions,
 }: {
   ctrl: ControlInfo;
   expanded: boolean;
@@ -428,6 +462,8 @@ function ControlRow({
   onToggleExpand: () => void;
   onToggleSelect: (e: React.MouseEvent) => void;
   onDelete: () => void;
+  /** Places on the course picked with `course:`; undefined = no column. */
+  coursePositions?: number[];
 }) {
   const { t } = useTranslation("controls");
   const { nameId } = useParams<{ nameId: string }>();
@@ -451,6 +487,15 @@ function ControlRow({
             className="rounded border-slate-300 cursor-pointer"
           />
         </td>
+        {coursePositions && (
+          <td
+            className="px-4 py-2.5 text-slate-600 tabular-nums"
+            data-testid="control-course-position"
+            title={t("coursePositionTitle")}
+          >
+            {coursePositions.length > 0 ? coursePositions.join(", ") : <span className="text-slate-300">—</span>}
+          </td>
+        )}
         <td className="px-4 py-2.5 font-mono font-bold text-blue-700 tabular-nums">
           <span className="inline-flex items-center gap-1.5">
             {firstCode ? firstCode : <span className="text-slate-300">—</span>}
@@ -512,7 +557,7 @@ function ControlRow({
       </tr>
       {expanded && (
         <tr key={`detail-${ctrl.id}`}>
-          <td colSpan={10} className="p-0">
+          <td colSpan={coursePositions ? 11 : 10} className="p-0">
             <ControlInlineDetail controlId={ctrl.id} />
           </td>
         </tr>

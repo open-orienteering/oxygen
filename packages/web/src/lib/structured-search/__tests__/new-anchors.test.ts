@@ -2,7 +2,12 @@ import { describe, it, expect } from "vitest";
 import { applyFilters } from "../filter";
 import { createClassAnchors } from "../anchors/class-anchors";
 import { createCourseAnchors } from "../anchors/course-anchors";
-import { createControlAnchors, buildControlOrdinals } from "../anchors/control-anchors";
+import {
+  createControlAnchors,
+  buildControlOrdinals,
+  coursesMatchingName,
+  courseControlPositions,
+} from "../anchors/control-anchors";
 import { createCardAnchors, type CardListItem } from "../anchors/card-anchors";
 import { createTrackAnchors, type TrackRow } from "../anchors/track-anchors";
 import { createClubAnchors } from "../anchors/club-anchors";
@@ -259,6 +264,76 @@ describe("buildControlOrdinals", () => {
     expect([...map.get(31)!].sort((a, b) => a - b)).toEqual([-2, 1]);
     expect([...map.get(42)!].sort((a, b) => a - b)).toEqual([-1, 2]);
     expect(map.size).toBe(2);
+  });
+});
+
+// ─── Control course anchor ─────────────────────────────────
+describe("control course anchor", () => {
+  // Gul: 31 → 42 → 31 (butterfly). Vuxen lång: 42 → 60. Control 55 on no course.
+  const courses = [
+    { name: "Gul", controls: "31;42;31" },
+    { name: "Vuxen lång", controls: "42;60" },
+  ];
+  const anchors = createControlAnchors(lbl, undefined, courses) as AnchorDef<ControlInfo>[];
+  const mkCtrl = (id: number): ControlInfo => ({
+    id, name: "", codes: String(id), status: ControlStatus.OK,
+    timeAdjust: 0, minTime: 0, runnerCount: 0, config: null, units: [], description: null, ...SITE,
+  });
+  const ctrls = [mkCtrl(31), mkCtrl(42), mkCtrl(55), mkCtrl(60)];
+  const run = (value: string, op: "eq" | "in" | "contains" | "wildcard" = "eq", negated = false) =>
+    applyFilters(ctrls, [{ id: "1", anchor: "course", operator: op, value, negated }], anchors).map((c) => c.id);
+
+  it("course:<name> keeps the controls on that course, case-insensitively", () => {
+    expect(run("Gul")).toEqual([31, 42]);
+    expect(run("gul")).toEqual([31, 42]);
+    expect(run("vuxen lång")).toEqual([42, 60]);
+  });
+
+  it("eq compares whole names", () => {
+    expect(run("Vuxen")).toEqual([]);
+  });
+
+  it("contains and wildcard reach partial names", () => {
+    expect(run("vux", "contains")).toEqual([42, 60]);
+    expect(run("V*", "wildcard")).toEqual([42, 60]);
+  });
+
+  it("a comma list keeps controls on any of the courses", () => {
+    expect(run("Gul,Vuxen lång", "in")).toEqual([31, 42, 60]);
+  });
+
+  it("negation keeps the controls not on the course", () => {
+    expect(run("Gul", "eq", true)).toEqual([55, 60]);
+  });
+
+  it("an unknown course matches nothing", () => {
+    expect(run("Blå")).toEqual([]);
+  });
+
+  it("suggests course names", () => {
+    const course = anchors.find((a) => a.key === "course")!;
+    expect(course.suggest!("vu", undefined).map((s) => s.key)).toEqual(["Vuxen lång"]);
+    expect(course.suggest!("", undefined).map((s) => s.key)).toEqual(["Gul", "Vuxen lång"]);
+  });
+
+  it("matches nothing when no course data is available", () => {
+    const bare = createControlAnchors(lbl) as AnchorDef<ControlInfo>[];
+    expect(applyFilters(ctrls, [{ id: "1", anchor: "course", operator: "eq", value: "Gul" }], bare)).toEqual([]);
+  });
+
+  it("coursesMatchingName returns the matched course rows", () => {
+    expect(coursesMatchingName(courses, "eq", "GUL").map((c) => c.name)).toEqual(["Gul"]);
+    expect(coursesMatchingName(courses, "contains", "u").length).toBe(2);
+  });
+});
+
+describe("courseControlPositions", () => {
+  it("gives 1-based places, every visit of a repeated control", () => {
+    const map = courseControlPositions("31;42;31;;x;60");
+    expect(map.get(31)).toEqual([1, 3]);
+    expect(map.get(42)).toEqual([2]);
+    expect(map.get(60)).toEqual([4]);
+    expect(map.size).toBe(3);
   });
 });
 

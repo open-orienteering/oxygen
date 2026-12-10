@@ -298,4 +298,38 @@ test.describe("Controls Page", () => {
     await page.goto(`/itest/controls?q=${encodeURIComponent("ordinal:1,-1")}`);
     await expect(page.getByText("4 controls")).toBeVisible({ timeout: 15000 });
   });
+
+  test("should filter controls by course and list them in course order", async ({ page }) => {
+    // Seed course Bana 2 = 81, 50, 40, 150, 100.
+    await page.goto("/itest/controls");
+    await expect(page.getByText("23 controls")).toBeVisible({ timeout: 15000 });
+
+    // The course key offers the event's course names.
+    const input = page.getByRole("combobox", { name: "Search filter input" });
+    await input.click();
+    await input.fill("course:Bana");
+    await expect(page.getByRole("option", { name: "Bana 2" })).toBeVisible({ timeout: 5000 });
+    // The course key takes a list, so the dropdown ticks names and applies them.
+    await page.getByRole("option", { name: "Bana 2" }).click();
+    await page.getByRole("button", { name: "Apply" }).click();
+
+    await expect(page.getByText("5 controls")).toBeVisible({ timeout: 5000 });
+    // One course picked: a "#" column with each control's place, in course order.
+    await expect(page.getByRole("columnheader", { name: "#" })).toBeVisible();
+    await expect(page.getByTestId("control-course-position")).toHaveText(["1", "2", "3", "4", "5"]);
+    const rows = page.locator("tbody > tr");
+    const codes = ["81", "50", "40", "150", "100"];
+    for (let i = 0; i < codes.length; i++) {
+      await expect(rows.nth(i).locator("td").nth(2)).toHaveText(codes[i]);
+    }
+
+    // Clicking a column header sorts by that column instead.
+    await page.getByRole("columnheader", { name: "Code" }).click();
+    await expect(rows.nth(0).locator("td").nth(2)).toHaveText("40");
+
+    // Two courses at once: the list is their union and the "#" column goes.
+    await page.goto(`/itest/controls?q=${encodeURIComponent('course:"Bana 1","Bana 2"')}`);
+    await expect(page.getByTestId("control-course-position")).toHaveCount(0, { timeout: 15000 });
+    await expect(page.getByRole("columnheader", { name: "#" })).toHaveCount(0);
+  });
 });
