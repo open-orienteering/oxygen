@@ -2289,11 +2289,11 @@ its count (`editor-layout-setter-count`) and its empty line are gone.
   shown map, not of the set.
 - **Where *All controls* is made is unchanged**: its entry is always in
   the list and the panel's `editor-layout-create-all-controls` makes it
-  (K1). Research 11 §2 says setter maps "and the all-controls map" are
-  created from the list; this row reads that as the entry K1 built.
-  Built as recommended on a card open with the user (2026-12-10: keep it
-  as it is, or a *Create* link on the entry's own line); the pick is
-  pending.
+  (K1). The slice's K11 row (the planner's words, not a decision of the
+  user's) says "All controls and setter maps are created from the
+  list"; for *All controls* that is the entry K1 built. **The user's
+  pick (2026-12-10, "Keep it as it is")**, against a *Create* link on
+  the entry's own line.
 
 On the canvas Layout mode draws a setter map as it prints (K2, §1 "What
 the canvas draws"): the group's sites by code, no legs — also on an old
@@ -2865,19 +2865,19 @@ because another setter changed one of the maps (D6,
 of all of them go with it, since an older step of one map would
 otherwise write back a page from before the load on that map alone. An
 older map stays a map with its own layout after the undo (§2 "An older
-map"). **This is built as recommended on a card that is open with the
-user (2026-12-10); the pick is pending.** The alternatives on the card:
-every load final behind a confirm, or every load undoable through a new
-server procedure.
+map"). **This is the user's pick (2026-12-10, "Undo one map, ask before
+all courses")**, built as recommended before he answered. The other
+options on the card were every load final behind a confirm, and every
+load undoable through a new server procedure.
 
 ***Use on all courses*** (row K9b; `editor-layout-template-use-all`).
 Offered in the picked card's block on a course's own map (kind
 `course`, no class), never on All controls, a setter map or an old
 class row, and only for a card of the page's paper: a template of
 another paper would leave the shown map itself out. **Which cards
-offer it is built as recommended on a card that is open with the user
-(2026-12-10); the pick is pending.** The other option on the card:
-every card. The button is not shown while *Use on <map>*'s Add or
+offer it is the user's pick (2026-12-10, "Only cards for this map's
+paper")**, built as recommended before he answered; the other option on
+the card was every card. The button is not shown while *Use on <map>*'s Add or
 Replace question is open. It opens the all-courses block
 (`editor-layout-template-all`) in the card's block, in the panel;
 *Back* (`-all-back`) or Escape returns to *Use on <map>*. The
@@ -2957,8 +2957,9 @@ on all courses…* as it is left.
   this session, and the maps an earlier load onto a map wrote together
   with one of them, also when the load itself did not touch them. The reply's tokens are heard and linked
   from nothing (`course-editor.md` §3 "Own chain"). A step made after
-  the load undoes as any step. **This is the option recommended on the
-  undo card of 2026-12-10 ("Undo" above); the pick is pending.**
+  the load undoes as any step. **This is the user's pick on the
+  undo card of 2026-12-10 ("Undo" above: "Undo one map, ask before all
+  courses").**
 - **Refused**: on the error line in the server's words (a shown map
   changed elsewhere is the refresh notice, above). The card
   stays picked and the block stays open, the confirm starts over, no
@@ -3230,8 +3231,9 @@ it draws the event's"), another purple alone included, so an older map
 is not made the map's own for nothing and a caller is not answered with
 a token for a write that did not happen. It is not undone: no procedure
 writes a map's own sizes (Pending), so Layout mode asks before it sends
-(§2). Final behind a confirm is built as recommended; the user's pick
-between that and an undo with `Ctrl+Z` is pending (decision log, K7c).
+(§2). **Final behind a confirm is the user's pick (2026-12-10, "Ask
+first, then final")**, against an undo with `Ctrl+Z` through a new
+procedure that restores the sizes (decision log, K7c).
 
 The flatten of existing rows (K16a, §6 "Carrying existing rows over")
 keeps what each map draws: when every map of an event that prints has
@@ -3438,7 +3440,7 @@ the line nor the link.
 - **Two creating calls at once can make two maps, or fail one of them untyped** (older than K7b and unchanged by it; found in its review). `layout.autoSheets` reads a course's maps and then writes without a lock on the course, so two exports of a course without a map at the same moment can each make its first map (the second is then a second layout nobody asked for; delete it). Two `{ allControls: true }` at the same moment end with one map: the index `course_maps_one_all_controls_per_event` refuses the second, which answers an untyped 500 and succeeds when called again. The repair of a course none of whose maps has a template is not under a row lock either. No test runs two creators at once.
 - **A base map beyond 1:100 000 gives a first map that cannot be read** (as before K7b, where it gave an auto template no row could resolve on). The first layout of an event is at the map's scale, a stored layout takes a print scale up to 1:100 000, and `autoSheets` (a course's first map and All controls) stores what the rule gives without parsing it, so on such a map the row it makes is listed as unreadable and prints nothing until it is deleted. A setter map is not affected (its scale is one of the standard five), and `courseMap.create` without a template refuses instead (`BAD_REQUEST`). `setterMaps` stores without parsing too, which cannot fail on scale. No orienteering map has such a scale; `autoSheets` should refuse the same way if one ever does.
 
-- **A map's own sizes cannot be brought back** (K7c, §10): *Use the event's sizes* is final behind a confirm, since no procedure writes a map's own sizes. Built as recommended; the user's pick between this and an undo with `Ctrl+Z` (a procedure that restores the sizes it dropped) is pending.
+- **A map's own sizes cannot be brought back** (K7c, §10): *Use the event's sizes* is final behind a confirm, since no procedure writes a map's own sizes. The user's pick (2026-12-10, "Ask first, then final"), against an undo with `Ctrl+Z`.
 - **The count of shared objects on another paper does not name them** (K7a, K7c; §2): the Paper section says how many, and offers to move the ones no map draws. One that another map still draws on the old paper is changed only from that map, and nothing says which map that is.
 - **What "still drawn on the old paper" does not see** (K7c, §3 "Left on another paper"): the rule reads the event's maps as stored. A class with a stored template of its own (from before K14) that prints its course's older map on the old paper is not counted, so an object can be moved away from that class's print; production holds no such class. And a map of a removed course on the old paper still counts as drawing (it stays listed until it is deleted): an *All courses* object is then not offered, and one whose scope lists the removed course is offered and refused by the server, which names the map (a removed course drops out of a scope on the wire). Delete that map first.
 - **A move is all of the offered objects, to the shown map's paper** (K7c): one of several cannot be moved alone. An offered object is on no page, so it cannot be selected to be narrowed or deleted either; the route is to undo the paper change (or put a map back on the old paper), change the objects there, and change the paper again.
@@ -3455,13 +3457,13 @@ the line nor the link.
 - **Unused code left for K15** (K7a): `components/NewTemplateForm.tsx` and `lib/template-picker.ts`, with their tests, are no longer imported by any screen.
 - **The Courses page's search key `template:` is `layout:`** (K7a): a saved or typed `template:` filter no longer matches anything; the value is the layout's text (`A4 · Portrait · 1:10000`).
 - **Club page templates: what has no screen** (K8a to K10a; §9). Layout mode loads a template onto the shown map (K9a) or onto all courses and saves a map as a new template (K9b); the club's page renames, duplicates and deletes (K10a). Through the API only: a new template that is not a map's page (`clubTemplate.create`), changing what a stored template holds (`clubTemplate.update { template }`, `layout.saveAsTemplate { replace }`), both K10b's (*New* and *Edit on a map*; what such an edit stores is the user's pick of 2026-12-10, "Only that map's own objects": the shared objects the map draws are not stored back), and saving an old class row.
-- **Use on all courses has no undo; built as recommended, the user's pick pending** (K9b, §9 "In Layout mode"; the undo card of 2026-12-10). If the pick is "Undo every load", the load needs an inverse on the server, a row of its own. Its limits as built: the steps dropped are those of the rows the reply names and of the rows tied to them (more than the load touched: dropping too much loses an undo, dropping too little would write back an old page), so an undo entry that names no row survives (a shared object deleted before the load is made again by Ctrl+Z after it, on top of the loaded page); a step of another tab or another setter on a written map is skipped by D6 as after any write; and a load that went through behind a lost reply drops nothing, so the older steps of the written maps are then skipped one by one with the notice.
-- **Which cards offer *Use on all courses* is built as recommended, the user's pick pending** (K9b; card of 2026-12-10): only cards of the page's paper. With "every card" the block would also be offered for a template whose paper leaves the shown map out.
+- **Use on all courses has no undo: the user's pick** (K9b, §9 "In Layout mode"; the undo card of 2026-12-10, "Undo one map, ask before all courses"). Its limits as built: the steps dropped are those of the rows the reply names and of the rows tied to them (more than the load touched: dropping too much loses an undo, dropping too little would write back an old page), so an undo entry that names no row survives (a shared object deleted before the load is made again by Ctrl+Z after it, on top of the loaded page); a step of another tab or another setter on a written map is skipped by D6 as after any write; and a load that went through behind a lost reply drops nothing, so the older steps of the written maps are then skipped one by one with the notice.
+- **Only cards of the page's paper offer *Use on all courses*: the user's pick** (K9b; card of 2026-12-10, "Only cards for this map's paper"). A template of another paper is put on all courses from a map of that paper.
 - **The all-courses block's smaller rules are K9b's own, not asked of the user** (§9 "In Layout mode"): the confirm is a second click in the panel for every such load; the written maps are a count with their names behind a disclosure while a map left out is always named; one line when the template carries a frame, a margin or a spot; the lists are read again as the block opens; Add or Replace is asked only with something to replace; the reply's tokens are heard and not linked; the cached reads of the maps not shown are dropped after a load. For *Save as template*: the name field starts empty and *Save* waits for a name; a taken name is said at the field in the user's language; the editor never stores over a template; the saved line on a venue box says where the template is.
 - **The all-courses summary is the editor's reading of the lists it has just read** (K9b): the server decides under its locks. A map another setter turned, made or deleted between that read and the write is written or left out by the server's rule, and the result line says what happened, which can differ from what the block said. The block cannot tell a map whose layout no map may store (`unreadable`, §6) from one it writes: it counts such a map as written, the server leaves it out, and the result line names it. The shown map alone is checked just before the send; a change another setter makes to it between that read and the server's write is not seen (on a venue box the read is the box's mirror and the load is the cloud's, so the window is as wide as the mirror is behind), and when the page's read after the load then fails too, the next gesture saves this client's page over that change on the load's token.
 - **No browser test for some of K9b's states**: a template that carries a frame (the line is unit-tested as a flag only); a map left out for having no layout; a picture left out by a load or a save; the venue line after a save (the suite runs no box); a lost reply; *Save as template* on All controls or a setter map (the same section and write); the kept row on All controls between the reply and the read (unit-tested; the browser test opens All controls by a fresh read); the dropped cached reads after K9a's load onto a map with parts (the same call, tested through the all-courses load); a save asked for while a share is in flight (it is not sent and the form keeps the name, with no message).
 - **The gallery's smaller rules are K9a's own, not asked of the user** (§9 "In Layout mode"): the gallery takes the panel's place while it is open; a card is picked and previewed before *Use*; Add or Replace is asked only when a map to be written holds objects (Q5's "asks each time" read as "each time there is something to replace"); the paper confirm is a second click on the same button, in the panel (Q2 asks for a confirm and names no form), and a double-click is not that confirm; undo and redo are held while a card is picked; the keyboard's focus goes to the gallery's close button and back, and Tab is the panel's while the gallery is open; the cards are sketches in SVG, not rendered pages (Q15); the section is hidden from a user who may not edit; a server refusal is shown in the server's English.
-- **Undo of a load is built as recommended, the user's pick pending** (K9a, §9 "In Layout mode" "Undo"; card of 2026-12-10). Its limits as built: the undo of a load onto several maps is one save a map, so a save refused part-way leaves the maps before it written back and the rest as loaded (the entry and the older steps of all of them are then dropped); a part is written back as the list held it just before the load, with no token of its own at that read, so a change another setter made to a part in that moment is taken as the state to go back to; and an older map is not made an older map again.
+- **Undo of a load onto one map: the user's pick** (K9a, §9 "In Layout mode" "Undo"; card of 2026-12-10, "Undo one map, ask before all courses"). Its limits as built: the undo of a load onto several maps is one save a map, so a save refused part-way leaves the maps before it written back and the rest as loaded (the entry and the older steps of all of them are then dropped); a part is written back as the list held it just before the load, with no token of its own at that read, so a change another setter made to a part in that moment is taken as the state to go back to; and an older map is not made an older map again.
 - **A part carries no token into a load** (K8b, K9a): only the shown map's token is sent. A part another setter changed between the editor's read and the load is written anyway (the template goes on top of their change with `add`; `replace` removes the objects they added). The editor reads the list inside the load's queue just before the send, so an undo of the load writes back what the part held then, their change included, and an older undo step of this client for that part is skipped (D6); a change that lands in the one round trip between that read and the server's lock is still bridged as this client's own (`course-editor.md` Pending "D6 edges"). On a venue box that read is the box's mirror of the cloud's maps (only writes are forwarded), so there the window is as wide as the mirror is behind: a part changed on the cloud since the box last mirrored it is linked as this client's own, and an undo of the load writes the mirror's older layout over that change.
 - **The summary is the editor's reading of the lists it has** (K9a): the maps a load will write, the paper changes and the shared objects that stay are worked out from `courseMap.list` and `pageObject.list` as last read, by the server's own functions. A list that is behind can name other maps than the server then writes; the result line says what the server did, and a paper change the editor did not see is refused by the server unconfirmed. Not said before the load: with `pageObject.list` not read yet the summary counts no shared objects that stay; a template with a frame or a margin changes those on every part, and the preview shows the shown map only; on a paper change the shared objects of the old paper that stop being drawn are counted only afterwards, by the Paper section's line (§3 "Left on another paper").
 - **The preview is not the print** (K9a): it is the page as the editor draws any page, with the template applied by the server's function. Not shown: a picture the event cannot draw is left out of the preview only once `graphics.list` has answered; a template with a margin and no frame keeps the map's frame on the same paper (`applyPageTemplate`, true of the load too; only a template made through the API is like that, a saved one always has both).
@@ -3520,7 +3522,6 @@ the line nor the link.
 - **The showcase shot `course-editor-layout`** shows Layout mode before K1 to K3; retaken at the next showcase run on the user's machine, at the latest K17.
 - **`maps=` seqs of setter sheets are not blocked** when controls are in no setter map (§8 "Controls added after generation"); only `?setter=1` is.
 - **With the Maps list hidden nothing in Layout mode says that controls are in no setter map** (K11, §8 "In the Maps list"): the warning moved into the list with the rest of the group. Export ▾ → Setter maps still refuses and names them, and Field mode still shows its line.
-- **Where *All controls* is made: built as recommended, the user's pick pending** (K11, §8; card of 2026-12-10): its entry is always in the list and the panel's button makes it. If the pick is a *Create* link on the entry's own line, that is a small change to `MapsList` and `NoSheetActions`.
 - **An old setter map of one course is not checked for controls added to its course** (K11, §8): it reports nothing and `setter=1` prints it as it is. Its info text says so. Until K11 it was flagged and blocked the export.
 - **No constraint stops a setter row with a course** (K11, §8): the API makes none and refuses every write of one, but a restore of an older backup, a venue box's sync from an older cloud, or a hand-written row can still hold one. It is then an old setter map.
 - **No browser test for some of K11's states**: a reader's view of the Setter maps group (entries and the warning without its button, no group without entries); the group held while a share is on its way (the gallery's hold is tested); a removed course's old setter map in *Other maps* (the list's unit test and the integration test cover the two halves); a refused Generate's error line.
