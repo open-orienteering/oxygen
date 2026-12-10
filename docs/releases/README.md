@@ -209,3 +209,4 @@ Every release follows the shared steps in [runbook.md](runbook.md). Each vector-
 | [slice-i.md](slice-i.md) | I and J: colour layers, course graphics | v0.9.0 |
 | [v0.10.0.md](v0.10.0.md) | Course climb (PR #254) and the full-review fixes | v0.10.0 |
 | [v0.10.1.md](v0.10.1.md) | Courses hidden until the day after the race (PR #283), sign-in loop and saved event list (PR #284) | v0.10.1 |
+| [v0.11.0.md](v0.11.0.md) | Mapterhorn height data (PR #295), control names on setter maps (PR #297), map-exchange part sheets (PR #301), editor fixes | v0.11.0 |
