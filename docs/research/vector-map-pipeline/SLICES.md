@@ -136,7 +136,6 @@ One list of maps as the only picker, one layout per map, templates as club page 
 | Id | Sub-slice | Status |
 |----|-----------|--------|
 | K15b | Courses page: a load onto the ticked courses (only if the user picks it) | review (PR 330; built as the cards recommend; not merged before the user picks) |
-| K17b | The club library's reading rule and the old links (as the user picks) | blocked: the user's picks |
 | K-gate | The user's check on the club's instance | manual |
 | K18 | Nothing reads the legacy columns (own release) | blocked: K-gate |
 | K-drop | The drop release | blocked: K18 |

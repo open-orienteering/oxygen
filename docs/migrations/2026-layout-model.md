@@ -149,16 +149,35 @@ old row itself stays in its table, read by nothing. No new old row can
 appear (nothing saves to the old library any more), so one run converts
 all there is. **It must have been run before the release that stops
 reading old templates that were never converted**: from then on such a
-row is not shown anywhere. Which release that is, is a question put to
-the project's owner and not answered; an image with K17a still reads
-them (`docs/course-layout.md` Pending, "The old club templates' reading
-rule").
+row is not shown anywhere. **That release is a later one, K18's**, the
+cleanup release that also stops reading the maps' old columns (the
+project owner's pick of 2026-12-10, "Keep reading it until a later
+cleanup"). The release that carries the flatten keeps the reading rule:
+an old template that is not converted yet is still listed and still
+loads there. So the conversion can be run with the flatten, as the
+steps below do, or at any time before K18's release, and no template
+is hidden by deploying this one (`docs/course-layout.md` Pending, "The
+old club templates' reading rule").
 
 ## The steps
 
 On Cloud Run the database is reached through jobs
 (`docs/ops/deploy-gcp-cloud-run.md`); locally the same commands run with
 `pnpm`.
+
+**The order of the releases** (the project owner's pick of 2026-12-10
+for the club's old templates; the maps' order is 11 §5's):
+
+1. *This release*, which carries the new layout model and the flatten:
+   deploy it and do the steps below, the club's conversion among them.
+   It still reads a map that was not flattened and an old club template
+   that was not converted.
+2. *A later release, K18's*: it stops reading the maps' old columns and
+   the club's old templates. Before it is deployed the preflight must
+   show `legacy: 0` for every event and `to_convert: 0` under
+   `club_old_templates` (step 7). Its own section is added to this
+   document with that row.
+3. *The drop* (K-drop), after that: the old tables and columns go.
 
 1. **Deploy the release** that carries K7 (K7a and K7b) and the flatten. Its migrations
    only add tables and columns. Deploy the cloud before any venue box is
@@ -353,6 +372,11 @@ from; a club graphic another template draws must stay).
 
 - The flatten is a manual step, run once right after the deploy (the
   steps above), before maps are made or edited.
+- The club's old templates that were never converted are still listed
+  and still load in this release. Convert them with the same command
+  (the steps above) before the later release that stops reading them
+  (K18's): from that release an old template that was not converted is
+  shown nowhere.
 - A new course's map and a new *All controls* map take the event's most
   common course layout (paper, scale, margin, frame, description block)
   and nothing else; a new setter map takes its margin and, where it is
