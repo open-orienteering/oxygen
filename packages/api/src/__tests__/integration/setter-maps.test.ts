@@ -15,7 +15,7 @@ import Fastify, { type FastifyInstance } from "fastify";
 import { PDFDocument } from "pdf-lib";
 import { afterAll, beforeAll, describe, expect, it } from "vitest";
 import { STANDARD_PRINT_SCALES, courseMapLayoutSchema, defaultTemplateSettings, getPaperDimensions, setterSheetPropsSchema, resolveSheet, sheetInputForMapRow, templateAutoKey } from "@oxygen/shared";
-import { registerCourseMapRoutes } from "../../course-maps/routes.js";
+import { registerCourseMapRoutes, selectPrintPages } from "../../course-maps/routes.js";
 import { createTestEvent, disconnect, type TestEventContext } from "../helpers/test-db.js";
 import { makeCaller } from "../helpers/caller.js";
 import { applyEventMap } from "../../event-map.js";
@@ -203,7 +203,7 @@ describe("setter maps (course-layout.md §8, F10)", () => {
     expect((await caller.courseMap.list()).filter((m) => m.kind === "course").every((m) => m.setter === null)).toBe(true);
   });
 
-  it("moveToSetter moves a control between two setter sheets of a scope; windows stay; undo moves it back", async () => {
+  it("moveToSetter moves a control between two of the event's setter maps; windows stay; undo moves it back", async () => {
     const [west, east] = await setterRows();
     const r = await caller.layout.moveToSetter({ controlId: 33, sheet: east.seq });
     expect(r.from).toBe(west.seq);
@@ -349,11 +349,11 @@ describe("setter maps (course-layout.md §8, F10)", () => {
 
   it("a control added after generation is flagged, blocks maps.pdf?setter=1, and layout.adoptToSetters puts it in the nearest group (CRS-002)", async () => {
     clearEventDocumentCaches();
-    const flagged = async (_scope: null) => (await caller.courseMap.list()).filter((m) => m.kind === "setter" && m.courseId === null);
-    expect((await flagged(null)).every((m) => m.validation.valid && m.setter?.unassigned.length === 0)).toBe(true);
+    const flagged = async () => (await caller.courseMap.list()).filter((m) => m.kind === "setter" && m.courseId === null);
+    expect((await flagged()).every((m) => m.validation.valid && m.setter?.unassigned.length === 0)).toBe(true);
 
     const added = await caller.control.create({ codes: "87", xpos: 52, ypos: 4 });
-    for (const m of await flagged(null)) {
+    for (const m of await flagged()) {
       expect(m.setter?.unassigned).toEqual([added.id]);
       expect(m.validation.valid).toBe(false);
       expect(m.validation.issues.map((i) => i.code)).toContain("setter_unassigned");
@@ -370,7 +370,7 @@ describe("setter maps (course-layout.md §8, F10)", () => {
     const row87 = await t.db.control.findFirstOrThrow({ where: { eventId: t.eventId, codes: "87" } });
     expect(groupOf(east)).toContain(row87.id);
     expect(groupOf(west)).not.toContain(row87.id);
-    for (const m of await flagged(null)) expect(m.setter?.unassigned).toEqual([]);
+    for (const m of await flagged()) expect(m.setter?.unassigned).toEqual([]);
     expect((await server.inject({ method: "GET", url: pdfUrl("?setter=1") })).statusCode).toBe(200);
     expect((await caller.layout.adoptToSetters({})).sheets).toEqual([]);
   }, 90_000);
@@ -423,7 +423,7 @@ describe("setter maps (course-layout.md §8, F10)", () => {
       expect((await caller.courseMap.resolveSheet({ seq: legacy.seq })).block.rows.map((r) => r.code)).toEqual(["31", "32"]);
     });
 
-    it("is printed by maps= and by setter=1, after the event's; courses= and the unfiltered export leave it out; it never blocks setter=1", async () => {
+    it("is printed by maps= and by setter=1, before the event's (§7's order: by course, the maps without one last); courses= and the unfiltered export leave it out; it never blocks setter=1", async () => {
       clearEventDocumentCaches();
       const pages = async (q: string) => {
         const res = await server.inject({ method: "GET", url: pdfUrl(q) });
@@ -433,6 +433,7 @@ describe("setter maps (course-layout.md §8, F10)", () => {
       expect(await pages(`?maps=${flat.seq},${legacy.seq}`)).toBe(2);
       // The two of the event and the two old ones; 88 is missing from the old ones only, which blocks nothing.
       expect(await pages("?setter=1")).toBe(4);
+      expect((await selectPrintPages(t.db, t.eventId, { setter: "1" })).map((p) => p.row.name)).toEqual(["Blå · Setter 1", "Blå · Setter 2", "Setter 1", "Setter 2"]);
       expect(await pages(`?courses=${course.seq}`)).toBe(1);
       expect(await pages("")).toBe(2);
     }, 90_000);
@@ -456,6 +457,7 @@ describe("setter maps (course-layout.md §8, F10)", () => {
           ["useEventSizes, a stale token", () => caller.courseMap.useEventSizes({ id: row.seq, baseVersion: "1" })],
           ["reorder", () => caller.courseMap.reorder({ courseId: course.seq, mapIds: [row.seq] })],
           ["loadTemplate", () => caller.layout.loadTemplate({ template: { source: "builtin", id: "a4-portrait" }, target: { map: row.seq }, mode: "add", changePaper: true })],
+          ["loadTemplate, a stale token", () => caller.layout.loadTemplate({ template: { source: "builtin", id: "a4-portrait" }, target: { map: row.seq, mapBaseVersion: "1" }, mode: "add", changePaper: true })],
           ["recalculateSheet", () => caller.layout.recalculateSheet({ sheet: row.seq })],
           // As the sheet moved to: 31 is in the event's west map and in the old row's group.
           ["moveToSetter", () => caller.layout.moveToSetter({ controlId: 31, sheet: row.seq })],
@@ -478,6 +480,12 @@ describe("setter maps (course-layout.md §8, F10)", () => {
     it("Add to nearest and Generate leave it as it is: the event's setter maps are the ones replaced", async () => {
       const before = [await asStored(flat.id), await asStored(legacy.id)];
       expect((await caller.layout.adoptToSetters({})).sheets).toEqual([]);
+      // With a control missing from the event's setter maps (and from the old rows' groups): the event's take it.
+      const c89 = await t.db.control.create({ data: { eventId: t.eventId, codes: "89", xpos: -57, ypos: -3 } });
+      const [west] = await setterRows();
+      expect((await caller.layout.adoptToSetters({})).sheets.map((x) => [x.seq, x.added])).toEqual([[west.seq, [89]]]);
+      expect(groupOf((await setterRows())[0])).toContain(c89.id);
+      expect([await asStored(flat.id), await asStored(legacy.id)]).toEqual(before);
       const was = (await setterRows()).map((r) => r.seq);
       const made = await caller.layout.setterMaps({ groups: 2 });
       expect(made.sheets.map((x) => x.seq).some((seq) => was.includes(seq))).toBe(false);
@@ -516,4 +524,13 @@ describe("setter maps (course-layout.md §8, F10)", () => {
     expect(res.statusCode).toBe(400);
     expect(res.json().error).toMatch(/No setter maps/);
   });
+
+  it("two first Generates at once run one after the other: the lock holds while the event has no setter map (K11 review)", async () => {
+    expect(await t.db.courseMap.count({ where: { eventId: t.eventId, kind: "setter" } })).toBe(0);
+    const made = await Promise.all([caller.layout.setterMaps({ groups: 2 }), caller.layout.setterMaps({ groups: 2 })]);
+    const rows = await setterRows();
+    expect(rows.map((r) => r.name)).toEqual(["Setter 1", "Setter 2"]);
+    // The rows left are those of the Generate that ran second, whole.
+    expect(made.map((m) => m.sheets.map((x) => x.seq))).toContainEqual(rows.map((r) => r.seq));
+  }, 90_000);
 });

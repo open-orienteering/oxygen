@@ -491,7 +491,7 @@ export async function ensureAllControlsSheet(
 
 // ─── Setter maps and the recalculation (docs/course-layout.md §6, §8; F10) ──
 
-/** `groups` of `layout.setterMaps`: at most this many setter maps per scope. */
+/** `groups` of `layout.setterMaps`: at most this many setter maps of an event. */
 export const MAX_SETTER_GROUPS = 20;
 
 type SiteRow = { id: string; seq: number; codes: string; xpos: number; ypos: number };
@@ -514,10 +514,14 @@ async function setterEventSites(db: Db, eventId: bigint): Promise<SiteRow[]> {
 }
 
 /**
- * The event's setter rows (`course_id` NULL) locked in seq order: one generator or mover at a time over them,
- * and two of them never lock the rows crosswise. An old setter map of one course is not one of them.
+ * One generator or mover at a time over the event's setter maps. First the event's own lock (a transaction's
+ * advisory lock, released at commit or rollback): it holds while the event has no setter row, so two first
+ * Generates run one after the other, and whoever waited reads the rows the other wrote. Then the event's setter
+ * rows (`course_id` NULL) in seq order, which the writers of one row wait for (`saveLayout`, `update`). An old
+ * setter map of one course is not one of them.
  */
 async function lockEventSetterRows(db: Db, eventId: bigint): Promise<void> {
+  await db.$executeRaw`SELECT pg_advisory_xact_lock(hashtext(${`setter-maps:${eventId}`}))`;
   await db.$queryRaw`SELECT "id" FROM "oxygen"."course_maps" WHERE "event_id" = ${eventId} AND "kind" = 'setter' AND "course_id" IS NULL ORDER BY "seq" FOR UPDATE`;
 }
 
