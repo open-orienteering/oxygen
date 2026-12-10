@@ -2880,12 +2880,13 @@ mode's (*Save as template* above; *New* and *Edit on a map* are K10b).
   the window gets the focus again and after each write of the page. It
   is never stored in the browser.
 - **One group per paper** that has a template
-  (`libraryGroupsOf`, `lib/template-library.ts`), in the gallery's
-  paper order (A4 first, then A3, A5, custom sizes; portrait before
-  landscape). In a group: the club's rows in the list's order, an old
-  club template tagged *old*, then the built-ins under *Oxygen*, named
-  in the user's language. The grouping is the page's; the gallery in
-  Layout mode groups by the shown map's paper first.
+  (`libraryGroupsOf`, `lib/template-library.ts`): A4 first, then A3,
+  A5 and custom sizes by size, portrait before landscape. In a group:
+  the club's rows in the list's order, an old club template tagged
+  *old* (beside the club's row of the same name when there is one,
+  else after the club's rows), then the built-ins under *Oxygen*,
+  named in the user's language. The grouping is the page's; the gallery
+  in Layout mode groups by the shown map's paper first.
 - **A card** is `TemplateCard`, the gallery's sketch
   (`library-template-card`, `data-ref`, `aria-pressed`). Picking one
   shows it larger in a panel docked beside the cards
