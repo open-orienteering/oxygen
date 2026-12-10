@@ -55,6 +55,13 @@ export interface TemplateLoadArgs {
    * why) or not sent because the page is held by a share or a load in flight (the form keeps the name).
    */
   save: (name: string) => Promise<{ saved: TemplateSaved } | { taken: true } | undefined>;
+  /**
+   * A club template's edit session (K10b, §9 "Editing a template on a map"): the gallery opens by itself once per
+   * page load, on the first map that takes a template, with that template's card picked (nothing is written);
+   * its card does not offer *Use on all courses* (the map would be left without objects of its own, and a save
+   * back would then empty the template); `onLoaded` hears the maps a load of it wrote.
+   */
+  edit?: { id: string; onLoaded: (maps: readonly number[]) => void } | null;
 }
 
 export interface TemplateLoad {
@@ -121,13 +128,30 @@ export function useTemplateLoad(a: TemplateLoadArgs): TemplateLoad {
   /** *Save as template*'s form, and what the last save stored; both the shown map's. */
   const [saveForm, setSaveForm] = useState<(SaveForm & { key: string }) | null>(null);
   const [savedLine, setSavedLine] = useState<(Omit<SavedResult, "venue"> & { key: string }) | null>(null);
+  // The session's one opening of the gallery (K10b): once the first map that takes a template has its page.
+  // Kept with the map it was made on and the gallery as it was opened, to know that opening while it is untouched.
+  const [editOpened, setEditOpened] = useState<{ seq: number | null; gallery: Gallery } | null>(null);
+  const editId = a.edit?.id ?? null;
+  if (editId !== null && !editOpened && a.enabled && a.stored && !gallery) {
+    const opened: Gallery = { key: a.pageKey, ...CLOSED, picked: { source: "club", id: editId }, other: true };
+    setEditOpened({ seq: a.sheetSeq, gallery: opened });
+    setGallery(opened);
+  }
   const g = a.enabled && gallery && gallery.key === a.pageKey ? gallery : null;
   const open = g !== null;
   const busy = sending !== null;
   const form = a.enabled && saveForm && saveForm.key === a.pageKey ? saveForm : null;
   // Another map, or no map to load onto: the gallery and what the last load said go (state adjusted while rendering,
   // so coming back to the map does not find the gallery open again).
-  if (gallery && (!a.enabled || gallery.key !== a.pageKey)) setGallery(null);
+  if (gallery && (!a.enabled || gallery.key !== a.pageKey)) {
+    // The session's own opening, not yet touched, on the same map under a key that changed (a course with
+    // variations names its variant once the course is read): it is that map's still, and the one opening is not spent.
+    if (a.enabled && editOpened && gallery === editOpened.gallery && a.sheetSeq === editOpened.seq) {
+      const moved: Gallery = { ...gallery, key: a.pageKey };
+      setEditOpened({ seq: editOpened.seq, gallery: moved });
+      setGallery(moved);
+    } else setGallery(null);
+  }
   if (result && result.key !== a.pageKey) setResult(null);
   if (saveForm && (!a.enabled || saveForm.key !== a.pageKey)) setSaveForm(null);
   if (savedLine && savedLine.key !== a.pageKey) setSavedLine(null);
@@ -149,7 +173,10 @@ export function useTemplateLoad(a: TemplateLoadArgs): TemplateLoad {
   // ─── Onto all courses (K9b) ───
   const shownRow = useMemo(() => (sheetSeq === null ? null : maps?.find((m) => m.seq === sheetSeq) ?? null), [maps, sheetSeq]);
   /** Offered on a course's own map, for a template of the page's paper (another paper's would leave this very map out). */
-  const offersAll = !!pickedItem && !!shownRow && shownRow.kind === "course" && !shownRow.class && shownRow.courseId !== null && pickedItem.paper === storedPaper;
+  const isEdited = (ref: TemplateRef) => editId !== null && ref.source === "club" && ref.id === editId;
+  const offersAll = !!pickedItem && !!shownRow && shownRow.kind === "course" && !shownRow.class && shownRow.courseId !== null && pickedItem.paper === storedPaper
+    // Not for the template a session edits (K10b): its objects would become shared rows, which a save back leaves out.
+    && !isEdited(pickedItem.ref);
   const target: "map" | "all" = g && g.target === "all" && offersAll ? "all" : "map";
   const { courses } = a;
   const all = useMemo(() => {
@@ -195,6 +222,7 @@ export function useTemplateLoad(a: TemplateLoadArgs): TemplateLoad {
 
   const patch = useCallback((next: Partial<Gallery>) => setGallery((was) => (was ? { ...was, ...next } : was)), []);
   const { pageKey, load } = a;
+  const onEditLoaded = a.edit?.onLoaded;
   const send = useCallback(async (item: ClubTemplateItem, how: "add" | "replace", parts: readonly number[], changePaper: boolean) => {
     if (!stored) return;
     // The page the load leaves, with ids of its own: shown until the page has read the stored one.
@@ -209,9 +237,10 @@ export function useTemplateLoad(a: TemplateLoadArgs): TemplateLoad {
     // Not loaded as far as this page knows: the card stays picked and the confirm starts over.
     if (!res) { patch({ armed: null }); return; }
     setResult({ key: pageKey, of: res, ...resultOf(res, "map", templateName(item, t)) });
+    if (editId !== null && item.ref.source === "club" && item.ref.id === editId) onEditLoaded?.(res.maps.map((m) => m.id));
     focusOn("opener");
     setGallery(null);
-  }, [stored, graphicIds, pageKey, load, patch, t, focusOn]);
+  }, [stored, graphicIds, pageKey, load, patch, t, focusOn, editId, onEditLoaded]);
 
   /** The lists a load onto all courses is summed up from, read again: what it will write is said from what is stored now. */
   const readLists = useCallback(() => {

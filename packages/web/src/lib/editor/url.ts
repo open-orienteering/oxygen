@@ -17,7 +17,10 @@
  * - `sheet=<seq>` — Layout mode's shown map (the sheet of its Maps-list
  *   entry). `template=<seq>` opened a template in Layout mode (gone with
  *   K7a: a map owns its layout): an old link opens Layout mode's default
- *   and the param is dropped.
+ *   and the param is dropped;
+ * - `editTemplate=<uuid>` — the club template a Layout session edits on
+ *   a map (K10b, docs/course-layout.md §9 "Editing a template on a
+ *   map"): written with `mode=layout` only, never on a phone.
  *
  * `control=<id>` is an inbound link only (the Controls page): it is read
  * once and dropped from the next write. The tool, the selection and the
@@ -40,9 +43,12 @@ export interface EditorUrlState {
   variantKey: string | null;
   /** Layout mode's sheet; null outside Layout or when Layout shows its default. */
   layout: { sheet: number } | null;
+  /** The club template (its uuid) a Layout session edits on a map (K10b); absent or null: none. */
+  editTemplate?: string | null;
 }
 
 export interface ParsedEditorUrl extends EditorUrlState {
+  editTemplate: string | null;
   /** The inbound control link (`control=<id>`), never written back. */
   control: number | null;
   /** The params whose value was dropped (their names). */
@@ -58,7 +64,10 @@ export interface ParsedEditorUrl extends EditorUrlState {
  * Every query param the editor owns; others are left as they are. `class` was Class view's (gone with K14) and
  * `template` Layout mode's template (gone with K7a): still owned, so an old link's is dropped.
  */
-export const EDITOR_URL_PARAMS = ["course", "mode", "view", "class", "variant", "sheet", "template", "control"] as const;
+export const EDITOR_URL_PARAMS = ["course", "mode", "view", "class", "variant", "sheet", "template", "editTemplate", "control"] as const;
+
+/** A club template's id (`club_page_templates.id`), lower case as the server writes it. */
+const UUID = /^[0-9a-f]{8}-[0-9a-f]{4}-[0-9a-f]{4}-[0-9a-f]{4}-[0-9a-f]{12}$/;
 
 const MODES: readonly EditorMode[] = ["course", "layout", "field", "map"];
 const VIEWS: readonly EditorView[] = ["course", "all", "variant", "all-variations"];
@@ -124,8 +133,12 @@ export function parseEditorUrl(search: URLSearchParams | string): ParsedEditorUr
   } else if (sheet !== null) invalid.push("sheet");
   // An old template link (`mode=layout&template=<seq>`, K7a): Layout mode's default, the param dropped.
   if (q.get("template") !== null) invalid.push("template");
+  // A template's edit session (K10b): a uuid, in Layout mode only.
+  const rawEdit = q.get("editTemplate")?.toLowerCase() ?? null;
+  const editTemplate = rawEdit !== null && mode === "layout" && UUID.test(rawEdit) ? rawEdit : null;
+  if (rawEdit !== null && editTemplate === null) invalid.push("editTemplate");
 
-  return { course, mode, view, variantKey, layout, control, invalid, layoutAllControls: mode === "layout" && view === "all" && layout === null };
+  return { course, mode, view, variantKey, layout, editTemplate, control, invalid, layoutAllControls: mode === "layout" && view === "all" && layout === null };
 }
 
 /** How the page writes: on a phone Course mode is not the default; a variant key that is the first is (F8). */
@@ -151,6 +164,7 @@ export function editorSearchFor(s: EditorUrlState, keep?: URLSearchParams | stri
     q.set("variant", s.variantKey);
   }
   if (s.mode === "layout" && s.layout) q.set("sheet", String(s.layout.sheet));
+  if (s.mode === "layout" && s.editTemplate && !opts.phone) q.set("editTemplate", s.editTemplate);
   if (keep !== undefined) {
     const other = typeof keep === "string" ? new URLSearchParams(keep) : keep;
     for (const [k, v] of other) if (!(EDITOR_URL_PARAMS as readonly string[]).includes(k)) q.append(k, v);

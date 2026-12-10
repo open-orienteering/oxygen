@@ -483,6 +483,11 @@ export function EditorPage() {
   // The URL's hydration (below, "The URL"): its state is here because Layout picks a link's sheet only once the course is taken.
   const [hydration, setHydration] = useState<"course" | "view" | "control" | "done">("course");
   const pickCourse = useCallback((id: number) => dispatch({ type: "select-course", id }), []);
+  // A club template's edit session (K10b, docs/course-layout.md §9 "Editing a template on a map"): the page's
+  // while the editor is open, whatever mode is shown; the URL carries it with `mode=layout` only, and a phone
+  // has no Layout mode. *Done* ends it.
+  const [editTemplate, setEditTemplate] = useState<string | null>(() => (isMobile ? null : inbound.editTemplate));
+  const endTemplateEdit = useCallback(() => setEditTemplate(null), []);
   const layoutMode = useLayoutMode({
     enabled: state.mode === "layout",
     nameId: nameId ?? "",
@@ -498,6 +503,8 @@ export function EditorPage() {
     forget: dropEntries,
     writes,
     client,
+    editTemplate,
+    onEditDone: endTemplateEdit,
     notify: layoutNotify,
     viewCentre: viewCentreMm,
   });
@@ -2700,6 +2707,7 @@ export function EditorPage() {
     // Variant view's key; in Layout the drawn variant (omitted when it is the first, F8).
     variantKey: state.view === "variant" ? state.variantKey : state.variantKey !== null && sheetVariant === state.variantKey ? state.variantKey : null,
     layout: state.mode === "layout" ? layoutMode.shown : null,
+    editTemplate,
   };
   const search = hydration === "done" ? editorSearchFor(urlState, searchParams, { phone: isMobile, firstVariant: variantKeys[0] ?? null }) : null;
   useEffect(() => {
@@ -3248,7 +3256,7 @@ export function EditorPage() {
       {/* The session's "series exhausted" line showed in every mode's strip before K3: the panel keeps it. */}
       {showExhausted && <span data-testid="series-exhausted" className="px-2.5 py-1 border-b border-slate-100 text-[11px] text-amber-700">{tc("seriesExhausted")}</span>}
       {errorLine}
-      <Inspector docked>{layoutMode.graphics}{layoutMode.inspector}</Inspector>
+      <Inspector docked>{layoutMode.editSession}{layoutMode.graphics}{layoutMode.inspector}</Inspector>
     </aside>
   ) : undefined;
   const leftDock = docked ? (

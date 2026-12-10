@@ -53,6 +53,7 @@ link restores them (`lib/editor/url.ts`: `parseEditorUrl`,
 | `class` | never written. It was Class view's class with `view=class` (gone with K14, `course-layout.md` §6): an old link opens Course view of its course, and `view` and `class` leave the URL | — |
 | `variant` | Variant view's key, with `view=variant`; in Layout the variant drawn when it is not the first (F8) | the first variant |
 | `sheet` | Layout's shown map (its sheet's seq; absent while the shown Maps-list entry has no sheet), with `mode=layout`. `template` was Layout's open template until K7a: it is read as an invalid param now and never written (`course-layout.md` §4) | — |
+| `editTemplate` | a club page template's uuid, with `mode=layout`: Layout's edit session of that template (K10b, `course-layout.md` §9 "Editing a template on a map"). Written after `sheet` while the session lasts; never on a phone | no session |
 | `control` | inbound only: the Controls page's pencil (`?control=<id>`, the control's id) | — |
 
 - **Written by `replace`, never `push`** (answer 1): every change of
@@ -100,8 +101,11 @@ link restores them (`lib/editor/url.ts`: `parseEditorUrl`,
 - **An invalid param falls back to its default and leaves the URL**: a
   value of the wrong shape (`mode=bogus`, `course=abc`), a course,
   variant or sheet that is not the event's (a deleted
-  course selects none), a `sheet` outside Layout, and the two params of
+  course selects none), a `sheet` or an `editTemplate` outside Layout,
+  an `editTemplate` that is not a uuid, and the two params of
   retired views wherever they stand: `class` (K14) and `template` (K7a).
+  An `editTemplate` that names no template of the club is kept: the
+  session's section says the template is gone.
   Nothing reports it.
 - **Mode.** The URL's `mode` wins on every device; with no `mode` a phone
   opens Field (§10), the desktop Course (`initialModeFor`). `mode=field`

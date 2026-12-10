@@ -14,9 +14,11 @@ import type { EditorCheck } from "../../lib/editor/checks";
 /**
  * `info` (K3, docs/course-layout.md §2 "The rail and the panel"): the section's explanation, behind a button of its
  * own beside the title, closed until asked for and not remembered. The button opens a collapsed section with it.
+ * `whole` (K10b): a short section that is never squeezed by a long one under it (the edit session above the gallery):
+ * it keeps its height and the others share what is left.
  */
-export function InspectorSection({ title, testId, defaultOpen = true, children, aside, info }: {
-  title: string; testId: string; defaultOpen?: boolean; children: ReactNode; aside?: ReactNode; info?: ReactNode;
+export function InspectorSection({ title, testId, defaultOpen = true, children, aside, info, whole = false }: {
+  title: string; testId: string; defaultOpen?: boolean; children: ReactNode; aside?: ReactNode; info?: ReactNode; whole?: boolean;
 }) {
   const { t } = useTranslation("editor");
   const [open, setOpen] = useState(defaultOpen);
@@ -24,7 +26,7 @@ export function InspectorSection({ title, testId, defaultOpen = true, children, 
   const infoId = useId();
   const told = open && about;
   return (
-    <section data-testid={testId} data-open={open ? "true" : "false"} className="border-b border-slate-100 last:border-b-0 min-h-0 flex flex-col">
+    <section data-testid={testId} data-open={open ? "true" : "false"} className={`border-b border-slate-100 last:border-b-0 flex flex-col ${whole ? "shrink-0" : "min-h-0"}`}>
       <div className="shrink-0 flex items-stretch">
         <button type="button" onClick={() => setOpen((v) => !v)} data-testid={`${testId}-toggle`}
           className="min-w-0 flex-1 flex items-center gap-2 px-2.5 py-1.5 text-left text-slate-600 hover:bg-slate-50 cursor-pointer">

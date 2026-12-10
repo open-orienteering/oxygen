@@ -584,10 +584,11 @@ Event-scoped tRPC routers:
   upload (base64, ≤ 16 MiB, prepared as in Data model), saveToClub,
   delete
 - `pageObject` — the shared page objects (K5a; below)
-- `layout.saveAsTemplate { map, name, replace? }` and
+- `layout.saveAsTemplate { map, name, replace?, own? }` and
   `layout.loadTemplate { template, target, mode, changePaper? }` (K8b) —
-  a map's page saved as a club page template, and a template copied
-  into one map or onto every course; a load gives each map it writes
+  a map's page saved as a club page template (`own`, K10b: its own
+  objects only, what an edit session's *Save back* stores), and a
+  template copied into one map or onto every course; a load gives each map it writes
   its own layout ([`course-layout.md`](course-layout.md) §9)
 - `clubTemplate` — the club's page template library (K8a). Not
   event-scoped, listed here with the layout routers: `list`, `create`,

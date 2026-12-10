@@ -1,9 +1,12 @@
 import { describe, expect, it } from "vitest";
 import type { ClubTemplateItem, PageTemplate, TemplateRef } from "@oxygen/shared";
 import {
+  NEW_TEMPLATE_PAPERS,
+  blankTemplateOf,
   builtinNameKey,
   clubGraphicThumbUrl,
   copyNameOf,
+  eventChoicesOf,
   isNameTaken,
   libraryGroupsOf,
   libraryOffers,
@@ -55,9 +58,9 @@ describe("the library's groups (K10a)", () => {
 describe("what the page offers on a card (K10a)", () => {
   const offers = (ref: TemplateRef) => libraryOffers(ref);
   it("renames a club row only, deletes a club row or an old template, duplicates everything", () => {
-    expect(offers({ source: "club", id: "0190a000-0000-7000-8000-000000000001" })).toEqual({ rename: true, duplicate: true, remove: true });
-    expect(offers({ source: "legacy", id: "7" })).toEqual({ rename: false, duplicate: true, remove: true });
-    expect(offers({ source: "builtin", id: "a4-portrait" })).toEqual({ rename: false, duplicate: true, remove: false });
+    expect(offers({ source: "club", id: "0190a000-0000-7000-8000-000000000001" })).toEqual({ rename: true, duplicate: true, remove: true, edit: true });
+    expect(offers({ source: "legacy", id: "7" })).toEqual({ rename: false, duplicate: true, remove: true, edit: false });
+    expect(offers({ source: "builtin", id: "a4-portrait" })).toEqual({ rename: false, duplicate: true, remove: false, edit: false });
   });
 });
 
@@ -121,5 +124,38 @@ describe("the names shared with Layout mode's gallery", () => {
     expect(isNameTaken({ data: { code: "CONFLICT" } })).toBe(true);
     expect(isNameTaken({ data: { code: "NOT_FOUND" } })).toBe(false);
     expect(isNameTaken(new Error("x"))).toBe(false);
+  });
+});
+
+describe("a new template and the event it is edited on (K10b)", () => {
+  it("edits a club row only on a map: a built-in or an old template is duplicated first", () => {
+    expect(libraryOffers({ source: "club", id: "0190a000-0000-7000-8000-000000000001" }).edit).toBe(true);
+    expect(libraryOffers({ source: "legacy", id: "7" }).edit).toBe(false);
+    expect(libraryOffers({ source: "builtin", id: "a3-landscape" }).edit).toBe(false);
+  });
+
+  it("starts blank: the paper and its orientation, no object, and nothing placed", () => {
+    expect(NEW_TEMPLATE_PAPERS).toEqual(["A4", "A3", "A5"]);
+    expect(blankTemplateOf("A3", "landscape")).toEqual({ paper: "A3", orientation: "landscape", objects: [] });
+    expect(Object.keys(blankTemplateOf("A4", "portrait")).sort()).toEqual(["objects", "orientation", "paper"]);
+  });
+
+  const event = (nameId: string, date: string) => ({ nameId, name: nameId.toUpperCase(), date });
+  it("lists every event newest first and starts on the next one to come", () => {
+    const choices = eventChoicesOf([event("spring", "2026-04-12"), event("lusse", "2026-12-13"), event("far", "2027-05-01"), event("old", "2025-09-01")], "2026-12-10");
+    expect(choices.events.map((e) => e.nameId)).toEqual(["far", "lusse", "spring", "old"]);
+    expect(choices.initial).toBe("lusse");
+  });
+
+  it("counts an event of today as to come, and starts on the latest one when none is to come", () => {
+    expect(eventChoicesOf([event("a", "2026-12-10"), event("b", "2026-12-24")], "2026-12-10").initial).toBe("a");
+    expect(eventChoicesOf([event("a", "2026-01-10"), event("b", "2026-06-24")], "2026-12-10").initial).toBe("b");
+  });
+
+  it("reads a date with a time by its day, keeps the list's order among events of one day, and has no first pick without events", () => {
+    const choices = eventChoicesOf([event("x", "2026-12-13T09:00:00.000Z"), event("y", "2026-12-13"), event("z", "2026-12-12")], "2026-12-13");
+    expect(choices.events.map((e) => e.nameId)).toEqual(["x", "y", "z"]);
+    expect(choices.initial).toBe("x");
+    expect(eventChoicesOf([], "2026-12-10")).toEqual({ events: [], initial: null });
   });
 });

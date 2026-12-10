@@ -1398,6 +1398,17 @@ describe("EditorWrites: a map saved as a template (docs/course-layout.md §9 \"I
     expect(w.versions.get("sheet", 3)).toBe("10");
   });
 
+  it("a save back (K10b): the template to store over and `own` go out as given, with no token noted; an ordinary save names neither", async () => {
+    const f = fakeClient();
+    const w = new EditorWrites(f.client);
+    w.versions.seed("sheet", 3, "10");
+    f.ok(saved);
+    const { rows } = await w.collect(() => w.saveAsTemplate({ map: 3, name: "Night", replace: "018f0000-0000-7000-8000-000000000001", own: true }, []));
+    expect(f.calls).toEqual([{ proc: "saveAsTemplate", input: { map: 3, name: "Night", replace: "018f0000-0000-7000-8000-000000000001", own: true } }]);
+    expect(rows).toEqual([]);
+    expect(w.versions.get("sheet", 3)).toBe("10");
+  });
+
   it("waits behind a save of the map and a write of a shared row it draws: the template holds what they stored", async () => {
     const f = fakeClient();
     const w = new EditorWrites(f.client);
