@@ -28,6 +28,8 @@ import {
   rowForVariant,
   setterControlIds,
   pageObjectInScope,
+  leftOnAnotherPaper,
+  type MapOnPaper,
   sharedObjectsOfMapRow,
   sharedWindowCentre,
   sheetForMapRow,
@@ -428,3 +430,65 @@ describe("shared page objects: scope, paper, order (K5a; course-layout.md §3, c
   });
 });
 
+describe("shared page objects left on another paper (K7c, Q12)", () => {
+  type Obj = { id: string; scope: StoredPageObject["scope"]; paper: string };
+  const A4 = "A4-portrait", A3 = "A3-portrait";
+  const obj = (id: string, scope: Obj["scope"], paper = A4): Obj => ({ id, scope, paper });
+  const course = (courseId: string, paper: string | null, over: Partial<MapOnPaper> = {}): MapOnPaper => ({ kind: "course", courseId, classId: null, paper, ...over });
+  const ids = (found: Obj[]) => found.map((o) => o.id);
+
+  it("an object that names the map, lies on another paper and is drawn by no map is left behind", () => {
+    const blue = course("blue", A3);
+    const o = obj("logo", { courses: ["blue"] });
+    expect(ids(leftOnAnotherPaper([o], blue, [blue]))).toEqual(["logo"]);
+    // Also for all courses, when no course's map is on the old paper any more.
+    expect(ids(leftOnAnotherPaper([obj("all", { courses: "all" })], blue, [blue, course("red", A3)]))).toEqual(["all"]);
+  });
+
+  it("not when another map in its scope still prints on the old paper: moving it would take it off that map", () => {
+    const blue = course("blue", A3), red = course("red", A4);
+    expect(leftOnAnotherPaper([obj("both", { courses: ["blue", "red"] }), obj("all", { courses: "all" })], blue, [blue, red])).toEqual([]);
+    // A map on the old paper that the scope does not name holds nothing.
+    expect(ids(leftOnAnotherPaper([obj("mine", { courses: ["blue"] })], blue, [blue, red]))).toEqual(["mine"]);
+  });
+
+  it("not an object on the map's own paper, and not one whose scope does not name the map", () => {
+    const blue = course("blue", A3);
+    expect(leftOnAnotherPaper([obj("here", { courses: ["blue"] }, A3), obj("other", { courses: ["red"] })], blue, [blue])).toEqual([]);
+  });
+
+  it("a class's map and a setter map of one course hold no object; All controls and the event's setter maps do, by their flags", () => {
+    const blue = course("blue", A3);
+    const o = obj("logo", { courses: ["blue"], allControls: true, setter: true });
+    const classMap = course("blue", A4, { classId: "class-1" });
+    const courseSetter: MapOnPaper = { kind: "setter", courseId: "blue", classId: null, paper: A4 };
+    expect(ids(leftOnAnotherPaper([o], blue, [blue, classMap, courseSetter]))).toEqual(["logo"]);
+    const all: MapOnPaper = { kind: "all_controls", courseId: null, classId: null, paper: A4 };
+    const setter: MapOnPaper = { kind: "setter", courseId: null, classId: null, paper: A4 };
+    expect(leftOnAnotherPaper([o], blue, [blue, all])).toEqual([]);
+    expect(leftOnAnotherPaper([o], blue, [blue, setter])).toEqual([]);
+    // The flags name those maps, so the offer is theirs too: All controls turned, the object's course gone.
+    const turned = { ...all, paper: A3 };
+    expect(ids(leftOnAnotherPaper([obj("flag", { courses: [], allControls: true })], turned, [turned, course("blue", A4)]))).toEqual(["flag"]);
+    expect(leftOnAnotherPaper([obj("flag", { courses: [], allControls: true })], blue, [blue])).toEqual([]);
+  });
+
+  it("a map without a paper (it cannot be read) holds nothing and is offered nothing", () => {
+    const blue = course("blue", A3);
+    const o = obj("logo", { courses: ["blue", "red"] });
+    expect(ids(leftOnAnotherPaper([o], blue, [blue, course("red", null)]))).toEqual(["logo"]);
+    expect(leftOnAnotherPaper([o], course("blue", null), [])).toEqual([]);
+  });
+
+  it("reads public ids as it reads uuids, a custom paper by its key, and keeps the order given", () => {
+    const custom = "custom200x300-portrait";
+    const one: MapOnPaper<number> = { kind: "course", courseId: 1, classId: null, paper: custom };
+    const two: MapOnPaper<number> = { kind: "course", courseId: 2, classId: null, paper: "custom200x301-portrait" };
+    const objects = [
+      { id: 3, scope: { courses: [1] }, paper: "custom200x301-portrait" },
+      { id: 1, scope: { courses: [1, 2] }, paper: "custom200x301-portrait" },
+      { id: 2, scope: { courses: "all" as const }, paper: A4 },
+    ];
+    expect(leftOnAnotherPaper(objects, one, [one, two]).map((o) => o.id)).toEqual([3, 2]);
+  });
+});

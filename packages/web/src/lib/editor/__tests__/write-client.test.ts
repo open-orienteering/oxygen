@@ -31,6 +31,8 @@ function fakeClient() {
       remove: { mutate: vi.fn(respond("pageRemove")) },
       share: { mutate: vi.fn(respond("pageShare")) },
       unshare: { mutate: vi.fn(respond("pageUnshare")) },
+      moveToPaper: { mutate: vi.fn(respond("pageMove")) },
+      moveBack: { mutate: vi.fn(respond("pageMoveBack")) },
     },
     mapPatch: {
       applyChange: { mutate: vi.fn(respond("patchApply")) },
@@ -918,3 +920,128 @@ describe("EditorWrites: share and unshare (docs/course-layout.md §3 \"Drawn wit
   });
 });
 
+
+describe("EditorWrites: shared page objects moved to a map's paper (docs/course-layout.md §3 \"Left on another paper\", K7c)", () => {
+  const deferred = <T,>() => { let resolve!: (v: T) => void; const p = new Promise<T>((r) => { resolve = r; }); return { p, resolve }; };
+  const scope = { courses: "all" as const };
+  const row = (id: number, version: string, paper = "A4-landscape") => ({ id, version, z: id, paper, scope, object: { id: `o${id}` } });
+  const moved = (...rows: [number, string][]) => ({ moved: rows.map(([id, version]) => ({ object: row(id, version), from: "A4-portrait" })) });
+
+  it("one write names every row with its token, in ascending order, behind the sheet's writes; each reply token is this client's own", async () => {
+    const f = fakeClient();
+    const w = new EditorWrites(f.client);
+    w.versions.seed("sheet", 3, "10");
+    w.versions.seed("pageObject", 9, "90");
+    w.versions.seed("pageObject", 7, "70");
+    const held = deferred<{ version: string }>();
+    const save = w.writeRow("sheet", 3, () => held.p);
+    const move = w.collect(() => w.movePageObjects(3, [9, 7, 9]));
+    await Promise.resolve();
+    await Promise.resolve();
+    // The paper change is still in flight: the server reads the map's paper, so the move waits for it.
+    expect(f.calls).toEqual([]);
+    held.resolve({ version: "11" });
+    await save;
+    f.ok(moved([7, "71"], [9, "91"]));
+    const { value, rows } = await move;
+    expect(f.calls).toEqual([{ proc: "pageMove", input: { map: 3, objects: [{ id: 7, baseVersion: "70" }, { id: 9, baseVersion: "90" }] } }]);
+    expect(value.moved.map((m) => [m.object.id, m.from])).toEqual([[7, "A4-portrait"], [9, "A4-portrait"]]);
+    expect(rows.filter((r) => r.kind === "pageObject")).toEqual([{ kind: "pageObject", id: 7, version: "71" }, { kind: "pageObject", id: 9, version: "91" }]);
+    // The map's row is not written: its token is the paper change's.
+    expect(w.versions.get("sheet", 3)).toBe("11");
+    expect(w.stillMine("pageObject", 7, "70")).toBe(true);
+    expect(w.versions.get("pageObject", 9)).toBe("91");
+  });
+
+  it("an edit of a row asked for while the move is in flight waits for it and goes on the move's token", async () => {
+    const f = fakeClient();
+    const w = new EditorWrites(f.client);
+    w.versions.seed("pageObject", 7, "70");
+    w.versions.seed("pageObject", 9, "90");
+    const held = deferred<unknown>();
+    f.ok(held.p);
+    f.ok({ id: 9, version: "92" });
+    const move = w.movePageObjects(3, [7, 9]);
+    for (let i = 0; i < 10 && f.calls.length === 0; i++) await Promise.resolve();
+    expect(f.calls.map((c) => c.proc)).toEqual(["pageMove"]);
+    const edit = w.updatePageObject({ id: 9, z: 4 });
+    for (let i = 0; i < 10; i++) await Promise.resolve();
+    expect(f.calls.map((c) => c.proc)).toEqual(["pageMove"]);
+    held.resolve(moved([7, "71"], [9, "91"]));
+    await move;
+    await edit;
+    expect(f.calls[1]).toMatchObject({ proc: "pageUpdate", input: { id: 9, baseVersion: "91" } });
+  });
+
+  it("the way back sends each row's paper and token and does not wait for the sheet", async () => {
+    const f = fakeClient();
+    const w = new EditorWrites(f.client);
+    w.versions.seed("pageObject", 7, "71");
+    w.versions.seed("pageObject", 9, "91");
+    const held = deferred<{ version: string }>();
+    const save = w.writeRow("sheet", 3, () => held.p);
+    f.ok({ moved: [{ object: row(7, "72", "A4-portrait"), from: "A4-landscape" }, { object: row(9, "92", "A3-portrait"), from: "A4-landscape" }] });
+    const back = await w.movePageObjectsBack([{ id: 9, paper: "A3-portrait" }, { id: 7, paper: "A4-portrait" }]);
+    expect(f.calls).toEqual([{ proc: "pageMoveBack", input: { objects: [{ id: 7, baseVersion: "71", paper: "A4-portrait" }, { id: 9, baseVersion: "91", paper: "A3-portrait" }] } }]);
+    expect(back.moved).toHaveLength(2);
+    expect(w.stillMine("pageObject", 9, "91")).toBe(true);
+    held.resolve({ version: "11" });
+    await save;
+  });
+
+  it("a stale token of one row is a refresh of that row, never re-sent, and no token is noted", async () => {
+    const f = fakeClient();
+    const w = new EditorWrites(f.client);
+    w.versions.seed("pageObject", 7, "70");
+    w.versions.seed("pageObject", 9, "90");
+    f.fail(conflictError({ kind: "pageObject", id: 9, version: "95", current: null, differing: null }));
+    const refused = await w.movePageObjects(3, [7, 9]).catch((e: unknown) => e);
+    expect(refused).toBeInstanceOf(EditorConflict);
+    expect(refused).toMatchObject({ kind: "pageObject", id: 9, decision: { kind: "refresh" } });
+    expect(f.calls).toHaveLength(1);
+    expect(w.versions.get("pageObject", 9)).toBe("95");
+    expect(w.versions.get("pageObject", 7)).toBe("70");
+  });
+
+  it("the undo goes on this client's own chain; a row changed elsewhere since skips it before or at the write (D6)", async () => {
+    const f = fakeClient();
+    const w = new EditorWrites(f.client);
+    w.versions.seed("pageObject", 7, "70");
+    w.versions.seed("pageObject", 9, "90");
+    f.ok(moved([7, "71"], [9, "91"]));
+    const { rows } = await w.collect(() => w.movePageObjects(3, [7, 9]));
+    const from = [{ id: 7, paper: "A4-portrait" }, { id: 9, paper: "A4-portrait" }];
+
+    // Undo, then redo: both on the own chain, the entry's rows renewed each time.
+    f.ok({ moved: [{ object: row(7, "72", "A4-portrait"), from: "A4-landscape" }, { object: row(9, "92", "A4-portrait"), from: "A4-landscape" }] });
+    const undone = await w.guarded(rows, () => w.movePageObjectsBack(from));
+    expect(f.calls[1]).toMatchObject({ proc: "pageMoveBack", input: { objects: [{ id: 7, baseVersion: "71" }, { id: 9, baseVersion: "91" }] } });
+    expect(undone).toEqual([{ kind: "pageObject", id: 7, version: "72" }, { kind: "pageObject", id: 9, version: "92" }]);
+    f.ok(moved([7, "73"], [9, "93"]));
+    const redone = await w.guarded(undone, () => w.movePageObjects(3, [7, 9]));
+    expect(f.calls[2]).toMatchObject({ proc: "pageMove", input: { objects: [{ id: 7, baseVersion: "72" }, { id: 9, baseVersion: "92" }] } });
+
+    // Somebody else's change no read has shown yet: the server refuses, the undo is skipped.
+    f.fail(conflictError({ kind: "pageObject", id: 9, version: "150", current: null, differing: null }));
+    const atWrite = await w.guarded(redone, () => w.movePageObjectsBack(from)).catch((e: unknown) => e);
+    expect(atWrite).toBeInstanceOf(UndoSkipped);
+    expect(atWrite).toMatchObject({ kind: "pageObject", id: 9 });
+    // Known from a read: nothing is sent.
+    const before = await w.guarded(redone, () => w.movePageObjectsBack(from)).catch((e: unknown) => e);
+    expect(before).toBeInstanceOf(UndoSkipped);
+    expect(f.calls).toHaveLength(4);
+  });
+
+  it("a row an undone delete made again is moved as the row it is now", async () => {
+    const f = fakeClient();
+    const w = new EditorWrites(f.client);
+    w.versions.seed("pageObject", 5, "10");
+    f.ok({ id: 5 });
+    await w.removePageObject(5);
+    f.ok({ id: 9, version: "20" });
+    await w.remakePageObject(5, { map: 3, object: { id: "a" } as never, scope });
+    f.ok(moved([9, "21"]));
+    await w.movePageObjects(3, [5]);
+    expect(f.calls.at(-1)).toEqual({ proc: "pageMove", input: { map: 3, objects: [{ id: 9, baseVersion: "20" }] } });
+  });
+});

@@ -136,7 +136,8 @@ whole document, nothing inherited:
   circle, line or number differs from the default; another purple alone
   does not count). A
   client never sends it (`courseMapLayoutInputSchema`, the stored shape
-  without the key); the server carries it from write to write.
+  without the key); the server carries it from write to write, until
+  `courseMap.useEventSizes` drops it (K7c, `course-layout.md` §10).
 - Not in it: the window centre (`window_center`), the name, the part
   (`section_index`), and `props`. *Show names* of a flat setter map is
   `props.controlNames` (`setterSheetPropsSchema`), since a flat row has
@@ -182,7 +183,9 @@ whole document, nothing inherited:
   (`course-layout.md` §6 "A new map's layout"); `autoSheets` also
   stores the layout of an older part 1 when it adds a part, and of an
   older map that has no template; *Recalculate* stores an older
-  all-controls or setter map's. No procedure makes a legacy row any
+  all-controls or setter map's; and *Use the event's sizes* (K7c,
+  `courseMap.useEventSizes`) stores an older map's layout without its
+  template's sizes. No procedure makes a legacy row any
   more: one is a row from before K7b's release.
 - **Off the cloud** (K4b) the column goes wherever the row goes, as it
   is: the venue checkout and the lease-time refresh carry it verbatim
@@ -274,7 +277,8 @@ of its own, not a copy in each map. Two values say where it is drawn:
   classes. A flag is `true` or absent, never `false`; an empty course
   list without flags is a parked object, drawn nowhere. Course ids are
   uuids in the row and seqs on the wire.
-- `paper` is the paper the object was placed on, as a key: size and
+- `paper` is the paper the object is on (the one it was placed on,
+  until `pageObject.moveToPaper` moves it, K7c), as a key: size and
   orientation, a custom size in whole millimetres (`paperKeyOf`,
   `paperKeySchema`: `A4-portrait`, `custom210x297-portrait`). It is
   `templateAutoKey` without the scale. A map draws a shared object only
@@ -357,6 +361,12 @@ Tests (K6a, the one-snapshot read): `integration/page-objects.test.ts`
 (a print job racing a share and an unshare) and
 `integration/page-objects-read.test.ts` (`courseMap.list` and
 `courseMap.resolveSheet` the same).
+
+Tests (K7c): `packages/shared/src/__tests__/sheet-rows.test.ts` "shared
+page objects left on another paper"; `integration/page-objects.test.ts`
+"moveToPaper and moveBack" and "moveToPaper waits for a writer on a
+row…"; `integration/event-overprint.test.ts` "courseMap.useEventSizes";
+`venueForwarder.test.ts` and `map-refresh.test.ts` (the three new paths).
 
 `Class` carries the print override, retired in K14 (`course-layout.md`
 §6: nothing writes it, and it is read only for a class printed on a
@@ -550,8 +560,12 @@ Event-scoped tRPC routers:
   object ids, the source made flat first when it is a legacy row;
   answers `{ seq, version, source: { id, version } }`;
   `course-layout.md` §6 "A second layout of a course");
-  `update`, `saveLayout` and `reorder` refuse an old class row
-  (`PRECONDITION_FAILED`, `course-layout.md` §6 "Old class rows"); `saveLayout`, `update` and `addLayout` take an optional `baseVersion` (a stale
+  `useEventSizes { id, baseVersion? }` (K7c: stores the map's layout
+  without its own overprint sizes, an older map's as its own layout;
+  refused for a map that has none; answers `{ ok, version }`;
+  `course-layout.md` §10 "Which sizes a map draws");
+  `update`, `saveLayout`, `useEventSizes` and `reorder` refuse an old class row
+  (`PRECONDITION_FAILED`, `course-layout.md` §6 "Old class rows"); `saveLayout`, `update`, `addLayout` and `useEventSizes` take an optional `baseVersion` (a stale
   one is `CONFLICT` with the row now; omitted, last writer wins) and
   answer the new `version`. `list`, `get`, `resolveSheet`'s `sheet` and
   the `current` row of a version conflict carry `layout` (the map's own
@@ -587,10 +601,12 @@ token as a decimal string.
 | Procedure | Input | Does |
 |---|---|---|
 | `list` | | the event's shared objects in draw order (`z`, then the row id) |
-| `create` | `{ map, object, scope, z? }` | a new row on the paper of the map `map` (its seq): the server takes the paper key from the map, a client never writes one. Without `z` the object goes on top of the event's shared objects (highest `z` + 1) |
-| `update` | `{ id, baseVersion?, object?, scope?, z? }` | replaces what is sent; the paper is fixed |
+| `create` | `{ map, object, scope, z? }` | a new row on the paper of the map `map` (its seq): the server takes the paper key from the map, a client does not send one (only `moveBack` does, K7c). Without `z` the object goes on top of the event's shared objects (highest `z` + 1) |
+| `update` | `{ id, baseVersion?, object?, scope?, z? }` | replaces what is sent; it cannot change the paper (`moveToPaper` does, K7c) |
 | `remove` | `{ id, baseVersion? }` | deletes the row; answers `{ id }` |
 | `share` | `{ map, objectId, scope, mapBaseVersion? }` | moves the map's own object `objectId` into the table, on the map's paper and on top (highest `z` + 1); answers `{ object, map: { id, version } }` with the map's new token ([`course-layout.md`](course-layout.md) §3 "Share and unshare") |
+| `moveToPaper` | `{ map, objects: [{ id, baseVersion? }] }` (1 to 500 distinct ids) | K7c: puts the named objects on the paper of the map `map`, when each is left on another paper for it ([`course-layout.md`](course-layout.md) §3 "Left on another paper": the map's scope names it, it is on another paper, no map of the event in its scope is on that paper). Only `paper` and the token of each row change; the map row is locked and read, not written. All or nothing. Answers `{ moved: [{ object, from }] }` in draw order, `from` the paper key each was on |
+| `moveBack` | `{ objects: [{ id, baseVersion?, paper }] }` | K7c, the undo of `moveToPaper`: each row on the paper key given, one transaction, the same answer. The one input that carries a paper key |
 | `unshare` | `{ id, baseVersion?, map, mapBaseVersion? }` | deletes the row and puts its body first among the own objects of the map `map`, which must draw it; answers `{ id, objectId, map: { id, version } }`, `objectId` being the body's id on the map (a new one when the map already used it) |
 
 - `object` is a layout object (`courseMapObjectSchema`); anything else,
@@ -603,6 +619,20 @@ token as a decimal string.
   class's map, a setter map of one course) and on a legacy map without
   a template are `PRECONDITION_FAILED`; an unknown map or object is
   `NOT_FOUND`.
+- `create`, `share`, `unshare` and `moveToPaper` on a map whose stored
+  values do not read are `PRECONDITION_FAILED` (it has no paper; K7c,
+  they threw before).
+- `moveToPaper` (K7c) on a map that never draws shared objects and on
+  a legacy map without a template is `PRECONDITION_FAILED` too, as is a
+  named object that is not left on another paper for the map (the
+  message names the object and why: on the map's paper already, not
+  drawn with the map, or the map that still draws it); an id named twice
+  is `BAD_REQUEST` (also for `moveBack`, whose `paper` must be a paper
+  key of at most 40 characters and which checks nothing else: it is the
+  undo). A stale `baseVersion` of any named row is that row's `CONFLICT`
+  and nothing is written. The map row is locked first, then the named
+  rows in ascending seq by one statement, read under their locks. Both
+  run in a transaction of up to 60 s and answer `TIMEOUT` past it.
 - `share` of an object of a legacy row's template is
   `PRECONDITION_FAILED` (the object is the template's); an `objectId`
   the map does not have is `NOT_FOUND`. `unshare` onto a map that does

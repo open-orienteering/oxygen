@@ -105,6 +105,10 @@ describe("shouldForwardToCloud", () => {
     ["courseObject", "update", "list"],
     // The page objects several maps share (K5b).
     ["pageObject", "share", "list"],
+    // The two Paper actions (K7c).
+    ["courseMap", "useEventSizes", "list"],
+    ["pageObject", "moveToPaper", "list"],
+    ["pageObject", "moveBack", "list"],
     // The club's page templates (K8a): the box has no library of its own, the list is the box's (built-ins).
     ["clubTemplate", "create", "list"],
   ])("forwards %s.%s and serves %s locally (G18, map-storage.md §7.2)", (router, mutation, query) => {

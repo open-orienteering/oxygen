@@ -9,8 +9,8 @@ import { expect, test, type Page, type Route } from "@playwright/test";
 import { reseed } from "./helpers/reseed";
 import { cleanup, editorReady, nameIdOf, openEditor, select, toolShapes, trpcCall } from "./helpers/editor";
 import { desktopOnly, entryOfSheet, rootCourses, twoControlCourse } from "./helpers/course-editor-spec";
-import { trpcProcedures, waitForTrpc } from "./helpers/trpc";
-import { insertTemplate, dropTemplate } from "./helpers/legacy-map";
+import { refuseAsOfflineBox, trpcProcedures, waitForTrpc } from "./helpers/trpc";
+import { insertLegacySheet, insertTemplate, dropTemplate } from "./helpers/legacy-map";
 
 test.beforeAll(reseed);
 
@@ -199,6 +199,133 @@ test.describe("K13: the event's overprint sizes", () => {
       expect((await trpcCall<{ overprint: unknown }>("course.getOverprint", undefined, false)).overprint).toEqual({});
     } finally {
       await cleanup("course.setOverprint", { overprint: {} });
+    }
+  });
+
+  // K7c (docs/course-layout.md §10 "Which sizes a map draws", "Where it is set").
+  test("Use the event's sizes: after a confirm a map with its own layout and an older map drop their own sizes, on screen and in print; it is not an undo step", async ({ page }) => {
+    test.setTimeout(180_000);
+    await openEditor(page);
+    const nameId = nameIdOf(page);
+    const [course] = await rootCourses();
+    const own = await templateOf("K7c own", 3);
+    const made: number[] = [];
+    const EVENT = { circle: 2, line: 1.5, number: 1 };
+    type Row = { seq: number; layout: { appearance?: unknown } | null; templateId: string | null; overrides: unknown; objects: unknown };
+    const rowOf = async (seq: number) => (await trpcCall<Row[]>("courseMap.list", undefined, false)).find((m) => m.seq === seq)!;
+    const open = async (sheet: number) => {
+      await page.goto(`/${nameId}/course-editor?course=${course.id}&mode=layout&sheet=${sheet}`);
+      await editorReady(page);
+      await expect(page.getByTestId("editor-layout-scope")).toHaveAttribute("data-sheet", String(sheet), { timeout: 30_000 });
+    };
+    const line = page.getByTestId("editor-layout-own-sizes");
+    const button = page.getByTestId("editor-layout-use-event-sizes");
+    try {
+      const flat = (await trpcCall<{ seq: number }>("courseMap.create", { kind: "course", courseId: course.id, templateId: own.seq, overrides: {}, objects: [], name: "K7c own layout" })).seq;
+      made.push(flat);
+      const older = (await insertLegacySheet({ courseId: course.id, templateId: own.seq, name: "K7c older map" })).seq;
+      made.push(older);
+      await trpcCall("course.setOverprint", { overprint: { circle: 2, line: 1.5 } });
+
+      // A map with its own layout: the line, the button under it, and what it means behind Paper's info.
+      await open(flat);
+      await expect(line).toContainText("circle 120 %");
+      await expect(button).toBeVisible();
+      await expect(page.getByTestId("editor-layout-own-sizes-info")).toHaveCount(0);
+      await page.getByTestId("editor-layout-sheet-info").click();
+      await expect(page.getByTestId("editor-layout-own-sizes-info")).toBeVisible();
+      await page.getByTestId("editor-layout-sheet-info").click();
+
+      // An earlier step of the map, to be undone after the action: the margin from 3 to 7 mm.
+      const margin = page.getByTestId("editor-layout-margin");
+      await expect(margin).toHaveValue("3");
+      const widened = waitForTrpc(page, "courseMap.saveLayout");
+      await margin.fill("7");
+      await margin.press("Enter");
+      await widened;
+
+      // It asks first: dismissed, nothing is sent and nothing changes.
+      const sent: string[] = [];
+      page.on("request", (r) => { if (r.method() === "POST") sent.push(...trpcProcedures(r.url())); });
+      page.once("dialog", (d) => void d.dismiss());
+      await button.click();
+      await expect(line).toContainText("circle 120 %");
+      expect(sent).not.toContain("courseMap.useEventSizes");
+      expect((await rowOf(flat)).layout?.appearance).toBeDefined();
+
+      // Confirmed: one write; the line and the button go, and the page and the print draw the event's sizes.
+      page.once("dialog", (d) => void d.accept());
+      await Promise.all([waitForTrpc(page, "courseMap.useEventSizes"), button.click()]);
+      await expect(line).toHaveCount(0, { timeout: 15_000 });
+      await expect(button).toHaveCount(0);
+      await expect.poll(() => layoutSizes(page), { timeout: 15_000 }).toEqual(EVENT);
+      expect(await printedSizes(page, nameId, flat)).toEqual(EVENT);
+      expect((await rowOf(flat)).layout).not.toHaveProperty("appearance");
+      expect(sent.filter((p) => p === "courseMap.useEventSizes")).toHaveLength(1);
+
+      // Not an undo step, and the step before it still goes through: Ctrl+Z undoes the margin, on the token the
+      // action answered, and the sizes stay the event's (a layout save does not write them).
+      const before = sent.length;
+      await page.getByTestId("editor-layout-scope").click();
+      const narrowed = waitForTrpc(page, "courseMap.saveLayout");
+      await page.keyboard.press("Control+z");
+      await narrowed;
+      await expect(margin).toHaveValue("3");
+      expect(sent.slice(before).filter((p) => p.startsWith("courseMap.") && p !== "courseMap.resolveSheet" && p !== "courseMap.list")).toEqual(["courseMap.saveLayout"]);
+      await expect(page.getByTestId("editor-error")).toHaveCount(0);
+      const after = await rowOf(flat);
+      expect(after.layout).not.toHaveProperty("appearance");
+      expect((after.layout as { printMarginMm?: number }).printMarginMm).toBe(3);
+      expect(await printedSizes(page, nameId, flat)).toEqual(EVENT);
+      await expect(line).toHaveCount(0);
+
+      // An older map: the same button makes it the map's own layout without the sizes; its older columns stay.
+      await open(older);
+      await expect(page.getByTestId("editor-layout-scope")).toHaveAttribute("data-own", "false");
+      await expect(line).toContainText("circle 120 %");
+      const was = await rowOf(older);
+      expect(was.layout).toBeNull();
+      page.once("dialog", (d) => void d.accept());
+      await Promise.all([waitForTrpc(page, "courseMap.useEventSizes"), button.click()]);
+      await expect(line).toHaveCount(0, { timeout: 15_000 });
+      await expect(page.getByTestId("editor-layout-scope")).toHaveAttribute("data-own", "true", { timeout: 15_000 });
+      await expect.poll(() => layoutSizes(page), { timeout: 15_000 }).toEqual(EVENT);
+      expect(await printedSizes(page, nameId, older)).toEqual(EVENT);
+      const now = await rowOf(older);
+      expect(now.layout).not.toBeNull();
+      expect(now.layout).not.toHaveProperty("appearance");
+      expect([now.templateId, now.overrides, now.objects]).toEqual([was.templateId, was.overrides, was.objects]);
+    } finally {
+      await cleanup("course.setOverprint", { overprint: {} });
+      for (const seq of made) await cleanup("courseMap.delete", { id: seq });
+      await dropTemplate(own.seq);
+    }
+  });
+
+  test("Use the event's sizes refused because the cloud cannot be reached shows the error and changes nothing", async ({ page }) => {
+    test.setTimeout(120_000);
+    await openEditor(page);
+    const nameId = nameIdOf(page);
+    const [course] = await rootCourses();
+    const own = await templateOf("K7c offline", 3);
+    let sheet: number | null = null;
+    try {
+      sheet = (await trpcCall<{ seq: number }>("courseMap.create", { kind: "course", courseId: course.id, templateId: own.seq, overrides: {}, objects: [], name: "K7c offline" })).seq;
+      await page.goto(`/${nameId}/course-editor?course=${course.id}&mode=layout&sheet=${sheet}`);
+      await editorReady(page);
+      await expect(page.getByTestId("editor-layout-own-sizes")).toContainText("circle 120 %", { timeout: 30_000 });
+      const pattern = await refuseAsOfflineBox(page, "courseMap.useEventSizes");
+      page.once("dialog", (d) => void d.accept());
+      await page.getByTestId("editor-layout-use-event-sizes").click();
+      await expect(page.getByTestId("editor-error")).toContainText("connectivity to the cloud", { timeout: 15_000 });
+      await expect(page.getByTestId("editor-layout-own-sizes")).toContainText("circle 120 %");
+      await expect(page.getByTestId("editor-layout-use-event-sizes")).toBeVisible();
+      await page.unroute(pattern);
+      const kept = (await printedSizes(page, nameId, sheet)) as { circle: number };
+      expect(kept.circle).toBeCloseTo(1.2, 9);
+    } finally {
+      if (sheet !== null) await cleanup("courseMap.delete", { id: sheet });
+      await dropTemplate(own.seq);
     }
   });
 });

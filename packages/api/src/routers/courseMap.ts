@@ -10,6 +10,7 @@ import {
   isFrozenMapRow,
   layoutSourceOfRow,
   legacyAppearanceOf,
+  legacySizesOf,
   mapTemplateSettingsSchema,
   setterSheetPropsSchema,
   validateCourseMap,
@@ -977,6 +978,48 @@ export const courseMapRouter = router({
           },
         });
         return { seq: made.seq, version: made.version.toString(), source: { id: map.seq, version: sourceVersion.toString() } };
+      });
+    }),
+
+  /**
+   * *Use the event's sizes* (K7c; docs/course-layout.md §10 "Which sizes a map draws"): a map that keeps
+   * overprint sizes of its own (a flat row's `layout.appearance`, an older map's template sizes) stores its
+   * layout without them, and draws the event's from then on. The whole `appearance` goes, its purple too (it
+   * never prints). An older map becomes the map's own layout by this write (`writeFlatLayout`): its
+   * `template_id`, `overrides` and `objects` are not written, and its window centre stays as it is. A map
+   * without sizes of its own is refused and not written. Not an undo entry: nothing writes a map's own sizes.
+   */
+  useEventSizes: coursesEditProcedure
+    .input(z.object({
+      id: z.number().int().positive(),
+      /** The map's `version` the client acts on; omitted: the row as it is. */
+      baseVersion: baseVersionSchema.optional(),
+    }))
+    .mutation(async ({ ctx, input }) => {
+      const map = await ctx.db.courseMap.findFirst({ where: { eventId: ctx.event.id, seq: input.id }, select: { id: true, seq: true } });
+      if (!map) notFound();
+      return ctx.db.$transaction(async (tx) => {
+        const rows = await tx.$queryRaw<{ version: bigint }[]>`
+          SELECT "version" FROM "oxygen"."course_maps" WHERE "id" = ${map.id}::uuid FOR UPDATE`;
+        const row = await tx.courseMap.findUniqueOrThrow({ where: { id: map.id }, include: { template: true } });
+        if (isFrozenMapRow(row)) throw frozenRow();
+        const now = rows[0]?.version ?? row.version;
+        if (input.baseVersion !== undefined && now !== BigInt(input.baseVersion)) {
+          const { template: _t, ...plain } = row;
+          throw versionConflict({ kind: "sheet", id: map.seq, version: now.toString(), current: parseMap(plain), differing: null });
+        }
+        // The anchor rule (K4a): a row keeps a template until the legacy columns go.
+        if (!row.template) throw new TRPCError({ code: "PRECONDITION_FAILED", message: "No map template is assigned" });
+        const read = readRowLayoutOrWhy(row);
+        if (typeof read !== "object") throw new TRPCError({ code: "PRECONDITION_FAILED", message: "No map template is assigned" });
+        if ("unreadable" in read) throw new TRPCError({ code: "PRECONDITION_FAILED", message: `The map's layout cannot be read: ${read.unreadable}` });
+        const { appearance, ...layout } = read.layout;
+        // Another purple alone is not a size of its own (`legacySizesOf`): the map draws the event's sizes already.
+        if (!appearance || !legacySizesOf(appearance)) {
+          throw new TRPCError({ code: "PRECONDITION_FAILED", message: `Map "${row.name}" has no overprint sizes of its own: it draws the event's` });
+        }
+        const version = await writeFlatLayout(tx, row, layout);
+        return { ok: true as const, version: version.toString() };
       });
     }),
 

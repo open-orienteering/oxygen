@@ -148,7 +148,7 @@ export interface StoredPageObject {
   seq: number;
   object: CourseMapObject;
   scope: PageObjectScope<string>;
-  /** `paperKeyOf` of the paper it was placed on. */
+  /** `paperKeyOf` of the paper it is on: the one it was placed on, until `pageObject.moveToPaper` moves it (K7c). */
   paper: string;
   z: number;
   version: bigint;
@@ -170,6 +170,34 @@ export function pageObjectInScope<Id extends string | number = string>(
   if (row.kind === "all_controls") return scope.allControls === true;
   if (row.kind === "setter") return scope.setter === true && row.courseId === null;
   return false;
+}
+
+/** A map as the left-behind rule reads it: what a scope names it by, and the paper it prints on (`paperKeyOf`); null for a map that cannot be read. */
+export interface MapOnPaper<Id extends string | number = string> {
+  kind: string;
+  courseId?: Id | null;
+  classId?: string | number | null;
+  paper: string | null;
+}
+
+/**
+ * The shared page objects left behind for `map` (slice K, K7c; research 11 §7 Q12; docs/course-layout.md §3
+ * "Shared page objects"): their scope names the map, they lie on another paper than the map prints on, and
+ * **no map of the event draws them**, that is, none of `maps` is in their scope on their paper. Such an object
+ * prints nowhere, so it can be moved to the map's paper without taking it off any page. One that another map
+ * still draws on the old paper is not left behind: moving it would take it off that map. `maps` are the event's
+ * maps (`map` may be among them, as it prints now); a class's map, a setter map of one course and a map without
+ * a paper never hold an object (`pageObjectInScope`). Kept in the order given.
+ */
+export function leftOnAnotherPaper<Id extends string | number, O extends { scope: PageObjectScope<Id>; paper: string }>(
+  objects: readonly O[],
+  map: MapOnPaper<Id>,
+  maps: readonly MapOnPaper<Id>[],
+): O[] {
+  if (map.paper === null) return [];
+  return objects.filter(
+    (o) => o.paper !== map.paper && pageObjectInScope(o.scope, map) && !maps.some((m) => m.paper === o.paper && pageObjectInScope(o.scope, m)),
+  );
 }
 
 /** The shared page objects a map with this paper draws: in scope, on the same paper, by `z` then `id`. */

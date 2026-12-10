@@ -8,7 +8,7 @@
  * map's: another map's cached read from before a write must not bring the old body back.
  */
 
-import { pageObjectInScope, paperKeyOf, type CourseMapObject, type PageObjectScope, type SharedPageObject } from "@oxygen/shared";
+import { leftOnAnotherPaper, pageObjectInScope, paperKeyOf, type CourseMapObject, type PageObjectScope, type SharedPageObject } from "@oxygen/shared";
 
 export interface SharedOverlay {
   /** The newest reply of this client per row (seq). */
@@ -18,8 +18,9 @@ export interface SharedOverlay {
   /** Rows this client removed. */
   removed: ReadonlySet<number>;
   /**
-   * Rows this client made (an undone delete): the page they were made on and when (ms). Shown there until a read
-   * taken after that has answered: that read has the row, or somebody deleted it since.
+   * Rows this client made (an undone delete) or moved to a page's paper (K7c): the page that was on and when
+   * (ms). Shown there until a read taken after that has answered: that read has the row, or somebody deleted it
+   * (or moved it away) since.
    */
   added: ReadonlyMap<number, { page: string; at: number }>;
 }
@@ -35,8 +36,11 @@ const newer = (a: string, b: string) => BigInt(a) > BigInt(b);
  * gesture's body over its row. A read from after a row was made is believed: a row it lacks was deleted by
  * somebody else. A row keeps its confirmed token under a pending body: that is the token the body was built on.
  * `map`: the shown map; a row whose scope (as this client last wrote it) no longer names it is not shown.
+ * `paper`: the page's paper as the snapshot has it (K7c); a row on another paper (as this client last wrote it, or
+ * as the read has it while the page's own paper change is ahead of the read) is not shown: no map draws a shared
+ * object of another paper (§3 "Left on another paper").
  */
-export function sharedShown(read: readonly SharedPageObject[], overlay: SharedOverlay, pageKey: string, readAt = 0, map?: ScopeMap): SharedPageObject[] {
+export function sharedShown(read: readonly SharedPageObject[], overlay: SharedOverlay, pageKey: string, readAt = 0, map?: ScopeMap, paper?: string): SharedPageObject[] {
   const have = new Set(read.map((r) => r.id));
   const rows = read.map((r) => {
     const mine = overlay.rows.get(r.id);
@@ -52,6 +56,7 @@ export function sharedShown(read: readonly SharedPageObject[], overlay: SharedOv
     if (overlay.removed.has(r.id)) return [];
     // This client's own scope change took the map out (K6b): the row leaves the page before the read says so.
     if (map && !pageObjectInScope(r.scope, map)) return [];
+    if (paper !== undefined && r.paper !== paper) return [];
     const p = overlay.pending.get(r.id);
     return [p ? { ...r, object: p.object } : r];
   });
@@ -85,6 +90,15 @@ export function withRemoved(o: SharedOverlay, id: number): SharedOverlay {
 /** A row this client made on page `pageKey` (`pageObject.create`'s reply), at `at` (ms). */
 export function withAdded(o: SharedOverlay, row: SharedPageObject, pageKey: string, at: number): SharedOverlay {
   return { ...withReply(o, row), added: new Map(o.added).set(row.id, { page: pageKey, at }) };
+}
+
+/** The event's shared rows (`pageObject.list`) as this client last wrote them: each replaced by its newer reply, without the removed ones. */
+export function sharedListed(list: readonly SharedPageObject[], overlay: SharedOverlay): SharedPageObject[] {
+  return list.flatMap((r) => {
+    if (overlay.removed.has(r.id)) return [];
+    const mine = overlay.rows.get(r.id);
+    return [mine && newer(mine.version, r.version) ? mine : r];
+  });
 }
 
 /** A page's paper as a layout names it (`paperKeyOf`'s input). */
@@ -138,6 +152,19 @@ export interface ScopeMap {
   kind: string;
   courseId: number | null;
   classId?: number | null;
+}
+
+/**
+ * The shared objects *Move to this paper* offers on the shown map (docs/course-layout.md §3 "Left on another
+ * paper", K7c), by the rule the server checks each of them with (`leftOnAnotherPaper`): its scope names the map,
+ * it is on another paper, and no map of the event in its scope is on that paper. `listed`: the event's rows
+ * (`sharedListed`). The shown map counts at the page's paper (`shown.paper`, the snapshot's: a paper change may be
+ * ahead of the list), the others at the list's; a map with nothing to print on holds no object.
+ */
+export function movableToPaper(listed: readonly SharedPageObject[], shown: { seq: number; map: ScopeMap; paper: string }, rows: readonly DrawnOnRow[]): SharedPageObject[] {
+  const here = { ...shown.map, paper: shown.paper };
+  const others = rows.filter((r) => r.seq !== shown.seq).map((r) => ({ kind: r.kind, courseId: r.courseId, classId: r.class?.seq ?? null, paper: r.resolved ? paperKeyOf(r.resolved.document) : null }));
+  return leftOnAnotherPaper(listed, here, [here, ...others]);
 }
 
 type Scope = PageObjectScope<number>;

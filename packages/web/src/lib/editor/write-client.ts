@@ -64,6 +64,14 @@ export interface PageObjectUnshared {
   map: { id: number; version: string };
 }
 
+/**
+ * `pageObject.moveToPaper` and `pageObject.moveBack` (docs/course-layout.md §3 "Left on another paper", K7c): the
+ * rows as stored after the move, in draw order, each with the paper it was on.
+ */
+export interface PageObjectsMoved {
+  moved: { object: SharedPageObject; from: string }[];
+}
+
 /** A new shared page object (`pageObject.create`, docs/course-maps.md "Shared page objects"): on the paper of `map`, on top unless `z` says. */
 export interface PageObjectCreateInput {
   map: number;
@@ -145,6 +153,8 @@ export interface EditorClient {
     remove: { mutate(input: { id: number; baseVersion?: string }): Promise<unknown> };
     share: { mutate(input: PageObjectShareInput & { mapBaseVersion?: string }): Promise<PageObjectShared> };
     unshare: { mutate(input: PageObjectUnshareInput & { baseVersion?: string; mapBaseVersion?: string }): Promise<PageObjectUnshared> };
+    moveToPaper: { mutate(input: { map: number; objects: { id: number; baseVersion?: string }[] }): Promise<PageObjectsMoved> };
+    moveBack: { mutate(input: { objects: { id: number; baseVersion?: string; paper: string }[] }): Promise<PageObjectsMoved> };
   };
   /** Map mode's corrections (docs/course-editor.md §13; docs/map-patches.md §3.2). */
   mapPatch?: {
@@ -830,6 +840,45 @@ export class EditorWrites {
       this.ties.push({ object: id, sheet: input.map });
       return res;
     }));
+  }
+
+  /** Runs `op` in every row's queue at once (`serialRow`), entered in ascending id order so two such writes never wait on each other. */
+  private serialRows<T>(kind: VersionedKind, ids: readonly number[], op: () => Promise<T>): Promise<T> {
+    return ids.reduceRight<() => Promise<T>>((inner, id) => () => this.serialRow(kind, id, inner), op)();
+  }
+
+  /** One write of several shared rows, each on its own token; every reply token is this client's own. A stale one refuses the whole write (`movedElsewhere`). */
+  private async sendMove<I extends { id: number }>(rows: readonly I[], send: (objects: (I & { baseVersion?: string })[]) => Promise<PageObjectsMoved>): Promise<PageObjectsMoved> {
+    const sent = rows.map((r) => ({ ...r, baseVersion: this.baseFor("pageObject", r.id, undefined) }));
+    let res: PageObjectsMoved;
+    try {
+      res = await send(sent);
+    } catch (e) {
+      this.movedElsewhere(e);
+    }
+    const bases = new Map(sent.map((r) => [r.id, r.baseVersion]));
+    for (const m of res.moved) this.noteOwn("pageObject", m.object.id, bases.get(m.object.id), m.object.version);
+    return res;
+  }
+
+  /**
+   * `pageObject.moveToPaper` (docs/course-layout.md §3 "Left on another paper", K7c): the named shared objects go
+   * to the paper of `map`. One write for all of them, each row on its token (as they are now: a row deleted and made
+   * again is the new row). The server reads the map's paper, so the write is queued behind the sheet's writes (a
+   * paper change still in flight is stored first), and in each row's queue. The map's row is not written: no sheet
+   * token is sent or noted.
+   */
+  movePageObjects(map: number, rows: readonly number[]): Promise<PageObjectsMoved> {
+    const ids = [...new Set(rows.map((r) => this.rowNow("pageObject", r)))].sort((a, b) => a - b);
+    return this.serialRow("sheet", map, () => this.serialRows("pageObject", ids, () =>
+      this.sendMove(ids.map((id) => ({ id })), (objects) => this.pageObjects().moveToPaper.mutate({ map, objects }))));
+  }
+
+  /** `pageObject.moveBack`: a move undone, each row back on the paper it was on. Queued in each row's queue; the sheet is not read. */
+  movePageObjectsBack(rows: readonly { id: number; paper: string }[]): Promise<PageObjectsMoved> {
+    const byId = new Map(rows.map((r) => [this.rowNow("pageObject", r.id), r.paper]));
+    const back = [...byId].map(([id, paper]) => ({ id, paper })).sort((a, b) => a.id - b.id);
+    return this.serialRows("pageObject", back.map((r) => r.id), () => this.sendMove(back, (objects) => this.pageObjects().moveBack.mutate({ objects })));
   }
 
   /** `pageObject.remove` with the row's token: the object leaves every map that draws it. */

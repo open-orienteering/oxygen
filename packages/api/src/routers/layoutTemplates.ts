@@ -241,11 +241,15 @@ export const layoutTemplateProcedures = {
             if (mode === "replace") {
               // The shared page objects on this paper leave the courses; one that All controls or the setter maps draw stays for them.
               const before = await tx.pageObject.findMany({ where: { eventId, paper }, orderBy: [{ z: "asc" }, { id: "asc" }] });
+              // Locked in seq order first, the one order of every multi-row page object write (`pageObject.moveToPaper`,
+              // `moveBack`, the flatten): handled in draw order below, two such writes would otherwise wait on each other.
+              for (const found of [...before].sort((a, b) => a.seq - b.seq)) await lockPageObjectVersion(tx, found.id);
               for (const found of before) {
                 if ((await lockPageObjectVersion(tx, found.id)) === null) continue;
                 const now = await tx.pageObject.findUnique({ where: { id: found.id } });
                 const o = now && storedPageObjectOf(now);
-                if (!o || (o.scope.courses !== "all" && o.scope.courses.length === 0)) continue;
+                // Read under its lock: a row a move took to another paper meanwhile (`pageObject.moveToPaper`, `moveBack`) stays.
+                if (!o || o.paper !== paper || (o.scope.courses !== "all" && o.scope.courses.length === 0)) continue;
                 if (o.scope.allControls || o.scope.setter) {
                   await tx.pageObject.update({ where: { id: o.id }, data: { scope: json({ ...o.scope, courses: [] }), version: nextObjectVersion() } });
                 } else {

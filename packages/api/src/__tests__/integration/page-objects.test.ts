@@ -6,7 +6,7 @@ import { randomBytes } from "node:crypto";
 import { readFileSync } from "node:fs";
 import { resolve } from "node:path";
 import sharp from "sharp";
-import { afterAll, beforeAll, describe, expect, it } from "vitest";
+import { afterAll, afterEach, beforeAll, describe, expect, it } from "vitest";
 import type { TRPCError } from "@trpc/server";
 import { type CourseMapObject, type PageObjectScope, type VersionConflictData, defaultMapAppearance, storedLayoutOf, versionConflictOf } from "@oxygen/shared";
 import { buildPrintJob } from "../../course-maps/routes.js";
@@ -109,6 +109,10 @@ async function conflictOf(p: Promise<unknown>): Promise<VersionConflictData> {
 }
 /** The ids of the page objects one map's sheet draws, in draw order. */
 const drawnOn = async (seq: number) => (await printed({ maps: String(seq) })).sheets[0].objects.map((o) => o.id);
+
+const k7c = randomBytes(4).toString("hex");
+/** Red's public id, for a scope on the wire (read when a test runs: the fixture is made in `beforeAll`). */
+const redSeq = () => red.seq;
 
 afterAll(async () => {
   await ctx.cleanup();
@@ -539,6 +543,35 @@ describe("pageObject: two writers on one row, and rows the readers skip", () => 
     await ctx.db.courseMap.updateMany({ where: { eventId: ctx.eventId, seq: sheet.red }, data: { objects: [] } });
   });
 
+  it("moveToPaper waits for a writer on a row and moves the body that writer saved (K7c)", async () => {
+    const a3 = await ctx.db.mapTemplate.create({ data: { eventId: ctx.eventId, name: `A3 lock ${k7c}`, paper: "A3", printScale: 10000, settings, objects: [] } });
+    const red = await mapOf(sheet.red);
+    const a = await caller.pageObject.create({ map: sheet.red, object: rect("A", 10), scope: { courses: [redSeq()] } });
+    await ctx.db.courseMap.update({ where: { id: red.id }, data: { templateId: a3.id } });
+    try {
+      const id = await uuidOf(a.id);
+      const ended = await whileLocked(
+        id,
+        (tx) => tx.pageObject.update({ where: { id }, data: { object: rect("A", 77) as never, version: BigInt(a.version) + 1n } }),
+        () => caller.pageObject.moveToPaper({ map: sheet.red, objects: [{ id: a.id }] }),
+      );
+      expect(ended).toMatchObject({ ok: true, value: { moved: [{ object: { id: a.id, object: rect("A", 77), paper: "A3-portrait" }, from: "A4-portrait" }] } });
+      // With the token it read before the other writer: refused, and the row stays where that writer left it.
+      await ctx.db.pageObject.update({ where: { id }, data: { paper: "A4-portrait" } });
+      const stale = await whileLocked(
+        id,
+        (tx) => tx.pageObject.update({ where: { id }, data: { z: 5, version: BigInt(a.version) + 10n } }),
+        () => caller.pageObject.moveToPaper({ map: sheet.red, objects: [{ id: a.id, baseVersion: a.version }] }),
+      );
+      expect(stale).toMatchObject({ ok: false, error: { code: "CONFLICT" } });
+      expect(await ctx.db.pageObject.findUniqueOrThrow({ where: { id } })).toMatchObject({ paper: "A4-portrait", z: 5 });
+    } finally {
+      await ctx.db.courseMap.update({ where: { id: red.id }, data: { templateId: red.templateId } });
+      await clear();
+      await ctx.db.mapTemplate.delete({ where: { id: a3.id } });
+    }
+  });
+
   it("a row another writer deletes first is NOT_FOUND for update, remove and unshare, and the map is not written", async () => {
     const was = await mapOf(sheet.red);
     for (const call of [
@@ -663,5 +696,194 @@ describe("pageObject: two writers on one row, and rows the readers skip", () => 
     expect(await racingJob(() => caller.pageObject.unshare({ id: row.seq, map: sheet.blue }))).toEqual(["title", "own"]);
     expect((await mapOf(sheet.blue)).objects).toEqual([rect("own")]);
     expect(await ctx.db.pageObject.count({ where: { eventId: ctx.eventId } })).toBe(0);
+  });
+});
+
+describe("pageObject: moveToPaper and moveBack (K7c; course-layout.md §3 \"Left on another paper\"; research 11 §7 Q12)", () => {
+  const big = (row: object) => JSON.stringify(row, (_k, v) => (typeof v === "bigint" ? v.toString() : v));
+  const mapOf = (seq: number) => ctx.db.courseMap.findFirstOrThrow({ where: { eventId: ctx.eventId, seq } });
+  const rowOf = (seq: number) => ctx.db.pageObject.findFirstOrThrow({ where: { eventId: ctx.eventId, seq } });
+  let a4: string;
+  let a3: string;
+  /** Puts a map on A3 or back on A4 as an older map is: by its template. */
+  const onPaper = (seq: number, paper: "A3" | "A4") => ctx.db.courseMap.updateMany({ where: { eventId: ctx.eventId, seq }, data: { templateId: paper === "A3" ? a3 : a4 } });
+  const jobs = async () => big(await Promise.all([sheet.blue, sheet.red, sheet.all, sheet.setter].map((seq) => printed({ maps: String(seq) }))));
+
+  beforeAll(async () => {
+    a4 = (await mapOf(sheet.red)).templateId!;
+    a3 = (await ctx.db.mapTemplate.create({ data: { eventId: ctx.eventId, name: "A3 plain", paper: "A3", printScale: 10000, settings: { ...settings, mapFrame: { x: 8, y: 8, width: 281, height: 404 } }, objects: [] } })).id;
+  });
+  afterEach(async () => {
+    await clear();
+    for (const seq of [sheet.blue, sheet.red, sheet.all]) await onPaper(seq, "A4");
+  });
+
+  it("moves the objects no map draws to the map's paper: only the paper and the token of each row change, the map is not written, and the maps on that paper draw them where they were", async () => {
+    const a = await caller.pageObject.create({ map: sheet.blue, object: rect("A", 10), scope: { courses: [blue.seq] }, z: 3 });
+    const b = await caller.pageObject.create({ map: sheet.blue, object: rect("B", 60), scope: { courses: "all" }, z: 1 });
+    // Not named in the call, and drawn elsewhere: an object of All controls, still on A4.
+    const c = await caller.pageObject.create({ map: sheet.all, object: rect("C", 110), scope: { courses: [], allControls: true }, z: 2 });
+    await onPaper(sheet.blue, "A3");
+    await onPaper(sheet.red, "A3");
+    expect(await drawnOn(sheet.blue)).toEqual(["own"]);
+    const [mapWas, cWas, redWas] = [big(await mapOf(sheet.blue)), big(await rowOf(c.id)), big(await mapOf(sheet.red))];
+    const [aWas, bWas] = [await rowOf(a.id), await rowOf(b.id)];
+
+    const r = await caller.pageObject.moveToPaper({ map: sheet.blue, objects: [{ id: a.id, baseVersion: a.version }, { id: b.id }] });
+    const [aNow, bNow] = [await rowOf(a.id), await rowOf(b.id)];
+    // In draw order (z), each with the paper it came from.
+    expect(r).toEqual({
+      moved: [
+        { object: { ...b, paper: "A3-portrait", version: bNow.version.toString() }, from: "A4-portrait" },
+        { object: { ...a, paper: "A3-portrait", version: aNow.version.toString() }, from: "A4-portrait" },
+      ],
+    });
+    for (const [was, now] of [[aWas, aNow], [bWas, bNow]] as const) {
+      expect(now.version).not.toBe(was.version);
+      expect(big({ ...now, paper: was.paper, version: was.version, updatedAt: was.updatedAt })).toBe(big(was));
+    }
+    expect(aNow.version).not.toBe(bNow.version);
+    expect(big(await mapOf(sheet.blue))).toBe(mapWas);
+    expect(big(await mapOf(sheet.red))).toBe(redWas);
+    expect(big(await rowOf(c.id))).toBe(cWas);
+    // Below a map's own objects, by z; red is on that paper too and in B's scope.
+    expect(await drawnOn(sheet.blue)).toEqual(["B", "A", "own"]);
+    expect(await drawnOn(sheet.red)).toEqual(["B"]);
+    expect(await drawnOn(sheet.all)).toEqual(["title", "C"]);
+    const drawn = (await printed({ maps: String(sheet.blue) })).sheets[0].objects as unknown as CourseMapObject[];
+    expect(drawn.slice(0, 2)).toEqual([rect("B", 60), rect("A", 10)]);
+  });
+
+  it("a map with its own layout on the new paper: its row is not written either", async () => {
+    const a = await caller.pageObject.create({ map: sheet.red, object: rect("A"), scope: { courses: [red.seq] } });
+    const doc = (await caller.courseMap.list()).find((m) => m.seq === sheet.red)!.resolved!.document;
+    const layout = { ...storedLayoutOf(doc), paper: "A4" as const, orientation: "landscape" as const, mapFrame: { x: 8, y: 8, width: 281, height: 194 } };
+    await ctx.db.courseMap.updateMany({ where: { eventId: ctx.eventId, seq: sheet.red }, data: { layout: JSON.parse(JSON.stringify(layout)) } });
+    try {
+      const was = big(await mapOf(sheet.red));
+      const r = await caller.pageObject.moveToPaper({ map: sheet.red, objects: [{ id: a.id }] });
+      expect(r.moved).toMatchObject([{ object: { id: a.id, paper: "A4-landscape" }, from: "A4-portrait" }]);
+      expect(big(await mapOf(sheet.red))).toBe(was);
+      // Under the map's own objects (its layout holds what its template drew).
+      expect(await drawnOn(sheet.red)).toEqual(["A", "title"]);
+    } finally {
+      await ctx.db.$executeRawUnsafe(`UPDATE "oxygen"."course_maps" SET "layout" = NULL WHERE "event_id" = ${ctx.eventId} AND "seq" = ${sheet.red}`);
+    }
+  });
+
+  it("is all or nothing: an object a map still draws, one the map is not in the scope of, one on the map's paper already, or a stale token refuses the call and no row moves", async () => {
+    const left = await caller.pageObject.create({ map: sheet.blue, object: rect("L"), scope: { courses: [blue.seq] } });
+    const held = await caller.pageObject.create({ map: sheet.blue, object: rect("H"), scope: { courses: [blue.seq], allControls: true } });
+    const reds = await caller.pageObject.create({ map: sheet.blue, object: rect("R"), scope: { courses: [red.seq] } });
+    await onPaper(sheet.blue, "A3");
+    await onPaper(sheet.red, "A3");
+    const here = await caller.pageObject.create({ map: sheet.blue, object: rect("N"), scope: { courses: [blue.seq] } });
+    const all = async () => big(await ctx.db.pageObject.findMany({ where: { eventId: ctx.eventId }, orderBy: { seq: "asc" } }));
+    const was = await all();
+    const move = (...ids: number[]) => caller.pageObject.moveToPaper({ map: sheet.blue, objects: ids.map((id) => ({ id })) });
+
+    // All controls still prints on A4 and draws it: moving it would take it off that map. The refusal names the map.
+    await expect(move(left.id, held.id)).rejects.toMatchObject({ code: "PRECONDITION_FAILED", message: expect.stringContaining('still drawn on "Alla"') });
+    await expect(move(left.id, reds.id)).rejects.toMatchObject({ code: "PRECONDITION_FAILED", message: expect.stringContaining('not drawn with "Blå"') });
+    await expect(move(left.id, here.id)).rejects.toMatchObject({ code: "PRECONDITION_FAILED", message: expect.stringContaining("already") });
+    // A stale token on the second row: the conflict carries the row now.
+    const data = await conflictOf(caller.pageObject.moveToPaper({ map: sheet.blue, objects: [{ id: left.id }, { id: reds.id, baseVersion: "1" }] }));
+    expect(data).toMatchObject({ kind: "pageObject", id: reds.id, version: reds.version, current: reds });
+    await expect(move(left.id, 9_999_999)).rejects.toMatchObject({ code: "NOT_FOUND" });
+    await expect(caller.pageObject.moveToPaper({ map: 9_999_999, objects: [{ id: left.id }] })).rejects.toMatchObject({ code: "NOT_FOUND" });
+    await expect(move(left.id, left.id)).rejects.toMatchObject({ code: "BAD_REQUEST" });
+    await expect(caller.pageObject.moveToPaper({ map: sheet.blue, objects: [] })).rejects.toMatchObject({ code: "BAD_REQUEST" });
+    // A class's map and a setter map of one course never draw shared objects; a map without a template has no paper.
+    for (const map of [sheet.classOwn, sheet.courseSetter]) {
+      await expect(caller.pageObject.moveToPaper({ map, objects: [{ id: left.id }] }), `map ${map}`).rejects.toMatchObject({ code: "PRECONDITION_FAILED" });
+    }
+    await ctx.db.courseMap.updateMany({ where: { eventId: ctx.eventId, seq: sheet.blue }, data: { templateId: null } });
+    await expect(move(left.id)).rejects.toMatchObject({ code: "PRECONDITION_FAILED" });
+    await onPaper(sheet.blue, "A3");
+    // A map whose stored values do not read has no paper to name: a typed refusal, not a server error.
+    const overrides = (await mapOf(sheet.blue)).overrides;
+    await ctx.db.courseMap.updateMany({ where: { eventId: ctx.eventId, seq: sheet.blue }, data: { overrides: { printScale: "wide" } } });
+    try {
+      const unread = { code: "PRECONDITION_FAILED", message: expect.stringContaining("cannot be read") };
+      await expect(move(left.id)).rejects.toMatchObject(unread);
+      // The other writes that name a map by its paper answer the same.
+      await expect(caller.pageObject.create({ map: sheet.blue, object: rect("X"), scope: { courses: [blue.seq] } })).rejects.toMatchObject(unread);
+      await expect(caller.pageObject.share({ map: sheet.blue, objectId: "own", scope: { courses: [blue.seq] } })).rejects.toMatchObject(unread);
+      await expect(caller.pageObject.unshare({ id: left.id, map: sheet.blue })).rejects.toMatchObject(unread);
+    } finally {
+      await ctx.db.courseMap.updateMany({ where: { eventId: ctx.eventId, seq: sheet.blue }, data: { overrides: overrides as object } });
+    }
+    expect(await all()).toBe(was);
+
+    // When All controls is on the new paper too, nothing holds the object and it moves; All controls draws it there.
+    await onPaper(sheet.all, "A3");
+    expect((await move(left.id, held.id)).moved.map((m) => m.object.id)).toEqual([left.id, held.id]);
+    expect(await drawnOn(sheet.all)).toEqual(["H"]);
+  });
+
+  it("the most objects a call may name (500) move in one call and back, each row with a token of its own", async () => {
+    const first = await caller.pageObject.create({ map: sheet.blue, object: rect("A0"), scope: { courses: [blue.seq] } });
+    const scope = (await rowOf(first.id)).scope as object;
+    await ctx.db.pageObject.createMany({
+      data: Array.from({ length: 499 }, (_, i) => ({ eventId: ctx.eventId, object: JSON.parse(JSON.stringify(rect(`A${i + 1}`))) as object, scope, paper: "A4-portrait", z: i + 1, version: BigInt(i + 1) })),
+    });
+    const seqs = (await ctx.db.pageObject.findMany({ where: { eventId: ctx.eventId }, select: { seq: true } })).map((r) => r.seq);
+    expect(new Set(seqs).size).toBe(500);
+    await onPaper(sheet.blue, "A3");
+    // Named in no order: the rows are locked by seq whatever the call says.
+    const { moved } = await caller.pageObject.moveToPaper({ map: sheet.blue, objects: [...seqs].reverse().map((id) => ({ id })) });
+    expect(moved).toHaveLength(500);
+    expect(new Set(moved.map((m) => m.object.version)).size).toBe(500);
+    expect(await ctx.db.pageObject.count({ where: { eventId: ctx.eventId, paper: "A3-portrait" } })).toBe(500);
+    const back = await caller.pageObject.moveBack({ objects: moved.map((m) => ({ id: m.object.id, baseVersion: m.object.version, paper: m.from })) });
+    expect(back.moved).toHaveLength(500);
+    expect(await ctx.db.pageObject.count({ where: { eventId: ctx.eventId, paper: "A4-portrait" } })).toBe(500);
+    await expect(caller.pageObject.moveToPaper({ map: sheet.blue, objects: [...seqs, 9_999_998].map((id) => ({ id })) })).rejects.toMatchObject({ code: "BAD_REQUEST" });
+  }, 60_000);
+
+  it("a viewer cannot move", async () => {
+    const a = await caller.pageObject.create({ map: sheet.blue, object: rect("A"), scope: { courses: [blue.seq] } });
+    await onPaper(sheet.blue, "A3");
+    const viewer = await ctx.db.user.create({ data: { email: `viewer@k7c-page-objects-${k7c}.example`, displayName: "Viewer", isAdmin: false, active: true } });
+    const group = await ctx.db.permissionGroup.create({ data: { name: `Viewer K7c ${k7c}`, capabilities: ["event.view", "courses.view"] } });
+    await ctx.db.eventPermission.create({ data: { eventId: ctx.eventId, userId: viewer.id, groupId: group.id } });
+    try {
+      const asViewer = makeCaller(ctx.event, { user: viewer, authEnabled: true, identityEmail: viewer.email });
+      await expect(asViewer.pageObject.moveToPaper({ map: sheet.blue, objects: [{ id: a.id }] })).rejects.toMatchObject({ code: "FORBIDDEN" });
+      await expect(asViewer.pageObject.moveBack({ objects: [{ id: a.id, paper: "A3-portrait" }] })).rejects.toMatchObject({ code: "FORBIDDEN" });
+      expect((await rowOf(a.id)).paper).toBe("A4-portrait");
+    } finally {
+      await ctx.db.eventPermission.deleteMany({ where: { groupId: group.id } });
+      await ctx.db.permissionGroup.delete({ where: { id: group.id } });
+      await ctx.db.user.delete({ where: { id: viewer.id } });
+    }
+  });
+
+  it("moveBack puts the rows on the paper they came from, on their tokens: after the round trip every map prints what it printed", async () => {
+    const a = await caller.pageObject.create({ map: sheet.blue, object: rect("A", 10), scope: { courses: [blue.seq] }, z: 3 });
+    const b = await caller.pageObject.create({ map: sheet.blue, object: rect("B", 60), scope: { courses: "all" }, z: 1 });
+    await onPaper(sheet.blue, "A3");
+    await onPaper(sheet.red, "A3");
+    const before = await jobs();
+    const { moved } = await caller.pageObject.moveToPaper({ map: sheet.blue, objects: [{ id: a.id }, { id: b.id }] });
+    expect(await jobs()).not.toBe(before);
+    const undo = moved.map((m) => ({ id: m.object.id, baseVersion: m.object.version, paper: m.from }));
+
+    // Refused whole: a key that is no paper (or longer than any paper's), a row named twice, a stale token.
+    await expect(caller.pageObject.moveBack({ objects: [{ ...undo[0], paper: "A4" }] })).rejects.toMatchObject({ code: "BAD_REQUEST" });
+    await expect(caller.pageObject.moveBack({ objects: [{ ...undo[0], paper: `custom${"9".repeat(40)}x297-portrait` }] })).rejects.toMatchObject({ code: "BAD_REQUEST" });
+    await expect(caller.pageObject.moveBack({ objects: [undo[0], undo[0]] })).rejects.toMatchObject({ code: "BAD_REQUEST" });
+    const data = await conflictOf(caller.pageObject.moveBack({ objects: [undo[0], { ...undo[1], baseVersion: a.version }] }));
+    expect(data).toMatchObject({ kind: "pageObject", id: undo[1].id, current: moved[1].object });
+    expect((await rowOf(b.id)).paper).toBe("A3-portrait");
+
+    const back = await caller.pageObject.moveBack({ objects: undo });
+    expect(back.moved.map((m) => [m.object.id, m.object.paper, m.from])).toEqual([[b.id, "A4-portrait", "A3-portrait"], [a.id, "A4-portrait", "A3-portrait"]]);
+    for (const m of back.moved) expect(m.object.version).toBe((await rowOf(m.object.id)).version.toString());
+    expect(back.moved.map((m) => ({ ...m.object, version: "", paper: "" }))).toEqual([b, a].map((o) => ({ ...o, version: "", paper: "" })));
+    expect(await jobs()).toBe(before);
+    // And forward again on the new tokens (a redo).
+    const again = await caller.pageObject.moveToPaper({ map: sheet.blue, objects: back.moved.map((m) => ({ id: m.object.id, baseVersion: m.object.version })) });
+    expect(again.moved.map((m) => m.object.paper)).toEqual(["A3-portrait", "A3-portrait"]);
   });
 });

@@ -14,7 +14,7 @@ import { reseed } from "./helpers/reseed";
 import { analysePdf, canvasColourAt, cleanup, clickMap, drag, dragHold, editorReady, geometryOf, inkIn, nameIdOf, openEditor, ownObjectsOf, pageToPaperOf, paperToPageOf, printed, probeTemplate, toPage, toPaper, trpcCall, viewCentre, viewSettled, statsRow, type Frame } from "./helpers/editor";
 import { migrateLegacySheetObjects } from "./helpers/legacy-objects";
 import { clearSheetTemplate, markOldClassRow } from "./helpers/old-class-row";
-import { trpcProcedures, waitForTrpc } from "./helpers/trpc";
+import { refuseAsOfflineBox, trpcProcedures, waitForTrpc } from "./helpers/trpc";
 import { type Pt, desktopOnly, courseIdByName, entry, entryOfSheet, listRows, rootCourses } from "./helpers/course-editor-spec";
 import { insertTemplate, insertLegacySheet, dropTemplate } from "./helpers/legacy-map";
 
@@ -294,6 +294,129 @@ test.describe("Course editor layout (docs/course-layout.md)", () => {
       expect(frozenOf(await row())).toBe(frozenOf(before));
     } finally {
       await cleanup("pageObject.remove", { id: shared.id });
+      await cleanup("courseMap.delete", { id: sheet.seq });
+      await dropTemplate(template.seq);
+    }
+  });
+
+  // K7c (docs/course-layout.md §3 "Left on another paper"; research 11 §7 Q12): after a paper change the shared
+  // objects no map draws any more are offered to be moved along. One write, one undo entry of its own.
+  test("K7c: shared objects left on another paper are moved to the map's paper with one click; Ctrl+Z moves them back, a second undoes the paper change; one another map still draws is not offered; refused without the cloud", async ({ page }) => {
+    await openEditor(page);
+    const nameId = nameIdOf(page);
+    const [course, other] = await rootCourses();
+    type Rect = { id: string; anchor: "page"; kind: "rectangle"; x: number; y: number; width: number; height: number; fillMode: string };
+    const rect = (id: string, x: number): Rect => ({ id, anchor: "page", kind: "rectangle", x, y: 12, width: 30, height: 16, fillMode: "none" });
+    const template = await probeTemplate("K7c", frame, 5);
+    const make = (courseId: number) => trpcCall<{ seq: number }>("courseMap.create", { kind: "course", courseId, templateId: template.seq, overrides: {}, objects: [] });
+    const sheet = await make(course.id);
+    const second = await make(other.id);
+    // `left`: only this map draws it. `held`: the other course's map draws it too, and stays on the old paper.
+    const left = await trpcCall<{ id: number }>("pageObject.create", { map: sheet.seq, object: rect("k7c-left", 30), scope: { courses: [course.id] } });
+    const held = await trpcCall<{ id: number }>("pageObject.create", { map: sheet.seq, object: rect("k7c-held", 120), scope: { courses: [course.id, other.id] } });
+    type Shared = { id: number; paper: string; object: Rect; z: number };
+    const papers = async () => {
+      const rows = await trpcCall<Shared[]>("pageObject.list", undefined, false);
+      return [left.id, held.id].map((id) => rows.find((r) => r.id === id)?.paper);
+    };
+    const mapVersion = async () => (await trpcCall<{ version: string }>("courseMap.get", { seq: sheet.seq }, false)).version;
+    const drawn = async (seq: number) => {
+      const res = await page.request.get(`/api/maps/${nameId}/print-job?maps=${seq}`);
+      expect(res.ok(), await res.text()).toBe(true);
+      return ((await res.json()) as { sheets: { objects: { id: string; x?: number }[] }[] }).sheets[0].objects.map((o) => [o.id, o.x]);
+    };
+    const sharedRow = (id: number) => page.locator(`[data-testid="editor-layout-object-row"][data-shared="${id}"]`);
+    const line = page.getByTestId("editor-layout-other-paper");
+    const move = page.getByTestId("editor-layout-move-shared");
+    const sent: string[] = [];
+    page.on("request", (r) => { if (r.method() === "POST") sent.push(...trpcProcedures(r.url())); });
+    try {
+      await page.goto(`/${nameId}/course-editor?course=${course.id}&mode=layout&sheet=${sheet.seq}`);
+      await editorReady(page);
+      await expect(page.getByTestId("editor-layout-scope")).toHaveAttribute("data-sheet", String(sheet.seq), { timeout: 30_000 });
+      await viewSettled(page);
+      await expect(sharedRow(left.id)).toHaveCount(1);
+      await expect(sharedRow(held.id)).toHaveCount(1);
+      await expect(line).toHaveCount(0);
+      await expect(move).toHaveCount(0);
+
+      // The map is turned: neither object is drawn on it; one of the two is nobody's any more.
+      const turned = waitForTrpc(page, "courseMap.saveLayout");
+      await page.getByTestId("editor-layout-orientation").selectOption("landscape");
+      await turned;
+      await expect(line).toHaveAttribute("data-count", "2", { timeout: 15_000 });
+      await expect(move).toHaveAttribute("data-count", "1");
+      await expect(move).toHaveText("Move 1 object to this paper");
+      await expect(sharedRow(left.id)).toHaveCount(0);
+      await expect(sharedRow(held.id)).toHaveCount(0);
+      expect(await drawn(sheet.seq)).toEqual([]);
+      const turnedVersion = await mapVersion();
+
+      // Without the cloud (a venue box): refused, said, nothing moved, still offered.
+      const pattern = await refuseAsOfflineBox(page, "pageObject.moveToPaper");
+      await move.click();
+      await expect(page.getByTestId("editor-error")).toContainText("connectivity to the cloud", { timeout: 15_000 });
+      await page.unroute(pattern);
+      await expect(move).toHaveAttribute("data-count", "1");
+      await expect(move).toBeEnabled();
+      expect(await papers()).toEqual(["A4-portrait", "A4-portrait"]);
+
+      // One click: one write of the object's row, none of the map's. It is on this page at once, where it was on the old one.
+      sent.length = 0;
+      const movedTo = waitForTrpc(page, "pageObject.moveToPaper");
+      await move.click();
+      await movedTo;
+      await expect(sharedRow(left.id)).toHaveCount(1);
+      await expect(line).toHaveAttribute("data-count", "1");
+      await expect(line).toHaveText("1 shared object is on another paper and is not drawn on A4 · Landscape.");
+      // The other course's map still draws the second one on the old paper: it is not offered.
+      await expect(move).toHaveCount(0);
+      expect(await papers()).toEqual(["A4-landscape", "A4-portrait"]);
+      expect(await drawn(sheet.seq)).toEqual([["k7c-left", 30]]);
+      expect(await drawn(second.seq)).toEqual([["k7c-held", 120]]);
+      expect(await mapVersion()).toBe(turnedVersion);
+      expect(sent.filter((p) => p === "pageObject.moveToPaper")).toHaveLength(1);
+      expect(sent).not.toContain("courseMap.saveLayout");
+
+      // Ctrl+Z: the move alone, one write; the offer is back.
+      sent.length = 0;
+      const movedBack = waitForTrpc(page, "pageObject.moveBack");
+      await page.keyboard.press("Control+z");
+      await movedBack;
+      await expect(line).toHaveAttribute("data-count", "2");
+      await expect(move).toHaveAttribute("data-count", "1");
+      await expect(sharedRow(left.id)).toHaveCount(0);
+      expect(await papers()).toEqual(["A4-portrait", "A4-portrait"]);
+      expect(sent.filter((p) => p === "pageObject.moveBack")).toHaveLength(1);
+      expect(sent).not.toContain("courseMap.saveLayout");
+
+      // A second Ctrl+Z: the paper change; both objects are drawn again.
+      const unturned = waitForTrpc(page, "courseMap.saveLayout");
+      await page.keyboard.press("Control+z");
+      await unturned;
+      await expect(line).toHaveCount(0);
+      await expect(move).toHaveCount(0);
+      await expect(sharedRow(left.id)).toHaveCount(1);
+      await expect(sharedRow(held.id)).toHaveCount(1);
+      expect(await drawn(sheet.seq)).toEqual([["k7c-left", 30], ["k7c-held", 120]]);
+
+      // Redo, twice: the paper, then the move.
+      const returned = waitForTrpc(page, "courseMap.saveLayout");
+      await page.keyboard.press("Control+y");
+      await returned;
+      await expect(move).toHaveAttribute("data-count", "1", { timeout: 15_000 });
+      const again = waitForTrpc(page, "pageObject.moveToPaper");
+      await page.keyboard.press("Control+y");
+      await again;
+      await expect(sharedRow(left.id)).toHaveCount(1);
+      await expect(line).toHaveAttribute("data-count", "1");
+      await expect(move).toHaveCount(0);
+      expect(await papers()).toEqual(["A4-landscape", "A4-portrait"]);
+      expect(await drawn(sheet.seq)).toEqual([["k7c-left", 30]]);
+    } finally {
+      await cleanup("pageObject.remove", { id: left.id });
+      await cleanup("pageObject.remove", { id: held.id });
+      await cleanup("courseMap.delete", { id: second.seq });
       await cleanup("courseMap.delete", { id: sheet.seq });
       await dropTemplate(template.seq);
     }
