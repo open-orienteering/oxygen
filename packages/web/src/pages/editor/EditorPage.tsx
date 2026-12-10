@@ -495,6 +495,7 @@ export function EditorPage() {
     variantKey: sheetVariant,
     run,
     record,
+    forget: dropEntries,
     writes,
     client,
     notify: layoutNotify,

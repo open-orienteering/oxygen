@@ -8,6 +8,9 @@
  *   asked only when the maps to be written hold objects of their own (Q5); a load that changes a map's paper is
  *   confirmed by a second click on the same button (Q2).
  *
+ *   *Use on all courses* (K9b) opens the block that says what that load will write and leave out; it cannot be
+ *   undone, so it always goes on a second click.
+ *
  * Both are views: what is listed, what a load will write and what it did are `useTemplateLoad`'s.
  */
 
@@ -16,19 +19,41 @@ import { useTranslation } from "react-i18next";
 import type { ClubTemplateItem, TemplateRef } from "@oxygen/shared";
 import { TemplateCard } from "../../../components/TemplateCard";
 import { InspectorSection } from "../Inspector";
-import { refKey, sameRef, type GalleryGroups, type LoadSummary } from "./templates";
+import { refKey, sameRef, type CoursesSummary, type GalleryGroups, type LoadSummary } from "./templates";
 import { paperLabel, templateName } from "./template-names";
 
 type T = ReturnType<typeof useTranslation<"editor">>["t"];
 
 /** What a load did, as the section says it after the gallery has closed. */
 export interface LoadResult {
+  /** The shown map (and its course's parts), or every course's map (K9b). */
+  target: "map" | "all";
   name: string;
   /** How many maps were written. */
   maps: number;
-  skipped: { id: number; name: string; reason: "paper" | "noLayout" | "unreadable" }[];
+  /** `paper`: the paper a map left out for its paper is on. */
+  skipped: { id: number; name: string; reason: "paper" | "noLayout" | "unreadable"; paper: string | null }[];
   skippedImages: number;
   sharedKept: number;
+  /** Onto all courses: the shared objects the load made, and the ones a Replace took off the courses. */
+  sharedMade: number;
+  sharedRemoved: number;
+}
+
+/** The all-courses block of a picked card (K9b). */
+export interface AllCoursesProps {
+  /** The picked card may go onto all courses from the shown map. */
+  offered: boolean;
+  /** What the load will do, while the block is open; null while it is closed. */
+  summary: CoursesSummary | null;
+  /** The lists the summary is made from are being read again: nothing is sent meanwhile. */
+  reading: boolean;
+  namesOpen: boolean;
+  onNames: () => void;
+  onEnter: () => void;
+  onLeave: () => void;
+  /** `again`: the second (or later) click of a multi-click, which is never the confirm. */
+  onUse: (button: ArmedButton, again: boolean) => void;
 }
 
 function Counts({ sharedKept, skippedImages, t }: { sharedKept: number; skippedImages: number; t: T }) {
@@ -122,11 +147,21 @@ export function TemplateSection({ onOpen, result: r, openerRef, save, saverRef, 
           </p>
         )}
         {r && (
-          <p data-testid="editor-layout-template-result" role="status" data-maps={r.maps} data-skipped={r.skipped.map((s) => `${s.id}:${s.reason}`).join(",")}
-            data-skipped-images={r.skippedImages} data-shared-kept={r.sharedKept} className="text-[11px] text-slate-500">
-            {t("layoutTemplateResult", { count: r.maps, name: r.name })}
-            {r.skipped.map((s) => <span key={s.id} className="block text-amber-700">{t(`layoutTemplateSkipped_${s.reason}`, { name: s.name })}</span>)}
-            <Counts sharedKept={r.sharedKept} skippedImages={r.skippedImages} t={t} />
+          <p data-testid="editor-layout-template-result" role="status" data-target={r.target} data-maps={r.maps} data-skipped={r.skipped.map((s) => `${s.id}:${s.reason}`).join(",")}
+            data-skipped-images={r.skippedImages} data-shared-kept={r.sharedKept} data-shared-made={r.sharedMade} data-shared-removed={r.sharedRemoved} className="text-[11px] text-slate-500">
+            {t(r.target === "all" ? "layoutTemplateAllResult" : "layoutTemplateResult", { count: r.maps, name: r.name })}
+            {r.skipped.map((s) => (
+              <span key={s.id} className="block text-amber-700">
+                {r.target === "all" && s.reason === "paper" && s.paper !== null
+                  ? t("layoutTemplateAllSkipped_paper", { name: s.name, paper: paperLabel(s.paper, t) })
+                  : t(`layoutTemplateSkipped_${s.reason}`, { name: s.name })}
+              </span>
+            ))}
+            {r.target === "all" && r.sharedMade > 0 && <span className="block">{t("layoutTemplateAllMade", { count: r.sharedMade })}</span>}
+            {r.target === "all" && r.sharedRemoved > 0 && <span className="block">{t("layoutTemplateAllRemoved", { count: r.sharedRemoved })}</span>}
+            {r.target === "all"
+              ? <>{r.sharedKept > 0 && <span className="block">{t("layoutTemplateAllKept", { count: r.sharedKept })}</span>}<Counts sharedKept={0} skippedImages={r.skippedImages} t={t} /></>
+              : <Counts sharedKept={r.sharedKept} skippedImages={r.skippedImages} t={t} />}
           </p>
         )}
       </div>
@@ -163,6 +198,8 @@ export function TemplateGallery({ closeRef, ...p }: {
   onUse: (button: ArmedButton, again: boolean) => void;
   /** The pointer or the focus is on *Replace* (the page previews it), or has left it. */
   onReplaceHover: (on: boolean) => void;
+  /** *Use on all courses* (K9b); absent where the gallery only loads onto the shown map. */
+  all?: AllCoursesProps;
   onClose: () => void;
   imageUrl: (graphicId: number) => string | null;
 }) {
@@ -191,16 +228,64 @@ export function TemplateGallery({ closeRef, ...p }: {
   const s = p.summary;
   const item = p.pickedItem;
   const confirmText = (b: ArmedButton, plain: string, confirm: string) => (p.armed === b ? confirm : plain);
-  const button = (b: ArmedButton, testId: string, plain: string, confirm: string, replace = false) => (
-    <button type="button" data-testid={testId} data-armed={p.armed === b ? "true" : "false"} disabled={p.busy} onClick={(e) => p.onUse(b, e.detail > 1)}
+  const a = p.all?.summary ?? null;
+  const button = (b: ArmedButton, testId: string, plain: string, confirm: string, replace = false, onUse = p.onUse, disabled = p.busy) => (
+    <button type="button" data-testid={testId} data-armed={p.armed === b ? "true" : "false"} disabled={disabled} onClick={(e) => onUse(b, e.detail > 1)}
       onKeyDown={(e) => { if (e.repeat && (e.key === "Enter" || e.key === " ")) e.preventDefault(); }}
       {...(replace ? { onPointerEnter: () => p.onReplaceHover(true), onPointerLeave: () => p.onReplaceHover(false), onFocus: () => p.onReplaceHover(true), onBlur: () => p.onReplaceHover(false) } : {})}
       className={`rounded border px-2 py-0.5 text-[11px] cursor-pointer disabled:opacity-50 ${p.armed === b ? "border-amber-500 bg-amber-50 text-amber-800" : "border-purple-300 text-purple-700 hover:bg-purple-50"}`}>
       {confirmText(b, plain, confirm)}
     </button>
   );
+  /** What a load onto all courses will do, and its buttons: said before anything is sent, for it cannot be undone. */
+  const allBlock = (c: CoursesSummary, all: AllCoursesProps) => {
+    const off = p.busy || all.reading || c.writes.length === 0;
+    const leaving = c.sharedLeaving.deleted + c.sharedLeaving.kept;
+    return (
+      <div data-testid="editor-layout-template-all" data-reading={String(all.reading)} data-writes={c.writes.map((w) => w.seq).join(",")}
+        data-left={c.left.map((l) => `${l.seq}:${l.paper ?? "noLayout"}`).join(",")} data-makes={c.makes} data-own={c.ownObjects}
+        data-shared-deleted={c.sharedLeaving.deleted} data-shared-kept={c.sharedLeaving.kept} data-skipped-images={c.skippedImages} className="space-y-1">
+        <div className="text-[11px] text-slate-500">
+          <button type="button" data-testid="editor-layout-template-all-maps" aria-expanded={all.namesOpen} onClick={all.onNames}
+            className="flex w-full items-center gap-1 text-left hover:underline cursor-pointer">
+            <span className="text-slate-400">{all.namesOpen ? "▾" : "▸"}</span>
+            {t("layoutTemplateAllWrites", { count: c.writes.length })}
+          </button>
+          {all.namesOpen && (
+            <ul data-testid="editor-layout-template-all-map-names" className="pl-3">
+              {c.writes.map((w) => <li key={w.seq} className="truncate">{w.name}</li>)}
+            </ul>
+          )}
+          {c.left.map((l) => (
+            <span key={l.seq} className="block text-amber-700" data-testid="editor-layout-template-all-left" data-map={l.seq}>
+              {l.paper === null ? t("layoutTemplateAllLeft_noLayout", { name: l.name }) : t("layoutTemplateAllLeft_paper", { name: l.name, paper: paperLabel(l.paper, t) })}
+            </span>
+          ))}
+          <span className="block">{t("layoutTemplateAllMakes", { count: c.makes })}</span>
+          {c.movesFrame && <span className="block">{t("layoutTemplateAllFrame")}</span>}
+          <Counts sharedKept={0} skippedImages={c.skippedImages} t={t} />
+          {c.ownObjects > 0 && <span className="block" data-testid="editor-layout-template-all-own">{t("layoutTemplateAllReplaceOwn", { count: c.ownObjects })}</span>}
+          {leaving > 0 && (
+            <span className="block" data-testid="editor-layout-template-all-shared">
+              {t("layoutTemplateAllReplaceShared", { count: leaving })}
+              {c.sharedLeaving.kept > 0 && <> {t("layoutTemplateAllReplaceKept", { count: c.sharedLeaving.kept })}</>}
+            </span>
+          )}
+          <span className="block font-medium text-amber-700">{t("layoutTemplateAllFinal")}</span>
+        </div>
+        <div className="flex flex-wrap items-center gap-1.5">
+          {!c.replaces && button("use", "editor-layout-template-all-use", t("layoutTemplateAllUse", { count: c.writes.length }), t("layoutTemplateAllUseConfirm"), false, all.onUse, off)}
+          {c.replaces && button("add", "editor-layout-template-all-add", t("layoutTemplateAdd"), t("layoutTemplateAllAddConfirm"), false, all.onUse, off)}
+          {c.replaces && button("replace", "editor-layout-template-all-replace", t("layoutTemplateReplace"), t("layoutTemplateAllReplaceConfirm"), true, all.onUse, off)}
+          <button type="button" data-testid="editor-layout-template-all-back" disabled={p.busy} onClick={all.onLeave} className="text-[11px] text-slate-500 hover:underline cursor-pointer disabled:opacity-50">
+            {t("layoutTemplateAllBack")}
+          </button>
+        </div>
+      </div>
+    );
+  };
   return (
-    <InspectorSection title={t("layoutTemplates")} testId="editor-layout-templates" info={<><p>{t("layoutTemplatesInfo")}</p><p>{t("layoutTemplatesInfoShared")}</p></>}>
+    <InspectorSection title={t("layoutTemplates")} testId="editor-layout-templates" info={<><p>{t("layoutTemplatesInfo")}</p><p>{t("layoutTemplatesInfoShared")}</p>{p.all && <p>{t("layoutTemplatesInfoAll")}</p>}</>}>
       <div className="px-2.5 pb-2 space-y-2">
         <button type="button" ref={closeRef} data-testid="editor-layout-templates-close" onClick={p.onClose} disabled={p.busy} className="block text-left text-[11px] text-slate-500 hover:underline cursor-pointer disabled:opacity-50">
           {t("layoutTemplatesClose")}
@@ -208,8 +293,10 @@ export function TemplateGallery({ closeRef, ...p }: {
         {p.venue && <p data-testid="editor-layout-templates-venue" className="text-[11px] text-slate-500">{t("layoutTemplatesVenue")}</p>}
         {/* The picked template: what using it will do, and the buttons. Above the lists, so that it is in view whatever card was picked. */}
         {item && s && (
-          <div data-testid="editor-layout-template-apply" className="rounded border border-purple-200 bg-purple-50/40 p-1.5 space-y-1">
+          <div data-testid="editor-layout-template-apply" data-target={a ? "all" : "map"} className="rounded border border-purple-200 bg-purple-50/40 p-1.5 space-y-1">
             <p className="truncate text-[11px] font-medium text-slate-700">{templateName(item, t)} · {paperLabel(item.paper, t)}</p>
+            {a && p.all && allBlock(a, p.all)}
+            {!a && <>
             <p data-testid="editor-layout-template-summary" data-writes={s.writes.map((w) => w.seq).join(",")} data-left={s.left.map((l) => l.part).join(",")}
               data-changes-paper={String(s.changesPaper)} data-shared-kept={s.sharedKept} data-skipped-images={s.skippedImages} className="text-[11px] text-slate-500">
               {s.writes.length > 1 && <span className="block">{t("layoutTemplateWrites", { maps: s.writes.map((w) => w.name).join(", ") })}</span>}
@@ -235,6 +322,13 @@ export function TemplateGallery({ closeRef, ...p }: {
                 </div>
               </div>
             )}
+            {!p.asking && p.all?.offered && (
+              <button type="button" data-testid="editor-layout-template-use-all" disabled={p.busy} onClick={p.all.onEnter}
+                className="block text-left text-[11px] text-purple-700 hover:underline cursor-pointer disabled:opacity-50">
+                {t("layoutTemplateUseAll")}
+              </button>
+            )}
+            </>}
           </div>
         )}
         {!g && !p.failed && <p data-testid="editor-layout-templates-loading" className="text-[11px] text-slate-400">{t("layoutTemplatesLoading")}</p>}
