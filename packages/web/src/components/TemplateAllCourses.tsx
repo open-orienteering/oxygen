@@ -4,6 +4,10 @@
  * page"; slice K rows K9b, K15a). One component for Layout mode's gallery and the Courses page's block; the test
  * ids take the caller's prefix (`<prefix>-all`, `-all-maps`, `-all-map-names`, `-all-left`, `-all-own`,
  * `-all-shared`, `-all-use`, `-all-add`, `-all-replace`, `-all-back`, `-skipped-images`).
+ *
+ * The Courses page also loads onto the ticked courses (K15b): the summary then carries its target, and the block
+ * says the courses without a map (`-all-no-map`) and what Replace takes off the ticked courses alone
+ * (`-all-narrowed`). Layout mode never has that target.
  */
 
 import type { ReactNode, Ref } from "react";
@@ -39,6 +43,7 @@ export function TemplateAllCourses({ prefix, summary: c, reading, busy, armed, n
   const { t } = useTranslation("editor");
   const off = busy || reading || c.writes.length === 0;
   const leaving = c.sharedLeaving.deleted + c.sharedLeaving.kept;
+  const ticked = c.target !== "all";
   const label = (b: LoadButton, plain: string, confirm: string): ReactNode => {
     if (!steady) return armed === b ? confirm : plain;
     const on = armed === b;
@@ -60,7 +65,9 @@ export function TemplateAllCourses({ prefix, summary: c, reading, busy, armed, n
   return (
     <div data-testid={`${prefix}-all`} data-reading={String(reading)} data-writes={c.writes.map((w) => w.seq).join(",")}
       data-left={c.left.map((l) => `${l.seq}:${l.paper ?? "noLayout"}`).join(",")} data-makes={c.makes} data-own={c.ownObjects}
-      data-shared-deleted={c.sharedLeaving.deleted} data-shared-kept={c.sharedLeaving.kept} data-skipped-images={c.skippedImages} className="space-y-1">
+      data-shared-deleted={c.sharedLeaving.deleted} data-shared-kept={c.sharedLeaving.kept} data-skipped-images={c.skippedImages}
+      data-target={c.target === "all" ? "all" : c.target.join(",")} data-no-map={c.noMap.map((n) => n.id).join(",")}
+      data-shared-narrowed={c.sharedNarrowed.rows} data-shared-from-all={c.sharedNarrowed.fromAll} className="space-y-1">
       <div className="text-[11px] text-slate-500">
         <button type="button" ref={firstRef} data-testid={`${prefix}-all-maps`} aria-expanded={namesOpen} onClick={onNames}
           className="flex w-full items-center gap-1 text-left hover:underline cursor-pointer">
@@ -77,20 +84,29 @@ export function TemplateAllCourses({ prefix, summary: c, reading, busy, armed, n
             {l.paper === null ? t("layoutTemplateAllLeft_noLayout", { name: l.name }) : t("layoutTemplateAllLeft_paper", { name: l.name, paper: paperLabel(l.paper, t) })}
           </span>
         ))}
-        <span className="block">{t("layoutTemplateAllMakes", { count: c.makes })}</span>
+        {c.noMap.map((n) => (
+          <span key={n.id} className="block text-amber-700" data-testid={`${prefix}-all-no-map`} data-course={n.id}>{t("layoutTemplateTickedNoMap", { name: n.name })}</span>
+        ))}
+        <span className="block">{t(ticked ? "layoutTemplateTickedMakes" : "layoutTemplateAllMakes", { count: c.makes })}</span>
         {c.movesFrame && <span className="block">{t("layoutTemplateAllFrame")}</span>}
         {c.skippedImages > 0 && <span className="block text-amber-700" data-testid={`${prefix}-skipped-images`} data-count={c.skippedImages}>{t("layoutTemplateSkippedImages", { count: c.skippedImages })}</span>}
         {c.ownObjects > 0 && <span className="block" data-testid={`${prefix}-all-own`}>{t("layoutTemplateAllReplaceOwn", { count: c.ownObjects })}</span>}
         {leaving > 0 && (
           <span className="block" data-testid={`${prefix}-all-shared`}>
-            {t("layoutTemplateAllReplaceShared", { count: leaving })}
+            {t(ticked ? "layoutTemplateTickedReplaceShared" : "layoutTemplateAllReplaceShared", { count: leaving })}
             {c.sharedLeaving.kept > 0 && <> {t("layoutTemplateAllReplaceKept", { count: c.sharedLeaving.kept })}</>}
+          </span>
+        )}
+        {c.sharedNarrowed.rows > 0 && (
+          <span className="block" data-testid={`${prefix}-all-narrowed`}>
+            {t("layoutTemplateTickedNarrowed", { count: c.sharedNarrowed.rows })}
+            {c.sharedNarrowed.fromAll > 0 && <> {t("layoutTemplateTickedFromAll", { count: c.sharedNarrowed.fromAll })}</>}
           </span>
         )}
         <span className="block font-medium text-amber-700">{t("layoutTemplateAllFinal")}</span>
       </div>
       <div className="flex flex-wrap items-center gap-1.5">
-        {!c.replaces && button("use", t("layoutTemplateAllUse", { count: c.writes.length }), t("layoutTemplateAllUseConfirm"))}
+        {!c.replaces && button("use", t("layoutTemplateAllUse", { count: c.writes.length }), t(ticked ? "layoutTemplateTickedUseConfirm" : "layoutTemplateAllUseConfirm"))}
         {c.replaces && button("add", t("layoutTemplateAdd"), t("layoutTemplateAllAddConfirm"))}
         {c.replaces && button("replace", t("layoutTemplateReplace"), t("layoutTemplateAllReplaceConfirm"), true)}
         {onLeave && (

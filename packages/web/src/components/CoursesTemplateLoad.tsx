@@ -1,8 +1,9 @@
 /**
  * The block the Courses page's *Load template…* opens in the page, and the line that says what a load did
- * (docs/course-layout.md §9 "On the Courses page"; slice K row K15a). Nothing here floats: the block stands above
- * the table, in the page's flow. The cards are the gallery's sketches; what a load will do is said by the same
- * component as Layout mode's *Use on all courses* (`TemplateAllCourses`).
+ * (docs/course-layout.md §9 "On the Courses page"; slice K rows K15a, K15b). Nothing here floats: the block stands
+ * above the table, in the page's flow. The cards are the gallery's sketches; what a load will do is said by the
+ * same component as Layout mode's *Use on all courses* (`TemplateAllCourses`). The switch under the header says
+ * what the load is sent onto: all courses, or the courses ticked in the table (K15b).
  */
 
 import { useState, type ReactNode, type Ref } from "react";
@@ -23,6 +24,10 @@ export interface CoursesLoadResult {
   sharedKept: number;
   sharedMade: number;
   sharedRemoved: number;
+  /** What the load was sent onto. */
+  target: "all" | "ticked";
+  /** Shared objects a Replace onto ticked courses took off those courses and left on others. */
+  sharedNarrowed: number;
 }
 
 export function CoursesTemplateLoad({ closeRef, ...p }: {
@@ -31,6 +36,10 @@ export function CoursesTemplateLoad({ closeRef, ...p }: {
   failed: boolean;
   /** On a venue box: only the built-ins are listed, and a load needs the cloud. */
   venue: boolean;
+  /** What a load is sent onto, and how many courses are ticked in the table. */
+  target: "all" | "ticked";
+  tickedCount: number;
+  onTarget: (target: "all" | "ticked") => void;
   picked: string | null;
   pickedItem: ClubTemplateItem | null;
   summary: CoursesSummary | null;
@@ -72,6 +81,17 @@ export function CoursesTemplateLoad({ closeRef, ...p }: {
   const cards = (items: readonly ClubTemplateItem[], testId: string): ReactNode =>
     items.length > 0 && <ul data-testid={testId} className="grid grid-cols-[repeat(auto-fill,minmax(9rem,1fr))] gap-2">{items.map(card)}</ul>;
   const heading = (text: string) => <h4 className="text-[10px] uppercase tracking-wide text-slate-400">{text}</h4>;
+  // *Selected courses (0)* cannot be chosen; when it is the target already (the ticks were taken off since) it stays, and nothing can be sent.
+  const option = (value: "all" | "ticked", text: string, why?: string) => {
+    const on = p.target === value;
+    return (
+      <button type="button" role="radio" aria-checked={on} data-testid={`courses-template-target-${value}`} {...(value === "ticked" ? { "data-count": p.tickedCount } : {})}
+        disabled={p.busy || (value === "ticked" && p.tickedCount === 0 && !on)} title={why} onClick={() => { if (!on) p.onTarget(value); }}
+        className={`rounded border px-2 py-0.5 text-xs cursor-pointer disabled:cursor-default disabled:opacity-50 ${on ? "border-purple-400 bg-purple-50 text-purple-800" : "border-slate-200 text-slate-600 hover:border-slate-300"}`}>
+        {text}
+      </button>
+    );
+  };
   return (
     <section data-testid="courses-template-load" aria-label={t("loadTemplate")} className="mb-4 rounded-lg border border-slate-200 bg-white p-4 space-y-3"
       onKeyDown={(e) => {
@@ -94,6 +114,14 @@ export function CoursesTemplateLoad({ closeRef, ...p }: {
         <button type="button" ref={closeRef} data-testid="courses-template-load-close" onClick={p.onClose} disabled={p.busy} className="text-xs text-slate-500 hover:underline cursor-pointer disabled:opacity-50">
           {t("loadTemplateClose")}
         </button>
+      </div>
+      <div className="flex flex-wrap items-center gap-2">
+        <div role="radiogroup" aria-label={t("loadTemplateTarget")} data-testid="courses-template-target" data-target={p.target} className="flex items-center gap-1.5">
+          <span aria-hidden className="text-xs text-slate-500">{t("loadTemplateTarget")}</span>
+          {option("all", t("loadTemplateTargetAll"))}
+          {option("ticked", t("loadTemplateTargetTicked", { count: p.tickedCount }), p.tickedCount === 0 ? t("loadTemplateTargetTickedNone") : undefined)}
+        </div>
+        {p.target === "ticked" && p.tickedCount === 0 && <span data-testid="courses-template-target-none" className="text-xs text-amber-700">{t("loadTemplateNoneTicked")}</span>}
       </div>
       {told && (
         <div id="courses-template-load-info-text" data-testid="courses-template-load-info-text" className="space-y-1 text-xs text-slate-500">
@@ -155,6 +183,7 @@ export function CoursesTemplateResult({ result: r, onDismiss }: { result: Course
   return (
     <div role="status" data-testid="courses-template-result" data-maps={r.maps} data-skipped={r.skipped.map((s) => `${s.id}:${s.reason}`).join(",")}
       data-skipped-images={r.skippedImages} data-shared-kept={r.sharedKept} data-shared-made={r.sharedMade} data-shared-removed={r.sharedRemoved}
+      data-target={r.target} data-shared-narrowed={r.sharedNarrowed}
       className="mb-4 flex items-start gap-2 rounded-lg border border-emerald-200 bg-emerald-50 px-4 py-3 text-sm text-emerald-800">
       <span className="flex-1">
         {te("layoutTemplateAllResult", { count: r.maps, name: r.name })}
@@ -164,7 +193,8 @@ export function CoursesTemplateResult({ result: r, onDismiss }: { result: Course
           </span>
         ))}
         {r.sharedMade > 0 && <span className="block">{te("layoutTemplateAllMade", { count: r.sharedMade })}</span>}
-        {r.sharedRemoved > 0 && <span className="block">{te("layoutTemplateAllRemoved", { count: r.sharedRemoved })}</span>}
+        {r.sharedNarrowed > 0 && <span className="block">{te("layoutTemplateTickedNarrowedResult", { count: r.sharedNarrowed })}</span>}
+        {r.sharedRemoved > 0 && <span className="block">{te(r.target === "ticked" ? "layoutTemplateTickedRemovedResult" : "layoutTemplateAllRemoved", { count: r.sharedRemoved })}</span>}
         {r.sharedKept > 0 && <span className="block">{te("layoutTemplateAllKept", { count: r.sharedKept })}</span>}
         {r.skippedImages > 0 && <span className="block text-amber-700">{te("layoutTemplateSkippedImages", { count: r.skippedImages })}</span>}
       </span>

@@ -20,6 +20,7 @@ import {
   type CourseMapLayout,
   type CourseMapObject,
   type MapRect,
+  type PageObjectScope,
   type PaperOrientation,
   type PaperSize,
 } from "./schema.js";
@@ -274,6 +275,43 @@ export function sameLayoutOfParts<R extends { seq: number; sectionIndex: number;
   const place = ofPart(named.sectionIndex).findIndex((r) => r.seq === named.seq);
   if (place < 0) return [];
   return [...new Set(ordered.map((r) => r.sectionIndex))].filter((index) => index !== named.sectionIndex).flatMap((index) => ofPart(index)[place] ?? []);
+}
+
+/** What a *Replace* load does to one shared page object on the template's paper (`sharedAfterReplace`). */
+export type SharedAfterReplace<Id extends string | number> =
+  /** The row is not written and its token does not move. */
+  | { is: "untouched" }
+  /** The row loses the courses loaded onto and still names a live course. */
+  | { is: "narrowed"; scope: PageObjectScope<Id> }
+  /** No course is left; the row stays for All controls or the setter maps. */
+  | { is: "offCourses"; scope: PageObjectScope<Id> }
+  /** No course is left and no other map draws it: the row is deleted. */
+  | { is: "deleted" };
+
+/**
+ * A shared page object on the template's paper under a *Replace* load onto courses (docs/course-layout.md §9
+ * "Loading a template"): it leaves the courses loaded onto. `target`: every course (`"all"`, K8b) or the named
+ * ones (K15b); `live`: the event's live root courses in the order a narrowed all-courses scope lists them.
+ *
+ * - Onto all courses: an object on any course leaves them all.
+ * - Onto named courses: an object for all courses becomes one for the live courses not named; a list loses the
+ *   named courses and keeps its other ids in their order (a removed course's too); a list that names none of
+ *   them is untouched.
+ * - When no live course is left, the object is deleted, or kept with no course when All controls or the setter
+ *   maps draw it. Those two flags are never changed.
+ *
+ * One rule for the server, which reads uuids, and for the Courses page, which says what a load will remove
+ * before it is sent and reads public ids.
+ */
+export function sharedAfterReplace<Id extends string | number>(scope: PageObjectScope<Id>, target: "all" | readonly Id[], live: readonly Id[]): SharedAfterReplace<Id> {
+  const { courses, ...flags } = scope;
+  const off = (): SharedAfterReplace<Id> => (flags.allControls || flags.setter ? { is: "offCourses", scope: { ...flags, courses: [] } } : { is: "deleted" });
+  if (target === "all") return courses !== "all" && courses.length === 0 ? { is: "untouched" } : off();
+  const named = new Set<Id>(target);
+  if (courses !== "all" && !courses.some((id) => named.has(id))) return { is: "untouched" };
+  const rest = (courses === "all" ? live : courses).filter((id) => !named.has(id));
+  const alive = new Set<Id>(live);
+  return rest.some((id) => alive.has(id)) ? { is: "narrowed", scope: { ...flags, courses: rest } } : off();
 }
 
 /**

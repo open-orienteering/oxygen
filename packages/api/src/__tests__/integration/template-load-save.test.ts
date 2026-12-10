@@ -540,6 +540,211 @@ describe("`layout.loadTemplate` onto all courses (K8b)", () => {
   });
 });
 
+describe("`layout.loadTemplate` onto ticked courses (K15b)", () => {
+  let green: { id: string; seq: number };
+  beforeEach(async () => {
+    green = await ctx.db.course.findFirstOrThrow({ where: { eventId: ctx.eventId, name: "Grön" } });
+  });
+  const stored = async (id: string) => ctx.db.pageObject.findUnique({ where: { id } });
+  /** Every sheet and every shared object of the event, as stored: what a refusal must leave as it was. */
+  const everything = async () =>
+    JSON.stringify(
+      { maps: await ctx.db.courseMap.findMany({ where: { eventId: ctx.eventId }, orderBy: { seq: "asc" } }), objects: await ctx.db.pageObject.findMany({ where: { eventId: ctx.eventId }, orderBy: { seq: "asc" } }) },
+      (_key, value: unknown) => (typeof value === "bigint" ? value.toString() : value),
+    );
+
+  it("add: the ticked course's maps on that paper, every part, get the frame; one shared set for the ticked courses alone; nothing else is written", async () => {
+    const earlier = await shared(text("s", "earlier"), { courses: "all" }, { z: 7 });
+    const before = { all: await rowOf(sheet.all), setter: await rowOf(sheet.setter), classOwn: await rowOf(sheet.classOwn), red: await rowOf(sheet.red), bare: await rowOf(sheet.bare), blue: await rowOf(sheet.blue) };
+    const res = await caller.layout.loadTemplate({ template: await club("for blue", framed()), target: { courses: [blue.seq] }, mode: "add" });
+    expect(res.maps.map((m) => m.id).sort()).toEqual([sheet.blue, sheet.bluePart].sort());
+    expect(res).toMatchObject({ skipped: [], removedShared: [], narrowedShared: [], sharedKept: 1, skippedImages: 0 });
+    // One set for the ticked course, on the template's paper, above what was there.
+    expect(res.shared.map((o) => ({ scope: o.scope, paper: o.paper, z: o.z }))).toEqual([{ scope: { courses: [blue.seq] }, paper: A4, z: 8 }, { scope: { courses: [blue.seq] }, paper: A4, z: 9 }]);
+    const made = await ctx.db.pageObject.findMany({ where: { eventId: ctx.eventId, seq: { in: res.shared.map((o) => o.id) } } });
+    expect(made.map((o) => o.scope)).toEqual([{ courses: [blue.id] }, { courses: [blue.id] }]);
+    expect(await ctx.db.pageObject.count({ where: { eventId: ctx.eventId } })).toBe(3);
+    expect((await stored(earlier.id))!.version).toBe(earlier.version);
+    // The written maps: flat, their own objects kept, the frame and the spot the template's; the scale and the legacy columns as they were.
+    expect(texts((await layoutOf(sheet.blue)).objects)).toEqual(["{event}", "own"]);
+    expect(await layoutOf(sheet.bluePart)).toMatchObject({ printMarginMm: 5, mapFrame: { x: 5, y: 25, width: 200, height: 267 }, description: { visible: false, x: 140, y: 30, cellSizeMm: 7 } });
+    expect(await layoutOf(sheet.blue)).toMatchObject({ printScale: 7500 });
+    expect(await rowOf(sheet.blue)).toMatchObject({ templateId: before.blue.templateId, overrides: before.blue.overrides, objects: before.blue.objects, props: before.blue.props });
+    expect(texts(await drawnOn(sheet.blue))).toEqual(["earlier", "{course}", "{scale}", "{event}", "own"]);
+    // The course that was not ticked draws what it drew; its maps, the class's old row, All controls and the setter map are as stored.
+    expect(texts(await drawnOn(sheet.red))).toEqual(["{event}", "earlier"]);
+    for (const key of ["all", "setter", "classOwn", "red", "bare"] as const) expect(await rowOf(sheet[key]), key).toEqual(before[key]);
+  });
+
+  it("replace: the written maps' own objects go, and each shared object on that paper leaves the ticked courses: narrowed, deleted, or kept for other maps; the other courses print what they printed", async () => {
+    const forAll = await shared(text("a", "every course"), { courses: "all" });
+    const allAndControls = await shared(text("b", "courses and all controls"), { courses: "all", allControls: true });
+    const blueOnly = await shared(text("c", "blue only"), { courses: [blue.id] });
+    const redAndBlue = await shared(text("d", "red and blue"), { courses: [red.id, blue.id] });
+    const redOnly = await shared(text("e", "red only"), { courses: [red.id] });
+    const redAndSetter = await shared(text("f", "red and setter maps"), { courses: [red.id], setter: true });
+    const setterOnly = await shared(text("g", "setter maps"), { courses: [], setter: true });
+    const onA3 = await shared(text("h", "on A3"), { courses: "all" }, { paper: "A3-landscape" });
+    const blueBefore = await rowOf(sheet.blue);
+    const res = await caller.layout.loadTemplate({ template: await club("replace red", furniture()), target: { courses: [red.seq] }, mode: "replace" });
+    // Röd's map without a template has no layout to load into: named, never written.
+    expect(res.maps.map((m) => m.id)).toEqual([sheet.red]);
+    expect(res.skipped).toEqual([{ id: sheet.bare, name: "Utan mall", paper: null, reason: "noLayout" }]);
+    expect([...res.narrowedShared].sort()).toEqual([forAll.seq, allAndControls.seq, redAndBlue.seq].sort());
+    expect([...res.removedShared].sort()).toEqual([redOnly.seq, redAndSetter.seq].sort());
+    expect(res.sharedKept).toBe(0);
+    expect(res.shared.map((o) => o.scope)).toEqual([{ courses: [red.seq] }, { courses: [red.seq] }]);
+    // For all courses: now a list of the courses that were not ticked, in seq order; the flags as they were.
+    expect((await stored(forAll.id))!.scope).toEqual({ courses: [blue.id, green.id] });
+    expect((await stored(forAll.id))!.version).not.toBe(forAll.version);
+    expect((await stored(allAndControls.id))!.scope).toEqual({ courses: [blue.id, green.id], allControls: true });
+    // A list: loses the ticked course; one that names none is not written.
+    expect((await stored(redAndBlue.id))!.scope).toEqual({ courses: [blue.id] });
+    expect((await stored(blueOnly.id))!.version).toBe(blueOnly.version);
+    expect(await stored(redOnly.id)).toBeNull();
+    const kept = (await stored(redAndSetter.id))!;
+    expect(kept.scope).toEqual({ courses: [], setter: true });
+    expect(kept.version).not.toBe(redAndSetter.version);
+    expect((await stored(setterOnly.id))!.version).toBe(setterOnly.version);
+    expect((await stored(onA3.id))!.version).toBe(onA3.version);
+    // The print jobs: the ticked course has the template's set alone, the other courses what they had.
+    expect(texts((await layoutOf(sheet.red)).objects)).toEqual([]);
+    expect(texts(await drawnOn(sheet.red))).toEqual(["{course}", "{scale}"]);
+    expect(await rowOf(sheet.blue)).toEqual(blueBefore);
+    const onBlue = texts(await drawnOn(sheet.blue));
+    expect(onBlue[0]).toBe("{event}");
+    expect(onBlue.at(-1)).toBe("own");
+    expect(onBlue.slice(1, -1).sort()).toEqual(["blue only", "courses and all controls", "every course", "red and blue"]);
+    expect(texts(await drawnOn(sheet.green))).toEqual(["on A3"]);
+    expect(texts(await drawnOn(sheet.all))).toEqual(["{event}", "courses and all controls"]);
+  });
+
+  it("every course ticked: an object for all courses leaves them as under a load onto all courses, and the new set names the courses", async () => {
+    const forAll = await shared(text("a", "every course"), { courses: "all" });
+    const allAndControls = await shared(text("b", "courses and all controls"), { courses: "all", allControls: true });
+    const res = await caller.layout.loadTemplate({ template: await club("replace each", furniture()), target: { courses: [green.seq, blue.seq, red.seq] }, mode: "replace" });
+    expect(res.maps.map((m) => m.id).sort()).toEqual([sheet.blue, sheet.bluePart, sheet.red].sort());
+    expect(res.skipped).toEqual(expect.arrayContaining([{ id: sheet.green, name: "Grön", paper: "A3-landscape", reason: "paper" }, { id: sheet.bare, name: "Utan mall", paper: null, reason: "noLayout" }]));
+    expect(res.narrowedShared).toEqual([]);
+    expect([...res.removedShared].sort()).toEqual([forAll.seq, allAndControls.seq].sort());
+    expect(await stored(forAll.id)).toBeNull();
+    expect((await stored(allAndControls.id))!.scope).toEqual({ courses: [], allControls: true });
+    // A list of the three, in the order they were named: not `"all"`, so a course added later does not draw the set.
+    expect(res.shared.map((o) => o.scope)).toEqual([{ courses: [green.seq, blue.seq, red.seq] }, { courses: [green.seq, blue.seq, red.seq] }]);
+  });
+
+  it("refusals write nothing: an empty list, an id twice, an unknown id, a removed course, a variant's own row, more than 500, an unknown template", async () => {
+    const template = await club("refused list", furniture());
+    await shared(text("a", "every course"), { courses: "all" });
+    const variant = await ctx.db.course.create({ data: { eventId: ctx.eventId, name: "Blå AB", parentCourseId: blue.id, variantKey: "AB" } });
+    await ctx.db.course.update({ where: { id: green.id }, data: { removed: true } });
+    try {
+      const before = await everything();
+      const load = (courses: number[]) => caller.layout.loadTemplate({ template, target: { courses }, mode: "replace" });
+      // The list's own bounds, answered by the input's check (not as unknown ids).
+      await expect(load([])).rejects.toMatchObject({ code: "BAD_REQUEST", message: expect.stringContaining("too_small") });
+      await expect(load([blue.seq, red.seq, blue.seq])).rejects.toMatchObject({ code: "BAD_REQUEST", message: expect.stringContaining(`course ${blue.seq}`) });
+      await expect(load([blue.seq, 99_999])).rejects.toMatchObject({ code: "BAD_REQUEST", message: "Unknown in scope: course 99999" });
+      await expect(load([green.seq, red.seq])).rejects.toMatchObject({ code: "BAD_REQUEST", message: `Unknown in scope: course ${green.seq}` });
+      await expect(load([variant.seq])).rejects.toMatchObject({ code: "BAD_REQUEST", message: `Unknown in scope: course ${variant.seq}` });
+      await expect(load(Array.from({ length: 501 }, (_, i) => i + 1))).rejects.toMatchObject({ code: "BAD_REQUEST", message: expect.stringContaining("too_big") });
+      // 500 ids pass that check and are then refused for the ids they are.
+      await expect(load(Array.from({ length: 500 }, (_, i) => 100_000 + i))).rejects.toMatchObject({ code: "BAD_REQUEST", message: expect.stringContaining("Unknown in scope: course 100000") });
+      await expect(caller.layout.loadTemplate({ template: { source: "club", id: "018f0000-0000-7000-8000-000000000000" }, target: { courses: [blue.seq] }, mode: "add" })).rejects.toMatchObject({ code: "NOT_FOUND" });
+      // A reader of the courses may not load.
+      const viewer = await ctx.db.user.create({ data: { email: `viewer-list-${suffix}@tpl.example`, displayName: "Viewer", isAdmin: false, active: true } });
+      const asViewer = makeCaller(ctx.event, { authEnabled: true, authMode: "proxy", user: viewer, identityEmail: viewer.email });
+      await expect(asViewer.layout.loadTemplate({ template, target: { courses: [blue.seq] }, mode: "add" })).rejects.toMatchObject({ code: "FORBIDDEN" });
+      await ctx.db.user.delete({ where: { id: viewer.id } });
+      expect(await everything()).toBe(before);
+    } finally {
+      await ctx.db.course.update({ where: { id: green.id }, data: { removed: false } });
+      await ctx.db.course.delete({ where: { id: variant.id } });
+    }
+  });
+
+  it("a ticked course whose only map is on another paper: named, and nothing is made, narrowed or removed", async () => {
+    const forAll = await shared(text("a", "every course"), { courses: "all" });
+    const res = await caller.layout.loadTemplate({ template: await club("a4 for green", furniture()), target: { courses: [green.seq] }, mode: "replace" });
+    expect(res).toMatchObject({ maps: [], shared: [], removedShared: [], narrowedShared: [], sharedKept: 0 });
+    expect(res.skipped).toEqual([{ id: sheet.green, name: "Grön", paper: "A3-landscape", reason: "paper" }]);
+    expect((await stored(forAll.id))!.version).toBe(forAll.version);
+    expect(await ctx.db.pageObject.count({ where: { eventId: ctx.eventId } })).toBe(1);
+    expect((await rowOf(sheet.green)).layout).toBeNull();
+  });
+
+  it("a ticked course without a map is in the set's scope all the same, and gets no map", async () => {
+    const yellow = await ctx.db.course.create({ data: { eventId: ctx.eventId, name: "Gul", lengthM: 1000 } });
+    try {
+      const maps = await ctx.db.courseMap.count({ where: { eventId: ctx.eventId } });
+      const forAll = await shared(text("a", "every course"), { courses: "all" });
+      const res = await caller.layout.loadTemplate({ template: await club("blue and yellow", furniture()), target: { courses: [blue.seq, yellow.seq] }, mode: "replace" });
+      expect(res.maps.map((m) => m.id).sort()).toEqual([sheet.blue, sheet.bluePart].sort());
+      expect(res.shared.map((o) => o.scope)).toEqual([{ courses: [blue.seq, yellow.seq] }, { courses: [blue.seq, yellow.seq] }]);
+      // The course without a map is ticked too: the object for all courses leaves it with the other.
+      expect((await stored(forAll.id))!.scope).toEqual({ courses: [red.id, green.id] });
+      expect(res.narrowedShared).toEqual([forAll.seq]);
+      expect(await ctx.db.courseMap.count({ where: { eventId: ctx.eventId } })).toBe(maps);
+    } finally {
+      await ctx.db.pageObject.deleteMany({ where: { eventId: ctx.eventId } });
+      await ctx.db.course.delete({ where: { id: yellow.id } });
+    }
+  });
+
+  it("an older map is made flat, one whose layout does not parse and one without a layout are named, and a second load adds a second set", async () => {
+    const set = await club("a list set", furniture());
+    await ctx.db.courseMap.update({ where: { id: (await rowOf(sheet.bluePart)).id }, data: { overrides: { printScale: "big" } } });
+    const first = await caller.layout.loadTemplate({ template: set, target: { courses: [blue.seq, red.seq] }, mode: "add" });
+    expect(first.maps.map((m) => m.id).sort()).toEqual([sheet.blue, sheet.red].sort());
+    expect(first.skipped).toEqual(expect.arrayContaining([{ id: sheet.bluePart, name: "Blå del 2", paper: null, reason: "unreadable" }, { id: sheet.bare, name: "Utan mall", paper: null, reason: "noLayout" }]));
+    expect(first.skipped).toHaveLength(2);
+    expect((await rowOf(sheet.red)).layout).not.toBeNull();
+    const again = await caller.layout.loadTemplate({ template: set, target: { courses: [red.seq] }, mode: "add" });
+    expect(again.maps.map((m) => m.id)).toEqual([sheet.red]);
+    expect(again).toMatchObject({ sharedKept: 2 });
+    expect(texts(await drawnOn(sheet.red))).toEqual(["{course}", "{scale}", "{course}", "{scale}", "{event}"]);
+    expect(texts(await drawnOn(sheet.blue))).toEqual(["{course}", "{scale}", "{event}", "own"]);
+  });
+
+  it("the other targets answer no narrowed object, and `changePaper` is not read for a list", async () => {
+    const template = await club("other targets", furniture());
+    expect((await caller.layout.loadTemplate({ template, target: { courses: "all" }, mode: "replace" })).narrowedShared).toEqual([]);
+    expect((await caller.layout.loadTemplate({ template, target: { map: sheet.all }, mode: "add" })).narrowedShared).toEqual([]);
+    const res = await caller.layout.loadTemplate({ template, target: { courses: [green.seq] }, mode: "add", changePaper: true });
+    expect(res.maps).toEqual([]);
+    expect((await rowOf(sheet.green)).layout).toBeNull();
+  });
+
+  it("a load onto ticked courses and loads onto all courses at once all succeed (the rows are locked in one order)", async () => {
+    await shared(text("a", "every course"), { courses: "all", allControls: true });
+    const template = await club("list at once", furniture());
+    const results = await Promise.allSettled([
+      caller.layout.loadTemplate({ template, target: { courses: [red.seq] }, mode: "replace" }),
+      caller.layout.loadTemplate({ template, target: { courses: "all" }, mode: "replace" }),
+      caller.layout.loadTemplate({ template, target: { courses: [blue.seq, red.seq] }, mode: "replace" }),
+      caller.layout.loadTemplate({ template, target: { courses: "all" }, mode: "add" }),
+    ]);
+    expect(results.map((r) => r.status)).toEqual(Array(4).fill("fulfilled"));
+  });
+
+  it("two Replace loads onto different courses at once both narrow the same object: its scope is read under its lock", async () => {
+    const forAll = await shared(text("a", "every course"), { courses: "all" });
+    const both = await shared(text("b", "blue and red"), { courses: [blue.id, red.id], allControls: true });
+    const template = await club("narrow at once", furniture());
+    const results = await Promise.allSettled([
+      caller.layout.loadTemplate({ template, target: { courses: [blue.seq] }, mode: "replace" }),
+      caller.layout.loadTemplate({ template, target: { courses: [red.seq] }, mode: "replace" }),
+    ]);
+    expect(results.map((r) => r.status)).toEqual(["fulfilled", "fulfilled"]);
+    // Neither load's narrowing is lost to the other's.
+    expect((await stored(forAll.id))!.scope).toEqual({ courses: [green.id] });
+    expect((await stored(both.id))!.scope).toEqual({ courses: [], allControls: true });
+    // Each course draws its own new set and nothing of the other's.
+    expect(texts(await drawnOn(sheet.red))).toEqual(["{course}", "{scale}"]);
+    expect(texts(await drawnOn(sheet.blue))).toEqual(["{course}", "{scale}"]);
+  });
+});
+
 describe("a save or a load that runs out of time (K8b)", () => {
   it("is answered as a timeout, not a server error, and leaves nothing", async () => {
     // Prisma ends a transaction past its time with P2028; here the two long ones end so at once.

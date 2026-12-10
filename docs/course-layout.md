@@ -1043,6 +1043,13 @@ with* chooses which maps draw an object (K6b, "Drawn with" below).
   is left to the read). So a course's map stops drawing it at once,
   All controls goes on drawing one that names it, and this client's
   own later write of a kept row is believed.
+- **Narrowed by a load from the Courses page** (K15b, §9 "On the
+  Courses page"): a template loaded onto ticked courses with Replace
+  takes shared rows off those courses and leaves them on the others.
+  Only the Courses page sends that load, so an editor open in another
+  tab is not told, as after any other client's write: it goes on
+  showing the row as it read it until its next read, and its next write
+  of the row is refused on the stale token (the refresh notice).
 - **Only the rows on the page's paper** (K7c). The page shows a shared
   row only while its paper is the page's, as the snapshot has it
   (`sharedShown`'s `paper`). So when the paper or the orientation is
@@ -2233,10 +2240,10 @@ mode is K12b ("In Layout mode" below).
     (`editor-layout-number-reset`): the entry is removed, the number
     goes back to where the placer puts it, one write and one undo entry.
     The button is always in place and is disabled while the number is
-    not moved. Reset per number is this row's recommendation and is
-    built as such; the question (per number, one reset for the whole
-    map, or none) is with the user and not answered (decision log,
-    "K12: one card is open").
+    not moved. **Reset per number is the user's pick** (2026-12-10,
+    "Reset position, per number", the option built as recommended
+    before he answered; the others on the card were one reset for the
+    whole map, and none).
   - *When the number is gone* (its control moved to another setter map
     or was deleted elsewhere, or another map is shown) the selection is
     dropped. Layout mode reads where the numbers are from what its own
@@ -2677,9 +2684,12 @@ old row stays in its table, read by nothing while its twin exists
 (until K17a the old library still listed and loaded it; that library
 is gone). No new old row can appear: nothing writes the table. The
 conversion must have been run before the release that removes the
-reading rule: an old row never converted is then shown nowhere. Which
-release that is has been put to the user and is not answered (Pending,
-"The old club templates' reading rule"); K17a keeps the rule.
+reading rule: an old row never converted is then shown nowhere. **That
+release is K18's, a later one: the user's pick** (2026-12-10, "Keep
+reading it until a later cleanup"; the other options on the card were
+to stop reading it in the release that carries slice K, and to ship
+slice K in two releases). K17 removes nothing of the rule (Pending,
+"The old club templates' reading rule").
 
 ### Saving a map as a template
 
@@ -2735,10 +2745,12 @@ class row. The map is not written.
 (`courses.edit`) copies a template of the library into maps
 (`applyPageTemplate`). `template` is a `TemplateRef` (a club row, an old
 club template, a built-in); `mode` is `add` or `replace` (Q5: the
-screen asks each time). It answers `{ maps, shared, removedShared,
+screen asks each time). `target` is `{ map, mapBaseVersion? }`, `{
+courses: "all" }` or `{ courses: [ids] }` (1 to 500 public course ids,
+K15b). It answers `{ maps, shared, removedShared, narrowedShared,
 sharedKept, skipped, skippedImages }`.
 
-**What a load changes on a map**, in both targets:
+**What a load changes on a map**, in every target:
 
 - The **paper** is the template's (Q2).
 - The **margin, the frame and the block's spot** are the template's
@@ -2841,9 +2853,77 @@ too.
 - When no course map is on the template's paper, nothing is written,
   made or removed.
 
+**`target: { courses: [ids] }`: the named courses** (K15b; the Courses
+page's *Selected courses*, below). The load is the one onto every course
+with the courses named: the maps of those courses on the template's
+paper get the margin, the frame and the spot, and the template's
+objects become **one set of shared page objects for those courses**
+(`scope { courses: [the named courses] }`, on the template's paper, on
+top). **That the Courses page loads onto ticked courses at all is the
+user's pick** (2026-12-10, "All courses, or the ticked ones", the
+option built as recommended before he answered; the others on the card
+were all courses only, and a copy in each ticked map). **What
+Replace does to an object that is for all courses is the user's pick**
+(2026-12-10, "Narrow them to the other courses", the option built as
+recommended before he answered; the others on the card were to leave
+them on all courses, and to offer only Add for ticked courses). What
+Replace does to an object for a list of courses was on neither card:
+it is this row's own choice (decision log, "K15b: a load onto ticked
+courses; the row's own choices").
+
+- Each id is a live root course of the event, named once: an id that
+  is unknown, a removed course's or a variant's own row's is
+  `BAD_REQUEST` ("Unknown in scope: course N", the words a page
+  object's scope is refused with, §3), an id named twice is
+  `BAD_REQUEST` too, and so are an empty list and one of more than 500.
+  These are answered before anything is locked, and nothing is written.
+  `changePaper` is not read.
+- Targets are the maps of kind `course` of the named courses, old class
+  rows excepted: every part and every second layout. A map on another
+  paper, without a layout, or with one that does not parse is left
+  alone and named in `skipped`, as for every course. A map on a
+  variant's own course row is not a target (the list cannot name that
+  row). All controls, setter maps, old class rows and the maps of the
+  other courses are not written, and no row's `props` is.
+- The set's scope lists **every named course**, in the order they were
+  named, also one without a map or with a map on another paper: a map
+  made for it later on this paper draws the set. It is a list even when
+  every course of the event is named, so a course added later does not
+  draw it.
+- With `add`, each written map keeps its own objects and no shared
+  object is changed.
+- With **`replace`**, each written map's own objects are removed, and
+  each shared page object on the template's paper **leaves the named
+  courses** (`sharedAfterReplace`, `@oxygen/shared`
+  `course-maps/template.ts`: one function for the server and for the
+  page, which says what a load will remove before it sends it):
+  - one **for all courses** becomes one for the live root courses that
+    were not named, in seq order. It is a list from then on: a course
+    added or restored later does not draw it;
+  - one **for a list of courses** loses the named ones and keeps its
+    other ids in their order (a removed course's among them); one that
+    names none of them is not written, and its token does not move;
+  - one left **without a live course** is deleted, or keeps its row
+    with no course in its scope when All controls or the setter maps
+    draw it, as under a load onto every course. That is also what
+    becomes of an object for all courses when every live course is
+    named.
+
+  Whether All controls and the setter maps draw an object is never
+  changed. The ids of the rows that still name a course are in
+  `narrowedShared` (empty for the other targets); those left without a
+  course are in `removedShared`, as for every course. Shared objects on
+  other papers are not touched.
+- When no map of the named courses is on the template's paper, nothing
+  is written, made, narrowed or removed.
+
 The rows are locked in seq order, the sheets before the page objects,
 which is the order of the page-object writes, `saveLayout`, *Recalculate*
-and other loads; everything is one transaction (a minute at most; past it the load
+and other loads (so a load onto named courses and one onto every
+course, sent together, both succeed); under a Replace onto courses
+every shared object on the template's paper is locked and read under
+its lock, and the live courses a narrowed scope lists are read in the
+transaction; everything is one transaction (a minute at most; past it the load
 answers `TIMEOUT` and nothing is written). A map
 deleted while the load runs is no longer a target, unless it is the
 named one (`NOT_FOUND`). A write makes each map's token move
@@ -3052,6 +3132,9 @@ Replace question is open. It opens the all-courses block
 keyboard's focus goes with it, once each way: to the block's first
 control (the disclosure of the maps written) as it opens, back to *Use
 on all courses…* as it is left.
+Layout mode never sends a load onto named courses (`courses: [ids]`,
+K15b): that target is the Courses page's alone, where courses are
+ticked.
 
 - **Said before anything is sent** (`coursesSummaryOf`, by the
   server's rules of "Loading a template"), from `courseMap.list`,
@@ -3234,9 +3317,10 @@ anywhere.
 - **The map is the event's.** What the session puts on the map stays
   on it, a step undone as any while the page is open; *Done* does not
   put the map back, and nothing marks the map as one a template was
-  edited on. **Built as recommended; the user's pick is pending** (the
-  card of 2026-12-10: "Keep the map as edited" or "Offer to put the
-  map back", the latter a row of its own).
+  edited on. **This is the user's pick** (2026-12-10, "Keep the map as
+  edited", the option built as recommended before he answered; the
+  other option on the card was "Offer to put the map back", which
+  would have been a row of its own and is not built).
 - ***Save back*** reads `clubTemplate.list` again on every click
   (`useTemplateEdit`), then, by `saveBackCheckOf`:
   - the list could not be read: one line (`-failed`), nothing sent.
@@ -3441,14 +3525,23 @@ read.
 
 ### On the Courses page
 
-Row K15a. The Courses page (`course-maps.md` "Where sheets and
-templates are managed") loads a club template onto the maps of all
-courses without opening a map: what the bulk *Template* field did
-until K7a, in the copy-in model. It sends the same write as Layout
-mode's *Use on all courses* ("In Layout mode") and nothing else: no
-load onto one map, onto All controls or a setter map, no paper change
-and no save. A load onto the ticked courses only is K15b, built only
-if the user picks it (Pending).
+Rows K15a and K15b. The Courses page (`course-maps.md` "Where sheets
+and templates are managed") loads a club template onto the maps of all
+courses, or of the courses ticked in the table, without opening a map:
+what the bulk *Template* field did until K7a, in the copy-in model.
+Onto all courses it sends the same write as Layout mode's *Use on all
+courses* ("In Layout mode"); onto the ticked courses it sends that
+write with the courses' ids (K15b, "Loading a template"). Nothing
+else: no load onto one map, onto All controls or a setter map, no
+paper change and no save.
+
+**That the page loads onto ticked courses is the user's pick**
+(2026-12-10, "All courses, or the ticked ones": one shared set for the
+ticked courses; the others on the card were all courses only, and a
+copy in each ticked map). What Replace does then to a shared object
+that is for all courses **is his pick too** (2026-12-10, "Narrow them
+to the other courses"; "Loading a template"). Both were built as
+recommended before he answered.
 
 - **The opener** is *Load template…* (`courses-load-template`) in the
   page's toolbar, shown whenever the event has a course. It is in
@@ -3464,6 +3557,23 @@ if the user picks it (Pending).
   (`courses-template-load-info`). The focus goes to its close button
   (`courses-template-load-close`) as it opens and back to the opener
   as it closes, by hand or by a load.
+- **What the load is sent onto** (K15b) is chosen in the block, by a
+  switch of two under its header (`courses-template-target`, a radio
+  group with `data-target`): *All courses* (`-target-all`) and *Selected
+  courses (n)* (`-target-ticked`, `data-count`), each with
+  `aria-checked`. The block opens on *Selected courses* when a course is
+  ticked and on *All courses* when none is. The ticked courses are the
+  table's ticks among the live root courses, those a search hides
+  included, as a bulk change sends them. *Selected courses (0)* is in
+  place and disabled, with the reason as its title, unless it is the
+  target already. The screen's word for a ticked course is "selected",
+  the bulk bar's. The target never
+  changes by itself: when the last tick is taken off while the block
+  is on *Selected courses*, it stays there, one line says that no course
+  is ticked (`courses-template-target-none`) and the load's buttons
+  are off. Nothing is added to the bulk bar, and the cards do not
+  regroup as the ticks change: they are grouped by the papers of all
+  courses' maps.
 - **The list** is `clubTemplate.list`, read each time the block opens
   and again after a refusal, never before the block is first opened.
   The cards (`courses-template-card`, `data-ref`,
@@ -3497,13 +3607,29 @@ if the user picks it (Pending).
   ids are the gallery's with the prefix `courses-template`
   (`courses-template-all`, `-all-maps`, `-all-map-names`, `-all-left`,
   `-all-own`, `-all-shared`).
+- **Onto ticked courses the summary is that load's** (K15b;
+  `coursesSummaryOf` with the ticked ids and the live root courses,
+  `data-target` on `courses-template-all`): only the ticked courses'
+  maps are counted as written or named as left out; each ticked course
+  without a map is named (`-all-no-map`, `data-course`: it gets no
+  map, and a map made for it later on this paper draws the set); the
+  objects become shared "by the selected courses"; and under Replace,
+  beside the maps' own objects, the block says how many shared objects
+  are taken off the ticked courses while the other courses keep them
+  (`-all-narrowed`, `data-shared-narrowed`), how many of those were
+  for all courses and so will not reach a course added later
+  (`data-shared-from-all`), and how many are left without a course
+  (`-all-shared`, as for all courses). The counts are made with the
+  server's own rule (`sharedAfterReplace`). Add or Replace is a
+  question also when Replace would only narrow an object.
 - **No preview on a page.** The card's sketch and the summary stand in
   for it: the page has no map to draw on. *Edit layout* opens a map
   for whoever wants to look first. Q15's answer ("selecting a card
-  previews it on the real page") was given for Layout mode; how a
-  template is shown before a load from this page is asked of the user
-  (card of 2026-12-10) and not answered: this is the recommended
-  option, built as such.
+  previews it on the real page") was given for Layout mode; for a
+  load from this page **the user picked "Card sketch and a summary"**
+  (2026-12-10; the option built as recommended before he answered; the
+  others on the card were to open Layout mode's gallery, and to draw a
+  preview in the page).
 - **Add or Replace** (`courses-template-all-add`, `-all-replace`) is
   asked only when there is something to replace; otherwise there is
   one button (`-all-use`).
@@ -3521,11 +3647,21 @@ if the user picks it (Pending).
   can be read again between the two clicks (a window that gets the
   focus back, another setter's change). When the load would then do
   something else than the summary said as the button was armed
-  (`summaryKey`: the maps written and left out, the counts; not a
-  map's name), the second click takes the confirm back and sends
-  nothing; the next two clicks are for the words now shown.
+  (`summaryKey`: the maps written and left out, the counts, the
+  target with the ticked ids; not a map's name), the second click
+  takes the confirm back and sends nothing; the next two clicks are
+  for the words now shown.
+- **A change of target, or of the ticks while the target is the ticked
+  courses, takes an armed confirm back at once** (K15b): the button
+  shows its plain text again, the card stays picked and the summary is
+  the new load's. The load that is sent is the one the summary on the
+  page was made for: its target is read from that summary, never from
+  the table at the click.
 - **One write**: `layout.loadTemplate { template, target: { courses:
-  "all" }, mode }`, with no token and no `changePaper`, sent straight
+  "all" }, mode }`, or with `courses: [the ticked ids, ascending]`
+  (a list also when every course is ticked: the setter chose the
+  ticked courses, and the set is then for those courses and not for
+  one added later), with no token and no `changePaper`, sent straight
   to the server: the page has no writes of its own to queue behind,
   builds nothing on a map, and so needs no check that a map is still
   this client's. The page's error line is cleared as it is sent. The
@@ -3538,7 +3674,11 @@ if the user picks it (Pending).
   `status`) says the maps written, each map left out with its reason
   and paper, the shared objects made, removed and kept, and the
   pictures left out. The line stays until it is dismissed, the block
-  is opened again or the page is left.
+  is opened again or the page is left. After a load onto ticked
+  courses the line also says how many shared objects were taken off
+  the ticked courses and stay on the others (`data-target`,
+  `data-shared-narrowed`), and the table's ticks are taken off, as
+  after a bulk change.
 - **Refused**: the server's words are on the page's error line
   (`course-maps-error`), the block stays with its card, the confirm
   starts over and the lists and `clubTemplate.list` are read again. A
@@ -3549,7 +3689,8 @@ if the user picks it (Pending).
 - **Never written**: old class rows, old setter maps of one course,
   All controls and the setter maps (the server's filter, "Loading a
   template"), and a map's `props` (a moved number or Show names stays,
-  §8).
+  §8). Onto ticked courses also not: the maps of the courses that are
+  not ticked.
 
 ## 10. Overprint sizes
 
@@ -3868,6 +4009,10 @@ the line nor the link.
 | E2E | `e2e/course-editor-templates.spec.ts` "Use on all courses, Add: …", "Use on all courses, Replace: …", "Save as template: …" (K9b) | §9 "In Layout mode". *Use on all courses*: not offered on All controls or for a card of another paper; the block in the panel with no dialog; the maps written (count, names behind the closed disclosure), the map left out with its paper, the objects made, what Replace removes and keeps, "cannot be undone"; the shared preview with placeholders and Replace under the pointer; the focus on the block's first control as it opens and back on *Use on all courses…* as it is left; nothing sent by a double-click or by a held Enter, Escape disarms and then leaves the block; a shown map another setter wrote since is the refresh notice with nothing sent, and the next confirm loads; refused without the cloud on the error line with the block kept and the confirm over; one write with `courses: "all"`, no token, no `changePaper`; with the page's read held, the made rows drawn (Add) and the old rows gone (Replace) at the reply; the result line; each written map's own objects kept (Add) or gone (Replace), the landscape map untouched; the kept row with no course and still drawn on All controls, the other deleted; the undo button disabled and Ctrl+Z sending nothing and saying nothing for a step from before the load on a written map and on a row taken away; the next gesture one accepted save that undoes; another written map that this session had read before the load, picked in the list with its read held, shows no page until the read and then the load's rows (the cached reads dropped, the same call K9a's load makes). *Save as template*: the button and the form in the section, the focus, Escape, Tab in the form; one write with the trimmed name and no `replace`, the map's token unchanged; the stored objects (shared first, then own) and the event's picture copied once; the card in the reopened gallery; the same name refused at the field with nothing stored; another name reusing the club's picture; refused without the cloud with the name kept |
 | unit (web) | `packages/web/src/lib/__tests__/template-load.test.ts` (K15a) | §9 "On the Courses page". The summary with no shown map (every course map read from the list: its paper, its own objects); the papers the courses' maps are on (only a course's own map with a layout counts); the groups (a paper a course map is on first, the club's then the built-ins, the rest counted behind the disclosure); the block's steps (`loadStepOf`): a click picks, a click on the picked card unpicks, another card takes the pick and the confirm; the first click arms and the second sends, Add as `add`, Replace as `replace`, the one button as `add`; a later click of a multi-click neither arms nor confirms, the other button takes the arm over; a confirm on a summary that says something else than when the button was armed takes the confirm back and sends nothing, and `summaryKey` differs for a map more or fewer, a map on another paper, an object more, a shared object made or kept for All controls, a picture left out and a frame, and not for a renamed map or a shared object of another paper; Escape takes back the confirm, then the card, then closes; a refusal starts the confirm over and keeps the card |
 | E2E | `e2e/course-maps.spec.ts` "Load template…: a block in the page; …"; `e2e/courses.spec.ts` "Load template… is in the toolbar and off, …" (K15a); `e2e/course-editor-templates.spec.ts` "Use on all courses, Add: …", "… Replace: …" unchanged (the block they drive is the shared component) | §9 "On the Courses page". The opener disabled with its reason on an event with no course map, once the maps are read. With a map for every course, each with objects of its own, one on another paper: the opener, the block above the table with the keyboard on its close button, no dialog and nothing fixed or absolute; `clubTemplate.list` read at the first open and again at the second, not before; the club's card and the built-ins of both papers the maps are on listed first, the rest behind the closed disclosure; the info button; nothing said before a pick; a card of a paper no course map is on with its buttons off, and Escape with that card behind the closed disclosure unpicking it with the keyboard on the close button; a second click unpicks; the three lists read again at a pick; the summary (the maps written, their names behind the disclosure, the map left out with its paper, the objects made, what Replace takes off, "cannot be undone"); Add and Replace with no *Back*; a double-click arms, sends nothing and moves neither button, and only the confirm's words are shown on the armed one; a held Enter arms and sends nothing; Escape disarms, unpicks with the keyboard on the card, then closes with the keyboard on the opener; refused as a box without its cloud on `course-maps-error` with the block and the card kept, the confirm over and `clubTemplate.list` read again; Add: one `layout.loadTemplate { template, target: { courses: "all" }, mode: "add" }` and no other key, the block closed, the result line (maps, the map left out, the rows made), the two shared rows of all courses stored, every map's own objects as they were; the line gone when the block is opened again; a map this session had read in Layout mode before the load, opened with *Edit layout* with its read held, shows no page until the read and then the rows stored, once after the refusal and once after the load (each checked to fail with its drop taken out: the cached page was shown); Replace: one write with `mode: "replace"`, the three shared rows of before gone and two made, the written maps' own objects gone, the landscape map untouched; the line dismissed |
+| unit (shared) | `packages/shared/src/__tests__/page-template.test.ts` "a shared page object under a Replace load (`sharedAfterReplace`, K15b)" | §9 "Loading a template", the Replace rule. Onto all courses, as K8b: an object on any course is deleted, or kept with no course for All controls or the setter maps; one on no course is untouched. Onto named courses: an object for all courses becomes one for the live courses not named, in their order, flags unchanged; with every live course named it is deleted or kept with no course; a list that names none is untouched; a list that names some loses them and keeps the others in order, a removed course's id too; a list left without a live course is deleted or kept with no course; public ids as uuids; the scope given is not changed |
+| integration | `packages/api/src/__tests__/integration/template-load-save.test.ts` "`layout.loadTemplate` onto ticked courses (K15b)" | §9 "Loading a template", `target: { courses: [ids] }`. Add: every part of the named course written, one set scoped to it on top, the earlier shared object's token unmoved, the other course's print job, its maps, the class's old row, All controls and the setter map as stored, the written row's legacy columns and `props` kept. Replace with one shared row per case of the rule (for all courses, with and without All controls; a list with, without and only the named course, with and without the setter maps; one on no course; one on another paper): the stored scopes and tokens, `narrowedShared` and `removedShared`, the print jobs of the named course, another course, the course on A3 and All controls, and the map without a layout named. Every course named: the all-courses objects leave as under all courses, and the set's scope is the list in the order named. Refusals with every sheet and shared object byte-equal after: an empty list, an id twice, an unknown id, a removed course, a variant's own row, 501 ids, an unknown template, a reader of the courses. A named course whose only map is on another paper (nothing made, narrowed or removed). A named course without a map (in the scope, no map made). An older map made flat, an unparsable and a layoutless one named, a second load adding a second set. `narrowedShared` empty for the other targets, `changePaper` not read. Loads onto named courses and onto all courses sent together all succeed. Two Replace loads onto different courses sent together: the all-courses object's scope names neither after, and a row of both courses is left with none (the scope is read under the row's lock). The bounds are the input's own (`too_small`, `too_big`; 500 unknown ids pass them and are refused as unknown) |
+| unit (web) | `packages/web/src/lib/__tests__/template-load.test.ts` "a load onto the ticked courses, said before it is sent (… K15b)", "a change of target, or of the ticked courses, takes the confirm back …" | §9 "On the Courses page", the ticked target. Only the ticked courses' maps written or left out, every layout; each ticked course without a map named; with no target the summary is the all-courses one as before; under Replace the counts of rows narrowed (and of those that were for all courses), deleted and kept, by the server's rule; Replace is a question when it would only narrow; every course ticked; no ticked map on the paper (nothing narrowed or removed) and no course ticked; a class's map, All controls, a setter map and a removed course's map never the load's; `summaryKey` differs between all courses and every course ticked, between two ticked sets that write the same maps, and by what Replace narrows; the `target` step takes the confirm back and keeps the card |
+| E2E | `e2e/course-maps.spec.ts` "Load template… onto the ticked courses: …" (K15b), after the K15a test, which passes unedited | §9 "On the Courses page", the ticked target. With no tick the block opens on *All courses* and *Selected courses (0)* is disabled with its reason; with two courses ticked it opens on *Selected courses (2)*; the summary of the picked card (the ticked ids, the one course's maps written, the other's map left out by its paper, "shared by the selected courses", one object narrowed that was for all courses, one deleted, the words of both lines); a tick taken off while Replace is armed takes the confirm back at once and the summary follows (seen failing without the rule); the switch to *All courses* takes an armed confirm back, keeps the card and shows that load's summary, and back; the last tick taken off leaves the target on *Selected courses (0)* with its line and every load button off; Replace by a second click sends one `layout.loadTemplate` with `courses: [the id]`; the result line (`data-target`, the maps, the objects made, narrowed and removed, the narrowed words), the tick cleared; stored: the all-courses object's scope is every other root course, the course's own shared object is gone, the two new rows are scoped to the course; opened again with no tick the block is on *All courses* |
 | integration | `packages/api/src/__tests__/integration/club-graphics.test.ts` (K10a) | §9 "The club's page", the club's pictures outside an event. `clubTemplate.graphics`: the club's graphics by id with `graphics.list`'s version, to a member with no grant on any event; no event's graphic; nothing written (an unsized row stays unsized, its version unchanged); refused anonymous. `GET /api/club/graphics/:id/thumb.png`: a PNG at most 256 px with the event route's headers and bytes; an SVG, also an unsized one, with nothing filled; 404 for an event's graphic and an unknown id, 400 for an id that is not decimal digits, not positive or out of range (`1e30`, `0x10`, a leading space; the event's three graphic routes the same); the query answered to a venue box's forwarded call; 401 anonymous whatever the id, with or without a kiosk key; everyone with sign-in off |
 | unit (web) | `packages/web/src/lib/__tests__/template-library.test.ts`; `cache-scope.test.ts` (K10a) | §9 "The club's page": the groups (one per paper, A4, A3, A5, custom sizes, portrait first; the list's order; an old template beside the club's row of its name; none for an empty list), what a card offers by its source, what a template holds (objects, pictures, missing pictures, not counted before the graphics are read; the block, the frame, the margin), a copy's first name (numbered, within 120 characters), the thumbnail URL, the names shared with the gallery; neither of the page's reads is persisted |
 | E2E | `e2e/map-templates.spec.ts` (K10a) | §9 "The club's page". The tab and its URL; the groups in order, the club's rows, the built-ins under Oxygen by their translated names, a card's shapes, an old template tagged in its paper's group; a picture's thumbnail asked without an event and answering a PNG, a deleted graphic's crossed box; the empty panel, no dialog; a picked card's panel (name, paper, objects, pictures, what it places, the missing count), what a built-in and an old template offer, a second click dropping the pick; the info button; the list read again on focus; nothing written by looking. Rename: the field with the focus, a taken name at the field with nothing changed, one `update` of `{ id, name }` with the template's objects untouched, the page held from the send until the list is read again (the read held: a card and Save off, the field read-only, a second Enter and Escape doing nothing); the same name (also with spaces around it) and Escape sending nothing, the focus back on the button after a save and after Escape; a held Enter on Rename and on Duplicate opening the form and sending nothing (checked to fail without the guard: a held Enter made a copy). Duplicate: the first name, one `duplicate`, the copy picked, a missing picture left out and said, the next free name, a built-in copied into the club's rows; a write refused as a box without its cloud on the error line with the form kept; a row deleted under the page said and the list read again. Delete: a double-click and a held Enter arm and send nothing, another card, Escape and a form (with the focus kept on Delete) disarm, the second separate click sends one `remove`; an old template; a row already gone with no error; Layout mode's gallery listing the renamed row and not the deleted one |
@@ -3879,12 +4024,12 @@ the line nor the link.
 
 ## Pending in this chapter
 
-- **Moved numbers: known limits** (K12a, K12b; §8 "Moved numbers"). (1) *Reset position* per number is built as this row's recommendation; whether the reset is per number, one for the whole map, or none is asked of the user and not answered. (2) No touch drag: on a tablet a number is not moved (Layout mode's binding does not ask for touch presses: `touchPress`, `course-editor.md` §6). (3) No numbers on a course's own map in Layout mode: those are the course's and are dragged in Course mode (`course-layer.md` §3.5). (4) The arrow keys do not nudge a selected number, and `Tab` does not reach one. (5) A number under a page object or under the control description cannot be pressed until that object is moved; the frame's inner edge is the limit of a drag, so a number cannot be put in the page's margin. (6) A control that is deleted and then restored (an undone delete) finds its number where it was only if no save sent the record in between: the read does not answer a removed control's entry, and a given record replaces the whole one; since K12b every whole-layout save of All controls or a setter map sends the record, so any Layout mode write on that map in between drops the entry. (7) A moved number keeps its distance in map millimetres, so after the print scale is changed it sits nearer to or farther from its circle on paper. (8) Two controls that share a public id (one's code equal to another's seq) cannot both be named in `labelOffsets`: the one whose code it is is taken, else the first by seq (new writes refuse such a clash, so this is older or imported data). (9) Nothing marks a moved number in the setter map's control list or on the canvas until it is selected (`data-moved` on the Selection section's line). (10) Course mode's *All controls* view and Field mode draw the event's controls from the course request, not from a map row, and show no moved number. (11) The delete-then-restore loss of (6) is accepted, not solved: keeping it would need the read to answer removed controls' entries, a server change K12b does not make (decision log, "K12b: the number drag…" item 10). (12) Between a map switch (or a write) and the canvas's next report the lookup of drawn numbers is the previous drawing's, for one worker round trip; a press in that window reads the same drawing the hit test does. (13) No browser test for: a number drag or a reset made while the page is held (dropped) or behind a write in flight (queued), *Number 31 - K* with Show names, a template load's undo and redo on a map with moved numbers (the previews keep the record: `layout-templates.test.ts`), a user without `courses.edit`, a frozen row and a previewed template (each is the binding's `numbers` being absent, unit-tested in `layout-bindings.test.ts`; the gate itself, `takesNumbers` in `LayoutMode.tsx`, is not).
+- **Moved numbers: known limits** (K12a, K12b; §8 "Moved numbers"). (1) *Reset position* is per number (the user's pick, 2026-12-10): there is no reset for a whole map, so a map with many moved numbers is put back one number at a time. (2) No touch drag: on a tablet a number is not moved (Layout mode's binding does not ask for touch presses: `touchPress`, `course-editor.md` §6). (3) No numbers on a course's own map in Layout mode: those are the course's and are dragged in Course mode (`course-layer.md` §3.5). (4) The arrow keys do not nudge a selected number, and `Tab` does not reach one. (5) A number under a page object or under the control description cannot be pressed until that object is moved; the frame's inner edge is the limit of a drag, so a number cannot be put in the page's margin. (6) A control that is deleted and then restored (an undone delete) finds its number where it was only if no save sent the record in between: the read does not answer a removed control's entry, and a given record replaces the whole one; since K12b every whole-layout save of All controls or a setter map sends the record, so any Layout mode write on that map in between drops the entry. (7) A moved number keeps its distance in map millimetres, so after the print scale is changed it sits nearer to or farther from its circle on paper. (8) Two controls that share a public id (one's code equal to another's seq) cannot both be named in `labelOffsets`: the one whose code it is is taken, else the first by seq (new writes refuse such a clash, so this is older or imported data). (9) Nothing marks a moved number in the setter map's control list or on the canvas until it is selected (`data-moved` on the Selection section's line). (10) Course mode's *All controls* view and Field mode draw the event's controls from the course request, not from a map row, and show no moved number. (11) The delete-then-restore loss of (6) is accepted, not solved: keeping it would need the read to answer removed controls' entries, a server change K12b does not make (decision log, "K12b: the number drag…" item 10). (12) Between a map switch (or a write) and the canvas's next report the lookup of drawn numbers is the previous drawing's, for one worker round trip; a press in that window reads the same drawing the hit test does. (13) No browser test for: a number drag or a reset made while the page is held (dropped) or behind a write in flight (queued), *Number 31 - K* with Show names, a template load's undo and redo on a map with moved numbers (the previews keep the record: `layout-templates.test.ts`), a user without `courses.edit`, a frozen row and a previewed template (each is the binding's `numbers` being absent, unit-tested in `layout-bindings.test.ts`; the gate itself, `takesNumbers` in `LayoutMode.tsx`, is not).
 
-- **Layout mode on the simpler model (slice K).** One layout per map with nothing inherited or locked, templates as club page furniture that is copied in, shared page objects, setter maps for the event only, no class layouts, event-wide overprint sizes: decided by the user on 2026-12-07. Built: the Maps list as the only picker (K1, §2), the canvas drawing what a setter or all-controls map prints (K2, §1), the docked rail and panel (K3, §2), shared page objects (K5a to K6b, §3), no class layouts (K14, §6), the event's overprint sizes (K13, §10), the club's template library without a screen (K8a, K8b, §9), the flatten (K16a, K16b, §6, §9) and **the map's own layout in Layout mode (K7a, §2): whole-layout saves, paper and margin on the map, nothing locked, a second layout, no template view**. Also built: the server half (K7b, §5, §6, §8): every map the server makes has its own layout, chosen from the event's most common course layout, and the event's template writes refuse. Also built: the two Paper actions (K7c, §2, §3, §10) and the template gallery for one map (K9a, §9 "In Layout mode"). Also built: *Use on all courses* and *Save as template* (K9b, §9 "In Layout mode") and the club's Map templates page in Settings (K10a, §9 "The club's page"). Also built: setter maps for the event only, made in the Maps list, with the panel's *Setter maps* section gone and an old setter map of one course read-only (K11, §8, §2). Also built: *New* and *Edit on a map* from that page and a template's edit session in Layout mode (K10b, §9 "Editing a template on a map"). Also built: *Load template* on the Courses page (K15a, §9 "On the Courses page"). Also removed: the event's template procedures with the old club library's four, `layout.setClassOverride`, the fields form of `courseMap.saveLayout`, `courseMap.update`'s three legacy keys and `resolveSheet`'s template input (K17a, §5 "The template writes are gone"). Also done: the guides say what is, the demo's *Showcase* map holds its own layout with one shared page object, and the public shots are retaken from the demo (K17c; the fixture carries that map's anchor until K18, below). Not built: a load onto the ticked courses from the Courses page (K15b, only if the user picks it), the rest of the removal (K17b as the user picks, K18 the reading of older rows). `docs/research/vector-map-pipeline/11-layout-model.md`, `SLICES.md` "Slice K".
+- **Layout mode on the simpler model (slice K).** One layout per map with nothing inherited or locked, templates as club page furniture that is copied in, shared page objects, setter maps for the event only, no class layouts, event-wide overprint sizes: decided by the user on 2026-12-07. Built: the Maps list as the only picker (K1, §2), the canvas drawing what a setter or all-controls map prints (K2, §1), the docked rail and panel (K3, §2), shared page objects (K5a to K6b, §3), no class layouts (K14, §6), the event's overprint sizes (K13, §10), the club's template library without a screen (K8a, K8b, §9), the flatten (K16a, K16b, §6, §9) and **the map's own layout in Layout mode (K7a, §2): whole-layout saves, paper and margin on the map, nothing locked, a second layout, no template view**. Also built: the server half (K7b, §5, §6, §8): every map the server makes has its own layout, chosen from the event's most common course layout, and the event's template writes refuse. Also built: the two Paper actions (K7c, §2, §3, §10) and the template gallery for one map (K9a, §9 "In Layout mode"). Also built: *Use on all courses* and *Save as template* (K9b, §9 "In Layout mode") and the club's Map templates page in Settings (K10a, §9 "The club's page"). Also built: setter maps for the event only, made in the Maps list, with the panel's *Setter maps* section gone and an old setter map of one course read-only (K11, §8, §2). Also built: *New* and *Edit on a map* from that page and a template's edit session in Layout mode (K10b, §9 "Editing a template on a map"). Also built: *Load template* on the Courses page (K15a, §9 "On the Courses page"). Also removed: the event's template procedures with the old club library's four, `layout.setClassOverride`, the fields form of `courseMap.saveLayout`, `courseMap.update`'s three legacy keys and `resolveSheet`'s template input (K17a, §5 "The template writes are gone"). Also done: the guides say what is, the demo's *Showcase* map holds its own layout with one shared page object, and the public shots are retaken from the demo (K17c; the fixture carries that map's anchor until K18, below). Also built: a load onto the ticked courses from the Courses page (K15b, §9 "Loading a template", "On the Courses page"; that the page has this target, and its Replace rule for all-courses objects, are the user's picks of 2026-12-10). Not built: the rest of the removal (K18: the reading of older rows and of the club's old templates; K17b built nothing, since the user's two picks of 2026-12-10 keep the reading rule until K18 and keep the old links). `docs/research/vector-map-pipeline/11-layout-model.md`, `SLICES.md` "Slice K".
 - **What K17a left for K18** (§5 "The template writes are gone"; decision log, "K17a: what goes and what stays"). Still served or read: `courseMap.create`'s `templateId`, `overrides` and `objects` (no screen sends them; the test fixtures make their maps with them); the reading of an older map from its template with its overrides and objects, and every refusal that guards it ("No map template is assigned"); the keyed lookup of an anchor (`anchorFor`, `ensureAutoTemplate`) and `template_id` on every row; the answer fields `templateSeq` (`recalculateSheet`), `createdTemplates` (`autoSheets`, `setterMaps`), and `scope` / `template` / `sheet.overrides` on `resolveSheet`; `saveLayout`'s parse of the row's stored overrides before it writes; `clubTemplate.remove`'s delete of the old club row; the sync mirror of `map_templates`. An older map cannot be re-pointed at another template or given one any more: no write does that since K17a.
-- **The old club templates' reading rule** (§9 "The library"; K17, a card put to the user and not answered). The club's old templates that were never converted are still listed and loaded through `pageTemplateOfLegacy`, and `layout-flatten --club` converts them. Whether that rule is removed in the release that carries slice K (the conversion then has to be run right after the deploy, and an old template not converted is shown nowhere until it is), kept until a later cleanup (this row's recommendation, and what is built: K17a removes nothing of it), or whether slice K ships in two releases, is the user's to pick; K17b does only what is picked.
-- **Old links into the editor** (K17, a card put to the user and not answered): `template=`, `class=`, `mode=layout&view=all` and the `/maps` and `/map-templates` redirects are still understood as §2 and `course-editor.md` say. This row's recommendation, and what is built, is to keep them; K17b removes what is picked, if anything.
+- **The old club templates' reading rule** (§9 "The library"; the user's pick of 2026-12-10: "Keep reading it until a later cleanup"). The club's old templates that were never converted are still listed and loaded through `pageTemplateOfLegacy`, and `layout-flatten --club` converts them. The rule stays through the release that carries slice K (K17a removed nothing of it and K17b removes nothing of it) and is removed in K18's release, with the reading of the maps' old columns: the `legacy` template reference, `pageTemplateOfLegacy`, `clubTemplate`'s listing and reading of `club_map_templates` and the *old* tag. The conversion must have been run before that release (`docs/migrations/2026-layout-model.md`, "The order of the releases").
+- **Old links into the editor** (the user's pick of 2026-12-10: "Keep them working"): `template=`, `class=`, `mode=layout&view=all` and the `/maps` and `/map-templates` redirects are still understood as §2 and `course-editor.md` say, so a bookmark from before slice K opens the editor. Nothing removes them: K17b built nothing, and no later row is planned to.
 
 - **A new map takes no furniture and no sizes from the courses before it** (K7b, §6 "A new map's layout"; research 11 §7 Q6). On an event whose maps are still older maps on a furnished template (before the flatten has run, or on an event the flatten left), a course made now gets the common page without the template's logos, texts and sizes: they are not shared page objects yet. Running the flatten lifts them for the maps that had them; a map made in between is a map with its own layout on that paper without them, which narrows the lift from "every course" to a list of the courses that had them (§6 "Carrying existing rows over"), so the new course stays without until someone ticks it. `docs/migrations/2026-layout-model.md` therefore runs the flatten right after the deploy. The same holds for a new All controls or setter map: it draws furniture only where a shared object ticks it.
 
@@ -3909,9 +4054,10 @@ the line nor the link.
 - **A tab open from before the release** (K7a, K17a) still shows the template view and sends the old forms, none of which is served: every save it sends (the fields form) and its read of a template are `BAD_REQUEST`, on every map, and its template list and writes are unknown procedures (404), until the tab is reloaded (release note). The typed answers of the rows between (the conflict answer of K4a for a map that had got its own layout, the refusals of K7b and K14) are reached by nobody if slice K goes out as one release: the client that would have met them is the one from before the slice.
 - **The Courses page's search key `template:` is `layout:`** (K7a): a saved or typed `template:` filter no longer matches anything; the value is the layout's text (`A4 · Portrait · 1:10000`).
 - **Club page templates: what has no screen** (K8a to K10b; §9). Layout mode loads a template onto the shown map (K9a) or onto all courses and saves a map as a new template (K9b); the club's page renames, duplicates and deletes (K10a), makes a blank template and opens a club template's edit session, whose *Save back* stores the map's own objects over the template (K10b). Through the API only: `clubTemplate.create` with anything but a blank template, `clubTemplate.update { template }`, `layout.saveAsTemplate { replace }` without `own`, and saving an old class row.
-- **An edit session's limits** (K10b; §9 "Editing a template on a map"). (1) A template has no version token, so *Save back*'s read, compare and write are not one step: a template stored elsewhere between the read and the write is overwritten without the confirm (a deleted one or a taken name is caught by the write). (2) Nothing says whether the map's page differs from what was last saved back, and leaving the editor with changes not saved back asks nothing. (3) The map keeps what the session put on it and nothing marks it; *Done* does not put it back (**the user's pick is pending**, §9). (4) The session's section is in Layout mode's panel only: in another mode the session lasts but shows nothing, and the URL carries it with `mode=layout` only, so a reload from another mode ends it. (5) The gallery's one opening is per page load, not per session. (6) `otherMap` knows the loads and saves of this page load only: after a reload the first save back from any map asks. (7) *New* stores the blank template before the editor opens, so a session that is abandoned leaves a blank template in the library. (8) The club's page offers every event of `competition.list`, also one whose courses the member may not edit. (9) The page is held during a save back's write, not during its read of the list: a gesture made in that window is stored by the save that follows it. (10) *Done* removes the section, so a double-click's second click lands on what moves up (the Paper section's name field: the focus, no write), and after *Done* by the keyboard the focus is on nothing. An armed *Save back* is not disarmed by Escape or by the focus leaving it. (11) On a narrow window with the Maps list open the panel is not shown, and the section with it (K9a's limit for the gallery). (12) Not in a browser test, and unit-tested only where a pure rule holds it (`sessionStateOf`, `saveBackCheckOf`, `saveBackClickCounts`, `saveBackStepOf`): the session as a reader; the `pick`, `noLayout` and `unread` lines; the `paper` reason; a confirm that arms anew when the reasons change; the `-failed` line; the list read again after a template deleted or a name taken at the write; a click dropped because the map changed while the list was read; held Enter or Space on the two buttons; the page and the Setter maps group held during the write; the picture counts on the saved line; the session through a mode switch; Escape on the *Edit on a map* form; the opening kept through a key change on a course with variations; no false `gone` after *New* with the club's list cached (the tests open the tab by a full load).
+- **An edit session's limits** (K10b; §9 "Editing a template on a map"). (1) A template has no version token, so *Save back*'s read, compare and write are not one step: a template stored elsewhere between the read and the write is overwritten without the confirm (a deleted one or a taken name is caught by the write). (2) Nothing says whether the map's page differs from what was last saved back, and leaving the editor with changes not saved back asks nothing. (3) The map keeps what the session put on it and nothing marks it; *Done* does not put it back (the user's pick of 2026-12-10, "Keep the map as edited", §9; no row offers to put the map back). (4) The session's section is in Layout mode's panel only: in another mode the session lasts but shows nothing, and the URL carries it with `mode=layout` only, so a reload from another mode ends it. (5) The gallery's one opening is per page load, not per session. (6) `otherMap` knows the loads and saves of this page load only: after a reload the first save back from any map asks. (7) *New* stores the blank template before the editor opens, so a session that is abandoned leaves a blank template in the library. (8) The club's page offers every event of `competition.list`, also one whose courses the member may not edit. (9) The page is held during a save back's write, not during its read of the list: a gesture made in that window is stored by the save that follows it. (10) *Done* removes the section, so a double-click's second click lands on what moves up (the Paper section's name field: the focus, no write), and after *Done* by the keyboard the focus is on nothing. An armed *Save back* is not disarmed by Escape or by the focus leaving it. (11) On a narrow window with the Maps list open the panel is not shown, and the section with it (K9a's limit for the gallery). (12) Not in a browser test, and unit-tested only where a pure rule holds it (`sessionStateOf`, `saveBackCheckOf`, `saveBackClickCounts`, `saveBackStepOf`): the session as a reader; the `pick`, `noLayout` and `unread` lines; the `paper` reason; a confirm that arms anew when the reasons change; the `-failed` line; the list read again after a template deleted or a name taken at the write; a click dropped because the map changed while the list was read; held Enter or Space on the two buttons; the page and the Setter maps group held during the write; the picture counts on the saved line; the session through a mode switch; Escape on the *Edit on a map* form; the opening kept through a key change on a course with variations; no false `gone` after *New* with the club's list cached (the tests open the tab by a full load).
 - **Use on all courses has no undo: the user's pick** (K9b, §9 "In Layout mode"; the undo card of 2026-12-10, "Undo one map, ask before all courses"). Its limits as built: the steps dropped are those of the rows the reply names and of the rows tied to them (more than the load touched: dropping too much loses an undo, dropping too little would write back an old page), so an undo entry that names no row survives (a shared object deleted before the load is made again by Ctrl+Z after it, on top of the loaded page); a step of another tab or another setter on a written map is skipped by D6 as after any write; and a load that went through behind a lost reply drops nothing, so the older steps of the written maps are then skipped one by one with the notice.
-- **A load from the Courses page: known limits** (K15a, §9 "On the Courses page"). (1) Two questions are with the user and not answered (cards of 2026-12-10): what the page's load writes to (all courses, or also the ticked ones as one shared set, which is row K15b), and how a template is shown before the load (the card's sketch and the summary are built, as recommended). (2) No preview on a real page and no undo: every load is final behind a second click. (3) A course map on another paper is left out and named; nothing on this page changes a map's paper (the bulk *Template* field did, until K7a). (4) A map open in another tab is not told: its next save is refused on a stale token (the refresh notice) and its older undo steps for that map are skipped (D6), as after any other client's write; a shared object a Replace removed is gone under that tab. (5) On an event that has not been flattened, Replace removes the objects of a map's old template too, since they are the map's own once its layout is stored (as for *Use on all courses*; `docs/migrations/2026-layout-model.md`). (6) The page's older floating pieces (the bulk bar, the confirms of bulk apply and delete, the export menu, the import and description dialogs) are as they were. (7) No browser test for: a user without `courses.edit` (the opener's other disabled state), the venue line, the list's loading and failed states, a map left out for having no layout, a picture left out, a `TIMEOUT` or a lost reply, the one *Use* button of an event with nothing to replace (the steps are unit-tested), a phone's width. The hook `useCoursesTemplateLoad` has no unit test of its own: its rules are the pure functions of `lib/template-load.ts` and the browser test. Not asserted anywhere: the buttons off while a load is on its way, the opener doing nothing then, and the browser's half of "a confirm is for the words it was armed on" (the rule is unit-tested; the suite has no cheap way to change a list between two clicks). (8) The summary is the page's reading of the lists it has just read, as in Layout mode ("The all-courses summary is the editor's reading…" below): the server decides under its locks and the result line says what it did. (9) Escape reaches the block only while the keyboard is in it: in a browser that does not focus a button on a click (Safari), Escape after a card picked with the mouse does nothing, and the close button and a second click on the card remain. (10) The block can move once under the pointer: a refusal's line appears above it (the confirm has started over by then, so no click aimed at the old place sends anything), and on a venue box the venue line can arrive after the cards. (11) A failed read of `pageObject.list` is not said: the summary then counts no shared objects (and offers one *Use* button when no written map has objects of its own), as in Layout mode. (12) The load's buttons do not wait for `graphics.list`: until it has answered, no picture is counted as left out.
+- **A load from the Courses page: known limits** (K15a, §9 "On the Courses page"). (1) The page's three questions are answered by the user (cards of 2026-12-10), each as built: the load writes to all courses or to the ticked ones as one shared set (row K15b), a template is shown before the load by its card's sketch and the summary, and Replace onto ticked courses narrows a shared object for all courses to the other courses ("A load onto ticked courses: known limits" below). (2) No preview on a real page and no undo: every load is final behind a second click. (3) A course map on another paper is left out and named; nothing on this page changes a map's paper (the bulk *Template* field did, until K7a). (4) A map open in another tab is not told: its next save is refused on a stale token (the refresh notice) and its older undo steps for that map are skipped (D6), as after any other client's write; a shared object a Replace removed is gone under that tab. (5) On an event that has not been flattened, Replace removes the objects of a map's old template too, since they are the map's own once its layout is stored (as for *Use on all courses*; `docs/migrations/2026-layout-model.md`). (6) The page's older floating pieces (the bulk bar, the confirms of bulk apply and delete, the export menu, the import and description dialogs) are as they were. (7) No browser test for: a user without `courses.edit` (the opener's other disabled state), the venue line, the list's loading and failed states, a map left out for having no layout, a picture left out, a `TIMEOUT` or a lost reply, the one *Use* button of an event with nothing to replace (the steps are unit-tested), a phone's width. The hook `useCoursesTemplateLoad` has no unit test of its own: its rules are the pure functions of `lib/template-load.ts` and the browser test. Not asserted anywhere: the buttons off while a load is on its way, the opener doing nothing then, and the browser's half of "a confirm is for the words it was armed on" (the rule is unit-tested; the suite has no cheap way to change a list between two clicks). (8) The summary is the page's reading of the lists it has just read, as in Layout mode ("The all-courses summary is the editor's reading…" below): the server decides under its locks and the result line says what it did. (9) Escape reaches the block only while the keyboard is in it: in a browser that does not focus a button on a click (Safari), Escape after a card picked with the mouse does nothing, and the close button and a second click on the card remain. (10) The block can move once under the pointer: a refusal's line appears above it (the confirm has started over by then, so no click aimed at the old place sends anything), and on a venue box the venue line can arrive after the cards. (11) A failed read of `pageObject.list` is not said: the summary then counts no shared objects (and offers one *Use* button when no written map has objects of its own), as in Layout mode. (12) The load's buttons do not wait for `graphics.list`: until it has answered, no picture is counted as left out.
+- **A load onto ticked courses: known limits** (K15b, §9 "Loading a template", "On the Courses page"). (1) The target itself is the user's pick (2026-12-10, "All courses, or the ticked ones"), and so is that Replace narrows an object for all courses to the other courses (2026-12-10). What Replace does to an object for a list of courses (it loses the ticked ones) was on neither card and is the row's own choice. (2) A shared object that was for all courses and is narrowed is a list from then on: a course added or restored later does not draw it, and nothing puts it back on all courses but an edit of its scope in Layout mode. The page says so before the load. (3) The new set is for the ticked courses as a list, also when every course is ticked. (4) The target is chosen in the block, not in the bulk bar (`11-layout-model.md` §5 names a bulk *Load template*): the bulk bar floats, and the block already holds the cards and the summary. This is the row's choice. (5) A map on a variant's own course row is not written by a ticked load (the list cannot name that row) though a load onto all courses writes it, should one exist; under Replace such a map stops drawing an all-courses object that was narrowed, since the narrowed list holds root courses only. (6) An editor open in another tab is not told that a shared row was narrowed (§3 "Narrowed by a load from the Courses page"). (7) The live courses a narrowed scope lists are read in the load's transaction without a lock: a course added while the load runs may be missing from the list. (8) The ticked ids are checked against the courses read just before the transaction: a course removed in between is not refused; its maps are not written and its id stays in the new set's scope, where it draws nothing. (9) No browser test for: a ticked course without a map (the line is unit-tested), Add onto ticked courses, a refusal of a ticked load, a tick changed by another setter's deleted course, a phone's width. Layout mode has no ticked target. (10) While a course is ticked the page's bulk bar floats at the bottom of the window, as it did before this row (K15a's limit 6): with the block open it lies over the block's lower edge or the table's first rows until the page is scrolled. (11) With no course ticked and the target on *Selected courses (0)*, a picked card still shows its summary with no map written and its one button off, as a card of a paper no course map is on does. (12) Two Add loads onto different ticked courses sent together lock no row in common, so their two sets can get the same draw order (`z`); no map draws both sets, so nothing shows. (13) *Selected courses (n)* counts the ticks among the courses that still exist; the bulk bar's count also holds the tick of a course another setter removed meanwhile, so the two numbers can differ until the ticks are cleared. (14) The page does not stop a load onto more than 500 ticked courses: the server refuses it and its words are on the page's error line. (15) The browser test runs in its file's serial group and starts from the maps the tests before it leave (it asserts that state first), as the K15a test does.
 - **Only cards of the page's paper offer *Use on all courses*: the user's pick** (K9b; card of 2026-12-10, "Only cards for this map's paper"). A template of another paper is put on all courses from a map of that paper, or from the Courses page, which offers cards of every paper (K15a, §9 "On the Courses page").
 - **The all-courses block's smaller rules are K9b's own, not asked of the user** (§9 "In Layout mode"): the confirm is a second click in the panel for every such load; the written maps are a count with their names behind a disclosure while a map left out is always named; one line when the template carries a frame, a margin or a spot; the lists are read again as the block opens; Add or Replace is asked only with something to replace; the reply's tokens are heard and not linked; the cached reads of the maps not shown are dropped after a load. For *Save as template*: the name field starts empty and *Save* waits for a name; a taken name is said at the field in the user's language; *Save as template* never stores over a template (an edit session's *Save back* does, K10b); the saved line on a venue box says where the template is.
 - **The all-courses summary is the editor's reading of the lists it has just read** (K9b): the server decides under its locks. A map another setter turned, made or deleted between that read and the write is written or left out by the server's rule, and the result line says what happened, which can differ from what the block said. The block cannot tell a map whose layout no map may store (`unreadable`, §6) from one it writes: it counts such a map as written, the server leaves it out, and the result line names it. The shown map alone is checked just before the send; a change another setter makes to it between that read and the server's write is not seen (on a venue box the read is the box's mirror and the load is the cloud's, so the window is as wide as the mirror is behind), and when the page's read after the load then fails too, the next gesture saves this client's page over that change on the load's token.
