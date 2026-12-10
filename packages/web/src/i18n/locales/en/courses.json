@@ -261,6 +261,6 @@
   "loadTemplatePick": "Pick a template to see what loading it will do.",
   "loadTemplateNoneHere": "No template is for a paper the courses' maps are on.",
   "loadTemplateNoRight": "You may not edit this event's courses.",
-  "loadTemplateNoMap": "No course has a map with a layout yet. Make one with Edit layout or an export.",
+  "loadTemplateNoMap": "No course has a map with a layout yet. Make one with an export, or with Create sheet in Layout mode.",
   "loadTemplateFailed": "The template could not be loaded."
 }

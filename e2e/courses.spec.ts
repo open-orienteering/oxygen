@@ -30,10 +30,12 @@ test.describe("Courses Page", () => {
     await selectCompetition(page);
     await clickTab(page, "Courses");
     await expect(page.getByText("3 courses")).toBeVisible({ timeout: 10000 });
+    // The maps are read (every course says it has none): the reason is not the one of a list still on its way.
+    await expect(page.locator("[data-testid^='course-print-status-'][data-status='noMap']")).toHaveCount(3);
     const opener = page.getByTestId("courses-load-template");
     await expect(opener).toBeVisible();
     await expect(opener).toBeDisabled();
-    await expect(opener).toHaveAttribute("title", "No course has a map with a layout yet. Make one with Edit layout or an export.");
+    await expect(opener).toHaveAttribute("title", "No course has a map with a layout yet. Make one with an export, or with Create sheet in Layout mode.");
     await expect(opener).toHaveAttribute("aria-expanded", "false");
     await expect(page.getByTestId("courses-template-load")).toHaveCount(0);
   });

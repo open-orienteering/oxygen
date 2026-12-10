@@ -345,14 +345,13 @@ test.describe("the Courses page and Layout mode (E-pages)", () => {
     };
     await sweep();
     try {
-      // Every course map on A4 portrait but the last, which is on A4 landscape: the one a portrait template leaves out.
+      // Every course map on A4 portrait but the last, which is on A4 landscape: the one a portrait template leaves
+      // out. Each gets the built-in's objects as its own, so Replace has something to remove on every map.
       const before = await listed();
       expect(before.length).toBeGreaterThanOrEqual(3);
       const last = before[before.length - 1];
       for (const m of before) {
-        const want = m === last ? "landscape" : "portrait";
-        if (m.resolved?.document.paper === "A4" && m.resolved.document.orientation === want) continue;
-        await trpcCall("layout.loadTemplate", { template: { source: "builtin", id: `a4-${want}` }, target: { map: m.seq }, mode: "add", changePaper: true });
+        await trpcCall("layout.loadTemplate", { template: { source: "builtin", id: `a4-${m === last ? "landscape" : "portrait"}` }, target: { map: m.seq }, mode: "add", changePaper: true });
       }
       const written = before.filter((m) => m !== last);
       const names = new Map((await listed()).map((m) => [m.seq, m.name]));
@@ -366,6 +365,8 @@ test.describe("the Courses page and Layout mode (E-pages)", () => {
       const ref = `club:${item.ref.id}`;
       const ownBefore = new Map<number, string[] | null>();
       for (const m of before) ownBefore.set(m.seq, await ownIds(m.seq));
+      for (const m of before) expect(ownBefore.get(m.seq)!.length, `map ${m.seq} has objects of its own`).toBeGreaterThan(0);
+      const ownCount = written.reduce((n, m) => n + ownBefore.get(m.seq)!.length, 0);
 
       const loads: unknown[] = [];
       page.on("request", (r) => {
@@ -375,6 +376,25 @@ test.describe("the Courses page and Layout mode (E-pages)", () => {
       });
       const listReads: string[] = [];
       page.on("request", (r) => { if (trpcProcedures(r.url()).includes("clubTemplate.list")) listReads.push(r.url()); });
+      /** The reads of the lists the summary is made from, by procedure. */
+      const summaryReads = { "courseMap.list": 0, "pageObject.list": 0, "course.list": 0 };
+      page.on("request", (r) => {
+        if (r.method() !== "GET") return;
+        for (const proc of trpcProcedures(r.url())) if (proc in summaryReads) summaryReads[proc as keyof typeof summaryReads]++;
+      });
+      /** The reads of a map's page held until `release()`; `asked()`: how many are waiting. */
+      const holdSheetReads = async () => {
+        const pattern = /\/trpc\/[^?]*courseMap\.resolveSheet/;
+        let letGo!: () => void;
+        const gate = new Promise<void>((r) => { letGo = r; });
+        const held: Promise<void>[] = [];
+        await page.route(pattern, (route) => {
+          const sent = gate.then(() => route.continue());
+          held.push(sent);
+          return sent;
+        });
+        return { asked: () => held.length, release: async () => { letGo(); await Promise.all(held); await page.unroute(pattern); } };
+      };
 
       await selectEvent(page);
       await openTab(page, "Courses");
@@ -424,6 +444,15 @@ test.describe("the Courses page and Layout mode (E-pages)", () => {
       await expect(picked).toHaveAttribute("data-ref", "");
       await expect(all).toHaveCount(0);
 
+      // The explanation is behind the info button.
+      const info = page.getByTestId("courses-template-load-info");
+      await expect(page.getByTestId("courses-template-load-info-text")).toHaveCount(0);
+      await info.click();
+      await expect(info).toHaveAttribute("aria-expanded", "true");
+      await expect(page.getByTestId("courses-template-load-info-text")).toContainText("cannot be undone");
+      await info.click();
+      await expect(page.getByTestId("courses-template-load-info-text")).toHaveCount(0);
+
       // A card of a paper no course map is on: it would write nothing, and its buttons are off.
       await other.click();
       const elsewhere = page.getByTestId("courses-templates-other-list").getByTestId("courses-template-card").first();
@@ -436,10 +465,22 @@ test.describe("the Courses page and Layout mode (E-pages)", () => {
 
       // The club's card: the maps written (a count, the names behind a closed disclosure), the map left out by name
       // with its paper, what becomes shared, what Replace removes, and that it cannot be undone.
+      // A second click on a picked card unpicks it.
+      await card(ref).click();
+      await expect(picked).toHaveAttribute("data-ref", ref);
+      await card(ref).click();
+      await expect(picked).toHaveAttribute("data-ref", "");
+      await expect(all).toHaveCount(0);
+      // As a card is picked the lists the summary is made from are read again.
+      await expect(page.getByTestId("courses-template-pick-hint")).toBeVisible();
+      const readsBefore = { ...summaryReads };
       await card(ref).click();
       await expect(card(ref)).toHaveAttribute("aria-pressed", "true");
       await expect(picked).toHaveAttribute("data-ref", ref);
       await expect(all).toHaveAttribute("data-reading", "false");
+      for (const proc of Object.keys(summaryReads) as (keyof typeof summaryReads)[]) expect(summaryReads[proc], proc).toBeGreaterThan(readsBefore[proc]);
+      await expect(all).toHaveAttribute("data-own", String(ownCount));
+      await expect(page.getByTestId("courses-template-all-own")).toBeVisible();
       expect(((await all.getAttribute("data-writes")) ?? "").split(",").map(Number).sort((x, y) => x - y)).toEqual(written.map((m) => m.seq).sort((x, y) => x - y));
       await expect(all).toHaveAttribute("data-left", `${last.seq}:A4-landscape`);
       await expect(all).toHaveAttribute("data-makes", "2");
@@ -465,12 +506,18 @@ test.describe("the Courses page and Layout mode (E-pages)", () => {
       const plain = await boxes();
       await add.dblclick();
       await expect(add).toHaveAttribute("data-armed", "true");
-      await expect(add).toContainText("Confirm: add");
+      // Both texts are laid out in the button; only the confirm's is shown now.
+      await expect(add.getByText("Confirm: add")).toBeVisible();
+      await expect(add.getByText("Add", { exact: true })).toBeHidden();
+      await expect(replace.getByText("Replace", { exact: true })).toBeVisible();
+      await expect(replace.getByText("Confirm: replace")).toBeHidden();
       expect(await boxes()).toEqual(plain);
       expect(loads).toEqual([]);
       // Escape takes back one thing at a time: the confirm, the card, the block. The keyboard goes back to the opener.
       await page.keyboard.press("Escape");
       await expect(add).toHaveAttribute("data-armed", "false");
+      await expect(add.getByText("Add", { exact: true })).toBeVisible();
+      await expect(add.getByText("Confirm: add")).toBeHidden();
       await expect(picked).toHaveAttribute("data-ref", ref);
       // A held Enter is one press: it arms, and its repeats are not the confirm.
       await add.focus();
@@ -504,10 +551,13 @@ test.describe("the Courses page and Layout mode (E-pages)", () => {
       // Without the cloud (a venue box): refused in the server's words on the page's error line; the block and the
       // card stay, the confirm starts over, nothing is stored.
       const offline = await refuseAsOfflineBox(page, "layout.loadTemplate");
+      const readsAtRefusal = listReads.length;
       await add.click();
       await add.click();
       await expect(page.getByTestId("course-maps-error")).toContainText("connectivity to the cloud");
       await page.unroute(offline);
+      // The library is read again after a refusal: the template may be the thing that changed.
+      await expect.poll(() => listReads.length).toBeGreaterThan(readsAtRefusal);
       await expect(block).toBeVisible();
       await expect(picked).toHaveAttribute("data-ref", ref);
       await expect(add).toHaveAttribute("data-armed", "false");
@@ -544,13 +594,25 @@ test.describe("the Courses page and Layout mode (E-pages)", () => {
       for (const r of made) expect(r.scope).toEqual({ courses: "all" });
       for (const m of before) expect(await ownIds(m.seq), `map ${m.seq}`).toEqual(ownBefore.get(m.seq));
 
-      // The map read before the load is read anew in Layout mode, never shown as it was.
+      // The line is the answer to one load: it goes when the block is opened again.
+      await opener.click();
+      await expect(block).toBeVisible();
+      await expect(result).toHaveCount(0);
+      await page.keyboard.press("Escape");
+      await expect(block).toHaveCount(0);
+      await expect(result).toHaveCount(0);
+
+      // The map read before the load is read anew in Layout mode, never shown as it was: with its read held there
+      // is no page at all (the cached one from before the load was dropped), and then it draws the load's rows.
+      const reading = await holdSheetReads();
       await edit.click();
+      await expect(page.getByTestId("editor-page")).toBeVisible();
+      await expect.poll(() => reading.asked()).toBeGreaterThan(0);
+      await expect(state).toHaveCount(0);
+      await reading.release();
       await layoutReady(page);
       await expect.poll(rowsOnPage, { timeout: 30_000 }).toEqual([old.id, ...made.map((r) => r.id)].sort((x, y) => x - y));
       await openTab(page, "Courses");
-      // The line is the answer to one load: it is gone when the page is opened again.
-      await expect(result).toHaveCount(0);
 
       // Replace: the written maps' own objects and the courses' shared objects on this paper go; the map on the
       // other paper keeps everything.
@@ -562,7 +624,7 @@ test.describe("the Courses page and Layout mode (E-pages)", () => {
       const replaced = waitForTrpc(page, "layout.loadTemplate");
       await replace.click();
       await expect(replace).toHaveAttribute("data-armed", "true");
-      await expect(replace).toContainText("Confirm: replace");
+      await expect(replace.getByText("Confirm: replace")).toBeVisible();
       await replace.click();
       await replaced;
       await expect(result).toBeVisible();

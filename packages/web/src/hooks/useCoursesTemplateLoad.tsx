@@ -14,7 +14,7 @@ import { trpc } from "../lib/trpc";
 import { graphicThumbUrl } from "../lib/graphics-picker";
 import { refKey } from "../lib/template-library";
 import { templateName } from "../lib/template-names";
-import { CLOSED_LOAD, coursePapersOf, coursesSummaryOf, loadGroupsOf, loadStepOf, type LoadEvent, type LoadStep } from "../lib/template-load";
+import { CLOSED_LOAD, coursePapersOf, coursesSummaryOf, loadGroupsOf, loadStepOf, summaryKey, type LoadEvent, type LoadStep } from "../lib/template-load";
 import { CoursesTemplateLoad, CoursesTemplateResult, type CoursesLoadResult } from "../components/CoursesTemplateLoad";
 
 export function useCoursesTemplateLoad(a: {
@@ -63,6 +63,11 @@ export function useCoursesTemplateLoad(a: {
     [pickedItem, maps.data, courseIds, shared.data, graphicIds],
   );
 
+  /** A map opened next in Layout mode is read anew, never shown as it was before the load (the call K9b's load makes). */
+  const dropSheetReads = useCallback(() => {
+    queryClient.removeQueries({ queryKey: getQueryKey(trpc.courseMap.resolveSheet), type: "inactive" });
+  }, [queryClient]);
+
   /** The lists the summary is made from, read again: what a load will write is said from what is stored now. */
   const readLists = useCallback(() => {
     setReading((n) => n + 1);
@@ -78,8 +83,7 @@ export function useCoursesTemplateLoad(a: {
     a.onError(null);
     try {
       const res = await utils.client.layout.loadTemplate.mutate({ template: item.ref, target: { courses: "all" }, mode });
-      // A map opened next in Layout mode is read anew, never shown as it was before the load.
-      queryClient.removeQueries({ queryKey: getQueryKey(trpc.courseMap.resolveSheet) });
+      dropSheetReads();
       await Promise.all([utils.courseMap.list.invalidate(), utils.pageObject.list.invalidate()]).catch(() => undefined);
       setResult({
         name: templateName(item, te),
@@ -92,7 +96,9 @@ export function useCoursesTemplateLoad(a: {
       });
       close();
     } catch (cause) {
-      // Refused: the server's words, the card stays, the confirm starts over and everything is read again.
+      // Refused: the server's words, the card stays, the confirm starts over and everything is read again. A
+      // timeout or a lost reply can stand for a load that went through, so the cached pages go here too.
+      dropSheetReads();
       a.onError(cause instanceof Error ? cause.message : t("loadTemplateFailed"));
       setStep((s) => loadStepOf(s, { kind: "again" }).step);
       readLists();
@@ -100,7 +106,7 @@ export function useCoursesTemplateLoad(a: {
     } finally {
       setBusy(false);
     }
-  }, [a, utils, queryClient, t, te, close, readLists, list]);
+  }, [a, utils, dropSheetReads, t, te, close, readLists, list]);
 
   const act = useCallback((e: LoadEvent) => {
     if (busy) return;
@@ -116,7 +122,7 @@ export function useCoursesTemplateLoad(a: {
   const why = !a.canEdit ? t("loadTemplateNoRight") : !hasLayout ? t("loadTemplateNoMap") : undefined;
   const opener = hasCourses ? (
     <button type="button" ref={openerRef} data-testid="courses-load-template" aria-expanded={open} disabled={!a.canEdit || !hasLayout} title={why}
-      onClick={() => { if (open) { close(); return; } setResult(null); setOpen(true); focusTo.current = "close"; }}
+      onClick={() => { if (busy) return; if (open) { close(); return; } setResult(null); setOpen(true); focusTo.current = "close"; }}
       className="px-4 py-2 border border-slate-200 text-slate-700 text-sm font-medium rounded-lg hover:bg-slate-50 transition-colors cursor-pointer whitespace-nowrap disabled:opacity-50 disabled:cursor-default">
       {t("loadTemplate")}
     </button>
@@ -130,7 +136,7 @@ export function useCoursesTemplateLoad(a: {
   const block = open ? (
     <CoursesTemplateLoad groups={groups} failed={list.isError} venue={lease.data?.nodeRole === "venue"} picked={step.picked} pickedItem={pickedItem} summary={summary}
       reading={reading > 0 || maps.isFetching || shared.isLoading} busy={busy} armed={step.armed} namesOpen={step.names} otherOpen={otherOpen} closeRef={closeRef} imageUrl={imageUrl}
-      onPick={(item) => act({ kind: "pick", ref: refKey(item.ref) })} onUse={(button, again) => act({ kind: "use", button, again })}
+      onPick={(item) => act({ kind: "pick", ref: refKey(item.ref) })} onUse={(button, again) => act({ kind: "use", button, again, says: summaryKey(summary) })}
       onNames={() => act({ kind: "names" })} onOther={() => setOtherOpen((v) => !v)} onEscape={() => act({ kind: "escape" })} onClose={() => { if (!busy) close(); }} />
   ) : null;
 

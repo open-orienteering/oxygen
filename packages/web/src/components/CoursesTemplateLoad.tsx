@@ -77,8 +77,12 @@ export function CoursesTemplateLoad({ closeRef, ...p }: {
       onKeyDown={(e) => {
         if (e.key !== "Escape") return;
         e.stopPropagation();
-        // The load's buttons go with the pick: the keyboard goes back to the card, so a further Escape still reaches the block.
-        if (p.picked !== null && p.armed === null) e.currentTarget.querySelector<HTMLElement>('[data-testid="courses-template-card"][aria-pressed="true"]')?.focus();
+        // The load's buttons go with the pick: the keyboard goes back to the card (to the close button when the
+        // card is behind the closed disclosure), so a further Escape still reaches the block.
+        if (p.picked !== null && p.armed === null) {
+          const at = e.currentTarget;
+          (at.querySelector<HTMLElement>('[data-testid="courses-template-card"][aria-pressed="true"]') ?? at.querySelector<HTMLElement>('[data-testid="courses-template-load-close"]'))?.focus();
+        }
         p.onEscape();
       }}>
       <div className="flex items-center gap-2">
@@ -135,7 +139,7 @@ export function CoursesTemplateLoad({ closeRef, ...p }: {
                   onNames={p.onNames} onUse={p.onUse} steady />
               </>
             ) : (
-              <p className="text-xs text-slate-400">{t("loadTemplatePick")}</p>
+              <p data-testid="courses-template-pick-hint" className="text-xs text-slate-400">{t("loadTemplatePick")}</p>
             )}
           </div>
         </div>

@@ -132,23 +132,40 @@ export function loadGroupsOf(items: readonly ClubTemplateItem[], papers: Readonl
 /** The button of the block a click arms: the one button when there is nothing to replace, else Add or Replace. */
 export type LoadButton = "use" | "add" | "replace";
 
-/** Where the Courses page's block stands: the picked card (`refKey`), the armed button, the names disclosure. */
+/**
+ * Where the Courses page's block stands: the picked card (`refKey`), the armed button, the names disclosure, and
+ * what the summary said when the button was armed (`summaryKey`; empty while none is).
+ */
 export interface LoadStep {
   picked: string | null;
   armed: LoadButton | null;
   names: boolean;
+  says: string;
 }
 
-export const CLOSED_LOAD: LoadStep = { picked: null, armed: null, names: false };
+/**
+ * What a summary says, as one value: a confirm counts only for the summary its button was armed on. A list read
+ * again in between (another setter's map, a window that got the focus back) can change what the load would do,
+ * and a click aimed at the old words must not send the new load.
+ */
+export function summaryKey(c: CoursesSummary | null): string {
+  if (!c) return "";
+  return JSON.stringify([c.writes.map((w) => [w.seq, w.objects]), c.left.map((l) => [l.seq, l.paper]), c.makes, c.skippedImages, c.ownObjects, c.sharedLeaving.deleted, c.sharedLeaving.kept, c.replaces, c.movesFrame]);
+}
+
+export const CLOSED_LOAD: LoadStep = { picked: null, armed: null, names: false, says: "" };
 
 export type LoadEvent =
   /** A click on a card: picks it, or unpicks the picked one. */
   | { kind: "pick"; ref: string }
-  /** A click on a load button; `again`: the second (or later) click of a multi-click, which never arms or confirms. */
-  | { kind: "use"; button: LoadButton; again: boolean }
+  /**
+   * A click on a load button; `again`: the second (or later) click of a multi-click, which never arms or confirms;
+   * `says`: what the summary says now (`summaryKey`).
+   */
+  | { kind: "use"; button: LoadButton; again: boolean; says: string }
   | { kind: "names" }
   | { kind: "escape" }
-  /** A refusal, or the lists read again: the confirm starts over, the card stays. */
+  /** A refusal: the confirm starts over, the card stays. */
   | { kind: "again" };
 
 /**
@@ -158,17 +175,22 @@ export type LoadEvent =
 export function loadStepOf(step: LoadStep, e: LoadEvent): { step: LoadStep; send?: "add" | "replace"; close?: true } {
   switch (e.kind) {
     case "pick":
-      return { step: step.picked === e.ref ? CLOSED_LOAD : { picked: e.ref, armed: null, names: false } };
+      return { step: step.picked === e.ref ? CLOSED_LOAD : { picked: e.ref, armed: null, names: false, says: "" } };
     case "use":
       if (step.picked === null || e.again) return { step };
-      if (step.armed === e.button) return { step, send: e.button === "replace" ? "replace" : "add" };
-      return { step: { ...step, armed: e.button } };
+      if (step.armed === e.button) {
+        // The lists were read again since the button was armed and the load would no longer do what it said then:
+        // the click takes the confirm back, and the next two are for the words now shown.
+        if (step.says !== e.says) return { step: { ...step, armed: null, says: "" } };
+        return { step, send: e.button === "replace" ? "replace" : "add" };
+      }
+      return { step: { ...step, armed: e.button, says: e.says } };
     case "names":
       return { step: { ...step, names: !step.names } };
     case "again":
-      return { step: { ...step, armed: null } };
+      return { step: { ...step, armed: null, says: "" } };
     case "escape":
-      if (step.armed !== null) return { step: { ...step, armed: null } };
+      if (step.armed !== null) return { step: { ...step, armed: null, says: "" } };
       if (step.picked !== null) return { step: CLOSED_LOAD };
       return { step, close: true };
   }

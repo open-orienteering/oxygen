@@ -261,6 +261,6 @@
   "loadTemplatePick": "Välj en mall för att se vad som händer när den läses in.",
   "loadTemplateNoneHere": "Ingen mall är för ett papper som banornas kartor ligger på.",
   "loadTemplateNoRight": "Du får inte redigera det här evenemangets banor.",
-  "loadTemplateNoMap": "Ingen bana har en karta med layout ännu. Skapa en med Redigera layout eller en export.",
+  "loadTemplateNoMap": "Ingen bana har en karta med layout ännu. Skapa en med en export, eller med Skapa ark i layoutläget.",
   "loadTemplateFailed": "Mallen kunde inte läsas in."
 }

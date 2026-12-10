@@ -893,10 +893,10 @@ course (its own sheets; old class rows are left out,
    opens a block in the page that loads a club template onto the maps
    of all courses: the cards, what the load will write and leave out,
    Add or Replace, and one `layout.loadTemplate` behind a second click
-   (`course-layout.md` §9 "On the Courses page"). It stands where the
-   bulk *Template* field stood, in the copy-in model: the template's
-   objects become one set shared by all courses, and no map changes
-   paper.
+   (`course-layout.md` §9 "On the Courses page"). It does, in the
+   copy-in model, what the bulk *Template* field did until K7a (it is
+   in the toolbar, not the bulk bar): the template's objects become
+   one set shared by all courses, and no map changes paper.
 
 **Layout mode** (`course-layout.md` §2) holds the per-map actions:
 rename, *Add a second layout*, delete, *Create sheet* for a
