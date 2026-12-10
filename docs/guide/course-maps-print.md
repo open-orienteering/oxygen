@@ -15,6 +15,24 @@ are ready to print, **Edit layout** and the course's PDF, and its export
 menu prints all maps or the all-controls map. A map's layout is the map's
 own and is changed in Layout mode; the Courses page no longer has a
 template picker or a Template field in bulk edit.
+**Load template…** in the Courses page's toolbar puts one of the club's
+templates on the maps of all courses at once, without opening a map. It
+opens a block above the table with the templates as cards: first the ones
+for a paper your courses' maps are on, the rest behind one line you can
+open. Click a card and the block tells you what loading it will do: how
+many course maps get it (open the line for their names), which are left
+out because they are on another paper, how many objects become shared by
+all courses, and what **Replace** would remove. Nothing is saved until you
+click **Add** or **Replace** and then click the same button once more to
+confirm (a double-click does not count as both), because a load from this
+page cannot be undone. Afterwards one line says what was done. The
+template's objects become one shared set, so a later change to one of them
+in Layout mode shows on all those maps. A map's paper is never changed
+from here, and All controls and the setter maps are not touched; to see a
+template on a real page first, open a map with **Edit layout** and use
+Load template there. The button is greyed out, with the reason when you
+point at it, while no course has a map yet or when you may not edit
+courses. Escape steps back: the confirm, then the card, then the block.
 **Edit layout** opens the course editor's Layout mode (above): the sheet on
 the map canvas exactly as it prints, with shared fill modes (none / solid /
 white-out / white-out outside for ink saving / ISOM 709 out-of-bounds hatch

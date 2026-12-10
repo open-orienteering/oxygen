@@ -411,6 +411,12 @@ from; a club graphic another template draws must stay).
   prints where it is placed automatically, and *Move to next setter* or
   *Add to nearest setter map* on that image drops the stored places of
   the maps it rewrites.
+- The Courses page has *Load template…* again (K15a), in the copy-in
+  model: one `layout.loadTemplate` onto the maps of all courses, the
+  write Layout mode's *Use on all courses* sends. No migration, no new
+  procedure and no change to the print job. Unlike the bulk *Template*
+  field of before K7a it never changes a map's paper (a map on another
+  paper is left out and named) and it cannot be undone.
 
 ## Verified path
 

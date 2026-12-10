@@ -17,6 +17,7 @@ import { useCapabilities } from "../context/CapabilitiesContext";
 import { layoutEditorHref } from "../lib/editor/layout-href";
 import { LayoutCell, PrintStatusPill } from "../components/CourseMapsOverview";
 import { useCourseMapsOverview } from "../hooks/useCourseMapsOverview";
+import { useCoursesTemplateLoad } from "../hooks/useCoursesTemplateLoad";
 import { downloadSameOriginFile } from "../lib/download-api";
 import { DescriptionSheetsDialog } from "./editor/DescriptionSheetsDialog";
 import {
@@ -207,6 +208,8 @@ export function CoursesPage() {
   const canEdit = useCapabilities().has("courses.edit");
   // The print overview (E-pages): the maps' layout, status, Edit layout, the course's PDF.
   const overview = useCourseMapsOverview(nameId ?? "", canEdit);
+  // *Load template…* (K15a, docs/course-layout.md §9 "On the Courses page"): a block in the page, nothing floats.
+  const templateLoad = useCoursesTemplateLoad({ nameId: nameId ?? "", canEdit, onError: overview.fail });
 
   const anchors = useMemo(() => createCourseAnchors<CourseRow>((key) => t(key as never), overview.layouts), [t, overview.layouts]);
   const { tokens, setTokens, filterItems } = useStructuredSearch<CourseRow>(
@@ -350,6 +353,7 @@ export function CoursesPage() {
           <CourseExportMenu nameId={nameId} onAllMaps={() => void overview.exportAll()} onAllControls={() => void overview.exportAllControls()}
             onOffline={() => void overview.storeOffline()} offlineProgress={overview.offlineProgress} />
         )}
+        {templateLoad.opener}
         <button
           onClick={() => setShowCreateForm(true)}
           className="px-4 py-2 bg-blue-600 text-white text-sm font-medium rounded-lg hover:bg-blue-700 transition-colors cursor-pointer flex items-center gap-1.5 whitespace-nowrap"
@@ -368,6 +372,8 @@ export function CoursesPage() {
       </div>
 
       {overview.messages}
+      {templateLoad.result}
+      {templateLoad.block}
 
       {/* Create form */}
       {showCreateForm && (

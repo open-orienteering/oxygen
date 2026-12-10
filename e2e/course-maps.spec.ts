@@ -4,7 +4,8 @@ import { resolve } from "node:path";
 import { expect, test, type Download, type Page } from "@playwright/test";
 import { API_BASE } from "./helpers/api-base";
 import { reseed } from "./helpers/reseed";
-import { waitForTrpc } from "./helpers/trpc";
+import { cleanup, trpcCall } from "./helpers/editor";
+import { refuseAsOfflineBox, trpcProcedures, waitForTrpc } from "./helpers/trpc";
 
 // pdf-lib is the API's dependency; load it from there.
 type PdfObject = { toString(): string; dict?: { lookup(key: unknown): unknown; toString(): string }; contents?: Uint8Array };
@@ -326,6 +327,342 @@ test.describe("the Courses page and Layout mode (E-pages)", () => {
     await expect(page.locator("div.overflow-x-auto table")).toBeVisible();
     // Every course's layout is text (the export gave each its map).
     for (const id of ids) await expect(page.getByTestId(`course-layout-${id}`)).toHaveText(/^A\d · (Portrait|Landscape) · 1:\d+/);
+  });
+
+  // docs/course-layout.md §9 "On the Courses page" (slice K row K15a). Every course has a map (the test above).
+  test("Load template…: a block in the page; what a load will write is said first; a second click sends one load onto the maps of all courses; a refusal; Add, then Replace", async ({ page }) => {
+    test.setTimeout(240_000);
+    page.setDefaultTimeout(15_000);
+    type Obj = { id: string; kind: string };
+    type Listed = { seq: number; name: string; kind: string; courseId: number | null; resolved: { document: { paper: string; orientation: string } } | null };
+    type Shared = { id: number; scope: { courses: "all" | number[]; allControls?: true }; object: Obj };
+    type Item = { ref: { source: "club" | "builtin"; id: string }; name: string; paper: string };
+    const listed = async () => (await trpcCall<Listed[]>("courseMap.list", undefined, false)).filter((m) => m.kind === "course");
+    const ownIds = async (seq: number) => (await trpcCall<{ layout: { objects: Obj[] } | null }>("courseMap.get", { seq }, false)).layout?.objects.map((o) => o.id) ?? null;
+    const sharedList = () => trpcCall<Shared[]>("pageObject.list", undefined, false);
+    const sweep = async () => {
+      for (const item of await trpcCall<Item[]>("clubTemplate.list", undefined, false)) if (item.ref.source === "club" && item.name.startsWith("K15 ")) await cleanup("clubTemplate.remove", { ref: item.ref });
+    };
+    await sweep();
+    try {
+      // Every course map on A4 portrait but the last, which is on A4 landscape: the one a portrait template leaves
+      // out. Each gets the built-in's objects as its own, so Replace has something to remove on every map.
+      const before = await listed();
+      expect(before.length).toBeGreaterThanOrEqual(3);
+      const last = before[before.length - 1];
+      for (const m of before) {
+        await trpcCall("layout.loadTemplate", { template: { source: "builtin", id: `a4-${m === last ? "landscape" : "portrait"}` }, target: { map: m.seq }, mode: "add", changePaper: true });
+      }
+      const written = before.filter((m) => m !== last);
+      const names = new Map((await listed()).map((m) => [m.seq, m.name]));
+      const box = (id: string, x: number) => ({ id, anchor: "page", kind: "rectangle", x, y: 10, width: 40, height: 16, fillMode: "solid", fill: "#ff0000" });
+      // A shared object of all courses from before the load: Add keeps it, Replace takes it off.
+      const old = await trpcCall<Shared>("pageObject.create", { map: written[0].seq, object: box("k15-old", 20), scope: { courses: "all" } });
+      const item = (await trpcCall<{ template: Item }>("clubTemplate.create", {
+        name: `K15 load ${Date.now() % 1_000_000}`,
+        template: { paper: "A4", orientation: "portrait", objects: [box("k15-box", 120), { id: "k15-line", anchor: "page", kind: "line", x1: 10, y1: 34, x2: 200, y2: 34, stroke: "#000000", strokeWidthMm: 0.5 }] },
+      })).template;
+      const ref = `club:${item.ref.id}`;
+      const ownBefore = new Map<number, string[] | null>();
+      for (const m of before) ownBefore.set(m.seq, await ownIds(m.seq));
+      for (const m of before) expect(ownBefore.get(m.seq)!.length, `map ${m.seq} has objects of its own`).toBeGreaterThan(0);
+      const ownCount = written.reduce((n, m) => n + ownBefore.get(m.seq)!.length, 0);
+
+      const loads: unknown[] = [];
+      page.on("request", (r) => {
+        if (r.method() !== "POST" || !trpcProcedures(r.url()).includes("layout.loadTemplate")) return;
+        const body = r.postDataJSON() as Record<string, unknown>;
+        loads.push("0" in body ? body["0"] : body);
+      });
+      const listReads: string[] = [];
+      page.on("request", (r) => { if (trpcProcedures(r.url()).includes("clubTemplate.list")) listReads.push(r.url()); });
+      /** The reads of the lists the summary is made from, by procedure. */
+      const summaryReads = { "courseMap.list": 0, "pageObject.list": 0, "course.list": 0 };
+      page.on("request", (r) => {
+        if (r.method() !== "GET") return;
+        for (const proc of trpcProcedures(r.url())) if (proc in summaryReads) summaryReads[proc as keyof typeof summaryReads]++;
+      });
+      /** The reads of a map's page held until `release()`; `asked()`: how many are waiting. */
+      const holdSheetReads = async () => {
+        const pattern = /\/trpc\/[^?]*courseMap\.resolveSheet/;
+        let letGo!: () => void;
+        const gate = new Promise<void>((r) => { letGo = r; });
+        const held: Promise<void>[] = [];
+        await page.route(pattern, (route) => {
+          const sent = gate.then(() => route.continue());
+          held.push(sent);
+          return sent;
+        });
+        return { asked: () => held.length, release: async () => { letGo(); await Promise.all(held); await page.unroute(pattern); } };
+      };
+      /**
+       * *Edit layout* on a map this session has read before, with its read held: no page at all until the read (the
+       * cached one was dropped), then the rows now stored. Back on the Courses page afterwards.
+       */
+      const readsAnew = async (open: () => Promise<void>, rows: () => Promise<number[]>, want: number[]) => {
+        const reading = await holdSheetReads();
+        await open();
+        await expect(page.getByTestId("editor-page")).toBeVisible();
+        await expect.poll(() => reading.asked()).toBeGreaterThan(0);
+        await expect(page.getByTestId("editor-layout-state")).toHaveCount(0);
+        await reading.release();
+        await layoutReady(page);
+        await expect.poll(rows, { timeout: 30_000 }).toEqual(want);
+        await openTab(page, "Courses");
+      };
+
+      await selectEvent(page);
+      await openTab(page, "Courses");
+      // A map the load will write, read in Layout mode in this session before it: its page from before the load is cached.
+      const edit = page.getByTestId(`edit-course-map-${written[0].seq}`);
+      await edit.click();
+      await layoutReady(page);
+      const state = page.getByTestId("editor-layout-state");
+      const rowsOnPage = async () => ((await state.getAttribute("data-shared-rows")) ?? "").split(",").filter(Boolean).map(Number).sort((x, y) => x - y);
+      await expect.poll(rowsOnPage, { timeout: 30_000 }).toEqual([old.id]);
+      await openTab(page, "Courses");
+
+      const opener = page.getByTestId("courses-load-template");
+      const block = page.getByTestId("courses-template-load");
+      await expect(opener).toBeEnabled();
+      await expect(opener).toHaveAttribute("aria-expanded", "false");
+      await expect(block).toHaveCount(0);
+      expect(listReads).toEqual([]);
+      await opener.click();
+      await expect(block).toBeVisible();
+      await expect(opener).toHaveAttribute("aria-expanded", "true");
+      // The keyboard goes into the block.
+      await expect(page.getByTestId("courses-template-load-close")).toBeFocused();
+      // In the page's flow, above the table: no dialog, nothing fixed or absolute over the page.
+      await expect(page.locator("[role='dialog']")).toHaveCount(0);
+      expect(await block.evaluate((el) => {
+        const found: string[] = [];
+        for (let at: Element | null = el; at && at !== document.body; at = at.parentElement) found.push(getComputedStyle(at).position);
+        return found.filter((v) => v === "fixed" || v === "absolute");
+      })).toEqual([]);
+      expect((await block.boundingBox())!.y).toBeLessThan((await page.locator("div.overflow-x-auto table").boundingBox())!.y);
+
+      // The papers the courses' maps are on first (the club's, then the built-ins); every other paper behind one closed disclosure.
+      const card = (r: string) => page.locator(`[data-testid="courses-template-card"][data-ref="${r}"]`);
+      const here = page.getByTestId("courses-templates-here");
+      await expect(here.locator(card(ref))).toBeVisible();
+      await expect(here.locator(card("builtin:a4-portrait"))).toBeVisible();
+      await expect(here.locator(card("builtin:a4-landscape"))).toBeVisible();
+      const other = page.getByTestId("courses-templates-other");
+      await expect(other).toHaveAttribute("aria-expanded", "false");
+      await expect(page.getByTestId("courses-templates-other-list")).toHaveCount(0);
+      expect(listReads.length).toBeGreaterThan(0);
+
+      // Nothing is said and nothing can be sent before a card is picked.
+      const picked = page.getByTestId("courses-template-picked");
+      const all = page.getByTestId("courses-template-all");
+      await expect(picked).toHaveAttribute("data-ref", "");
+      await expect(all).toHaveCount(0);
+
+      // The explanation is behind the info button.
+      const info = page.getByTestId("courses-template-load-info");
+      await expect(page.getByTestId("courses-template-load-info-text")).toHaveCount(0);
+      await info.click();
+      await expect(info).toHaveAttribute("aria-expanded", "true");
+      await expect(page.getByTestId("courses-template-load-info-text")).toContainText("cannot be undone");
+      await info.click();
+      await expect(page.getByTestId("courses-template-load-info-text")).toHaveCount(0);
+
+      // A card of a paper no course map is on: it would write nothing, and its buttons are off.
+      await other.click();
+      const elsewhere = page.getByTestId("courses-templates-other-list").getByTestId("courses-template-card").first();
+      await elsewhere.click();
+      await expect(elsewhere).toHaveAttribute("aria-pressed", "true");
+      await expect(all).toHaveAttribute("data-reading", "false");
+      await expect(all).toHaveAttribute("data-writes", "");
+      for (const b of await all.locator("button[data-armed]").all()) await expect(b).toBeDisabled();
+      // The disclosure closed over the picked card: Escape unpicks and the keyboard goes to the close button.
+      await other.click();
+      await expect(page.getByTestId("courses-templates-other-list")).toHaveCount(0);
+      await expect(picked).not.toHaveAttribute("data-ref", "");
+      await page.keyboard.press("Escape");
+      await expect(picked).toHaveAttribute("data-ref", "");
+      await expect(page.getByTestId("courses-template-load-close")).toBeFocused();
+      await expect(block).toBeVisible();
+
+      // The club's card: the maps written (a count, the names behind a closed disclosure), the map left out by name
+      // with its paper, what becomes shared, what Replace removes, and that it cannot be undone.
+      // A second click on a picked card unpicks it.
+      await card(ref).click();
+      await expect(picked).toHaveAttribute("data-ref", ref);
+      await card(ref).click();
+      await expect(picked).toHaveAttribute("data-ref", "");
+      await expect(all).toHaveCount(0);
+      // As a card is picked the lists the summary is made from are read again.
+      await expect(page.getByTestId("courses-template-pick-hint")).toBeVisible();
+      const readsBefore = { ...summaryReads };
+      await card(ref).click();
+      await expect(card(ref)).toHaveAttribute("aria-pressed", "true");
+      await expect(picked).toHaveAttribute("data-ref", ref);
+      await expect(all).toHaveAttribute("data-reading", "false");
+      for (const proc of Object.keys(summaryReads) as (keyof typeof summaryReads)[]) expect(summaryReads[proc], proc).toBeGreaterThan(readsBefore[proc]);
+      await expect(all).toHaveAttribute("data-own", String(ownCount));
+      await expect(page.getByTestId("courses-template-all-own")).toBeVisible();
+      expect(((await all.getAttribute("data-writes")) ?? "").split(",").map(Number).sort((x, y) => x - y)).toEqual(written.map((m) => m.seq).sort((x, y) => x - y));
+      await expect(all).toHaveAttribute("data-left", `${last.seq}:A4-landscape`);
+      await expect(all).toHaveAttribute("data-makes", "2");
+      await expect(all).toHaveAttribute("data-shared-deleted", "1");
+      const maps = page.getByTestId("courses-template-all-maps");
+      await expect(maps).toHaveText(new RegExp(`Loads onto ${written.length} course maps\\.`));
+      await expect(maps).toHaveAttribute("aria-expanded", "false");
+      await maps.click();
+      await expect(page.getByTestId("courses-template-all-map-names").locator("li")).toHaveCount(written.length);
+      await maps.click();
+      await expect(page.getByTestId("courses-template-all-left")).toHaveText(`${names.get(last.seq)} is left out: it is on A4 · Landscape.`);
+      await expect(all).toContainText("2 objects become shared by all courses.");
+      await expect(page.getByTestId("courses-template-all-shared")).toContainText("Replace takes 1 shared object off the courses.");
+      await expect(all).toContainText("This cannot be undone.");
+
+      // The confirm is a second click on the same button, which keeps its box: a double-click arms and is not the
+      // confirm, and nothing beside the button moves.
+      const add = page.getByTestId("courses-template-all-add");
+      const replace = page.getByTestId("courses-template-all-replace");
+      await expect(page.getByTestId("courses-template-all-use")).toHaveCount(0);
+      await expect(page.getByTestId("courses-template-all-back")).toHaveCount(0);
+      const boxes = async () => [await add.boundingBox(), await replace.boundingBox()];
+      const plain = await boxes();
+      await add.dblclick();
+      await expect(add).toHaveAttribute("data-armed", "true");
+      // Both texts are laid out in the button; only the confirm's is shown now.
+      await expect(add.getByText("Confirm: add")).toBeVisible();
+      await expect(add.getByText("Add", { exact: true })).toBeHidden();
+      await expect(replace.getByText("Replace", { exact: true })).toBeVisible();
+      await expect(replace.getByText("Confirm: replace")).toBeHidden();
+      expect(await boxes()).toEqual(plain);
+      expect(loads).toEqual([]);
+      // Escape takes back one thing at a time: the confirm, the card, the block. The keyboard goes back to the opener.
+      await page.keyboard.press("Escape");
+      await expect(add).toHaveAttribute("data-armed", "false");
+      await expect(add.getByText("Add", { exact: true })).toBeVisible();
+      await expect(add.getByText("Confirm: add")).toBeHidden();
+      await expect(picked).toHaveAttribute("data-ref", ref);
+      // A held Enter is one press: it arms, and its repeats are not the confirm.
+      await add.focus();
+      await page.keyboard.down("Enter");
+      await page.keyboard.down("Enter");
+      await page.keyboard.down("Enter");
+      await page.keyboard.up("Enter");
+      await expect(add).toHaveAttribute("data-armed", "true");
+      expect(loads).toEqual([]);
+      await page.keyboard.press("Escape");
+      await expect(add).toHaveAttribute("data-armed", "false");
+      await page.keyboard.press("Escape");
+      await expect(picked).toHaveAttribute("data-ref", "");
+      await expect(block).toBeVisible();
+      // The card's buttons went with the pick: the keyboard is back on the card.
+      await expect(card(ref)).toBeFocused();
+      await page.keyboard.press("Escape");
+      await expect(block).toHaveCount(0);
+      await expect(opener).toBeFocused();
+      await expect(opener).toHaveAttribute("aria-expanded", "false");
+      expect(loads).toEqual([]);
+
+      // Opened again: the club's library is read again.
+      const reads = listReads.length;
+      await opener.click();
+      await expect(block).toBeVisible();
+      await card(ref).click();
+      await expect(all).toHaveAttribute("data-reading", "false");
+      expect(listReads.length).toBeGreaterThan(reads);
+
+      // Without the cloud (a venue box): refused in the server's words on the page's error line; the block and the
+      // card stay, the confirm starts over, nothing is stored.
+      const offline = await refuseAsOfflineBox(page, "layout.loadTemplate");
+      const readsAtRefusal = listReads.length;
+      await add.click();
+      await add.click();
+      await expect(page.getByTestId("course-maps-error")).toContainText("connectivity to the cloud");
+      await page.unroute(offline);
+      // The library is read again after a refusal: the template may be the thing that changed.
+      await expect.poll(() => listReads.length).toBeGreaterThan(readsAtRefusal);
+      await expect(block).toBeVisible();
+      await expect(picked).toHaveAttribute("data-ref", ref);
+      await expect(add).toHaveAttribute("data-armed", "false");
+      await expect(all).toHaveAttribute("data-reading", "false");
+      expect((await sharedList()).map((r) => r.id)).toEqual([old.id]);
+      expect(loads).toHaveLength(1);
+      // A refusal can stand for a load that went through (a timeout, a lost reply): the page read before it is not
+      // shown again either. The visit also reads the map anew, so the load below starts with a cached page.
+      await readsAnew(() => edit.click(), rowsOnPage, [old.id]);
+      await opener.click();
+      await card(ref).click();
+      await expect(all).toHaveAttribute("data-reading", "false");
+      loads.length = 0;
+
+      // Add: one write, for all courses. The block closes; the page says what was done; the keyboard is on the opener.
+      const loaded = waitForTrpc(page, "layout.loadTemplate");
+      await add.click();
+      await expect(add).toHaveAttribute("data-armed", "true");
+      expect(loads).toEqual([]);
+      await add.click();
+      await loaded;
+      const result = page.getByTestId("courses-template-result");
+      await expect(result).toBeVisible();
+      await expect(block).toHaveCount(0);
+      await expect(opener).toBeFocused();
+      expect(loads).toEqual([{ template: { source: "club", id: item.ref.id }, target: { courses: "all" }, mode: "add" }]);
+      await expect(result).toHaveAttribute("data-maps", String(written.length));
+      await expect(result).toHaveAttribute("data-skipped", `${last.seq}:paper`);
+      await expect(result).toHaveAttribute("data-shared-made", "2");
+      await expect(result).toHaveAttribute("data-shared-removed", "0");
+      await expect(result).toContainText(item.name);
+      await expect(result).toContainText(names.get(last.seq)!);
+      await expect(page.getByTestId("course-maps-error")).toHaveCount(0);
+      // Stored: the template's two objects are shared rows of all courses; every map's own objects are as they were.
+      const afterAdd = await sharedList();
+      expect(afterAdd.map((r) => r.id)).toContain(old.id);
+      const made = afterAdd.filter((r) => r.id !== old.id);
+      // The template's two objects, each with an id of its own.
+      expect(made.map((r) => r.object.kind).sort()).toEqual(["line", "rectangle"]);
+      for (const r of made) expect(r.scope).toEqual({ courses: "all" });
+      for (const m of before) expect(await ownIds(m.seq), `map ${m.seq}`).toEqual(ownBefore.get(m.seq));
+
+      // The line is the answer to one load: it goes when the block is opened again.
+      await opener.click();
+      await expect(block).toBeVisible();
+      await expect(result).toHaveCount(0);
+      await page.keyboard.press("Escape");
+      await expect(block).toHaveCount(0);
+      await expect(result).toHaveCount(0);
+
+      // The map read before the load is read anew in Layout mode, never shown as it was: with its read held there
+      // is no page at all (the cached one from before the load was dropped), and then it draws the load's rows.
+      await readsAnew(() => edit.click(), rowsOnPage, [old.id, ...made.map((r) => r.id)].sort((x, y) => x - y));
+
+      // Replace: the written maps' own objects and the courses' shared objects on this paper go; the map on the
+      // other paper keeps everything.
+      loads.length = 0;
+      await opener.click();
+      await card(ref).click();
+      await expect(all).toHaveAttribute("data-reading", "false");
+      await expect(all).toHaveAttribute("data-shared-deleted", "3");
+      const replaced = waitForTrpc(page, "layout.loadTemplate");
+      await replace.click();
+      await expect(replace).toHaveAttribute("data-armed", "true");
+      await expect(replace.getByText("Confirm: replace")).toBeVisible();
+      await replace.click();
+      await replaced;
+      await expect(result).toBeVisible();
+      expect(loads).toEqual([{ template: { source: "club", id: item.ref.id }, target: { courses: "all" }, mode: "replace" }]);
+      await expect(result).toHaveAttribute("data-shared-made", "2");
+      await expect(result).toHaveAttribute("data-shared-removed", "3");
+      const afterReplace = await sharedList();
+      expect(afterReplace.map((r) => r.object.kind).sort()).toEqual(["line", "rectangle"]);
+      expect(afterReplace.some((r) => afterAdd.some((o) => o.id === r.id))).toBe(false);
+      for (const m of written) expect(await ownIds(m.seq), `map ${m.seq}`).toEqual([]);
+      expect(await ownIds(last.seq)).toEqual(ownBefore.get(last.seq));
+      // The line can be put away.
+      await result.getByRole("button").click();
+      await expect(result).toHaveCount(0);
+    } finally {
+      for (const row of await sharedList().catch(() => [])) await cleanup("pageObject.remove", { id: row.id });
+      await sweep();
+    }
   });
 });
 

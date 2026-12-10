@@ -18,8 +18,12 @@ import {
 } from "@oxygen/shared";
 import type { LayoutSnapshot } from "./model";
 
+import { usableObjects, type LoadMapRow } from "../../../lib/template-load";
+
 // Shared with the club's Map templates page (K10a), which lives outside the editor.
 export { builtinNameKey, isNameTaken, paperOfKey, refKey, sameRef } from "../../../lib/template-library";
+// Shared with the Courses page's *Load template…* (K15a), which has no shown map.
+export { coursesSummaryOf, type CoursesSummary, type LoadMapRow } from "../../../lib/template-load";
 
 /** The club's templates (its library's rows and the old ones not converted yet) and the built-ins ("Oxygen"), each in the list's order. */
 export interface GalleryGroup {
@@ -45,20 +49,6 @@ export function galleryGroupsOf(items: readonly ClubTemplateItem[], pagePaper: s
   return { here: group(items.filter((i) => i.paper === pagePaper)), other: group(other), otherCount: other.length };
 }
 
-/** A map of `courseMap.list` as the summary reads it. */
-export interface LoadMapRow {
-  seq: number;
-  name: string;
-  kind: string;
-  /** The course's public id (seq). */
-  courseId: number | null;
-  class: { seq: number } | null;
-  sortOrder: number;
-  sectionIndex: number;
-  /** Null for a map with nothing to print on. */
-  resolved: { document: { paper: string; orientation: string; paperWidthMm?: number | null; paperHeightMm?: number | null; objects: readonly unknown[] } } | null;
-}
-
 export interface LoadSummary {
   /**
    * The maps the load writes: the shown map, then the same layout of each of its course's other parts, by part
@@ -79,10 +69,6 @@ export interface LoadSummary {
   /** The template's pictures the event cannot draw (another event's, or deleted since): left out. */
   skippedImages: number;
 }
-
-/** A template's pictures the event may draw are the event's and the club's (`graphics.list`); null while that is not read. */
-const usableObjects = (item: ClubTemplateItem, graphics: ReadonlySet<number> | null) =>
-  graphics === null ? item.template.objects : item.template.objects.filter((o) => o.kind !== "image" || graphics.has(o.graphicId));
 
 /**
  * What *Use on this map* will do, by the server's own rules. The shown map is read from the page (`named`: its
@@ -136,75 +122,6 @@ export function previewOf(stored: LayoutSnapshot, item: ClubTemplateItem, mode: 
   const applied = applyPageTemplate(stored.layout, { ...item.template, objects: usableObjects(item, graphics) }, { mode, place: "own", newId: newId ?? (() => `preview-${n++}`) });
   const { appearance: _sizes, ...layout } = applied.layout;
   return { ...stored, layout: layout as CourseMapLayoutInput, older: null };
-}
-
-export interface CoursesSummary {
-  /** The course maps the load writes: every one on the template's paper that has a layout, in the server's order (by seq). `objects`: its own. */
-  writes: { seq: number; name: string; objects: number }[];
-  /** The course maps it leaves out: on another paper (`paper`), or with nothing to load into (`paper: null`). */
-  left: { seq: number; name: string; paper: string | null }[];
-  /** How many shared objects the load makes: the template's, less the pictures the event cannot draw. */
-  makes: number;
-  skippedImages: number;
-  /** Replace: the objects of their own the written maps lose. */
-  ownObjects: number;
-  /**
-   * Replace: the shared objects on the template's paper that name a course leave the courses (the user's pick,
-   * 2026-12-09): `deleted` are gone, `kept` stay for All controls or the setter maps, which still draw them.
-   */
-  sharedLeaving: { deleted: number; kept: number };
-  /** There is something to replace: Add or Replace is a question (Q5 as K9a read it). */
-  replaces: boolean;
-  /** The template carries a frame, a margin or a block spot: each written map's changes with it. */
-  movesFrame: boolean;
-}
-
-/**
- * What *Use on all courses* will do, by the server's own rules (`layout.loadTemplate` with `courses: "all"`):
- * every map of a course that is not removed, not a class's, on the template's paper and with a layout is written;
- * the template's objects become one shared set; under Replace each written map's own objects go and the shared
- * objects on that paper that name any course leave the courses. The shown map is read from the page (`shown`),
- * the others from `maps` (`courseMap.list`). `courses`: the ids of the event's courses (`course.list`, which has
- * no removed one), null while not read. `shared`: the event's shared objects as this client last wrote them.
- */
-export function coursesSummaryOf(input: {
-  item: ClubTemplateItem;
-  shown: { seq: number; paper: string; objects: number };
-  maps: readonly LoadMapRow[];
-  courses: ReadonlySet<number> | null;
-  shared: readonly SharedPageObject[];
-  graphics: ReadonlySet<number> | null;
-}): CoursesSummary {
-  const { item, shown, courses } = input;
-  const ofCourses = input.maps
-    .filter((m) => m.kind === "course" && !m.class && m.courseId !== null && (courses === null || courses.has(m.courseId)))
-    .sort((a, b) => a.seq - b.seq);
-  const writes: CoursesSummary["writes"] = [];
-  const left: CoursesSummary["left"] = [];
-  for (const m of ofCourses) {
-    const here = m.seq === shown.seq;
-    if (!here && !m.resolved) { left.push({ seq: m.seq, name: m.name, paper: null }); continue; }
-    const paper = here ? shown.paper : paperKeyOf(m.resolved!.document);
-    if (paper !== item.paper) left.push({ seq: m.seq, name: m.name, paper });
-    else writes.push({ seq: m.seq, name: m.name, objects: here ? shown.objects : m.resolved!.document.objects.length });
-  }
-  const usable = usableObjects(item, input.graphics).length;
-  const onPaper = input.shared.filter((o) => o.paper === item.paper);
-  // The server's test under Replace: a row whose scope names any course (not only a written map's).
-  const leaving = writes.length > 0 ? onPaper.filter((o) => o.scope.courses === "all" || o.scope.courses.length > 0) : [];
-  const kept = leaving.filter((o) => o.scope.allControls === true || o.scope.setter === true).length;
-  const ownObjects = writes.reduce((n, w) => n + w.objects, 0);
-  const t = item.template;
-  return {
-    writes,
-    left,
-    makes: usable,
-    skippedImages: item.template.objects.length - usable,
-    ownObjects,
-    sharedLeaving: { deleted: leaving.length - kept, kept },
-    replaces: ownObjects > 0 || leaving.length > 0,
-    movesFrame: t.mapFrame !== undefined || t.printMarginMm !== undefined || t.description !== undefined,
-  };
 }
 
 /**

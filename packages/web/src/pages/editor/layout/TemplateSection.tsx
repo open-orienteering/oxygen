@@ -20,7 +20,8 @@ import type { ClubTemplateItem, TemplateRef } from "@oxygen/shared";
 import { TemplateCard } from "../../../components/TemplateCard";
 import { InspectorSection } from "../Inspector";
 import { refKey, sameRef, type CoursesSummary, type GalleryGroups, type LoadSummary } from "./templates";
-import { paperLabel, templateName } from "./template-names";
+import { paperLabel, templateName } from "../../../lib/template-names";
+import { TemplateAllCourses } from "../../../components/TemplateAllCourses";
 
 type T = ReturnType<typeof useTranslation<"editor">>["t"];
 
@@ -241,52 +242,10 @@ export function TemplateGallery({ closeRef, allRef, useAllRef, ...p }: {
     </button>
   );
   /** What a load onto all courses will do, and its buttons: said before anything is sent, for it cannot be undone. */
-  const allBlock = (c: CoursesSummary, all: AllCoursesProps) => {
-    const off = p.busy || all.reading || c.writes.length === 0;
-    const leaving = c.sharedLeaving.deleted + c.sharedLeaving.kept;
-    return (
-      <div data-testid="editor-layout-template-all" data-reading={String(all.reading)} data-writes={c.writes.map((w) => w.seq).join(",")}
-        data-left={c.left.map((l) => `${l.seq}:${l.paper ?? "noLayout"}`).join(",")} data-makes={c.makes} data-own={c.ownObjects}
-        data-shared-deleted={c.sharedLeaving.deleted} data-shared-kept={c.sharedLeaving.kept} data-skipped-images={c.skippedImages} className="space-y-1">
-        <div className="text-[11px] text-slate-500">
-          <button type="button" ref={allRef} data-testid="editor-layout-template-all-maps" aria-expanded={all.namesOpen} onClick={all.onNames}
-            className="flex w-full items-center gap-1 text-left hover:underline cursor-pointer">
-            <span className="text-slate-400">{all.namesOpen ? "▾" : "▸"}</span>
-            {t("layoutTemplateAllWrites", { count: c.writes.length })}
-          </button>
-          {all.namesOpen && (
-            <ul data-testid="editor-layout-template-all-map-names" className="pl-3">
-              {c.writes.map((w) => <li key={w.seq} className="truncate">{w.name}</li>)}
-            </ul>
-          )}
-          {c.left.map((l) => (
-            <span key={l.seq} className="block text-amber-700" data-testid="editor-layout-template-all-left" data-map={l.seq}>
-              {l.paper === null ? t("layoutTemplateAllLeft_noLayout", { name: l.name }) : t("layoutTemplateAllLeft_paper", { name: l.name, paper: paperLabel(l.paper, t) })}
-            </span>
-          ))}
-          <span className="block">{t("layoutTemplateAllMakes", { count: c.makes })}</span>
-          {c.movesFrame && <span className="block">{t("layoutTemplateAllFrame")}</span>}
-          <Counts sharedKept={0} skippedImages={c.skippedImages} t={t} />
-          {c.ownObjects > 0 && <span className="block" data-testid="editor-layout-template-all-own">{t("layoutTemplateAllReplaceOwn", { count: c.ownObjects })}</span>}
-          {leaving > 0 && (
-            <span className="block" data-testid="editor-layout-template-all-shared">
-              {t("layoutTemplateAllReplaceShared", { count: leaving })}
-              {c.sharedLeaving.kept > 0 && <> {t("layoutTemplateAllReplaceKept", { count: c.sharedLeaving.kept })}</>}
-            </span>
-          )}
-          <span className="block font-medium text-amber-700">{t("layoutTemplateAllFinal")}</span>
-        </div>
-        <div className="flex flex-wrap items-center gap-1.5">
-          {!c.replaces && button("use", "editor-layout-template-all-use", t("layoutTemplateAllUse", { count: c.writes.length }), t("layoutTemplateAllUseConfirm"), false, all.onUse, off)}
-          {c.replaces && button("add", "editor-layout-template-all-add", t("layoutTemplateAdd"), t("layoutTemplateAllAddConfirm"), false, all.onUse, off)}
-          {c.replaces && button("replace", "editor-layout-template-all-replace", t("layoutTemplateReplace"), t("layoutTemplateAllReplaceConfirm"), true, all.onUse, off)}
-          <button type="button" data-testid="editor-layout-template-all-back" disabled={p.busy} onClick={all.onLeave} className="text-[11px] text-slate-500 hover:underline cursor-pointer disabled:opacity-50">
-            {t("layoutTemplateAllBack")}
-          </button>
-        </div>
-      </div>
-    );
-  };
+  const allBlock = (c: CoursesSummary, all: AllCoursesProps) => (
+    <TemplateAllCourses prefix="editor-layout-template" summary={c} reading={all.reading} busy={p.busy} armed={p.armed} namesOpen={all.namesOpen}
+      onNames={all.onNames} onUse={all.onUse} onReplaceHover={p.onReplaceHover} onLeave={all.onLeave} firstRef={allRef} />
+  );
   return (
     <InspectorSection title={t("layoutTemplates")} testId="editor-layout-templates" info={<><p>{t("layoutTemplatesInfo")}</p><p>{t("layoutTemplatesInfoShared")}</p>{p.all && <p>{t("layoutTemplatesInfoAll")}</p>}</>}>
       <div className="px-2.5 pb-2 space-y-2">

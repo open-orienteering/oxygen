@@ -19,7 +19,7 @@ import type { TemplateLoaded, TemplateSaved } from "../../../lib/editor/write-cl
 import type { LayoutSnapshot } from "./model";
 import { coursesSummaryOf, galleryGroupsOf, loadSummaryOf, previewOf, previewOnCoursesOf, refKey, sameRef, type LoadMapRow } from "./templates";
 import { TemplateGallery, TemplateSection, type ArmedButton, type LoadResult, type SaveForm, type SavedResult } from "./TemplateSection";
-import { templateName } from "./template-names";
+import { templateName } from "../../../lib/template-names";
 
 export interface TemplateLoadArgs {
   /** Layout mode shows a map with a layout that the user may edit and that is not an old class row. */

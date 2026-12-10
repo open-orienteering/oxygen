@@ -135,9 +135,9 @@ One list of maps as the only picker, one layout per map, templates as club page 
 
 | Id | Sub-slice | Status |
 |----|-----------|--------|
-| K12b | Moved control numbers: the drag in Layout mode | review |
-| K15 | Courses page: paper · scale, bulk *Load template* | blocked: K12b |
-| K17 | Leftovers out; guides, showcase | blocked: K15 |
+| K15a | Courses page: *Load template…* onto all courses; the unused picker code out | review |
+| K15b | Courses page: a load onto the ticked courses (only if the user picks it) | blocked: K15a, and the user's pick |
+| K17 | Leftovers out; guides, showcase | blocked: K15a |
 | K-gate | The user's check on the club's instance | manual |
 | K18 | Nothing reads the legacy columns (own release) | blocked: K-gate |
 | K-drop | The drop release | blocked: K18 |
