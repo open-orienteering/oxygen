@@ -9,6 +9,7 @@
 import { devices, expect, test, type BrowserContext, type Page, type Route } from "@playwright/test";
 import { reseed } from "./helpers/reseed";
 import { canvasInCircle, cleanup, editorReady, ensureFixtureFromDesktop, nextFrames, site, sites, toPage, toPaper, trpcCall } from "./helpers/editor";
+import { insertOldSetterRow } from "./helpers/old-setter-row";
 import { touchDrag, touchEnd, touchMove, touchStart, touchTap } from "./helpers/touch";
 
 type Pt = { x: number; y: number };
@@ -635,16 +636,25 @@ test.describe("Field mode on a desktop (docs/course-editor.md §9)", () => {
   });
 
   // F10 (docs/course-editor.md §9; 08 §5.5 "the selected course or setter map").
-  test("the setter-map picker lists the setter maps; picked, the list is the setter's controls in code order", async ({ page }) => {
-    type Listed = { seq: number; name: string; kind: string; setter: { index: number; controls: number[] } | null };
+  test("the setter-map picker lists the event's setter maps, not an old one of a course (K11); picked, the list is the setter's controls in code order", async ({ page }) => {
+    type Listed = { seq: number; name: string; kind: string; courseId: number | null; setter: { index: number; controls: number[] } | null };
     await trpcCall("layout.setterMaps", { groups: 2 });
     try {
       const setters = (await trpcCall<Listed[]>("courseMap.list", undefined, false)).filter((s) => s.kind === "setter").sort((a, b) => a.setter!.index - b.setter!.index);
       expect(setters).toHaveLength(2);
       await openEditor(page);
+      // An old setter map of one course (written: nothing makes one): listed by the API, not offered here.
+      const [course] = await trpcCall<{ id: number }[]>("course.list", undefined, false);
+      const old = await insertOldSetterRow(nameId, setters[0].seq, course.id);
+      expect((await trpcCall<Listed[]>("courseMap.list", undefined, false)).filter((s) => s.kind === "setter")).toHaveLength(3);
+      await page.reload();
+      await editorReady(page);
       await page.getByTestId("editor-mode-field").click();
       const picker = page.getByTestId("editor-field-setter-picker");
+      // None and the event's two.
       await expect(picker.locator("option")).toHaveCount(3, { timeout: 15000 });
+      expect(await picker.locator("option").evaluateAll((els) => els.map((e) => (e as HTMLOptionElement).value))).toEqual(["", String(setters[0].seq), String(setters[1].seq)]);
+      expect(old.seq).not.toBe(setters[0].seq);
       await picker.selectOption(String(setters[0].seq));
       const list = page.getByTestId("editor-field-list");
       await expect(list).toHaveAttribute("data-setter", String(setters[0].seq));
