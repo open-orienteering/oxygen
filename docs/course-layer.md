@@ -191,7 +191,7 @@ automatic cuts; an empty list means automatic (decision log 2026-11-01,
 | `sites` | `{ id, code, name?, kind, x, y, circleGaps? }[]`, `name` the site's free text, read only with `viewOptions.controlNames` (§3.5); `kind` one of `control`, `start`, `finish`, `crossing_point`, `map_issue`, `map_exchange` (§6.3) | `controls` rows; `code` the display code (first punch code, else name / seq); `name` = `controls.name` when not empty; `circleGaps` = `controls.circle_gaps`, compass degrees |
 | `objects` | `CourseLayerObject[]`: the course objects (§8) — since F12 a sheet's layout objects are all page-anchored and the page layer's (§3.6) | the event's course objects in scope (§8.3) |
 | `appearance` | `{ circle?, line?, number?, numberStyle? }`, multipliers (1 = the spec) | a sheet: `sheetOverprintSizes` (`course-layout.md` §10, K13): the map's own sizes when an older template's differ from the default (`appearanceFromTemplate`'s multipliers), else the event's `events.overprint`; a canvas without a sheet: the event's value. A template's `purple` is not read (the purple is the stack's row) |
-| `viewOptions` | `{ allControls?, labelMode?, labels?, controlNames?, autoCuts?, window?, textValues?, setterMarks?, section?, allVariations? }` — `allVariations` (§12.7): the tinted structures draw on tint rows, screen only; `labels` (F15, §12.7): explicit text per control site, read before the sequence number and the code; `controlNames` (§3.5): each control's name after its label | the view: all-controls, label mode (and, for All variations, the explicit labels), the event's **Auto cuts** toggle (`Event.autoOverprintCuts`; `false` = no automatic cuts, §3.4; absent = on), the frame polygon for white-out-outside, `{course}` placeholder values; `setterMarks` (§10.3): the map-issue points and every crossing point are drawn — the editor's Course and All-controls views and the all-controls sheet set it, a course sheet never does; `section` (§11): one part of a course split by map exchanges — a part sheet in print and Layout mode set it from `course_maps.section_index`, Course mode never does |
+| `viewOptions` | `{ allControls?, labelMode?, labels?, controlNames?, labelOffsets?, autoCuts?, window?, textValues?, setterMarks?, section?, allVariations? }` — `labelOffsets` (§3.5, K12): manual number positions by site id for a view without a single course (the all-controls and setter sheets), never read with exactly one structure; `allVariations` (§12.7): the tinted structures draw on tint rows, screen only; `labels` (F15, §12.7): explicit text per control site, read before the sequence number and the code; `controlNames` (§3.5): each control's name after its label | the view: all-controls, label mode (and, for All variations, the explicit labels), the event's **Auto cuts** toggle (`Event.autoOverprintCuts`; `false` = no automatic cuts, §3.4; absent = on), the frame polygon for white-out-outside, `{course}` placeholder values; `setterMarks` (§10.3): the map-issue points and every crossing point are drawn — the editor's Course and All-controls views and the all-controls sheet set it, a course sheet never does; `section` (§11): one part of a course split by map exchanges — a part sheet in print and Layout mode set it from `course_maps.section_index`, Course mode never does |
 | `document` | `{ colours, libraryId, documentFactor, mapScale }` — the aligned stack, the library, the document factor (§3.1) and the base map's scale denominator (corridor widths, §10.2) | `courseDocumentContext(header)` (`context.ts`): the viewer's worker and the print pipeline (`pageInputFor`, `@oxygen/shared/print` `course-pages.ts`, G13) build it from the pinned document's header; `mapScale` is `header.mapScale` |
 | `cutFeatures` | `{ x, y, r? }[]` (`r` the drawn symbol's radius) | `cutFeaturesOfDocument(doc)` of the pinned document (every event since E1, §4.2) |
 | `regions` | `{ rings: MapPoint[][], mode: "clip" \| "hide", symbols: "all" \| number[] \| { colours }, invert? }[]` — filter regions over the map, `rings` outer first; symbol indices are the document's, colours its own stack's | explicit regions, then every `filter_region` course object in `objects` (§8.3); the layer returns them as `CourseLayer.regions` (µm paths, colours on the completed stack) and `courseRenderInput` passes them to `symbolise` with the document's object count as `regionObjectLimit` — the rule is `map-rendering.md` §4.11 |
@@ -434,8 +434,17 @@ user review). The flag reaches every consumer of the layer:
   `docs/bugfixes/course-drag-redraw.md`; ~40 ms instead of ~350 ms on 25
   controls with smooth bends). A segment with a NaN coordinate is kept
   for the tests to judge, as before.
-- **Manual positions**: `labelOffsets[siteId]` (one course only) is the
-  number's centre relative to the site; emitted as is, no leader.
+- **Manual positions**: `labelOffsets[siteId]` is the number's centre
+  relative to the site (map mm, y up); emitted as is, no leader, and an
+  obstacle for the numbers the placer still places. With exactly one
+  structure the offsets are the structure's (a course's own, kept per
+  `course_controls` row, §6); with none or several they are
+  `viewOptions.labelOffsets` (K12: an all-controls or setter sheet's own,
+  `course_maps.props.labelOffsets`, `course-layout.md` §8 "Moved
+  numbers"), which a view of exactly one structure never reads, so a
+  course's numbers have one source. An offset for a site that carries no
+  number (a start, a finish, a mark, a number an attached image hides)
+  does nothing.
 - **Leaders** where the placer reports a contested slot (705-derived
   line, §3.1).
 - **Collisions**: a number is never dropped; when no ring has a
