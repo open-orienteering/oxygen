@@ -619,9 +619,9 @@ token as a decimal string.
   class's map, a setter map of one course) and on a legacy map without
   a template are `PRECONDITION_FAILED`; an unknown map or object is
   `NOT_FOUND`.
-- `create`, `share` and `moveToPaper` on a map whose stored values do
-  not read are `PRECONDITION_FAILED` (it has no paper; K7c, they threw
-  before).
+- `create`, `share`, `unshare` and `moveToPaper` on a map whose stored
+  values do not read are `PRECONDITION_FAILED` (it has no paper; K7c,
+  they threw before).
 - `moveToPaper` (K7c) on a map that never draws shared objects and on
   a legacy map without a template is `PRECONDITION_FAILED` too, as is a
   named object that is not left on another paper for the map (the

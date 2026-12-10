@@ -804,7 +804,12 @@ describe("pageObject: moveToPaper and moveBack (K7c; course-layout.md §3 \"Left
     const overrides = (await mapOf(sheet.blue)).overrides;
     await ctx.db.courseMap.updateMany({ where: { eventId: ctx.eventId, seq: sheet.blue }, data: { overrides: { printScale: "wide" } } });
     try {
-      await expect(move(left.id)).rejects.toMatchObject({ code: "PRECONDITION_FAILED", message: expect.stringContaining("cannot be read") });
+      const unread = { code: "PRECONDITION_FAILED", message: expect.stringContaining("cannot be read") };
+      await expect(move(left.id)).rejects.toMatchObject(unread);
+      // The other writes that name a map by its paper answer the same.
+      await expect(caller.pageObject.create({ map: sheet.blue, object: rect("X"), scope: { courses: [blue.seq] } })).rejects.toMatchObject(unread);
+      await expect(caller.pageObject.share({ map: sheet.blue, objectId: "own", scope: { courses: [blue.seq] } })).rejects.toMatchObject(unread);
+      await expect(caller.pageObject.unshare({ id: left.id, map: sheet.blue })).rejects.toMatchObject(unread);
     } finally {
       await ctx.db.courseMap.updateMany({ where: { eventId: ctx.eventId, seq: sheet.blue }, data: { overrides: overrides as object } });
     }
