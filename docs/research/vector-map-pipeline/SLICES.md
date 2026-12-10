@@ -135,11 +135,12 @@ One list of maps as the only picker, one layout per map, templates as club page 
 
 | Id | Sub-slice | Status |
 |----|-----------|--------|
-| K10 | The club's *Map templates* page | in progress: Rethink layout mode and sheets UX |
+| K10a | The club's *Map templates* page: the library (cards, preview, rename, duplicate, delete) | in progress: Rethink layout mode and sheets UX |
+| K10b | The club's *Map templates* page: New, and Edit on a map | blocked: K11 |
 | K11 | Setter maps for the event only, in the list | ready |
 | K12 | Moved control numbers on All controls and setter maps | blocked: K11 |
 | K15 | Courses page: paper · scale, bulk *Load template* | blocked: K12 |
-| K17 | Leftovers out; guides, showcase | blocked: K15, K10 |
+| K17 | Leftovers out; guides, showcase | blocked: K15, K10b |
 | K-gate | The user's check on the club's instance | manual |
 | K18 | Nothing reads the legacy columns (own release) | blocked: K-gate |
 | K-drop | The drop release | blocked: K18 |
