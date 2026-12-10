@@ -1043,6 +1043,13 @@ with* chooses which maps draw an object (K6b, "Drawn with" below).
   is left to the read). So a course's map stops drawing it at once,
   All controls goes on drawing one that names it, and this client's
   own later write of a kept row is believed.
+- **Narrowed by a load from the Courses page** (K15b, §9 "On the
+  Courses page"): a template loaded onto ticked courses with Replace
+  takes shared rows off those courses and leaves them on the others.
+  Only the Courses page sends that load, so an editor open in another
+  tab is not told, as after any other client's write: it goes on
+  showing the row as it read it until its next read, and its next write
+  of the row is refused on the stale token (the refresh notice).
 - **Only the rows on the page's paper** (K7c). The page shows a shared
   row only while its paper is the page's, as the snapshot has it
   (`sharedShown`'s `paper`). So when the paper or the orientation is
@@ -2735,10 +2742,12 @@ class row. The map is not written.
 (`courses.edit`) copies a template of the library into maps
 (`applyPageTemplate`). `template` is a `TemplateRef` (a club row, an old
 club template, a built-in); `mode` is `add` or `replace` (Q5: the
-screen asks each time). It answers `{ maps, shared, removedShared,
+screen asks each time). `target` is `{ map, mapBaseVersion? }`, `{
+courses: "all" }` or `{ courses: [ids] }` (1 to 500 public course ids,
+K15b). It answers `{ maps, shared, removedShared, narrowedShared,
 sharedKept, skipped, skippedImages }`.
 
-**What a load changes on a map**, in both targets:
+**What a load changes on a map**, in every target:
 
 - The **paper** is the template's (Q2).
 - The **margin, the frame and the block's spot** are the template's
@@ -2841,9 +2850,70 @@ too.
 - When no course map is on the template's paper, nothing is written,
   made or removed.
 
+**`target: { courses: [ids] }`: the named courses** (K15b; the Courses
+page's *Ticked courses*, below). The load is the one onto every course
+with the courses named: the maps of those courses on the template's
+paper get the margin, the frame and the spot, and the template's
+objects become **one set of shared page objects for those courses**
+(`scope { courses: [the named courses] }`, on the template's paper, on
+top). **This target and its Replace rule are built as two cards of
+2026-12-10 recommend; the user's picks are pending** ("Pending in this
+chapter"), and the row is not merged into the slice's branch before
+them.
+
+- Each id is a live root course of the event, named once: an id that
+  is unknown, a removed course's or a variant's own row's is
+  `BAD_REQUEST` ("Unknown in scope: course N", the words a page
+  object's scope is refused with, §3), an id named twice is
+  `BAD_REQUEST` too, and so are an empty list and one of more than 500.
+  These are answered before anything is locked, and nothing is written.
+  `changePaper` is not read.
+- Targets are the maps of kind `course` of the named courses, old class
+  rows excepted: every part and every second layout. A map on another
+  paper, without a layout, or with one that does not parse is left
+  alone and named in `skipped`, as for every course. A map on a
+  variant's own course row is not a target (the list cannot name that
+  row). All controls, setter maps, old class rows and the maps of the
+  other courses are not written, and no row's `props` is.
+- The set's scope lists **every named course**, in the order they were
+  named, also one without a map or with a map on another paper: a map
+  made for it later on this paper draws the set. It is a list even when
+  every course of the event is named, so a course added later does not
+  draw it (the page says so, "On the Courses page").
+- With `add`, each written map keeps its own objects and no shared
+  object is changed.
+- With **`replace`**, each written map's own objects are removed, and
+  each shared page object on the template's paper **leaves the named
+  courses** (`sharedAfterReplace`, `@oxygen/shared`
+  `course-maps/template.ts`: one function for the server and for the
+  page, which says what a load will remove before it sends it):
+  - one **for all courses** becomes one for the live root courses that
+    were not named, in seq order. It is a list from then on: a course
+    added or restored later does not draw it;
+  - one **for a list of courses** loses the named ones and keeps its
+    other ids in their order (a removed course's among them); one that
+    names none of them is not written, and its token does not move;
+  - one left **without a live course** is deleted, or keeps its row
+    with no course in its scope when All controls or the setter maps
+    draw it, as under a load onto every course. That is also what
+    becomes of an object for all courses when every live course is
+    named.
+
+  Whether All controls and the setter maps draw an object is never
+  changed. The ids of the rows that still name a course are in
+  `narrowedShared` (empty for the other targets); those left without a
+  course are in `removedShared`, as for every course. Shared objects on
+  other papers are not touched.
+- When no map of the named courses is on the template's paper, nothing
+  is written, made, narrowed or removed.
+
 The rows are locked in seq order, the sheets before the page objects,
 which is the order of the page-object writes, `saveLayout`, *Recalculate*
-and other loads; everything is one transaction (a minute at most; past it the load
+and other loads (so a load onto named courses and one onto every
+course, sent together, both succeed); under a Replace onto courses
+every shared object on the template's paper is locked and read under
+its lock, and the live courses a narrowed scope lists are read in the
+transaction; everything is one transaction (a minute at most; past it the load
 answers `TIMEOUT` and nothing is written). A map
 deleted while the load runs is no longer a target, unless it is the
 named one (`NOT_FOUND`). A write makes each map's token move

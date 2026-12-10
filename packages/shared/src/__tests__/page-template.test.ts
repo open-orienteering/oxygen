@@ -12,6 +12,7 @@ import {
   standardDescriptionSpot,
   pageTemplateOfLegacy,
   sameLayoutOfParts,
+  sharedAfterReplace,
   pageTemplatePaperKey,
   pageTemplateSchema,
   templateRefSchema,
@@ -390,5 +391,81 @@ describe("the same layout of a course's other parts (`sameLayoutOfParts`, Q10, K
   it("a map that is not one of the rows (a class's map, All controls) has no parts", () => {
     expect(sameLayoutOfParts([row(1, 0), row(2, 1)], row(9, 0))).toEqual([]);
     expect(sameLayoutOfParts([], row(9, 0))).toEqual([]);
+  });
+});
+
+describe("a shared page object under a Replace load (`sharedAfterReplace`, K15b)", () => {
+  // The event's live root courses in seq order, as the server reads them (uuids) and as the page names them (public ids).
+  const live = ["a", "b", "c"];
+
+  describe("onto all courses: the rule of K8b, unchanged", () => {
+    it("an object for all courses, or for some, leaves the courses: deleted", () => {
+      expect(sharedAfterReplace({ courses: "all" }, "all", live)).toEqual({ is: "deleted" });
+      expect(sharedAfterReplace({ courses: ["b"] }, "all", live)).toEqual({ is: "deleted" });
+      // A list that names only a removed course is a list all the same.
+      expect(sharedAfterReplace({ courses: ["gone"] }, "all", live)).toEqual({ is: "deleted" });
+    });
+
+    it("one that All controls or the setter maps draw keeps its row with no course", () => {
+      expect(sharedAfterReplace({ courses: "all", allControls: true }, "all", live)).toEqual({ is: "offCourses", scope: { courses: [], allControls: true } });
+      expect(sharedAfterReplace({ courses: ["a", "c"], setter: true }, "all", live)).toEqual({ is: "offCourses", scope: { courses: [], setter: true } });
+    });
+
+    it("one that is on no course already is not touched", () => {
+      expect(sharedAfterReplace({ courses: [], allControls: true }, "all", live)).toEqual({ is: "untouched" });
+      expect(sharedAfterReplace({ courses: [] }, "all", live)).toEqual({ is: "untouched" });
+    });
+  });
+
+  describe("onto ticked courses", () => {
+    it("an object for all courses becomes one for the courses that are not ticked, in the order of `live`", () => {
+      expect(sharedAfterReplace({ courses: "all" }, ["b"], live)).toEqual({ is: "narrowed", scope: { courses: ["a", "c"] } });
+      expect(sharedAfterReplace({ courses: "all" }, ["c", "a"], live)).toEqual({ is: "narrowed", scope: { courses: ["b"] } });
+      // The flags are never changed.
+      expect(sharedAfterReplace({ courses: "all", allControls: true, setter: true }, ["a"], live)).toEqual({
+        is: "narrowed",
+        scope: { courses: ["b", "c"], allControls: true, setter: true },
+      });
+    });
+
+    it("an object for all courses when every live course is ticked: as onto all courses", () => {
+      expect(sharedAfterReplace({ courses: "all" }, ["c", "b", "a"], live)).toEqual({ is: "deleted" });
+      expect(sharedAfterReplace({ courses: "all", setter: true }, ["a", "b", "c"], live)).toEqual({ is: "offCourses", scope: { courses: [], setter: true } });
+    });
+
+    it("a list that names no ticked course is not touched", () => {
+      expect(sharedAfterReplace({ courses: ["a"] }, ["b", "c"], live)).toEqual({ is: "untouched" });
+      expect(sharedAfterReplace({ courses: [], allControls: true }, ["b"], live)).toEqual({ is: "untouched" });
+      expect(sharedAfterReplace({ courses: ["gone"] }, ["a", "b", "c"], live)).toEqual({ is: "untouched" });
+    });
+
+    it("a list that names a ticked course loses the ticked ones and keeps the others in their order", () => {
+      expect(sharedAfterReplace({ courses: ["c", "a", "b"] }, ["a"], live)).toEqual({ is: "narrowed", scope: { courses: ["c", "b"] } });
+      // A removed course's id stays in the list while a live course is left in it.
+      expect(sharedAfterReplace({ courses: ["gone", "a", "b"], allControls: true }, ["a"], live)).toEqual({
+        is: "narrowed",
+        scope: { courses: ["gone", "b"], allControls: true },
+      });
+    });
+
+    it("a list left without a live course: deleted, or kept with no course for All controls and the setter maps", () => {
+      expect(sharedAfterReplace({ courses: ["a", "b"] }, ["a", "b"], live)).toEqual({ is: "deleted" });
+      expect(sharedAfterReplace({ courses: ["a"], setter: true }, ["a", "c"], live)).toEqual({ is: "offCourses", scope: { courses: [], setter: true } });
+      // Only a removed course is left beside the ticked one: no map draws the object on a course any more.
+      expect(sharedAfterReplace({ courses: ["gone", "a"] }, ["a"], live)).toEqual({ is: "deleted" });
+      expect(sharedAfterReplace({ courses: ["gone", "a"], allControls: true }, ["a"], live)).toEqual({ is: "offCourses", scope: { courses: [], allControls: true } });
+    });
+
+    it("reads public ids as it reads uuids", () => {
+      expect(sharedAfterReplace({ courses: "all" }, [2], [1, 2, 3])).toEqual({ is: "narrowed", scope: { courses: [1, 3] } });
+      expect(sharedAfterReplace({ courses: [3, 1] }, [1, 3], [1, 2, 3])).toEqual({ is: "deleted" });
+      expect(sharedAfterReplace({ courses: [2] }, [1], [1, 2, 3])).toEqual({ is: "untouched" });
+    });
+
+    it("does not change the scope it is given", () => {
+      const scope = { courses: ["a", "b"], setter: true as const };
+      sharedAfterReplace(scope, ["a"], live);
+      expect(scope).toEqual({ courses: ["a", "b"], setter: true });
+    });
   });
 });

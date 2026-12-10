@@ -97,6 +97,100 @@ describe("a confirm is for the words it was armed on (§9 \"On the Courses page\
   });
 });
 
+describe("a load onto the ticked courses, said before it is sent (§9 \"On the Courses page\", K15b)", () => {
+  const own = { document: { paper: "A4", orientation: "portrait", objects: [rect("x"), rect("y")] } };
+  // Courses 3, 5, 7, 9 have a map each (B has a second layout); course 11 has none.
+  const maps = [map(3, "A"), map(5, "B", { resolved: own }), map(6, "B, large", { courseId: 5, sortOrder: 1 }), map(7, "C", { resolved: landscape }), map(9, "D", { resolved: null })];
+  const roots = [{ id: 3, name: "A" }, { id: 5, name: "B" }, { id: 7, name: "C" }, { id: 9, name: "D" }, { id: 11, name: "E" }];
+  const row = (id: number, scope: SharedPageObject["scope"], paper = "A4-portrait"): SharedPageObject => ({ id, object: rect(`s${id}`), scope, paper, z: id, version: "1" });
+  const of = (target: "all" | number[] | undefined, shared: SharedPageObject[] = [], rows: LoadMapRow[] = maps) =>
+    coursesSummaryOf({ item: club(U1, "Sprint"), shown: null, courses: new Set(roots.map((r) => r.id)), shared, graphics: null, maps: rows, roots, ...(target === undefined ? {} : { target }) });
+
+  it("writes the ticked courses' maps on the template's paper, every layout; names those left out and each ticked course without a map", () => {
+    const s = of([5, 7, 9, 11]);
+    expect(s.target).toEqual([5, 7, 9, 11]);
+    expect(s.writes).toEqual([{ seq: 5, name: "B", objects: 2 }, { seq: 6, name: "B, large", objects: 0 }]);
+    expect(s.left).toEqual([{ seq: 7, name: "C", paper: "A4-landscape" }, { seq: 9, name: "D", paper: null }]);
+    expect(s.noMap).toEqual([{ id: 11, name: "E" }]);
+    expect(s.ownObjects).toBe(2);
+    expect(s.makes).toBe(2);
+    // A course that is not ticked is neither written nor named.
+    expect([...s.writes, ...s.left].some((m) => m.seq === 3)).toBe(false);
+  });
+
+  it("with no target it is the load onto all courses, as it was", () => {
+    const s = of(undefined, [row(1, { courses: "all" }), row(2, { courses: [5], setter: true })]);
+    expect(s.target).toBe("all");
+    expect(s.noMap).toEqual([]);
+    expect(s.sharedNarrowed).toEqual({ rows: 0, fromAll: 0 });
+    expect(s.sharedLeaving).toEqual({ deleted: 1, kept: 1 });
+    expect(s).toEqual(of("all", [row(1, { courses: "all" }), row(2, { courses: [5], setter: true })]));
+  });
+
+  it("Replace: each shared object on that paper leaves the ticked courses, by the server's rule", () => {
+    const s = of([5], [
+      row(1, { courses: "all" }), // narrowed, and was for all courses
+      row(2, { courses: "all", allControls: true }), // narrowed too
+      row(3, { courses: [5, 3] }), // narrowed
+      row(4, { courses: [5] }), // deleted
+      row(5, { courses: [5], setter: true }), // kept for the setter maps
+      row(6, { courses: [3] }), // not touched
+      row(7, { courses: [], allControls: true }), // not touched
+      row(8, { courses: "all" }, "A3-portrait"), // another paper
+    ]);
+    expect(s.sharedNarrowed).toEqual({ rows: 3, fromAll: 2 });
+    expect(s.sharedLeaving).toEqual({ deleted: 1, kept: 1 });
+    expect(s.replaces).toBe(true);
+  });
+
+  it("Replace is a question when a shared object would only be narrowed", () => {
+    const s = of([3], [row(1, { courses: "all" })]);
+    expect(s.ownObjects).toBe(0);
+    expect(s.sharedLeaving).toEqual({ deleted: 0, kept: 0 });
+    expect(s.replaces).toBe(true);
+    expect(of([3]).replaces).toBe(false);
+  });
+
+  it("every course ticked: an object for all courses leaves them, as under a load onto all courses", () => {
+    const s = of([3, 5, 7, 9, 11], [row(1, { courses: "all" }), row(2, { courses: "all", setter: true })]);
+    expect(s.sharedNarrowed).toEqual({ rows: 0, fromAll: 0 });
+    expect(s.sharedLeaving).toEqual({ deleted: 1, kept: 1 });
+  });
+
+  it("no ticked course has a map on the template's paper: nothing is written, narrowed or removed", () => {
+    const s = of([7, 11], [row(1, { courses: "all" }), row(2, { courses: [7] })]);
+    expect(s.writes).toEqual([]);
+    expect(s.sharedNarrowed).toEqual({ rows: 0, fromAll: 0 });
+    expect(s.sharedLeaving).toEqual({ deleted: 0, kept: 0 });
+    expect(s.replaces).toBe(false);
+    // No course ticked.
+    expect(of([])).toMatchObject({ target: [], writes: [], left: [], noMap: [] });
+  });
+
+  it("a class's map, All controls, a setter map and a removed course's map are never the load's", () => {
+    const s = of([5], [], [
+      ...maps,
+      map(20, "B, H21", { courseId: 5, class: { seq: 1 } }),
+      map(21, "All controls", { kind: "all_controls", courseId: null }),
+      map(22, "Setter 1", { kind: "setter", courseId: null }),
+      map(23, "Gone", { courseId: 99 }),
+    ]);
+    expect(s.writes.map((w) => w.seq)).toEqual([5, 6]);
+    expect(s.left).toEqual([]);
+  });
+
+  it("the key says the target: all courses and every course ticked are two loads, and so are two ticked sets that write the same maps", () => {
+    const every = [3, 5, 7, 9, 11];
+    expect(of("all").writes).toEqual(of(every).writes);
+    expect(summaryKey(of("all"))).not.toBe(summaryKey(of(every)));
+    expect(of([5]).writes).toEqual(of([5, 11]).writes);
+    expect(summaryKey(of([5]))).not.toBe(summaryKey(of([5, 11])));
+    expect(summaryKey(of([5, 11]))).toBe(summaryKey(of([5, 11])));
+    // What Replace narrows is part of what the load does.
+    expect(summaryKey(of([5], [row(1, { courses: "all" })]))).not.toBe(summaryKey(of([5], [row(1, { courses: [5, 3] })])));
+  });
+});
+
 describe("the block's steps (§9 \"On the Courses page\": pick, arm, confirm, Escape)", () => {
   const A = refKey({ source: "club", id: U1 }), B = refKey({ source: "club", id: U2 });
   const step = (s: LoadStep, e: Parameters<typeof loadStepOf>[1]) => loadStepOf(s, e);
@@ -146,6 +240,13 @@ describe("the block's steps (§9 \"On the Courses page\": pick, arm, confirm, Es
     const two = step(one.step, { kind: "escape" });
     expect(two).toEqual({ step: CLOSED_LOAD });
     expect(step(two.step, { kind: "escape" })).toEqual({ step: CLOSED_LOAD, close: true });
+  });
+
+  it("a change of target, or of the ticked courses, takes the confirm back and keeps the card (K15b)", () => {
+    const armed: LoadStep = { picked: A, armed: "replace", names: true, says: "s1" };
+    expect(step(armed, { kind: "target" })).toEqual({ step: { picked: A, armed: null, names: true, says: "" } });
+    expect(step(picked, { kind: "target" })).toEqual({ step: picked });
+    expect(step(CLOSED_LOAD, { kind: "target" })).toEqual({ step: CLOSED_LOAD });
   });
 
   it("the names disclosure toggles and keeps the arm; a refusal starts the confirm over and keeps the card", () => {

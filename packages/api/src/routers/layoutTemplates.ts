@@ -24,6 +24,7 @@ import {
   pageTemplatePaperKey,
   paperKeyOf,
   sameLayoutOfParts,
+  sharedAfterReplace,
   sharedObjectsOfMapRow,
   templateRefSchema,
 } from "@oxygen/shared";
@@ -31,7 +32,7 @@ import { Prisma } from "../generated/prisma/client.js";
 import { clubTemplateItem, findClubTemplate, graphicsOfEvent, promoteGraphics, templateGraphicIds } from "../club-templates.js";
 import { readRowLayout, writeFlatLayout } from "../course-maps/flatten.js";
 import { nextObjectVersion } from "../course-objects.js";
-import { inOneSnapshot, loadPageObjects, loadPageScopeIds, pageObjectToWire, storedPageObjectOf } from "../page-objects.js";
+import { inOneSnapshot, loadPageObjects, loadPageScopeIds, pageObjectToWire, storedPageObjectOf, storedPageScope } from "../page-objects.js";
 import { coursesEditProcedure } from "../trpc.js";
 import { baseVersionSchema, lockPageObjectVersion } from "../version-conflict.js";
 import { nameConflict, storedTemplateSchema, templateNameSchema } from "./clubTemplate.js";
@@ -59,6 +60,9 @@ function timedOut(error: unknown, what: string): void {
 type MapRow = Awaited<ReturnType<typeof lockMap>>;
 type Tx = Prisma.TransactionClient;
 
+/** The most courses one load may name (K15b): the bound of `pageObject.moveToPaper`'s list. */
+const LOAD_COURSES_MAX = 500;
+
 const noTemplateAssigned = () => new TRPCError({ code: "PRECONDITION_FAILED", message: "No map template is assigned" });
 const unreadable = (name: string) => new TRPCError({ code: "PRECONDITION_FAILED", message: `The stored layout of "${name}" does not parse` });
 
@@ -83,13 +87,15 @@ export interface SaveAsTemplateResult {
 export interface LoadTemplateResult {
   /** The maps written, each with its new token. */
   maps: { id: number; version: string }[];
-  /** The shared page objects made (a load onto all courses); empty for one map. */
+  /** The shared page objects made (a load onto courses); empty for one map. */
   shared: SharedPageObject[];
-  /** Shared page objects a *replace* onto all courses took off the courses (deleted, or kept for other maps). */
+  /** Shared page objects a *replace* onto courses left without a course in their scope (deleted, or kept for other maps). */
   removedShared: number[];
+  /** Shared page objects a *replace* onto named courses took off those courses and that still name another (K15b); empty for the other targets. */
+  narrowedShared: number[];
   /** Shared page objects not made by this load that the written maps draw after it, on the paper they then have. */
   sharedKept: number;
-  /** Maps the load left alone: on another paper (all courses), without a layout to load into, or with one that does not parse. */
+  /** Maps the load left alone: on another paper (a load onto courses), without a layout to load into, or with one that does not parse. */
   skipped: { id: number; name: string; paper: string | null; reason: "paper" | "noLayout" | "unreadable" }[];
   /** Images left out: their graphic is another event's or gone. */
   skippedImages: number;
@@ -154,9 +160,12 @@ export const layoutTemplateProcedures = {
    * - `target: { courses: "all" }`: onto every course map on the template's paper; the template's objects
    *   become one set of shared page objects drawn on every course (decision 6). Maps on another paper are left
    *   alone and named in `skipped`. All controls and setter maps are not courses.
+   * - `target: { courses: [ids] }` (K15b): onto the maps of the named courses on the template's paper; the
+   *   objects become one set of shared page objects for those courses. An id that is not a live root course of
+   *   the event, or is named twice, is refused before anything is locked. `changePaper` is not read.
    * - `mode`: `add` keeps what the maps have; `replace` removes it first. For one map that is the map's own
-   *   objects. For all courses it is also the shared page objects on that paper, which leave the courses (and
-   *   are deleted when no other map draws them).
+   *   objects. For courses it is also the shared page objects on that paper, which leave the courses loaded
+   *   onto (`sharedAfterReplace`: narrowed to the other courses, or deleted when no other map draws them).
    *
    * Every map written has its own layout afterwards (a legacy row is made flat). The print scale, the overprint
    * sizes and whether the control description is shown are never changed (Q20).
@@ -165,7 +174,7 @@ export const layoutTemplateProcedures = {
     .input(
       z.object({
         template: templateRefSchema,
-        target: z.union([z.object({ map: seqSchema, mapBaseVersion: baseVersionSchema.optional() }), z.object({ courses: z.literal("all") })]),
+        target: z.union([z.object({ map: seqSchema, mapBaseVersion: baseVersionSchema.optional() }), z.object({ courses: z.union([z.literal("all"), z.array(seqSchema).min(1).max(LOAD_COURSES_MAX)]) })]),
         mode: z.enum(["add", "replace"]),
         changePaper: z.boolean().optional(),
       }),
@@ -182,9 +191,16 @@ export const layoutTemplateProcedures = {
       const paper = pageTemplatePaperKey(template);
       const ids = await loadPageScopeIds(ctx.db, eventId);
       const { target, mode } = input;
+      // Named courses (K15b): each a live root course of the event, once. Refused before anything is locked.
+      const listed = "courses" in target && target.courses !== "all" ? target.courses : null;
+      if (listed) {
+        const twice = [...new Set(listed.filter((seq, i) => listed.indexOf(seq) !== i))];
+        if (twice.length > 0) throw new TRPCError({ code: "BAD_REQUEST", message: `Named twice: ${twice.map((seq) => `course ${seq}`).join(", ")}` });
+      }
+      const onto: "all" | string[] = listed ? (storedPageScope({ courses: listed }, ids).courses as string[]) : "all";
 
       const run = ctx.db.$transaction(async (tx) => {
-        const out: LoadTemplateResult = { maps: [], shared: [], removedShared: [], sharedKept: 0, skipped: [], skippedImages };
+        const out: LoadTemplateResult = { maps: [], shared: [], removedShared: [], narrowedShared: [], sharedKept: 0, skipped: [], skippedImages };
         const written: MapRow[] = [];
         const skip = (row: MapRow, reason: "paper" | "noLayout" | "unreadable", key: string | null = null) => out.skipped.push({ id: row.seq, name: row.name, paper: key, reason });
         const load = async (row: MapRow, layout: CourseMapLayout, place: "own" | "shared") => {
@@ -230,8 +246,13 @@ export const layoutTemplateProcedures = {
           }
           for (const t of targets) await load(t.row, t.layout, "own");
         } else {
-          // Every map of a course that is not removed: what a shared object with `courses: "all"` is drawn on.
-          const found = await tx.courseMap.findMany({ where: { eventId, kind: "course", classId: null, course: { removed: false } }, select: { seq: true }, orderBy: { seq: "asc" } });
+          // Every map of a course that is not removed: what a shared object with `courses: "all"` is drawn on. Of
+          // named courses, their maps alone: what a shared object that lists them is drawn on.
+          const found = await tx.courseMap.findMany({
+            where: { eventId, kind: "course", classId: null, course: { removed: false }, ...(onto === "all" ? {} : { courseId: { in: onto } }) },
+            select: { seq: true },
+            orderBy: { seq: "asc" },
+          });
           for (const { seq } of found) {
             const row = await lockListed(tx, eventId, seq);
             if (!row) continue;
@@ -242,7 +263,10 @@ export const layoutTemplateProcedures = {
           }
           if (written.length > 0) {
             if (mode === "replace") {
-              // The shared page objects on this paper leave the courses; one that All controls or the setter maps draw stays for them.
+              // The shared page objects on this paper leave the courses loaded onto; one that All controls or the
+              // setter maps draw stays for them, and under a load onto named courses the other courses keep theirs.
+              // The live root courses in seq order, read in the transaction: what an all-courses scope is narrowed to.
+              const live = onto === "all" ? [] : (await tx.course.findMany({ where: { eventId, removed: false, parentCourseId: null }, select: { id: true }, orderBy: { seq: "asc" } })).map((c) => c.id);
               const before = await tx.pageObject.findMany({ where: { eventId, paper }, orderBy: [{ z: "asc" }, { id: "asc" }] });
               // Locked in seq order first, the one order of every multi-row page object write (`pageObject.moveToPaper`,
               // `moveBack`, the flatten): handled in draw order below, two such writes would otherwise wait on each other.
@@ -252,19 +276,18 @@ export const layoutTemplateProcedures = {
                 const now = await tx.pageObject.findUnique({ where: { id: found.id } });
                 const o = now && storedPageObjectOf(now);
                 // Read under its lock: a row a move took to another paper meanwhile (`pageObject.moveToPaper`, `moveBack`) stays.
-                if (!o || o.paper !== paper || (o.scope.courses !== "all" && o.scope.courses.length === 0)) continue;
-                if (o.scope.allControls || o.scope.setter) {
-                  await tx.pageObject.update({ where: { id: o.id }, data: { scope: json({ ...o.scope, courses: [] }), version: nextObjectVersion() } });
-                } else {
-                  await tx.pageObject.delete({ where: { id: o.id } });
-                }
-                out.removedShared.push(o.seq);
+                if (!o || o.paper !== paper) continue;
+                const after = sharedAfterReplace(o.scope, onto, live);
+                if (after.is === "untouched") continue;
+                if (after.is === "deleted") await tx.pageObject.delete({ where: { id: o.id } });
+                else await tx.pageObject.update({ where: { id: o.id }, data: { scope: json(after.scope), version: nextObjectVersion() } });
+                (after.is === "narrowed" ? out.narrowedShared : out.removedShared).push(o.seq);
               }
             }
             let z = await topZ(tx, eventId);
             for (const object of template.objects) {
               const made = await tx.pageObject.create({
-                data: { eventId, object: json({ ...object, id: randomUUID() }), scope: json({ courses: "all" }), paper, z: Math.min(z, Z_MAX), version: nextObjectVersion() },
+                data: { eventId, object: json({ ...object, id: randomUUID() }), scope: json({ courses: onto }), paper, z: Math.min(z, Z_MAX), version: nextObjectVersion() },
               });
               z += 1;
               out.shared.push(pageObjectToWire(storedPageObjectOf(made)!, ids));

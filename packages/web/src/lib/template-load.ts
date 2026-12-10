@@ -1,12 +1,12 @@
 /**
- * A club template onto the maps of all courses (docs/course-layout.md §9 "In Layout mode" *Use on all courses*,
- * "On the Courses page"; slice K rows K9b, K15a), pure: what the load will write, said before it is sent, how the
- * Courses page lists the templates, and the steps of its block.
+ * A club template onto the maps of all courses, or of the ticked ones (docs/course-layout.md §9 "In Layout mode"
+ * *Use on all courses*, "On the Courses page"; slice K rows K9b, K15a, K15b), pure: what the load will write, said
+ * before it is sent, how the Courses page lists the templates, and the steps of its block.
  *
- * Nothing here decides what a load does: the rules are `layout.loadTemplate`'s with `courses: "all"`.
+ * Nothing here decides what a load does: the rules are `layout.loadTemplate`'s with `courses: "all"` or a list.
  */
 
-import { paperKeyOf, type ClubTemplateItem, type SharedPageObject } from "@oxygen/shared";
+import { paperKeyOf, sharedAfterReplace, type ClubTemplateItem, type SharedPageObject } from "@oxygen/shared";
 
 /** A map of `courseMap.list` as the summary reads it. */
 export interface LoadMapRow {
@@ -31,20 +31,30 @@ const isCourseMap = (m: LoadMapRow, courses: ReadonlySet<number> | null) =>
   m.kind === "course" && !m.class && m.courseId !== null && (courses === null || courses.has(m.courseId));
 
 export interface CoursesSummary {
+  /** What the load is sent onto: every course, or the ticked ones by public id, ascending (K15b). */
+  target: "all" | number[];
   /** The course maps the load writes: every one on the template's paper that has a layout, in the server's order (by seq). `objects`: its own. */
   writes: { seq: number; name: string; objects: number }[];
   /** The course maps it leaves out: on another paper (`paper`), or with nothing to load into (`paper: null`). */
   left: { seq: number; name: string; paper: string | null }[];
+  /** Ticked courses without a map: in the new set's scope all the same, and given no map. Empty for all courses. */
+  noMap: { id: number; name: string }[];
   /** How many shared objects the load makes: the template's, less the pictures the event cannot draw. */
   makes: number;
   skippedImages: number;
   /** Replace: the objects of their own the written maps lose. */
   ownObjects: number;
   /**
-   * Replace: the shared objects on the template's paper that name a course leave the courses (the user's pick,
-   * 2026-12-09): `deleted` are gone, `kept` stay for All controls or the setter maps, which still draw them.
+   * Replace: the shared objects on the template's paper that are left without a course (onto all courses: every
+   * one that names a course, the user's pick of 2026-12-09): `deleted` are gone, `kept` stay for All controls or
+   * the setter maps, which still draw them.
    */
   sharedLeaving: { deleted: number; kept: number };
+  /**
+   * Replace onto ticked courses: the shared objects that lose the ticked courses and stay on others (`rows`); of
+   * them `fromAll` were for all courses and are for a list after, so a course added later does not draw them.
+   */
+  sharedNarrowed: { rows: number; fromAll: number };
   /** There is something to replace: Add or Replace is a question (Q5 as K9a read it). */
   replaces: boolean;
   /** The template carries a frame, a margin or a block spot: each written map's changes with it. */
@@ -58,6 +68,11 @@ export interface CoursesSummary {
  * objects on that paper that name any course leave the courses. The shown map is read from the page (`shown`),
  * the others from `maps` (`courseMap.list`); with no shown map (the Courses page, K15a) every map is read from the list. `courses`: the ids of the event's courses (`course.list`, which has
  * no removed one), null while not read. `shared`: the event's shared objects as this client last wrote them.
+ *
+ * With `target` a list (the Courses page's *Ticked courses*, K15b) it is the load with `courses: [ids]`: the maps
+ * of those courses alone are written or named, and under Replace each shared object on the paper leaves the ticked
+ * courses by the server's own rule (`sharedAfterReplace`). `roots`: the event's live root courses in seq order,
+ * what an all-courses object is narrowed to and what a ticked course without a map is named from.
  */
 export function coursesSummaryOf(input: {
   item: ClubTemplateItem;
@@ -66,9 +81,15 @@ export function coursesSummaryOf(input: {
   courses: ReadonlySet<number> | null;
   shared: readonly SharedPageObject[];
   graphics: ReadonlySet<number> | null;
+  target?: "all" | readonly number[];
+  roots?: readonly { id: number; name: string }[];
 }): CoursesSummary {
   const { item, shown, courses } = input;
-  const ofCourses = input.maps.filter((m) => isCourseMap(m, courses)).sort((a, b) => a.seq - b.seq);
+  const roots = input.roots ?? [];
+  const target: "all" | number[] = input.target === undefined || input.target === "all" ? "all" : [...input.target].sort((a, b) => a - b);
+  const ticked = target === "all" ? null : new Set(target);
+  const ofTarget = input.maps.filter((m) => isCourseMap(m, courses) && (ticked === null || ticked.has(m.courseId!)));
+  const ofCourses = [...ofTarget].sort((a, b) => a.seq - b.seq);
   const writes: CoursesSummary["writes"] = [];
   const left: CoursesSummary["left"] = [];
   for (const m of ofCourses) {
@@ -79,20 +100,35 @@ export function coursesSummaryOf(input: {
     else writes.push({ seq: m.seq, name: m.name, objects: here ? shown.objects : m.resolved!.document.objects.length });
   }
   const usable = usableObjects(item, input.graphics).length;
-  const onPaper = input.shared.filter((o) => o.paper === item.paper);
-  // The server's test under Replace: a row whose scope names any course (not only a written map's).
-  const leaving = writes.length > 0 ? onPaper.filter((o) => o.scope.courses === "all" || o.scope.courses.length > 0) : [];
-  const kept = leaving.filter((o) => o.scope.allControls === true || o.scope.setter === true).length;
+  // The server's rule under Replace, row by row: onto all courses a row whose scope names any course (not only a
+  // written map's) leaves them; onto ticked courses it leaves those. Nothing is touched when no map is written.
+  const live = roots.map((r) => r.id);
+  const sharedLeaving = { deleted: 0, kept: 0 };
+  const sharedNarrowed = { rows: 0, fromAll: 0 };
+  for (const o of writes.length > 0 ? input.shared : []) {
+    if (o.paper !== item.paper) continue;
+    const after = sharedAfterReplace(o.scope, target, live);
+    if (after.is === "deleted") sharedLeaving.deleted += 1;
+    else if (after.is === "offCourses") sharedLeaving.kept += 1;
+    else if (after.is === "narrowed") {
+      sharedNarrowed.rows += 1;
+      if (o.scope.courses === "all") sharedNarrowed.fromAll += 1;
+    }
+  }
+  const mapped = new Set(ofTarget.map((m) => m.courseId));
   const ownObjects = writes.reduce((n, w) => n + w.objects, 0);
   const t = item.template;
   return {
+    target,
     writes,
     left,
+    noMap: ticked === null ? [] : roots.filter((r) => ticked.has(r.id) && !mapped.has(r.id)),
     makes: usable,
     skippedImages: item.template.objects.length - usable,
     ownObjects,
-    sharedLeaving: { deleted: leaving.length - kept, kept },
-    replaces: ownObjects > 0 || leaving.length > 0,
+    sharedLeaving,
+    sharedNarrowed,
+    replaces: ownObjects > 0 || sharedLeaving.deleted + sharedLeaving.kept + sharedNarrowed.rows > 0,
     movesFrame: t.mapFrame !== undefined || t.printMarginMm !== undefined || t.description !== undefined,
   };
 }
@@ -150,7 +186,11 @@ export interface LoadStep {
  */
 export function summaryKey(c: CoursesSummary | null): string {
   if (!c) return "";
-  return JSON.stringify([c.writes.map((w) => [w.seq, w.objects]), c.left.map((l) => [l.seq, l.paper]), c.makes, c.skippedImages, c.ownObjects, c.sharedLeaving.deleted, c.sharedLeaving.kept, c.replaces, c.movesFrame]);
+  return JSON.stringify([
+    c.writes.map((w) => [w.seq, w.objects]), c.left.map((l) => [l.seq, l.paper]), c.makes, c.skippedImages, c.ownObjects, c.sharedLeaving.deleted, c.sharedLeaving.kept, c.replaces, c.movesFrame,
+    // What the load is sent onto (K15b): all courses and every course ticked write the same maps and are two loads.
+    c.target, c.noMap.map((n) => n.id), c.sharedNarrowed.rows, c.sharedNarrowed.fromAll,
+  ]);
 }
 
 export const CLOSED_LOAD: LoadStep = { picked: null, armed: null, names: false, says: "" };
@@ -166,7 +206,9 @@ export type LoadEvent =
   | { kind: "names" }
   | { kind: "escape" }
   /** A refusal: the confirm starts over, the card stays. */
-  | { kind: "again" };
+  | { kind: "again" }
+  /** The target was changed, or the ticked courses were (K15b): the confirm is taken back at once, the card stays. */
+  | { kind: "target" };
 
 /**
  * One step of the block. `send`: the load goes now, in that mode (the step stays armed until the reply; the caller
@@ -188,7 +230,8 @@ export function loadStepOf(step: LoadStep, e: LoadEvent): { step: LoadStep; send
     case "names":
       return { step: { ...step, names: !step.names } };
     case "again":
-      return { step: { ...step, armed: null, says: "" } };
+    case "target":
+      return { step: step.armed === null ? step : { ...step, armed: null, says: "" } };
     case "escape":
       if (step.armed !== null) return { step: { ...step, armed: null, says: "" } };
       if (step.picked !== null) return { step: CLOSED_LOAD };
