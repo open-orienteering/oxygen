@@ -13,7 +13,16 @@
  *   pushed.
  */
 
-import { describe, it, expect, afterAll, afterEach } from "vitest";
+import { describe, it, expect, afterAll, afterEach, vi } from "vitest";
+
+// The LiveResults copy of the date: record the call, reach no MySQL.
+const liveresultsMeta = vi.hoisted(() => ({ calls: [] as Array<[number, Record<string, unknown>]> }));
+vi.mock("../../liveresults.js", async (importOriginal) => ({
+  ...(await importOriginal<typeof import("../../liveresults.js")>()),
+  updateCompetitionMeta: async (tavid: number, opts: Record<string, unknown>) => {
+    liveresultsMeta.calls.push([tavid, opts]);
+  },
+}));
 import { nodeId } from "../../sync/nodeIdentity.js";
 import { createTestEvent, disconnect, type TestEventContext } from "../helpers/test-db.js";
 import { makeCaller } from "../helpers/caller.js";
@@ -177,10 +186,23 @@ describe("the event date in the settings", () => {
     expect((await caller.event.getTimeSettings()).date).toBe("2099-12-12");
   });
 
+  it("copies a new date to LiveResults when the event pushes there, and only then", async () => {
+    const ctx = await event("date-liveresults");
+    const caller = await freshCaller(ctx);
+    liveresultsMeta.calls.length = 0;
+    await caller.event.setTimeSettings({ ...zs, date: "2099-12-12" });
+    expect(liveresultsMeta.calls).toEqual([]);
+    await ctx.db.event.update({ where: { id: ctx.eventId }, data: { liveresultsTavid: 987_654 } });
+    await caller.event.setTimeSettings({ ...zs, date: "2099-12-13" });
+    await caller.event.setTimeSettings({ ...zs, timeZone: "Europe/Oslo" });
+    await caller.event.setTimeSettings({ ...zs, date: "2099-12-13" });
+    expect(liveresultsMeta.calls).toEqual([[987_654, { compDate: "2099-12-13" }]]);
+  });
+
   it("rejects a date that is not a calendar date", async () => {
     const ctx = await event("date-bad");
     const caller = await freshCaller(ctx);
-    for (const date of ["2099-02-31", "2099-13-01", "13/12/2099", "2099-12-13T00:00", ""]) {
+    for (const date of ["2099-02-31", "2099-13-01", "13/12/2099", "2099-12-13T00:00", "", "0000-01-01", "3000-01-01"]) {
       await expect(caller.event.setTimeSettings({ ...zs, date })).rejects.toThrow();
     }
   });
@@ -206,7 +228,7 @@ describe("the event date in the settings", () => {
     await expect(caller.event.setTimeSettings({ ...zs, date: "2099-12-13" })).rejects.toThrow(/checked out/);
     await ctx.db.eventLease.updateMany({ where: { eventId: ctx.eventId }, data: { holderNodeId: nodeId() } });
     await expect(caller.event.setTimeSettings({ ...zs, date: "2099-12-13" })).rejects.toThrow(/checked out/);
-    // The same date, as the web card sends when only the zone changed, is fine on the holder.
+    // An unchanged date (an older client may send it) is fine on the holder.
     await caller.event.setTimeSettings({ ...zs, timeZone: "Europe/Oslo", date: "2099-12-12" });
     expect((await caller.event.getTimeSettings()).date).toBe("2099-12-12");
   });

@@ -1089,7 +1089,7 @@ starts away from it:
   ZeroTime, so a new date shifts nothing and is allowed after the race; it is
   refused while the event is checked out (on both nodes, like ZeroTime), and
   the course embargo guard applies (docs/system/authentication.md, "Course
-  release"). A new date is copied to LiveResults' `login.compDate` (best
+  release"; it also moves the post-race view, `isEventCompleted`). A new date is copied to LiveResults' `login.compDate` (best
   effort).
 
 **Event time zone.** `events.time_zone` (IANA, default `Europe/Stockholm`) is

@@ -155,13 +155,15 @@ test("the event date is edited under Event Info", async ({ page, request }) => {
   await page.reload();
   await expect(page.getByTestId("event-date")).toHaveValue("2099-12-13");
 
-  // Moving it back is an earlier date, which the course embargo keeps for
-  // course-access holders (this anonymous API client is not one): reseed.
+  // Moving it back releases the courses sooner, which the course embargo keeps
+  // for course-access holders. The E2E user (e2e-admin, an instance admin
+  // with no course grant on this event) is not one: refused, so reseed.
   const back = await request.post(`${API_BASE}/trpc/event.setTimeSettings`, {
     headers: COMP_HEADERS,
     data: { zeroTime: before.zeroTime, timeZone: before.timeZone, date: before.date },
   });
   expect(back.status()).toBe(403);
+  expect(await back.text()).toContain("courses.view");
   await reseed();
 });
 

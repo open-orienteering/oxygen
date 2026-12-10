@@ -329,7 +329,7 @@ function EventTimeSettings({ canManage }: { canManage: boolean }) {
       // post-race view rule hang on it) and is shown on many pages: refetch
       // everything.
       if (vars.date !== undefined) {
-        await utils.invalidate();
+        void utils.invalidate();
         return;
       }
       await Promise.all([

@@ -14,15 +14,19 @@ The event page is mission control for external integrations. Everything the Swed
   the kiosk and the start screen) are under Event Info. Moving the zero time
   keeps every drawn start at its clock time; it locks once the race has
   finish times, punches or read cards, and while the event is checked out to
-  a venue. The time zone can always be changed, on the venue box while the event is checked out there. See [system/registration-and-readout.md](../system/registration-and-readout.md), "Time model".
+  a venue. The time zone can always be changed (one that would show the courses sooner needs course access, see Event date below), on the venue box while the event is checked out there. See [system/registration-and-readout.md](../system/registration-and-readout.md), "Time model".
 - **Event date** — set when the event is created and changed under Event
   Info, beside the zero time. The date moves no stored times, so it can be
   corrected after the race too, but not while the event is checked out to a
   venue (check it in first). The courses open to everyone from midnight after
-  the date in the event's time zone: a later date hides them again, and while
-  they are still hidden an earlier date needs course access (an Event admin or
-  Course setter grant). A new date is also sent to LiveResults when the event
-  pushes there; Eventor keeps its own date.
+  the date in the event's time zone, and the post-race view (every signed-in
+  user sees the event and its results) opens then too, or at the first
+  finisher. A later date hides both again; while the courses are hidden, a
+  date or time zone that would release them sooner needs course access (an
+  Event admin or Course setter grant), so only such a user can undo a later
+  date. A new date is also sent to LiveResults when the event pushes there;
+  Eventor keeps its own date, and the event's address (its slug, which may
+  carry the year) stays as it was.
 - **Editable event type** — choose a competition, training, weekly course, or
   custom label during creation and change it later under Event Info. Eventor
   initializes the label on import but later syncs cannot overwrite it; raw

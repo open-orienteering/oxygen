@@ -13,6 +13,7 @@ import {
   coursesReleased,
   eventDayKey,
   eventDateString,
+  courseReleaseInstant,
 } from "../permissions.js";
 import { updateCompetitionMeta } from "../liveresults.js";
 import {
@@ -56,7 +57,8 @@ export const eventDateSchema = z
   .regex(/^\d{4}-\d{2}-\d{2}$/, { message: "Date must be YYYY-MM-DD" })
   .refine((v) => !Number.isNaN(Date.parse(`${v}T00:00:00Z`)) && new Date(`${v}T00:00:00Z`).toISOString().slice(0, 10) === v, {
     message: "Not a calendar date",
-  });
+  })
+  .refine((v) => v >= "1900-01-01" && v <= "2999-12-31", { message: "Date out of range" });
 
 /** True once the race has timing data: a finish, a punch, a read card. */
 async function timingDataPresent(
@@ -424,16 +426,15 @@ export const eventRouter = router({
         const newDate = input.date ? new Date(`${input.date}T00:00:00Z`) : row.date;
         const dateChanged = eventDayKey(newDate) !== eventDayKey(row.date);
         // Neither a zone nor a date change may release the courses early (the
-        // release is midnight after the event date at the venue): without
-        // course access, refuse a change that would flip the embargo open now,
-        // and any earlier date while the courses are still hidden.
-        if (!coursesReleased(row)) {
-          if (dateChanged && eventDayKey(newDate) < eventDayKey(row.date)) {
-            assertCourseAccess(ctx.capabilities, "An earlier date would release the courses sooner");
-          }
-          if (coursesReleased({ ...row, date: newDate, timeZone: input.timeZone })) {
-            assertCourseAccess(ctx.capabilities, "That time zone would release the courses now");
-          }
+        // release is midnight after the event date at the venue): while they
+        // are hidden, a change that moves the release instant earlier (an
+        // earlier date, a zone further east, or both) needs course access,
+        // not only one that would open them at once.
+        if (
+          !coursesReleased(row) &&
+          courseReleaseInstant({ date: newDate, timeZone: input.timeZone }) < courseReleaseInstant(row)
+        ) {
+          assertCourseAccess(ctx.capabilities, "That date or time zone would release the courses sooner");
         }
         // The date belongs to the venue during a lease like the zero time
         // (it is a results-closure field: the settings refresh skips it and

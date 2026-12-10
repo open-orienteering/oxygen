@@ -363,7 +363,7 @@
   "zeroTimeHelp": "Alla tävlingstider räknas från nolltiden. Lägg den före första start: en start exakt på nolltiden kan inte sparas. Lottade starttider behålls när nolltiden flyttas.",
   "zeroTimeLockedHelp": "Nolltiden är låst när tävlingen har tidsdata (eller tävlingen är utcheckad till en arena). Tidszonen kan fortfarande ändras; den styr stationernas klocka.",
   "eventDate": "Tävlingsdatum",
-  "eventDateHelp": "Banorna visas för alla från midnatt efter detta datum, i tävlingens tidszon. Ett senare datum döljer dem igen; ett tidigare datum kräver behörighet till banorna.",
+  "eventDateHelp": "Banorna visas för alla från midnatt efter detta datum, i tävlingens tidszon. Innan dess kräver ett datum eller en tidszon som visar dem tidigare behörighet till banorna (Tävlingsadmin eller Banläggare), så ett senare datum kan bara ångras av någon som har den. Ett senare datum döljer också resultaten för en tävling där ingen har gått i mål.",
   "eventDateLockedHelp": "Datumet är låst medan tävlingen är utcheckad till en arena. Checka in den först.",
   "timeSettingsSaved": "Tidsinställningar sparade",
   "plannedFirstStart": "Planerad första start",

@@ -303,11 +303,14 @@ capabilities without a grant (`adminCoursesOpen`):
   so without this nobody on the box could print or show a course map on race day.
 
 `AUTH_MODE=off` (a venue box with login off) is unchanged: everything. This is
-the hook for a later "published to Livelox" release. `setTimeSettings`
-refuses a time-zone change that would open the embargo at once, and, while the
-courses are hidden, any earlier event date (it would release them sooner, if
-not at once), unless the caller holds `courses.view`. A later date is open to
-every `event.manage` holder and hides released courses again.
+the hook for a later "published to Livelox" release. While the courses are hidden,
+`setTimeSettings` refuses any date or time-zone change that moves the release
+instant earlier (`courseReleaseInstant`: an earlier date, a zone further east,
+or both together), not only one that opens the embargo at once, unless the
+caller holds `courses.view`. A change that keeps or delays the release is open
+to every `event.manage` holder; a later date hides released courses again, and
+also closes the post-race view (`isEventCompleted`) until the new date passes
+or someone finishes.
 
 The kiosk key is treated as an explicit grant by the event's organiser
 (Marcus, 2026-11-29): a matching key still opens the course list, the course
