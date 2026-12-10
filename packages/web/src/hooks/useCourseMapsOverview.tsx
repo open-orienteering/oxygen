@@ -82,7 +82,7 @@ export function useCourseMapsOverview(nameId: string, canEdit: boolean) {
 
   const info = useCallback((courseId: number): CourseSheetInfo => byCourse.get(courseId) ?? NO_SHEETS, [byCourse]);
 
-  const refresh = () => Promise.all([utils.courseMap.list.invalidate(), utils.layout.classOverrides.invalidate()]);
+  const refresh = () => utils.courseMap.list.invalidate();
 
   const guarded = async <T,>(op: () => Promise<T>): Promise<T | undefined> => {
     setBusy(true);

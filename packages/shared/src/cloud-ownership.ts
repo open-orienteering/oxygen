@@ -23,7 +23,6 @@ export const CLOUD_OWNED_MUTATION_PREFIXES: readonly string[] = [
   // Layout and print data (slice G answer 4, row G18; docs/map-storage.md
   // §7.2): the box prints from its checkout copy, edits go to the cloud.
   "courseMap.",
-  "mapTemplate.",
   "layout.",
   "graphics.",
   "courseObject.",

@@ -99,7 +99,6 @@ export function ExportMenu({ state, onError }: { state: ExportState; onError: (m
         const r = await ensureSheetsBestEffort(() => utils.client.layout.autoSheets.mutate(ensure));
         if (r && (r.createdSheets.length || r.createdTemplates.length)) {
           void utils.courseMap.list.invalidate();
-          void utils.layout.classOverrides.invalidate();
         }
       }
       // maps.pdf composes on the device when it can (course-print.md §8.6), offline from its stored job; other files download as they are.

@@ -128,26 +128,31 @@ reading rule. The conversion makes it a real row there:
 - An old template that cannot be read (its stored values do not parse)
   is left and named, with what it fails on. The run exits 1 while there
   is one. Such a template never showed in the new library and cannot be
-  loaded there; delete it in the old library (*Templates* of an event,
-  club list) or leave it for the drop. Every template the new library
+  loaded there, and no screen lists it (the old library, which did, is
+  gone since K17a). Leave it for the drop, or remove it by its number,
+  which the run prints, with one call of `clubTemplate.remove
+  { ref: { source: "legacy", id: "<number>" } }`. Every template the new library
   lists is converted, also one with more objects than the library takes
   from a user (500): it stays as usable as it was.
 
 It writes new `club_page_templates` rows and the club copies in
-`graphics`. It never writes `club_map_templates`: the old library's own
-procedures still list, load and delete the old rows until the release
-that removes them (K17). Each old template is one transaction; one that
+`graphics`. It never writes `club_map_templates`, and nothing else
+writes that table's templates either: the old library's own procedures
+are gone (K17a). Each old template is one transaction; one that
 fails is rolled back alone, named, and converted by the next run. A
 second run converts nothing twice. Two runs at the same time convert no
 template twice either: the later one names the template as failed.
 
 After the conversion the new library shows each template once, as the
 converted row; removing that row there removes the old row with it. The
-old library still lists the old row, and deleting it there leaves the
-converted row in place. A template saved to the old library after the
-run is a new old row: run the conversion again. **It must have been run
-before the release that removes the old library (K17)**: from then on an
-old row that was never converted is not shown anywhere.
+old row itself stays in its table, read by nothing. No new old row can
+appear (nothing saves to the old library any more), so one run converts
+all there is. **It must have been run before the release that stops
+reading old templates that were never converted**: from then on such a
+row is not shown anywhere. Which release that is, is a question put to
+the project's owner and not answered; an image with K17a still reads
+them (`docs/course-layout.md` Pending, "The old club templates' reading
+rule").
 
 ## The steps
 
@@ -300,7 +305,7 @@ layout-flatten club templates dry run: 3 to convert, nothing written, 0 failed, 
 | `old templates:` | How many old templates are converted by this run, were converted before, or cannot be read | Nothing |
 | `renamed:` | The converted template gets another name than the old one: the library has a template of its name (it gets `(old)`), or the name had spaces at its ends or was longer than 120 characters | After the run, rename or delete the one that is not wanted |
 | `images of …:` | What happens to each image that is not a club graphic already: copied into the club's graphics, the club's same picture used, the same picture as another graphic (one copy), or missing and left out | Nothing; a missing image drew nothing before |
-| `left as it is:` | An old template that cannot be read, with what it fails on | Delete it in the old library, or leave it: it goes with the old table |
+| `left as it is:` | An old template that cannot be read, with what it fails on | Leave it: it goes with the old table. Or remove it with `clubTemplate.remove` and its number (above) |
 | `FAILED, nothing of it was kept:` | A template's transaction failed (the run only): its name was taken, it was removed or converted, or a graphic it draws was deleted, since the run began; it was converted, or its name taken, at the same moment (another run, or a save in the library); or the database refused | Run again |
 
 Exit codes: 0, every event and every old template went through and
@@ -322,8 +327,7 @@ image from before slice K reads it through its anchor. That is the auto
 template of the page it was made on for a course's first map, *All
 controls* and a setter map; the template of part 1 for a new part and
 of the source for a second layout; and the named template for a map
-made through `courseMap.create { templateId }` or
-`mapTemplate.applyToCourses`. It then prints on that template's paper
+made through `courseMap.create { templateId }`. It then prints on that template's paper
 and scale (a later paper or scale change of the map, or of the part 1
 it was copied from, is in its layout only), with that template's
 objects and sizes where it has any, a setter map with that template's
@@ -360,18 +364,29 @@ from; a club graphic another template draws must stay).
 - A new *All controls* or setter map draws page furniture only where a
   shared page object ticks it; until now it took the busiest template's.
 - A new part of a course copies part 1's layout.
-- An event's templates can no longer be created, changed, copied or
-  deleted through the API (no screen did since the Layout mode change),
-  and a map's template cannot be removed.
+- An event's templates can no longer be listed, created, changed,
+  copied, deleted or put under courses through the API, and the club's
+  old template library has no API left (K17a; no screen used either
+  since the Layout mode change). A map's template cannot be changed or
+  removed.
 - For API clients: `courseMap.create` makes a map with its own layout.
   With a template it takes the template's page and sizes and none of
   its objects, and without one it takes the event's usual page; it no
-  longer makes a map without a template. `mapTemplate.applyToCourses`
-  answers `CONFLICT`, and writes nothing, when any course it names has a
-  course map (not a setter map) with its own layout, which is every
-  course map made or edited since the deploy and every one the flatten
-  converted; it answers `BAD_REQUEST` for a template that makes no
-  layout; and it no longer re-points a course's setter maps.
+  longer makes a map without a template. Removed (K17a), each answering
+  as an unknown procedure (HTTP 404): `mapTemplate.list`, `create`,
+  `update`, `duplicate`, `delete`, `applyToCourses`, `listClub`,
+  `saveToClub`, `loadFromClub`, `deleteClub`, and
+  `layout.setClassOverride`. Inputs that are refused (`BAD_REQUEST`,
+  HTTP 400) and write nothing: `courseMap.update` with `templateId`,
+  `overrides` or `objects` (it takes a name, a window centre and a
+  place in the list); `courseMap.saveLayout` without a whole `layout`
+  (the form that sent a scale, a description and objects alone);
+  `courseMap.resolveSheet` with `templateSeq` (it reads a map, `{ seq }`).
+  `layout.recalculateSheet` no longer answers `createdTemplate`. What
+  replaces the old club library: `clubTemplate.list`,
+  `layout.saveAsTemplate`, `layout.loadTemplate`, `clubTemplate.remove`.
+  A venue box no longer forwards `mapTemplate.*` to the cloud: it
+  answers the unknown procedure itself.
 - A new setter map is made with its control list shown, also in an
   event whose course maps hide their description block.
 - Adding a part to a course whose first part is a map from before the

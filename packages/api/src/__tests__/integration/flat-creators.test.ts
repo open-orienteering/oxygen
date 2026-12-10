@@ -2,8 +2,8 @@
  * Every map the server makes has its own layout from its first row (slice K, K7b; docs/course-layout.md §6
  * "A new map's layout", §8; docs/course-maps.md "A map's own layout"; research 11-layout-model §4 "the anchor
  * rule", §5's interim table, §7 Q8, Q10): `layout.autoSheets` (a course's first map, its parts, All controls),
- * `layout.setterMaps`, `courseMap.create`, the create branch of `mapTemplate.applyToCourses`, and *Recalculate*
- * on an older map. Each such row stores `layout`, keeps a valid `template_id` (the anchor an older image reads),
+ * `layout.setterMaps`, `courseMap.create`, and *Recalculate* on an older map (the event's template procedures,
+ * one of which made maps too, went with K17a). Each such row stores `layout`, keeps a valid `template_id` (the anchor an older image reads),
  * leaves `overrides` and `objects` at their defaults and takes none of the anchor's objects.
  */
 import { randomBytes } from "node:crypto";
@@ -416,7 +416,8 @@ describe("Recalculate on an older map makes it the map's own layout", () => {
     for (const made of [all, setter]) {
       const columns = await f.frozen(made.seq);
       const r = await f.caller.layout.recalculateSheet({ sheet: made.seq });
-      expect(r).toMatchObject({ seq: made.seq, templateSeq: tpl.seq, createdTemplate: null });
+      expect(r).toMatchObject({ seq: made.seq, templateSeq: tpl.seq });
+      expect(r, "Recalculate makes no template, and its answer names none (K17a)").not.toHaveProperty("createdTemplate");
       const now = await f.row(made.seq);
       expect(await f.frozen(made.seq), made.name).toBe(columns);
       expect(now.windowCenter, made.name).toBeNull();
@@ -449,7 +450,7 @@ describe("Recalculate on an older map makes it the map's own layout", () => {
   });
 });
 
-describe("courseMap.create and mapTemplate.applyToCourses make maps with their own layout", () => {
+describe("courseMap.create makes maps with their own layout", () => {
   let f: Fixture;
   let blue: { id: string; seq: number };
   beforeAll(async () => {
@@ -486,84 +487,15 @@ describe("courseMap.create and mapTemplate.applyToCourses make maps with their o
     expect((await errorOf(f.caller.courseMap.create({ kind: "course", courseId: red.seq, templateId: 999_999 }))).code).toBe("NOT_FOUND");
   });
 
-  it("applyToCourses gives a course without a map one with its own layout on the template's page; an older map is re-pointed as before", async () => {
-    const tpl = await f.t.db.mapTemplate.findFirstOrThrow({ where: { eventId: f.t.eventId, name: "Furnished" } });
-    const green = await f.course("Grön");
-    const older = await f.course("Gul");
-    const legacy = await f.t.db.courseMap.create({ data: { eventId: f.t.eventId, name: "Gul", kind: "course", courseId: older.id } });
-    const r = await f.caller.mapTemplate.applyToCourses({ templateId: tpl.seq, courseIds: [green.seq, older.seq] });
-    expect(r).toMatchObject({ created: 1, updated: 1 });
-    const made = await f.t.db.courseMap.findFirstOrThrow({ where: { courseId: green.id } });
-    const stored = await f.expectFlat(made.seq);
-    expect(stored.templateId).toBe(tpl.id);
-    expect(stored.layout).toEqual({ paper: "A4", orientation: "portrait", printScale: 10000, ...page, objects: [], appearance: big });
-    expect(await f.row(legacy.seq)).toMatchObject({ layout: null, templateId: tpl.id });
-  });
-
   it("a made map draws none of its template's objects, where an older map on the same template draws them", async () => {
     const tpl = await f.t.db.mapTemplate.findFirstOrThrow({ where: { eventId: f.t.eventId, name: "Furnished" } });
     const made = await f.t.db.courseMap.findFirstOrThrow({ where: { eventId: f.t.eventId, name: "Blå, egen" } });
-    const legacy = await f.t.db.courseMap.findFirstOrThrow({ where: { eventId: f.t.eventId, name: "Gul" } });
+    // An older map on the same template: a row from before K7b, which only the fixture can write.
+    const older = await f.course("Gul");
+    const legacy = await f.t.db.courseMap.create({ data: { eventId: f.t.eventId, name: "Gul", kind: "course", courseId: older.id, templateId: tpl.id } });
     expect([made.templateId, legacy.templateId]).toEqual([tpl.id, tpl.id]);
     expect(await f.drawn({ maps: String(made.seq) })).toEqual([["rectangle"]]);
     expect(await f.drawn({ maps: String(legacy.seq) })).toEqual([["furniture"]]);
-  });
-
-  it("applyToCourses is refused whole when one of its courses has a map with its own layout: nothing is made and nothing re-pointed", async () => {
-    const other = await f.template("Other");
-    // Courses are handled by seq: the older one is re-pointed and the mapless one gets its map before the refusal.
-    const mapless = await f.course("Utan karta");
-    const flat = await f.course("Egen");
-    await f.caller.layout.autoSheets({ courseId: flat.seq });
-    const legacy = await f.t.db.courseMap.findFirstOrThrow({ where: { eventId: f.t.eventId, name: "Gul" }, include: { course: true } });
-    expect([legacy.course!.seq, mapless.seq, flat.seq]).toEqual([legacy.course!.seq, mapless.seq, flat.seq].sort((a, b) => a - b));
-    const maps = await f.t.db.courseMap.count({ where: { eventId: f.t.eventId } });
-    const e = await errorOf(f.caller.mapTemplate.applyToCourses({ templateId: other.seq, courseIds: [flat.seq, mapless.seq, legacy.course!.seq] }));
-    expect(e.code).toBe("CONFLICT");
-    expect(e.message).toContain("Egen");
-    expect(await f.row(legacy.seq)).toMatchObject({ templateId: legacy.templateId, version: legacy.version });
-    expect(await f.t.db.courseMap.count({ where: { eventId: f.t.eventId } })).toBe(maps);
-    expect(await f.t.db.courseMap.count({ where: { courseId: mapless.id } })).toBe(0);
-  });
-
-  it("applyToCourses with a template no map can store as its layout is a BAD_REQUEST that makes no map", async () => {
-    const huge = await f.template("Too small a scale", { ...furnished, printScale: 200_000 });
-    const one = await f.course("Ny 1");
-    const two = await f.course("Ny 2");
-    // With an older course in the same call: whichever is handled first, its re-pointing is not kept either.
-    const legacy = await f.t.db.courseMap.findFirstOrThrow({ where: { eventId: f.t.eventId, name: "Gul" }, include: { course: true } });
-    const e = await errorOf(f.caller.mapTemplate.applyToCourses({ templateId: huge.seq, courseIds: [legacy.course!.seq, one.seq, two.seq] }));
-    expect(e.code).toBe("BAD_REQUEST");
-    expect(e.message).toContain("Too small a scale");
-    expect(await f.t.db.courseMap.count({ where: { courseId: { in: [one.id, two.id] } } })).toBe(0);
-    expect(await f.row(legacy.seq)).toMatchObject({ templateId: legacy.templateId, version: legacy.version });
-  });
-
-  it("applyToCourses reads a course's maps, not its setter maps: a course with only setter maps gets a map, and no setter map is re-pointed or a reason to refuse", async () => {
-    const tpl = await f.t.db.mapTemplate.findFirstOrThrow({ where: { eventId: f.t.eventId, name: "Furnished" } });
-    const other = await f.t.db.mapTemplate.findFirstOrThrow({ where: { eventId: f.t.eventId, name: "Other" } });
-    // A course with one setter map of its own layout and nothing else.
-    const lone = await f.course("Bara utsättare");
-    // An old setter map of one course (K11): no procedure makes one any more, so one of the event's is put under the course.
-    const [setter] = (await f.caller.layout.setterMaps({ groups: 1 })).sheets;
-    await f.t.db.courseMap.update({ where: { eventId_seq: { eventId: f.t.eventId, seq: setter.seq } }, data: { courseId: lone.id } });
-    const was = await f.expectFlat(setter.seq);
-    expect(was.courseId).toBe(lone.id);
-    // A course with an older map and an older setter map.
-    const both = await f.course("Båda");
-    const map = await f.t.db.courseMap.create({ data: { eventId: f.t.eventId, name: "Båda", kind: "course", courseId: both.id, templateId: tpl.id } });
-    const controls = await f.t.db.courseControl.findMany({ where: { courseId: both.id }, select: { controlId: true } });
-    const olderSetter = await f.t.db.courseMap.create({
-      data: { eventId: f.t.eventId, name: "Båda · utsättare 1", kind: "setter", courseId: both.id, templateId: tpl.id, props: { setter: 1, controlIds: controls.map((c) => c.controlId) } },
-    });
-    const r = await f.caller.mapTemplate.applyToCourses({ templateId: other.seq, courseIds: [lone.seq, both.seq] });
-    expect(r).toMatchObject({ created: 1, updated: 1 });
-    expect(r.sheets.map((s) => s.seq)).toEqual([map.seq]);
-    const made = await f.t.db.courseMap.findFirstOrThrow({ where: { courseId: lone.id, kind: "course" } });
-    expect((await f.expectFlat(made.seq)).templateId).toBe(other.id);
-    expect(await f.row(setter.seq)).toMatchObject({ templateId: was.templateId, version: was.version });
-    expect(await f.row(map.seq)).toMatchObject({ templateId: other.id, layout: null });
-    expect(await f.row(olderSetter.seq)).toMatchObject({ templateId: tpl.id, version: olderSetter.version, layout: null });
   });
 });
 
@@ -588,7 +520,7 @@ describe("what exists is left as it prints", () => {
     expect(after).toEqual(before);
   });
 
-  it("a call that makes maps writes no map that was there: a course's first map, a second map by hand, setter maps and applyToCourses leave every job and token", async () => {
+  it("a call that makes maps writes no map that was there: a course's first map, a second map by hand, setter maps and a map made on a template leave every job and token", async () => {
     const tpl = await f.t.db.mapTemplate.findFirstOrThrow({ where: { eventId: f.t.eventId, name: "Furnished" } });
     // The new courses first: their controls are on All controls from here on.
     const yellow = await f.course("Gul");
@@ -600,7 +532,7 @@ describe("what exists is left as it prints", () => {
     expect((await f.caller.layout.autoSheets({ courseId: yellow.seq })).createdSheets).toHaveLength(1);
     await f.caller.courseMap.create({ kind: "course", courseId: yellow.seq, templateId: null, name: "Gul, extra" });
     expect((await f.caller.layout.setterMaps({ groups: 2 })).sheets).toHaveLength(2);
-    expect(await f.caller.mapTemplate.applyToCourses({ templateId: tpl.seq, courseIds: [white.seq] })).toMatchObject({ created: 1, updated: 0 });
+    expect((await f.caller.courseMap.create({ kind: "course", courseId: white.seq, templateId: tpl.seq })).templateId).toBe(tpl.id);
     expect(await f.t.db.courseMap.count({ where: { eventId: f.t.eventId } })).toBe(8);
     expect(await state()).toEqual(before);
   });

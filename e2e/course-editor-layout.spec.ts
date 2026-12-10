@@ -17,7 +17,7 @@ import { clearSheetTemplate, markOldClassRow } from "./helpers/old-class-row";
 import { insertOldSetterRow } from "./helpers/old-setter-row";
 import { refuseAsOfflineBox, trpcProcedures, waitForTrpc } from "./helpers/trpc";
 import { type Pt, desktopOnly, courseIdByName, entry, entryOfSheet, listRows, rootCourses } from "./helpers/course-editor-spec";
-import { insertTemplate, insertLegacySheet, dropTemplate } from "./helpers/legacy-map";
+import { insertTemplate, insertLegacySheet, dropTemplate, readTemplate, readTemplates } from "./helpers/legacy-map";
 
 test.beforeAll(async () => {
   await reseed();
@@ -145,7 +145,7 @@ test.describe("Course editor layout (docs/course-layout.md)", () => {
       await expect(page.getByTestId("editor-layout-edit-template")).toHaveCount(0);
       await expect(page.getByTestId("editor-layout-paper-size")).toHaveValue("A4");
       const textBefore = JSON.parse((await page.getByTestId("editor-layout-object-row").getAttribute("data-geometry"))!) as { x: number; y: number };
-      const before = (await trpcCall<{ seq: number; version: string }[]>("mapTemplate.list", undefined, false)).find((t) => t.seq === template.seq)!.version;
+      const before = (await readTemplate(template.seq)).version;
       const turned = waitForTrpc(page, "courseMap.saveLayout");
       await page.getByTestId("editor-layout-orientation").selectOption("landscape");
       await turned;
@@ -157,7 +157,7 @@ test.describe("Course editor layout (docs/course-layout.md)", () => {
       expect(landscape.layout).toMatchObject({ orientation: "landscape", mapFrame: { x: 5, y: 5, width: 287, height: 200 } });
       expect((await printed(page, nameId, `maps=${sheet.seq}`)).sizeMm).toEqual([297, 210]);
       // The template the map was made on is not written and not followed.
-      expect((await trpcCall<{ seq: number; version: string; orientation: string }[]>("mapTemplate.list", undefined, false)).find((t) => t.seq === template.seq)).toMatchObject({ version: before, orientation: "portrait" });
+      expect(await readTemplate(template.seq)).toMatchObject({ version: before, orientation: "portrait" });
       expect(await columns()).toEqual(frozen);
       // One undo entry: the page as it was, frame and block included.
       const back = waitForTrpc(page, "courseMap.saveLayout");
@@ -206,7 +206,7 @@ test.describe("Course editor layout (docs/course-layout.md)", () => {
     type Row = { templateId: number | null; overrides: unknown; objects: unknown; layout: { objects: Rect[]; orientation: string } | null };
     const row = () => trpcCall<Row>("courseMap.get", { seq: sheet.seq }, false);
     const frozenOf = (r: Row) => JSON.stringify([r.templateId, r.overrides, r.objects]);
-    const templateVersion = async () => (await trpcCall<{ seq: number; version: string }[]>("mapTemplate.list", undefined, false)).find((t) => t.seq === template.seq)!.version;
+    const templateVersion = async () => (await readTemplate(template.seq)).version;
     type Job = { sheets: { objects: { id: string; x?: number }[] }[] };
     const drawn = async () => {
       const res = await page.request.get(`/api/maps/${nameId}/print-job?maps=${sheet.seq}`);
@@ -1574,7 +1574,7 @@ test.describe("K1: the Maps list", () => {
         await expect(page.getByTestId("editor-map-name")).toHaveAttribute("data-kind", "map");
       }
       // An old link to a template: the selected course's map is shown, as with no param, and `template` is not written back.
-      const template = (await trpcCall<{ seq: number }[]>("mapTemplate.list", undefined, false))[0]!;
+      const template = (await readTemplates())[0]!;
       await page.goto(`/${nameId}/course-editor?course=${f.b.id}&mode=layout&template=${template.seq}`);
       await editorReady(page);
       await expectShown(page, entry(page, `course:${f.b.id}`));

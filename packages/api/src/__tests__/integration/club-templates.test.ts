@@ -5,7 +5,7 @@
  */
 import { randomBytes } from "node:crypto";
 import { afterAll, beforeAll, describe, expect, it } from "vitest";
-import { ALL_CAPABILITIES, BUILTIN_PAGE_TEMPLATES, defaultTemplateSettings, type ClubTemplateItem, type PageTemplate } from "@oxygen/shared";
+import { ALL_CAPABILITIES, BUILTIN_PAGE_TEMPLATES, type ClubTemplateItem, type PageTemplate } from "@oxygen/shared";
 import { createTestEvent, disconnect, type TestEventContext } from "../helpers/test-db.js";
 import { makeCaller } from "../helpers/caller.js";
 
@@ -26,7 +26,7 @@ const frame = { x: 5, y: 20, width: 200, height: 272 };
 const plain = (objects: PageTemplate["objects"] = [text("a")]): PageTemplate => ({ paper: "A4", orientation: "portrait", objects });
 const whole = (): PageTemplate => ({ ...plain(), description: { x: 150, y: 22, cellSizeMm: 6 }, mapFrame: frame, printMarginMm: 5 });
 
-/** An old club template, as `mapTemplate.saveToClub` wrote it. */
+/** An old club template, as the old library's save wrote it (the procedure went with K17a). */
 const oldPayload = (objects: unknown[] = [text("old")]) => ({
   paper: "A4", paperWidthMm: null, paperHeightMm: null, orientation: "landscape", printScale: 7500,
   settings: {
@@ -212,7 +212,7 @@ describe("`clubTemplate`: the library (K8a)", () => {
     await expect(caller.clubTemplate.duplicate({ from: { source: "legacy", id: String(unreadable.id) }, name: named("dup none") })).rejects.toMatchObject({ code: "NOT_FOUND" });
   });
 
-  it("remove: a club row, an old row; a converted row takes its old row with it; a built-in cannot be named; unknown is not found", async () => {
+  it("remove: a club row, an old row, an old row that cannot be read; a converted row takes its old row with it; a built-in cannot be named; unknown is not found", async () => {
     const { template: made } = await caller.clubTemplate.create({ name: named("rm"), template: plain() });
     expect(await caller.clubTemplate.remove({ ref: made.ref as { source: "club"; id: string } })).toEqual({ ok: true });
     await expect(caller.clubTemplate.remove({ ref: made.ref as { source: "club"; id: string } })).rejects.toMatchObject({ code: "NOT_FOUND" });
@@ -221,6 +221,12 @@ describe("`clubTemplate`: the library (K8a)", () => {
     expect(await caller.clubTemplate.remove({ ref: { source: "legacy", id: String(old.id) } })).toEqual({ ok: true });
     expect(await t.db.clubMapTemplate.findUnique({ where: { id: old.id } })).toBeNull();
     await expect(caller.clubTemplate.remove({ ref: { source: "legacy", id: String(old.id) } })).rejects.toMatchObject({ code: "NOT_FOUND" });
+    // An old row that cannot be read is listed nowhere (the old library, which listed it, went with K17a): its
+    // number, which the conversion prints, still removes it.
+    const broken = await oldRow("rm unreadable", { ...oldPayload(), paper: "A9" });
+    expect(mine(await caller.clubTemplate.list()).some((i) => i.name === named("rm unreadable"))).toBe(false);
+    expect(await caller.clubTemplate.remove({ ref: { source: "legacy", id: String(broken.id) } })).toEqual({ ok: true });
+    expect(await t.db.clubMapTemplate.findUnique({ where: { id: broken.id } })).toBeNull();
 
     const twinOf = await oldRow("rm converted");
     const twin = await t.db.clubPageTemplate.create({ data: { name: named("rm twin"), payload: plain(), legacyId: twinOf.id } });
@@ -234,25 +240,6 @@ describe("`clubTemplate`: the library (K8a)", () => {
     expect(await t.db.clubMapTemplate.findUnique({ where: { id: kept.id } })).not.toBeNull();
 
     await expect(caller.clubTemplate.remove({ ref: { source: "builtin", id: "a4-portrait" } as never })).rejects.toMatchObject({ code: "BAD_REQUEST" });
-  });
-
-  it("the old club library's own procedures still read and write `club_map_templates` only", async () => {
-    const event = makeCaller(t.event);
-    const old = await oldRow("old api");
-    expect((await event.mapTemplate.listClub()).some((r) => r.id === old.id)).toBe(true);
-    const { template: made } = await caller.clubTemplate.create({ name: named("new api"), template: plain() });
-    expect((await event.mapTemplate.listClub()).some((r) => r.name === made.name)).toBe(false);
-
-    // A write of the old library makes an old row and no new one.
-    const before = await t.db.clubPageTemplate.count();
-    const template = await t.db.mapTemplate.create({ data: { eventId: t.eventId, name: named("event template"), printScale: 10000, settings: defaultTemplateSettings({ width: 210, height: 297 }), objects: [] } });
-    const saved = await event.mapTemplate.saveToClub({ templateId: template.seq, name: named("saved the old way") });
-    expect(await t.db.clubMapTemplate.count({ where: { name: named("saved the old way") } })).toBe(1);
-    expect(await t.db.clubPageTemplate.count()).toBe(before);
-    // It is listed by the new library through the reading rule, and deleted by the old procedure.
-    expect(mine(await caller.clubTemplate.list()).some((i) => i.ref.source === "legacy" && i.name === named("saved the old way"))).toBe(true);
-    await event.mapTemplate.deleteClub({ id: saved.id });
-    expect(mine(await caller.clubTemplate.list()).some((i) => i.name === named("saved the old way"))).toBe(false);
   });
 
   it("bounds: 500 objects, a million characters, no NUL; a name is unique exactly as written", async () => {

@@ -28,7 +28,6 @@ let caller: ReturnType<typeof makeCaller>;
 let blue: { id: string; seq: number };
 let red: { id: string; seq: number };
 let sheet: { blue: number; red: number; all: number; setter: number; classOwn: number; courseSetter: number };
-let templateSeq: number;
 let logo: number;
 
 const settings = {
@@ -63,7 +62,6 @@ beforeAll(async () => {
       objects: [{ id: "title", anchor: "page", kind: "text", x: 12, y: 284, text: "{event}", fontSizeMm: 5, color: "#000000" }],
     },
   });
-  templateSeq = template.seq;
   const course = (name: string) =>
     db.course.create({ data: { eventId: ctx.eventId, name, lengthM: 2300, climbM: 45, courseControls: { create: [{ position: 1, controlId: c31.id }, { position: 2, controlId: c32.id }] } } });
   blue = await course("Blå");
@@ -221,11 +219,8 @@ describe("print and the editor's read draw shared objects (course-print.md §5 \
     expect(read.sharedObjects).toEqual([
       { id: b.seq, object: rect("B"), scope: { courses: [blue.seq, red.seq], setter: true }, paper: "A4-portrait", z: 2, version: b.version.toString() },
     ]);
-    // A class's own map draws none; a template's preview draws none either, whatever course it previews.
+    // A class's own map draws none.
     expect((await caller.courseMap.resolveSheet({ seq: sheet.classOwn })).sharedObjects).toEqual([]);
-    const preview = await caller.courseMap.resolveSheet({ templateSeq, courseSeq: blue.seq });
-    expect(preview.sharedObjects).toEqual([]);
-    expect(preview.page.objects.map((o) => o.id)).toEqual(["title"]);
     await clear();
   });
 

@@ -6,8 +6,8 @@
  * the library is changed on the cloud, by a person signed in there.
  *
  * Loading a template into a map and saving a map as one are `layout.loadTemplate` / `layout.saveAsTemplate`
- * (K8b); the old library's `mapTemplate.listClub` / `saveToClub` / `loadFromClub` / `deleteClub` stay on
- * `club_map_templates` until K17.
+ * (K8b). The old library's four procedures on `club_map_templates` are gone (K17a); an old row is still listed
+ * and read here until it is converted (docs/course-layout.md §9).
  */
 import { z } from "zod";
 import { TRPCError } from "@trpc/server";

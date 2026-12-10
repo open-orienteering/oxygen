@@ -85,7 +85,6 @@ export function isMixedCloudBatch(method: string, url: string): boolean {
 export const MAP_REFRESH_PREFIXES: readonly string[] = [
   "mapPatch.",
   "courseMap.",
-  "mapTemplate.",
   "layout.",
   "graphics.",
   "courseObject.",

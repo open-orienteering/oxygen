@@ -99,7 +99,6 @@ describe("shouldForwardToCloud", () => {
 
   it.each([
     ["courseMap", "saveLayout", "list"],
-    ["mapTemplate", "update", "list"],
     ["layout", "autoSheets", "classOverrides"],
     ["graphics", "upload", "list"],
     ["courseObject", "update", "list"],

@@ -79,7 +79,7 @@ export interface ClubTemplateItem {
   updatedAt: string | null;
 }
 
-/** The old `club_map_templates` payload, as `mapTemplate.saveToClub` wrote it. Only what a page template keeps is read strictly. */
+/** The old `club_map_templates` payload, as the old library's save wrote it (the procedure went with K17a). Only what a page template keeps is read strictly. */
 const legacyClubPayloadSchema = z.object({
   paper: paperSizeSchema,
   paperWidthMm: z.number().finite().positive().max(2_000).nullish(),

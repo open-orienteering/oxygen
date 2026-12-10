@@ -508,17 +508,16 @@ export const courseMapRouter = router({
 
   /**
    * Layout mode's read (docs/course-layout.md §1; research 08 §4.6
-   * `resolveSheet`): `{ seq }` a sheet, `{ templateSeq, courseSeq? }` a
-   * template previewed with a course (or alone, centred on the map origin).
-   * `{ classSeq }` (Class view's page, §6) went with class layouts in K14.
+   * `resolveSheet`): `{ seq }`, a map. `{ classSeq }` (Class view's page, §6)
+   * went with class layouts in K14, and `{ templateSeq, courseSeq? }` (a
+   * template previewed with a course) in K17a, the template view it
+   * served having left the editor in K7a: a
+   * club template is previewed on a map by the editor itself (§9). The
+   * input is strict, so a caller of a retired form is refused and not read
+   * as something else. The answer's shape is unchanged.
    */
   resolveSheet: coursesViewProcedure
-    .input(
-      z.union([
-        z.object({ seq: z.number().int().positive(), variantKey: z.string().min(1).max(64).optional() }),
-        z.object({ templateSeq: z.number().int().positive(), courseSeq: z.number().int().positive().optional() }),
-      ]),
-    )
+    .input(z.strictObject({ seq: z.number().int().positive(), variantKey: z.string().min(1).max(64).optional() }))
     // One snapshot for the sheet, its siblings and the shared page objects, as `list`. A knockout image's outline
     // is traced and stored before it opens (a write, and maybe a wait for the print worker); the snapshot takes
     // the stored outlines only.
@@ -554,83 +553,59 @@ export const courseMapRouter = router({
         };
         const sheetInclude = { template: true, class: { select: { seq: true } }, course: { include: courseInclude } } as const;
 
-        if ("seq" in input) {
-          const row = await ctx.db.courseMap.findUnique({ where: { eventId_seq: { eventId: ctx.event.id, seq: input.seq } }, include: sheetInclude });
-          if (!row) notFound();
-          if (!row.template) throw new TRPCError({ code: "PRECONDITION_FAILED", message: "No map template is assigned" });
-          // A root's sheet as one variant prints it (course-print.md §4.6, F8). A key the sheet's course has no live
-          // variant of (any other sheet, or one the editor's structure has before the write lands) reads the sheet as is.
-          const child =
-            input.variantKey && row.kind === "course" && row.course
-              ? await ctx.db.course.findFirst({ where: { parentCourseId: row.course.id, variantKey: input.variantKey, removed: false }, include: courseInclude })
-              : null;
-          const variantKey = child ? input.variantKey! : null;
-          const sheetRow = child ? rowForVariant(row, child) : row;
-          // The course's other sheets as this variant prints them (the shared window, `rowForVariant`).
-          const variantOf = child && row.course ? { variantKey: child.variantKey ?? "", rootStructure: row.course.structure } : {};
-          const resolved = resolveSheet(sheetInputForMapRow(sheetRow, rowCtx));
-          // The shared page objects on this page (K5a), as rows the editor can name; the ids only when there are any.
-          const shared = sharedObjectsOfMapRow(sheetRow, rowCtx);
-          const scopeIds = shared.length > 0 ? await loadPageScopeIds(ctx.db, ctx.event.id) : null;
-          // Windows of the same set's other sheets (the course's, or the class's), for the "outside every sheet" check.
-          // A setter sheet stands alone: its controls are its group's (§8).
-          // A sibling counts when it resolves: a flat row, or a legacy row with a template.
-          const siblings = row.kind === "setter" ? [] : (await ctx.db.courseMap.findMany({
-            where: { eventId: ctx.event.id, kind: row.kind, courseId: row.courseId, classId: row.classId, seq: { not: row.seq } },
-            include: { template: true },
-          })).filter((s) => isFlatRow(s) || s.template);
-          const windows = [
-            resolved.layout.window,
-            ...siblings.map((s) => resolveMapLayout(sheetInputForMapRow({ ...s, ...variantOf, course: sheetRow.course }, rowCtx)).window),
-          ];
-          const parsed = parseMap(row);
-          const source = layoutSourceOfRow(row);
-          return editorSheet("sheet", resolved, {
-            sheet: {
-              seq: row.seq,
-              name: row.name,
-              kind: row.kind,
-              courseSeq: row.course?.seq ?? null,
-              classSeq: row.class?.seq ?? null,
-              sectionIndex: row.sectionIndex,
-              setter: setterOf(row, resolved.layout.controls, new Map(allControls.map((c) => [c.id, publicControlId(c)])), row.kind === "setter" && row.courseId === null ? (await setterUnassigned(ctx.db, ctx.event.id)).map((s) => publicControlId(s)) : []),
-              version: parsed.version,
-              windowCenter: parsed.windowCenter,
-              overrides: parsed.overrides,
-              objects: parsed.objects,
-              layout: parsed.layout,
-              controlNames: row.kind === "setter" && source.overrides.controlNames === true,
-              labelOffsets: labelOffsetsToWire(labelOffsetsOfRow(row), allControls),
-              under: isFlatRow(row) ? 0 : resolved.layout.document.objects.length - source.objects.length,
-            },
-            template: row.template,
+        const row = await ctx.db.courseMap.findUnique({ where: { eventId_seq: { eventId: ctx.event.id, seq: input.seq } }, include: sheetInclude });
+        if (!row) notFound();
+        if (!row.template) throw new TRPCError({ code: "PRECONDITION_FAILED", message: "No map template is assigned" });
+        // A root's sheet as one variant prints it (course-print.md §4.6, F8). A key the sheet's course has no live
+        // variant of (any other sheet, or one the editor's structure has before the write lands) reads the sheet as is.
+        const child =
+          input.variantKey && row.kind === "course" && row.course
+            ? await ctx.db.course.findFirst({ where: { parentCourseId: row.course.id, variantKey: input.variantKey, removed: false }, include: courseInclude })
+            : null;
+        const variantKey = child ? input.variantKey! : null;
+        const sheetRow = child ? rowForVariant(row, child) : row;
+        // The course's other sheets as this variant prints them (the shared window, `rowForVariant`).
+        const variantOf = child && row.course ? { variantKey: child.variantKey ?? "", rootStructure: row.course.structure } : {};
+        const resolved = resolveSheet(sheetInputForMapRow(sheetRow, rowCtx));
+        // The shared page objects on this page (K5a), as rows the editor can name; the ids only when there are any.
+        const shared = sharedObjectsOfMapRow(sheetRow, rowCtx);
+        const scopeIds = shared.length > 0 ? await loadPageScopeIds(ctx.db, ctx.event.id) : null;
+        // Windows of the same set's other sheets (the course's, or the class's), for the "outside every sheet" check.
+        // A setter sheet stands alone: its controls are its group's (§8).
+        // A sibling counts when it resolves: a flat row, or a legacy row with a template.
+        const siblings = row.kind === "setter" ? [] : (await ctx.db.courseMap.findMany({
+          where: { eventId: ctx.event.id, kind: row.kind, courseId: row.courseId, classId: row.classId, seq: { not: row.seq } },
+          include: { template: true },
+        })).filter((s) => isFlatRow(s) || s.template);
+        const windows = [
+          resolved.layout.window,
+          ...siblings.map((s) => resolveMapLayout(sheetInputForMapRow({ ...s, ...variantOf, course: sheetRow.course }, rowCtx)).window),
+        ];
+        const parsed = parseMap(row);
+        const source = layoutSourceOfRow(row);
+        return editorSheet("sheet", resolved, {
+          sheet: {
+            seq: row.seq,
+            name: row.name,
+            kind: row.kind,
             courseSeq: row.course?.seq ?? null,
-            variantKey,
-            sharedObjects: scopeIds ? shared.map((o) => pageObjectToWire(o, scopeIds)) : [],
-            windows,
-            mapScale: mapInfo?.scale ?? null,
-          });
-        }
-
-        const template = await ctx.db.mapTemplate.findFirst({ where: { eventId: ctx.event.id, seq: input.templateSeq } });
-        if (!template) throw new TRPCError({ code: "NOT_FOUND", message: "Map template not found" });
-        const previewCourse =
-          input.courseSeq === undefined
-            ? null
-            : await ctx.db.course.findFirst({ where: { eventId: ctx.event.id, seq: input.courseSeq, removed: false }, include: courseInclude });
-        if (input.courseSeq !== undefined && !previewCourse) throw new TRPCError({ code: "NOT_FOUND", message: "Course not found" });
-        const resolved = resolveSheet(
-          sheetInputForMapRow(
-            { name: template.name, kind: "course", overrides: {}, objects: [], windowCenter: null, template, course: previewCourse },
-            // A template's preview is no map: it draws no shared page object.
-            { ...rowCtx, pageObjects: undefined },
-          ),
-        );
-        return editorSheet("template", resolved, {
-          sheet: null,
-          template,
-          courseSeq: previewCourse?.seq ?? null,
-          windows: [resolved.layout.window],
+            classSeq: row.class?.seq ?? null,
+            sectionIndex: row.sectionIndex,
+            setter: setterOf(row, resolved.layout.controls, new Map(allControls.map((c) => [c.id, publicControlId(c)])), row.kind === "setter" && row.courseId === null ? (await setterUnassigned(ctx.db, ctx.event.id)).map((s) => publicControlId(s)) : []),
+            version: parsed.version,
+            windowCenter: parsed.windowCenter,
+            overrides: parsed.overrides,
+            objects: parsed.objects,
+            layout: parsed.layout,
+            controlNames: row.kind === "setter" && source.overrides.controlNames === true,
+            labelOffsets: labelOffsetsToWire(labelOffsetsOfRow(row), allControls),
+            under: isFlatRow(row) ? 0 : resolved.layout.document.objects.length - source.objects.length,
+          },
+          template: row.template,
+          courseSeq: row.course?.seq ?? null,
+          variantKey,
+          sharedObjects: scopeIds ? shared.map((o) => pageObjectToWire(o, scopeIds)) : [],
+          windows,
           mapScale: mapInfo?.scale ?? null,
         });
       });
@@ -744,16 +719,19 @@ export const courseMapRouter = router({
       }
     }),
 
+  /**
+   * A map's name, window centre and place in the list (docs/course-maps.md "API"). Its layout is
+   * `saveLayout`'s. `templateId`, `overrides` and `objects` left the input with K17a: nothing writes the
+   * columns an older map is read from. The input is strict, so an old key is refused (`BAD_REQUEST`) and not
+   * dropped: dropped, the write would answer OK and change only the version.
+   */
   update: coursesEditProcedure
     .input(
       z
-        .object({
+        .strictObject({
           id: z.number().int().positive(),
           name: z.string().trim().min(1).max(120),
-          templateId: z.number().int().positive().nullable(),
           windowCenter: windowCenterSchema.nullable(),
-          overrides: courseMapOverridesSchema,
-          objects: objectsSchema,
           sortOrder: z.number().int().min(0),
           /** The sheet's `version` the client edits from (docs/course-layout.md §2); omitted: last writer wins. */
           baseVersion: baseVersionSchema,
@@ -766,25 +744,10 @@ export const courseMapRouter = router({
         where: { seq: input.id, eventId: ctx.event.id },
       });
       if (!existing) notFound();
-      const updateTemplate =
-        input.templateId === undefined || input.templateId === null
-          ? null
-          : await ctx.db.mapTemplate.findFirst({
-              where: { seq: input.templateId, eventId: ctx.event.id },
-            });
-      if (input.templateId && !updateTemplate) {
-          throw new TRPCError({
-            code: "NOT_FOUND",
-            message: "Map template not found",
-          });
-      }
       const {
         id: _publicId,
         baseVersion,
         windowCenter,
-        overrides,
-        objects,
-        templateId,
         ...fields
       } = input;
       void _publicId;
@@ -797,32 +760,17 @@ export const courseMapRouter = router({
         if (baseVersion !== undefined && now !== undefined && now !== BigInt(baseVersion)) {
           throw versionConflict({ kind: "sheet", id: existing.seq, version: now.toString(), current: parseMap(current), differing: null });
         }
-        // A flat row is its own layout (K4a): the template is only its anchor, and the legacy columns are not read.
-        const legacyField = templateId !== undefined ? "templateId" : overrides !== undefined ? "overrides" : objects !== undefined ? "objects" : null;
-        if (legacyField && isFlatRow(current)) {
-          throw new TRPCError({ code: "CONFLICT", message: `This map has a layout of its own: ${legacyField} cannot be written. Save its layout instead.` });
-        }
-        // No write takes a map's template away (K7b; 11 §4 "the anchor rule"): an older map without one has
-        // nothing to be read from and could not print.
-        if (templateId === null) {
-          throw new TRPCError({ code: "PRECONDITION_FAILED", message: "A map's template is not removed: the map could not be read without it" });
-        }
         return parseMap(
         await tx.courseMap.update({
           where: { id: existing.id },
           data: {
             ...fields,
-            ...(templateId === undefined
-              ? {}
-              : { templateId: templateId === null ? null : updateTemplate!.id }),
             ...(windowCenter === undefined
               ? {}
               : {
                   windowCenter:
                     windowCenter === null ? Prisma.JsonNull : json(windowCenter),
                 }),
-            ...(overrides === undefined ? {} : { overrides: json(overrides) }),
-            ...(objects === undefined ? {} : { objects: json(objects) }),
             version: nextObjectVersion(),
           },
         }),
@@ -831,48 +779,33 @@ export const courseMapRouter = router({
     }),
 
   /**
-   * Layout mode's sheet save (docs/course-layout.md §2; docs/course-maps.md "API"), in two forms:
+   * Layout mode's sheet save (docs/course-layout.md §2; docs/course-maps.md "API"): the map's own layout,
+   * whole (K4a), written to `course_maps.layout` as given, which makes an older row flat. `template_id`,
+   * `overrides` and `objects` are never written. The symbol sizes are not the client's: a flat row keeps its
+   * own, an older row takes its template's when they are not the defaults. A row without a template is refused
+   * (it keeps its template as an anchor until the legacy columns go).
    *
-   * - **the whole layout** (`layout`, K4a): the map's own layout, written to `course_maps.layout` as given, which
-   *   makes a legacy row flat. `template_id`, `overrides` and `objects` are never written. The symbol sizes are
-   *   not the client's: a flat row keeps its own, a legacy row takes its template's when they are not the defaults.
-   *   A row without a template is refused (it keeps its template as an anchor until the legacy columns go).
-   * - **the fields** (today's input): scale, block and objects into `overrides` / `objects` of a legacy row. On a
-   *   flat row it is refused as a version conflict, so a client that has not read the row's layout reloads.
+   * The fields form (scale, block and objects into `overrides` / `objects` of an older row) went with K17a: no
+   * screen sent it since K7a. An input without `layout` is `BAD_REQUEST`.
    */
   saveLayout: coursesEditProcedure
     .input(
-      z.union([
-        z.object({
-          id: z.number().int().positive(),
-          layout: courseMapLayoutInputSchema,
-          /** Null = centred on the map's controls. */
-          windowCenter: windowCenterSchema.nullable(),
-          /** Show names of a setter map (`props.controlNames`, docs/course-layout.md §8): kept when omitted; other maps ignore it. */
-          controlNames: z.boolean().optional(),
-          /**
-           * The moved numbers of an all-controls or setter map (`props.labelOffsets`, K12; docs/course-layout.md §8
-           * "Moved numbers") by public control id: kept when omitted, the whole record replaced when given (`{}`
-           * drops it), ids that name no control of the event left out; other maps ignore it.
-           */
-          labelOffsets: labelOffsetsSchema.optional(),
-          /** The sheet's `version` the client edits from (docs/course-layout.md §2); omitted: last writer wins. */
-          baseVersion: baseVersionSchema.optional(),
-        }),
-        z.object({
-          id: z.number().int().positive(),
-          /** Not this form's: an input with a `layout` the first form refused is refused, not saved as fields. */
-          layout: z.undefined().optional(),
-          windowCenter: windowCenterSchema,
-          printScale: z.number().int().positive().max(100_000),
-          description: mapTemplateSettingsSchema.shape.description,
-          objects: objectsSchema,
-          /** `overrides.controlNames` (docs/course-layout.md §8): kept when omitted; stored and read on setter sheets only. */
-          controlNames: z.boolean().optional(),
-          /** The sheet's `version` the client edits from (docs/course-layout.md §2); omitted: last writer wins. */
-          baseVersion: baseVersionSchema.optional(),
-        }),
-      ]),
+      z.object({
+        id: z.number().int().positive(),
+        layout: courseMapLayoutInputSchema,
+        /** Null = centred on the map's controls. */
+        windowCenter: windowCenterSchema.nullable(),
+        /** Show names of a setter map (`props.controlNames`, docs/course-layout.md §8): kept when omitted; other maps ignore it. */
+        controlNames: z.boolean().optional(),
+        /**
+         * The moved numbers of an all-controls or setter map (`props.labelOffsets`, K12; docs/course-layout.md §8
+         * "Moved numbers") by public control id: kept when omitted, the whole record replaced when given (`{}`
+         * drops it), ids that name no control of the event left out; other maps ignore it.
+         */
+        labelOffsets: labelOffsetsSchema.optional(),
+        /** The sheet's `version` the client edits from (docs/course-layout.md §2); omitted: last writer wins. */
+        baseVersion: baseVersionSchema.optional(),
+      }),
     )
     .mutation(async ({ ctx, input }) => {
       const map = await ctx.db.courseMap.findFirst({
@@ -891,47 +824,29 @@ export const courseMapRouter = router({
         if (isFrozenMapRow(row)) throw frozenRow(row);
         const conflict = () => versionConflict({ kind: "sheet", id: map.seq, version: (now ?? row.version).toString(), current: parseMap(row), differing: null });
         if (input.baseVersion !== undefined && now !== undefined && now !== BigInt(input.baseVersion)) throw conflict();
-        const overrides = courseMapOverridesSchema.parse(row.overrides);
-        if (input.layout !== undefined) {
-          if (!template) throw new TRPCError({ code: "PRECONDITION_FAILED", message: "No map template is assigned" });
-          const appearance = isFlatRow(row)
-            ? courseMapLayoutSchema.parse(row.layout).appearance
-            : legacyAppearanceOf(mapTemplateSettingsSchema.parse(template.settings).appearance);
-          // Show names of a setter map lives in `props` on a flat row; the first whole-layout save carries it over from `overrides`.
-          const props = row.kind === "setter" ? setterSheetPropsSchema.safeParse(row.props) : null;
-          const names = input.controlNames ?? (isFlatRow(row) ? props?.data?.controlNames === true : carriesShowNames(row));
-          // Moved numbers (K12): on All controls and a setter map whose props read; a frozen row was refused above.
-          const takesNumbers = input.labelOffsets !== undefined && (row.kind === "all_controls" || props?.success === true);
-          const moved = takesNumbers
-            ? { labelOffsets: labelOffsetsToStored(input.labelOffsets!, await tx.control.findMany({ where: { eventId: ctx.event.id, removed: false }, select: { id: true, seq: true, codes: true } })) }
-            : null;
-          const held = typeof row.props === "object" && row.props !== null && !Array.isArray(row.props) ? row.props : {};
-          await tx.courseMap.update({
-            where: { id: map.id },
-            data: {
-              layout: json({ ...input.layout, ...(appearance ? { appearance } : {}) }),
-              windowCenter: input.windowCenter === null ? Prisma.DbNull : json(input.windowCenter),
-              // A key that is `undefined` is not stored: Show names off and an empty record leave none.
-              ...(props?.success || moved ? { props: json({ ...held, ...(props?.success ? { controlNames: names || undefined } : {}), ...moved }) } : {}),
-              version,
-            },
-          });
-          return;
-        }
-        if (isFlatRow(row)) throw conflict();
+        // A row whose `overrides` do not read is refused as it always was (the retired fields form merged into
+        // them): K17a changes no edge of this write.
+        courseMapOverridesSchema.parse(row.overrides);
+        if (!template) throw new TRPCError({ code: "PRECONDITION_FAILED", message: "No map template is assigned" });
+        const appearance = isFlatRow(row)
+          ? courseMapLayoutSchema.parse(row.layout).appearance
+          : legacyAppearanceOf(mapTemplateSettingsSchema.parse(template.settings).appearance);
+        // Show names of a setter map lives in `props` on a flat row; the first whole-layout save carries it over from `overrides`.
+        const props = row.kind === "setter" ? setterSheetPropsSchema.safeParse(row.props) : null;
+        const names = input.controlNames ?? (isFlatRow(row) ? props?.data?.controlNames === true : carriesShowNames(row));
+        // Moved numbers (K12): on All controls and a setter map whose props read; a frozen row was refused above.
+        const takesNumbers = input.labelOffsets !== undefined && (row.kind === "all_controls" || props?.success === true);
+        const moved = takesNumbers
+          ? { labelOffsets: labelOffsetsToStored(input.labelOffsets!, await tx.control.findMany({ where: { eventId: ctx.event.id, removed: false }, select: { id: true, seq: true, codes: true } })) }
+          : null;
+        const held = typeof row.props === "object" && row.props !== null && !Array.isArray(row.props) ? row.props : {};
         await tx.courseMap.update({
           where: { id: map.id },
           data: {
-            windowCenter: json(input.windowCenter),
-            overrides: json({
-              ...overrides,
-              printScale: input.printScale,
-              description: input.description,
-              // Stored only when on, on a setter sheet: unticking drops the key, other sheets never carry it.
-              controlNames: row.kind !== "setter" ? undefined
-                : input.controlNames === undefined ? overrides.controlNames : input.controlNames || undefined,
-            }),
-            objects: json(input.objects),
+            layout: json({ ...input.layout, ...(appearance ? { appearance } : {}) }),
+            windowCenter: input.windowCenter === null ? Prisma.DbNull : json(input.windowCenter),
+            // A key that is `undefined` is not stored: Show names off and an empty record leave none.
+            ...(props?.success || moved ? { props: json({ ...held, ...(props?.success ? { controlNames: names || undefined } : {}), ...moved }) } : {}),
             version,
           },
         });

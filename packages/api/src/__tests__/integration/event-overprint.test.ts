@@ -108,9 +108,6 @@ describe("which sizes a sheet draws (course-layout.md §10; course-print.md §5.
         expect(sheet.sizes, m.kind).toEqual(want);
         expect((await caller.courseMap.resolveSheet({ seq: m.seq })).appearance, m.kind).toEqual(want);
       }
-      // A template's own view of a template without sizes of its own: the event's too.
-      const plain = (await caller.courseMap.resolveSheet({ seq: rows.find((m) => m.kind === "course")!.seq })).template;
-      expect((await caller.courseMap.resolveSheet({ templateSeq: plain.seq, courseSeq })).appearance).toEqual(want);
     } finally {
       await store({});
     }

@@ -13,7 +13,7 @@ import { reseed } from "./helpers/reseed";
 import { analysePdf, arm, cleanup, clickMap, controlRows, desktopContext, drag, editorReady, emptyPoint, freezeExternalPoll, nameIdOf, openEditor, pageToPaperOf, place, probeTemplate, regularCodes, select, selectCompetition, selectedCode, site, sitePoint, toPage, trpcCall, newCourse, statsRow, type Frame } from "./helpers/editor";
 import { isTrpcResponse, waitForTrpc } from "./helpers/trpc";
 import { type Pt, desktopOnly, act, appendClear, dropSelection, dragTarget } from "./helpers/course-editor-spec";
-import { dropTemplate } from "./helpers/legacy-map";
+import { dropTemplate, readTemplate } from "./helpers/legacy-map";
 
 test.beforeAll(async () => {
   await reseed();
@@ -203,8 +203,7 @@ test.describe("conflicts (two contexts)", () => {
       expect(stored).toMatchObject({ orientation: "landscape", paper: "A4" });
       await expect(page.getByTestId("editor-layout-orientation")).toHaveValue("landscape", { timeout: 15000 });
       // The template the older map was made on is not written by any of it.
-      const tpl = (await trpcCall<{ seq: number; orientation: string; paper: string }[]>("mapTemplate.list", undefined, false)).find((t) => t.seq === template.seq)!;
-      expect(tpl).toMatchObject({ orientation: "portrait", paper: "A4" });
+      expect(await readTemplate(template.seq)).toMatchObject({ orientation: "portrait", paper: "A4" });
     } finally {
       await b.close();
       await cleanup("courseMap.delete", { id: sheet.seq });

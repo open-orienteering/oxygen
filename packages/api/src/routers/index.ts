@@ -26,7 +26,6 @@ import { clubMapRouter } from "./clubMap.js";
 import { clubTemplateRouter } from "./clubTemplate.js";
 import { controlSeriesRouter } from "./controlSeries.js";
 import { classPresetRouter } from "./classPreset.js";
-import { mapTemplateRouter } from "./mapTemplate.js";
 import { courseMapRouter } from "./courseMap.js";
 import { courseObjectRouter } from "./courseObject.js";
 import { pageObjectRouter } from "./pageObject.js";
@@ -71,7 +70,6 @@ export const appRouter = router({
   mapStorage: mapStorageRouter,
   controlSeries: controlSeriesRouter,
   classPreset: classPresetRouter,
-  mapTemplate: mapTemplateRouter,
   courseMap: courseMapRouter,
   courseObject: courseObjectRouter,
   pageObject: pageObjectRouter,

@@ -144,8 +144,9 @@ tRPC, never journaled, and **cloud-owned even during a lease**:
   travel in the checkout snapshot (`docs/map-storage.md` §7.2), so the box
   prints from its copy with the uplink down (`docs/course-print.md`
   §8.7): **print reads local, writes go to the cloud**. `courseMap.`,
-  `mapTemplate.`, `layout.`, `graphics.`, `courseObject.` and
-  `pageObject.` mutations are forwarded. The club's page template
+  `layout.`, `graphics.`, `courseObject.` and
+  `pageObject.` mutations are forwarded (an event's templates have no
+  write left: the `mapTemplate.` procedures went with slice K row K17a). The club's page template
   library (`clubTemplate.`, slice K row K8a) is cloud-owned too but not a
   box's to change: its writes are forwarded and the cloud refuses them,
   it is not in the snapshot, and a box lists the built-in templates only

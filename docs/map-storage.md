@@ -1743,12 +1743,16 @@ lease, and the event is not checked out. A re-checkout replaces the
 (cascade) and leaves the blobs and held club graphics alone.
 
 **Writes during a lease.** Layout and print data stay cloud-owned:
-`courseMap.`, `mapTemplate.`, `layout.`, `graphics.`, `courseObject.`,
+`courseMap.`, `layout.`, `graphics.`, `courseObject.`,
 `pageObject.` (K5b) and `clubTemplate.` (K8a: the club's page templates,
 which are no event's; the cloud refuses a box's forward of one,
 `course-layout.md` §9 "On a venue box") mutations on a box are forwarded to the cloud, and offline answer the
 typed 412 (`docs/system/offline-architecture.md` "Non-critical data"), so
-nothing edited on a box is lost at checkin. Their reads (`courseMap.list`,
+nothing edited on a box is lost at checkin. (`mapTemplate.` was among
+the prefixes until K17a removed the router: a box now hands such a call
+to its own router, which answers an unknown procedure, and does not ask
+the cloud. The rows of `map_templates` are still carried and mirrored.)
+Their reads (`courseMap.list`,
 `resolveSheet`, `courseObject.list`, `pageObject.list`, the print routes) answer from the
 box's copy, which follows the cloud's (row G19, "Following the cloud
 during a lease" below): within the refresh interval, and at once for a
@@ -1760,8 +1764,7 @@ out; the result still counts them as `skipped` for older nodes);
 `map_previews` (a cache; §4.5 renders on a miss); `map_heightfields`
 (a cache; the box derives its own on the first request, §4.7);
 `club_maps` / `club_map_versions`; `map_import_jobs`, uploads; the club
-template library (`club_map_templates`; `mapTemplate.listClub` is empty on
-a box) and the club's page templates (`club_page_templates`, K8a; a box's
+template library (`club_map_templates`: a box holds none of its rows) and the club's page templates (`club_page_templates`, K8a; a box's
 `clubTemplate.list` answers the built-ins, `course-layout.md` §9) and club graphics no layout row references; the event's GPS tracks
 (`map_gps_tracks`, `docs/map-gps-tracks.md` §1.3: a box holds none, its
 `mapTrack.list` is empty during a lease, and `mapTrack.` writes are
@@ -1786,7 +1789,7 @@ cloud-owned map rows equal to what a fresh checkout would hold:
   5 min, `docs/system/offline-architecture.md` "The lease"), right after the
   settings refresh, for every event whose active lease this node holds;
   and once right after the box's forwarder gets a 2xx from the cloud for
-  a forwarded `courseMap.`, `mapTemplate.`, `layout.`, `graphics.`,
+  a forwarded `courseMap.`, `layout.`, `graphics.`,
   `courseObject.`, `pageObject.` or `mapPatch.` mutation (the event named by
   `x-event-id` or the web's `x-competition-id`), before it replies (bounded:
   after 10 s the reply goes out and the refresh finishes behind it). So a
@@ -1815,9 +1818,9 @@ cloud-owned map rows equal to what a fresh checkout would hold:
   through `lease.exportBlob` as at checkout. `classOverrides` are the two
   cloud-owned layout columns of every class of the event
   (`docs/course-layout.md` §6, `referenceJournal.ts`
-  `CLASS_LAYOUT_FIELDS`: stripped from `class.upserted`; written by
-  `layout.setClassOverride` on the cloud until K14 retired the
-  overrides, read-only since).
+  `CLASS_LAYOUT_FIELDS`: stripped from `class.upserted`; written on
+  the cloud until K14 retired the overrides, read-only since; the
+  procedure that wrote them went with K17a).
 - **Fetch, then one transaction.** The box fetches every map blob it does
   not hold and every graphic it does not hold under that id with the same
   owner (event or club) and SHA-256, each checked for size and hash,
@@ -2254,7 +2257,7 @@ review). Each lands with its own section here and its own tests.
 | Integration (api) | `packages/api/src/__tests__/integration/lease.test.ts` (D10, MC-32) | another event's graphic in a travelling id's place: the checkout is refused with `GRAPHIC_ID_CLASH`, the other event's bytes are intact, the peer lease is free and no local event was created; `replaceClashingGraphics: true` replaces it as G18 says; a re-checkout over the event's own copy is no clash; the import itself refuses without the flag; the lease-time refresh skips the clashing graphic with a warning and applies the rest; the club-library case unchanged |
 | Unit (api) | `packages/api/src/__tests__/map-refresh.test.ts` | G19: `canonicalJson` (sorted keys, dates and BigInts as over HTTP, a JSON round trip equal), `planMirror` (an unchanged row whatever its `updated_at`, content changed under the same token, an exact token change a rounded one cannot see, creates and sorted deletes, only the cloud row's columns compared), `sameMapFiles` (local identity and venue NULL ignored, multiset, a moved pin), `knownTemplateOf`, `refreshWrites`, `holdsGraphic` (owner and bytes; an event graphic only with the local event named), `refreshesMapRows`, `requestEventName` (`x-event-id`, else the web's `x-competition-id`); K4b: a sheet's `layout` appearing, changing under the same token or going null is an update, an equal layout with other key order under the same token is none, a cloud row without the key is not compared, `withDbNulls` over `NULLABLE_JSON_SHEET_FIELDS` writes a null `layout` as `Prisma.DbNull` and leaves an object or an absent key K5b: `refreshWrites` counts `pageObjects`; `planMirror` on a shared page object (unchanged whatever its key order; `z`, scope, object or paper moved under the same token is an update); `refreshesMapRows` for `pageObject.` paths, `forwardsObjectWrite` not. |
 | Integration (api) | `packages/api/src/__tests__/integration/lease.test.ts` (G19 describe) | an unchanged cloud writes and fetches nothing (`updated_at`, `map_files` ids kept); not the holder → no peer call; `lease.exportMapRows` 401 without the secret, its parts; on the cloud a sheet edited (token above 2^53 exact), a template renamed, an object reordered without a token, a class print scale changed, a sheet created drawing a club graphic nothing drew, an event graphic uploaded, a sheet for a course only the cloud has → after one refresh the box equals the cloud, the stray sheet skipped, the `course_maps` counter past the cloud's seq and the skipped sheet's, the race-critical digest unchanged, a second refresh writes and fetches nothing; rows and the event graphic deleted on the cloud deleted on the box, the club graphic kept; a key change promoting a lower-seq extra and a name swap between two templates applied in one refresh, a template deleted on the cloud deleted on the box with its sheet's `template_id` NULL; a graphic renamed on the cloud updated in place, new bytes under the same id fetched; a course object and a `map_files` row the box wrote itself deleted at the next refresh, a box-local object's seq past the cloud's; two concurrent refreshes settle in turn; offline and tampered bytes write nothing; a map re-imported on the cloud → new source and document byte-exact, the pin, the document route 200 with the kiosk key, the dormant patch deleted, pin back → patch verbatim with nothing fetched; `refreshAllSettingsOnce` runs both refreshes and a cloud without `exportMapRows` still refreshes the settings; a forwarded `courseMap.` write naming the event by the web's `x-competition-id` is on the box with the cloud's token when its reply arrives; a slow refresh holds the reply only for the bound; K4b: a sheet made flat on the cloud (its `layout` with an image of a club graphic nothing else draws, token above 2^53) reaches the box as one sheet update and one graphic written, layout and token exact, `exportBlob` then serves that graphic, a second refresh writes nothing; made legacy again the box's `layout` is SQL NULL and the gate refuses the graphic again K5b: a share on the cloud reaches the box as one move (sheet updated, row created, tokens exact, the `page_objects` counter past the cloud's seq), a second refresh writes and fetches nothing, a `z` change alone is an update, an unshare is the reverse, a row the box wrote is deleted, a cloud without `tables.pageObject` leaves the box's rows; a forwarded share is on the box in both tables when its reply arrives. |
-| Unit (api) | `packages/api/src/__tests__/venueForwarder.test.ts` | G18 prefixes: each of `courseMap.` / `mapTemplate.` / `layout.` / `graphics.` / `courseObject.` forwards its mutation and serves its query locally; `course.` and `class.` stay local; `isMixedCloudBatch`; the refusal body's `reason` K5b: `pageObject.share` is forwarded and `pageObject.list` is local; a batch with `course.presence` is mixed. |
+| Unit (api) | `packages/api/src/__tests__/venueForwarder.test.ts` | G18 prefixes: each of `courseMap.` / `layout.` / `graphics.` / `courseObject.` forwards its mutation and serves its query locally (`mapTemplate.`, a prefix until K17a, is no cloud-owned write: `retired-layout-names.test.ts`); `course.` and `class.` stay local; `isMixedCloudBatch`; the refusal body's `reason` K5b: `pageObject.share` is forwarded and `pageObject.list` is local; a batch with `course.presence` is mixed. |
 | Unit (web) | `packages/web/src/lib/__tests__/trpc-links.test.ts` | G18: `isCloudOwnedOp`; `cloudOwnedApart` sends cloud-owned mutations through their own link and queries / local mutations through the other; `ensureSheetsBestEffort` skips on `CLOUD_UNREACHABLE` only |
 | Integration (api) | `packages/api/src/__tests__/integration/backup.test.ts` | dump completes with exactly the event's source and document as `\x` hex before `map_files`, no previews; event and blobs deleted → `restore-map-blobs.sql` restores byte-exact into another event (`uploaded_by` of a missing user NULL, grace restarted), second run a no-op, tampered bytes refused with nothing written, blobs alone without an event id; every `map_files` column restored; decisions in the dump, restore brings back a lost row and keeps the newer of two; `restore-legacy-map-files.sql` (E5): refuses a v0.6.1 section and a row whose `file_data` does not match its `source_hash`, makes a pre-vector row's bytes a source and pins it (idempotent), `map:rematch` then imports it; a v0.6.0-shaped row keeps its document when held for that source, else none |
 | Unit (api) | `packages/api/src/__tests__/event-document.test.ts` | §4.6 |
