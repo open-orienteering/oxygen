@@ -1,6 +1,6 @@
 import { describe, expect, it } from "vitest";
 import { BUILTIN_TEMPLATE_IDS, builtinTemplateItems, pageTemplatePaperKey, type ClubTemplateItem, type CourseMapLayoutInput, type CourseMapObject, type PageTemplate, type SharedPageObject } from "@oxygen/shared";
-import { builtinNameKey, galleryGroupsOf, loadSummaryOf, previewOf, refKey, sameRef, type LoadMapRow } from "../layout/templates";
+import { builtinNameKey, galleryGroupsOf, loadSummaryOf, paperOfKey, previewOf, refKey, sameRef, type LoadMapRow } from "../layout/templates";
 import type { LayoutSnapshot } from "../layout/model";
 import en from "../../../i18n/locales/en/editor.json";
 import sv from "../../../i18n/locales/sv/editor.json";
@@ -32,6 +32,12 @@ describe("the template gallery's list (docs/course-layout.md §9 \"In Layout mod
     expect(sameRef({ source: "legacy", id: "12" }, { source: "legacy", id: "12" })).toBe(true);
     expect(sameRef({ source: "legacy", id: "12" }, { source: "club", id: U1 })).toBe(false);
     expect(sameRef(null, { source: "club", id: U1 })).toBe(false);
+  });
+
+  it("reads a paper key as a size and an orientation", () => {
+    expect(paperOfKey("A4-portrait")).toEqual({ size: "A4", orientation: "portrait" });
+    expect(paperOfKey("A3-landscape")).toEqual({ size: "A3", orientation: "landscape" });
+    expect(paperOfKey("custom210x500-landscape")).toEqual({ size: "210×500 mm", orientation: "landscape" });
   });
 
   it("puts the templates on the page's paper first, the club's and then the built-ins, each in the list's order (Q2, Q7)", () => {

@@ -98,3 +98,19 @@ export async function insertLegacySheet(s: LegacySheetRow, event = EVENT): Promi
     return { seq: rows[0].seq };
   });
 }
+
+/**
+ * A map made a course's part `sectionIndex` (K9a's parts rule). Only `layout.autoSheets` makes a part's map, for
+ * a course with map exchanges; a test that needs "the same layout of another part" writes the column itself.
+ */
+export async function setMapPart(seq: number, sectionIndex: number, event = EVENT): Promise<void> {
+  await withDb(async (client) => {
+    const res = await client.query(
+      `UPDATE oxygen.course_maps m SET section_index = $3
+         FROM oxygen.events e
+        WHERE e.id = m.event_id AND e.name_id = $1 AND m.seq = $2`,
+      [event, seq, sectionIndex],
+    );
+    if (res.rowCount !== 1) throw new Error(`no map ${seq} in ${event}`);
+  });
+}

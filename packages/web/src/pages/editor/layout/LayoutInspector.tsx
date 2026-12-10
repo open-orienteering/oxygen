@@ -1,5 +1,5 @@
 /**
- * Layout mode's panel sections (docs/course-layout.md §2 "Inspector"; K3, K7a) for the shown map: **Paper** (the
+ * Layout mode's panel sections (docs/course-layout.md §2 "Inspector"; K3, K7a, K9a) for the shown map: **Paper** (the
  * map's name and actions, and its own page: paper, orientation, print scale and margin; a setter map's Show
  * names; one line when the map keeps overprint sizes of its own, and one when shared objects that name it are on
  * another paper), **Control description** (shown or not, the cell size), **Selection** (the selected object's
@@ -7,7 +7,9 @@
  * the shared page objects it draws, marked, and the sheet's validation issues, `validate.ts` codes). Which map
  * is shown is the Maps list's to choose (K1). Each section's explanation is behind its info button
  * (`InspectorSection` `info`). The graphics library is a section of its own while `I` is armed
- * (`GraphicsSection`, `LayoutRail.tsx`). The club's templates come back as a section with K9.
+ * (`GraphicsSection`, `LayoutRail.tsx`). **Template** (K9a, `TemplateSection.tsx`) is the second section, between
+ * Paper and Control description, on a map the user may edit; while its gallery is open the gallery stands in
+ * the sections' place.
  */
 
 import type { ReactNode } from "react";
@@ -101,6 +103,12 @@ export function LayoutInspector(p: {
   ownSizesAction: ReactNode;
   /** *Move to this paper* (K7c): how many of the objects on another paper no map draws there, or null when none (or no right to move them). */
   moveShared: { count: number; busy: boolean; run: () => void } | null;
+  /** The **Template** section (K9a, §9 "In Layout mode"), second in the panel; null where the map takes no template (no edit right). */
+  template: ReactNode;
+  /** The template gallery while it is open (K9a): it takes the sections' place, so nothing floats over the page. */
+  gallery: ReactNode;
+  /** The template the page previews (its key), or null: the page then shows what a load would leave, not what is stored. */
+  preview: string | null;
   canEdit: boolean;
   /** An old class row (K14, §6 "Old class rows"): the Paper section only, with what the row is and *Delete*. */
   frozen?: boolean;
@@ -128,7 +136,8 @@ export function LayoutInspector(p: {
   const state = (
     <span hidden data-testid="editor-layout-state" data-centre={`${snap.centre.x},${snap.centre.y}`} data-print-scale={l.printScale}
       data-paper={paperKeyOf(l)} data-margin={l.printMarginMm} data-frame={JSON.stringify(l.mapFrame)}
-      data-description={JSON.stringify(l.description)} data-overprint={JSON.stringify(data.appearance)} />
+      data-description={JSON.stringify(l.description)} data-overprint={JSON.stringify(data.appearance)}
+      data-objects={l.objects.length} data-preview={p.preview ?? ""} />
   );
   // A map with sizes of its own keeps them (a legacy value): said in one line, set nowhere here.
   const ownSizes = legacySizesOf(data.document.appearance);
@@ -141,6 +150,8 @@ export function LayoutInspector(p: {
   );
   // `data-own`: the map stores its layout (false: an older map, until its first write).
   const scope = { "data-testid": "editor-layout-scope", "data-scope": "sheet", "data-sheet": data.sheet?.seq ?? "", "data-section": data.sheet?.sectionIndex ?? "", "data-own": String(snap.older === null) };
+  // The gallery (K9a) takes the panel while it is open: its cards, the question and the confirm are all in it.
+  if (p.gallery && !p.frozen) return <>{p.gallery}{state}</>;
   if (p.frozen) {
     return (
       <>
@@ -215,6 +226,7 @@ export function LayoutInspector(p: {
           )}
         </div>
       </InspectorSection>
+      {p.template}
       {/* Control description: the block on the page (its place is dragged on the page). */}
       <InspectorSection title={t("layoutBlock")} testId="editor-layout-block" info={<p>{t("layoutBlockInfo")}</p>}>
         <div className="px-2.5 pb-2 space-y-1.5">

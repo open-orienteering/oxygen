@@ -295,6 +295,14 @@ export class EditorWrites {
    */
   private readonly ties: { object: number; sheet: number }[] = [];
 
+  /**
+   * The maps one template load wrote together (K9a, `loadTemplateOnMap`): a map and the same layout of its course's
+   * other parts. An undo entry of one of them that is dropped without being undone takes the others' entries with
+   * it (`tiedRows`): the load's own entry is gone then, and an older layout step of another of its maps would write
+   * back a page from before the load, on that map alone.
+   */
+  private readonly loads: number[][] = [];
+
   /** Open `collect` calls: every own write's row and result token goes to each (an undo entry's rows, D6). */
   private readonly collectors = new Set<WrittenRow[]>();
 
@@ -362,9 +370,10 @@ export class EditorWrites {
   }
 
   /**
-   * The rows whose undo entries go with a skipped undo of this row (`ties`), as they are now: every sheet and page
-   * object reached from it through a share or an unshare, however many steps away (an object shared from one map
-   * and taken back onto another ties both maps).
+   * The rows whose undo entries go with a skipped undo of this row (`ties`, `loads`), as they are now: every sheet
+   * and page object reached from it through a share or an unshare, however many steps away (an object shared from
+   * one map and taken back onto another ties both maps), and every map a template load wrote together with one of
+   * those sheets.
    */
   tiedRows(kind: VersionedKind, id: number): { kind: VersionedKind; id: number }[] {
     const start = { kind, id: kind === "pageObject" ? this.rowNow("pageObject", id) : id };
@@ -375,6 +384,11 @@ export class EditorWrites {
         const other = from.kind === "pageObject" && t.object === from.id ? { kind: "sheet" as const, id: t.sheet }
           : from.kind === "sheet" && t.sheet === from.id ? { kind: "pageObject" as const, id: t.object } : null;
         if (other && !seen.has(rowKey(other.kind, other.id))) seen.set(rowKey(other.kind, other.id), other);
+      }
+      if (from.kind !== "sheet") continue;
+      for (const maps of this.loads) {
+        if (!maps.includes(from.id)) continue;
+        for (const id of maps) if (!seen.has(rowKey("sheet", id))) seen.set(rowKey("sheet", id), { kind: "sheet", id });
       }
     }
     seen.delete(rowKey(start.kind, start.id));
@@ -914,23 +928,27 @@ export class EditorWrites {
    * of any of them asked for meanwhile waits and goes on the token the load answers), sent on the named map's
    * token as `writeRow` sends a save: `since` is the token the page was built on. The parts carry no token (the
    * server takes none for them). A stale token is a `refresh` of the map, never re-sent. Every token of the reply
-   * is this client's own: the named map's links from the token sent, a part's from the book's.
+   * is this client's own: the named map's links from the token sent, a part's from the book's. The maps written
+   * together are tied (`tiedRows`). `before`: run in the queues just before the write is sent (what the maps hold
+   * then is what an undo writes back).
    */
-  loadTemplateOnMap(input: TemplateLoadInput, parts: readonly number[], since?: string): Promise<TemplateLoaded> {
+  loadTemplateOnMap(input: TemplateLoadInput, parts: readonly number[], since?: string, before?: () => Promise<unknown>): Promise<TemplateLoaded> {
     const client = this.client.layout;
     if (!client) throw new Error("template loads are not available");
     const { map, template, mode, changePaper } = input;
     const ids = [...new Set([map, ...parts])].sort((a, b) => a - b);
     return this.serialRows("sheet", ids, async () => {
+      await before?.();
       const base = this.sheetBase(map, since);
-      const before = new Map(ids.map((id) => [id, id === map ? base : this.versions.get("sheet", id)]));
+      const sentOn = new Map(ids.map((id) => [id, id === map ? base : this.versions.get("sheet", id)]));
       let res: TemplateLoaded;
       try {
         res = await client.loadTemplate.mutate({ template, target: { map, mapBaseVersion: base }, mode, ...(changePaper ? { changePaper: true } : {}) });
       } catch (e) {
         this.movedElsewhere(e);
       }
-      for (const m of res.maps) this.noteOwn("sheet", m.id, before.has(m.id) ? before.get(m.id) : this.versions.get("sheet", m.id), m.version);
+      for (const m of res.maps) this.noteOwn("sheet", m.id, sentOn.has(m.id) ? sentOn.get(m.id) : this.versions.get("sheet", m.id), m.version);
+      if (res.maps.length > 1) this.loads.push(res.maps.map((m) => m.id));
       return res;
     });
   }

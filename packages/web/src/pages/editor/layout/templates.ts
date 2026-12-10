@@ -28,6 +28,14 @@ export const sameRef = (a: TemplateRef | null, b: TemplateRef | null): boolean =
 /** A built-in's name: a translation by its id (Q7). The server's English name is for the API's readers. */
 export const builtinNameKey = (id: BuiltinTemplateId) => `layoutTemplateBuiltin_${id}` as const;
 
+/** A paper key (`paperKeyOf`: `A4-portrait`, `custom210x297-portrait`) as a panel names a paper: its size (`A4`, `210×297 mm`) and its orientation. */
+export function paperOfKey(key: string): { size: string; orientation: "portrait" | "landscape" } {
+  const at = key.lastIndexOf("-");
+  const paper = at < 0 ? key : key.slice(0, at);
+  const custom = /^custom(\d+)x(\d+)$/.exec(paper);
+  return { size: custom ? `${custom[1]}×${custom[2]} mm` : paper, orientation: key.endsWith("-landscape") ? "landscape" : "portrait" };
+}
+
 /** The club's templates (its library's rows and the old ones not converted yet) and the built-ins ("Oxygen"), each in the list's order. */
 export interface GalleryGroup {
   club: ClubTemplateItem[];
@@ -134,12 +142,13 @@ export function loadSummaryOf(input: {
 /**
  * The page as a load of `item` onto the shown map would leave it: `applyPageTemplate`, the server's function, on
  * the snapshot, with the template's objects among the map's own. Nothing is written; the ids are placeholders
- * (the load makes its own), stable so that a redraw is the same page. An older map is shown as a map with its
- * own layout, which is what the load makes it.
+ * (the load makes its own), stable so that a redraw is the same page, unless `newId` gives each object one of
+ * its own (the page shown between a load's reply and the read that has the stored ids). An older map is shown as
+ * a map with its own layout, which is what the load makes it.
  */
-export function previewOf(stored: LayoutSnapshot, item: ClubTemplateItem, mode: "add" | "replace", graphics: ReadonlySet<number> | null): LayoutSnapshot {
+export function previewOf(stored: LayoutSnapshot, item: ClubTemplateItem, mode: "add" | "replace", graphics: ReadonlySet<number> | null, newId?: () => string): LayoutSnapshot {
   let n = 0;
-  const applied = applyPageTemplate(stored.layout, { ...item.template, objects: usableObjects(item, graphics) }, { mode, place: "own", newId: () => `preview-${n++}` });
+  const applied = applyPageTemplate(stored.layout, { ...item.template, objects: usableObjects(item, graphics) }, { mode, place: "own", newId: newId ?? (() => `preview-${n++}`) });
   const { appearance: _sizes, ...layout } = applied.layout;
   return { ...stored, layout: layout as CourseMapLayoutInput, older: null };
 }

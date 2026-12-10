@@ -1137,6 +1137,36 @@ describe("EditorWrites: a template loaded onto a map (docs/course-layout.md §9 
     expect(f.calls[1].input).toMatchObject({ target: { map: 3, mapBaseVersion: "12" } });
   });
 
+  it("the maps a load wrote together are tied: a dropped undo step of one takes the others' with it; a map loaded alone is tied to nothing", async () => {
+    const f = fakeClient();
+    const w = new EditorWrites(f.client);
+    f.ok(loaded([3, "11"], [5, "51"]));
+    await w.loadTemplateOnMap({ template: T, map: 3, mode: "add" }, [5]);
+    f.ok(loaded([8, "81"]));
+    await w.loadTemplateOnMap({ template: T, map: 8, mode: "add" }, []);
+    expect(w.tiedRows("sheet", 5)).toEqual([{ kind: "sheet", id: 3 }]);
+    expect(w.tiedRows("sheet", 3)).toEqual([{ kind: "sheet", id: 5 }]);
+    expect(w.tiedRows("sheet", 8)).toEqual([]);
+  });
+
+  it("what runs before the send runs inside the maps' queues, after the writes ahead of it", async () => {
+    const f = fakeClient();
+    const w = new EditorWrites(f.client);
+    w.versions.seed("sheet", 3, "10");
+    const order: string[] = [];
+    const held = deferred<{ version: string }>();
+    const save = w.writeRow("sheet", 3, async () => { order.push("save"); return held.p; });
+    f.ok(loaded([3, "12"]));
+    const load = w.loadTemplateOnMap({ template: T, map: 3, mode: "add" }, [], undefined, async () => { order.push("before"); });
+    for (let i = 0; i < 10; i++) await Promise.resolve();
+    expect(order).toEqual(["save"]);
+    held.resolve({ version: "11" });
+    await save;
+    await load;
+    expect(order).toEqual(["save", "before"]);
+    expect(f.calls[0].input).toMatchObject({ target: { map: 3, mapBaseVersion: "11" } });
+  });
+
   it("any other refusal is the caller's to show, and no token moves", async () => {
     const f = fakeClient();
     const w = new EditorWrites(f.client);
