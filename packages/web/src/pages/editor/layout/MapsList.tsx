@@ -11,7 +11,7 @@
  * The *Setter maps* group also holds what makes and sorts setter maps (K11,
  * §8 "In the Maps list"): two slots the page fills, one under the group's
  * heading and one under the shown entry. The list stays presentational: it
- * shows the group when it has entries or a heading part, and its arrow keys
+ * shows the group when it has entries or tools (`setterGroupListed`), and its arrow keys
  * act on an entry only, so a field in a slot keeps its own.
  */
 

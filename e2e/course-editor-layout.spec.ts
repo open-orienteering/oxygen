@@ -1201,7 +1201,7 @@ test.describe("F10: setter maps (docs/course-layout.md §8)", () => {
     // Generate: one call that names no course, no question the first time, the first new map opens. By a held
     // Enter: the key's repeats press nothing, so one call goes out.
     let generates = 0;
-    page.on("request", (r) => { if (trpcProcedures(r.url()).includes("layout.setterMaps")) generates += 1; });
+    page.on("request", (r) => { generates += trpcProcedures(r.url()).filter((p) => p === "layout.setterMaps").length; });
     const generated = waitForTrpc(page, "layout.setterMaps");
     await generate.focus();
     await page.keyboard.down("Enter");
@@ -1347,10 +1347,13 @@ test.describe("F10: setter maps (docs/course-layout.md §8)", () => {
       const warning = page.getByTestId("editor-maps-group-setter").getByTestId("editor-layout-setter-unassigned");
       await expect(warning).toBeVisible({ timeout: 30_000 });
       await expect(warning).toContainText("977");
+      // By the keyboard: the warning leaves with its button, and Generate takes the focus.
       const adopted = waitForTrpc(page, "layout.adoptToSetters");
-      await page.getByTestId("editor-layout-setter-adopt").click();
+      await page.getByTestId("editor-layout-setter-adopt").focus();
+      await page.keyboard.press("Enter");
       expect(inputOf(await adopted, "layout.adoptToSetters")).toEqual({});
       await expect(warning).toHaveCount(0, { timeout: 15_000 });
+      await expect(page.getByTestId("editor-layout-setter-generate")).toBeFocused();
       const after = await setterSheets();
       expect(after.reduce((n, s) => n + s.setter!.controls.length, 0)).toBe(before + 1);
       expect(after.some((s) => s.setter!.controls.includes(added.id))).toBe(true);

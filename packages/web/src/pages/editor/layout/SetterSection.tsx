@@ -22,7 +22,7 @@
  * not counted, not replaced and offers no controls.
  */
 
-import { useMemo, useRef, useState, type KeyboardEvent } from "react";
+import { useCallback, useEffect, useMemo, useRef, useState, type KeyboardEvent, type RefObject } from "react";
 import { useTranslation } from "react-i18next";
 import { displayCode } from "@oxygen/shared";
 import { trpc } from "../../../lib/trpc";
@@ -31,15 +31,30 @@ import { nextSetterSheet, setterSheetsOf, type SetterSheetRow, type SetterTools 
 import type { LayoutTarget } from "./bindings";
 import { useRefresh, type Record_, type Run } from "./refresh";
 
-/** A held key presses a button once: its repeats would send the write again (Generate past its question, a second Add). */
-const once = (e: KeyboardEvent<HTMLButtonElement>) => { if (e.repeat) e.preventDefault(); };
+/**
+ * A held Enter or Space presses a button once: its repeats would send the write again (Generate past its
+ * question, a second Add). Other keys repeat as they do: a held Tab walks on.
+ */
+const once = (e: KeyboardEvent<HTMLButtonElement>) => { if (e.repeat && (e.key === "Enter" || e.key === " ")) e.preventDefault(); };
 
 /**
- * Focus for the keyboard after a write that took the pressed button away (*Move* with its control, *Add to
- * nearest* with its warning): `to` gets it when what had it is gone. A pointer's press is left alone.
+ * The focus after a write took the pressed button off the page (*Move* with its control, *Add to nearest* with
+ * its warning): the element of the returned ref gets it, once, in the commit that shows `changed` anew, and only
+ * when the focus is nowhere (the button it was on is gone). A focus the user has moved meanwhile stays where
+ * they put it. `arm()` before the write, `disarm()` when it failed.
  */
-function refocus(had: Element | null, to: HTMLElement | null): void {
-  if (had instanceof HTMLElement && !had.isConnected) to?.focus();
+function useFocusAfter<T extends HTMLElement>(changed: unknown): [RefObject<T | null>, arm: () => void, disarm: () => void] {
+  const to = useRef<T>(null);
+  const armed = useRef(false);
+  useEffect(() => {
+    if (!armed.current) return;
+    armed.current = false;
+    const at = document.activeElement;
+    if (at === null || at === document.body) to.current?.focus();
+  }, [changed]);
+  const arm = useCallback(() => { armed.current = true; }, []);
+  const disarm = useCallback(() => { armed.current = false; }, []);
+  return [to, arm, disarm];
 }
 
 const LINK = "text-[11px] text-purple-700 hover:underline cursor-pointer disabled:opacity-40 disabled:no-underline disabled:cursor-default";
@@ -70,7 +85,6 @@ export function SetterHeader(p: {
   const { tools } = p;
   const [groups, setGroups] = useState<number | null>(null);
   const count = groups ?? (tools.count || 2);
-  const generateRef = useRef<HTMLButtonElement>(null);
 
   const generate = async () => {
     if (tools.count > 0 && !window.confirm(t("layoutSetterRegenerateConfirm", { count: tools.count }))) return;
@@ -83,15 +97,17 @@ export function SetterHeader(p: {
   };
 
   const { unassigned } = tools;
+  // The warning leaves with its button once the controls are added: Generate takes the focus.
+  const [generateRef, armFocus, disarmFocus] = useFocusAfter<HTMLButtonElement>(unassigned.length);
   const adopt = async () => {
-    const had = document.activeElement;
-    await p.run(async () => {
+    armFocus();
+    const done = await p.run(async () => {
       const r = await client.layout.adoptToSetters.mutate({});
       p.writes.adoptOwn("sheet", r.sheets);
       await refresh(true);
       return r;
     });
-    requestAnimationFrame(() => refocus(had, generateRef.current));
+    if (done === undefined) disarmFocus();
   };
 
   return (
@@ -143,7 +159,8 @@ export function SetterControls(p: {
   const codeOf = useCodeOf();
   const sheets = useMemo(() => setterSheetsOf(p.rows), [p.rows]);
   const shown = sheets.find((r) => r.seq === p.sheet) ?? null;
-  const toggleRef = useRef<HTMLButtonElement>(null);
+  // A moved control leaves the list with its button: the disclosure takes the focus.
+  const [toggleRef, armFocus, disarmFocus] = useFocusAfter<HTMLButtonElement>(shown?.setter?.controls);
   if (!shown?.setter) return null;
   const next = nextSetterSheet(sheets, shown.seq);
   const nextIndex = next?.setter?.index ?? null;
@@ -157,9 +174,9 @@ export function SetterControls(p: {
       return true;
     };
     const redo = to(next.seq);
-    const had = document.activeElement;
+    armFocus();
     if ((await p.run(redo)) !== undefined) p.record(to(shown.seq), redo);
-    requestAnimationFrame(() => refocus(had, toggleRef.current));
+    else disarmFocus();
   };
 
   const listId = `editor-layout-setter-controls-${shown.seq}`;

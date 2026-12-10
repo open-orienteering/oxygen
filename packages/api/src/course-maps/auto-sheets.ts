@@ -666,13 +666,13 @@ export async function moveToSetter(
   eventId: bigint,
   opts: { controlId: number; sheetSeq: number },
 ): Promise<{ from: number; to: number; sheets: Array<{ seq: number; version: string }> }> {
-  // One mover at a time over the event's setter rows: two `props` read, changed and written.
-  await lockEventSetterRows(db, eventId);
-  // The sheet named, under its own lock when it is not one of the event's (an old setter map of one course).
-  await db.$queryRaw`SELECT "id" FROM "oxygen"."course_maps" WHERE "event_id" = ${eventId} AND "seq" = ${opts.sheetSeq} AND "kind" = 'setter' FOR UPDATE`;
-  const target = await db.courseMap.findFirst({ where: { eventId, seq: opts.sheetSeq, kind: "setter" } });
+  // The sheet named, before any lock: nothing writes the ids that make a row frozen, and an old setter map of
+  // one course is then never locked here (only the event's rows are, in seq order).
+  const target = await db.courseMap.findFirst({ where: { eventId, seq: opts.sheetSeq, kind: "setter" }, select: { id: true, kind: true, courseId: true, classId: true } });
   if (!target) throw new TRPCError({ code: "NOT_FOUND", message: "Setter map not found" });
   if (isFrozenMapRow(target)) throw frozenRow(target);
+  // One mover at a time over the event's setter rows: two `props` read, changed and written.
+  await lockEventSetterRows(db, eventId);
   // The public id (first code, else seq; control-id.ts), as every control-facing endpoint.
   const control = (await db.control.findMany({ where: { eventId, removed: false }, select: { id: true, codes: true, seq: true } }))
     .find((c) => publicControlId(c) === opts.controlId);
@@ -681,7 +681,9 @@ export async function moveToSetter(
   const propsOf = (r: { props: unknown }): SetterSheetProps => setterSheetPropsSchema.safeParse(r.props).data ?? { setter: 1, controlIds: [] };
   const from = scope.find((r) => propsOf(r).controlIds.includes(control.id));
   if (!from) throw new TRPCError({ code: "BAD_REQUEST", message: "The control is in none of these setter maps" });
-  const to = scope.find((r) => r.id === target.id) ?? target;
+  // Read under the lock: a Regenerate that this call waited for has replaced the row it named.
+  const to = scope.find((r) => r.id === target.id);
+  if (!to) throw new TRPCError({ code: "NOT_FOUND", message: "Setter map not found" });
   if (from.id === to.id) return { from: from.seq, to: to.seq, sheets: [{ seq: to.seq, version: to.version.toString() }] };
   const fromProps = propsOf(from), toProps = propsOf(to);
   const v1 = nextObjectVersion(), v2 = nextObjectVersion();

@@ -110,7 +110,8 @@ export const layoutRouter = router({
   moveToSetter: coursesEditProcedure
     .input(z.object({ controlId: z.number().int().positive(), sheet: z.number().int().positive() }))
     .mutation(async ({ ctx, input }) =>
-      ctx.db.$transaction((tx) => moveToSetter(tx, ctx.event.id, { controlId: input.controlId, sheetSeq: input.sheet })),
+      // The generator's time: a mover waits for a Generate that holds the event's setter lock.
+      ctx.db.$transaction((tx) => moveToSetter(tx, ctx.event.id, { controlId: input.controlId, sheetSeq: input.sheet }), AUTO_SHEETS_TX),
     ),
 
   /** *Recalculate* (§6, §8): an all-controls or setter sheet refitted — scale, orientation, centred window, the block's position. */
