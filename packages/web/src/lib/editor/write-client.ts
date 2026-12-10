@@ -188,7 +188,7 @@ export interface EditorClient {
   /** Layout mode's template load and save (docs/course-layout.md §9; K9a, K9b). */
   layout?: {
     loadTemplate: {
-      mutate(input: { template: TemplateRef; target: { map: number; mapBaseVersion?: string }; mode: "add" | "replace"; changePaper?: boolean }): Promise<TemplateLoaded>;
+      mutate(input: { template: TemplateRef; target: { map: number; mapBaseVersion?: string } | { courses: "all" }; mode: "add" | "replace"; changePaper?: boolean }): Promise<TemplateLoaded>;
     };
     /** Never with `replace` from the editor: saving over a template is the club's page (K10). */
     saveAsTemplate?: { mutate(input: { map: number; name: string }): Promise<TemplateSaved> };
@@ -962,6 +962,29 @@ export class EditorWrites {
       if (res.maps.length > 1) this.loads.push(res.maps.map((m) => m.id));
       return res;
     });
+  }
+
+  /**
+   * A template loaded onto every course (`layout.loadTemplate` with `courses: "all"`; course-layout.md §9 "In Layout
+   * mode", K9b): one write, queued behind this client's writes of the course maps (`queued.sheets`) and of the
+   * shared rows it may take off the courses (`queued.objects`), which it would otherwise overtake. The procedure
+   * takes no token for this target, so the reply's tokens are heard and linked from nothing: a written map
+   * starts a chain of its own, and no older undo step of it passes as this client's own (the page drops those
+   * steps; there is no undo of this load). Linking from the book's token (`adoptOwn`) would take another setter's
+   * change for this client's. The shared rows the load made are this client's from the start. `changePaper` is
+   * never sent: a map on another paper is left out by the server.
+   */
+  loadTemplateOnCourses(input: { template: TemplateRef; mode: "add" | "replace" }, queued: { sheets: readonly number[]; objects: readonly number[] }): Promise<TemplateLoaded> {
+    const client = this.client.layout;
+    if (!client) throw new Error("template loads are not available");
+    const sheets = [...new Set(queued.sheets)].sort((a, b) => a - b);
+    const rows = [...new Set(queued.objects.map((id) => this.rowNow("pageObject", id)))].sort((a, b) => a - b);
+    return this.serialRows("sheet", sheets, () => this.serialRows("pageObject", rows, async () => {
+      const res = await client.loadTemplate.mutate({ template: input.template, target: { courses: "all" }, mode: input.mode });
+      for (const m of res.maps) this.noteOwn("sheet", m.id, undefined, m.version);
+      for (const o of res.shared) this.noteOwn("pageObject", o.id, undefined, o.version);
+      return res;
+    }));
   }
 
   /**
