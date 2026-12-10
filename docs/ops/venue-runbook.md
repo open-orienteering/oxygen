@@ -221,8 +221,12 @@ instead.
   and logos. An edit made on the box is forwarded to the cloud, so it
   needs internet, and the box's own copy takes it over at once; without
   internet the edit is refused and nothing changes (in Layout mode a
-  *Drawn with* box goes back to what it was). Printing needs no
-  internet: **Export ▾** on the box prints from its copy.
+  *Drawn with* box goes back to what it was). Layout mode's **Load
+  template** lists only the built-in templates on a box (the club's
+  library is the cloud's and is not copied to a box), and a load is a
+  layout edit like the others: forwarded, refused without internet.
+  Printing needs no internet: **Export ▾** on the box prints from its
+  copy.
 - After upgrading the box, reload the station and admin tabs that use it:
   a tab still running the previous web bundle can send a layout edit in
   one request with other calls, which the box now refuses ("batched with

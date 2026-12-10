@@ -34,6 +34,7 @@ function fakeClient() {
       moveToPaper: { mutate: vi.fn(respond("pageMove")) },
       moveBack: { mutate: vi.fn(respond("pageMoveBack")) },
     },
+    layout: { loadTemplate: { mutate: vi.fn(respond("loadTemplate")) } },
     mapPatch: {
       applyChange: { mutate: vi.fn(respond("patchApply")) },
       setEnabled: { mutate: vi.fn(respond("patchEnabled")) },
@@ -1043,5 +1044,183 @@ describe("EditorWrites: shared page objects moved to a map's paper (docs/course-
     f.ok(moved([9, "21"]));
     await w.movePageObjects(3, [5]);
     expect(f.calls.at(-1)).toEqual({ proc: "pageMove", input: { map: 3, objects: [{ id: 9, baseVersion: "20" }] } });
+  });
+});
+
+describe("EditorWrites: a template loaded onto a map (docs/course-layout.md §9 \"In Layout mode\", K9a)", () => {
+  const deferred = <T,>() => {
+    let resolve!: (v: T) => void;
+    const p = new Promise<T>((r) => { resolve = r; });
+    return { p, resolve };
+  };
+  const T = { source: "builtin" as const, id: "a4-portrait" as const };
+  const loaded = (...maps: [number, string][]) => ({ maps: maps.map(([id, version]) => ({ id, version })), shared: [], removedShared: [], sharedKept: 0, skipped: [], skippedImages: 0 });
+
+  it("one write on the named map's token, behind that map's writes; the reply's tokens are this client's own, the parts' too", async () => {
+    const f = fakeClient();
+    const w = new EditorWrites(f.client);
+    w.versions.seed("sheet", 3, "10");
+    w.versions.seed("sheet", 5, "50");
+    const held = deferred<{ version: string }>();
+    const save = w.writeRow("sheet", 3, () => held.p);
+    const load = w.collect(() => w.loadTemplateOnMap({ template: T, map: 3, mode: "add" }, [5]));
+    for (let i = 0; i < 10; i++) await Promise.resolve();
+    // A gesture's save is still in flight: the load is built on what it stores, so it waits and goes on its token.
+    expect(f.calls).toEqual([]);
+    held.resolve({ version: "11" });
+    await save;
+    f.ok(loaded([3, "12"], [5, "51"]));
+    const { value, rows } = await load;
+    expect(f.calls).toEqual([{ proc: "loadTemplate", input: { template: T, target: { map: 3, mapBaseVersion: "11" }, mode: "add" } }]);
+    expect(value.maps).toHaveLength(2);
+    expect(rows).toEqual([{ kind: "sheet", id: 3, version: "12" }, { kind: "sheet", id: 5, version: "51" }]);
+    expect(w.stillMine("sheet", 3, "10")).toBe(true);
+    expect(w.stillMine("sheet", 5, "50")).toBe(true);
+    expect(w.versions.get("sheet", 5)).toBe("51");
+  });
+
+  it("changePaper is sent only when asked for", async () => {
+    const f = fakeClient();
+    const w = new EditorWrites(f.client);
+    w.versions.seed("sheet", 3, "10");
+    f.ok(loaded([3, "11"]));
+    await w.loadTemplateOnMap({ template: T, map: 3, mode: "replace", changePaper: true }, []);
+    expect(f.calls[0].input).toEqual({ template: T, target: { map: 3, mapBaseVersion: "10" }, mode: "replace", changePaper: true });
+  });
+
+  it("a save of a part asked for while the load is in flight waits for it and goes on the load's token", async () => {
+    const f = fakeClient();
+    const w = new EditorWrites(f.client);
+    w.versions.seed("sheet", 3, "10");
+    w.versions.seed("sheet", 5, "50");
+    const held = deferred<unknown>();
+    f.ok(held.p);
+    const load = w.loadTemplateOnMap({ template: T, map: 5, mode: "add" }, [3]);
+    for (let i = 0; i < 10 && f.calls.length === 0; i++) await Promise.resolve();
+    expect(f.calls.map((c) => c.proc)).toEqual(["loadTemplate"]);
+    let sentOn: string | undefined;
+    const save = w.writeRow("sheet", 3, async (baseVersion) => { sentOn = baseVersion; return { version: "12" }; });
+    for (let i = 0; i < 10; i++) await Promise.resolve();
+    expect(sentOn).toBeUndefined();
+    held.resolve(loaded([5, "51"], [3, "11"]));
+    await load;
+    await save;
+    expect(sentOn).toBe("11");
+  });
+
+  it("a stale token of the named map is a refresh of it: never re-sent, nothing noted", async () => {
+    const f = fakeClient();
+    const w = new EditorWrites(f.client);
+    w.versions.seed("sheet", 3, "10");
+    w.versions.seed("sheet", 5, "50");
+    f.fail(conflictError({ kind: "sheet", id: 3, version: "19", current: null, differing: null }));
+    const refused = await w.loadTemplateOnMap({ template: T, map: 3, mode: "add" }, [5]).catch((e: unknown) => e);
+    expect(refused).toBeInstanceOf(EditorConflict);
+    expect(refused).toMatchObject({ kind: "sheet", id: 3, decision: { kind: "refresh" } });
+    expect(f.calls).toHaveLength(1);
+    expect(w.versions.get("sheet", 3)).toBe("19");
+    expect(w.versions.get("sheet", 5)).toBe("50");
+  });
+
+  it("a load built on a refused gesture is refused too (since), one built on an own write goes on its result", async () => {
+    const f = fakeClient();
+    const w = new EditorWrites(f.client);
+    w.versions.seed("sheet", 3, "10");
+    await w.writeRow("sheet", 3, async () => ({ version: "11" }));
+    f.ok(loaded([3, "12"]));
+    await w.loadTemplateOnMap({ template: T, map: 3, mode: "add" }, [], "10");
+    expect(f.calls[0].input).toMatchObject({ target: { map: 3, mapBaseVersion: "11" } });
+    // Somebody else wrote the map and a read seeded that token: the page was built on 12, so the load goes on 12 and the server refuses it.
+    w.versions.seed("sheet", 3, "20");
+    f.ok(loaded([3, "21"]));
+    await w.loadTemplateOnMap({ template: T, map: 3, mode: "add" }, [], "12");
+    expect(f.calls[1].input).toMatchObject({ target: { map: 3, mapBaseVersion: "12" } });
+  });
+
+  it("the maps a load wrote together are tied: a dropped undo step of one takes the others' with it; a map loaded alone is tied to nothing", async () => {
+    const f = fakeClient();
+    const w = new EditorWrites(f.client);
+    f.ok(loaded([3, "11"], [5, "51"]));
+    await w.loadTemplateOnMap({ template: T, map: 3, mode: "add" }, [5]);
+    f.ok(loaded([8, "81"]));
+    await w.loadTemplateOnMap({ template: T, map: 8, mode: "add" }, []);
+    expect(w.tiedRows("sheet", 5)).toEqual([{ kind: "sheet", id: 3 }]);
+    expect(w.tiedRows("sheet", 3)).toEqual([{ kind: "sheet", id: 5 }]);
+    expect(w.tiedRows("sheet", 8)).toEqual([]);
+  });
+
+  it("a load's tie and a share's tie join: a row shared on one map of a load is tied to the load's other map", async () => {
+    const f = fakeClient();
+    const w = new EditorWrites(f.client);
+    const scope = { courses: "all" as const };
+    w.versions.seed("sheet", 3, "10");
+    f.ok({ object: { id: 7, version: "40", z: 1, paper: "A4-portrait", scope, object: { id: "o" } }, map: { id: 3, version: "11" } });
+    await w.sharePageObject({ map: 3, objectId: "o", scope });
+    f.ok(loaded([3, "12"], [5, "51"]));
+    await w.loadTemplateOnMap({ template: T, map: 3, mode: "add" }, [5]);
+    const rows = (l: { kind: string; id: number }[]) => l.map((r) => `${r.kind}:${r.id}`).sort();
+    expect(rows(w.tiedRows("sheet", 5))).toEqual(["pageObject:7", "sheet:3"]);
+    expect(rows(w.tiedRows("pageObject", 7))).toEqual(["sheet:3", "sheet:5"]);
+  });
+
+  it("a part's token read just before the send is the one the reply is linked from: what another setter wrote to the part before it is not this client's own (D6)", async () => {
+    const f = fakeClient();
+    const w = new EditorWrites(f.client);
+    w.versions.seed("sheet", 3, "10");
+    w.versions.seed("sheet", 5, "50");
+    f.ok(loaded([3, "11"], [5, "53"], [9, "91"]));
+    // The list read in `before` answers a newer token of the part (somebody else's write) and a part the summary did not name.
+    await w.loadTemplateOnMap({ template: T, map: 3, mode: "add" }, [5], undefined, async () => {
+      w.versions.seed("sheet", 5, "52");
+      w.versions.seed("sheet", 9, "90");
+    });
+    expect(w.stillMine("sheet", 5, "52")).toBe(true);
+    // An older undo step of the part, taken on 50: the part was changed elsewhere since, so the step is skipped.
+    expect(w.stillMine("sheet", 5, "50")).toBe(false);
+    expect(w.stillMine("sheet", 9, "90")).toBe(true);
+    expect(w.versions.get("sheet", 9)).toBe("91");
+  });
+
+  it("sent again inside a redo: on the token this client's undo left on the map; a map changed elsewhere since skips the step", async () => {
+    const f = fakeClient();
+    const w = new EditorWrites(f.client);
+    w.versions.seed("sheet", 3, "10");
+    f.ok(loaded([3, "11"]));
+    const first = await w.collect(() => w.loadTemplateOnMap({ template: T, map: 3, mode: "add" }, []));
+    const undone = await w.guarded(first.rows, () => w.writeRow("sheet", 3, async () => ({ version: "12" })));
+    f.ok(loaded([3, "13"]));
+    const redone = await w.guarded(undone, () => w.loadTemplateOnMap({ template: T, map: 3, mode: "add" }, []));
+    expect(f.calls[1].input).toMatchObject({ target: { map: 3, mapBaseVersion: "12" } });
+    expect(redone).toEqual([{ kind: "sheet", id: 3, version: "13" }]);
+    // The server refuses the next one as stale (a write the client has not read yet): inside a step that is a skip, not a refresh.
+    f.fail(conflictError({ kind: "sheet", id: 3, version: "20", current: null, differing: null }));
+    await expect(w.guarded(redone, () => w.loadTemplateOnMap({ template: T, map: 3, mode: "add" }, []))).rejects.toBeInstanceOf(UndoSkipped);
+  });
+
+  it("what runs before the send runs inside the maps' queues, after the writes ahead of it", async () => {
+    const f = fakeClient();
+    const w = new EditorWrites(f.client);
+    w.versions.seed("sheet", 3, "10");
+    const order: string[] = [];
+    const held = deferred<{ version: string }>();
+    const save = w.writeRow("sheet", 3, async () => { order.push("save"); return held.p; });
+    f.ok(loaded([3, "12"]));
+    const load = w.loadTemplateOnMap({ template: T, map: 3, mode: "add" }, [], undefined, async () => { order.push("before"); });
+    for (let i = 0; i < 10; i++) await Promise.resolve();
+    expect(order).toEqual(["save"]);
+    held.resolve({ version: "11" });
+    await save;
+    await load;
+    expect(order).toEqual(["save", "before"]);
+    expect(f.calls[0].input).toMatchObject({ target: { map: 3, mapBaseVersion: "11" } });
+  });
+
+  it("any other refusal is the caller's to show, and no token moves", async () => {
+    const f = fakeClient();
+    const w = new EditorWrites(f.client);
+    w.versions.seed("sheet", 3, "10");
+    f.fail(new Error("The template is for A4-landscape"));
+    await expect(w.loadTemplateOnMap({ template: T, map: 3, mode: "add" }, [])).rejects.toThrow("A4-landscape");
+    expect(w.versions.get("sheet", 3)).toBe("10");
   });
 });

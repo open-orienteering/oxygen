@@ -261,6 +261,22 @@ export function layoutOnPaper<L extends Pick<CourseMapLayout, "paper" | "orienta
 }
 
 /**
+ * The same layout of a course's other parts (Q10; docs/course-layout.md §9 "Loading a template"): the maps a
+ * load onto `named` writes beside it. `course`: the course's own maps (kind `course`, no class), every part's.
+ * Of each other part, the map at the named map's place among its own part's maps, by sort order and then seq: a
+ * second layout of a part is another map of that part, and nothing else links the parts' layouts. A part with
+ * fewer layouts than that place is left out; a map that is not one of the rows has no parts. One rule for
+ * `layout.loadTemplate` and for the editor, which says which maps a load will write before it is sent (K9a).
+ */
+export function sameLayoutOfParts<R extends { seq: number; sectionIndex: number; sortOrder: number }>(course: readonly R[], named: { seq: number; sectionIndex: number }): R[] {
+  const ordered = [...course].sort((a, b) => a.sortOrder - b.sortOrder || a.seq - b.seq);
+  const ofPart = (index: number) => ordered.filter((r) => r.sectionIndex === index);
+  const place = ofPart(named.sectionIndex).findIndex((r) => r.seq === named.seq);
+  if (place < 0) return [];
+  return [...new Set(ordered.map((r) => r.sectionIndex))].filter((index) => index !== named.sectionIndex).flatMap((index) => ofPart(index)[place] ?? []);
+}
+
+/**
  * A map's page as a template (K8b; docs/course-layout.md §9 "Saving a map as a template"): the paper, the
  * frame, the margin, the block's spot and cell size, and the objects the map draws, in the order it draws them:
  * the shared page objects, then its own (Q11). On a legacy row the template's objects are drawn *under* the

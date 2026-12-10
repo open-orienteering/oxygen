@@ -154,6 +154,8 @@ describe("isPersistableQuery (WEB-02)", () => {
     expect(isPersistableQuery(q(["runner", "findByCard"]))).toBe(false);
     expect(isPersistableQuery(q(["cardReadout", "readout"]))).toBe(false);
     expect(isPersistableQuery(q(["race", "finishReceipt"]))).toBe(false);
+    // The club's template library is no event's data (K9a): read when a gallery opens, never restored.
+    expect(isPersistableQuery(q(["clubTemplate", "list"]))).toBe(false);
   });
   it("persists the station data and the owner marker, successful ones only", () => {
     expect(isPersistableQuery(q(["runner", "list"]))).toBe(true);

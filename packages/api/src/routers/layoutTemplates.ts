@@ -23,6 +23,7 @@ import {
   pageTemplateOfSheet,
   pageTemplatePaperKey,
   paperKeyOf,
+  sameLayoutOfParts,
   sharedObjectsOfMapRow,
   templateRefSchema,
 } from "@oxygen/shared";
@@ -191,19 +192,16 @@ export const layoutTemplateProcedures = {
 
         if ("map" in target) {
           const named = await findMap(tx, eventId, target.map);
-          // The same layout of the course's other parts (Q10): of each other section, the row at the named row's
-          // place among its own section's rows. A second layout of a part is another row of that section.
+          // The same layout of the course's other parts (Q10; `sameLayoutOfParts`, the rule the editor shows the
+          // maps of before it sends a load).
           const course =
             named.kind === "course" && named.courseId && !isFrozenMapRow(named)
               ? await tx.courseMap.findMany({
                   where: { eventId, kind: "course", courseId: named.courseId, classId: null },
-                  select: { seq: true, sectionIndex: true },
-                  orderBy: [{ sortOrder: "asc" }, { seq: "asc" }],
+                  select: { seq: true, sectionIndex: true, sortOrder: true },
                 })
               : [];
-          const ofSection = (index: number) => course.filter((r) => r.sectionIndex === index);
-          const place = ofSection(named.sectionIndex).findIndex((r) => r.seq === named.seq);
-          const parts = [...new Set(course.map((r) => r.sectionIndex))].filter((index) => index !== named.sectionIndex).flatMap((index) => ofSection(index)[place] ?? []);
+          const parts = sameLayoutOfParts(course, named);
           // Locked in seq order, so two loads onto the parts of one course cannot lock them crosswise.
           const rows: MapRow[] = [];
           for (const seq of [named.seq, ...parts.map((r) => r.seq)].sort((a, b) => a - b)) {

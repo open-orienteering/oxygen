@@ -44,13 +44,20 @@ function isUserKey(key: readonly unknown[]): boolean {
  */
 const PER_CARD_PATHS = new Set(["runner.findByCard", "cardReadout.readout", "race.finishReceipt"]);
 
+/**
+ * The club's page templates (K9a, docs/course-layout.md §9): the list answers every template whole, for the gallery
+ * that is open. It is the club's, not an event's, so it stays out of every event's blob: read when a gallery opens.
+ */
+const CLUB_LIBRARY_PATHS = new Set(["clubTemplate.list"]);
+
 function queryPath(key: readonly unknown[]): string {
   return Array.isArray(key[0]) ? (key[0] as string[]).join(".") : "";
 }
 
 /** A query that goes into the persisted per-event blob. */
 export function isPersistableQuery(q: { queryKey: readonly unknown[]; state: { status: string } }): boolean {
-  return q.state.status === "success" && !PER_CARD_PATHS.has(queryPath(q.queryKey));
+  const path = queryPath(q.queryKey);
+  return q.state.status === "success" && !PER_CARD_PATHS.has(path) && !CLUB_LIBRARY_PATHS.has(path);
 }
 
 const isMarker = (key: readonly unknown[]) => JSON.stringify(key) === JSON.stringify(CACHE_OWNER_KEY);

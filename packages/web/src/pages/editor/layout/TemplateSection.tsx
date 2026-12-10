@@ -1,0 +1,199 @@
+/**
+ * Layout mode's **Template** section and its gallery (docs/course-layout.md §9 "In Layout mode"; slice K row K9a).
+ *
+ * - `TemplateSection`: the panel's second section on a map a setter may edit: *Load template* and, after a load,
+ *   what it did.
+ * - `TemplateGallery`: the club's templates as cards, in the panel (nothing floats: the gallery takes the panel's
+ *   place while it is open). A picked card is previewed on the page; *Use on <map>* loads it. Add or Replace is
+ *   asked only when the maps to be written hold objects of their own (Q5); a load that changes a map's paper is
+ *   confirmed by a second click on the same button (Q2).
+ *
+ * Both are views: what is listed, what a load will write and what it did are `useTemplateLoad`'s.
+ */
+
+import type { ReactNode, Ref } from "react";
+import { useTranslation } from "react-i18next";
+import type { ClubTemplateItem, TemplateRef } from "@oxygen/shared";
+import { TemplateCard } from "../../../components/TemplateCard";
+import { InspectorSection } from "../Inspector";
+import { refKey, sameRef, type GalleryGroups, type LoadSummary } from "./templates";
+import { paperLabel, templateName } from "./template-names";
+
+type T = ReturnType<typeof useTranslation<"editor">>["t"];
+
+/** What a load did, as the section says it after the gallery has closed. */
+export interface LoadResult {
+  name: string;
+  /** How many maps were written. */
+  maps: number;
+  skipped: { id: number; name: string; reason: "paper" | "noLayout" | "unreadable" }[];
+  skippedImages: number;
+  sharedKept: number;
+}
+
+function Counts({ sharedKept, skippedImages, t }: { sharedKept: number; skippedImages: number; t: T }) {
+  return (
+    <>
+      {sharedKept > 0 && <span className="block" data-testid="editor-layout-template-shared-kept" data-count={sharedKept}>{t("layoutTemplateSharedKept", { count: sharedKept })}</span>}
+      {skippedImages > 0 && <span className="block text-amber-700" data-testid="editor-layout-template-skipped-images" data-count={skippedImages}>{t("layoutTemplateSkippedImages", { count: skippedImages })}</span>}
+    </>
+  );
+}
+
+export function TemplateSection({ onOpen, result: r, openerRef }: { onOpen: () => void; result: LoadResult | null; openerRef?: Ref<HTMLButtonElement> }) {
+  const { t } = useTranslation("editor");
+  return (
+    <InspectorSection title={t("layoutTemplate")} testId="editor-layout-template" info={<p>{t("layoutTemplateInfo")}</p>}>
+      <div className="px-2.5 pb-2 space-y-1.5">
+        <button type="button" ref={openerRef} data-testid="editor-layout-load-template" onClick={onOpen} className="block text-left text-[11px] text-purple-700 hover:underline cursor-pointer">
+          {t("layoutLoadTemplate")}
+        </button>
+        {r && (
+          <p data-testid="editor-layout-template-result" role="status" data-maps={r.maps} data-skipped={r.skipped.map((s) => `${s.id}:${s.reason}`).join(",")}
+            data-skipped-images={r.skippedImages} data-shared-kept={r.sharedKept} className="text-[11px] text-slate-500">
+            {t("layoutTemplateResult", { count: r.maps, name: r.name })}
+            {r.skipped.map((s) => <span key={s.id} className="block text-amber-700">{t(`layoutTemplateSkipped_${s.reason}`, { name: s.name })}</span>)}
+            <Counts sharedKept={r.sharedKept} skippedImages={r.skippedImages} t={t} />
+          </p>
+        )}
+      </div>
+    </InspectorSection>
+  );
+}
+
+/** Which of the gallery's buttons a click has armed: a load that changes a map's paper goes on the second click. */
+export type ArmedButton = "use" | "add" | "replace";
+
+export function TemplateGallery({ closeRef, ...p }: {
+  /** `clubTemplate.list` as the gallery groups it; null while it is read. */
+  groups: GalleryGroups | null;
+  failed: boolean;
+  /** The page's paper key: the first group's heading. */
+  pagePaper: string;
+  /** On a venue box: only the built-ins are listed, and a load needs the cloud. */
+  venue: boolean;
+  otherOpen: boolean;
+  onOther: () => void;
+  picked: TemplateRef | null;
+  onPick: (item: ClubTemplateItem) => void;
+  /** The picked template and what loading it will do; null with nothing picked. */
+  pickedItem: ClubTemplateItem | null;
+  summary: LoadSummary | null;
+  /** The shown map's name: the button says where the template goes. */
+  mapName: string;
+  /** Add or Replace is being asked. */
+  asking: boolean;
+  armed: ArmedButton | null;
+  busy: boolean;
+  closeRef?: Ref<HTMLButtonElement>;
+  /** `again`: the click is the second (or later) of a multi-click, which never confirms a change of paper. */
+  onUse: (button: ArmedButton, again: boolean) => void;
+  /** The pointer or the focus is on *Replace* (the page previews it), or has left it. */
+  onReplaceHover: (on: boolean) => void;
+  onClose: () => void;
+  imageUrl: (graphicId: number) => string | null;
+}) {
+  const { t } = useTranslation("editor");
+  const g = p.groups;
+  const card = (item: ClubTemplateItem, withPaper: boolean) => {
+    const on = sameRef(p.picked, item.ref);
+    const name = templateName(item, t);
+    return (
+      <li key={refKey(item.ref)}>
+        <button type="button" data-testid="editor-layout-template-card" data-ref={refKey(item.ref)} data-paper={item.paper} aria-pressed={on} disabled={p.busy}
+          onClick={() => p.onPick(item)} title={name}
+          className={`w-full rounded border p-1 text-left cursor-pointer disabled:opacity-50 ${on ? "border-purple-400 bg-purple-50" : "border-slate-200 hover:border-slate-300"}`}>
+          <span className="flex h-24 items-center justify-center bg-slate-100">
+            <TemplateCard template={item.template} imageUrl={p.imageUrl} className="max-h-full max-w-full shadow-sm" />
+          </span>
+          <span className="mt-1 block truncate text-[11px] text-slate-700">{name}</span>
+          {withPaper && <span className="block truncate text-[10px] text-slate-400">{paperLabel(item.paper, t)}</span>}
+        </button>
+      </li>
+    );
+  };
+  const cards = (items: readonly ClubTemplateItem[], withPaper: boolean, testId: string): ReactNode =>
+    items.length > 0 && <ul data-testid={testId} className="grid grid-cols-2 gap-1.5">{items.map((i) => card(i, withPaper))}</ul>;
+  const heading = (text: string) => <h4 className="text-[10px] uppercase tracking-wide text-slate-400">{text}</h4>;
+  const s = p.summary;
+  const item = p.pickedItem;
+  const confirmText = (b: ArmedButton, plain: string, confirm: string) => (p.armed === b ? confirm : plain);
+  const button = (b: ArmedButton, testId: string, plain: string, confirm: string, replace = false) => (
+    <button type="button" data-testid={testId} data-armed={p.armed === b ? "true" : "false"} disabled={p.busy} onClick={(e) => p.onUse(b, e.detail > 1)}
+      onKeyDown={(e) => { if (e.repeat && (e.key === "Enter" || e.key === " ")) e.preventDefault(); }}
+      {...(replace ? { onPointerEnter: () => p.onReplaceHover(true), onPointerLeave: () => p.onReplaceHover(false), onFocus: () => p.onReplaceHover(true), onBlur: () => p.onReplaceHover(false) } : {})}
+      className={`rounded border px-2 py-0.5 text-[11px] cursor-pointer disabled:opacity-50 ${p.armed === b ? "border-amber-500 bg-amber-50 text-amber-800" : "border-purple-300 text-purple-700 hover:bg-purple-50"}`}>
+      {confirmText(b, plain, confirm)}
+    </button>
+  );
+  return (
+    <InspectorSection title={t("layoutTemplates")} testId="editor-layout-templates" info={<><p>{t("layoutTemplatesInfo")}</p><p>{t("layoutTemplatesInfoShared")}</p></>}>
+      <div className="px-2.5 pb-2 space-y-2">
+        <button type="button" ref={closeRef} data-testid="editor-layout-templates-close" onClick={p.onClose} disabled={p.busy} className="block text-left text-[11px] text-slate-500 hover:underline cursor-pointer disabled:opacity-50">
+          {t("layoutTemplatesClose")}
+        </button>
+        {p.venue && <p data-testid="editor-layout-templates-venue" className="text-[11px] text-slate-500">{t("layoutTemplatesVenue")}</p>}
+        {/* The picked template: what using it will do, and the buttons. Above the lists, so that it is in view whatever card was picked. */}
+        {item && s && (
+          <div data-testid="editor-layout-template-apply" className="rounded border border-purple-200 bg-purple-50/40 p-1.5 space-y-1">
+            <p className="truncate text-[11px] font-medium text-slate-700">{templateName(item, t)} · {paperLabel(item.paper, t)}</p>
+            <p data-testid="editor-layout-template-summary" data-writes={s.writes.map((w) => w.seq).join(",")} data-left={s.left.map((l) => l.part).join(",")}
+              data-changes-paper={String(s.changesPaper)} data-shared-kept={s.sharedKept} data-skipped-images={s.skippedImages} className="text-[11px] text-slate-500">
+              {s.writes.length > 1 && <span className="block">{t("layoutTemplateWrites", { maps: s.writes.map((w) => w.name).join(", ") })}</span>}
+              {s.left.length > 0 && (
+                <span className="block" data-testid="editor-layout-template-left">
+                  {t("layoutTemplateLeft", { parts: s.left.map((l) => (l.name === null ? t("layoutTemplatePart", { n: l.part + 1 }) : l.name)).join(", ") })}
+                </span>
+              )}
+              {s.changesPaper && (
+                <span className="block text-amber-700" data-testid="editor-layout-template-paper-change">
+                  {t("layoutTemplatePaperChange", { maps: s.writes.filter((w) => w.leavesPaper).map((w) => `${w.name} (${paperLabel(w.paper, t)})`).join(", "), paper: paperLabel(item.paper, t) })}
+                </span>
+              )}
+              <Counts sharedKept={s.sharedKept} skippedImages={s.skippedImages} t={t} />
+            </p>
+            {!p.asking && button("use", "editor-layout-template-use-map", t("layoutTemplateUse", { name: p.mapName }), t("layoutTemplateUseConfirm"))}
+            {p.asking && (
+              <div data-testid="editor-layout-template-ask" className="space-y-1">
+                <p className="text-[11px] text-slate-600">{t("layoutTemplateAsk", { count: s.writes.reduce((n, w) => n + w.objects, 0) })}</p>
+                <div className="flex flex-wrap gap-1.5">
+                  {button("add", "editor-layout-template-add", t("layoutTemplateAdd"), t("layoutTemplateAddConfirm"))}
+                  {button("replace", "editor-layout-template-replace", t("layoutTemplateReplace"), t("layoutTemplateReplaceConfirm"), true)}
+                </div>
+              </div>
+            )}
+          </div>
+        )}
+        {!g && !p.failed && <p data-testid="editor-layout-templates-loading" className="text-[11px] text-slate-400">{t("layoutTemplatesLoading")}</p>}
+        {p.failed && <p data-testid="editor-layout-templates-failed" role="alert" className="text-[11px] text-red-700">{t("layoutTemplatesFailed")}</p>}
+        {g && (
+          <>
+            <div data-testid="editor-layout-templates-here" data-paper={p.pagePaper} className="space-y-1">
+              {heading(t("layoutTemplatesHere", { paper: paperLabel(p.pagePaper, t) }))}
+              {g.here.club.length + g.here.builtin.length === 0 && <p className="text-[11px] text-slate-400">{t("layoutTemplatesNoneHere")}</p>}
+              {cards(g.here.club, false, "editor-layout-templates-club")}
+              {g.here.builtin.length > 0 && heading(t("layoutTemplatesOxygen"))}
+              {cards(g.here.builtin, false, "editor-layout-templates-builtin")}
+            </div>
+            {g.otherCount > 0 && (
+              <div className="space-y-1">
+                <button type="button" data-testid="editor-layout-templates-other" data-count={g.otherCount} aria-expanded={p.otherOpen} onClick={p.onOther}
+                  className="flex w-full items-center gap-1 text-left text-[11px] text-slate-600 hover:underline cursor-pointer">
+                  <span className="text-slate-400">{p.otherOpen ? "▾" : "▸"}</span>
+                  {t("layoutTemplatesOther", { count: g.otherCount })}
+                </button>
+                {p.otherOpen && (
+                  <div data-testid="editor-layout-templates-other-list" className="space-y-1">
+                    {cards(g.other.club, true, "editor-layout-templates-other-club")}
+                    {g.other.builtin.length > 0 && heading(t("layoutTemplatesOxygen"))}
+                    {cards(g.other.builtin, true, "editor-layout-templates-other-builtin")}
+                  </div>
+                )}
+              </div>
+            )}
+          </>
+        )}
+      </div>
+    </InspectorSection>
+  );
+}
