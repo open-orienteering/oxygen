@@ -619,15 +619,20 @@ token as a decimal string.
   class's map, a setter map of one course) and on a legacy map without
   a template are `PRECONDITION_FAILED`; an unknown map or object is
   `NOT_FOUND`.
+- `create`, `share` and `moveToPaper` on a map whose stored values do
+  not read are `PRECONDITION_FAILED` (it has no paper; K7c, they threw
+  before).
 - `moveToPaper` (K7c) on a map that never draws shared objects and on
   a legacy map without a template is `PRECONDITION_FAILED` too, as is a
   named object that is not left on another paper for the map (the
   message names the object and why: on the map's paper already, not
   drawn with the map, or the map that still draws it); an id named twice
   is `BAD_REQUEST` (also for `moveBack`, whose `paper` must be a paper
-  key). A stale `baseVersion` of any named row is that row's `CONFLICT`
+  key of at most 40 characters and which checks nothing else: it is the
+  undo). A stale `baseVersion` of any named row is that row's `CONFLICT`
   and nothing is written. The map row is locked first, then the named
-  rows in ascending seq, each read under its lock.
+  rows in ascending seq by one statement, read under their locks. Both
+  run in a transaction of up to 60 s and answer `TIMEOUT` past it.
 - `share` of an object of a legacy row's template is
   `PRECONDITION_FAILED` (the object is the template's); an `objectId`
   the map does not have is `NOT_FOUND`. `unshare` onto a map that does

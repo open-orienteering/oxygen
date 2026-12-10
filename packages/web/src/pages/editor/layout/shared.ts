@@ -18,8 +18,9 @@ export interface SharedOverlay {
   /** Rows this client removed. */
   removed: ReadonlySet<number>;
   /**
-   * Rows this client made (an undone delete): the page they were made on and when (ms). Shown there until a read
-   * taken after that has answered: that read has the row, or somebody deleted it since.
+   * Rows this client made (an undone delete) or moved to a page's paper (K7c): the page that was on and when
+   * (ms). Shown there until a read taken after that has answered: that read has the row, or somebody deleted it
+   * (or moved it away) since.
    */
   added: ReadonlyMap<number, { page: string; at: number }>;
 }

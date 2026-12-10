@@ -148,7 +148,7 @@ export interface StoredPageObject {
   seq: number;
   object: CourseMapObject;
   scope: PageObjectScope<string>;
-  /** `paperKeyOf` of the paper it was placed on. */
+  /** `paperKeyOf` of the paper it is on: the one it was placed on, until `pageObject.moveToPaper` moves it (K7c). */
   paper: string;
   z: number;
   version: bigint;

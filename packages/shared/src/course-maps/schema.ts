@@ -339,7 +339,7 @@ export function pageObjectScopeSchemaOf<S extends z.ZodType<string | number>>(id
 export type PageObjectScope<Id = number> = { courses: "all" | Id[]; allControls?: true; setter?: true };
 
 /**
- * The paper a shared page object was placed on (`page_objects.paper`): size and orientation, a custom size in
+ * The paper a shared page object is on (`page_objects.paper`: the one it was placed on, or moved to, K7c): size and orientation, a custom size in
  * whole millimetres (`A4-portrait`, `custom210x297-portrait`). A map draws a shared object only when its own
  * key is the same ("same paper only", user 2026-12-07). `templateAutoKey` is this key plus the scale.
  */

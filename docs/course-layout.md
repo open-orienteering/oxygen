@@ -390,7 +390,7 @@ form (`overrides`, `objects`, a print scale alone), and never calls
     (§4). This is the row's own choice (decision log, K7a); frame
     handles stay Pending.
 - **Shared objects on another paper** (research 11 §7 Q12). A shared
-  page object is drawn on the paper it was placed on (§3), so a map that
+  page object is drawn on the paper it is on (the one it was placed on, §3), so a map that
   changes paper stops drawing the ones in its scope. The Paper section
   says how many (`editor-layout-other-paper`, `data-count`: *n shared
   objects are on another paper and are not drawn on A4 · Landscape*),
@@ -428,8 +428,9 @@ form (`overrides`, `objects`, a print scale alone), and never calls
   the print draw the event's sizes. **It is not an undo entry** and
   leaves the undo stack as it was: an earlier step still goes through
   (a whole-layout save does not write the sizes). On an older map this
-  is its first write (below). Refused (no cloud, a stale token): the
-  error line or the notice, and nothing changes.
+  is its first write (below). The button is disabled while the write is
+  on its way. Refused (no cloud, a stale token): the error line or the
+  notice, and nothing changes.
 - **The map's actions** (`editor-layout-sheet-actions`, `courses.edit`):
   its **name** (`editor-layout-sheet-name`, `courseMap.update
   { id, name, baseVersion }`, one undo entry); **Add a second layout**
@@ -572,7 +573,11 @@ ascending id order), so an edit of one of them asked for meanwhile goes
 on the token the move answered. The move also waits behind the map's
 own writes, because the server reads the map's paper: a paper change
 still in flight is stored first. It sends no token of the map and gets
-none back (the map's row is not written). The tokens of the event's
+none back (the map's row is not written). So when the paper change
+before it was refused (another setter changed the map), the click, or a
+redo, moves the objects to the paper the server has for the map, not
+the one the page showed; the page has read again by then and shows
+that paper. The tokens of the event's
 shared rows are seeded from `pageObject.list` too, since a move names
 rows the shown map's read does not have. One stale token refuses the
 whole move (the refresh notice for that row; inside an undo or a redo
@@ -902,7 +907,8 @@ in each map: moving it moves it on every map that draws it.
 
 - **Where it is drawn**: on the maps its scope names (every course or a
   list of courses, the all-controls map, the event's setter maps) that
-  print on the paper it was placed on: same size and orientation. A
+  print on the paper it is on (the one it was placed on, until it is
+  moved, "Left on another paper" below): same size and orientation. A
   title placed on an A4 portrait map is not on an A3 map of a course in
   its scope.
 - **Never** on a class's map or on a setter map of one course: those
@@ -991,7 +997,7 @@ with* chooses which maps draw an object (K6b, "Drawn with" below).
   change shows them again.
 - **Moved to this paper** (K7c, "Left on another paper" below): the
   rows *Move to this paper* moved are shown from the write's reply, on
-  the page they were moved from, until a read taken after it has
+  the page the move was made on, until a read taken after it has
   answered (as a row this client made). Its undo's reply has them on the
   old paper again, so they leave at once.
 - **Maps stored on a device for offline printing** follow the rule they
@@ -1151,7 +1157,7 @@ transaction (`pageObject.share`, `pageObject.unshare`;
 #### Left on another paper
 
 Row K7c (research `11-layout-model.md` §7 Q12). A shared object is drawn
-on the paper it was placed on, so a map that changes paper stops drawing
+on the paper it is on, so a map that changes paper stops drawing
 the ones in its scope. An object is **left on another paper** for a map
 when (`leftOnAnotherPaper`, `shared/course-maps/sheet-rows.ts`, the one
 rule for the server and the editor):
@@ -1180,22 +1186,34 @@ neither: the move is not a first write. The answer is `{ moved:
 [{ object, from }] }` in draw order, `from` the paper each was on.
 
 - **Checked under lock, all or nothing.** The map's row is locked
-  first and its paper read under the lock, then the named rows in
-  ascending seq, each read under its lock, then the rule above on the
-  event's maps as stored. A named object that is not left behind for
+  first and its paper read under the lock, then the named rows, locked
+  in ascending seq by one statement and read under their locks, then
+  the rule above on the event's maps as stored. The other maps are read
+  and not locked: a paper change of one of them that commits meanwhile
+  gives the result of one of the two orders the two writes could have
+  run in. `layout.loadTemplate` locks the shared rows it replaces in
+  the same order. A named object that is not left behind for
   this map refuses the whole move (`PRECONDITION_FAILED`, naming the
   object and why: it is on the map's paper already, the map does not
   draw it, or the map that still draws it); so does a stale
   `baseVersion` (`CONFLICT`, kind `pageObject`), an unknown map or
-  object (`NOT_FOUND`), a map that never draws shared objects or an
-  older map without a template (`PRECONDITION_FAILED`), and an id named
-  twice (`BAD_REQUEST`). The client names the rows; the server decides.
+  object (`NOT_FOUND`), a map that never draws shared objects, an
+  older map without a template or a map whose stored values do not read
+  (`PRECONDITION_FAILED`: it has no paper; `create` and `share` answer
+  the same since K7c, where they threw), and an id named twice
+  (`BAD_REQUEST`). The client names the rows; the server decides. Both
+  procedures run in a transaction of up to 60 s (a call may name 500
+  rows, one update each); past it the answer is `TIMEOUT` and nothing
+  is kept.
 - **`pageObject.moveBack { objects: [{ id, baseVersion?, paper }] }`**
   is the undo: each row back on the paper given, in one transaction,
-  new tokens, the same answer. The paper is a paper key (`BAD_REQUEST`
-  otherwise). It is the one procedure that takes a paper from the
-  client; `create` and `share` still read it from the map, and `update`
-  cannot change it.
+  new tokens, the same answer. The paper is a paper key of at most 40
+  characters (`BAD_REQUEST` otherwise). It is the one procedure that
+  takes a paper from the client; `create` and `share` still read it
+  from the map, and `update` cannot change it. **Nothing but the key
+  and the tokens is checked**: the rule above is not applied on the way
+  back, so the call puts an object on any paper, off the maps that draw
+  it too, as a caller with the right to edit can also delete it.
 - **In Layout mode**: §2 "Move to this paper". On a venue box both are
   forwarded as every `pageObject.` write and refused without the cloud.
 
@@ -2835,8 +2853,8 @@ the line nor the link.
 | unit (shared) | `packages/shared/src/__tests__/sheet-rows.test.ts` "shared page objects left on another paper (K7c, Q12)" | §3 "Left on another paper": the three conditions; another map in scope on the old paper holds an object, one out of scope does not; a class's map, a course's setter map and a map without a paper never hold one; the two flags; uuids and public ids; a custom paper key |
 | unit (api, web) | `packages/api/src/__tests__/venueForwarder.test.ts`, `map-refresh.test.ts` (K7c); `packages/web/src/lib/editor/__tests__/write-client.test.ts` "shared page objects moved to a map's paper"; `packages/web/src/pages/editor/__tests__/layout-shared.test.ts` "shared objects and the page's paper" | `courseMap.useEventSizes`, `pageObject.moveToPaper` and `moveBack` are cloud-owned and refresh the box's layout rows; §2 "Version tokens" for a move (every row's token in one write, ascending, behind the sheet's writes and in each row's queue, no sheet token, a stale token a refresh of that row, the way back with each row's paper, undo and redo on this client's own chain and skipped once a row changed elsewhere, a row made again moved as the row it is now); §3 "Only the rows on the page's paper" and "Moved to this paper" (shown ahead of the read, gone at once when undone, shown again when redone), the list's rows as this client last wrote them, and which objects *Move to this paper* offers (the shown map at the page's paper, another map in scope, the maps that never hold one, a map that draws no shared objects) |
 | integration | `packages/api/src/__tests__/integration/event-overprint.test.ts` "courseMap.useEventSizes (K7c…)" | §10 "Use the event's sizes": a map's own layout stored without `appearance`, the rest and the frozen columns byte-equal, the job at the event's sizes; an older map made the map's own with the layout it read as less the sizes, its template untouched; Show names of an older setter map carried; the refusals (stale token, old class row, no template, unreadable, unknown, a viewer) with nothing written; a map without sizes of its own, another purple alone included, refused and left a legacy row |
-| integration | `packages/api/src/__tests__/integration/page-objects.test.ts` "pageObject: moveToPaper and moveBack (K7c…)", "moveToPaper waits for a writer on a row…" | §3 "Left on another paper": only `paper` and the token change and the map's row is not written (an older map's neither); the maps on the new paper draw the objects below their own; all or nothing for an object on the map's paper already, out of the map's scope, still drawn on another map, a stale token, an unknown map or object, an id named twice, a map that draws no shared objects; a viewer refused; the round trip with `moveBack` gives the print jobs it started with, a paper that is not a key refused; a move behind another writer's edit of a row reads the row under its lock |
-| E2E | `e2e/overprint-sizes.spec.ts` "Use the event's sizes: …" (two tests); `e2e/course-editor-layout.spec.ts` "K7c: shared objects left on another paper…" (K7c) | §2 "Use the event's sizes": a dismissed confirm writes nothing, an accepted one is one write, the line and the button go, Layout's `data-overprint` and the print job are the event's, an older map becomes the map's own, no undo entry; refused without the cloud (a routed 412) with the line and the sizes kept. §2 "Move to this paper": the count of two and the offer of one after the page is turned, the rows off the page at once; refused without the cloud; one click one `moveToPaper` and no `saveLayout`, the object on the page and in the print where it was, the map's token unchanged, the object another course's map still draws not offered and still printed there; `Ctrl+Z` one `moveBack` and the offer back, a second undoing the paper change, redo twice |
+| integration | `packages/api/src/__tests__/integration/page-objects.test.ts` "pageObject: moveToPaper and moveBack (K7c…)", "moveToPaper waits for a writer on a row…" | §3 "Left on another paper": only `paper` and the token change and the map's row is not written (an older map's neither); the maps on the new paper draw the objects below their own; all or nothing for an object on the map's paper already, out of the map's scope, still drawn on another map, a stale token, an unknown map or object, an id named twice, a map that draws no shared objects, a map whose stored values do not read; 500 rows in one call and back, each with its own token; a viewer refused; the round trip with `moveBack` gives the print jobs it started with, a paper that is not a key, or a longer one than any paper's, refused; a move behind another writer's edit of a row reads the row under its lock |
+| E2E | `e2e/overprint-sizes.spec.ts` "Use the event's sizes: …" (two tests); `e2e/course-editor-layout.spec.ts` "K7c: shared objects left on another paper…" (K7c) | §2 "Use the event's sizes": a dismissed confirm writes nothing, an accepted one is one write, the line and the button go, Layout's `data-overprint` and the print job are the event's, an older map becomes the map's own; no undo entry, and a margin change made before it is undone after it by `Ctrl+Z` with the sizes still the event's; refused without the cloud (a routed 412) with the line and the sizes kept. §2 "Move to this paper": the count of two and the offer of one after the page is turned, the rows off the page at once; refused without the cloud; one click one `moveToPaper` and no `saveLayout`, the object on the page and in the print where it was, the map's token unchanged, the object another course's map still draws not offered and still printed there; `Ctrl+Z` one `moveBack` and the offer back, a second undoing the paper change, redo twice |
 
 ## Pending in this chapter
 
@@ -2853,7 +2871,8 @@ the line nor the link.
 - **A map's own sizes cannot be brought back** (K7c, §10): *Use the event's sizes* is final behind a confirm, since no procedure writes a map's own sizes. Built as recommended; the user's pick between this and an undo with `Ctrl+Z` (a procedure that restores the sizes it dropped) is pending.
 - **The count of shared objects on another paper does not name them** (K7a, K7c; §2): the Paper section says how many, and offers to move the ones no map draws. One that another map still draws on the old paper is changed only from that map, and nothing says which map that is.
 - **What "still drawn on the old paper" does not see** (K7c, §3 "Left on another paper"): the rule reads the event's maps as stored. A class with a stored template of its own (from before K14) that prints its course's older map on the old paper is not counted, so an object can be moved away from that class's print; production holds no such class. And a map of a removed course on the old paper still counts as drawing (it stays listed until it is deleted): an *All courses* object is then not offered, and one whose scope lists the removed course is offered and refused by the server, which names the map (a removed course drops out of a scope on the wire). Delete that map first.
-- **A move is not offered across maps** (K7c): *Move to this paper* moves objects to the shown map's paper only, and only whole (every offered object). To move one of several, narrow the others' *Drawn with* first or undo and place it again.
+- **A move is all of the offered objects, to the shown map's paper** (K7c): one of several cannot be moved alone. An offered object is on no page, so it cannot be selected to be narrowed or deleted either; the route is to undo the paper change (or put a map back on the old paper), change the objects there, and change the paper again.
+- **No browser test for some of K7c's smaller states**: the move button disabled while its write is on its way, the info paragraph of the count, an object left outside the new page after a move (`object_outside_page`), a viewer seeing neither button, and the tokens seeded from `pageObject.list` are covered by the rule's unit tests and the integration tests, not in a browser.
 - **The map frame has no handles** (K7a, §2): it follows the margin and the paper. A frame of another size (a title strip above the map, say) is made by loading a template that has one (K9) or through the API.
 - **A custom paper size cannot be entered** (K7a): the Paper field lists A3, A4 and A5, and a custom size only when the map already has it.
 - **The order of an older map's objects changes at its first write, and nothing says so** (K7a, §2 "An older map"): an object its template drew under a shared object is over it afterwards. Since K7b two server calls are such a first write too: *Recalculate* on an older All controls or setter map, and `layout.autoSheets` adding a part to a course whose part 1 is an older map (Export ▾ runs it), which changes part 1 without the setter having opened it (§6). Maps flattened by the command are lifted instead where every map of the template agrees (§6), so this is for a map edited before the flatten is run: the release note says to run the flatten right after the deploy.

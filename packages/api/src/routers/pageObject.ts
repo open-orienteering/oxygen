@@ -41,6 +41,8 @@ const zSchema = z.number().int().min(-Z_MAX).max(Z_MAX);
 const objectsSchema = z.array(courseMapObjectSchema);
 /** The most objects one move names: the bound of a club template's objects. */
 export const MOVE_MAX = 500;
+/** The longest paper key `moveBack` takes: the longest a layout can give (`custom` with two sizes in whole mm, the longer orientation) with room to spare. */
+const PAPER_KEY_MAX = 40;
 const distinct = (rows: readonly { id: number }[]) => new Set(rows.map((r) => r.id)).size === rows.length;
 const json = (v: unknown) => v as Prisma.InputJsonValue;
 
@@ -90,7 +92,12 @@ function paperOfSharingMap(row: Awaited<ReturnType<typeof findMap>>): string {
     throw new TRPCError({ code: "PRECONDITION_FAILED", message: "A class's map and a setter map of one course do not draw shared page objects" });
   }
   if (row.layout === null && !row.template) throw new TRPCError({ code: "PRECONDITION_FAILED", message: "No map template is assigned" });
-  return paperKeyOf(layoutSourceOfRow(row).template);
+  try {
+    return paperKeyOf(layoutSourceOfRow(row).template);
+  } catch (cause) {
+    // Stored values that do not read (written by a newer image, or by hand): the map has no paper to name.
+    throw new TRPCError({ code: "PRECONDITION_FAILED", message: `The layout of "${row.name}" cannot be read, so it has no paper`, cause });
+  }
 }
 
 /**
@@ -121,10 +128,39 @@ function paperOrNull(row: Awaited<ReturnType<typeof findMap>>): string | null {
   }
 }
 
-/** The named rows in ascending seq, each locked and read under its lock (one lock order for every multi-row write). */
+/** A move of many rows is more statements than Prisma's 5 s default is sure to hold (one update a row, the event's maps read). */
+const MOVE_TX = { timeout: 60_000, maxWait: 10_000 };
+
+/** P2028 (the transaction ran past its time, or waited too long to start) as `TIMEOUT`, as `layout.loadTemplate` answers it. Nothing is kept. */
+function moveTimedOut(error: unknown): never {
+  if (error instanceof Prisma.PrismaClientKnownRequestError && error.code === "P2028") {
+    throw new TRPCError({ code: "TIMEOUT", message: "Moving the objects timed out and was undone; nothing was changed. Try again in a minute.", cause: error });
+  }
+  throw error;
+}
+
+/**
+ * The named rows in ascending seq, locked in that order by one statement and read under their locks (the lock
+ * order of every multi-row page object write: this, the flatten's, `layout.loadTemplate`'s). Checked in the same
+ * order as `lockObject` checks one: a row that is gone or does not parse is `NOT_FOUND`, a stale `baseVersion`
+ * the version `CONFLICT` with the row now.
+ */
 async function lockObjects(db: Db, eventId: bigint, named: ReadonlyArray<{ id: number; baseVersion?: string }>, ids: PageScopeIds): Promise<StoredPageObject[]> {
+  const seqs = named.map((n) => n.id);
+  const locked = await db.$queryRaw<{ id: string }[]>`
+    SELECT "id" FROM "oxygen"."page_objects" WHERE "event_id" = ${eventId} AND "seq" = ANY(${seqs}::int[]) ORDER BY "seq" FOR UPDATE`;
+  const bySeq = new Map((await db.pageObject.findMany({ where: { id: { in: locked.map((r) => r.id) } } })).map((r) => [r.seq, r]));
   const rows: StoredPageObject[] = [];
-  for (const n of [...named].sort((a, b) => a.id - b.id)) rows.push(await lockObject(db, eventId, n.id, ids, n.baseVersion));
+  for (const n of [...named].sort((a, b) => a.id - b.id)) {
+    const row = bySeq.get(n.id);
+    if (!row) throw notFound(n.id);
+    const o = storedPageObjectOf(row);
+    if (n.baseVersion !== undefined && row.version !== BigInt(n.baseVersion)) {
+      throw versionConflict({ kind: "pageObject", id: n.id, version: row.version.toString(), current: o && pageObjectToWire(o, ids), differing: null });
+    }
+    if (!o) throw notFound(n.id);
+    rows.push(o);
+  }
   return rows;
 }
 
@@ -304,20 +340,22 @@ export const pageObjectRouter = router({
           throw new TRPCError({ code: "PRECONDITION_FAILED", message: `Page object ${o.seq} ${why}, so it is not moved` });
         }
         return setPaper(tx, rows, () => paper, ids);
-      });
+      }, MOVE_TX).catch(moveTimedOut);
     }),
 
   /**
    * The undo of `moveToPaper`: each row back on the paper it came from (the key `moveToPaper` answered as
    * `from`), in one transaction, on the rows' tokens. The one write that takes a paper key from a client: no
-   * map need be left on the old paper to name it by. Only `paper` and the token change.
+   * map need be left on the old paper to name it by. Only `paper` and the token change. Nothing else is checked:
+   * the rule of `moveToPaper` does not apply on the way back (the old paper is where the objects were, drawn or
+   * not), so a caller can put an object on any paper key, as it can delete it.
    */
   moveBack: coursesEditProcedure
-    .input(z.object({ objects: z.array(z.object({ id: seqSchema, baseVersion: baseVersionSchema.optional(), paper: paperKeySchema })).min(1).max(MOVE_MAX) }))
+    .input(z.object({ objects: z.array(z.object({ id: seqSchema, baseVersion: baseVersionSchema.optional(), paper: paperKeySchema.max(PAPER_KEY_MAX) })).min(1).max(MOVE_MAX) }))
     .mutation(async ({ ctx, input }): Promise<{ moved: { object: SharedPageObject; from: string }[] }> => {
       if (!distinct(input.objects)) throw new TRPCError({ code: "BAD_REQUEST", message: "A page object is named twice" });
       const ids = await loadPageScopeIds(ctx.db, ctx.event.id);
       const paperOf = new Map(input.objects.map((o) => [o.id, o.paper]));
-      return ctx.db.$transaction(async (tx) => setPaper(tx, await lockObjects(tx, ctx.event.id, input.objects, ids), (o) => paperOf.get(o.seq)!, ids));
+      return ctx.db.$transaction(async (tx) => setPaper(tx, await lockObjects(tx, ctx.event.id, input.objects, ids), (o) => paperOf.get(o.seq)!, ids), MOVE_TX).catch(moveTimedOut);
     }),
 });

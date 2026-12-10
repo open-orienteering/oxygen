@@ -780,7 +780,7 @@
   "layoutOtherPaper_other": "{{count}} shared objects are on another paper and are not drawn on {{paper}}.",
   "layoutMoveShared_one": "Move {{count}} object to this paper",
   "layoutMoveShared_other": "Move {{count}} objects to this paper",
-  "layoutMoveSharedInfo": "A shared object is drawn only on maps of the paper it was made on. When no map is left on that paper, it can be moved to this map's paper: it keeps its place on the page, measured from the top left corner. Ctrl+Z moves it back.",
+  "layoutMoveSharedInfo": "A shared object is drawn only on maps of the paper it was made on. When no map draws it there any more, it can be moved to this map's paper: it keeps its place on the page, measured from the top left corner. Ctrl+Z moves it back.",
   "layoutBlockInfo": "The control description printed on the page. Drag it on the page to move it.",
   "layoutOnPageInfo": "The objects on this page, and anything on it that needs a look before printing.",
   "layoutGraphics": "Graphics"

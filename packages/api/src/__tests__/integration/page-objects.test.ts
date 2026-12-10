@@ -800,6 +800,14 @@ describe("pageObject: moveToPaper and moveBack (K7c; course-layout.md §3 \"Left
     await ctx.db.courseMap.updateMany({ where: { eventId: ctx.eventId, seq: sheet.blue }, data: { templateId: null } });
     await expect(move(left.id)).rejects.toMatchObject({ code: "PRECONDITION_FAILED" });
     await onPaper(sheet.blue, "A3");
+    // A map whose stored values do not read has no paper to name: a typed refusal, not a server error.
+    const overrides = (await mapOf(sheet.blue)).overrides;
+    await ctx.db.courseMap.updateMany({ where: { eventId: ctx.eventId, seq: sheet.blue }, data: { overrides: { printScale: "wide" } } });
+    try {
+      await expect(move(left.id)).rejects.toMatchObject({ code: "PRECONDITION_FAILED", message: expect.stringContaining("cannot be read") });
+    } finally {
+      await ctx.db.courseMap.updateMany({ where: { eventId: ctx.eventId, seq: sheet.blue }, data: { overrides: overrides as object } });
+    }
     expect(await all()).toBe(was);
 
     // When All controls is on the new paper too, nothing holds the object and it moves; All controls draws it there.
@@ -807,6 +815,26 @@ describe("pageObject: moveToPaper and moveBack (K7c; course-layout.md §3 \"Left
     expect((await move(left.id, held.id)).moved.map((m) => m.object.id)).toEqual([left.id, held.id]);
     expect(await drawnOn(sheet.all)).toEqual(["H"]);
   });
+
+  it("the most objects a call may name (500) move in one call and back, each row with a token of its own", async () => {
+    const first = await caller.pageObject.create({ map: sheet.blue, object: rect("A0"), scope: { courses: [blue.seq] } });
+    const scope = (await rowOf(first.id)).scope as object;
+    await ctx.db.pageObject.createMany({
+      data: Array.from({ length: 499 }, (_, i) => ({ eventId: ctx.eventId, object: JSON.parse(JSON.stringify(rect(`A${i + 1}`))) as object, scope, paper: "A4-portrait", z: i + 1, version: BigInt(i + 1) })),
+    });
+    const seqs = (await ctx.db.pageObject.findMany({ where: { eventId: ctx.eventId }, select: { seq: true } })).map((r) => r.seq);
+    expect(new Set(seqs).size).toBe(500);
+    await onPaper(sheet.blue, "A3");
+    // Named in no order: the rows are locked by seq whatever the call says.
+    const { moved } = await caller.pageObject.moveToPaper({ map: sheet.blue, objects: [...seqs].reverse().map((id) => ({ id })) });
+    expect(moved).toHaveLength(500);
+    expect(new Set(moved.map((m) => m.object.version)).size).toBe(500);
+    expect(await ctx.db.pageObject.count({ where: { eventId: ctx.eventId, paper: "A3-portrait" } })).toBe(500);
+    const back = await caller.pageObject.moveBack({ objects: moved.map((m) => ({ id: m.object.id, baseVersion: m.object.version, paper: m.from })) });
+    expect(back.moved).toHaveLength(500);
+    expect(await ctx.db.pageObject.count({ where: { eventId: ctx.eventId, paper: "A4-portrait" } })).toBe(500);
+    await expect(caller.pageObject.moveToPaper({ map: sheet.blue, objects: [...seqs, 9_999_998].map((id) => ({ id })) })).rejects.toMatchObject({ code: "BAD_REQUEST" });
+  }, 60_000);
 
   it("a viewer cannot move", async () => {
     const a = await caller.pageObject.create({ map: sheet.blue, object: rect("A"), scope: { courses: [blue.seq] } });
@@ -836,8 +864,9 @@ describe("pageObject: moveToPaper and moveBack (K7c; course-layout.md §3 \"Left
     expect(await jobs()).not.toBe(before);
     const undo = moved.map((m) => ({ id: m.object.id, baseVersion: m.object.version, paper: m.from }));
 
-    // Refused whole: a key that is no paper, a row named twice, a stale token.
+    // Refused whole: a key that is no paper (or longer than any paper's), a row named twice, a stale token.
     await expect(caller.pageObject.moveBack({ objects: [{ ...undo[0], paper: "A4" }] })).rejects.toMatchObject({ code: "BAD_REQUEST" });
+    await expect(caller.pageObject.moveBack({ objects: [{ ...undo[0], paper: `custom${"9".repeat(40)}x297-portrait` }] })).rejects.toMatchObject({ code: "BAD_REQUEST" });
     await expect(caller.pageObject.moveBack({ objects: [undo[0], undo[0]] })).rejects.toMatchObject({ code: "BAD_REQUEST" });
     const data = await conflictOf(caller.pageObject.moveBack({ objects: [undo[0], { ...undo[1], baseVersion: a.version }] }));
     expect(data).toMatchObject({ kind: "pageObject", id: undo[1].id, current: moved[1].object });

@@ -20,6 +20,7 @@
  * Every write goes through the page's `run` (pending count, error line, the refresh notice on a stale token).
  */
 
+import { useState } from "react";
 import { useTranslation } from "react-i18next";
 import { trpc } from "../../../lib/trpc";
 import type { VersionBook } from "../../../lib/version-book";
@@ -157,21 +158,28 @@ export function UseEventSizes(p: { sheet: NonNullable<EditorSheet["sheet"]>; wri
   const { t } = useTranslation("editor");
   const refresh = useRefresh();
   const { sheet, writes, client } = p;
+  // Disabled while the write is on its way: a second click would be refused (the map has no sizes of its own then).
+  const [busy, setBusy] = useState(false);
   const drop = async () => {
-    if (!window.confirm(t("layoutUseEventSizesConfirm", { name: sheet.name }))) return;
-    await p.run(async () => {
-      try {
-        await writes.writeRow("sheet", sheet.seq, (baseVersion) => client.courseMap.useEventSizes.mutate({ id: sheet.seq, baseVersion }));
-      } catch (e) {
-        if (e instanceof EditorConflict) void refresh();
-        throw e;
-      }
-      await refresh();
-      return true;
-    });
+    if (busy || !window.confirm(t("layoutUseEventSizesConfirm", { name: sheet.name }))) return;
+    setBusy(true);
+    try {
+      await p.run(async () => {
+        try {
+          await writes.writeRow("sheet", sheet.seq, (baseVersion) => client.courseMap.useEventSizes.mutate({ id: sheet.seq, baseVersion }));
+        } catch (e) {
+          if (e instanceof EditorConflict) void refresh();
+          throw e;
+        }
+        await refresh();
+        return true;
+      });
+    } finally {
+      setBusy(false);
+    }
   };
   return (
-    <button type="button" data-testid="editor-layout-use-event-sizes" onClick={() => void drop()} className={LINK}>
+    <button type="button" data-testid="editor-layout-use-event-sizes" disabled={busy} onClick={() => void drop()} className={LINK}>
       {t("layoutUseEventSizes")}
     </button>
   );

@@ -236,6 +236,14 @@ test.describe("K13: the event's overprint sizes", () => {
       await expect(page.getByTestId("editor-layout-own-sizes-info")).toBeVisible();
       await page.getByTestId("editor-layout-sheet-info").click();
 
+      // An earlier step of the map, to be undone after the action: the margin from 3 to 7 mm.
+      const margin = page.getByTestId("editor-layout-margin");
+      await expect(margin).toHaveValue("3");
+      const widened = waitForTrpc(page, "courseMap.saveLayout");
+      await margin.fill("7");
+      await margin.press("Enter");
+      await widened;
+
       // It asks first: dismissed, nothing is sent and nothing changes.
       const sent: string[] = [];
       page.on("request", (r) => { if (r.method() === "POST") sent.push(...trpcProcedures(r.url())); });
@@ -255,13 +263,21 @@ test.describe("K13: the event's overprint sizes", () => {
       expect((await rowOf(flat)).layout).not.toHaveProperty("appearance");
       expect(sent.filter((p) => p === "courseMap.useEventSizes")).toHaveLength(1);
 
-      // Not an undo step: Ctrl+Z sends no map write and the sizes stay the event's.
+      // Not an undo step, and the step before it still goes through: Ctrl+Z undoes the margin, on the token the
+      // action answered, and the sizes stay the event's (a layout save does not write them).
       const before = sent.length;
       await page.getByTestId("editor-layout-scope").click();
+      const narrowed = waitForTrpc(page, "courseMap.saveLayout");
       await page.keyboard.press("Control+z");
-      await page.waitForTimeout(500);
-      expect(sent.slice(before).filter((p) => p.startsWith("courseMap."))).toEqual([]);
+      await narrowed;
+      await expect(margin).toHaveValue("3");
+      expect(sent.slice(before).filter((p) => p.startsWith("courseMap.") && p !== "courseMap.resolveSheet" && p !== "courseMap.list")).toEqual(["courseMap.saveLayout"]);
+      await expect(page.getByTestId("editor-error")).toHaveCount(0);
+      const after = await rowOf(flat);
+      expect(after.layout).not.toHaveProperty("appearance");
+      expect((after.layout as { printMarginMm?: number }).printMarginMm).toBe(3);
       expect(await printedSizes(page, nameId, flat)).toEqual(EVENT);
+      await expect(line).toHaveCount(0);
 
       // An older map: the same button makes it the map's own layout without the sizes; its older columns stay.
       await open(older);
