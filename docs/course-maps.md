@@ -16,7 +16,9 @@ the same geometry.
   be copied into another event. The old club library: nothing writes it
   since K17a (its procedures are gone), its rows are read as page
   templates until they are converted, and the table goes at the drop
-  (K18, K-drop).
+  (K-drop; which row stops reading it is the user's to pick and not
+  answered, `course-layout.md` Pending "The old club templates' reading
+  rule").
 - **Club page template** — page furniture in `club_page_templates` (slice K,
   row K8a): a paper with objects and, optionally, the block's spot, the frame
   and the margin; no scale and no overprint sizes
@@ -559,13 +561,14 @@ Event-scoped tRPC routers:
   setter sheet's `setter { index, controls }`, the
   template's key, `resolved` — document and window — and `validation`;
   the overlay itself is `resolveSheet`'s), get, create, update, delete,
-  reorder, `saveLayout` (the sheet only: window centre, print scale,
-  block, its own objects; it never writes the template; two forms,
-  "`saveLayout` and `update` by the row's form" below);
-  `resolveSheet` (a sheet, or a template previewed with a course or
-  alone, as the composer draws it: the read of the editor's Layout mode,
-  `course-layout.md` §1, §6; the `{ classSeq }` form went with K14; the
-  web asks the sheet form only since K7a, and its `sheet` also says
+  reorder, `saveLayout` (the map's whole layout and its window centre;
+  it never writes a template; one input since K17a, "`saveLayout`"
+  below);
+  `resolveSheet` (a map, `{ seq, variantKey? }`, as the composer draws
+  it: the read of the editor's Layout mode,
+  `course-layout.md` §1, §6; the `{ classSeq }` form went with K14 and
+  the form that previewed a template with K17a; the input is strict,
+  so any other key is a `BAD_REQUEST`; its `sheet` also says
   `controlNames`, a setter map's Show names whichever form the row has,
   `labelOffsets`, the moved numbers of an all-controls or setter map by
   public control id (K12; `{}` on other kinds),
@@ -726,6 +729,10 @@ columns any more.
   without both sizes, a map-anchored object, or no `layout` at all
   (`BAD_REQUEST`). When the layout
   does not validate the save is `BAD_REQUEST`, whatever else the input carries.
+  The input is not strict (K17a left it as it was): a key it does not
+  know beside a layout that validates, the old form's `printScale` or
+  `objects` among them, is dropped and the layout is saved. No client
+  sent both.
 - `courseMap.update` writes `name`, `sortOrder` and `windowCenter` on
   either form of row and nothing else ("API" above). Until K17a it
   refused `templateId`, `overrides` and `objects` on a flat row with

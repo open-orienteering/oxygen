@@ -5,8 +5,9 @@
  * - Every template carries `auto_key` (`templateAutoKey`); of the templates
  *   sharing a key one is the auto template (`is_extra = false`, at most one
  *   per key — the partial unique index `map_templates_one_auto_per_key`),
- *   the others are extra. Nothing writes a template's fields any more
- *   (the event's template procedures went with slice K's K17a), so a key
+ *   the others are extra. No procedure writes a template's fields any more
+ *   (the event's template procedures went with slice K's K17a; a box's
+ *   mirror, a lease import and a restore copy rows whole), so a key
  *   never changes; `ensureAutoTemplate` and `busiestTemplate` read it.
  * - `ensureAutoTemplate` returns the auto template of a key, creating it
  *   named after the key the first time a course or class needs it.

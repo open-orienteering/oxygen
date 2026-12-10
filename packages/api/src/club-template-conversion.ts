@@ -7,7 +7,7 @@
  * The page is the one the old row reads as today (`pageTemplateOfLegacy`: paper, objects, frame, margin, the
  * block's spot; no scale, no sizes). A stored template names club graphics only, so an image of an event's
  * graphic gets a club copy (or the club graphic with the same bytes), and one whose graphic is gone is left
- * out. The old table is never written: the old library's procedures read it until K17.
+ * out. The old table is never written (and by nothing else since K17a: the old library's procedures are gone).
  */
 import { createHash } from "node:crypto";
 import { type CourseMapObject, type PageTemplate, pageTemplateSchema, readLegacyPageTemplate } from "@oxygen/shared";

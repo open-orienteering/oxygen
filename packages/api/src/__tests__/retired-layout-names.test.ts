@@ -1,5 +1,5 @@
 /**
- * What slice K's row K17a removed stays removed (docs/course-layout.md §2 "The template writes", §6;
+ * What slice K's row K17a removed stays removed (docs/course-layout.md §5 "The template writes are gone", §1, §2, §6;
  * docs/course-maps.md "API"; research 11-layout-model §5): the event's `mapTemplate` router, the fields form of
  * `courseMap.saveLayout`, the three legacy fields of `courseMap.update`, `layout.setClassOverride`, the template
  * form of `courseMap.resolveSheet`, and the key-sync code that lost its last caller.
@@ -11,6 +11,7 @@ import { readdirSync, readFileSync, statSync } from "node:fs";
 import { join } from "node:path";
 import { beforeAll, describe, expect, it } from "vitest";
 import { CLOUD_OWNED_MUTATION_PREFIXES, isCloudOwnedMutation } from "@oxygen/shared";
+import { refreshesMapRows } from "../sync/venueForwarder.js";
 
 const REPO = join(__dirname, "../../../..");
 
@@ -79,6 +80,9 @@ describe("the router after K17a", () => {
     // The maps and the club's templates are the cloud's as before.
     expect(isCloudOwnedMutation("courseMap.saveLayout")).toBe(true);
     expect(isCloudOwnedMutation("clubTemplate.create")).toBe(true);
+    // Nor does such a call make a box read its map rows again (the rule, and the literal it was written with).
+    expect(refreshesMapRows(["mapTemplate.update"])).toBe(false);
+    expect(refreshesMapRows(["courseMap.update"])).toBe(true);
     expect(readFileSync(join(REPO, "packages/api/src/sync/venueForwarder.ts"), "utf8")).not.toMatch(/["'`]mapTemplate\./);
   });
 });

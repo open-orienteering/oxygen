@@ -510,7 +510,8 @@ export const courseMapRouter = router({
    * Layout mode's read (docs/course-layout.md §1; research 08 §4.6
    * `resolveSheet`): `{ seq }`, a map. `{ classSeq }` (Class view's page, §6)
    * went with class layouts in K14, and `{ templateSeq, courseSeq? }` (a
-   * template previewed with a course) with the template view in K17a: a
+   * template previewed with a course) in K17a, the template view it
+   * served having left the editor in K7a: a
    * club template is previewed on a map by the editor itself (§9). The
    * input is strict, so a caller of a retired form is refused and not read
    * as something else. The answer's shape is unchanged.

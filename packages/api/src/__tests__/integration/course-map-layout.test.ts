@@ -104,7 +104,7 @@ async function legacyRow(template: number | null = templateSeq, name = "Older ma
   const templateId = template === null ? null : (await ctx.db.mapTemplate.findFirstOrThrow({ where: { eventId: ctx.eventId, seq: template } })).id;
   return ctx.db.courseMap.create({ data: { eventId: ctx.eventId, name, kind: "course", courseId: course.id, templateId } });
 }
-/** One of the event's templates, written as a row (the template procedures refuse since K7b), and its removal. */
+/** One of the event's templates, written as a row (the template procedures went with K17a), and its removal. */
 const plainTemplate = (name: string) => ctx.db.mapTemplate.create({ data: { eventId: ctx.eventId, name, printScale: 10000, settings, objects: [] } });
 const dropTemplate = (seq: number) => ctx.db.mapTemplate.deleteMany({ where: { eventId: ctx.eventId, seq } });
 const writeLegacy = (seq: number) => ctx.db.$executeRawUnsafe(`UPDATE "oxygen"."course_maps" SET "layout" = NULL WHERE "event_id" = ${ctx.eventId} AND "seq" = ${seq}`);

@@ -175,6 +175,11 @@ describe("inputs that are gone are refused at the boundary, and write nothing (K
     // The one form, on the older map: its first save gives it its own layout and leaves the three columns as they were.
     const was = await t.db.courseMap.findFirstOrThrow({ where: { eventId: t.eventId, seq: older } });
     const layout: CourseMapLayout = { paper: "A4", orientation: "portrait", printScale: 5000, printMarginMm: 3, mapFrame: settings.mapFrame, description: fields.description, objects: [box] };
+    // A stale token on an older map is the conflict answer, as on a map with its own layout, and writes nothing.
+    const stale = await mutate("courseMap.saveLayout", { id: older, windowCenter: null, layout, baseVersion: "1" });
+    expect(stale.statusCode, stale.body).toBe(409);
+    expect(codeOf(stale)).toBe("CONFLICT");
+    expect(await stored()).toBe(before);
     const res = await mutate("courseMap.saveLayout", { id: older, windowCenter: null, layout, baseVersion: was.version.toString() });
     expect(res.statusCode, res.body).toBe(200);
     const now = await t.db.courseMap.findFirstOrThrow({ where: { eventId: t.eventId, seq: older } });
