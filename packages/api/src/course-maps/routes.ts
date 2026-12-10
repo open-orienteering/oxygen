@@ -531,8 +531,8 @@ export function registerCourseMapRoutes(
     // The kiosk key too (J2, user 2026-11-18 Q2: kiosk and viewer draw images).
     const event = await assertRestAccess(req, reply, { nameId, cap: "courses.view", allowKiosk: true });
     if (!event) return;
-    const id = Number(req.params.id);
-    if (!Number.isInteger(id) || id <= 0) {
+    const id = graphicIdOf(req.params.id);
+    if (id === null) {
       return reply.code(400).send({ error: "Invalid graphic id" });
     }
     const db = prisma();
@@ -566,8 +566,8 @@ export function registerCourseMapRoutes(
     const { nameId } = req.params;
     const event = await assertRestAccess(req, reply, { nameId, cap: "courses.view", allowKiosk: true });
     if (!event) return;
-    const id = Number(req.params.id);
-    if (!Number.isInteger(id) || id <= 0) {
+    const id = graphicIdOf(req.params.id);
+    if (id === null) {
       return reply.code(400).send({ error: "Invalid graphic id" });
     }
     const graphic = await prisma().graphic.findFirst({
@@ -610,8 +610,8 @@ export function registerCourseMapRoutes(
     const { nameId } = req.params;
     const event = await assertRestAccess(req, reply, { nameId, cap: "courses.view", allowKiosk: true });
     if (!event) return;
-    const id = Number(req.params.id);
-    if (!Number.isInteger(id) || id <= 0) {
+    const id = graphicIdOf(req.params.id);
+    if (id === null) {
       return reply.code(400).send({ error: "Invalid graphic id" });
     }
     return sendGraphicThumb(req, reply, { id: BigInt(id), OR: [{ eventId: event.id }, { eventId: null }] });
@@ -624,12 +624,22 @@ export function registerCourseMapRoutes(
     Params: { id: string };
   }>("/api/club/graphics/:id/thumb.png", async (req, reply) => {
     if (!(await assertClubRestAccess(req, reply))) return reply;
-    const id = Number(req.params.id);
-    if (!Number.isInteger(id) || id <= 0) {
+    const id = graphicIdOf(req.params.id);
+    if (id === null) {
       return reply.code(400).send({ error: "Invalid graphic id" });
     }
     return sendGraphicThumb(req, reply, { id: BigInt(id), eventId: null });
   });
+}
+
+/**
+ * A graphic's id from a URL: decimal digits naming a positive number the database can hold, or null. `Number()`
+ * alone reads `1e30`, `0x10` and ` 12`, and an id past the column's range is the database's error, not a 404.
+ */
+function graphicIdOf(raw: string): number | null {
+  if (!/^\d{1,15}$/.test(raw)) return null;
+  const id = Number(raw);
+  return id > 0 ? id : null;
 }
 
 /** The thumbnail of the one graphic `where` names: at most `GRAPHIC_THUMB_PX`, immutable, or 404. */

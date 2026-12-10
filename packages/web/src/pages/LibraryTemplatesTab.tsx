@@ -1,4 +1,4 @@
-import { useCallback, useEffect, useMemo, useRef, useState, type FormEvent, type ReactNode } from "react";
+import { useCallback, useEffect, useMemo, useRef, useState, type FormEvent, type KeyboardEvent, type ReactNode } from "react";
 import { useTranslation } from "react-i18next";
 import type { ClubTemplateItem, TemplateRef } from "@oxygen/shared";
 import { trpc } from "../lib/trpc";
@@ -33,6 +33,13 @@ const codeOf = (error: unknown): string | null => {
   return typeof code === "string" ? code : null;
 };
 const messageOf = (error: unknown): string => (error instanceof Error ? error.message : String(error));
+/**
+ * A held key is one press: its repeats do nothing. Without this a held Enter on *Duplicate* opens the form, sends
+ * it with the name nobody read, lands on the copy's button and starts over.
+ */
+const oncePerPress = (e: KeyboardEvent) => {
+  if (e.repeat && (e.key === "Enter" || e.key === " ")) e.preventDefault();
+};
 
 /**
  * The club's Map templates page (docs/course-layout.md §9 "The club's page"; slice K row K10a): the library as
@@ -51,7 +58,9 @@ export function LibraryTemplatesTab() {
   const update = trpc.clubTemplate.update.useMutation();
   const duplicate = trpc.clubTemplate.duplicate.useMutation();
   const remove = trpc.clubTemplate.remove.useMutation();
-  const busy = update.isPending || duplicate.isPending || remove.isPending;
+  /** A write and the read after it: the page is held until what it shows is what is stored. */
+  const [working, setWorking] = useState(false);
+  const busy = working || update.isPending || duplicate.isPending || remove.isPending;
 
   const [picked, setPicked] = useState<TemplateRef | null>(null);
   const [form, setForm] = useState<NameForm | null>(null);
@@ -64,13 +73,21 @@ export function LibraryTemplatesTab() {
   const fieldRef = useRef<HTMLInputElement>(null);
   const renameRef = useRef<HTMLButtonElement>(null);
   const duplicateRef = useRef<HTMLButtonElement>(null);
+  const panelRef = useRef<HTMLElement>(null);
   const focusNext = useRef<FocusTarget | null>(null);
+  /** A card was just picked: bring the panel into view where it is not (a phone, where it stands above the cards). */
+  const showPanel = useRef(false);
   useEffect(() => {
+    if (showPanel.current) {
+      showPanel.current = false;
+      panelRef.current?.scrollIntoView({ block: "nearest" });
+    }
     const target = focusNext.current;
     if (!target) return;
+    // Asked once: a target that is not on the page now (its row went with the read) is not focused later.
+    focusNext.current = null;
     const el = target === "field" ? fieldRef.current : target === "rename" ? renameRef.current : duplicateRef.current;
     if (!el) return;
-    focusNext.current = null;
     el.focus();
     if (target === "field") fieldRef.current?.select();
   });
@@ -95,7 +112,9 @@ export function LibraryTemplatesTab() {
   const read = () => Promise.all([utils.clubTemplate.list.invalidate(), utils.clubTemplate.graphics.invalidate()]);
 
   const pick = (next: ClubTemplateItem) => {
-    setPicked(sameRef(picked, next.ref) ? null : next.ref);
+    const drop = sameRef(picked, next.ref);
+    setPicked(drop ? null : next.ref);
+    showPanel.current = !drop;
     setForm(null);
     setArmed(false);
     setError(null);
@@ -137,6 +156,7 @@ export function LibraryTemplatesTab() {
     const name = form.name.trim();
     if (!name) return;
     setError(null);
+    setWorking(true);
     try {
       if (form.kind === "rename") {
         if (item.ref.source !== "club") return;
@@ -153,6 +173,8 @@ export function LibraryTemplatesTab() {
       }
     } catch (e) {
       await refused(e, name);
+    } finally {
+      setWorking(false);
     }
   };
 
@@ -168,18 +190,23 @@ export function LibraryTemplatesTab() {
     }
     if (again) return;
     setArmed(false);
+    setWorking(true);
     try {
-      await remove.mutateAsync({ ref: item.ref });
-    } catch (e) {
-      // Already gone is what was asked for.
-      if (codeOf(e) !== "NOT_FOUND") {
-        setError(messageOf(e));
-        return;
+      try {
+        await remove.mutateAsync({ ref: item.ref });
+      } catch (e) {
+        // Already gone is what was asked for.
+        if (codeOf(e) !== "NOT_FOUND") {
+          setError(messageOf(e));
+          return;
+        }
       }
+      setPicked(null);
+      setSkipped(null);
+      await read();
+    } finally {
+      setWorking(false);
     }
-    setPicked(null);
-    setSkipped(null);
-    await read();
   };
 
   const card = (i: ClubTemplateItem) => {
@@ -267,9 +294,15 @@ export function LibraryTemplatesTab() {
           {t("templatesFailed")}
         </p>
       )}
+      {graphics.isError && !graphics.data && (
+        <p data-testid="library-templates-pictures-failed" className="mb-4 text-sm text-amber-700">
+          {t("templatesPicturesFailed")}
+        </p>
+      )}
 
       <div className="flex flex-col gap-6 lg:flex-row lg:items-start">
         <aside
+          ref={panelRef}
           data-testid="library-template-panel"
           aria-label={t("templatePanel")}
           data-ref={item ? refKey(item.ref) : ""}
@@ -294,16 +327,19 @@ export function LibraryTemplatesTab() {
                       data-testid="library-template-form-name"
                       value={form.name}
                       maxLength={TEMPLATE_NAME_MAX}
+                      readOnly={busy}
                       aria-invalid={form.taken !== null}
+                      aria-describedby={form.taken !== null ? "library-template-form-taken" : undefined}
                       onChange={(e) => setForm({ ...form, name: e.target.value, taken: null })}
                       onKeyDown={(e) => {
+                        oncePerPress(e);
                         if (e.key === "Escape") closeForm(form.kind);
                       }}
                       className="mt-1 w-full rounded-lg border border-slate-200 px-3 py-1.5 text-sm text-slate-900"
                     />
                   </label>
                   {form.taken !== null && (
-                    <p data-testid="library-template-form-taken" className="mt-1 text-sm text-red-600">
+                    <p id="library-template-form-taken" data-testid="library-template-form-taken" role="alert" className="mt-1 text-sm text-red-600">
                       {t("templateNameTaken", { name: form.taken })}
                     </p>
                   )}
@@ -346,11 +382,11 @@ export function LibraryTemplatesTab() {
                 <div className="mt-4 space-y-2">
                   <div className="flex flex-wrap gap-2">
                     {offers.rename && (
-                      <button ref={renameRef} type="button" data-testid="library-template-rename" disabled={busy} onClick={() => openForm("rename")} className={actionClass}>
+                      <button ref={renameRef} type="button" data-testid="library-template-rename" disabled={busy} onClick={() => openForm("rename")} onKeyDown={oncePerPress} className={actionClass}>
                         {t("templateRename")}
                       </button>
                     )}
-                    <button ref={duplicateRef} type="button" data-testid="library-template-duplicate" disabled={busy} onClick={() => openForm("duplicate")} className={actionClass}>
+                    <button ref={duplicateRef} type="button" data-testid="library-template-duplicate" disabled={busy} onClick={() => openForm("duplicate")} onKeyDown={oncePerPress} className={actionClass}>
                       {t("templateDuplicate")}
                     </button>
                   </div>
@@ -364,8 +400,8 @@ export function LibraryTemplatesTab() {
                       disabled={busy}
                       onClick={(e) => void onDelete(e.detail > 1)}
                       onKeyDown={(e) => {
-                        // A held key is one press: its repeats never confirm.
-                        if (e.repeat && (e.key === "Enter" || e.key === " ")) e.preventDefault();
+                        // A held key's repeats never confirm.
+                        oncePerPress(e);
                         if (e.key === "Escape") setArmed(false);
                       }}
                       onBlur={() => setArmed(false)}

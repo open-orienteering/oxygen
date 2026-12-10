@@ -23,7 +23,7 @@ A template is made from a map with **Save as template** in Layout mode.
 The rules, the API (`clubTemplate`) and the two reads that draw the
 cards' pictures without an event are in
 [course-layout.md](../course-layout.md) §9; the user's page is
-[guide/course-maps-print.md](../guide/course-maps-print.md).
+[guide/course-editor.md](../guide/course-editor.md).
 
 ## Maps
 

@@ -208,6 +208,8 @@ test.describe("Settings: the club's Map templates (docs/course-layout.md §9)", 
     await page.getByTestId("library-template-form-submit").click();
     await expect(page.getByTestId("library-template-form-taken")).toContainText(taken.name);
     await expect(field).toHaveAttribute("aria-invalid", "true");
+    await expect(field).toHaveAttribute("aria-describedby", "library-template-form-taken");
+    await expect(page.getByTestId("library-template-form-taken")).toHaveAttribute("role", "alert");
     await expect(field).toBeFocused();
     await expect(page.getByTestId("library-templates-error")).toHaveCount(0);
     expect(named(sent, "clubTemplate.update")).toHaveLength(1);
@@ -237,6 +239,37 @@ test.describe("Settings: the club's Map templates (docs/course-layout.md §9)", 
     await field.press("Escape");
     await expect(page.getByTestId("library-template-panel-name")).toHaveText(renamed);
     expect(named(sent, "clubTemplate.update")).toHaveLength(2);
+    // Spaces around a name are not part of it: the same name with them sends nothing.
+    const rename = page.getByTestId("library-template-rename");
+    await rename.click();
+    await field.fill(`  ${renamed}  `);
+    await field.press("Enter");
+    await expect(page.getByTestId("library-template-panel-name")).toHaveText(renamed);
+    expect(named(sent, "clubTemplate.update")).toHaveLength(2);
+    // A held Enter is one press: it opens the form, and its repeats in the field send nothing. Escape puts the
+    // keyboard back on the button.
+    await rename.focus();
+    await page.keyboard.down("Enter");
+    await page.keyboard.down("Enter");
+    await page.keyboard.down("Enter");
+    await page.keyboard.up("Enter");
+    await expect(field).toBeFocused();
+    await field.press("Escape");
+    await expect(rename).toBeFocused();
+    expect(named(sent, "clubTemplate.update")).toHaveLength(2);
+    // The same on Duplicate, whose field starts with a name: held, it makes no copy.
+    const dup = page.getByTestId("library-template-duplicate");
+    await dup.focus();
+    await page.keyboard.down("Enter");
+    await page.keyboard.down("Enter");
+    await page.keyboard.down("Enter");
+    await page.keyboard.up("Enter");
+    await expect(field).toBeFocused();
+    await expect(field).toHaveValue(`${renamed} copy`);
+    await field.press("Escape");
+    await expect(dup).toBeFocused();
+    expect(named(sent, "clubTemplate.duplicate")).toEqual([]);
+    expect((await library()).some((i) => i.name === `${renamed} copy`)).toBe(false);
 
     // Duplicate: a name is asked, starting as the name with "copy"; the copy is the picked card after. A
     // picture whose club graphic is gone is left out of the copy, and said.
@@ -330,6 +363,12 @@ test.describe("Settings: the club's Map templates (docs/course-layout.md §9)", 
     await del.click();
     await expect(del).toHaveAttribute("data-armed", "true");
     await del.press("Escape");
+    await expect(del).toHaveAttribute("data-armed", "false");
+    // So does a form: Delete is plain again when the form is left.
+    await del.click();
+    await expect(del).toHaveAttribute("data-armed", "true");
+    await page.getByTestId("library-template-duplicate").click();
+    await page.getByTestId("library-template-form-cancel").click();
     await expect(del).toHaveAttribute("data-armed", "false");
     // A held Enter is one press: it arms, and its repeats are not the confirm.
     await del.focus();

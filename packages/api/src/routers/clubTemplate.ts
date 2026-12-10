@@ -65,8 +65,10 @@ export const clubTemplateRouter = router({
 
   /**
    * The club's graphics by id, for the cards of the club's page (K10a): the id and the bytes' version, which
-   * keys `GET /api/club/graphics/:id/thumb.png`. No name, size or bytes, no event's graphic, and nothing is
-   * written: `graphics.list` sizes unsized rows as it reads, and this query is asked without an event.
+   * keys `GET /api/club/graphics/:id/thumb.png`. The version is `graphics.list`'s: the byte count and the time
+   * of the last change, so a member reads those two of every club graphic. No name, pixel size or bytes, no
+   * event's graphic, and nothing is written: `graphics.list` sizes unsized rows as it reads, and this query is
+   * asked without an event.
    */
   graphics: authedProcedure.query(async (): Promise<{ id: number; version: string }[]> => {
     const rows = await prisma().graphic.findMany({ where: { eventId: null }, orderBy: { id: "asc" }, select: { id: true, sizeBytes: true, updatedAt: true } });

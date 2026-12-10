@@ -98,6 +98,11 @@ describe("clubTemplate.graphics (K10a)", () => {
     expect(after).toEqual(before);
   });
 
+  it("answers a venue box's forwarded call, as the library's list does", async () => {
+    const box = makeCaller(null, { user: null, identityEmail: null, authEnabled: true, authMode: "proxy", nodeForward: { nodeId: `box-${suffix}` } });
+    expect((await box.clubTemplate.graphics()).some((g) => g.id === Number(clubPng))).toBe(true);
+  });
+
   it("is refused without a signed-in user", async () => {
     const anonymous = makeCaller(null, { authEnabled: true, authMode: "proxy", user: null });
     await expect(anonymous.clubTemplate.graphics()).rejects.toMatchObject({ code: "UNAUTHORIZED" });
@@ -142,7 +147,15 @@ describe("GET /api/club/graphics/:id/thumb.png (K10a)", () => {
   it("answers 404 for an event's graphic and for an id that names none, 400 for an id that is not a number", async () => {
     expect((await get(thumb(eventPng), asMember())).statusCode).toBe(404);
     expect((await get(thumb("999999999"), asMember())).statusCode).toBe(404);
-    for (const bad of ["x", "0", "-1", "1.5"]) expect((await get(thumb(bad), asMember())).statusCode, bad).toBe(400);
+    // Not decimal digits, not positive, or past what the database holds: refused before the database is asked.
+    for (const bad of ["x", "0", "-1", "1.5", "1e3", "1e30", "0x10", "%2012", "99999999999999999999"]) expect((await get(thumb(bad), asMember())).statusCode, bad).toBe(400);
+    // The event's thumbnail reads an id the same way.
+    process.env.AUTH_MODE = "off";
+    try {
+      for (const bad of ["1e30", "0x10"]) expect((await get(`/api/maps/${t.nameId}/graphics/${bad}/thumb.png`)).statusCode, bad).toBe(400);
+    } finally {
+      process.env.AUTH_MODE = "proxy";
+    }
   });
 
   it("answers 401 without a signed-in user, whatever the id, and does not read a kiosk key", async () => {
