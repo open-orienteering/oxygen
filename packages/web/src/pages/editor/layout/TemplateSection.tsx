@@ -11,7 +11,7 @@
  * Both are views: what is listed, what a load will write and what it did are `useTemplateLoad`'s.
  */
 
-import type { ReactNode } from "react";
+import type { ReactNode, Ref } from "react";
 import { useTranslation } from "react-i18next";
 import type { ClubTemplateItem, TemplateRef } from "@oxygen/shared";
 import { TemplateCard } from "../../../components/TemplateCard";
@@ -40,17 +40,16 @@ function Counts({ sharedKept, skippedImages, t }: { sharedKept: number; skippedI
   );
 }
 
-export function TemplateSection(p: { onOpen: () => void; result: LoadResult | null }) {
+export function TemplateSection({ onOpen, result: r, openerRef }: { onOpen: () => void; result: LoadResult | null; openerRef?: Ref<HTMLButtonElement> }) {
   const { t } = useTranslation("editor");
-  const r = p.result;
   return (
     <InspectorSection title={t("layoutTemplate")} testId="editor-layout-template" info={<p>{t("layoutTemplateInfo")}</p>}>
       <div className="px-2.5 pb-2 space-y-1.5">
-        <button type="button" data-testid="editor-layout-load-template" onClick={p.onOpen} className="block text-left text-[11px] text-purple-700 hover:underline cursor-pointer">
+        <button type="button" ref={openerRef} data-testid="editor-layout-load-template" onClick={onOpen} className="block text-left text-[11px] text-purple-700 hover:underline cursor-pointer">
           {t("layoutLoadTemplate")}
         </button>
         {r && (
-          <p data-testid="editor-layout-template-result" data-maps={r.maps} data-skipped={r.skipped.map((s) => `${s.id}:${s.reason}`).join(",")}
+          <p data-testid="editor-layout-template-result" role="status" data-maps={r.maps} data-skipped={r.skipped.map((s) => `${s.id}:${s.reason}`).join(",")}
             data-skipped-images={r.skippedImages} data-shared-kept={r.sharedKept} className="text-[11px] text-slate-500">
             {t("layoutTemplateResult", { count: r.maps, name: r.name })}
             {r.skipped.map((s) => <span key={s.id} className="block text-amber-700">{t(`layoutTemplateSkipped_${s.reason}`, { name: s.name })}</span>)}
@@ -65,7 +64,7 @@ export function TemplateSection(p: { onOpen: () => void; result: LoadResult | nu
 /** Which of the gallery's buttons a click has armed: a load that changes a map's paper goes on the second click. */
 export type ArmedButton = "use" | "add" | "replace";
 
-export function TemplateGallery(p: {
+export function TemplateGallery({ closeRef, ...p }: {
   /** `clubTemplate.list` as the gallery groups it; null while it is read. */
   groups: GalleryGroups | null;
   failed: boolean;
@@ -86,7 +85,9 @@ export function TemplateGallery(p: {
   asking: boolean;
   armed: ArmedButton | null;
   busy: boolean;
-  onUse: (button: ArmedButton) => void;
+  closeRef?: Ref<HTMLButtonElement>;
+  /** `again`: the click is the second (or later) of a multi-click, which never confirms a change of paper. */
+  onUse: (button: ArmedButton, again: boolean) => void;
   /** The pointer or the focus is on *Replace* (the page previews it), or has left it. */
   onReplaceHover: (on: boolean) => void;
   onClose: () => void;
@@ -118,7 +119,8 @@ export function TemplateGallery(p: {
   const item = p.pickedItem;
   const confirmText = (b: ArmedButton, plain: string, confirm: string) => (p.armed === b ? confirm : plain);
   const button = (b: ArmedButton, testId: string, plain: string, confirm: string, replace = false) => (
-    <button type="button" data-testid={testId} data-armed={p.armed === b ? "true" : "false"} disabled={p.busy} onClick={() => p.onUse(b)}
+    <button type="button" data-testid={testId} data-armed={p.armed === b ? "true" : "false"} disabled={p.busy} onClick={(e) => p.onUse(b, e.detail > 1)}
+      onKeyDown={(e) => { if (e.repeat && (e.key === "Enter" || e.key === " ")) e.preventDefault(); }}
       {...(replace ? { onPointerEnter: () => p.onReplaceHover(true), onPointerLeave: () => p.onReplaceHover(false), onFocus: () => p.onReplaceHover(true), onBlur: () => p.onReplaceHover(false) } : {})}
       className={`rounded border px-2 py-0.5 text-[11px] cursor-pointer disabled:opacity-50 ${p.armed === b ? "border-amber-500 bg-amber-50 text-amber-800" : "border-purple-300 text-purple-700 hover:bg-purple-50"}`}>
       {confirmText(b, plain, confirm)}
@@ -127,7 +129,7 @@ export function TemplateGallery(p: {
   return (
     <InspectorSection title={t("layoutTemplates")} testId="editor-layout-templates" info={<><p>{t("layoutTemplatesInfo")}</p><p>{t("layoutTemplatesInfoShared")}</p></>}>
       <div className="px-2.5 pb-2 space-y-2">
-        <button type="button" data-testid="editor-layout-templates-close" onClick={p.onClose} disabled={p.busy} className="block text-left text-[11px] text-slate-500 hover:underline cursor-pointer disabled:opacity-50">
+        <button type="button" ref={closeRef} data-testid="editor-layout-templates-close" onClick={p.onClose} disabled={p.busy} className="block text-left text-[11px] text-slate-500 hover:underline cursor-pointer disabled:opacity-50">
           {t("layoutTemplatesClose")}
         </button>
         {p.venue && <p data-testid="editor-layout-templates-venue" className="text-[11px] text-slate-500">{t("layoutTemplatesVenue")}</p>}

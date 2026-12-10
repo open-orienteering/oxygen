@@ -2446,21 +2446,23 @@ export function EditorPage() {
   const onlineRef = useRef(online);
   useEffect(() => { onlineRef.current = online; }, [online]);
   const mayStep = useCallback((entry: object) => onlineRef.current || fieldEntries.current.has(entry), []);
+  // A template's preview is on the page (course-layout.md §9 "The preview"): nothing is written, an undo neither.
+  const undoHeld = state.mode === "layout" && layoutMode.previewing;
   const runUndo = useCallback(() => {
-    if (!undoable) return;
+    if (!undoable || undoHeld) return;
     setMoveEpoch((v) => v + 1);
     setFocus(null); // its index may name another vertex now
     setBendFocus(null);
     // Queued in the stack behind an undo / redo in flight (CRS-050): a held Ctrl+Z steps back one entry at a time.
     void run(async () => { try { await undoStack.undo(mayStep); } finally { bumpHistory(); } }, undefined, { gated: false });
-  }, [run, undoStack, bumpHistory, undoable, mayStep]);
+  }, [run, undoStack, bumpHistory, undoable, undoHeld, mayStep]);
   const runRedo = useCallback(() => {
-    if (!redoable) return;
+    if (!redoable || undoHeld) return;
     setMoveEpoch((v) => v + 1);
     setFocus(null);
     setBendFocus(null);
     void run(async () => { try { await undoStack.redo(mayStep); } finally { bumpHistory(); } }, undefined, { gated: false });
-  }, [run, undoStack, bumpHistory, redoable, mayStep]);
+  }, [run, undoStack, bumpHistory, redoable, undoHeld, mayStep]);
 
   /** Tab / Shift+Tab: the next / previous control of the course, centred (§6.5). */
   const stepSelection = useCallback((dir: 1 | -1) => {
@@ -2751,7 +2753,7 @@ export function EditorPage() {
   const cutsEnabled = cutsQuery.data?.enabled !== false;
 
   // ─── Chrome ──────────────────────────────────────────────
-  const canUndo = undoStack.canUndo && undoable, canRedo = undoStack.canRedo && redoable;
+  const canUndo = undoStack.canUndo && undoable && !undoHeld, canRedo = undoStack.canRedo && redoable && !undoHeld;
   // Materialised variants are edited through their root (course-layer.md §12): the picker lists roots and plain courses.
   const courseOptions = useMemo(() => (courses.data ?? []).filter((c) => c.parentCourseId == null).map((c) => ({ id: c.id, name: c.name })), [courses.data]);
   // The map-info dialog's values (§2, P6): the queries above and the loaded document's header.

@@ -91,6 +91,8 @@ export interface LayoutMode {
   courseOnly: boolean;
   /** Layout's keys; true when handled. */
   onKey: (e: KeyboardEvent) => boolean;
+  /** A template's preview is on the page (§9 "In Layout mode"): the page's undo and redo are held, as every other edit is. */
+  previewing: boolean;
   /** Open a sheet (a deep link, a sheet a write made); null: whatever the Maps list's rule shows (after a delete). */
   open: (target: LayoutTarget | null) => void;
   /** The Maps list (K1): its groups, the shown entry (null with nothing shown), a pick. */
@@ -682,7 +684,9 @@ export function useLayoutMode(a: LayoutModeArgs): LayoutMode {
    * entry: undo writes back, map by map, the layout each written map had (the shown map's from the page, a part's
    * from the list read just before the load was sent); redo writes the layouts the load left. The maps of one load
    * are tied (`EditorWrites.tiedRows`): a step of it that is skipped or lost takes the older steps of all of them.
+   * An undone load takes its result line with it.
    */
+  const forgetLoad = templates.forget;
   const loadTemplate = useCallback(async (item: ClubTemplateItem, mode: "add" | "replace", parts: readonly number[], changePaper: boolean, applied: LayoutSnapshot): Promise<TemplateLoaded | undefined> => {
     if (!writeTarget || !stored || frozen || movingRef.current || moves !== movesRef.current) return undefined;
     const w = writeTarget, before = stored, since = storedSince, map = w.sheetSeq;
@@ -702,17 +706,26 @@ export function useLayoutMode(a: LayoutModeArgs): LayoutMode {
       setMoves(++movesRef.current);
       setLocal({ key: w.key, snap: written(applied), at: Date.now(), seq: ++localSeq.current, since: res.maps.find((m) => m.id === map)?.version });
     };
+    /**
+     * The list, read inside the load's queue just before the send, whether or not the summary named a part: the
+     * server may write one it did not (a part made since). The other maps' tokens as read now are the ones the
+     * reply is linked from, so a change another setter made to a part since this page's last list read is not
+     * taken for this client's own (D6). Not the named map's: its token is the one the page was built on.
+     */
+    const readOthers = async (): Promise<Listed> => {
+      const rows = await client.courseMap.list.query();
+      for (const r of rows) if (r.seq !== map) versions.seed("sheet", r.seq, r.version);
+      return rows;
+    };
     const first = async () => {
       // Asked before a share or an unshare went through: not sent, as `commit`.
       if (moves !== movesRef.current) return undefined;
       let listed: Listed = [];
       let res: TemplateLoaded;
       try {
-        res = await writes.loadTemplateOnMap({ template: item.ref, map, mode, changePaper }, parts, since, async () => {
-          if (parts.length > 0) listed = await client.courseMap.list.query();
-        });
+        res = await writes.loadTemplateOnMap({ template: item.ref, map, mode, changePaper }, parts, since, async () => { listed = await readOthers(); });
       } catch (e) {
-        // Refused, and nothing changed. A stale token is the refresh notice; a template deleted meanwhile leaves the gallery.
+        // Not loaded as far as this page knows. A stale token is the refresh notice; a template deleted meanwhile leaves the gallery.
         void utils.courseMap.resolveSheet.invalidate();
         void utils.clubTemplate.list.invalidate();
         throw e;
@@ -746,19 +759,23 @@ export function useLayoutMode(a: LayoutModeArgs): LayoutMode {
       sharedWritten();
       return true;
     };
-    const undo = () => putBack(was, before);
+    const undo = async (): Promise<true> => {
+      const done = await putBack(was, before);
+      if (res) forgetLoad(res);
+      return done;
+    };
     const redo = async (): Promise<true> => {
       const k = left.find((r) => r.id === map);
       if (k) return putBack(left, { centre: k.windowCenter ?? before.centre, layout: k.layout, controlNames: before.controlNames, older: null });
       // The read after the load failed, so what it left is not known: the load is sent again.
-      shownAs(await writes.loadTemplateOnMap({ template: item.ref, map, mode, changePaper }, wrote.filter((id) => id !== map)));
+      shownAs(await writes.loadTemplateOnMap({ template: item.ref, map, mode, changePaper }, wrote.filter((id) => id !== map), undefined, readOthers));
       sharedWritten();
       return true;
     };
     const rows = () => wrote.map((id) => ({ kind: "sheet" as const, id }));
     record(step(undo, rows), step(redo, rows), first);
     return res;
-  }, [writeTarget, stored, storedSince, frozen, moves, writes, client, utils, run, record, save, step, sharedWritten]);
+  }, [writeTarget, stored, storedSince, frozen, moves, writes, versions, client, utils, run, record, save, step, sharedWritten, forgetLoad]);
   useEffect(() => { loadRef.current = loadTemplate; }, [loadTemplate]);
 
   const change = useCallback((c: LayoutChange) => {
@@ -941,6 +958,7 @@ export function useLayoutMode(a: LayoutModeArgs): LayoutMode {
   }, [snap, frozen, previewing]);
 
   const templateEscape = templates.escape;
+  const templateOpen = templates.open;
   const onKey = useCallback((e: KeyboardEvent): boolean => {
     // A share or an unshare in flight holds the page's keys too (K6b).
     if (movingRef.current) return true;
@@ -982,6 +1000,8 @@ export function useLayoutMode(a: LayoutModeArgs): LayoutMode {
       deleteSelected();
       return true;
     }
+    // The gallery is in the panel: Tab is the browser's there (its cards and buttons), not the page's objects'.
+    if (e.key === "Tab" && templateOpen) return false;
     if (e.key === "Tab" && plain) {
       e.preventDefault();
       // The page's list order (*On this page*): the map's own objects, then the shared ones.
@@ -1018,7 +1038,7 @@ export function useLayoutMode(a: LayoutModeArgs): LayoutMode {
       return true;
     }
     return false;
-  }, [tool, selection, cropMode, setCropMode, deleteSelected, objects, sharedDrawn, fit, onTool, geometry, finishPath, selectedPath, focusedVertex, updateObject, a.nameId, canEdit, selectedObject, duplicateObject, pasteObject, frozen, previewing, templateEscape]);
+  }, [tool, selection, cropMode, setCropMode, deleteSelected, objects, sharedDrawn, fit, onTool, geometry, finishPath, selectedPath, focusedVertex, updateObject, a.nameId, canEdit, selectedObject, duplicateObject, pasteObject, frozen, previewing, templateEscape, templateOpen]);
 
   // ─── Validation (validate.ts, unchanged codes) ───────────
   const issues = useMemo(() => {
@@ -1151,7 +1171,7 @@ export function useLayoutMode(a: LayoutModeArgs): LayoutMode {
     </div>
   );
 
-  return { editor, rail, inspector, graphics, courseOnly: data?.sheet?.kind === "course", onKey, open, maps, pickAllControls, sheetKey: snap ? sheetKeyOf(snap.layout) : null, sheetSeq,
+  return { editor, rail, inspector, graphics, courseOnly: data?.sheet?.kind === "course", onKey, previewing, open, maps, pickAllControls, sheetKey: snap ? sheetKeyOf(snap.layout) : null, sheetSeq,
     canvasView: canvasViewOf(shownEntry),
     // What is being shown, before its resolve lands (no `sheet`-less URL in between): the shown entry's sheet.
     shown: shownEntry?.sheet != null ? { sheet: shownEntry.sheet } : null,

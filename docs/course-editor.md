@@ -363,6 +363,11 @@ rows and answer their tokens are linked the same way (`adoptOwn`): a
 `control.update` kind change answers the courses it re-mirrored
 (`courses`), `mapTemplate.applyToCourses` the course sheets it moved
 (`sheets`), `layout.moveToSetter` / `adoptToSetters` their sheets.
+`layout.loadTemplate` onto a map (course-layout.md §9 "In Layout
+mode") sends the named map's token and answers every map it wrote: the
+named map links from the token sent, each other part from the book's,
+which Layout mode seeds from a `courseMap.list` read inside the
+write's queue just before the send.
 
 **Write gate** (`WriteGate`, `lib/editor/write-gate.ts`): ordinary writes
 (every `run`) go side by side; an undo or redo step runs alone, once
@@ -3689,7 +3694,12 @@ whose poll ran meanwhile simply does not conflict (decision log, D10).
   `control.check`) links from the book's token, so a change elsewhere the
   client's poll has not seen yet is bridged as its own, and a course row
   of such a write is guarded by the pre-check only; tokens on those
-  procedures are the follow-up. Two ordinary gestures running at once
+  procedures are the follow-up. The other parts a template load writes
+  (`layout.loadTemplate`, which takes the named map's token only) are
+  the same edge, narrowed to the round trip between the list read
+  before the send and the server's lock; on a venue box that read is
+  the box's mirror, so the edge is as wide as the mirror is behind
+  (course-layout.md §9 and its Pending). Two ordinary gestures running at once
   collect each other's rows (only ever rows this client wrote too). An
   entry of several rows is checked all at once, but a refusal by the
   server after the first row was written leaves the rows before it

@@ -10,7 +10,7 @@
  * - The load itself is Layout mode's (`load`): it holds the page, sends the write and records the undo entry.
  */
 
-import { useCallback, useMemo, useState, type ReactNode } from "react";
+import { useCallback, useEffect, useMemo, useRef, useState, type ReactNode } from "react";
 import { useTranslation } from "react-i18next";
 import { paperKeyOf, type ClubTemplateItem, type SharedPageObject, type TemplateRef } from "@oxygen/shared";
 import { trpc } from "../../../lib/trpc";
@@ -56,6 +56,8 @@ export interface TemplateLoad {
   gallery: ReactNode;
   /** Escape: the confirm, then the question, then the preview, then the gallery. True when it took the key. */
   escape: () => boolean;
+  /** Drops the result line when it tells of this load (its reply), which was undone. */
+  forget: (of: TemplateLoaded) => void;
 }
 
 interface Gallery {
@@ -71,7 +73,7 @@ interface Gallery {
 export function useTemplateLoad(a: TemplateLoadArgs): TemplateLoad {
   const { t } = useTranslation("editor");
   const [gallery, setGallery] = useState<Gallery | null>(null);
-  const [result, setResult] = useState<(LoadResult & { key: string }) | null>(null);
+  const [result, setResult] = useState<(LoadResult & { key: string; of: TemplateLoaded }) | null>(null);
   /** A load on its way: the page it leaves, shown until the load has answered and the page has read again. */
   const [sending, setSending] = useState<{ key: string; snap: LayoutSnapshot } | null>(null);
   const g = a.enabled && gallery && gallery.key === a.pageKey ? gallery : null;
@@ -101,6 +103,17 @@ export function useTemplateLoad(a: TemplateLoadArgs): TemplateLoad {
   const previewNow = useMemo(() => (open && pickedItem && stored ? previewOf(stored, pickedItem, mode, graphicIds) : null), [open, pickedItem, stored, mode, graphicIds]);
   const preview = sending && sending.key === a.pageKey ? sending.snap : previewNow;
 
+  // The keyboard's place (the gallery takes the panel, so its opener is unmounted): the gallery's close button as
+  // it opens, the opener again when the gallery is closed by hand or by a load; not when the map changes under it.
+  // Once per opening and per closing by hand or by a load (a count, so a later remount of the panel takes nothing).
+  const openerRef = useRef<HTMLButtonElement>(null);
+  const closeRef = useRef<HTMLButtonElement>(null);
+  const [focus, setFocus] = useState<{ n: number; to: "close" | "opener" }>({ n: 0, to: "opener" });
+  useEffect(() => {
+    if (focus.n > 0) (focus.to === "close" ? closeRef : openerRef).current?.focus();
+  }, [focus]);
+  const focusOn = useCallback((to: "close" | "opener") => setFocus((f) => ({ n: f.n + 1, to })), []);
+
   const patch = useCallback((next: Partial<Gallery>) => setGallery((was) => (was ? { ...was, ...next } : was)), []);
   const { pageKey, load } = a;
   const send = useCallback(async (item: ClubTemplateItem, how: "add" | "replace", parts: readonly number[], changePaper: boolean) => {
@@ -114,14 +127,17 @@ export function useTemplateLoad(a: TemplateLoadArgs): TemplateLoad {
     } finally {
       setSending(null);
     }
-    // Refused: nothing changed, the card stays picked and the confirm starts over.
+    // Not loaded as far as this page knows: the card stays picked and the confirm starts over.
     if (!res) { patch({ armed: null }); return; }
-    setResult({ key: pageKey, name: templateName(item, t), maps: res.maps.length, skipped: res.skipped.map((s) => ({ id: s.id, name: s.name, reason: s.reason })), skippedImages: res.skippedImages, sharedKept: res.sharedKept });
+    setResult({ key: pageKey, of: res, name: templateName(item, t), maps: res.maps.length, skipped: res.skipped.map((s) => ({ id: s.id, name: s.name, reason: s.reason })), skippedImages: res.skippedImages, sharedKept: res.sharedKept });
+    focusOn("opener");
     setGallery(null);
-  }, [stored, graphicIds, pageKey, load, patch, t]);
+  }, [stored, graphicIds, pageKey, load, patch, t, focusOn]);
 
-  const onUse = useCallback((button: ArmedButton) => {
+  const onUse = useCallback((button: ArmedButton, again: boolean) => {
     if (!g || !pickedItem || !summary || busy) return;
+    // The second click of a double-click is not the confirm: it armed the button, the answer is a click of its own.
+    if (again && summary.changesPaper && g.armed === button) return;
     // Q5: asked only when a map to be written holds objects of its own.
     if (button === "use" && summary.replaces) { patch({ asking: true, armed: null }); return; }
     // Q2: a load that changes a map's paper goes on the second click of the same button.
@@ -129,15 +145,18 @@ export function useTemplateLoad(a: TemplateLoadArgs): TemplateLoad {
     void send(pickedItem, button === "replace" ? "replace" : "add", summary.writes.slice(1).map((w) => w.seq), summary.changesPaper);
   }, [g, pickedItem, summary, busy, patch, send]);
 
+  /** The result line dropped when it tells of this load, which was undone. */
+  const forget = useCallback((of: TemplateLoaded) => setResult((r) => (r && r.of === of ? null : r)), []);
+
   const escape = useCallback((): boolean => {
     if (!g) return false;
     if (busy) return true;
     if (g.armed) patch({ armed: null });
     else if (g.asking) patch({ asking: false, replace: false });
     else if (g.picked) patch({ picked: null });
-    else setGallery(null);
+    else { focusOn("opener"); setGallery(null); }
     return true;
-  }, [g, busy, patch]);
+  }, [g, busy, patch, focusOn]);
 
   const { nameId, graphics } = a;
   const imageUrl = useCallback((id: number) => {
@@ -147,7 +166,7 @@ export function useTemplateLoad(a: TemplateLoadArgs): TemplateLoad {
 
   const mapName = sheetSeq === null ? "" : maps?.find((m) => m.seq === sheetSeq)?.name ?? "";
   const section = a.enabled && !open
-    ? <TemplateSection onOpen={() => { setResult(null); setGallery({ key: pageKey, picked: null, other: false, asking: false, armed: null, replace: false }); }} result={result && result.key === pageKey ? result : null} />
+    ? <TemplateSection openerRef={openerRef} onOpen={() => { focusOn("close"); setResult(null); setGallery({ key: pageKey, picked: null, other: false, asking: false, armed: null, replace: false }); }} result={result && result.key === pageKey ? result : null} />
     : null;
   const galleryNode = g && storedPaper ? (
     <TemplateGallery
@@ -168,7 +187,8 @@ export function useTemplateLoad(a: TemplateLoadArgs): TemplateLoad {
       busy={busy}
       onUse={onUse}
       onReplaceHover={(on) => patch({ replace: on })}
-      onClose={() => setGallery(null)}
+      closeRef={closeRef}
+      onClose={() => { focusOn("opener"); setGallery(null); }}
       imageUrl={imageUrl}
     />
   ) : null;
@@ -180,5 +200,6 @@ export function useTemplateLoad(a: TemplateLoadArgs): TemplateLoad {
     section,
     gallery: galleryNode,
     escape,
+    forget,
   };
 }

@@ -1149,6 +1149,54 @@ describe("EditorWrites: a template loaded onto a map (docs/course-layout.md §9 
     expect(w.tiedRows("sheet", 8)).toEqual([]);
   });
 
+  it("a load's tie and a share's tie join: a row shared on one map of a load is tied to the load's other map", async () => {
+    const f = fakeClient();
+    const w = new EditorWrites(f.client);
+    const scope = { courses: "all" as const };
+    w.versions.seed("sheet", 3, "10");
+    f.ok({ object: { id: 7, version: "40", z: 1, paper: "A4-portrait", scope, object: { id: "o" } }, map: { id: 3, version: "11" } });
+    await w.sharePageObject({ map: 3, objectId: "o", scope });
+    f.ok(loaded([3, "12"], [5, "51"]));
+    await w.loadTemplateOnMap({ template: T, map: 3, mode: "add" }, [5]);
+    const rows = (l: { kind: string; id: number }[]) => l.map((r) => `${r.kind}:${r.id}`).sort();
+    expect(rows(w.tiedRows("sheet", 5))).toEqual(["pageObject:7", "sheet:3"]);
+    expect(rows(w.tiedRows("pageObject", 7))).toEqual(["sheet:3", "sheet:5"]);
+  });
+
+  it("a part's token read just before the send is the one the reply is linked from: what another setter wrote to the part before it is not this client's own (D6)", async () => {
+    const f = fakeClient();
+    const w = new EditorWrites(f.client);
+    w.versions.seed("sheet", 3, "10");
+    w.versions.seed("sheet", 5, "50");
+    f.ok(loaded([3, "11"], [5, "53"], [9, "91"]));
+    // The list read in `before` answers a newer token of the part (somebody else's write) and a part the summary did not name.
+    await w.loadTemplateOnMap({ template: T, map: 3, mode: "add" }, [5], undefined, async () => {
+      w.versions.seed("sheet", 5, "52");
+      w.versions.seed("sheet", 9, "90");
+    });
+    expect(w.stillMine("sheet", 5, "52")).toBe(true);
+    // An older undo step of the part, taken on 50: the part was changed elsewhere since, so the step is skipped.
+    expect(w.stillMine("sheet", 5, "50")).toBe(false);
+    expect(w.stillMine("sheet", 9, "90")).toBe(true);
+    expect(w.versions.get("sheet", 9)).toBe("91");
+  });
+
+  it("sent again inside a redo: on the token this client's undo left on the map; a map changed elsewhere since skips the step", async () => {
+    const f = fakeClient();
+    const w = new EditorWrites(f.client);
+    w.versions.seed("sheet", 3, "10");
+    f.ok(loaded([3, "11"]));
+    const first = await w.collect(() => w.loadTemplateOnMap({ template: T, map: 3, mode: "add" }, []));
+    const undone = await w.guarded(first.rows, () => w.writeRow("sheet", 3, async () => ({ version: "12" })));
+    f.ok(loaded([3, "13"]));
+    const redone = await w.guarded(undone, () => w.loadTemplateOnMap({ template: T, map: 3, mode: "add" }, []));
+    expect(f.calls[1].input).toMatchObject({ target: { map: 3, mapBaseVersion: "12" } });
+    expect(redone).toEqual([{ kind: "sheet", id: 3, version: "13" }]);
+    // The server refuses the next one as stale (a write the client has not read yet): inside a step that is a skip, not a refresh.
+    f.fail(conflictError({ kind: "sheet", id: 3, version: "20", current: null, differing: null }));
+    await expect(w.guarded(redone, () => w.loadTemplateOnMap({ template: T, map: 3, mode: "add" }, []))).rejects.toBeInstanceOf(UndoSkipped);
+  });
+
   it("what runs before the send runs inside the maps' queues, after the writes ahead of it", async () => {
     const f = fakeClient();
     const w = new EditorWrites(f.client);

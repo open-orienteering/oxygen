@@ -72,7 +72,6 @@ export interface PageObjectsMoved {
   moved: { object: SharedPageObject; from: string }[];
 }
 
-/** A new shared page object (`pageObject.create`, docs/course-maps.md "Shared page objects"): on the paper of `map`, on top unless `z` says. */
 /** A template loaded onto one map (`layout.loadTemplate`'s map target, docs/course-layout.md §9; K9a). */
 export interface TemplateLoadInput {
   template: TemplateRef;
@@ -93,6 +92,7 @@ export interface TemplateLoaded {
   skippedImages: number;
 }
 
+/** A new shared page object (`pageObject.create`, docs/course-maps.md "Shared page objects"): on the paper of `map`, on top unless `z` says. */
 export interface PageObjectCreateInput {
   map: number;
   object: CourseMapObject;

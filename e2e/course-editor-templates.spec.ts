@@ -12,9 +12,17 @@ import { refuseAsOfflineBox, trpcProcedures, waitForTrpc } from "./helpers/trpc"
 import { desktopOnly, rootCourses } from "./helpers/course-editor-spec";
 import { dropTemplate, insertLegacySheet, setMapPart } from "./helpers/legacy-map";
 
+/** The club's templates this file made and a failed run left: a reseed clears an event, not the club's library. */
+async function sweepClubTemplates(): Promise<void> {
+  const items = await trpcCall<{ ref: { source: string; id: string }; name: string }[]>("clubTemplate.list", undefined, false);
+  for (const item of items) if (item.ref.source === "club" && item.name.startsWith("K9a ")) await cleanup("clubTemplate.remove", { ref: item.ref });
+}
+
 test.beforeAll(async () => {
   await reseed();
+  await sweepClubTemplates();
 });
+test.afterAll(sweepClubTemplates);
 
 test.setTimeout(120_000);
 
@@ -77,6 +85,12 @@ test.describe("Course editor: the template gallery (docs/course-layout.md §9)",
       const listed = waitForTrpc(page, "clubTemplate.list");
       await page.getByTestId("editor-layout-load-template").click();
       await listed;
+      // The keyboard goes with it: the opener is gone from the panel, the gallery's close button has the focus.
+      await expect(page.getByTestId("editor-layout-templates-close")).toBeFocused();
+      // Tab is the panel's while the gallery is open (it walks the cards), not the page's objects'.
+      await page.keyboard.press("Tab");
+      await expect(page.getByTestId("editor-layout-templates").locator(":focus")).toHaveCount(1);
+      await expect(page.getByTestId("editor-layout-templates-close")).not.toBeFocused();
       // The gallery stands in the sections' place, inside the panel: nothing floats over the page.
       await expect.poll(() => sections(page)).toEqual(["editor-layout-templates"]);
       await expect(page.getByTestId("editor-layout-panel").getByTestId("editor-layout-templates")).toBeVisible();
@@ -108,6 +122,7 @@ test.describe("Course editor: the template gallery (docs/course-layout.md §9)",
       // Closed again: the sections are back, and nothing was written.
       await page.getByTestId("editor-layout-templates-close").click();
       await expect.poll(() => sections(page)).toContain("editor-layout-template");
+      await expect(page.getByTestId("editor-layout-load-template")).toBeFocused();
       expect(sent).toEqual([]);
     } finally {
       await cleanup("clubTemplate.remove", { ref: here.ref });
@@ -216,7 +231,7 @@ test.describe("Course editor: the template gallery (docs/course-layout.md §9)",
       await use.click();
       const ask = page.getByTestId("editor-layout-template-ask");
       await expect(ask).toBeVisible();
-      await expect(ask).toContainText("1 object");
+      await expect(ask.locator("p")).toHaveText("Already there: 1 own object.");
       expect(sent).toEqual([]);
       // The page shows Add; Replace while the pointer is on that button.
       await expect(state(page)).toHaveAttribute("data-objects", "3");
@@ -238,6 +253,8 @@ test.describe("Course editor: the template gallery (docs/course-layout.md §9)",
       await expect(page.getByTestId("editor-layout-templates")).toHaveCount(0);
       const result = page.getByTestId("editor-layout-template-result");
       await expect(result).toHaveAttribute("data-maps", "1");
+      // The keyboard is back on the button that opened the gallery.
+      await expect(page.getByTestId("editor-layout-load-template")).toBeFocused();
       await expect(result).toContainText(item.name);
       await expect(state(page)).toHaveAttribute("data-preview", "");
       await expect(state(page)).toHaveAttribute("data-objects", "3");
@@ -271,11 +288,14 @@ test.describe("Course editor: the template gallery (docs/course-layout.md §9)",
       await unmargin;
       expect(await ids(sheet.seq)).toEqual(loadedIds);
       sent.length = 0;
+      await expect(result).toHaveCount(1);
       const unloaded = waitForTrpc(page, "courseMap.saveLayout");
       await page.keyboard.press("Control+z");
       await unloaded;
       await expect(state(page)).toHaveAttribute("data-objects", "1");
       expect(await ids(sheet.seq)).toEqual(["own-1"]);
+      // The line that told of the load goes with it.
+      await expect(page.getByTestId("editor-layout-template-result")).toHaveCount(0);
       expect(sent.filter((p) => p === "courseMap.saveLayout")).toHaveLength(1);
       expect(sent).not.toContain("layout.loadTemplate");
       // Ctrl+Y: the layout the load left, the same objects.
@@ -290,7 +310,19 @@ test.describe("Course editor: the template gallery (docs/course-layout.md §9)",
       await page.getByTestId("editor-layout-load-template").click();
       await expect(page.getByTestId("editor-layout-template-result")).toHaveCount(0);
       await card(page, refOf(item)).click();
+      // While a card is picked the page's undo and redo are held like every other edit: nothing is sent.
+      await expect(state(page)).toHaveAttribute("data-preview", refOf(item));
+      await expect(page.getByTestId("editor-undo")).toBeDisabled();
+      sent.length = 0;
+      await page.keyboard.press("Control+z");
       await page.getByTestId("editor-layout-template-use-map").click();
+      // The line counts the objects of every map to be written, whatever their number.
+      await expect(page.getByTestId("editor-layout-template-ask").locator("p")).toHaveText("Already there: 3 own objects.");
+      expect(sent).toEqual([]);
+      expect(await ids(sheet.seq)).toEqual(loadedIds);
+      await page.keyboard.press("Control+y");
+      await expect(page.getByTestId("editor-layout-template-replace")).toBeVisible();
+      expect(sent).toEqual([]);
       const replaced = waitForTrpc(page, "layout.loadTemplate");
       await page.getByTestId("editor-layout-template-replace").click();
       await replaced;
@@ -345,6 +377,12 @@ test.describe("Course editor: the template gallery (docs/course-layout.md §9)",
       await expect(use).toHaveAttribute("data-armed", "false");
       await expect(state(page)).toHaveAttribute("data-preview", refOf(turned));
       expect(sent).toEqual([]);
+      // A double-click is not the confirm: its first click arms, its second is not the answer.
+      await use.dblclick();
+      await expect(use).toHaveAttribute("data-armed", "true");
+      expect(sent).toEqual([]);
+      await page.keyboard.press("Escape");
+      await expect(use).toHaveAttribute("data-armed", "false");
 
       // Without the cloud (a venue box): refused, said on the error line, nothing changed, the preview stays.
       await use.click();
@@ -360,11 +398,14 @@ test.describe("Course editor: the template gallery (docs/course-layout.md §9)",
       // Another setter wrote the map since the page read it: the load is refused with the refresh notice.
       await trpcCall("courseMap.update", { id: sheet.seq, name: `K9a renamed ${stamp()}` });
       await use.click();
+      // The refusal makes the page read the map again; the next load goes on that read's token.
+      const reread = waitForTrpc(page, "courseMap.resolveSheet");
       await use.click();
       await expect(page.getByTestId("editor-conflict")).toHaveAttribute("data-kind", "refresh", { timeout: 15_000 });
       expect((await stored(sheet.seq)).layout).toBeNull();
       expect(await paperOf(part.seq)).toBe("A4-portrait");
       await page.getByTestId("editor-conflict-dismiss").click();
+      await reread;
 
       // Read again, the second click loads: one write with the paper change, both maps turned, the older map its own.
       await expect(use).toBeEnabled();

@@ -62,7 +62,7 @@ function Shape({ s, imageUrl }: { s: CardShape; imageUrl?: (graphicId: number) =
 export function TemplateCard(p: { template: PageTemplate; imageUrl?: (graphicId: number) => string | null; className?: string }) {
   const card = useMemo(() => cardShapesOf(p.template), [p.template]);
   return (
-    <svg viewBox={`0 0 ${card.width} ${card.height}`} className={p.className} role="img" aria-hidden="true" preserveAspectRatio="xMidYMid meet"
+    <svg viewBox={`0 0 ${card.width} ${card.height}`} className={p.className} aria-hidden="true" preserveAspectRatio="xMidYMid meet"
       style={{ aspectRatio: `${card.width} / ${card.height}`, background: "#ffffff" }} data-more={card.more || undefined}>
       {card.shapes.map((s, i) => (
         <Shape key={i} s={s} imageUrl={p.imageUrl} />
