@@ -304,8 +304,10 @@ capabilities without a grant (`adminCoursesOpen`):
 
 `AUTH_MODE=off` (a venue box with login off) is unchanged: everything. This is
 the hook for a later "published to Livelox" release. `setTimeSettings`
-refuses a time-zone change that would open the embargo at once, unless the
-caller holds `courses.view`.
+refuses a time-zone change that would open the embargo at once, and, while the
+courses are hidden, any earlier event date (it would release them sooner, if
+not at once), unless the caller holds `courses.view`. A later date is open to
+every `event.manage` holder and hides released courses again.
 
 The kiosk key is treated as an explicit grant by the event's organiser
 (Marcus, 2026-11-29): a matching key still opens the course list, the course

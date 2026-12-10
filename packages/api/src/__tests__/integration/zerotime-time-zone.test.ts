@@ -155,6 +155,63 @@ describe("ZeroTime at creation and in the settings (RES-04)", () => {
   });
 });
 
+describe("the event date in the settings", () => {
+  const zs = { zeroTime: 9 * H, timeZone: "Europe/Stockholm" };
+
+  it("round-trips as YYYY-MM-DD and is stored at UTC midnight", async () => {
+    const ctx = await event("date-edit");
+    const caller = await freshCaller(ctx);
+    expect((await caller.event.getTimeSettings()).dateLocked).toBe(false);
+    expect(await caller.event.setTimeSettings({ ...zs, date: "2099-12-13" })).toMatchObject({ date: "2099-12-13" });
+    expect((await caller.event.getTimeSettings()).date).toBe("2099-12-13");
+    const row = await ctx.db.event.findUniqueOrThrow({ where: { id: ctx.eventId }, select: { date: true } });
+    expect(row.date.toISOString()).toBe("2099-12-13T00:00:00.000Z");
+    expect((await caller.event.list()).find((e) => e.nameId === ctx.event.nameId)?.date).toBe("2099-12-13");
+  });
+
+  it("is left alone when no date is sent", async () => {
+    const ctx = await event("date-omit");
+    const caller = await freshCaller(ctx);
+    await caller.event.setTimeSettings({ ...zs, date: "2099-12-12" });
+    await caller.event.setTimeSettings({ ...zs, timeZone: "Europe/Oslo" });
+    expect((await caller.event.getTimeSettings()).date).toBe("2099-12-12");
+  });
+
+  it("rejects a date that is not a calendar date", async () => {
+    const ctx = await event("date-bad");
+    const caller = await freshCaller(ctx);
+    for (const date of ["2099-02-31", "2099-13-01", "13/12/2099", "2099-12-13T00:00", ""]) {
+      await expect(caller.event.setTimeSettings({ ...zs, date })).rejects.toThrow();
+    }
+  });
+
+  it("may change after the race has timing data, and keeps every time", async () => {
+    const ctx = await event("date-timing");
+    const caller = await freshCaller(ctx);
+    const cls = await classWithCourse(caller, ctx, "H21");
+    await caller.runner.create({ name: "T", classId: cls.seq, cardNo: 81_030, startTime: 10 * H, finishTime: 11 * H });
+    const before = await ctx.db.runner.findFirstOrThrow({ where: { eventId: ctx.eventId }, select: { startTime: true, finishTime: true } });
+    await caller.event.setTimeSettings({ ...zs, date: "2099-12-14" });
+    const after = await ctx.db.runner.findFirstOrThrow({ where: { eventId: ctx.eventId }, select: { startTime: true, finishTime: true } });
+    expect(after).toEqual(before);
+    expect((await caller.event.getTimeSettings()).date).toBe("2099-12-14");
+  });
+
+  it("is refused under a lease, on the holder too, while an unchanged date passes", async () => {
+    const ctx = await event("date-lease");
+    const caller = await freshCaller(ctx);
+    await caller.event.setTimeSettings({ ...zs, date: "2099-12-12" });
+    await ctx.db.eventLease.create({ data: { eventId: ctx.eventId, holderNodeId: "venue-1" } });
+    expect((await caller.event.getTimeSettings()).dateLocked).toBe(true);
+    await expect(caller.event.setTimeSettings({ ...zs, date: "2099-12-13" })).rejects.toThrow(/checked out/);
+    await ctx.db.eventLease.updateMany({ where: { eventId: ctx.eventId }, data: { holderNodeId: nodeId() } });
+    await expect(caller.event.setTimeSettings({ ...zs, date: "2099-12-13" })).rejects.toThrow(/checked out/);
+    // The same date, as the web card sends when only the zone changed, is fine on the holder.
+    await caller.event.setTimeSettings({ ...zs, timeZone: "Europe/Oslo", date: "2099-12-12" });
+    expect((await caller.event.getTimeSettings()).date).toBe("2099-12-12");
+  });
+});
+
 describe("a start exactly at ZeroTime is refused (RES-04, DB-05)", () => {
   it("on a runner edit", async () => {
     const ctx = await event("zt-edit");

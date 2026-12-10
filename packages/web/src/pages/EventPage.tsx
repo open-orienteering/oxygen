@@ -315,14 +315,23 @@ function EventTimeSettings({ canManage }: { canManage: boolean }) {
   const { t } = useTranslation("event");
   const utils = trpc.useUtils();
   const settings = trpc.event.getTimeSettings.useQuery();
+  const [dateText, setDateText] = useState<string | null>(null);
   const [zeroText, setZeroText] = useState<string | null>(null);
   const [zone, setZone] = useState<string | null>(null);
   const [saved, setSaved] = useState(false);
   const save = trpc.event.setTimeSettings.useMutation({
-    onSuccess: async () => {
+    onSuccess: async (_res, vars) => {
       setSaved(true);
+      setDateText(null);
       setZeroText(null);
       setZone(null);
+      // A new date can change who sees what (the course release and the
+      // post-race view rule hang on it) and is shown on many pages: refetch
+      // everything.
+      if (vars.date !== undefined) {
+        await utils.invalidate();
+        return;
+      }
       await Promise.all([
         utils.event.getTimeSettings.invalidate(),
         utils.event.dashboard.invalidate(),
@@ -337,14 +346,20 @@ function EventTimeSettings({ canManage }: { canManage: boolean }) {
   const s = settings.data;
   const zeroShown = zeroText ?? formatClock(s.zeroTime);
   const zoneShown = zone ?? s.timeZone;
+  const dateShown = s.dateLocked ? s.date : (dateText ?? s.date);
+  // `<input type="date">` gives YYYY-MM-DD or "" while incomplete.
+  const dateValid = /^\d{4}-\d{2}-\d{2}$/.test(dateShown);
+  const dateChanged = dateValid && dateShown !== s.date;
   // A locked zero time is not edited, so it never blocks saving the zone.
   const zeroDs = s.zeroTimeLocked ? s.zeroTime : parseClockTime(zeroShown);
   const zoneValid = isValidTimeZone(zoneShown.trim());
-  const dirty = (zeroDs !== null && zeroDs !== s.zeroTime) || zoneShown.trim() !== s.timeZone;
+  const dirty =
+    dateChanged || (zeroDs !== null && zeroDs !== s.zeroTime) || zoneShown.trim() !== s.timeZone;
 
   if (!canManage) {
     return (
       <div className="mt-3 text-sm text-slate-600" data-testid="event-time-settings">
+        <span className="font-medium">{t("eventDate")}:</span> {s.date} ·{" "}
         <span className="font-medium">{t("zeroTime")}:</span> {formatClock(s.zeroTime)} ·{" "}
         <span className="font-medium">{t("timeZone")}:</span> {s.timeZone}
       </div>
@@ -354,6 +369,26 @@ function EventTimeSettings({ canManage }: { canManage: boolean }) {
   return (
     <div className="mt-3 max-w-md" data-testid="event-time-settings">
       <div className="flex flex-col sm:flex-row gap-2 items-end">
+        <div className="flex-1">
+          <label className="block text-xs font-medium text-slate-500 mb-1" htmlFor="event-date-input">
+            {t("eventDate")}
+          </label>
+          <input
+            id="event-date-input"
+            type="date"
+            data-testid="event-date"
+            value={dateShown}
+            disabled={s.dateLocked}
+            onChange={(e) => {
+              setDateText(e.target.value);
+              setSaved(false);
+            }}
+            aria-invalid={!dateValid || undefined}
+            className={`w-full px-3 py-2 border rounded-lg text-sm tabular-nums focus:outline-none focus:ring-2 disabled:bg-slate-50 disabled:text-slate-500 ${
+              dateValid ? "border-slate-200 focus:ring-blue-500" : "border-red-400 focus:ring-red-400"
+            }`}
+          />
+        </div>
         <div className="flex-1">
           <label className="block text-xs font-medium text-slate-500 mb-1">{t("zeroTime")}</label>
           <input
@@ -396,8 +431,15 @@ function EventTimeSettings({ canManage }: { canManage: boolean }) {
         <button
           type="button"
           data-testid="event-time-save"
-          disabled={save.isPending || !dirty || zeroDs === null || !zoneValid}
-          onClick={() => zeroDs !== null && save.mutate({ zeroTime: zeroDs, timeZone: zoneShown.trim() })}
+          disabled={save.isPending || !dirty || zeroDs === null || !zoneValid || !dateValid}
+          onClick={() =>
+            zeroDs !== null &&
+            save.mutate({
+              zeroTime: zeroDs,
+              timeZone: zoneShown.trim(),
+              ...(dateChanged ? { date: dateShown } : {}),
+            })
+          }
           className="px-4 py-2 bg-blue-600 text-white text-sm font-medium rounded-lg hover:bg-blue-700 disabled:opacity-50 cursor-pointer"
         >
           {save.isPending ? t("saving") : t("save")}
@@ -405,6 +447,9 @@ function EventTimeSettings({ canManage }: { canManage: boolean }) {
       </div>
       <p className="mt-1 text-xs text-slate-400">
         {s.zeroTimeLocked ? t("zeroTimeLockedHelp") : t("zeroTimeHelp")}
+      </p>
+      <p className="mt-1 text-xs text-slate-400" data-testid="event-date-help">
+        {s.dateLocked ? t("eventDateLockedHelp") : t("eventDateHelp")}
       </p>
       {saved && <p className="mt-1 text-xs text-green-600">{t("timeSettingsSaved")}</p>}
       {save.isError && (
