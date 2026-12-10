@@ -28,7 +28,8 @@ import { useCallback, useEffect, useMemo, useRef, useState, type ReactNode } fro
 import { useTranslation } from "react-i18next";
 import { defaultMapAppearance, pageObjectInScope, paperKeyOf, validateCourseMap, type ClubTemplateItem, type CourseMapDocument, type CourseMapLayoutInput, type CourseMapObject, type PageObjectScope, type SharedPageObject } from "@oxygen/shared";
 import { trpc } from "../../../lib/trpc";
-import { EditorConflict, UndoLost, UndoSkipped, type EditorWrites, type PageObjectShared, type PageObjectUnshared, type PageObjectsMoved, type TemplateLoaded } from "../../../lib/editor/write-client";
+import { EditorConflict, UndoLost, UndoSkipped, type EditorWrites, type PageObjectShared, type PageObjectUnshared, type PageObjectsMoved, type TemplateLoaded, type TemplateSaved } from "../../../lib/editor/write-client";
+import { isNameTaken } from "../layout/templates";
 import type { EventClient } from "../../../lib/trpc";
 import type { MapViewerEditorProps, ToolPointer } from "../../../components/MapViewer";
 import { descriptionRect, gridSnap, pageBounds, pathFromView, pathRule, toPage, type SheetGeometry } from "../../../lib/editor/layout";
@@ -215,6 +216,8 @@ export function useLayoutMode(a: LayoutModeArgs): LayoutMode {
   // ─── Template (K9a, §9 "In Layout mode"): the gallery, and the page a picked template would leave ──
   /** The load itself, defined with the page's writes below; the gallery's state calls it through this. */
   const loadRef = useRef<(item: ClubTemplateItem, mode: "add" | "replace", parts: readonly number[], changePaper: boolean, applied: LayoutSnapshot) => Promise<TemplateLoaded | undefined>>(async () => undefined);
+  /** *Save as template* (K9b), defined with the page's writes below. */
+  const saveRef = useRef<(name: string) => Promise<{ saved: TemplateSaved } | { taken: true } | undefined>>(async () => undefined);
   const templates = useTemplateLoad({
     enabled: a.enabled && canEdit && !!data?.sheet && !frozen,
     nameId: a.nameId,
@@ -225,6 +228,7 @@ export function useLayoutMode(a: LayoutModeArgs): LayoutMode {
     shared: sharedList,
     graphics: graphicsList.data,
     load: useCallback((...args) => loadRef.current(...args), []),
+    save: useCallback((name) => saveRef.current(name), []),
   });
   /** A template is previewed: the page shows what a load would leave, and nothing on it is edited. */
   const previewing = templates.preview !== null;
@@ -778,6 +782,30 @@ export function useLayoutMode(a: LayoutModeArgs): LayoutMode {
   }, [writeTarget, stored, storedSince, frozen, moves, writes, versions, client, utils, run, record, save, step, sharedWritten, forgetLoad]);
   useEffect(() => { loadRef.current = loadTemplate; }, [loadTemplate]);
 
+  /**
+   * *Save as template* (K9b, §9 "In Layout mode"): the shown map's page stored in the club's library under a name,
+   * by one `layout.saveAsTemplate` behind this client's writes of the map and of the shared rows it draws. The map
+   * is read, not written: no token moves and nothing is recorded for undo. A name the club has already is answered
+   * as a value (the form says it at the field); any other refusal is the page's error line.
+   */
+  const saveTemplate = useCallback(async (name: string) => {
+    if (!writeTarget || frozen || movingRef.current) return undefined;
+    const map = writeTarget.sheetSeq, rows = sharedDrawn.map((r) => r.id);
+    return run(async () => {
+      try {
+        const saved = await writes.saveAsTemplate({ map, name }, rows);
+        // The gallery reads its list each time it opens; a picture copied to the club's graphics is in the library's list now.
+        void utils.clubTemplate.list.invalidate();
+        if (saved.promoted > 0) void utils.graphics.list.invalidate();
+        return { saved } as const;
+      } catch (e) {
+        if (isNameTaken(e)) return { taken: true } as const;
+        throw e;
+      }
+    });
+  }, [writeTarget, frozen, sharedDrawn, run, writes, utils]);
+  useEffect(() => { saveRef.current = saveTemplate; }, [saveTemplate]);
+
   const change = useCallback((c: LayoutChange) => {
     if (c.shared) { void commitShared(c.shared.id, c.shared.object); return; }
     if (stored) void commit(apply(stored, c));
@@ -958,7 +986,7 @@ export function useLayoutMode(a: LayoutModeArgs): LayoutMode {
   }, [snap, frozen, previewing]);
 
   const templateEscape = templates.escape;
-  const templateOpen = templates.open;
+  const templateTakesTab = templates.takesTab;
   const onKey = useCallback((e: KeyboardEvent): boolean => {
     // A share or an unshare in flight holds the page's keys too (K6b).
     if (movingRef.current) return true;
@@ -1000,8 +1028,8 @@ export function useLayoutMode(a: LayoutModeArgs): LayoutMode {
       deleteSelected();
       return true;
     }
-    // The gallery is in the panel: Tab is the browser's there (its cards and buttons), not the page's objects'.
-    if (e.key === "Tab" && templateOpen) return false;
+    // The gallery and the save form are in the panel: Tab is the browser's there (their cards and buttons), not the page's objects'.
+    if (e.key === "Tab" && templateTakesTab) return false;
     if (e.key === "Tab" && plain) {
       e.preventDefault();
       // The page's list order (*On this page*): the map's own objects, then the shared ones.
@@ -1038,7 +1066,7 @@ export function useLayoutMode(a: LayoutModeArgs): LayoutMode {
       return true;
     }
     return false;
-  }, [tool, selection, cropMode, setCropMode, deleteSelected, objects, sharedDrawn, fit, onTool, geometry, finishPath, selectedPath, focusedVertex, updateObject, a.nameId, canEdit, selectedObject, duplicateObject, pasteObject, frozen, previewing, templateEscape, templateOpen]);
+  }, [tool, selection, cropMode, setCropMode, deleteSelected, objects, sharedDrawn, fit, onTool, geometry, finishPath, selectedPath, focusedVertex, updateObject, a.nameId, canEdit, selectedObject, duplicateObject, pasteObject, frozen, previewing, templateEscape, templateTakesTab]);
 
   // ─── Validation (validate.ts, unchanged codes) ───────────
   const issues = useMemo(() => {

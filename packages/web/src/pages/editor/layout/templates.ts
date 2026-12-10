@@ -18,6 +18,7 @@ import {
   type SharedPageObject,
   type TemplateRef,
 } from "@oxygen/shared";
+import { versionConflictOfError } from "../../../lib/version-book";
 import type { LayoutSnapshot } from "./model";
 
 /** A template's key in a list: where it is from and its id (a built-in's id, an old row's number and a uuid never collide). */
@@ -151,4 +152,13 @@ export function previewOf(stored: LayoutSnapshot, item: ClubTemplateItem, mode: 
   const applied = applyPageTemplate(stored.layout, { ...item.template, objects: usableObjects(item, graphics) }, { mode, place: "own", newId: newId ?? (() => `preview-${n++}`) });
   const { appearance: _sizes, ...layout } = applied.layout;
   return { ...stored, layout: layout as CourseMapLayoutInput, older: null };
+}
+
+/**
+ * A save refused because the club has a template of that name (`CONFLICT` from `layout.saveAsTemplate`,
+ * course-layout.md §9 "Saving a map as a template"). A stale token is a `CONFLICT` too, with a version payload: not this.
+ */
+export function isNameTaken(error: unknown): boolean {
+  const code = (error as { data?: { code?: unknown } | null } | null)?.data?.code;
+  return code === "CONFLICT" && versionConflictOfError(error) === null;
 }

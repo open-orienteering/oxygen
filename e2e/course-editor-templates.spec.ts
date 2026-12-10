@@ -6,16 +6,19 @@
 // test makes are deleted in its `finally` (the club's library is not an event's: a reseed does not clear it).
 
 import { expect, test, type Page } from "@playwright/test";
+import { PNG } from "pngjs";
 import { reseed } from "./helpers/reseed";
 import { canvasColourAt, cleanup, editorReady, nameIdOf, openEditor, pageToPaperOf, probeTemplate, trpcCall, viewSettled, type Frame } from "./helpers/editor";
 import { refuseAsOfflineBox, trpcProcedures, waitForTrpc } from "./helpers/trpc";
 import { desktopOnly, rootCourses } from "./helpers/course-editor-spec";
 import { dropTemplate, insertLegacySheet, setMapPart } from "./helpers/legacy-map";
 
-/** The club's templates this file made and a failed run left: a reseed clears an event, not the club's library. */
+/** The club's templates and graphics this file made and a failed run left: a reseed clears an event, not the club's library. */
 async function sweepClubTemplates(): Promise<void> {
   const items = await trpcCall<{ ref: { source: string; id: string }; name: string }[]>("clubTemplate.list", undefined, false);
-  for (const item of items) if (item.ref.source === "club" && item.name.startsWith("K9a ")) await cleanup("clubTemplate.remove", { ref: item.ref });
+  for (const item of items) if (item.ref.source === "club" && /^K9[ab] /.test(item.name)) await cleanup("clubTemplate.remove", { ref: item.ref });
+  const graphics = await trpcCall<{ id: number; name: string }[]>("graphics.list", undefined, false);
+  for (const g of graphics) if (g.name.startsWith("e2e-k9b-")) await cleanup("graphics.delete", { id: g.id });
 }
 
 test.beforeAll(async () => {
@@ -440,6 +443,131 @@ test.describe("Course editor: the template gallery (docs/course-layout.md §9)",
     } finally {
       await cleanup("clubTemplate.remove", { ref: turned.ref });
       await cleanup("courseMap.delete", { id: part.seq });
+      await cleanup("courseMap.delete", { id: sheet.seq });
+      await dropTemplate(template.seq);
+    }
+  });
+
+  test("Save as template: a name in the section, one write, the page's furniture with the shared objects first and an event's picture copied to the club; a taken name is refused at the field; refused without the cloud", async ({ page }) => {
+    await openEditor(page);
+    const nameId = nameIdOf(page);
+    const [course] = await rootCourses();
+    const template = await probeTemplate("K9b save", frame, 5);
+    // A picture of the event with bytes of its own (a club graphic with the same bytes would be reused, not copied).
+    const png = new PNG({ width: 8, height: 8 });
+    const tint = Date.now() % 250;
+    for (let i = 0; i < 64; i++) png.data.set([tint, (tint * 7) % 250, 40, 255], i * 4);
+    const graphicName = `e2e-k9b-${stamp()}.png`;
+    const { id: graphicId } = await trpcCall<{ id: number }>("graphics.upload", { name: graphicName, scope: "event", fileDataBase64: PNG.sync.write(png).toString("base64") });
+    const image: Obj = { id: "own-image", anchor: "page", kind: "image", graphicId, x: 150, y: 10, width: 16, height: 16 };
+    const sheet = await trpcCall<{ seq: number }>("courseMap.create", { kind: "course", courseId: course.id, templateId: template.seq, overrides: {}, objects: [own("own-1"), image] });
+    const shared = await trpcCall<{ id: number }>("pageObject.create", { map: sheet.seq, object: box("shared-box", 60), scope: { courses: "all" } });
+    const name = `K9b saved ${stamp()}`;
+    const sent = posts(page);
+    type Listed = { ref: { source: string; id: string }; name: string; paper: string; template: { objects: { id: string; kind: string; graphicId?: number }[] } };
+    const library = async () => (await trpcCall<Listed[]>("clubTemplate.list", undefined, false)).filter((i) => i.name.startsWith(name));
+    const clubCopies = async () => (await trpcCall<{ id: number; name: string; club: boolean }[]>("graphics.list", undefined, false)).filter((g) => g.club && g.name === graphicName);
+    try {
+      await open(page, nameId, course.id, sheet.seq);
+      const before = await stored(sheet.seq);
+      // The button is in the section, under Load template; the form opens in its place, in the panel.
+      const opener = page.getByTestId("editor-layout-save-template");
+      await expect(page.getByTestId("editor-layout-template").getByTestId("editor-layout-save-template")).toBeVisible();
+      await opener.click();
+      const field = page.getByTestId("editor-layout-save-template-name");
+      await expect(page.getByTestId("editor-layout-template").getByTestId("editor-layout-save-template-form")).toBeVisible();
+      await expect(page.locator("[role='dialog']")).toHaveCount(0);
+      await expect(field).toBeFocused();
+      await expect(field).toHaveValue("");
+      const save = page.getByTestId("editor-layout-save-template-save");
+      await expect(save).toBeDisabled();
+      // Escape in the field closes the form and nothing was sent; the keyboard is back on the opener.
+      await page.keyboard.press("Escape");
+      await expect(page.getByTestId("editor-layout-save-template-form")).toHaveCount(0);
+      await expect(opener).toBeFocused();
+      expect(sent).toEqual([]);
+
+      // A name, then Tab walks the form (Save, Cancel), not the page's objects.
+      await opener.click();
+      await field.fill(`  ${name}  `);
+      await expect(save).toBeEnabled();
+      await page.keyboard.press("Tab");
+      await expect(save).toBeFocused();
+      await page.keyboard.press("Tab");
+      await expect(page.getByTestId("editor-layout-save-template-cancel")).toBeFocused();
+      await expect(page.getByTestId("editor-layout-selection-panel")).toContainText("Nothing selected");
+
+      // Save: one write that names the map and the trimmed name, and no template to replace.
+      const savedRequest = page.waitForRequest((r) => r.method() === "POST" && trpcProcedures(r.url()).includes("layout.saveAsTemplate"));
+      const saved = waitForTrpc(page, "layout.saveAsTemplate");
+      await save.click();
+      const body = (await savedRequest).postDataJSON() as Record<string, unknown>;
+      await saved;
+      expect(JSON.stringify(body)).toContain(`"map":${sheet.seq}`);
+      expect(JSON.stringify(body)).toContain(`"name":"${name}"`);
+      expect(JSON.stringify(body)).not.toContain("replace");
+      // The form closes and the section says what was stored: the name, and the picture copied to the club's graphics.
+      await expect(page.getByTestId("editor-layout-save-template-form")).toHaveCount(0);
+      const line = page.getByTestId("editor-layout-template-saved");
+      await expect(line).toContainText(name);
+      await expect(line).toHaveAttribute("data-promoted", "1");
+      await expect(line).toHaveAttribute("data-skipped-images", "0");
+      expect(sent.filter((p) => p === "layout.saveAsTemplate")).toHaveLength(1);
+      expect(sent).not.toContain("courseMap.saveLayout");
+      // The map was read, not written.
+      expect((await stored(sheet.seq)).version).toBe(before.version);
+      // In the library: the shared object first, then the map's own; the picture names the club's copy.
+      const [made] = await library();
+      expect(made.name).toBe(name);
+      expect(made.paper).toBe("A4-portrait");
+      expect(made.template.objects.map((o) => o.kind)).toEqual(["rectangle", "rectangle", "image"]);
+      const copies = await clubCopies();
+      expect(copies).toHaveLength(1);
+      expect(made.template.objects[2].graphicId).toBe(copies[0].id);
+      // The gallery reads the list when it opens: the new template is a card for this paper.
+      await page.getByTestId("editor-layout-load-template").click();
+      await expect(page.getByTestId("editor-layout-templates-here").locator(card(page, `club:${made.ref.id}`))).toContainText(name);
+      await page.getByTestId("editor-layout-templates-close").click();
+      await expect(page.getByTestId("editor-layout-template-saved")).toHaveCount(0);
+
+      // The same name again: refused at the field, the form stays with the name, nothing more is stored.
+      await opener.click();
+      await field.fill(name);
+      await field.press("Enter");
+      const taken = page.getByTestId("editor-layout-save-template-taken");
+      await expect(taken).toContainText(name, { timeout: 15_000 });
+      await expect(field).toBeFocused();
+      await expect(field).toHaveAttribute("aria-invalid", "true");
+      await expect(field).toHaveValue(name);
+      await expect(page.getByTestId("editor-error")).toHaveCount(0);
+      expect(await library()).toHaveLength(1);
+      expect(await clubCopies()).toHaveLength(1);
+      // Typing takes the refusal away; another name saves, and the picture is the club's already.
+      await field.fill(`${name} two`);
+      await expect(taken).toHaveCount(0);
+      const again = waitForTrpc(page, "layout.saveAsTemplate");
+      await field.press("Enter");
+      await again;
+      await expect(line).toContainText(`${name} two`);
+      await expect(line).toHaveAttribute("data-promoted", "0");
+      expect(await library()).toHaveLength(2);
+      expect(await clubCopies()).toHaveLength(1);
+
+      // Without the cloud (a venue box): the refusal is on the error line and the form keeps the name.
+      await opener.click();
+      await field.fill(`${name} three`);
+      const pattern = await refuseAsOfflineBox(page, "layout.saveAsTemplate");
+      await field.press("Enter");
+      await expect(page.getByTestId("editor-error")).toContainText("connectivity to the cloud", { timeout: 15_000 });
+      await page.unroute(pattern);
+      await expect(field).toHaveValue(`${name} three`);
+      await expect(taken).toHaveCount(0);
+      expect(await library()).toHaveLength(2);
+    } finally {
+      for (const item of await library().catch(() => [])) await cleanup("clubTemplate.remove", { ref: item.ref });
+      for (const g of await clubCopies().catch(() => [])) await cleanup("graphics.delete", { id: g.id });
+      await cleanup("graphics.delete", { id: graphicId });
+      await cleanup("pageObject.remove", { id: shared.id });
       await cleanup("courseMap.delete", { id: sheet.seq });
       await dropTemplate(template.seq);
     }

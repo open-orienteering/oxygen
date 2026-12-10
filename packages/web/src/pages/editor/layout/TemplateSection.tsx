@@ -40,14 +40,87 @@ function Counts({ sharedKept, skippedImages, t }: { sharedKept: number; skippedI
   );
 }
 
-export function TemplateSection({ onOpen, result: r, openerRef }: { onOpen: () => void; result: LoadResult | null; openerRef?: Ref<HTMLButtonElement> }) {
-  const { t } = useTranslation("editor");
+/** *Save as template*'s form while it is open: the name as typed, the name the club refused as taken, a save on its way. */
+export interface SaveForm {
+  name: string;
+  taken: string | null;
+  busy: boolean;
+}
+
+/** What a save stored (`layout.saveAsTemplate`'s reply), for the section's line. */
+export interface SavedResult {
+  name: string;
+  promoted: number;
+  skippedImages: number;
+  /** On a venue box: the template is in the cloud's library, which the box's gallery does not list. */
+  venue: boolean;
+}
+
+export interface SaveTemplateProps {
+  form: SaveForm | null;
+  saved: SavedResult | null;
+  onOpen: () => void;
+  onName: (name: string) => void;
+  onSave: () => void;
+  onCancel: () => void;
+}
+
+/** The name field of *Save as template*, in the section (nothing floats): Enter saves, Escape closes. */
+function SaveTemplateForm({ form, nameRef, onName, onSave, onCancel, t }: { form: SaveForm; nameRef?: Ref<HTMLInputElement>; onName: (name: string) => void; onSave: () => void; onCancel: () => void; t: T }) {
+  const small = "px-1.5 py-0.5 rounded border text-[11px] cursor-pointer disabled:opacity-50 disabled:cursor-default";
   return (
-    <InspectorSection title={t("layoutTemplate")} testId="editor-layout-template" info={<p>{t("layoutTemplateInfo")}</p>}>
+    <form data-testid="editor-layout-save-template-form" className="space-y-1" onSubmit={(e) => { e.preventDefault(); onSave(); }}>
+      <label className="flex flex-col gap-0.5 text-[11px] text-slate-500">
+        <span>{t("layoutSaveTemplateName")}</span>
+        <input ref={nameRef} data-testid="editor-layout-save-template-name" value={form.name} maxLength={120} readOnly={form.busy}
+          aria-invalid={form.taken !== null} aria-describedby={form.taken !== null ? "editor-layout-save-template-taken" : undefined}
+          onChange={(e) => onName(e.target.value)}
+          // The page's keys do not reach a text field, so Escape is the field's own.
+          onKeyDown={(e) => { if (e.key === "Escape") { e.preventDefault(); onCancel(); } }}
+          className="px-1.5 py-0.5 border border-slate-200 rounded text-xs text-slate-700 aria-[invalid=true]:border-amber-500" />
+      </label>
+      {form.taken !== null && (
+        <p id="editor-layout-save-template-taken" data-testid="editor-layout-save-template-taken" role="alert" className="text-[11px] text-amber-700">{t("layoutSaveTemplateTaken", { name: form.taken })}</p>
+      )}
+      <div className="flex flex-wrap gap-1.5">
+        <button type="submit" data-testid="editor-layout-save-template-save" disabled={form.busy || form.name.trim() === ""} className={`${small} border-purple-300 text-purple-700 hover:bg-purple-50`}>{t("layoutSaveTemplateSave")}</button>
+        <button type="button" data-testid="editor-layout-save-template-cancel" disabled={form.busy} onClick={onCancel} className={`${small} border-slate-200 text-slate-600 hover:bg-slate-50`}>{t("layoutSaveTemplateCancel")}</button>
+      </div>
+    </form>
+  );
+}
+
+export function TemplateSection({ onOpen, result: r, openerRef, save, saverRef, nameRef }: {
+  onOpen: () => void;
+  result: LoadResult | null;
+  openerRef?: Ref<HTMLButtonElement>;
+  /** *Save as template* (K9b); absent where the section only loads. */
+  save?: SaveTemplateProps;
+  saverRef?: Ref<HTMLButtonElement>;
+  nameRef?: Ref<HTMLInputElement>;
+}) {
+  const { t } = useTranslation("editor");
+  const done = save?.saved ?? null;
+  return (
+    <InspectorSection title={t("layoutTemplate")} testId="editor-layout-template" info={<><p>{t("layoutTemplateInfo")}</p>{save && <p>{t("layoutSaveTemplateInfo")}</p>}</>}>
       <div className="px-2.5 pb-2 space-y-1.5">
         <button type="button" ref={openerRef} data-testid="editor-layout-load-template" onClick={onOpen} className="block text-left text-[11px] text-purple-700 hover:underline cursor-pointer">
           {t("layoutLoadTemplate")}
         </button>
+        {save && !save.form && (
+          <button type="button" ref={saverRef} data-testid="editor-layout-save-template" onClick={save.onOpen} className="block text-left text-[11px] text-purple-700 hover:underline cursor-pointer">
+            {t("layoutSaveTemplate")}
+          </button>
+        )}
+        {save?.form && <SaveTemplateForm form={save.form} nameRef={nameRef} onName={save.onName} onSave={save.onSave} onCancel={save.onCancel} t={t} />}
+        {done && (
+          <p data-testid="editor-layout-template-saved" role="status" data-promoted={done.promoted} data-skipped-images={done.skippedImages} className="text-[11px] text-slate-500">
+            {t("layoutTemplateSaved", { name: done.name })}
+            {done.promoted > 0 && <span className="block">{t("layoutTemplateSavedPromoted", { count: done.promoted })}</span>}
+            {done.skippedImages > 0 && <span className="block text-amber-700">{t("layoutTemplateSavedSkipped", { count: done.skippedImages })}</span>}
+            {done.venue && <span className="block">{t("layoutTemplateSavedVenue")}</span>}
+          </p>
+        )}
         {r && (
           <p data-testid="editor-layout-template-result" role="status" data-maps={r.maps} data-skipped={r.skipped.map((s) => `${s.id}:${s.reason}`).join(",")}
             data-skipped-images={r.skippedImages} data-shared-kept={r.sharedKept} className="text-[11px] text-slate-500">
