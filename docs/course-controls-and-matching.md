@@ -186,6 +186,10 @@ controls contribute every acceptable code, so `control:131` and
      position.
    - The structured-search `control:131` filter returns runners whose
      course visits this control.
+   - The Controls page's `course:` and `ordinal:` filters read
+     `oCourse.Controls` as public control ids and compare them with each
+     control row's id, so a renumbered control stays on its courses (and
+     keeps its place in the `#` column that `course:<one course>` shows).
 3. No other tables need to change. `oCourse.Controls` continues to
    reference the unchanged `Id`; results already in `oRunner` /
    `oCard` keep their existing punch records.

@@ -53,6 +53,8 @@ Autosend follows the radio type rather than AIR+, since SRR transmission and con
 
 The structured search bar supports an `ordinal:` filter for a control's position within a course, matching when any course has it at that position — `ordinal:1` lists every course's first control, `ordinal:-2` the second-to-last before finish (negative values count from the end), and comma lists combine (`ordinal:1,-1`).
 
+A `course:` filter lists the controls on a course, with the event's course names offered in the dropdown: `course:Gul` keeps the controls of Gul (names compare whole and ignore case; quote a name with spaces, `course:"Vuxen lång"`), a comma list keeps the controls on any of the courses, `course:V*` matches names by wildcard, and `!course:Gul` keeps the controls Gul does not visit. Start and finish are not part of a course's control list, so `course:` leaves them out. When the filter names exactly one course, the list gains a **#** column with each control's place on that course (a control visited twice shows both places, e.g. `2, 7`) and is in course order, so the controls and their names can be checked course by course; click a column header to sort by that column instead, and picking another course goes back to course order.
+
 ![Controls with unit status](../screenshots/controls.png)
 
 ## Clubs
