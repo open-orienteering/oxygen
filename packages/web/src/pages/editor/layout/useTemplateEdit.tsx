@@ -10,7 +10,7 @@
  * kept. Templates carry no version token: the read and the write are not one step (Pending).
  */
 
-import { useCallback, useEffect, useRef, useState, type ReactNode } from "react";
+import { useCallback, useLayoutEffect, useRef, useState, type ReactNode } from "react";
 import { trpc } from "../../../lib/trpc";
 import type { TemplateSaved } from "../../../lib/editor/write-client";
 import { TemplateEditSection, type SavedBack } from "./TemplateEditSection";
@@ -58,9 +58,11 @@ export function useTemplateEdit(a: TemplateEditArgs): TemplateEdit {
   // one would hold *Save back* until the network is back and then send for a click long past.
   const list = trpc.clubTemplate.list.useQuery(undefined, { enabled: active, staleTime: 0, refetchOnWindowFocus: false, networkMode: "always" });
   const lease = trpc.lease.status.useQuery(undefined, { enabled: active, staleTime: 60_000, refetchOnWindowFocus: false });
-  // Only a list read since the section was mounted counts: the list the club's page left in the cache does not
-  // hold a template that *New* has just made, and is not this session's read to compare a later one with.
-  const listed = list.isFetchedAfterMount ? list.data : undefined;
+  // Only a list that was read, and came, since the editor was opened counts: the list the club's page left in the
+  // cache does not hold a template that *New* has just made, and is not this session's read to compare a later
+  // one with. A read that failed does not make the cached list count (`isFetchedAfterMount` would).
+  const [openedAt] = useState(() => Date.now());
+  const listed = list.dataUpdatedAt >= openedAt ? list.data : undefined;
   const item = a.id !== null ? editedTemplateOf(listed, a.id) : null;
   /** The template's `updatedAt` as this session last read or stored it; `undefined` before the first read. */
   const [known, setKnown] = useState<string | null | undefined>(undefined);
@@ -92,9 +94,10 @@ export function useTemplateEdit(a: TemplateEditArgs): TemplateEdit {
   });
 
   const { id, held, loadedOn, saveBack, onSaved } = a;
-  // The session, the shown map and the hold as they are now, for a click whose read of the list is still out.
-  const live = useRef({ id, map: map?.seq ?? null, held });
-  useEffect(() => { live.current = { id, map: map?.seq ?? null, held }; });
+  // The session, the shown map, the hold and the maps that hold the template as they are now, for a click whose
+  // read of the list is still out (in the commit itself, so that a read that lands right after it sees them).
+  const live = useRef({ id, map: map?.seq ?? null, held, loadedOn });
+  useLayoutEffect(() => { live.current = { id, map: map?.seq ?? null, held, loadedOn }; });
   const refetch = list.refetch;
   const onSave = useCallback(async (again: boolean) => {
     if (id === null || state !== "ready" || !map || map.paper === null || held || busyRef.current) return;
@@ -112,12 +115,13 @@ export function useTemplateEdit(a: TemplateEditArgs): TemplateEdit {
       const now = live.current;
       if (now.id !== id || now.map !== map.seq || now.held) return;
       const row = editedTemplateOf(fresh.data, id);
-      const check = saveBackCheckOf({ known: known ?? null, listed: row, pagePaper: map.paper, loadedHere: loadedOn.has(map.seq) });
+      // Whether the map holds the template is asked as of now: an undo of the load made while the list was read counts.
+      const check = saveBackCheckOf({ known: known ?? null, listed: row, pagePaper: map.paper, loadedHere: now.loadedOn.has(map.seq) });
       const step = saveBackStepOf({ check, armed, map: map.seq });
       // Gone: the list just read says so through the section's state.
       if (step === "gone" || !row) { setArmed(null); return; }
       // Asked first, and again when the reasons are no longer the ones that were confirmed.
-      if (step !== "send") { setArmed({ map: map.seq, reasons: step.arm, loaded: loadedOn }); return; }
+      if (step !== "send") { setArmed({ map: map.seq, reasons: step.arm, loaded: now.loadedOn }); return; }
       const res = await saveBack(id, row.name);
       setArmed(null);
       if (!res || "again" in res) return;
@@ -128,7 +132,7 @@ export function useTemplateEdit(a: TemplateEditArgs): TemplateEdit {
       busyRef.current = false;
       setBusy(false);
     }
-  }, [id, state, map, held, armed, refetch, known, loadedOn, saveBack, onSaved]);
+  }, [id, state, map, held, armed, refetch, known, saveBack, onSaved]);
 
   const section = a.id !== null && a.enabled ? (
     <TemplateEditSection

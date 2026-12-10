@@ -3084,10 +3084,9 @@ anywhere.
 - **What it offers** (`sessionStateOf`, `layout/template-edit.ts`;
   the first that holds): `reader` (the user may not edit the event's
   courses, so neither loads nor saves), `reading` (the lease or the
-  club's list has not answered; the list counts once it has been read
-  since the section was mounted, so what the club's page left in the
-  browser's cache is not taken for it, which after *New* would not
-  hold the template yet), `unread` (one of the two could not be read
+  club's list has not answered; the list counts once a read of it has come since the editor was
+  opened, so what the club's page left in the browser's cache is not
+  taken for it, which after *New* would not hold the template yet), `unread` (one of the two could not be read
   and nothing older is known: an alert that says to reload), `venue` (a venue box, where the
   library is the cloud's to change, "On a venue box"; read before
   `gone` because a box's list holds the built-ins only), `gone` (the
@@ -3111,8 +3110,10 @@ anywhere.
   ("In Layout mode": Add or Replace, the second click for another
   paper, one undo step). The session keeps the set of maps that
   **hold the template**: a load of it wrote them or a save back stored
-  them; the load's undo takes its maps out and its redo puts them
-  back. The session's own card does not offer *Use on all courses*: its objects
+  them; the load's undo takes its maps out, from the moment it is asked and
+  also when it then fails, and its redo puts them back once it is
+  done. What a click goes by is the set as it is when the list has
+  been read again. The session's own card does not offer *Use on all courses*: its objects
   would become shared rows, which a save back leaves out.
 - **The map is the event's.** What the session puts on the map stays
   on it, a step undone as any while the page is open; *Done* does not
@@ -3161,8 +3162,8 @@ anywhere.
   `CONFLICT` without a version payload) is not an error line: the list
   is read again and the next click starts over. Any other refusal is on
   the page's error line in the server's words, and so is a `NOT_FOUND`
-  while the library still has the template: it is the map that is gone
-  (deleted elsewhere).
+  while the library still has the template: it is the map that is gone (deleted elsewhere), and it is said
+  the same way when the list cannot be read to tell the two apart.
 - ***Save back* waits** (disabled) while the gallery is open or shows
   a preview, while a write holds the page, and until the shown map's
   page has been read.
@@ -3173,7 +3174,8 @@ anywhere.
 - ***Done*** ends the session: the section and the URL parameter go,
   the editor stays on the map, and the map and its undo steps stay as
   they are. It is never held: pressed while a save back's read is out,
-  that save back sends nothing.
+  that save back sends nothing; pressed during its write, the write
+  completes and the section is gone before it could say so.
 
 ### The club's page
 

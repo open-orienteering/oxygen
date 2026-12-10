@@ -814,9 +814,11 @@ export function useLayoutMode(a: LayoutModeArgs): LayoutMode {
       if (ofSession) setEditLoadedOn((on) => { const next = new Set(on); for (const id of wrote) { if (holds) next.add(id); else next.delete(id); } return next; });
     };
     const undo = async (): Promise<true> => {
+      // Before the write: from the moment the undo is asked the maps are not known to hold the template, so a
+      // save back clicked while the undo is out asks first (and so does one after an undo that failed halfway).
+      sessionHolds(false);
       const done = await putBack(was, before);
       if (res) forgetLoad(res);
-      sessionHolds(false);
       return done;
     };
     const redo = async (): Promise<true> => {
