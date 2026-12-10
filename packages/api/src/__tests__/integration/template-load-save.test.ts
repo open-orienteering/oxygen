@@ -247,6 +247,37 @@ describe("`layout.saveAsTemplate` (K8b)", () => {
     expect(texts(old.template.template.objects)).toEqual(["{event}"]);
   });
 
+  it("`own` (K10b): the map's own objects only, shared ones left out, on an older map and on one with its own layout, with and without `replace`; images as before; without `own` the save is as it was", async () => {
+    await shared(text("s", "shared"), { courses: "all" });
+    await shared(image("si", logo), { courses: "all" });
+    // An older map: its template's objects, then its own (what Layout mode shows as the map's own).
+    const older = await caller.layout.saveAsTemplate({ map: sheet.blue, name: named("own of an older map"), own: true });
+    expect(texts(older.template.template.objects)).toEqual(["{event}", "own"]);
+    expect(older).toMatchObject({ promoted: 0, skippedImages: 0 });
+    expect(older.template.template).toMatchObject({ paper: "A4", orientation: "portrait", description: { x: 150, y: 12, cellSizeMm: 5 }, mapFrame: settings.mapFrame, printMarginMm: 3 });
+    expect((await rowOf(sheet.blue)).layout).toBeNull();
+    // Without `own`: the shared objects with them, as K8b stores a map.
+    const whole = await caller.layout.saveAsTemplate({ map: sheet.blue, name: named("whole of an older map") });
+    expect(whole.template.template.objects).toHaveLength(4);
+    expect(texts(whole.template.template.objects)).toEqual(expect.arrayContaining(["{event}", "shared", "own"]));
+    // A map with its own layout, stored over the first: its own objects alone, an event graphic among them copied.
+    await caller.layout.loadTemplate({ template: { source: "builtin", id: "a4-portrait" }, target: { map: sheet.blue }, mode: "replace" });
+    const flatRow = await rowOf(sheet.blue);
+    const layout = courseMapLayoutSchema.parse(flatRow.layout);
+    await caller.courseMap.saveLayout({ id: sheet.blue, layout: { ...layout, objects: [...layout.objects, image("mine", logo)] }, windowCenter: null });
+    const before = await rowOf(sheet.blue);
+    const back = await caller.layout.saveAsTemplate({ map: sheet.blue, name: named("own of an older map"), replace: older.template.ref.id, own: true });
+    expect(back.template.ref.id).toBe(older.template.ref.id);
+    expect(back.skippedImages).toBe(0);
+    const stored = back.template.template.objects;
+    expect(stored.map((o) => (o.kind === "text" ? o.text : o.kind))).toEqual(["{event}", "{course}", "{scale}", "image"]);
+    const copy = stored.flatMap((o) => (o.kind === "image" ? [o.graphicId] : []))[0];
+    expect((await ctx.db.graphic.findUniqueOrThrow({ where: { id: BigInt(copy) } })).eventId).toBeNull();
+    // The map is not written by a save.
+    expect((await rowOf(sheet.blue)).version).toBe(before.version);
+    expect(await ctx.db.pageObject.count({ where: { eventId: ctx.eventId } })).toBe(2);
+  });
+
   it("through a venue box (a forwarded call on an event checked out to it): a new template is saved, an existing one is not replaced", async () => {
     await acquireLease(box.db, box.eventId, `box-${suffix}`);
     const template = await box.db.mapTemplate.create({ data: { eventId: box.eventId, name: "A4", printScale: 10000, settings, objects: [title] } });
@@ -255,6 +286,7 @@ describe("`layout.saveAsTemplate` (K8b)", () => {
     const saved = await forwarded.layout.saveAsTemplate({ map: map.seq, name: named("from a box") });
     expect(saved.template.name).toBe(named("from a box"));
     await expect(forwarded.layout.saveAsTemplate({ map: map.seq, name: named("from a box 2"), replace: saved.template.ref.id })).rejects.toMatchObject({ code: "FORBIDDEN", message: expect.stringContaining("on the cloud") });
+    await expect(forwarded.layout.saveAsTemplate({ map: map.seq, name: named("from a box 2"), replace: saved.template.ref.id, own: true })).rejects.toMatchObject({ code: "FORBIDDEN" });
     await expect(forwarded.layout.loadTemplate({ template: saved.template.ref, target: { map: map.seq }, mode: "add" })).resolves.toMatchObject({ maps: [{ id: map.seq }] });
   });
 });

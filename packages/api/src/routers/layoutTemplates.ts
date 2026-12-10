@@ -100,10 +100,12 @@ export const layoutTemplateProcedures = {
    * The map's page as a new club template: its paper, frame, margin, the block's spot and the page objects it
    * draws (its own and the shared ones). The event's graphics its images name are copied into the club's.
    * `replace` stores it over an existing club template instead; a venue box's forward may not (the library's
-   * existing templates are changed on the cloud, as `clubTemplate`'s writes).
+   * existing templates are changed on the cloud, as `clubTemplate`'s writes). `own` (K10b) leaves the shared
+   * objects out: the map's own objects alone, which is what a template edited on a map keeps (the user's pick,
+   * 2026-12-10). It is independent of `replace`.
    */
   saveAsTemplate: coursesEditProcedure
-    .input(z.object({ map: seqSchema, name: templateNameSchema, replace: z.string().uuid().optional() }))
+    .input(z.object({ map: seqSchema, name: templateNameSchema, replace: z.string().uuid().optional(), own: z.boolean().optional() }))
     .mutation(async ({ ctx, input }): Promise<SaveAsTemplateResult> => {
       if (input.replace !== undefined && !ctx.user && ctx.nodeForward) {
         throw new TRPCError({ code: "FORBIDDEN", message: "Do this on the cloud: a venue box may not change the club's templates" });
@@ -117,7 +119,8 @@ export const layoutTemplateProcedures = {
       if (read === "noLayout") throw noTemplateAssigned();
       if (read === "unreadable") throw unreadable(row.name);
       // A legacy row draws its template's objects under the shared ones; a map with its own layout has none.
-      const drawn = pageTemplateOfSheet(read.layout, sharedObjectsOfMapRow(row, { pageObjects }).map((o) => o.object), read.under);
+      const shared = input.own === true ? [] : sharedObjectsOfMapRow(row, { pageObjects }).map((o) => o.object);
+      const drawn = pageTemplateOfSheet(read.layout, shared, read.under);
       try {
         return await ctx.db.$transaction(async (tx) => {
           const { ids, promoted } = await promoteGraphics(tx, templateGraphicIds(drawn), ctx.event.id);
