@@ -781,6 +781,10 @@
   "layoutMoveShared_one": "Move {{count}} object to this paper",
   "layoutMoveShared_other": "Move {{count}} objects to this paper",
   "layoutMoveSharedInfo": "A shared object is drawn only on maps of the paper it was made on. When no map draws it there any more, it can be moved to this map's paper: it keeps its place on the page, measured from the top left corner. Ctrl+Z moves it back.",
+  "layoutTemplateBuiltin_a4-portrait": "A4 portrait",
+  "layoutTemplateBuiltin_a4-landscape": "A4 landscape",
+  "layoutTemplateBuiltin_a3-portrait": "A3 portrait",
+  "layoutTemplateBuiltin_a3-landscape": "A3 landscape",
   "layoutBlockInfo": "The control description printed on the page. Drag it on the page to move it.",
   "layoutOnPageInfo": "The objects on this page, and anything on it that needs a look before printing.",
   "layoutGraphics": "Graphics"
