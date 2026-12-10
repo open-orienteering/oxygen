@@ -50,6 +50,7 @@ import { NoSheetActions, SheetActions, UseEventSizes } from "../layout/SheetActi
 import { SetterControls, SetterHeader } from "../layout/SetterSection";
 import { setterSheetsOf, setterToolsOf, type SetterTools } from "../../../lib/editor/setter-maps";
 import { useTemplateLoad } from "../layout/useTemplateLoad";
+import { useTemplateEdit } from "../layout/useTemplateEdit";
 import { useCapabilities } from "../../../context/CapabilitiesContext";
 import { NO_OVERLAY, canShare, drawnOn, leavesNoMap, movableToPaper, sharedListed, sharedShown, withAdded, withOffCourses, withPending, withRemoved, withReply, withoutPending, type ScopeMap, type SharedOverlay } from "../layout/shared";
 import { drawnObjects, duplicatePageObject, geometryOf, layoutRequestOf, onOtherPaper, pastePageObject, pathObject, placeObject, sheetKeyOf, snapshotOf, styleChangeOf, transformPathOf, withObjects, written, type EditorSheet, type PathTransform, type LayoutSnapshot } from "../layout/model";
@@ -84,6 +85,10 @@ export interface LayoutModeArgs {
   notify?: (why: Refusal | "clipboardWrongTypePage" | "clipboardGraphicsUnknown") => void;
   /** The viewer's centre in paper mm, where a paste lands with the pointer off the map (J12). */
   viewCentre?: () => Pt | null;
+  /** A club template's edit session (K10b, §9 "Editing a template on a map"): its uuid from the URL; null or absent: none. */
+  editTemplate?: string | null;
+  /** The session's *Done*. */
+  onEditDone?: () => void;
 }
 
 export interface LayoutMode {
@@ -93,6 +98,8 @@ export interface LayoutMode {
   inspector: ReactNode;
   /** `I`'s graphics library while the tool is armed, else null: the page puts it first in the panel (K3). */
   graphics: ReactNode;
+  /** The section of a club template's edit session (K10b), first in the panel in every state of it; null without a session. */
+  editSession: ReactNode;
   /** The sheet's course only, as it prints (a course sheet); every control on the all-controls sheet. */
   courseOnly: boolean;
   /** Layout's keys; true when handled. */
@@ -125,6 +132,7 @@ const LAYOUT_OFFLINE_DELAY_MS = 5_000;
 interface WriteTarget { key: string; sheetSeq: number }
 
 const NO_OBJECTS: CourseMapObject[] = [];
+const NO_OP = () => undefined;
 
 export function useLayoutMode(a: LayoutModeArgs): LayoutMode {
   const utils = trpc.useUtils();
@@ -233,7 +241,13 @@ export function useLayoutMode(a: LayoutModeArgs): LayoutMode {
   /** *Use on all courses* (K9b), defined with the page's writes below. */
   const loadAllRef = useRef<(item: ClubTemplateItem, mode: "add" | "replace", maps: readonly number[], applied: LayoutSnapshot, landed: () => void) => Promise<TemplateLoaded | undefined>>(async () => undefined);
   const courseIds = useMemo(() => (a.courses ? new Set(a.courses.map((c) => c.id)) : null), [a.courses]);
+  // A club template's edit session (K10b): the maps a load of that template wrote in this page load.
+  const editId = a.editTemplate ?? null;
+  const [editLoadedOn, setEditLoadedOn] = useState<ReadonlySet<number>>(() => new Set());
+  const onEditLoaded = useCallback((maps: readonly number[]) => setEditLoadedOn((was) => new Set([...was, ...maps])), []);
+  const editArg = useMemo(() => (editId !== null ? { id: editId, onLoaded: onEditLoaded } : null), [editId, onEditLoaded]);
   const templates = useTemplateLoad({
+    edit: editArg,
     enabled: a.enabled && canEdit && !!data?.sheet && !frozen,
     nameId: a.nameId,
     pageKey: key,
@@ -897,6 +911,40 @@ export function useLayoutMode(a: LayoutModeArgs): LayoutMode {
   }, [writeTarget, frozen, sharedDrawn, run, writes, utils]);
   useEffect(() => { saveRef.current = saveTemplate; }, [saveTemplate]);
 
+  /**
+   * *Save back* of a template's edit session (K10b, §9 "Editing a template on a map"): the shown map's own objects
+   * stored over the club template, by one `layout.saveAsTemplate { replace, own: true }` behind this client's
+   * writes of the map. The map is read, not written: no token moves and nothing is recorded for undo. The page is
+   * held meanwhile (`moving`), as for a load. A template the server no longer has, or a name taken meanwhile, is
+   * answered as `again`: the session reads the club's list again and says what it finds.
+   */
+  const saveBack = useCallback(async (id: string, name: string) => {
+    if (!writeTarget || frozen || movingRef.current) return undefined;
+    const map = writeTarget.sheetSeq;
+    movingRef.current = true;
+    setMoving(true);
+    try {
+      return await run(async () => {
+        try {
+          const saved = await writes.saveAsTemplate({ map, name, replace: id, own: true }, []);
+          void utils.clubTemplate.list.invalidate();
+          if (saved.promoted > 0) void utils.graphics.list.invalidate();
+          return { saved } as const;
+        } catch (e) {
+          const code = (e as { data?: { code?: unknown } | null } | null)?.data?.code;
+          if (code === "NOT_FOUND" || isNameTaken(e)) {
+            await utils.clubTemplate.list.invalidate().catch(() => undefined);
+            return { again: true } as const;
+          }
+          throw e;
+        }
+      });
+    } finally {
+      movingRef.current = false;
+      setMoving(false);
+    }
+  }, [writeTarget, frozen, run, writes, utils]);
+
   const change = useCallback((c: LayoutChange) => {
     if (c.shared) { void commitShared(c.shared.id, c.shared.object); return; }
     if (stored) void commit(apply(stored, c));
@@ -1253,6 +1301,27 @@ export function useLayoutMode(a: LayoutModeArgs): LayoutMode {
       : null,
   };
 
+  // ─── A club template's edit session (K10b) ───
+  const shownSeq = shownEntry?.sheet ?? null;
+  const editMapPaper = stored && data?.sheet && data.sheet.seq === shownSeq ? paperKeyOf(stored.layout) : null;
+  const editMap = useMemo(() => {
+    if (shownSeq === null || !shownEntry) return null;
+    const name = sheets.data?.find((m) => m.seq === shownSeq)?.name ?? "";
+    return { seq: shownSeq, name, frozen: shownEntry.frozen, hasLayout: !shownEntry.noLayout, paper: editMapPaper };
+  }, [shownSeq, shownEntry, sheets.data, editMapPaper]);
+  const templateEdit = useTemplateEdit({
+    id: editId,
+    enabled: a.enabled,
+    canEdit,
+    map: wanted || !listReady ? null : editMap,
+    // Also while the shown map's page is still being read: there is nothing to store yet.
+    held: setterHeld || previewing || (editMap !== null && editMap.hasLayout && !editMap.frozen && editMapPaper === null),
+    shared: sharedDrawn.length,
+    loadedOn: editLoadedOn,
+    saveBack,
+    onDone: a.onEditDone ?? NO_OP,
+  });
+
   const rail = <LayoutRail tool={tool} onTool={(w) => onTool(w)} snapping={snapping} onSnapping={() => setSnapping((v) => !v)} imageEnabled={!!a.nameId} disabled={frozen || previewing} />;
   // `I` armed: the graphics library, a section the page puts first in the panel (K3).
   const graphics = a.nameId && tool.kind === "place" && tool.what === "image"
@@ -1306,7 +1375,7 @@ export function useLayoutMode(a: LayoutModeArgs): LayoutMode {
     </div>
   );
 
-  return { editor, rail, inspector, graphics, courseOnly: data?.sheet?.kind === "course", onKey, previewing, open, maps, setterParts, pickAllControls, sheetKey: snap ? sheetKeyOf(snap.layout) : null, sheetSeq,
+  return { editor, rail, inspector, graphics, editSession: templateEdit.section, courseOnly: data?.sheet?.kind === "course", onKey, previewing, open, maps, setterParts, pickAllControls, sheetKey: snap ? sheetKeyOf(snap.layout) : null, sheetSeq,
     canvasView: canvasViewOf(shownEntry),
     // What is being shown, before its resolve lands (no `sheet`-less URL in between): the shown entry's sheet.
     shown: shownEntry?.sheet != null ? { sheet: shownEntry.sheet } : null,
