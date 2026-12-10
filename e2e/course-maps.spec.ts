@@ -395,6 +395,21 @@ test.describe("the Courses page and Layout mode (E-pages)", () => {
         });
         return { asked: () => held.length, release: async () => { letGo(); await Promise.all(held); await page.unroute(pattern); } };
       };
+      /**
+       * *Edit layout* on a map this session has read before, with its read held: no page at all until the read (the
+       * cached one was dropped), then the rows now stored. Back on the Courses page afterwards.
+       */
+      const readsAnew = async (open: () => Promise<void>, rows: () => Promise<number[]>, want: number[]) => {
+        const reading = await holdSheetReads();
+        await open();
+        await expect(page.getByTestId("editor-page")).toBeVisible();
+        await expect.poll(() => reading.asked()).toBeGreaterThan(0);
+        await expect(page.getByTestId("editor-layout-state")).toHaveCount(0);
+        await reading.release();
+        await layoutReady(page);
+        await expect.poll(rows, { timeout: 30_000 }).toEqual(want);
+        await openTab(page, "Courses");
+      };
 
       await selectEvent(page);
       await openTab(page, "Courses");
@@ -461,7 +476,14 @@ test.describe("the Courses page and Layout mode (E-pages)", () => {
       await expect(all).toHaveAttribute("data-reading", "false");
       await expect(all).toHaveAttribute("data-writes", "");
       for (const b of await all.locator("button[data-armed]").all()) await expect(b).toBeDisabled();
+      // The disclosure closed over the picked card: Escape unpicks and the keyboard goes to the close button.
       await other.click();
+      await expect(page.getByTestId("courses-templates-other-list")).toHaveCount(0);
+      await expect(picked).not.toHaveAttribute("data-ref", "");
+      await page.keyboard.press("Escape");
+      await expect(picked).toHaveAttribute("data-ref", "");
+      await expect(page.getByTestId("courses-template-load-close")).toBeFocused();
+      await expect(block).toBeVisible();
 
       // The club's card: the maps written (a count, the names behind a closed disclosure), the map left out by name
       // with its paper, what becomes shared, what Replace removes, and that it cannot be undone.
@@ -564,6 +586,12 @@ test.describe("the Courses page and Layout mode (E-pages)", () => {
       await expect(all).toHaveAttribute("data-reading", "false");
       expect((await sharedList()).map((r) => r.id)).toEqual([old.id]);
       expect(loads).toHaveLength(1);
+      // A refusal can stand for a load that went through (a timeout, a lost reply): the page read before it is not
+      // shown again either. The visit also reads the map anew, so the load below starts with a cached page.
+      await readsAnew(() => edit.click(), rowsOnPage, [old.id]);
+      await opener.click();
+      await card(ref).click();
+      await expect(all).toHaveAttribute("data-reading", "false");
       loads.length = 0;
 
       // Add: one write, for all courses. The block closes; the page says what was done; the keyboard is on the opener.
@@ -604,15 +632,7 @@ test.describe("the Courses page and Layout mode (E-pages)", () => {
 
       // The map read before the load is read anew in Layout mode, never shown as it was: with its read held there
       // is no page at all (the cached one from before the load was dropped), and then it draws the load's rows.
-      const reading = await holdSheetReads();
-      await edit.click();
-      await expect(page.getByTestId("editor-page")).toBeVisible();
-      await expect.poll(() => reading.asked()).toBeGreaterThan(0);
-      await expect(state).toHaveCount(0);
-      await reading.release();
-      await layoutReady(page);
-      await expect.poll(rowsOnPage, { timeout: 30_000 }).toEqual([old.id, ...made.map((r) => r.id)].sort((x, y) => x - y));
-      await openTab(page, "Courses");
+      await readsAnew(() => edit.click(), rowsOnPage, [old.id, ...made.map((r) => r.id)].sort((x, y) => x - y));
 
       // Replace: the written maps' own objects and the courses' shared objects on this paper go; the map on the
       // other paper keeps everything.

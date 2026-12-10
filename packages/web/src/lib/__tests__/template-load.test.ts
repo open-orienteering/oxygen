@@ -1,5 +1,5 @@
 import { describe, expect, it } from "vitest";
-import { builtinTemplateItems, pageTemplatePaperKey, type ClubTemplateItem, type CourseMapObject, type PageTemplate } from "@oxygen/shared";
+import { builtinTemplateItems, pageTemplatePaperKey, type ClubTemplateItem, type CourseMapObject, type PageTemplate, type SharedPageObject } from "@oxygen/shared";
 import { CLOSED_LOAD, coursePapersOf, coursesSummaryOf, loadGroupsOf, loadStepOf, summaryKey, type LoadMapRow, type LoadStep } from "../template-load";
 import { refKey } from "../template-library";
 
@@ -77,6 +77,23 @@ describe("a confirm is for the words it was armed on (§9 \"On the Courses page\
     expect(summaryKey(of([map(3, "A", { resolved: { document: { paper: "A4", orientation: "portrait", objects: [rect("n")] } } }), maps[1], maps[2]]))).not.toBe(base);
     // A map left out that goes to a third paper is still named with another paper.
     expect(summaryKey(of([maps[0], maps[1], map(7, "C", { resolved: a3 })]))).not.toBe(base);
+  });
+  it("a shared object another setter made or scoped meanwhile, a picture the event cannot draw, a template with a frame: each says something else", () => {
+    const pictures = club(U1, "Sprint", template({ objects: [rect("t1"), { id: "p", anchor: "page", kind: "image", x: 5, y: 5, width: 20, height: 10, graphicId: 7 } as CourseMapObject] }));
+    const at = (over: Partial<Parameters<typeof coursesSummaryOf>[0]> = {}) => summaryKey(coursesSummaryOf({ item: pictures, shown: null, courses: null, shared: [], graphics: new Set([7]), maps, ...over }));
+    const row = (id: number, scope: SharedPageObject["scope"]): SharedPageObject => ({ id, object: rect(`s${id}`), scope, paper: "A4-portrait", z: id, version: "1" });
+    const base = at();
+    // Replace would delete it,
+    expect(at({ shared: [row(1, { courses: "all" })] })).not.toBe(base);
+    // or take it off the courses and keep it for All controls.
+    expect(at({ shared: [row(1, { courses: "all", allControls: true })] })).not.toBe(at({ shared: [row(1, { courses: "all" })] }));
+    // One on another paper is not the load's.
+    expect(at({ shared: [{ ...row(1, { courses: "all" }), paper: "A4-landscape" }] })).toBe(base);
+    // The picture is gone from the event: one object fewer is made, one is left out.
+    expect(at({ graphics: new Set() })).not.toBe(base);
+    expect(at({ item: club(U1, "Sprint", template({ mapFrame: { x: 10, y: 40, width: 190, height: 247 } })) })).not.toBe(at({ item: club(U1, "Sprint") }));
+    // A map renamed meanwhile changes the words shown, not what the load does.
+    expect(at({ maps: maps.map((m) => ({ ...m, name: `${m.name} renamed` })) })).toBe(base);
   });
 });
 
