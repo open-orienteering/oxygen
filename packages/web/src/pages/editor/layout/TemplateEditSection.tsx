@@ -22,7 +22,7 @@ const once = (e: KeyboardEvent<HTMLButtonElement>) => { if (e.repeat && (e.key =
 
 export function TemplateEditSection(p: {
   state: SessionState;
-  /** The template's name as the club's list last had it; null while it is not known (not read, or gone). */
+  /** The template's name as the club's list last had it (kept when it is gone); null when it was never read. */
   name: string | null;
   /** The shown map's name, for the button; null with none. */
   mapName: string | null;
@@ -44,11 +44,29 @@ export function TemplateEditSection(p: {
   const { t } = useTranslation("editor");
   const small = "px-1.5 py-0.5 rounded border text-[11px] cursor-pointer disabled:opacity-50 disabled:cursor-default";
   const ready = p.state === "ready";
+  // Not for a reader or on a venue box, where no save back can come.
+  const offered = p.state !== "reader" && p.state !== "venue" && p.state !== "reading";
   return (
-    <InspectorSection title={t("templateSession")} testId="editor-template-session" aside={p.name ?? undefined}
+    <InspectorSection title={t("templateSession")} testId="editor-template-session" whole aside={p.name ?? undefined}
       info={<><p>{t("templateSessionInfo")}</p><p>{t("templateSessionInfoMap")}</p></>}>
       <div className="px-2.5 pb-2 space-y-1.5" data-testid="editor-template-session-body" data-state={p.state} data-armed={p.armed ? p.armed.join(",") : ""}>
         {p.name !== null && <p data-testid="editor-template-session-name" className="text-xs text-slate-700 truncate">{p.name}</p>}
+        {/* The buttons come before every line that comes and goes, so that they never move under the pointer: a
+            double-click's second click, or the click that answers the confirm, lands where the first did. */}
+        <div className="flex items-center gap-1.5">
+          {offered && (
+            // One size whatever it says, and it stays (disabled) when a save back finds the template gone: a button
+            // that moved, grew or left would hand a double-click's second click to *Done*.
+            <button type="button" data-testid="editor-template-session-save" data-armed={p.armed ? "true" : "false"} disabled={!ready || p.held || p.busy}
+              onKeyDown={once} onClick={(e) => p.onSave(e.detail > 1)}
+              className={`${small} min-w-[9rem] text-left ${p.armed ? "border-amber-400 text-amber-800 hover:bg-amber-50" : "border-purple-300 text-purple-700 hover:bg-purple-50"}`}>
+              {p.armed ? t("templateSessionSaveConfirm") : t("templateSessionSave")}
+            </button>
+          )}
+          <button type="button" data-testid="editor-template-session-done" disabled={p.busy} onKeyDown={once} onClick={p.onDone} className={`${small} border-slate-200 text-slate-600 hover:bg-slate-50`}>
+            {t("templateSessionDone")}
+          </button>
+        </div>
         {p.state !== "ready" && p.state !== "reading" && (
           <p data-testid="editor-template-session-state" role={p.state === "gone" ? "alert" : undefined} className={`text-[11px] ${p.state === "gone" ? "text-amber-700" : "text-slate-500"}`}>
             {t(`templateSession_${p.state}`)}
@@ -70,20 +88,7 @@ export function TemplateEditSection(p: {
             {p.saved.skippedImages > 0 && <span className="block text-amber-700">{t("layoutTemplateSavedSkipped", { count: p.saved.skippedImages })}</span>}
           </p>
         )}
-        <div className="flex flex-wrap items-center gap-1.5">
-          {ready && (
-            // One size whatever it says: an armed button that moved or grew would take a double-click's second click elsewhere.
-            <button type="button" data-testid="editor-template-session-save" data-armed={p.armed ? "true" : "false"} disabled={p.held || p.busy}
-              onKeyDown={once} onClick={(e) => p.onSave(e.detail > 1)}
-              className={`${small} min-w-[9rem] text-left ${p.armed ? "border-amber-400 text-amber-800 hover:bg-amber-50" : "border-purple-300 text-purple-700 hover:bg-purple-50"}`}>
-              {p.armed ? t("templateSessionSaveConfirm") : t("templateSessionSave")}
-            </button>
-          )}
-          <button type="button" data-testid="editor-template-session-done" disabled={p.busy} onKeyDown={once} onClick={p.onDone} className={`${small} border-slate-200 text-slate-600 hover:bg-slate-50`}>
-            {t("templateSessionDone")}
-          </button>
-          <Link data-testid="editor-template-session-library" to="/settings?tab=templates" className="text-[11px] text-purple-700 hover:underline">{t("templateSessionLibrary")}</Link>
-        </div>
+        <p><Link data-testid="editor-template-session-library" to="/settings?tab=templates" className="text-[11px] text-purple-700 hover:underline">{t("templateSessionLibrary")}</Link></p>
       </div>
     </InspectorSection>
   );

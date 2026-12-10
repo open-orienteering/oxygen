@@ -58,6 +58,9 @@ export function useTemplateEdit(a: TemplateEditArgs): TemplateEdit {
   const [known, setKnown] = useState<string | null | undefined>(undefined);
   // The first read is the baseline (state adjusted while rendering).
   if (known === undefined && item) setKnown(item.updatedAt);
+  // The name stays when the template goes: the section says which template is gone, and its lines do not move.
+  const [lastName, setLastName] = useState<string | null>(null);
+  if (item && item.name !== lastName) setLastName(item.name);
   const [armed, setArmed] = useState<{ map: number; reasons: SaveBackReason[] } | null>(null);
   const [saved, setSaved] = useState<(SavedBack & { map: number }) | null>(null);
   const [savedFrom, setSavedFrom] = useState<ReadonlySet<number>>(() => new Set());
@@ -113,7 +116,7 @@ export function useTemplateEdit(a: TemplateEditArgs): TemplateEdit {
   const section = a.id !== null && a.enabled ? (
     <TemplateEditSection
       state={state}
-      name={item?.name ?? null}
+      name={item?.name ?? lastName}
       mapName={map?.name ?? null}
       held={held}
       busy={busy}

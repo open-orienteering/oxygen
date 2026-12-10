@@ -2,6 +2,8 @@
 // the club's templates as cards in the panel, a picked one previewed on the page with nothing written, and
 // *Use on <map>*: Add or Replace, a template of another paper, the parts of a course, undo and redo.
 // K9b: *Save as template*, and *Use on all courses* (the block that says what it writes, the confirm, no undo).
+// K10b ("Editing a template on a map"): a club template's edit session, opened with `editTemplate=<uuid>`: the
+// gallery opens once on the template's card, *Save back* stores the map's own objects over it, *Done* ends it.
 //
 // Hygiene (AGENTS §12): `reseed()` once in `beforeAll`; the maps, the event's templates and the club's templates a
 // test makes are deleted in its `finally` (the club's library is not an event's: a reseed does not clear it).
@@ -13,11 +15,12 @@ import { canvasColourAt, cleanup, drag, editorReady, nameIdOf, openEditor, pageT
 import { refuseAsOfflineBox, trpcProcedures, waitForTrpc } from "./helpers/trpc";
 import { desktopOnly, entryOfSheet, rootCourses } from "./helpers/course-editor-spec";
 import { dropTemplate, insertLegacySheet, setMapPart } from "./helpers/legacy-map";
+import { insertOldSetterRow } from "./helpers/old-setter-row";
 
 /** The club's templates and graphics this file made and a failed run left: a reseed clears an event, not the club's library. */
 async function sweepClubTemplates(): Promise<void> {
   const items = await trpcCall<{ ref: { source: string; id: string }; name: string }[]>("clubTemplate.list", undefined, false);
-  for (const item of items) if (item.ref.source === "club" && /^K9[ab] /.test(item.name)) await cleanup("clubTemplate.remove", { ref: item.ref });
+  for (const item of items) if (item.ref.source === "club" && /^K(9[ab]|10b) /.test(item.name)) await cleanup("clubTemplate.remove", { ref: item.ref });
   const graphics = await trpcCall<{ id: number; name: string }[]>("graphics.list", undefined, false);
   for (const g of graphics) if (g.name.startsWith("e2e-k9b-")) await cleanup("graphics.delete", { id: g.id });
 }
@@ -78,6 +81,8 @@ test.describe("Course editor: the template gallery (docs/course-layout.md §9)",
     const sent = posts(page);
     try {
       await open(page, nameId, course.id, sheet.seq);
+      // An ordinary session has nothing of a template's edit session (K10b).
+      await expect(page.locator('[data-testid^="editor-template-session"]')).toHaveCount(0);
       // Paper, Template, then the rest (K3's order with K9a's section in it).
       await expect.poll(() => sections(page)).toEqual(["editor-layout-sheet", "editor-layout-template", "editor-layout-block", "editor-layout-selection-panel", "editor-layout-objects"]);
       await expect(page.getByTestId("editor-layout-template-toggle")).toContainText("Template");
@@ -923,6 +928,240 @@ test.describe("Course editor: the template gallery (docs/course-layout.md §9)",
       await expect.poll(() => rowsOnPage(page)).toEqual([f.forAll.id]);
     } finally {
       await f.drop();
+    }
+  });
+});
+
+// K10b (docs/course-layout.md §9 "Editing a template on a map"): the club's page opens Layout mode with
+// `editTemplate=<uuid>`; here the editor is opened by that URL.
+test.describe("K10b: a club template's edit session (docs/course-layout.md §9)", () => {
+  desktopOnly();
+  const frame: Frame = { x: 10, y: 40, width: 190, height: 247 };
+  const box = (id: string, x = 20): Obj => ({ id, anchor: "page", kind: "rectangle", x, y: 10, width: 40, height: 16, fillMode: "solid", fill: "#ff0000" });
+  const line = (id: string): Obj => ({ id, anchor: "page", kind: "line", x1: 10, y1: 34, x2: 200, y2: 34, stroke: "#000000", strokeWidthMm: 0.5 });
+  const own = (id: string): Obj => ({ id, anchor: "page", kind: "rectangle", x: 120, y: 12, width: 30, height: 12, fillMode: "none", stroke: "#000000", strokeWidthMm: 0.4 });
+  type Listed = { ref: { source: string; id: string }; name: string; paper: string; updatedAt: string | null; template: { objects: Obj[] } };
+  const stamp = () => `${Date.now() % 1_000_000}`;
+  const clubTemplate = async (name: string, template: object): Promise<Item> =>
+    (await trpcCall<{ template: Item }>("clubTemplate.create", { name: `${name} ${stamp()}`, template })).template;
+  const listed = async (id: string) => (await trpcCall<Listed[]>("clubTemplate.list", undefined, false)).find((i) => i.ref.source === "club" && i.ref.id === id) ?? null;
+  const stored = (seq: number) => trpcCall<Stored>("courseMap.get", { seq }, false);
+  const card = (page: Page, item: Item) => page.locator(`[data-testid="editor-layout-template-card"][data-ref="club:${item.ref.id}"]`);
+  const session = (page: Page) => page.getByTestId("editor-template-session-body");
+  const saveBack = (page: Page) => page.getByTestId("editor-template-session-save");
+  const sections = (page: Page): Promise<string[]> => page.getByTestId("editor-layout-panel").getByTestId("editor-inspector")
+    .evaluate((el) => [...el.querySelectorAll("section[data-testid]")].filter((x) => !x.parentElement?.closest("section")).map((x) => x.getAttribute("data-testid")!));
+  const posts = (page: Page): string[] => {
+    const sent: string[] = [];
+    page.on("request", (r) => { if (r.method() === "POST") sent.push(...trpcProcedures(r.url()).filter((p) => /^(layout|courseMap|pageObject|clubTemplate|mapTemplate)\./.test(p))); });
+    return sent;
+  };
+  const openSession = async (page: Page, nameId: string, courseId: number, seq: number, id: string) => {
+    await page.goto(`/${nameId}/course-editor?course=${courseId}&mode=layout&sheet=${seq}&editTemplate=${id}`);
+    await editorReady(page);
+  };
+
+  test("the gallery opens once on the template's card and writes nothing; Use, then Save back stores the map's own objects over the template in one call; stored elsewhere asks first; another map asks first; a reload resumes; Done ends it", async ({ page }) => {
+    await openEditor(page);
+    const nameId = nameIdOf(page);
+    const [a, b] = await rootCourses();
+    const template = await probeTemplate("K10b session", frame, 5);
+    const sheet = await trpcCall<{ seq: number }>("courseMap.create", { kind: "course", courseId: a.id, templateId: template.seq, overrides: {}, objects: [own("own-1")] });
+    const other = await trpcCall<{ seq: number }>("courseMap.create", { kind: "course", courseId: b.id, templateId: template.seq, overrides: {}, objects: [own("own-2")] });
+    const shared = await trpcCall<{ id: number }>("pageObject.create", { map: sheet.seq, object: box("shared-box", 60), scope: { courses: "all" } });
+    const item = await clubTemplate("K10b furniture", { paper: "A4", orientation: "portrait", objects: [box("t-box"), line("t-line")] });
+    const sent = posts(page);
+    try {
+      await openSession(page, nameId, a.id, sheet.seq, item.ref.id);
+      // The session's section is first in the panel, the gallery under it with the template's card picked; nothing floats.
+      await expect(card(page, item)).toHaveAttribute("aria-pressed", "true", { timeout: 30_000 });
+      await expect.poll(() => sections(page)).toEqual(["editor-template-session", "editor-layout-templates"]);
+      await expect(page.locator("[role='dialog']")).toHaveCount(0);
+      await expect(page.getByTestId("editor-template-session-name")).toHaveText(item.name);
+      // The long gallery does not squeeze the session: its buttons are whole, above the gallery's header.
+      const done = (await page.getByTestId("editor-template-session-done").boundingBox())!;
+      const galleryTop = (await page.getByTestId("editor-layout-templates").boundingBox())!.y;
+      expect(done.y + done.height).toBeLessThanOrEqual(galleryTop);
+      await expect(session(page)).toHaveAttribute("data-state", "ready");
+      await expect(page.getByTestId("editor-map-name")).not.toHaveText("");
+      // Its own card does not go onto all courses; nothing is sent while the gallery is open.
+      await expect(page.getByTestId("editor-layout-template-use-map")).toBeVisible();
+      await expect(page.getByTestId("editor-layout-template-use-all")).toHaveCount(0);
+      await expect(saveBack(page)).toBeDisabled();
+      expect(sent).toEqual([]);
+      expect(new URL(page.url()).searchParams.get("editTemplate")).toBe(item.ref.id);
+      await page.getByTestId("editor-template-session-info").click();
+      await expect(page.getByTestId("editor-template-session-info-text")).toContainText("not stored in the template");
+
+      // Use on the map (it holds an object of its own: Add), as any load.
+      await page.getByTestId("editor-layout-template-use-map").click();
+      const loaded = waitForTrpc(page, "layout.loadTemplate");
+      await page.getByTestId("editor-layout-template-add").click();
+      await loaded;
+      await expect(page.getByTestId("editor-layout-templates")).toHaveCount(0);
+      await expect.poll(() => sections(page)).toEqual(["editor-template-session", "editor-layout-sheet", "editor-layout-template", "editor-layout-block", "editor-layout-selection-panel", "editor-layout-objects"]);
+      await expect(page.getByTestId("editor-template-session-shared")).toHaveAttribute("data-count", "1");
+      const mapBefore = await stored(sheet.seq);
+      expect(mapBefore.layout?.objects).toHaveLength(3);
+
+      // Save back: the list is read again, then one write that names the template, the name just read and `own`.
+      await expect(saveBack(page)).toBeEnabled();
+      await expect(saveBack(page)).toHaveText("Save back");
+      sent.length = 0;
+      let request = page.waitForRequest((r) => r.method() === "POST" && trpcProcedures(r.url()).includes("layout.saveAsTemplate"));
+      let saved = waitForTrpc(page, "layout.saveAsTemplate");
+      await saveBack(page).click();
+      expect(JSON.stringify((await request).postDataJSON())).toContain(JSON.stringify({ map: sheet.seq, name: item.name, replace: item.ref.id, own: true }));
+      await saved;
+      await expect(page.getByTestId("editor-template-session-saved")).toContainText(item.name);
+      expect(sent.filter((x) => x !== "layout.saveAsTemplate")).toEqual([]);
+      const after = (await listed(item.ref.id))!;
+      // The template holds the map's three own objects, not the shared one; the map was read, not written.
+      expect(after.template.objects.map((o) => o.kind)).toEqual(["rectangle", "line", "rectangle"]);
+      expect(JSON.stringify(after.template.objects)).not.toContain("shared-box");
+      expect((await stored(sheet.seq)).version).toBe(mapBefore.version);
+      await expect(page.getByTestId("editor-undo")).toBeEnabled();
+
+      // Stored elsewhere meanwhile (a rename on the club's page): the button arms and sends nothing; a
+      // double-click's second click is not the answer; a click of its own sends, under the name just read.
+      const renamed = `K10b renamed ${stamp()}`;
+      await trpcCall("clubTemplate.update", { id: item.ref.id, name: renamed });
+      sent.length = 0;
+      const saveAt = await saveBack(page).boundingBox();
+      await saveBack(page).dblclick();
+      await expect(saveBack(page)).toHaveAttribute("data-armed", "true");
+      await expect(saveBack(page)).toHaveText("Save back anyway");
+      // Armed, it is where and as large as it was: the lines that came and went are under it.
+      expect(await saveBack(page).boundingBox()).toEqual(saveAt);
+      await expect(page.getByTestId("editor-template-session-reasons").locator("li")).toHaveCount(1);
+      await expect(session(page)).toHaveAttribute("data-armed", "changed");
+      expect(sent).toEqual([]);
+      request = page.waitForRequest((r) => r.method() === "POST" && trpcProcedures(r.url()).includes("layout.saveAsTemplate"));
+      saved = waitForTrpc(page, "layout.saveAsTemplate");
+      await saveBack(page).click();
+      expect(JSON.stringify((await request).postDataJSON())).toContain(`"name":"${renamed}"`);
+      await saved;
+      await expect(saveBack(page)).toHaveAttribute("data-armed", "false");
+      expect((await listed(item.ref.id))!.name).toBe(renamed);
+      await expect(page.getByTestId("editor-template-session-name")).toHaveText(renamed);
+
+      // Another map: the session stays, the gallery does not open again, and a save back from a map the template
+      // was not loaded onto asks first, naming the map.
+      await entryOfSheet(page, other.seq).click();
+      await expect(page.getByTestId("editor-layout-scope")).toHaveAttribute("data-sheet", String(other.seq), { timeout: 30_000 });
+      await expect(page.getByTestId("editor-layout-templates")).toHaveCount(0);
+      await expect(saveBack(page)).toBeEnabled();
+      sent.length = 0;
+      await saveBack(page).click();
+      await expect(session(page)).toHaveAttribute("data-armed", "otherMap");
+      expect(sent).toEqual([]);
+      // Back on the first map the confirm is gone.
+      await entryOfSheet(page, sheet.seq).click();
+      await expect(page.getByTestId("editor-layout-scope")).toHaveAttribute("data-sheet", String(sheet.seq), { timeout: 30_000 });
+      await expect(saveBack(page)).toHaveAttribute("data-armed", "false");
+
+      // A reload resumes the session: the gallery opens again on the card, and still nothing is written.
+      sent.length = 0;
+      await page.reload();
+      await editorReady(page);
+      await expect(card(page, item)).toHaveAttribute("aria-pressed", "true", { timeout: 30_000 });
+      expect(sent).toEqual([]);
+      await page.getByTestId("editor-layout-templates-close").click();
+
+      // Done: the section and the parameter go, the map stays as it is.
+      await page.getByTestId("editor-template-session-done").click();
+      await expect(page.locator('[data-testid^="editor-template-session"]')).toHaveCount(0);
+      await expect.poll(() => new URL(page.url()).searchParams.get("editTemplate")).toBeNull();
+      expect((await stored(sheet.seq)).layout?.objects).toHaveLength(3);
+      expect(sent).toEqual([]);
+    } finally {
+      await cleanup("clubTemplate.remove", { ref: item.ref });
+      await cleanup("pageObject.remove", { id: shared.id });
+      await cleanup("courseMap.delete", { id: sheet.seq });
+      await cleanup("courseMap.delete", { id: other.seq });
+      await dropTemplate(template.seq);
+    }
+  });
+
+  test("a template deleted meanwhile is said and Save back is off; a link that names no template says the same; on a venue box Save back is not offered", async ({ page }) => {
+    await openEditor(page);
+    const nameId = nameIdOf(page);
+    const [a] = await rootCourses();
+    const template = await probeTemplate("K10b gone", frame, 5);
+    const sheet = await trpcCall<{ seq: number }>("courseMap.create", { kind: "course", courseId: a.id, templateId: template.seq, overrides: {}, objects: [] });
+    const item = await clubTemplate("K10b doomed", { paper: "A4", orientation: "portrait", objects: [box("t-box")] });
+    const sent = posts(page);
+    try {
+      await openSession(page, nameId, a.id, sheet.seq, item.ref.id);
+      await expect(card(page, item)).toHaveAttribute("aria-pressed", "true", { timeout: 30_000 });
+      await page.getByTestId("editor-layout-templates-close").click();
+      await expect(saveBack(page)).toBeEnabled();
+      // Deleted on the club's page: the save back's own read finds it gone, and nothing is sent.
+      await trpcCall("clubTemplate.remove", { ref: item.ref });
+      const doneAt = await page.getByTestId("editor-template-session-done").boundingBox();
+      await saveBack(page).click();
+      await expect(session(page)).toHaveAttribute("data-state", "gone");
+      await expect(page.getByTestId("editor-template-session-state")).toContainText("no longer in the club's library");
+      // The button stays where it was, disabled, and so does *Done* (a second click must not land on it); the
+      // template's name stays to say which one is gone.
+      await expect(saveBack(page)).toBeDisabled();
+      expect(await page.getByTestId("editor-template-session-done").boundingBox()).toEqual(doneAt);
+      await expect(page.getByTestId("editor-template-session-name")).toHaveText(item.name);
+      expect(sent).toEqual([]);
+
+      // A link that names a template the club does not have: the same line, and the gallery opens with no card picked.
+      await openSession(page, nameId, a.id, sheet.seq, "018f0000-0000-7000-8000-00000000dead");
+      await expect(session(page)).toHaveAttribute("data-state", "gone", { timeout: 30_000 });
+      await expect(page.locator('[data-testid="editor-layout-template-card"][aria-pressed="true"]')).toHaveCount(0);
+
+      // A venue box: the library is the cloud's to change.
+      const again = await clubTemplate("K10b venue", { paper: "A4", orientation: "portrait", objects: [] });
+      try {
+        await page.route(/\/trpc\/[^?]*lease\.status/, async (route) => {
+          const res = await route.fetch();
+          await route.fulfill({ response: res, body: (await res.text()).replace(/"nodeRole":"[a-z]+"/g, '"nodeRole":"venue"') });
+        });
+        await openSession(page, nameId, a.id, sheet.seq, again.ref.id);
+        await expect(session(page)).toHaveAttribute("data-state", "venue", { timeout: 30_000 });
+        await expect(page.getByTestId("editor-template-session-state")).toContainText("venue computer");
+        await expect(saveBack(page)).toHaveCount(0);
+        expect(sent).toEqual([]);
+      } finally {
+        await page.unroute(/\/trpc\/[^?]*lease\.status/);
+        await cleanup("clubTemplate.remove", { ref: again.ref });
+      }
+    } finally {
+      await cleanup("clubTemplate.remove", { ref: item.ref });
+      await cleanup("courseMap.delete", { id: sheet.seq });
+      await dropTemplate(template.seq);
+    }
+  });
+
+  test("on an old setter map of one course the session says why and does not open the gallery; the next map that takes a template gets the one opening", async ({ page }) => {
+    await openEditor(page);
+    const nameId = nameIdOf(page);
+    const [a] = await rootCourses();
+    const template = await probeTemplate("K10b frozen", frame, 5);
+    const sheet = await trpcCall<{ seq: number }>("courseMap.create", { kind: "course", courseId: a.id, templateId: template.seq, overrides: {}, objects: [] });
+    const made = await trpcCall<{ sheets: { seq: number }[] }>("layout.setterMaps", { groups: 1 });
+    const old = await insertOldSetterRow(nameId, made.sheets[0].seq, a.id);
+    const item = await clubTemplate("K10b on a frozen row", { paper: "A4", orientation: "portrait", objects: [box("t-box")] });
+    try {
+      await openSession(page, nameId, a.id, old.seq, item.ref.id);
+      await expect(page.getByTestId("editor-layout-scope")).toHaveAttribute("data-sheet", String(old.seq), { timeout: 30_000 });
+      await expect(session(page)).toHaveAttribute("data-state", "frozen");
+      await expect(saveBack(page)).toBeDisabled();
+      await expect(page.getByTestId("editor-layout-templates")).toHaveCount(0);
+      // The course's own map: now the gallery opens, on the card.
+      await entryOfSheet(page, sheet.seq).click();
+      await expect(card(page, item)).toHaveAttribute("aria-pressed", "true", { timeout: 30_000 });
+      await expect(session(page)).toHaveAttribute("data-state", "ready");
+    } finally {
+      await cleanup("clubTemplate.remove", { ref: item.ref });
+      await cleanup("courseMap.delete", { id: old.seq });
+      for (const x of made.sheets) await cleanup("courseMap.delete", { id: x.seq });
+      await cleanup("courseMap.delete", { id: sheet.seq });
+      await dropTemplate(template.seq);
     }
   });
 });
