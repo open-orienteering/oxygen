@@ -605,9 +605,9 @@ white-out outside, see §3),
 then the shared ones, the order of *On this page*), `Delete` the
 selected path's focused vertex (§3), else the selected object (a shared
 one on every map that draws it, §3 "In Layout mode"; or hides
-the block), `Enter` closes the polygon being drawn (from three vertices),
+the block; nothing on a selected number, §8 "Moved numbers"), `Enter` closes the polygon being drawn (from three vertices),
 `Escape` first cancels a mouse drag in flight — a move, resize, align
-map, vertex, rotate or crop drag ends with nothing written and its
+map, vertex, rotate, crop or number drag ends with nothing written and its
 preview dropped (the viewer's rule, `course-editor.md` §3, F24; user
 2026-11-11) — then leaves crop mode (J9), then drops the tool (a polygon being drawn is discarded), then the
 selection; `Ctrl+Z` / `Ctrl+Y` undo / redo; `Ctrl+D` duplicates the
@@ -637,7 +637,7 @@ library, §9 "In Layout mode"):
 | **Paper** | `editor-layout-sheet` (kept from before K3; `editor-layout-paper` is the paper's shape on the canvas) | the paper and orientation read in the header; `editor-layout-scope` (`data-scope="sheet"`, `data-sheet`, `data-section`, `data-own`: whether the map stores its layout, "An older map" above); the map's name and actions (`editor-layout-sheet-actions`: name, *Add a second layout*, *Recalculate*, *Delete*, §6); the page's own fields (K7a, "The map owns its layout" above): `editor-layout-paper-size`, `editor-layout-orientation`, `editor-layout-print-scale`, `editor-layout-margin`; *Show names* on an event's setter map (`editor-layout-control-names`, §8); the shared objects left on another paper (`editor-layout-other-paper`) and, for the ones no map draws there, *Move n objects to this paper* (`editor-layout-move-shared`, K7c). No size fields since K13 (§10): *Own overprint sizes: circle n %, line n %, number n %* (`editor-layout-own-sizes`) when the map keeps sizes of its own, with *Use the event's sizes* under it (`editor-layout-use-event-sizes`, K7c), and in Paper's info a link to the event's setting (`editor-layout-overprint-link`), a paragraph on a map's own sizes only when it has them (`editor-layout-own-sizes-info`) and one on the objects of another paper only when the count shows (`editor-layout-other-paper-info`). Without a map: `editor-layout-no-sheet` (or `editor-layout-loading`), and none of the other four |
 | **Template** | `editor-layout-template` (K9a, K9b) | *Load template…* (`editor-layout-load-template`), which opens the gallery in the panel (§9 "In Layout mode"), and after a load what it did (`editor-layout-template-result`); *Save as template…* (`editor-layout-save-template`), its name field in the section and after a save what was stored (`editor-layout-template-saved`). Only on a map with a layout, for a user who may edit; never on an old class row |
 | **Control description** | `editor-layout-block` | shown on the page or not (`editor-layout-description-visible`), the cell size (`editor-layout-cell-size`); its place is dragged on the page |
-| **Selection** | `editor-layout-selection-panel` | `editor-layout-selected` (`data-kind`, `data-object-id`; for a shared page object `data-kind="shared"` and `data-shared`, its row): *Map frame* or *Control description* named, or the object's properties (text, size, align, colour; fill mode, line colour, width), its style fields (`editor-layout-style-*`, J8, §3 "Style fields"), the transform buttons and *Delete*. A page object on a map that can share has *Drawn with* (`editor-layout-drawn-with`, K6b, §3 "Drawn with"). A shared page object (K6a) has the same fields, the line *Drawn on n of m maps* (`editor-layout-drawn-on`, `data-drawn`, `data-total`; the maps on another paper named in `editor-layout-drawn-on-skipped`) and *Delete on all maps* |
+| **Selection** | `editor-layout-selection-panel` | `editor-layout-selected` (`data-kind`, `data-object-id`; for a shared page object `data-kind="shared"` and `data-shared`, its row): *Map frame* or *Control description* named, or the object's properties (text, size, align, colour; fill mode, line colour, width), its style fields (`editor-layout-style-*`, J8, §3 "Style fields"), the transform buttons and *Delete*. A page object on a map that can share has *Drawn with* (`editor-layout-drawn-with`, K6b, §3 "Drawn with"). A shared page object (K6a) has the same fields, the line *Drawn on n of m maps* (`editor-layout-drawn-on`, `data-drawn`, `data-total`; the maps on another paper named in `editor-layout-drawn-on-skipped`) and *Delete on all maps*. A selected number of All controls or a setter map (`data-kind="number"`, K12b, §8 "Moved numbers") is named (`editor-layout-number-name`) and has *Reset position* (`editor-layout-number-reset`) |
 | **On this page** | `editor-layout-objects` | the map's objects (`editor-layout-object-row`), every one selectable (none is locked, K7a), then the shared page objects the map draws (the same row with `data-shared`, marked *shared*; K6a), and the validation issues (`editor-layout-issues`, `editor-layout-issue`, `validate.ts`'s codes, computed live from the snapshot and the shared objects) |
 
 A hidden `editor-layout-state` mirrors the snapshot for tests
@@ -710,7 +710,8 @@ header (`<section id>-info`, `aria-expanded`, `aria-controls`, labelled
 Closed on load, not remembered. Behind them: Paper (the page is the
 map's own, and what a change of paper or orientation does to the frame
 and the control description; the way to the event's overprint sizes),
-Control description, Selection (the frame's and the block's drag hints)
+Control description, Selection (the frame's and the block's drag hints,
+and a number's: drag it, *Reset position* puts it back)
 and On this page. With every one closed the
 panel holds labels, fields and state lines (*Nothing selected*, *No
 objects*, an issue, `I`'s *Pick a graphic…* prompt) only.
@@ -2144,7 +2145,7 @@ can sit where the setter put it, per map: the same control may be moved
 on *Setter 2* and not on *All controls*. (A course's own map takes its
 numbers from the course, `course-layer.md` §3.5; nothing here changes
 that.) What is stored, drawn and printed is K12a; the drag in Layout
-mode is K12b (Pending).
+mode is K12b ("In Layout mode" below).
 
 - *Stored*: `course_maps.props.labelOffsets`, a record from the
   control's uuid to `{ dx, dy }`, the number's centre relative to the
@@ -2189,6 +2190,62 @@ mode is K12b (Pending).
 - *What loses it*: *Regenerate* (the rows are new and their groups are
   others, Q13). A deleted control's entry is dead weight until the next
   save that sends the field.
+- *In Layout mode* (K12b). On the shown *All controls* map or event
+  setter map, for someone who may edit (`courses.edit`), a press on a
+  control's number selects it (`LayoutSelection`
+  `{ kind: "number", id }`, the control's public id) and a drag moves
+  it. Not on a course's map (a press there is the frame's or a pan, as
+  before), not on a frozen row (§6), not while a template is previewed
+  (§9), and not by touch (Pending).
+  - *The press order*: the selected object's handles, the map's own
+    page objects, the shared ones, the control description, then a
+    number, then the selected frame's align drag. So a number under a
+    page object or under the block is not reached; one inside the
+    selected frame is, since the number is asked before the frame.
+    The target is the viewer's own hit test (`ToolPointer.target`,
+    `course-editor.md` §6): the number's text and its leader.
+  - *The drag* keeps the point of the number that was pressed under the
+    pointer, so nothing jumps on the first move. The number's centre is
+    kept inside the map frame (`clampPagePoint`), there is no grid, and
+    the stored offset is rounded to 0.01 mm. While it is dragged the
+    canvas draws the number where it would land (the request's
+    `labelOffsets`, `course-layer.md` §5); on release there is one
+    `courseMap.saveLayout` with the map's whole record and one undo
+    entry, through the same `commit` as every Layout mode write (so it
+    waits behind a share, a load or a *Save back* in flight, §2).
+    `Escape` during the drag writes nothing. A press without a move
+    selects and writes nothing.
+  - *The record sent* is the read's `sheet.labelOffsets` with the one
+    entry changed (`LayoutSnapshot.labelOffsets`, `withLabelOffset`):
+    entries of controls the map does not draw now (a control that went
+    to another setter map) are sent back as they were, so a drag never
+    drops another number's place. Every whole-layout save of such a map
+    sends the record; on every other kind the snapshot's record is `{}`
+    and the server ignores it.
+  - *On the canvas* the selected number is outlined
+    (`editor-layout-number`, `data-id`, a dashed UI-layer line as a
+    selected page object has): the box the placer reserves for the
+    text (`labelBoxSize` of the text at the canvas's number em, which
+    the worker reports as `metrics.numberEmMm`), so the mark is around
+    the digits and never over them. Nothing of the page's chrome floats
+    over it. `Tab` does not reach a number
+    and `Delete` does nothing to one.
+  - *In the panel* the Selection section names it (*Number 31*, with
+    *Show names* *Number 31 - K*; `editor-layout-number-name`,
+    `data-number-id`, `data-moved`) and has **Reset position**
+    (`editor-layout-number-reset`): the entry is removed, the number
+    goes back to where the placer puts it, one write and one undo entry.
+    The button is always in place and is disabled while the number is
+    not moved. Reset per number is this row's recommendation and is
+    built as such; the question (per number, one reset for the whole
+    map, or none) is with the user and not answered (decision log,
+    "K12: one card is open").
+  - *When the number is gone* (its control moved to another setter map
+    or was deleted elsewhere, or another map is shown) the selection is
+    dropped. Layout mode reads where the numbers are from what its own
+    canvas drew (`MapViewer.onCourseInfo` in Layout mode's editor
+    props), so the mark and the drag follow a number the placer moved
+    aside for another.
 
 **Move to next setter** (`layout.moveToSetter { controlId, sheet }`; 08
 "a manual 'move to next setter' click"): the control (public id) leaves
@@ -3596,6 +3653,9 @@ the line nor the link.
 | integration | `packages/api/src/__tests__/integration/auto-templates.test.ts` | §6 (`autoSheets` as the editor calls it: a first map with its own layout and its key's anchor, the next course turned to fit, parts as copies of part 1, All controls; the fields form's token on an older map), §5 (a template loaded from the club's old library keyed, a second of its key extra), §7 `maps.pdf?classes=` on older maps; the migration backfill. K14: `setClassOverride` refused for every input, a stored override makes no class sheet or template, `autoSheets` leaves an old class row alone and gives it no part row; `?classes=` prints an old row as it is, the course's sheet with a stored override applied on a legacy row, the new course's sheets after the class is moved, `copies=runners` on an old row, `courses=` and the unfiltered export without it, `maps=` with it; an old row refused by `saveLayout` (both forms, a stale token too), `update` (a stale token too) and `reorder`, unchanged after and after `mapTemplate.applyToCourses` on its course, deleted by `delete`; the old row of a removed class stays listed, `?classes=` not finding the class and `maps=` printing the row; an old row without a template is passed over by `?classes=` (the class prints its course's sheet), refused by `maps=`, listed and still read-only; `resolveSheet { classSeq }` a `BAD_REQUEST` |
 | integration | `course-map-layout.test.ts` "moved numbers of the all-controls map (K12…)" | §8 "Moved numbers" on All controls: saved by public id and stored by uuid, an unknown id left out, read back, in the job and nothing else of the job moved; omitted keeps, a record replaces, the read sent back changes nothing, `{}` drops the key; an older map takes it with its first whole-layout save, a control without a code is named by its seq, a removed control's entry is not answered; an older setter map's first whole-layout save stores it beside the group with Show names carried over, and props that do not read ignore the field; a stale token and an offset out of bounds write nothing; a course's map ignores the field |
 | integration | `setter-maps.test.ts` "moved numbers (K12, §8)…" | §8 "Moved numbers" on a setter map: stored beside the group and Show names, another map's control stored and answered and not drawn, the PDF differs, Show names saved alone keeps the record, a move keeps each map's record (the entry neither follows nor is pruned; moved back, the number is where it was), an adoption, *Recalculate* and a loaded template keep it, *Regenerate* loses it |
+| E2E | `e2e/course-editor-layout.spec.ts` "K12: moved control numbers" (2 tests) | §8 "Moved numbers", "In Layout mode". All controls: a click selects a number and writes nothing (the Selection line, *Reset position* in place and disabled, one outline on the canvas); a drag is one `saveLayout`, the read answers the one entry, the canvas draws the number there and the print job carries the same offset; Ctrl+Z and redo; Delete leaves it; *Reset position* is one write, the button stays where it was, and its undo and the drag's undo are two steps; on a course's map a drag from a number pans and writes nothing and a click selects no number. A setter map: the record is that map's only; a control gone to another setter map keeps its entry though it is not drawn or printed, a drag of another number sends the whole record and keeps it, and back on the map the number is where it was put |
+| unit (web) | `pages/editor/__tests__/layout-bindings.test.ts` "moved numbers (K12…)" | §8 "In Layout mode": the press selects and arms, the grab point kept, one commit; a click writes nothing and the grid does not step the drag; the centre kept inside the frame; an own object, a shared one and the block take the press first; no number without the lookup (a course's map), for an unknown id, on a read-only page, with a tool armed; the selected number outlined by its box (around the digits, not over them) and no outline for a number no longer drawn. `shared/src/__tests__/control-label-placement.test.ts` "labelBoxSize": the box is the placer's own |
+| unit (web) | `pages/editor/__tests__/layout-model.test.ts` "moved numbers (K12…)", `lib/__tests__/course-layer-request.test.ts` "moved numbers (K12…)" | §8 "In Layout mode", "The record sent": the snapshot holds the read's whole record on All controls and an event's setter map and `{}` elsewhere; `withLabelOffset` sets, replaces and removes one entry and leaves the others; the request carries the drawn sites' entries only (`course-layer.md` §5) |
 | unit (api) | `packages/api/src/__tests__/label-offsets.test.ts` | §8 "Moved numbers", the wire and the row: public ids (first code, else seq), unknown keys left out, a control that is gone not answered, the answer stored again is the same record, a shared public id names the control whose code it is, else the first by seq, both ways |
 | unit (shared) | `sheet-rows.test.ts` "moved numbers of an all-controls or setter map (K12…)" | §8 "Moved numbers": the props schemas carry the record (a mover that rewrites a setter map's props keeps it), a record that does not parse is no record and the group still reads, `labelOffsetsOfRow` on the two kinds only, a legacy row and the same row with its own layout draw the same |
 | integration | `packages/api/src/__tests__/integration/setter-maps.test.ts` "Show names…", "Show names of an older setter map…" | §8 Show names: on a made setter map (its own layout) `saveLayout` stores, keeps and drops `props.controlNames`, never on the all-controls or a course map; Recalculate and Generate keep it; the print path's view options and site names. On an older setter map the fields form stores and keeps `overrides.controlNames`, and Generate carries it into the new maps' `props` |
@@ -3696,7 +3756,7 @@ the line nor the link.
 
 ## Pending in this chapter
 
-- **Moved numbers have no screen yet** (K12a, §8 "Moved numbers"): the record is stored, drawn and printed, and `courseMap.saveLayout` takes it, but nothing in Layout mode drags a number or puts it back, and Layout mode's canvas does not draw a stored moved number (its request carries no `labelOffsets`), so a record written through the API prints moved and shows unmoved; both are K12b. A control that is deleted and then restored (an undone delete) finds its number where it was only if no save sent the record in between: the read does not answer a removed control's entry, and a given record replaces the whole one. Also not in K12a: a moved number keeps its distance in map millimetres, so after the print scale is changed it sits nearer to or farther from its circle on paper; two controls that share a public id (one's code equal to another's seq) cannot both be named in `labelOffsets`: the one whose code it is is taken, else the first by seq (new writes refuse such a clash, so this is older or imported data); nothing marks a moved number in the setter map's control list.
+- **Moved numbers: known limits** (K12a, K12b; §8 "Moved numbers"). (1) *Reset position* per number is built as this row's recommendation; whether the reset is per number, one for the whole map, or none is asked of the user and not answered. (2) No touch drag: on a tablet a number is not moved (Layout mode's binding does not ask for touch presses: `touchPress`, `course-editor.md` §6). (3) No numbers on a course's own map in Layout mode: those are the course's and are dragged in Course mode (`course-layer.md` §3.5). (4) The arrow keys do not nudge a selected number, and `Tab` does not reach one. (5) A number under a page object or under the control description cannot be pressed until that object is moved; the frame's inner edge is the limit of a drag, so a number cannot be put in the page's margin. (6) A control that is deleted and then restored (an undone delete) finds its number where it was only if no save sent the record in between: the read does not answer a removed control's entry, and a given record replaces the whole one; since K12b every whole-layout save of All controls or a setter map sends the record, so any Layout mode write on that map in between drops the entry. (7) A moved number keeps its distance in map millimetres, so after the print scale is changed it sits nearer to or farther from its circle on paper. (8) Two controls that share a public id (one's code equal to another's seq) cannot both be named in `labelOffsets`: the one whose code it is is taken, else the first by seq (new writes refuse such a clash, so this is older or imported data). (9) Nothing marks a moved number in the setter map's control list or on the canvas until it is selected (`data-moved` on the Selection section's line). (10) Course mode's *All controls* view and Field mode draw the event's controls from the course request, not from a map row, and show no moved number. (11) No browser test for: a number drag held behind a write in flight, a user without `courses.edit`, a frozen row and a previewed template (each is the binding's `numbers` being absent, unit-tested in `layout-bindings.test.ts`; the gate itself, `takesNumbers` in `LayoutMode.tsx`, is not).
 
 - **Layout mode on the simpler model (slice K).** One layout per map with nothing inherited or locked, templates as club page furniture that is copied in, shared page objects, setter maps for the event only, no class layouts, event-wide overprint sizes: decided by the user on 2026-12-07. Built: the Maps list as the only picker (K1, §2), the canvas drawing what a setter or all-controls map prints (K2, §1), the docked rail and panel (K3, §2), shared page objects (K5a to K6b, §3), no class layouts (K14, §6), the event's overprint sizes (K13, §10), the club's template library without a screen (K8a, K8b, §9), the flatten (K16a, K16b, §6, §9) and **the map's own layout in Layout mode (K7a, §2): whole-layout saves, paper and margin on the map, nothing locked, a second layout, no template view**. Also built: the server half (K7b, §5, §6, §8): every map the server makes has its own layout, chosen from the event's most common course layout, and the event's template writes refuse. Also built: the two Paper actions (K7c, §2, §3, §10) and the template gallery for one map (K9a, §9 "In Layout mode"). Also built: *Use on all courses* and *Save as template* (K9b, §9 "In Layout mode") and the club's Map templates page in Settings (K10a, §9 "The club's page"). Also built: setter maps for the event only, made in the Maps list, with the panel's *Setter maps* section gone and an old setter map of one course read-only (K11, §8, §2). Also built: *New* and *Edit on a map* from that page and a template's edit session in Layout mode (K10b, §9 "Editing a template on a map"). Not built: the removal of what is no longer used (K15, K17, K18). `docs/research/vector-map-pipeline/11-layout-model.md`, `SLICES.md` "Slice K".
 - **Template procedures that are still served** (K7b, §5 "The template writes"; K17 removes them). `mapTemplate.applyToCourses` still re-points a course's older maps at another template; `mapTemplate.loadFromClub` still makes an event template from the club's old library; `courseMap.update { templateId: <a template> }` still re-points one older map. Both re-pointing writes also give a template to an older map that has none, which then reads as that template with its own overrides. These two are the ways left to end with a row read from a template that it was not made on. No screen calls any of them. The fields form of `courseMap.saveLayout` and `courseMap.update { overrides, objects }` are served for older maps the same way.

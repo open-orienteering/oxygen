@@ -587,8 +587,8 @@ describe("shared page objects on the page (K6a, docs/course-layout.md §3 \"In L
 });
 
 describe("moved numbers (K12, docs/course-layout.md §8 \"Moved numbers\")", () => {
-  // Control 31 at paper (10, 20), its number's centre at (14, 23) as the canvas draws it.
-  const numbers = (id: string) => (id === "31" ? { site: { x: 10, y: 20 }, label: { x: 14, y: 23 } } : null);
+  // Control 31 at paper (10, 20), its number's centre at (14, 23) as the canvas draws it, in a box of 5 × 4 mm.
+  const numbers = (id: string) => (id === "31" ? { site: { x: 10, y: 20 }, label: { x: 14, y: 23 }, size: { w: 5, h: 4 } } : null);
   const on31: Partial<ToolPointer> = { target: { kind: "number", id: "31" } };
   const press = (x: number, y: number, over: Partial<ToolPointer> = on31): ToolPointer => ({ pt: { x, y }, target: null, shift: false, mmPerPx: 0.1, ...over });
 
@@ -653,9 +653,12 @@ describe("moved numbers (K12, docs/course-layout.md §8 \"Moved numbers\")", () 
     expect(layoutBinding(ctx({ numbers, tool: { kind: "place", what: "text" } })).onPointerDown!(press(14, 23))).toBe(false);
   });
 
-  it("the selected number is marked at its centre on the UI layer; a number that is no longer drawn is not", () => {
+  it("the selected number is outlined on the UI layer, around it and never over its digits; a number that is no longer drawn is not", () => {
     const handle = (c: LayoutBindingContext) => layoutBinding(c).shapes!.filter((s) => s.testId === "editor-layout-number");
-    expect(handle(ctx({ numbers, selection: { kind: "number", id: "31" } }))).toEqual([{ kind: "handle", x: 14, y: 23, active: true, testId: "editor-layout-number", data: { id: "31" } }]);
+    expect(handle(ctx({ numbers, selection: { kind: "number", id: "31" } }))).toEqual([{
+      kind: "line", closed: true, dashed: true, color: "#2563eb", widthPx: 1.5, testId: "editor-layout-number", data: { id: "31" },
+      points: [{ x: 11.5, y: 21 }, { x: 16.5, y: 21 }, { x: 16.5, y: 25 }, { x: 11.5, y: 25 }],
+    }]);
     expect(handle(ctx({ numbers, selection: { kind: "number", id: "99" } }))).toEqual([]);
     expect(handle(ctx({ numbers }))).toEqual([]);
     expect(handle(ctx({ selection: { kind: "number", id: "31" } }))).toEqual([]);

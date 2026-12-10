@@ -736,7 +736,10 @@ first (`onPointerDown` → `true` takes the gesture: drag, up), and an
 *exclusive* tool also keeps the viewer's own targets off, so a drag pans
 and a click without movement goes to the tool's `onClick` (unless the
 tool takes the pointer-down itself, as the area tool does, §6.4). A
-`ToolPointer` carries `shift`, `alt` (mouse only; touch never) and the
+`ToolPointer` carries `shift`, `alt` (mouse only; touch never), the
+shared hit test's `target` under the pointer (§5; Layout mode's binding
+reads a `number` target for its number drag on All controls and a
+setter map, K12b, `course-layout.md` §8 "Moved numbers") and the
 zoom's mm per px; `onPointerDrag` gets the keys held now (`{ shift, alt
 }`), so Shift and Alt act live during a drag; Alt held at the area
 tool's press places a corner (§6.4, F18). `onPointerDrag` returns the

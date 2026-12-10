@@ -403,6 +403,14 @@ from; a club graphic another template draws must stay).
   are in the Maps list; the panel's *Setter maps* section is gone. The
   production survey of 2026-12-08 found no setter map on the club's
   instance, so nothing there changes hands.
+- A control's number can be moved on *All controls* and on a setter
+  map (K12): the place is stored in the map's `props` (no migration, no
+  new column), and the print job's version is 11. A tab or an offline
+  print page from before the release refuses the newer job and must be
+  reloaded. After a rollback to an image from before K12 a moved number
+  prints where it is placed automatically, and *Move to next setter* or
+  *Add to nearest setter map* on that image drops the stored places of
+  the maps it rewrites.
 
 ## Verified path
 

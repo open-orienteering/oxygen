@@ -26,7 +26,7 @@
 
 import { useCallback, useEffect, useMemo, useRef, useState, type ReactNode } from "react";
 import { useTranslation } from "react-i18next";
-import { defaultMapAppearance, isFrozenMapRow, pageObjectInScope, paperKeyOf, validateCourseMap, type ClubTemplateItem, type CourseMapDocument, type CourseMapLayoutInput, type CourseMapObject, type PageObjectScope, type SharedPageObject } from "@oxygen/shared";
+import { defaultMapAppearance, isFrozenMapRow, labelBoxSize, pageObjectInScope, paperKeyOf, validateCourseMap, type ClubTemplateItem, type CourseMapDocument, type CourseMapLayoutInput, type CourseMapObject, type PageObjectScope, type SharedPageObject } from "@oxygen/shared";
 import { useQueryClient } from "@tanstack/react-query";
 import { getQueryKey } from "@trpc/react-query";
 import { trpc } from "../../../lib/trpc";
@@ -1030,14 +1030,19 @@ export function useLayoutMode(a: LayoutModeArgs): LayoutMode {
    * The numbers of the shown map as the canvas drew them, by control id: on All controls and an event's setter
    * map only, for someone who may edit, and not on a frozen row or a previewed template.
    */
-  // Layout mode's own canvas reports what it drew (`MapViewer.onCourseInfo`): where each control and its number are.
-  const [drawnSites, setDrawnSites] = useState<DrawnSites | null>(null);
-  const onCourseInfo = useCallback((info: { derivation: { sites: DrawnSites } | null } | null) => setDrawnSites(info?.derivation?.sites ?? null), []);
+  // Layout mode's own canvas reports what it drew (`MapViewer.onCourseInfo`): where each control and its number are,
+  // and the em its numbers are set in.
+  const [canvas, setCanvas] = useState<{ sites: DrawnSites; em: number } | null>(null);
+  const onCourseInfo = useCallback<NonNullable<MapViewerEditorProps["onCourseInfo"]>>((info) => {
+    setCanvas(info?.derivation ? { sites: info.derivation.sites, em: info.metrics?.numberEmMm ?? 0 } : null);
+  }, []);
   const takesNumbers = !!data && numbersSheet(data) && canEdit && !frozen && !previewing;
   const numbers = useMemo(() => {
-    if (!takesNumbers || !drawnSites) return null;
-    return new Map(drawnSites.flatMap((s) => (s.label ? [[s.id, { site: { x: s.x, y: s.y }, label: { x: s.label.x, y: s.label.y }, text: s.label.text }] as const] : [])));
-  }, [takesNumbers, drawnSites]);
+    if (!takesNumbers || !canvas) return null;
+    return new Map(canvas.sites.flatMap((s) => (s.label
+      ? [[s.id, { site: { x: s.x, y: s.y }, label: { x: s.label.x, y: s.label.y }, size: labelBoxSize(s.label.text, canvas.em), text: s.label.text }] as const]
+      : [])));
+  }, [takesNumbers, canvas]);
   const numberAt = useMemo(() => (numbers ? (id: string) => numbers.get(id) ?? null : undefined), [numbers]);
   // A selected number that is no longer drawn (its control went to another setter map, or was deleted) is no selection.
   if (selection?.kind === "number" && (!takesNumbers || (numbers && !numbers.has(selection.id)))) setSelection(null);

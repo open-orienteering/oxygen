@@ -112,7 +112,7 @@ export interface LayoutBindingContext {
    * centre as the canvas draws them (paper mm), null for a control that draws no number. Given on the shown All
    * controls map or an event's setter map only; absent, no number is pressed (a course's map, a preview).
    */
-  numbers?: (id: string) => { site: Pt; label: Pt } | null;
+  numbers?: (id: string) => { site: Pt; label: Pt; size: { w: number; h: number } } | null;
   /** An old class row (K14, §6 "Old class rows"): the page is drawn and nothing on it is selected, moved or placed. */
   readOnly?: boolean;
   /** An image corner drag keeps the ratio while on; Shift inverts it (J8; live during the drag, J9). */
@@ -303,9 +303,16 @@ export function layoutBinding(c: LayoutBindingContext): EditorToolBinding {
   } else if (selected && c.tool.kind !== "draw") {
     shapes.push(...selectionShapes(courseMapObjectPageBounds(selected), objectHandles(selected), g, "editor-layout-selection"));
   }
-  // The selected number (K12): marked at its centre; the number itself is the course layer's.
+  // The selected number (K12): outlined by the box the placer reserves for it, so the mark is around the digits
+  // and never over them; the number itself is the course layer's.
   const number = sel?.kind === "number" ? c.numbers?.(sel.id) ?? null : null;
-  if (number && sel?.kind === "number") shapes.push({ kind: "handle", x: number.label.x, y: number.label.y, active: true, testId: "editor-layout-number", data: { id: sel.id } });
+  if (number && sel?.kind === "number") {
+    const { x, y } = number.label, hw = number.size.w / 2, hh = number.size.h / 2;
+    shapes.push({
+      kind: "line", closed: true, dashed: true, color: "#2563eb", widthPx: 1.5, testId: "editor-layout-number", data: { id: sel.id },
+      points: [{ x: x - hw, y: y - hh }, { x: x + hw, y: y - hh }, { x: x + hw, y: y + hh }, { x: x - hw, y: y + hh }],
+    });
+  }
   if (c.block && c.selection?.kind === "description") shapes.push(...selectionShapes(c.block, [], g, "editor-layout-selection"));
   if (c.block) shapes.push({ kind: "line", points: rectInView(c.block, g), closed: true, color: "transparent", widthPx: 0, testId: "editor-layout-description" });
 
