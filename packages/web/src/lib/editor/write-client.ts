@@ -13,7 +13,7 @@
  * tRPC; the page passes `utils.client`.
  */
 
-import type { course, CourseDescriptionInstructions, CourseMapObject, gpsTrack, mapDocument, PageObjectScope, SharedPageObject, TemplateRef } from "@oxygen/shared";
+import type { ClubTemplateItem, course, CourseDescriptionInstructions, CourseMapObject, gpsTrack, mapDocument, PageObjectScope, SharedPageObject, TemplateRef } from "@oxygen/shared";
 import { VersionBook, publicIdAfterCodes, versionConflictOfError, type VersionedKind } from "../version-book";
 import { conflictDecision, MOVE_FIELDS, type ConflictDecision } from "./conflict";
 
@@ -89,6 +89,15 @@ export interface TemplateLoaded {
   removedShared: number[];
   sharedKept: number;
   skipped: { id: number; name: string; paper: string | null; reason: "paper" | "noLayout" | "unreadable" }[];
+  skippedImages: number;
+}
+
+/** `layout.saveAsTemplate`'s reply (docs/course-layout.md §9 "Saving a map as a template"; K9b). */
+export interface TemplateSaved {
+  template: ClubTemplateItem;
+  /** Graphics of the event copied to the club's, for the template's pictures. */
+  promoted: number;
+  /** Pictures left out: their graphic could not be read. */
   skippedImages: number;
 }
 
@@ -176,11 +185,13 @@ export interface EditorClient {
     moveToPaper: { mutate(input: { map: number; objects: { id: number; baseVersion?: string }[] }): Promise<PageObjectsMoved> };
     moveBack: { mutate(input: { objects: { id: number; baseVersion?: string; paper: string }[] }): Promise<PageObjectsMoved> };
   };
-  /** Layout mode's template load (docs/course-layout.md §9; K9a). */
+  /** Layout mode's template load and save (docs/course-layout.md §9; K9a, K9b). */
   layout?: {
     loadTemplate: {
-      mutate(input: { template: TemplateRef; target: { map: number; mapBaseVersion?: string }; mode: "add" | "replace"; changePaper?: boolean }): Promise<TemplateLoaded>;
+      mutate(input: { template: TemplateRef; target: { map: number; mapBaseVersion?: string } | { courses: "all" }; mode: "add" | "replace"; changePaper?: boolean }): Promise<TemplateLoaded>;
     };
+    /** Never with `replace` from the editor: saving over a template is the club's page (K10). */
+    saveAsTemplate?: { mutate(input: { map: number; name: string }): Promise<TemplateSaved> };
   };
   /** Map mode's corrections (docs/course-editor.md §13; docs/map-patches.md §3.2). */
   mapPatch?: {
@@ -951,6 +962,57 @@ export class EditorWrites {
       if (res.maps.length > 1) this.loads.push(res.maps.map((m) => m.id));
       return res;
     });
+  }
+
+  /**
+   * A template loaded onto every course (`layout.loadTemplate` with `courses: "all"`; course-layout.md §9 "In Layout
+   * mode", K9b): one write, queued behind this client's writes of the course maps (`queued.sheets`) and of the
+   * shared rows it may take off the courses (`queued.objects`), which it would otherwise overtake. The procedure
+   * takes no token for this target, so the reply's tokens are heard and linked from nothing: a written map
+   * starts a chain of its own, and no older undo step of it passes as this client's own (the page drops those
+   * steps; there is no undo of this load). Linking from the book's token (`adoptOwn`) would take another setter's
+   * change for this client's. The shared rows the load made are this client's from the start. `changePaper` is
+   * never sent: a map on another paper is left out by the server.
+   *
+   * `shown`: the map the page shows and the token its page was built on (`since`). The page becomes the load's at
+   * the reply, so the load is sent only while that map is where this client's own writes left it: `before` runs
+   * inside the queues just before the send (the page reads the maps there, which seeds their tokens), and a map
+   * somebody else has written since is a refresh, as a stale token is, with nothing sent. A page with no token to
+   * start from (`since` undefined; Layout mode always has one) is not checked.
+   */
+  loadTemplateOnCourses(
+    input: { template: TemplateRef; mode: "add" | "replace" },
+    queued: { sheets: readonly number[]; objects: readonly number[] },
+    shown?: { id: number; since: string | undefined },
+    before?: () => Promise<void>,
+  ): Promise<TemplateLoaded> {
+    const client = this.client.layout;
+    if (!client) throw new Error("template loads are not available");
+    const sheets = [...new Set([...queued.sheets, ...(shown ? [shown.id] : [])])].sort((a, b) => a - b);
+    const rows = [...new Set(queued.objects.map((id) => this.rowNow("pageObject", id)))].sort((a, b) => a - b);
+    return this.serialRows("sheet", sheets, () => this.serialRows("pageObject", rows, async () => {
+      await before?.();
+      if (shown && shown.since !== undefined && !this.stillMine("sheet", shown.id, shown.since)) {
+        throw new EditorConflict({ kind: "refresh", differing: null }, "sheet", shown.id);
+      }
+      const res = await client.loadTemplate.mutate({ template: input.template, target: { courses: "all" }, mode: input.mode });
+      for (const m of res.maps) this.noteOwn("sheet", m.id, undefined, m.version);
+      for (const o of res.shared) this.noteOwn("pageObject", o.id, undefined, o.version);
+      return res;
+    }));
+  }
+
+  /**
+   * A map saved into the club's library (`layout.saveAsTemplate`; course-layout.md §9 "In Layout mode", K9b). The
+   * server reads the map and the shared objects it draws (`objects`, their rows) and writes neither, so the save is
+   * queued behind this client's writes of them, which it would otherwise read half done, and sends and notes no
+   * token. A refusal (a taken name, no cloud) is the caller's to show.
+   */
+  saveAsTemplate(input: { map: number; name: string }, objects: readonly number[]): Promise<TemplateSaved> {
+    const save = this.client.layout?.saveAsTemplate;
+    if (!save) throw new Error("template saves are not available");
+    const rows = [...new Set(objects.map((id) => this.rowNow("pageObject", id)))].sort((a, b) => a - b);
+    return this.serialRow("sheet", input.map, () => this.serialRows("pageObject", rows, () => save.mutate({ map: input.map, name: input.name })));
   }
 
   /** `pageObject.remove` with the row's token: the object leaves every map that draws it. */

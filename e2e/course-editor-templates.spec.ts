@@ -1,21 +1,25 @@
 // Layout mode's Template section and its gallery (docs/course-layout.md §9 "In Layout mode"; slice K row K9a):
 // the club's templates as cards in the panel, a picked one previewed on the page with nothing written, and
 // *Use on <map>*: Add or Replace, a template of another paper, the parts of a course, undo and redo.
+// K9b: *Save as template*, and *Use on all courses* (the block that says what it writes, the confirm, no undo).
 //
 // Hygiene (AGENTS §12): `reseed()` once in `beforeAll`; the maps, the event's templates and the club's templates a
 // test makes are deleted in its `finally` (the club's library is not an event's: a reseed does not clear it).
 
 import { expect, test, type Page } from "@playwright/test";
+import { PNG } from "pngjs";
 import { reseed } from "./helpers/reseed";
-import { canvasColourAt, cleanup, editorReady, nameIdOf, openEditor, pageToPaperOf, probeTemplate, trpcCall, viewSettled, type Frame } from "./helpers/editor";
+import { canvasColourAt, cleanup, drag, editorReady, nameIdOf, openEditor, pageToPaperOf, probeTemplate, toPage, trpcCall, viewSettled, type Frame } from "./helpers/editor";
 import { refuseAsOfflineBox, trpcProcedures, waitForTrpc } from "./helpers/trpc";
-import { desktopOnly, rootCourses } from "./helpers/course-editor-spec";
+import { desktopOnly, entryOfSheet, rootCourses } from "./helpers/course-editor-spec";
 import { dropTemplate, insertLegacySheet, setMapPart } from "./helpers/legacy-map";
 
-/** The club's templates this file made and a failed run left: a reseed clears an event, not the club's library. */
+/** The club's templates and graphics this file made and a failed run left: a reseed clears an event, not the club's library. */
 async function sweepClubTemplates(): Promise<void> {
   const items = await trpcCall<{ ref: { source: string; id: string }; name: string }[]>("clubTemplate.list", undefined, false);
-  for (const item of items) if (item.ref.source === "club" && item.name.startsWith("K9a ")) await cleanup("clubTemplate.remove", { ref: item.ref });
+  for (const item of items) if (item.ref.source === "club" && /^K9[ab] /.test(item.name)) await cleanup("clubTemplate.remove", { ref: item.ref });
+  const graphics = await trpcCall<{ id: number; name: string }[]>("graphics.list", undefined, false);
+  for (const g of graphics) if (g.name.startsWith("e2e-k9b-")) await cleanup("graphics.delete", { id: g.id });
 }
 
 test.beforeAll(async () => {
@@ -442,6 +446,483 @@ test.describe("Course editor: the template gallery (docs/course-layout.md §9)",
       await cleanup("courseMap.delete", { id: part.seq });
       await cleanup("courseMap.delete", { id: sheet.seq });
       await dropTemplate(template.seq);
+    }
+  });
+
+  test("Save as template: a name in the section, one write, the page's furniture with the shared objects first and an event's picture copied to the club; a taken name is refused at the field; refused without the cloud", async ({ page }) => {
+    await openEditor(page);
+    const nameId = nameIdOf(page);
+    const [course] = await rootCourses();
+    const template = await probeTemplate("K9b save", frame, 5);
+    // A picture of the event with bytes of its own (a club graphic with the same bytes would be reused, not copied).
+    const png = new PNG({ width: 8, height: 8 });
+    const tint = Date.now() % 250;
+    for (let i = 0; i < 64; i++) png.data.set([tint, (tint * 7) % 250, 40, 255], i * 4);
+    const graphicName = `e2e-k9b-${stamp()}.png`;
+    const { id: graphicId } = await trpcCall<{ id: number }>("graphics.upload", { name: graphicName, scope: "event", fileDataBase64: PNG.sync.write(png).toString("base64") });
+    const image: Obj = { id: "own-image", anchor: "page", kind: "image", graphicId, x: 150, y: 10, width: 16, height: 16 };
+    const sheet = await trpcCall<{ seq: number }>("courseMap.create", { kind: "course", courseId: course.id, templateId: template.seq, overrides: {}, objects: [own("own-1"), image] });
+    const shared = await trpcCall<{ id: number }>("pageObject.create", { map: sheet.seq, object: box("shared-box", 60), scope: { courses: "all" } });
+    const name = `K9b saved ${stamp()}`;
+    const sent = posts(page);
+    type Listed = { ref: { source: string; id: string }; name: string; paper: string; template: { objects: { id: string; kind: string; graphicId?: number }[] } };
+    const library = async () => (await trpcCall<Listed[]>("clubTemplate.list", undefined, false)).filter((i) => i.name.startsWith(name));
+    const clubCopies = async () => (await trpcCall<{ id: number; name: string; club: boolean }[]>("graphics.list", undefined, false)).filter((g) => g.club && g.name === graphicName);
+    try {
+      await open(page, nameId, course.id, sheet.seq);
+      const before = await stored(sheet.seq);
+      // The button is in the section, under Load template; the form opens in its place, in the panel.
+      const opener = page.getByTestId("editor-layout-save-template");
+      await expect(page.getByTestId("editor-layout-template").getByTestId("editor-layout-save-template")).toBeVisible();
+      await opener.click();
+      const field = page.getByTestId("editor-layout-save-template-name");
+      await expect(page.getByTestId("editor-layout-template").getByTestId("editor-layout-save-template-form")).toBeVisible();
+      await expect(page.locator("[role='dialog']")).toHaveCount(0);
+      await expect(field).toBeFocused();
+      await expect(field).toHaveValue("");
+      const save = page.getByTestId("editor-layout-save-template-save");
+      await expect(save).toBeDisabled();
+      // Escape in the field closes the form and nothing was sent; the keyboard is back on the opener.
+      await page.keyboard.press("Escape");
+      await expect(page.getByTestId("editor-layout-save-template-form")).toHaveCount(0);
+      await expect(opener).toBeFocused();
+      expect(sent).toEqual([]);
+
+      // A name, then Tab walks the form (Save, Cancel), not the page's objects.
+      await opener.click();
+      await field.fill(`  ${name}  `);
+      await expect(save).toBeEnabled();
+      await page.keyboard.press("Tab");
+      await expect(save).toBeFocused();
+      await page.keyboard.press("Tab");
+      await expect(page.getByTestId("editor-layout-save-template-cancel")).toBeFocused();
+      await expect(page.getByTestId("editor-layout-selection-panel")).toContainText("Nothing selected");
+
+      // Save: one write that names the map and the trimmed name, and no template to replace.
+      const savedRequest = page.waitForRequest((r) => r.method() === "POST" && trpcProcedures(r.url()).includes("layout.saveAsTemplate"));
+      const saved = waitForTrpc(page, "layout.saveAsTemplate");
+      await save.click();
+      const body = (await savedRequest).postDataJSON() as Record<string, unknown>;
+      await saved;
+      expect(JSON.stringify(body)).toContain(`"map":${sheet.seq}`);
+      expect(JSON.stringify(body)).toContain(`"name":"${name}"`);
+      expect(JSON.stringify(body)).not.toContain("replace");
+      // The form closes and the section says what was stored: the name, and the picture copied to the club's graphics.
+      await expect(page.getByTestId("editor-layout-save-template-form")).toHaveCount(0);
+      const line = page.getByTestId("editor-layout-template-saved");
+      await expect(line).toContainText(name);
+      await expect(line).toHaveAttribute("data-promoted", "1");
+      await expect(line).toHaveAttribute("data-skipped-images", "0");
+      expect(sent.filter((p) => p === "layout.saveAsTemplate")).toHaveLength(1);
+      expect(sent).not.toContain("courseMap.saveLayout");
+      // The map was read, not written.
+      expect((await stored(sheet.seq)).version).toBe(before.version);
+      // In the library: the shared object first, then the map's own; the picture names the club's copy.
+      const [made] = await library();
+      expect(made.name).toBe(name);
+      expect(made.paper).toBe("A4-portrait");
+      expect(made.template.objects.map((o) => o.kind)).toEqual(["rectangle", "rectangle", "image"]);
+      const copies = await clubCopies();
+      expect(copies).toHaveLength(1);
+      expect(made.template.objects[2].graphicId).toBe(copies[0].id);
+      // The gallery reads the list when it opens: the new template is a card for this paper.
+      await page.getByTestId("editor-layout-load-template").click();
+      await expect(page.getByTestId("editor-layout-templates-here").locator(card(page, `club:${made.ref.id}`))).toContainText(name);
+      await page.getByTestId("editor-layout-templates-close").click();
+      await expect(page.getByTestId("editor-layout-template-saved")).toHaveCount(0);
+
+      // The same name again: refused at the field, the form stays with the name, nothing more is stored.
+      await opener.click();
+      await field.fill(name);
+      await field.press("Enter");
+      const taken = page.getByTestId("editor-layout-save-template-taken");
+      await expect(taken).toContainText(name, { timeout: 15_000 });
+      await expect(field).toBeFocused();
+      await expect(field).toHaveAttribute("aria-invalid", "true");
+      await expect(field).toHaveValue(name);
+      await expect(page.getByTestId("editor-error")).toHaveCount(0);
+      expect(await library()).toHaveLength(1);
+      expect(await clubCopies()).toHaveLength(1);
+      // Typing takes the refusal away; another name saves, and the picture is the club's already.
+      await field.fill(`${name} two`);
+      await expect(taken).toHaveCount(0);
+      const again = waitForTrpc(page, "layout.saveAsTemplate");
+      await field.press("Enter");
+      await again;
+      await expect(line).toContainText(`${name} two`);
+      await expect(line).toHaveAttribute("data-promoted", "0");
+      expect(await library()).toHaveLength(2);
+      expect(await clubCopies()).toHaveLength(1);
+
+      // Without the cloud (a venue box): the refusal is on the error line and the form keeps the name.
+      await opener.click();
+      await field.fill(`${name} three`);
+      const pattern = await refuseAsOfflineBox(page, "layout.saveAsTemplate");
+      await field.press("Enter");
+      await expect(page.getByTestId("editor-error")).toContainText("connectivity to the cloud", { timeout: 15_000 });
+      await page.unroute(pattern);
+      await expect(field).toHaveValue(`${name} three`);
+      await expect(taken).toHaveCount(0);
+      expect(await library()).toHaveLength(2);
+    } finally {
+      for (const item of await library().catch(() => [])) await cleanup("clubTemplate.remove", { ref: item.ref });
+      for (const g of await clubCopies().catch(() => [])) await cleanup("graphics.delete", { id: g.id });
+      await cleanup("graphics.delete", { id: graphicId });
+      await cleanup("pageObject.remove", { id: shared.id });
+      await cleanup("courseMap.delete", { id: sheet.seq });
+      await dropTemplate(template.seq);
+    }
+  });
+
+  // ─── Use on all courses (K9b) ─────────────────────────────────────────────
+  type Shared = { id: number; version: string; paper: string; scope: { courses: "all" | number[]; allControls?: true; setter?: true }; object: Obj };
+  type ListedMap = { seq: number; name: string; kind: string };
+  const sharedList = () => trpcCall<Shared[]>("pageObject.list", undefined, false);
+  const rowsOnPage = async (page: Page): Promise<number[]> => ((await state(page).getAttribute("data-shared-rows")) ?? "").split(",").filter(Boolean).map(Number);
+  /**
+   * Three courses' maps (two on A4 portrait with an object of their own each, one turned to landscape), All
+   * controls, and two shared objects on A4 portrait: one every course draws, one every course and All controls draw.
+   * A load onto all courses writes every course's map of the event, so the fixture checks that these are the only ones.
+   */
+  async function coursesFixture(label: string) {
+    const [a, b, c] = await rootCourses();
+    expect((await trpcCall<ListedMap[]>("courseMap.list", undefined, false)).filter((m) => m.kind === "course")).toEqual([]);
+    const template = await probeTemplate(label, frame, 5);
+    const make = (courseId: number, id: string) => trpcCall<{ seq: number }>("courseMap.create", { kind: "course", courseId, templateId: template.seq, overrides: {}, objects: [own(id)] });
+    const sheetA = await make(a.id, "own-a"), sheetB = await make(b.id, "own-b"), sheetC = await make(c.id, "own-c");
+    await trpcCall("layout.loadTemplate", { template: { source: "builtin", id: "a4-landscape" }, target: { map: sheetC.seq }, mode: "add", changePaper: true });
+    const all = await trpcCall<{ seq: number }>("courseMap.create", { kind: "all_controls", templateId: template.seq });
+    const forCourses = await trpcCall<Shared>("pageObject.create", { map: sheetA.seq, object: box("shared-courses", 20), scope: { courses: "all" } });
+    const forAll = await trpcCall<Shared>("pageObject.create", { map: sheetA.seq, object: box("shared-all", 70), scope: { courses: "all", allControls: true } });
+    const item = await clubTemplate(label, { paper: "A4", orientation: "portrait", objects: [box("t-box", 160), line("t-line")] });
+    const names = new Map((await trpcCall<ListedMap[]>("courseMap.list", undefined, false)).map((m) => [m.seq, m.name]));
+    const drop = async () => {
+      for (const row of await sharedList().catch(() => [])) await cleanup("pageObject.remove", { id: row.id });
+      await cleanup("clubTemplate.remove", { ref: item.ref });
+      for (const sheet of [sheetA, sheetB, sheetC, all]) await cleanup("courseMap.delete", { id: sheet.seq });
+      await dropTemplate(template.seq);
+    };
+    return { a, b, c, sheetA, sheetB, sheetC, all, forCourses, forAll, item, names, drop };
+  }
+  /** The gallery opened on the shown map, `item` picked and its all-courses block entered and read. */
+  async function enterAll(page: Page, item: Item) {
+    await page.getByTestId("editor-layout-load-template").click();
+    await card(page, refOf(item)).click();
+    await page.getByTestId("editor-layout-template-use-all").click();
+    const block = page.getByTestId("editor-layout-template-all");
+    await expect(block).toHaveAttribute("data-reading", "false", { timeout: 15_000 });
+    return block;
+  }
+  /** The page's reads of the shown map held until `release()`: what the page shows between a load's reply and its next read. */
+  async function holdReads(page: Page): Promise<{ release: () => Promise<void> }> {
+    const pattern = /\/trpc\/[^?]*courseMap\.resolveSheet/;
+    let open!: () => void;
+    const gate = new Promise<void>((r) => { open = r; });
+    const held: Promise<void>[] = [];
+    await page.route(pattern, (route) => {
+      const sent = gate.then(() => route.continue());
+      held.push(sent);
+      return sent;
+    });
+    return { release: async () => { open(); await Promise.all(held); await page.unroute(pattern); } };
+  }
+
+  test("Use on all courses, Add: offered on a course's map for this paper's cards; the block says what is written and left out; sent on a second separate click; the template's objects are shared rows at once; no undo, and the older steps of the written maps are gone", async ({ page }) => {
+    await openEditor(page);
+    const nameId = nameIdOf(page);
+    const f = await coursesFixture("K9b all add");
+    const sent = posts(page);
+    try {
+      // All controls prints no course: its cards do not offer it.
+      await open(page, nameId, f.a.id, f.all.seq);
+      await page.getByTestId("editor-layout-load-template").click();
+      await card(page, refOf(f.item)).click();
+      await expect(page.getByTestId("editor-layout-template-use-map")).toBeVisible();
+      await expect(page.getByTestId("editor-layout-template-use-all")).toHaveCount(0);
+
+      await open(page, nameId, f.a.id, f.sheetA.seq);
+      // Another map the load will write, read in this session before it: its page from before the load is cached.
+      await entryOfSheet(page, f.sheetB.seq).click();
+      await expect(page.getByTestId("editor-layout-scope")).toHaveAttribute("data-sheet", String(f.sheetB.seq), { timeout: 30_000 });
+      await expect.poll(() => rowsOnPage(page)).toEqual([f.forCourses.id, f.forAll.id]);
+      await entryOfSheet(page, f.sheetA.seq).click();
+      await expect(page.getByTestId("editor-layout-scope")).toHaveAttribute("data-sheet", String(f.sheetA.seq), { timeout: 30_000 });
+      await viewSettled(page);
+      // A step from before the load, on a map it will write.
+      const margin = waitForTrpc(page, "courseMap.saveLayout");
+      await page.getByTestId("editor-layout-margin").fill("7");
+      await page.getByTestId("editor-layout-margin").blur();
+      await margin;
+      await expect(page.getByTestId("editor-undo")).toBeEnabled();
+      sent.length = 0;
+
+      await page.getByTestId("editor-layout-load-template").click();
+      // A card of another paper would leave this very map out: not offered there.
+      await page.getByTestId("editor-layout-templates-other").click();
+      await card(page, "builtin:a4-landscape").click();
+      await expect(page.getByTestId("editor-layout-template-use-map")).toBeVisible();
+      await expect(page.getByTestId("editor-layout-template-use-all")).toHaveCount(0);
+      await card(page, refOf(f.item)).click();
+      await expect(state(page)).toHaveAttribute("data-preview-target", "map");
+      await page.getByTestId("editor-layout-template-use-all").click();
+      const block = page.getByTestId("editor-layout-template-all");
+      await expect(block).toHaveAttribute("data-reading", "false", { timeout: 15_000 });
+      await expect(page.getByTestId("editor-layout-template-apply")).toHaveAttribute("data-target", "all");
+      await expect(page.getByTestId("editor-layout-template-use-map")).toHaveCount(0);
+      // The keyboard goes with it (the button that opened the block is gone): to the block's first control.
+      await expect(page.getByTestId("editor-layout-template-all-maps")).toBeFocused();
+      // In the panel, as everything of the gallery: nothing floats over the page.
+      await expect(page.getByTestId("editor-layout-panel").getByTestId("editor-layout-template-all")).toBeVisible();
+      await expect(page.locator("[role='dialog']")).toHaveCount(0);
+
+      // What it will do, before anything is sent: the maps written (a count, their names behind a closed
+      // disclosure), the map left out by name with its paper, the objects that become shared, what Replace removes.
+      await expect(block).toHaveAttribute("data-writes", `${f.sheetA.seq},${f.sheetB.seq}`);
+      await expect(block).toHaveAttribute("data-left", `${f.sheetC.seq}:A4-landscape`);
+      await expect(block).toHaveAttribute("data-makes", "2");
+      await expect(block).toHaveAttribute("data-own", "2");
+      await expect(block).toHaveAttribute("data-shared-deleted", "1");
+      await expect(block).toHaveAttribute("data-shared-kept", "1");
+      const maps = page.getByTestId("editor-layout-template-all-maps");
+      await expect(maps).toHaveText(/Loads onto 2 course maps\./);
+      await expect(maps).toHaveAttribute("aria-expanded", "false");
+      await expect(page.getByTestId("editor-layout-template-all-map-names")).toHaveCount(0);
+      await maps.click();
+      await expect(page.getByTestId("editor-layout-template-all-map-names").locator("li")).toHaveText([f.names.get(f.sheetA.seq)!, f.names.get(f.sheetB.seq)!]);
+      const left = page.getByTestId("editor-layout-template-all-left");
+      await expect(left).toHaveCount(1);
+      await expect(left).toHaveText(`${f.names.get(f.sheetC.seq)} is left out: it is on A4 · Landscape.`);
+      await expect(block).toContainText("2 objects become shared by all courses.");
+      await expect(page.getByTestId("editor-layout-template-all-own")).toHaveText("Replace removes 2 own objects from these maps.");
+      await expect(page.getByTestId("editor-layout-template-all-shared")).toHaveText("Replace takes 2 shared objects off the courses. 1 of them stays on All controls or the setter maps.");
+      await expect(block).toContainText("This cannot be undone.");
+      // The template carries no frame, margin or spot: no line about them.
+      await expect(block).not.toContainText("frame");
+
+      // The page previews the shared form: the map's own object stays its own, the template's two are shared rows
+      // (placeholders) on top of the two it draws; Replace while the pointer is on that button.
+      await expect(state(page)).toHaveAttribute("data-preview", refOf(f.item));
+      await expect(state(page)).toHaveAttribute("data-preview-target", "all");
+      await expect(state(page)).toHaveAttribute("data-objects", "1");
+      await expect(state(page)).toHaveAttribute("data-shared-rows", `${f.forCourses.id},${f.forAll.id},-1,-2`);
+      const add = page.getByTestId("editor-layout-template-all-add");
+      const replace = page.getByTestId("editor-layout-template-all-replace");
+      await expect(page.getByTestId("editor-layout-template-all-use")).toHaveCount(0);
+      await replace.hover();
+      await expect(state(page)).toHaveAttribute("data-objects", "0");
+      await expect(state(page)).toHaveAttribute("data-shared-rows", "-1,-2");
+      await add.hover();
+      await expect(state(page)).toHaveAttribute("data-shared-rows", `${f.forCourses.id},${f.forAll.id},-1,-2`);
+      expect(sent).toEqual([]);
+
+      // A double-click arms the button and is not the confirm; Escape disarms, then leaves the block.
+      await add.dblclick();
+      await expect(add).toHaveAttribute("data-armed", "true");
+      await expect(add).toHaveText("Confirm: add");
+      await page.keyboard.press("Escape");
+      await expect(add).toHaveAttribute("data-armed", "false");
+      await expect(block).toBeVisible();
+      // A held Enter is one press: it arms, and its repeats are not the confirm.
+      await add.focus();
+      await page.keyboard.down("Enter");
+      await page.keyboard.down("Enter");
+      await page.keyboard.down("Enter");
+      await page.keyboard.up("Enter");
+      await expect(add).toHaveAttribute("data-armed", "true");
+      expect(sent).toEqual([]);
+      await page.keyboard.press("Escape");
+      await expect(add).toHaveAttribute("data-armed", "false");
+      await page.keyboard.press("Escape");
+      await expect(block).toHaveCount(0);
+      await expect(page.getByTestId("editor-layout-template-use-map")).toBeVisible();
+      // Back where the block was opened from.
+      await expect(page.getByTestId("editor-layout-template-use-all")).toBeFocused();
+      await expect(state(page)).toHaveAttribute("data-preview-target", "map");
+      expect(sent).toEqual([]);
+
+      // Without the cloud (a venue box): refused on the error line; the card stays, the confirm starts over.
+      await page.getByTestId("editor-layout-template-use-all").click();
+      await expect(block).toHaveAttribute("data-reading", "false", { timeout: 15_000 });
+      const offline = await refuseAsOfflineBox(page, "layout.loadTemplate");
+      await add.click();
+      await add.click();
+      await expect(page.getByTestId("editor-error")).toContainText("connectivity to the cloud", { timeout: 15_000 });
+      await page.unroute(offline);
+      await expect(block).toBeVisible();
+      await expect(add).toHaveAttribute("data-armed", "false");
+      await expect(block).toHaveAttribute("data-reading", "false", { timeout: 15_000 });
+      expect((await sharedList()).map((r) => r.id)).toEqual([f.forCourses.id, f.forAll.id]);
+      sent.length = 0;
+
+      // Add: the second click, one of its own, sends one write that names no map, no token and no paper change.
+      const held = await holdReads(page);
+      await add.click();
+      await expect(add).toHaveAttribute("data-armed", "true");
+      expect(sent).toEqual([]);
+      const loadedRequest = page.waitForRequest((r) => r.method() === "POST" && trpcProcedures(r.url()).includes("layout.loadTemplate"));
+      const loaded = waitForTrpc(page, "layout.loadTemplate");
+      await add.click();
+      const body = JSON.stringify((await loadedRequest).postDataJSON());
+      await loaded;
+      expect(body).toContain('"target":{"courses":"all"}');
+      expect(body).toContain('"mode":"add"');
+      expect(body).not.toContain("mapBaseVersion");
+      expect(body).not.toContain("changePaper");
+      // At the reply, before the page has read again: the rows the load made (the server's ids) are drawn, on top.
+      const made = (await sharedList()).filter((r) => r.id !== f.forCourses.id && r.id !== f.forAll.id);
+      expect(made.map((r) => r.scope)).toEqual([{ courses: "all" }, { courses: "all" }]);
+      expect(made.map((r) => r.object.kind)).toEqual(["rectangle", "line"]);
+      await expect.poll(() => rowsOnPage(page)).toEqual([f.forCourses.id, f.forAll.id, ...made.map((r) => r.id)]);
+      await expect(state(page)).toHaveAttribute("data-objects", "1");
+      await held.release();
+
+      // The gallery closes and the section says what happened: the maps written, the one left out and its paper.
+      await expect(page.getByTestId("editor-layout-templates")).toHaveCount(0);
+      const result = page.getByTestId("editor-layout-template-result");
+      await expect(result).toHaveAttribute("data-target", "all");
+      await expect(result).toHaveAttribute("data-maps", "2");
+      await expect(result).toHaveAttribute("data-skipped", `${f.sheetC.seq}:paper`);
+      await expect(result).toHaveAttribute("data-shared-made", "2");
+      await expect(result).toHaveAttribute("data-shared-removed", "0");
+      await expect(result).toContainText(`Loaded "${f.item.name}" onto 2 course maps.`);
+      await expect(result).toContainText(`${f.names.get(f.sheetC.seq)} was left out: it is on A4 · Landscape.`);
+      await expect(result).toContainText("2 shared objects were made.");
+      await expect(page.getByTestId("editor-layout-load-template")).toBeFocused();
+      await expect(state(page)).toHaveAttribute("data-preview", "");
+      expect(sent.filter((p) => p === "layout.loadTemplate")).toHaveLength(1);
+      expect(sent).not.toContain("courseMap.saveLayout");
+      // Stored: each written map keeps its own object and gets none of the template's; the landscape map is as it was.
+      expect(await ids(f.sheetA.seq)).toEqual(["own-a"]);
+      expect(await ids(f.sheetB.seq)).toEqual(["own-b"]);
+      expect((await stored(f.sheetC.seq)).layout!.orientation).toBe("landscape");
+      expect(await ids(f.sheetC.seq)).toContain("own-c");
+      await expect.poll(() => rowsOnPage(page)).toEqual([f.forCourses.id, f.forAll.id, ...made.map((r) => r.id)]);
+      for (const row of made) await expect(page.locator(`[data-testid="editor-layout-object-row"][data-shared="${row.id}"]`)).toHaveCount(1);
+
+      // No undo of the load, and the margin step from before it is gone: Ctrl+Z sends nothing and says nothing.
+      await expect(page.getByTestId("editor-undo")).toBeDisabled();
+      sent.length = 0;
+      await page.keyboard.press("Control+z");
+      await expect(page.getByTestId("editor-layout-margin")).toHaveValue("7");
+      await expect(page.getByTestId("editor-undo-skipped")).toHaveCount(0);
+      await expect(page.getByTestId("editor-conflict")).toHaveCount(0);
+      expect(sent).toEqual([]);
+      // The next gesture is one accepted save on the load's token, and it undoes as any step.
+      const saved = waitForTrpc(page, "courseMap.saveLayout");
+      await page.getByTestId("editor-layout-margin").fill("9");
+      await page.getByTestId("editor-layout-margin").blur();
+      await saved;
+      await expect(page.getByTestId("editor-conflict")).toHaveCount(0);
+      expect(sent.filter((p) => p === "courseMap.saveLayout")).toHaveLength(1);
+      const unsaved = waitForTrpc(page, "courseMap.saveLayout");
+      await page.keyboard.press("Control+z");
+      await unsaved;
+      await expect(page.getByTestId("editor-layout-margin")).toHaveValue("7");
+      await expect(page.getByTestId("editor-conflict")).toHaveCount(0);
+
+      // Another written map, picked in the list: the page this session read of it before the load is not shown
+      // while its read is on its way (no page at all until then), and then it draws the load's rows.
+      const reading = await holdReads(page);
+      await entryOfSheet(page, f.sheetB.seq).click();
+      await expect(state(page)).toHaveCount(0);
+      await reading.release();
+      await expect(page.getByTestId("editor-layout-scope")).toHaveAttribute("data-sheet", String(f.sheetB.seq), { timeout: 30_000 });
+      await expect.poll(() => rowsOnPage(page)).toEqual([f.forCourses.id, f.forAll.id, ...made.map((r) => r.id)]);
+      await expect(state(page)).toHaveAttribute("data-objects", "1");
+    } finally {
+      await f.drop();
+    }
+  });
+
+  test("Use on all courses, Replace: each written map's own objects go and the shared objects leave the courses at once; one All controls draws stays there; the steps of the rows it took away are gone", async ({ page }) => {
+    await openEditor(page);
+    const nameId = nameIdOf(page);
+    const f = await coursesFixture("K9b all replace");
+    const sent = posts(page);
+    try {
+      await open(page, nameId, f.a.id, f.sheetA.seq);
+      await expect.poll(() => rowsOnPage(page)).toEqual([f.forCourses.id, f.forAll.id]);
+      // A step from before the load on a shared row the load will take off the courses: a drag of it.
+      const toPaperMm = await pageToPaperOf(page, frame);
+      const moved = waitForTrpc(page, "pageObject.update");
+      await drag(page, await toPage(page, toPaperMm({ x: 90, y: 18 })), await toPage(page, toPaperMm({ x: 94, y: 20 })));
+      await moved;
+      await expect(page.getByTestId("editor-undo")).toBeEnabled();
+      sent.length = 0;
+
+      const block = await enterAll(page, f.item);
+      await expect(block).toHaveAttribute("data-own", "2");
+      const replace = page.getByTestId("editor-layout-template-all-replace");
+      // Another setter wrote the shown map since the page read it: the load takes no token, so the editor reads
+      // the maps just before it sends, and refuses with the refresh notice. Nothing is sent and nothing changes.
+      await trpcCall("courseMap.update", { id: f.sheetA.seq, name: `K9b renamed ${stamp()}` });
+      const reread = waitForTrpc(page, "courseMap.resolveSheet");
+      await replace.click();
+      await replace.click();
+      await expect(page.getByTestId("editor-conflict")).toHaveAttribute("data-kind", "refresh", { timeout: 15_000 });
+      expect(sent).not.toContain("layout.loadTemplate");
+      expect(await ids(f.sheetA.seq)).toEqual(["own-a"]);
+      expect((await sharedList()).map((r) => r.id)).toEqual([f.forCourses.id, f.forAll.id]);
+      await page.getByTestId("editor-conflict-dismiss").click();
+      await reread;
+      await expect(block).toBeVisible();
+      await expect(replace).toHaveAttribute("data-armed", "false");
+      await expect(block).toHaveAttribute("data-reading", "false", { timeout: 15_000 });
+      sent.length = 0;
+      // Armed, the page shows Replace: no object of the map's own, the template's two alone.
+      await replace.click();
+      await expect(replace).toHaveAttribute("data-armed", "true");
+      await expect(replace).toHaveText("Confirm: replace");
+      await page.getByTestId("editor-layout-templates-close").hover();
+      await expect(state(page)).toHaveAttribute("data-objects", "0");
+      await expect(state(page)).toHaveAttribute("data-shared-rows", "-1,-2");
+      expect(sent).toEqual([]);
+
+      const held = await holdReads(page);
+      const loadedRequest = page.waitForRequest((r) => r.method() === "POST" && trpcProcedures(r.url()).includes("layout.loadTemplate"));
+      const loaded = waitForTrpc(page, "layout.loadTemplate");
+      await replace.click();
+      const body = JSON.stringify((await loadedRequest).postDataJSON());
+      await loaded;
+      expect(body).toContain('"target":{"courses":"all"}');
+      expect(body).toContain('"mode":"replace"');
+      // Stored: the two shared objects left the courses (one deleted, one kept for All controls), two were made.
+      const rows = await sharedList();
+      const made = rows.filter((r) => r.id !== f.forAll.id);
+      expect(rows.map((r) => r.id)).not.toContain(f.forCourses.id);
+      expect(rows.find((r) => r.id === f.forAll.id)!.scope).toEqual({ courses: [], allControls: true });
+      expect(made.map((r) => r.scope)).toEqual([{ courses: "all" }, { courses: "all" }]);
+      // At the reply, before the page has read again: the old rows are off this course's map, the new ones drawn.
+      await expect.poll(() => rowsOnPage(page)).toEqual(made.map((r) => r.id));
+      await expect(state(page)).toHaveAttribute("data-objects", "0");
+      await held.release();
+
+      await expect(page.getByTestId("editor-layout-templates")).toHaveCount(0);
+      const result = page.getByTestId("editor-layout-template-result");
+      await expect(result).toHaveAttribute("data-target", "all");
+      await expect(result).toHaveAttribute("data-maps", "2");
+      await expect(result).toHaveAttribute("data-shared-made", "2");
+      await expect(result).toHaveAttribute("data-shared-removed", "2");
+      await expect(result).toContainText("2 shared objects were taken off the courses.");
+      expect(await ids(f.sheetA.seq)).toEqual([]);
+      expect(await ids(f.sheetB.seq)).toEqual([]);
+      expect(await ids(f.sheetC.seq)).toContain("own-c");
+      await expect.poll(() => rowsOnPage(page)).toEqual(made.map((r) => r.id));
+      expect(sent.filter((p) => p === "layout.loadTemplate")).toHaveLength(1);
+
+      // The drag's step is of a row the load took away: gone, so Ctrl+Z sends nothing and says nothing.
+      await expect(page.getByTestId("editor-undo")).toBeDisabled();
+      sent.length = 0;
+      await page.keyboard.press("Control+z");
+      await expect(page.getByTestId("editor-undo-skipped")).toHaveCount(0);
+      await expect(page.getByTestId("editor-error")).toHaveCount(0);
+      expect(sent).toEqual([]);
+
+      // All controls still draws the row that was kept for it, and none of the courses' new ones.
+      await open(page, nameId, f.a.id, f.all.seq);
+      await expect.poll(() => rowsOnPage(page)).toEqual([f.forAll.id]);
+    } finally {
+      await f.drop();
     }
   });
 });

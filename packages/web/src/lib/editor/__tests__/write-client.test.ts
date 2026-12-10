@@ -34,7 +34,7 @@ function fakeClient() {
       moveToPaper: { mutate: vi.fn(respond("pageMove")) },
       moveBack: { mutate: vi.fn(respond("pageMoveBack")) },
     },
-    layout: { loadTemplate: { mutate: vi.fn(respond("loadTemplate")) } },
+    layout: { loadTemplate: { mutate: vi.fn(respond("loadTemplate")) }, saveAsTemplate: { mutate: vi.fn(respond("saveAsTemplate")) } },
     mapPatch: {
       applyChange: { mutate: vi.fn(respond("patchApply")) },
       setEnabled: { mutate: vi.fn(respond("patchEnabled")) },
@@ -1222,5 +1222,210 @@ describe("EditorWrites: a template loaded onto a map (docs/course-layout.md §9 
     f.fail(new Error("The template is for A4-landscape"));
     await expect(w.loadTemplateOnMap({ template: T, map: 3, mode: "add" }, [])).rejects.toThrow("A4-landscape");
     expect(w.versions.get("sheet", 3)).toBe("10");
+  });
+});
+
+describe("EditorWrites: a template loaded onto all courses (docs/course-layout.md §9 \"In Layout mode\", K9b)", () => {
+  const deferred = <T,>() => {
+    let resolve!: (v: T) => void;
+    const p = new Promise<T>((r) => { resolve = r; });
+    return { p, resolve };
+  };
+  const T = { source: "builtin" as const, id: "a4-portrait" as const };
+  const scope = { courses: "all" as const };
+  const made = (id: number, version: string) => ({ id, version, z: 9, paper: "A4-portrait", scope, object: { id: `o${id}` } });
+  const loaded = (maps: [number, string][], shared: ReturnType<typeof made>[] = [], removedShared: number[] = []) =>
+    ({ maps: maps.map(([id, version]) => ({ id, version })), shared, removedShared, sharedKept: 0, skipped: [], skippedImages: 0 });
+
+  it("one write that names no map and no token, and never a change of paper", async () => {
+    const f = fakeClient();
+    const w = new EditorWrites(f.client);
+    w.versions.seed("sheet", 3, "10");
+    f.ok(loaded([[3, "11"], [5, "51"]]));
+    const res = await w.loadTemplateOnCourses({ template: T, mode: "replace" }, { sheets: [3, 5], objects: [] });
+    expect(f.calls).toEqual([{ proc: "loadTemplate", input: { template: T, target: { courses: "all" }, mode: "replace" } }]);
+    expect(res.maps).toHaveLength(2);
+  });
+
+  it("waits behind this client's writes of the course maps and of the shared rows it may remove", async () => {
+    const f = fakeClient();
+    const w = new EditorWrites(f.client);
+    w.versions.seed("sheet", 5, "50");
+    w.versions.seed("pageObject", 7, "40");
+    const sheet = deferred<{ version: string }>();
+    const row = deferred<{ id: number; version: string }>();
+    const save = w.writeRow("sheet", 5, () => sheet.p);
+    f.ok(row.p);
+    const update = w.updatePageObject({ id: 7, z: 4 });
+    f.ok(loaded([[3, "11"], [5, "52"]]));
+    const load = w.loadTemplateOnCourses({ template: T, mode: "replace" }, { sheets: [3, 5], objects: [7] });
+    for (let i = 0; i < 10; i++) await Promise.resolve();
+    expect(f.calls.map((c) => c.proc)).toEqual(["pageUpdate"]);
+    sheet.resolve({ version: "51" });
+    await save;
+    for (let i = 0; i < 10; i++) await Promise.resolve();
+    expect(f.calls.map((c) => c.proc)).toEqual(["pageUpdate"]);
+    row.resolve({ id: 7, version: "41" });
+    await update;
+    await load;
+    expect(f.calls.map((c) => c.proc)).toEqual(["pageUpdate", "loadTemplate"]);
+  });
+
+  it("the reply's tokens are heard, not linked: a save after the load goes on the load's token, and no older step of a written map is this client's own any more", async () => {
+    const f = fakeClient();
+    const w = new EditorWrites(f.client);
+    w.versions.seed("sheet", 3, "10");
+    const older = await w.collect(() => w.writeRow("sheet", 3, async () => ({ version: "11" })));
+    expect(w.stillMine("sheet", 3, "10")).toBe(true);
+    f.ok(loaded([[3, "20"]]));
+    await w.loadTemplateOnCourses({ template: T, mode: "add" }, { sheets: [3], objects: [] });
+    // The load sent no token, so what the map held when the server wrote it is not known to be this client's.
+    expect(w.stillMine("sheet", 3, "10")).toBe(false);
+    expect(w.stillMine("sheet", 3, "11")).toBe(false);
+    let sentOn: string | undefined;
+    await w.writeRow("sheet", 3, async (baseVersion) => { sentOn = baseVersion; return { version: "21" }; }, "20");
+    expect(sentOn).toBe("20");
+    // An undo step from before the load is skipped, with nothing sent.
+    let ran = false;
+    await expect(w.guarded(older.rows, async () => { ran = true; })).rejects.toBeInstanceOf(UndoSkipped);
+    expect(ran).toBe(false);
+  });
+
+  it("a token another setter left in the book is not bridged into this client's chain", async () => {
+    const f = fakeClient();
+    const w = new EditorWrites(f.client);
+    w.versions.seed("sheet", 5, "50");
+    await w.writeRow("sheet", 5, async () => ({ version: "51" }));
+    // A read heard somebody else's write of the map.
+    w.versions.seed("sheet", 5, "60");
+    f.ok(loaded([[5, "61"]]));
+    await w.loadTemplateOnCourses({ template: T, mode: "add" }, { sheets: [5], objects: [] });
+    expect(w.stillMine("sheet", 5, "60")).toBe(false);
+    expect(w.stillMine("sheet", 5, "51")).toBe(false);
+    expect(w.versions.get("sheet", 5)).toBe("61");
+  });
+
+  it("the shown map changed elsewhere since its page was read: a refresh, and nothing is sent", async () => {
+    const f = fakeClient();
+    const w = new EditorWrites(f.client);
+    w.versions.seed("sheet", 3, "10");
+    // The read inside the queue hears somebody else's write of the shown map.
+    const before = async () => { w.versions.seed("sheet", 3, "12"); };
+    const sent = w.loadTemplateOnCourses({ template: T, mode: "replace" }, { sheets: [3, 5], objects: [] }, { id: 3, since: "10" }, before);
+    await expect(sent).rejects.toBeInstanceOf(EditorConflict);
+    await expect(sent).rejects.toMatchObject({ kind: "sheet", id: 3, decision: { kind: "refresh" } });
+    expect(f.calls).toEqual([]);
+  });
+
+  it("the shown map at the end of this client's own chain is sent, after what runs before the send", async () => {
+    const f = fakeClient();
+    const w = new EditorWrites(f.client);
+    w.versions.seed("sheet", 3, "10");
+    await w.writeRow("sheet", 3, async () => ({ version: "11" }));
+    f.ok(loaded([[3, "12"]]));
+    let sentAtBefore = -1;
+    await w.loadTemplateOnCourses({ template: T, mode: "add" }, { sheets: [], objects: [] }, { id: 3, since: "10" }, async () => { sentAtBefore = f.calls.length; w.versions.seed("sheet", 3, "11"); });
+    expect(sentAtBefore).toBe(0);
+    expect(f.calls).toHaveLength(1);
+    expect(w.versions.get("sheet", 3)).toBe("12");
+  });
+
+  it("waits behind this client's write of the shown map, also when the summary did not name it, and is then sent on its own chain", async () => {
+    const f = fakeClient();
+    const w = new EditorWrites(f.client);
+    w.versions.seed("sheet", 3, "10");
+    const sheet = deferred<{ version: string }>();
+    const save = w.writeRow("sheet", 3, () => sheet.p);
+    f.ok(loaded([[3, "12"]]));
+    let ranBefore = false;
+    const load = w.loadTemplateOnCourses({ template: T, mode: "add" }, { sheets: [], objects: [] }, { id: 3, since: "10" }, async () => { ranBefore = true; });
+    for (let i = 0; i < 10; i++) await Promise.resolve();
+    // Neither the read before the send nor the send: the save of the shown map has not answered.
+    expect(ranBefore).toBe(false);
+    expect(f.calls).toEqual([]);
+    sheet.resolve({ version: "11" });
+    await save;
+    await load;
+    // The save's reply is on this client's chain from the token the page was built on: the load goes.
+    expect(f.calls.map((c) => c.proc)).toEqual(["loadTemplate"]);
+  });
+
+  it("the shared rows the load made are this client's own from the start; the written maps are not tied (there is no undo entry to lose)", async () => {
+    const f = fakeClient();
+    const w = new EditorWrites(f.client);
+    f.ok(loaded([[3, "11"], [5, "51"]], [made(30, "70"), made(31, "71")], [7]));
+    const { rows } = await w.collect(() => w.loadTemplateOnCourses({ template: T, mode: "replace" }, { sheets: [3, 5], objects: [7] }));
+    expect(w.versions.get("pageObject", 30)).toBe("70");
+    expect(w.stillMine("pageObject", 30, "70")).toBe(true);
+    f.ok({ id: 30, version: "72" });
+    await w.updatePageObject({ id: 30, z: 4 });
+    expect(f.calls.at(-1)).toMatchObject({ proc: "pageUpdate", input: { id: 30, baseVersion: "70" } });
+    expect(w.tiedRows("sheet", 3)).toEqual([]);
+    expect(w.tiedRows("sheet", 5)).toEqual([]);
+    // Every row the reply names a token of was collected; a removed row has none.
+    expect(rows.map((r) => `${r.kind}:${r.id}`).sort()).toEqual(["pageObject:30", "pageObject:31", "sheet:3", "sheet:5"]);
+  });
+
+  it("a refusal is the caller's to show, and no token moves", async () => {
+    const f = fakeClient();
+    const w = new EditorWrites(f.client);
+    w.versions.seed("sheet", 3, "10");
+    f.fail(new Error("Timed out"));
+    await expect(w.loadTemplateOnCourses({ template: T, mode: "add" }, { sheets: [3], objects: [] })).rejects.toThrow("Timed out");
+    expect(w.versions.get("sheet", 3)).toBe("10");
+    expect(w.stillMine("sheet", 3, "10")).toBe(true);
+  });
+});
+
+describe("EditorWrites: a map saved as a template (docs/course-layout.md §9 \"In Layout mode\", K9b)", () => {
+  const deferred = <T,>() => {
+    let resolve!: (v: T) => void;
+    const p = new Promise<T>((r) => { resolve = r; });
+    return { p, resolve };
+  };
+  const saved = { template: { ref: { source: "club" as const, id: "t" }, name: "Night", paper: "A4-portrait" }, promoted: 1, skippedImages: 0 };
+
+  it("one write that names the map and the name, never a template to replace; no token is sent or noted", async () => {
+    const f = fakeClient();
+    const w = new EditorWrites(f.client);
+    w.versions.seed("sheet", 3, "10");
+    f.ok(saved);
+    const { value, rows } = await w.collect(() => w.saveAsTemplate({ map: 3, name: "Night" }, []));
+    expect(f.calls).toEqual([{ proc: "saveAsTemplate", input: { map: 3, name: "Night" } }]);
+    expect(value.promoted).toBe(1);
+    // The map is read, not written: its token stands and an undo entry has nothing of the save.
+    expect(rows).toEqual([]);
+    expect(w.versions.get("sheet", 3)).toBe("10");
+  });
+
+  it("waits behind a save of the map and a write of a shared row it draws: the template holds what they stored", async () => {
+    const f = fakeClient();
+    const w = new EditorWrites(f.client);
+    w.versions.seed("sheet", 3, "10");
+    w.versions.seed("pageObject", 7, "40");
+    const sheet = deferred<{ version: string }>();
+    const row = deferred<{ id: number; version: string }>();
+    const first = w.writeRow("sheet", 3, () => sheet.p);
+    f.ok(row.p);
+    const second = w.updatePageObject({ id: 7, z: 4 });
+    f.ok(saved);
+    const save = w.saveAsTemplate({ map: 3, name: "Night" }, [7]);
+    for (let i = 0; i < 10; i++) await Promise.resolve();
+    expect(f.calls.map((c) => c.proc)).toEqual(["pageUpdate"]);
+    sheet.resolve({ version: "11" });
+    await first;
+    for (let i = 0; i < 10; i++) await Promise.resolve();
+    expect(f.calls.map((c) => c.proc)).toEqual(["pageUpdate"]);
+    row.resolve({ id: 7, version: "41" });
+    await second;
+    await save;
+    expect(f.calls.map((c) => c.proc)).toEqual(["pageUpdate", "saveAsTemplate"]);
+  });
+
+  it("a refusal is the caller's: a taken name is not a version conflict", async () => {
+    const f = fakeClient();
+    const w = new EditorWrites(f.client);
+    f.fail(new Error("A template named Night exists"));
+    await expect(w.saveAsTemplate({ map: 3, name: "Night" }, [])).rejects.toThrow("named Night");
   });
 });

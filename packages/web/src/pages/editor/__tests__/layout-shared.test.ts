@@ -1,6 +1,6 @@
 import { describe, expect, it } from "vitest";
 import type { CourseMapObject, SharedPageObject } from "@oxygen/shared";
-import { NO_OVERLAY, canShare, drawnOn, firstShareScope, leavesNoMap, movableToPaper, sharedListed, sharedShown, withAllCourses, withCourse, withMapKind, withAdded, withPending, withRemoved, withReply, withoutPending, type DrawnOnRow } from "../layout/shared";
+import { NO_OVERLAY, canShare, drawnOn, firstShareScope, leavesNoMap, movableToPaper, sharedListed, sharedShown, withAllCourses, withCourse, withMapKind, withAdded, withOffCourses, withPending, withRemoved, withReply, withoutPending, type DrawnOnRow } from "../layout/shared";
 
 const rect = (id: string, x = 10): CourseMapObject => ({ id, anchor: "page", kind: "rectangle", x, y: 20, width: 30, height: 10, fillMode: "none" }) as CourseMapObject;
 const row = (id: number, version: string, over: Partial<SharedPageObject> = {}): SharedPageObject => ({ id, object: rect(`o${id}`), scope: { courses: "all" }, paper: "A4-portrait", z: 0, version, ...over });
@@ -210,5 +210,56 @@ describe("shared objects and the page's paper (docs/course-layout.md §3 \"Left 
     it("a map that never draws shared objects is offered nothing", () => {
       expect(movableToPaper([row(1, "10")], { seq: 8, map: { kind: "setter", courseId: 1, classId: null }, paper: land }, [map(8, { kind: "setter", courseId: 1 })])).toEqual([]);
     });
+  });
+});
+
+describe("rows a load onto all courses took off the courses (docs/course-layout.md §3 \"In Layout mode\", K9b)", () => {
+  const course = { kind: "course", courseId: 1 };
+  const allControls = { kind: "all_controls", courseId: null };
+  const kept = (version: string, courses: "all" | number[] = "all") => row(1, version, { scope: { courses, allControls: true } });
+
+  it("leaves a course's map at once and stays on All controls, whatever a read from before the load holds", () => {
+    const overlay = withOffCourses(NO_OVERLAY, [{ id: 1, version: "10" }]);
+    const read = [kept("10"), row(2, "11")];
+    expect(sharedShown(read, overlay, "k", 0, course).map((r) => r.id)).toEqual([2]);
+    expect(sharedShown(read, overlay, "k", 0, allControls).map((r) => r.id)).toEqual([1]);
+    // The list reads it the same way: the row names no course any more.
+    expect(sharedListed(read, overlay).find((r) => r.id === 1)!.scope).toEqual({ courses: [], allControls: true });
+    expect(sharedListed(read, overlay).find((r) => r.id === 2)!.scope).toEqual({ courses: "all" });
+  });
+
+  it("a row only the courses drew is on no page (the server deleted it; the read will say so)", () => {
+    const overlay = withOffCourses(NO_OVERLAY, [{ id: 1, version: "10" }]);
+    const read = [row(1, "10")];
+    expect(sharedShown(read, overlay, "k", 0, course)).toEqual([]);
+    expect(sharedShown(read, overlay, "k", 0, allControls)).toEqual([]);
+  });
+
+  it("a newer read is believed: the row as the server left it, or somebody's change since", () => {
+    const overlay = withOffCourses(NO_OVERLAY, [{ id: 1, version: "10" }]);
+    expect(sharedShown([kept("12", [])], overlay, "k", 0, course)).toEqual([]);
+    expect(sharedShown([kept("13", "all")], overlay, "k", 0, course).map((r) => r.id)).toEqual([1]);
+  });
+
+  it("this client's own later write of the row wins", () => {
+    const overlay = withReply(withOffCourses(NO_OVERLAY, [{ id: 1, version: "10" }]), kept("14", [1]));
+    expect(sharedShown([kept("10")], overlay, "k", 0, course).map((r) => r.id)).toEqual([1]);
+  });
+
+  it("an older reply of this client is read off the courses too", () => {
+    const overlay = withOffCourses(withReply(NO_OVERLAY, kept("10")), [{ id: 1, version: "10" }]);
+    expect(sharedShown([kept("9")], overlay, "k", 0, course)).toEqual([]);
+    expect(sharedShown([kept("9")], overlay, "k", 0, allControls).map((r) => r.id)).toEqual([1]);
+  });
+
+  it("a row this client made on the page and no read has yet leaves the course's map too", () => {
+    const made = withAdded(NO_OVERLAY, row(5, "20"), "k", 100);
+    expect(sharedShown([], made, "k", 50, course).map((r) => r.id)).toEqual([5]);
+    expect(sharedShown([], withOffCourses(made, [{ id: 5, version: "20" }]), "k", 50, course)).toEqual([]);
+  });
+
+  it("the later load's token stands for a row named twice", () => {
+    const overlay = withOffCourses(withOffCourses(NO_OVERLAY, [{ id: 1, version: "10" }]), [{ id: 1, version: "15" }]);
+    expect(sharedShown([kept("13", "all")], overlay, "k", 0, course)).toEqual([]);
   });
 });

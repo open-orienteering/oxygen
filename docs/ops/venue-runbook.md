@@ -225,6 +225,8 @@ instead.
   template** lists only the built-in templates on a box (the club's
   library is the cloud's and is not copied to a box), and a load is a
   layout edit like the others: forwarded, refused without internet.
+  **Save as template** on a box is forwarded too: the template lands
+  in the cloud's library, and the box's own gallery does not list it.
   Printing needs no internet: **Export ▾** on the box prints from its
   copy.
 - After upgrading the box, reload the station and admin tabs that use it:

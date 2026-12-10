@@ -109,6 +109,8 @@ export function LayoutInspector(p: {
   gallery: ReactNode;
   /** The template the page previews (its key), or null: the page then shows what a load would leave, not what is stored. */
   preview: string | null;
+  /** Where the previewed template would go: the shown map, or every course's map (K9b); null with no preview. */
+  previewTarget: "map" | "all" | null;
   canEdit: boolean;
   /** An old class row (K14, §6 "Old class rows"): the Paper section only, with what the row is and *Delete*. */
   frozen?: boolean;
@@ -132,12 +134,13 @@ export function LayoutInspector(p: {
   const patchDescription = (patch: Partial<LayoutSnapshot["layout"]["description"]>) => p.onChange((s) => ({ ...s, layout: { ...s.layout, description: { ...s.layout.description, ...patch } } }));
   const o = p.selectedObject;
   const paperLine = `${l.paper === "custom" ? t("layoutPaperCustom") : l.paper} · ${l.orientation === "landscape" ? t("layoutLandscape") : t("layoutPortrait")}`;
-  // What the page is and draws, for tests: the layout as the snapshot holds it and the overprint sizes the server answered (K13).
+  // What the page is and draws, for tests: the layout as the snapshot holds it, the shared rows it draws (in draw
+  // order; a preview's placeholders have negative ids) and the overprint sizes the server answered (K13).
   const state = (
     <span hidden data-testid="editor-layout-state" data-centre={`${snap.centre.x},${snap.centre.y}`} data-print-scale={l.printScale}
       data-paper={paperKeyOf(l)} data-margin={l.printMarginMm} data-frame={JSON.stringify(l.mapFrame)}
       data-description={JSON.stringify(l.description)} data-overprint={JSON.stringify(data.appearance)}
-      data-objects={l.objects.length} data-preview={p.preview ?? ""} />
+      data-objects={l.objects.length} data-shared-rows={p.shared.map((r) => r.id).join(",")} data-preview={p.preview ?? ""} data-preview-target={p.previewTarget ?? ""} />
   );
   // A map with sizes of its own keeps them (a legacy value): said in one line, set nowhere here.
   const ownSizes = legacySizesOf(data.document.appearance);
