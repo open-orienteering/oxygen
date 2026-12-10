@@ -18,6 +18,7 @@ import { insertOldSetterRow } from "./helpers/old-setter-row";
 import { refuseAsOfflineBox, trpcProcedures, waitForTrpc } from "./helpers/trpc";
 import { type Pt, desktopOnly, courseIdByName, entry, entryOfSheet, listRows, rootCourses } from "./helpers/course-editor-spec";
 import { insertTemplate, insertLegacySheet, dropTemplate, readTemplate, readTemplates } from "./helpers/legacy-map";
+import { blobHasQuery, savedAnswers, savedByAnOlderBuild } from "./helpers/query-blob";
 
 test.beforeAll(async () => {
   await reseed();
@@ -190,6 +191,51 @@ test.describe("Course editor layout (docs/course-layout.md)", () => {
 
   // K7a (docs/course-layout.md §2, §3, §6): the map owns its layout. An older map's page is what it resolves to until
   // Layout mode's first write, which stores the whole layout on the map; nothing on the page is locked after.
+  // docs/bugfixes/saved-layout-answers-of-an-older-build.md: Layout mode threw on a `courseMap.resolveSheet` answer a
+  // build from before `sharedObjects` had saved in the browser, at every try, since the page that threw never fetched
+  // the fresh one.
+  test("a sheet answer saved by an older build is not read: Layout opens from Course mode and the fresh answer is saved under this build", async ({ page }) => {
+    await openEditor(page);
+    const nameId = nameIdOf(page);
+    const { sheet, drop } = await sheetFixture("Saved answers");
+    try {
+      const courseId = (await trpcCall<{ courseId: number | null; seq: number }[]>("courseMap.list", undefined, false)).find((m) => m.seq === sheet.seq)!.courseId!;
+      const layoutUrl = `/${nameId}/course-editor?course=${courseId}&mode=layout&sheet=${sheet.seq}`;
+      // This build saves the sheet's answer, stamped with its name.
+      await page.goto(layoutUrl);
+      await editorReady(page);
+      await expect(page.getByTestId("editor-layout-scope")).toHaveAttribute("data-sheet", String(sheet.seq));
+      await expect.poll(() => blobHasQuery(page, nameId, "courseMap.resolveSheet"), { timeout: 15_000 }).toBe(true);
+      await expect.poll(async () => (await savedAnswers(page, nameId, "courseMap.resolveSheet", "sharedObjects")).build, { timeout: 15_000 }).not.toBeNull();
+      // From a page of this origin that does not run the app (an open tab would write its cache back): the blob as
+      // a build from before `sharedObjects` left it.
+      await page.goto("/api/version");
+      expect(await savedByAnOlderBuild(page, nameId, "courseMap.resolveSheet", "sharedObjects")).toBeGreaterThan(0);
+      const before = await savedAnswers(page, nameId, "courseMap.resolveSheet", "sharedObjects");
+      expect(before.build).toBeNull();
+      expect(before.has.every((h) => !h)).toBe(true);
+      // Course mode, then the mode switch, as the report had it.
+      await page.goto(`/${nameId}/course-editor?course=${courseId}`);
+      await editorReady(page);
+      await page.getByTestId("editor-mode-layout").click();
+      await expect(page.getByTestId("editor-mode-layout")).toHaveAttribute("aria-pressed", "true");
+      await expect(page.getByTestId("editor-layout-rail")).toBeVisible({ timeout: 30_000 });
+      await expect(page.getByTestId("error-boundary")).toHaveCount(0);
+      // And the direct link.
+      await page.goto(layoutUrl);
+      await editorReady(page);
+      await expect(page.getByTestId("editor-layout-scope")).toHaveAttribute("data-sheet", String(sheet.seq));
+      await expect(page.getByTestId("error-boundary")).toHaveCount(0);
+      // What is saved now is this build's: stamped, and every sheet answer whole.
+      await expect.poll(async () => {
+        const now = await savedAnswers(page, nameId, "courseMap.resolveSheet", "sharedObjects");
+        return now.build !== null && now.has.length > 0 && now.has.every((h) => h);
+      }, { timeout: 15_000 }).toBe(true);
+    } finally {
+      await drop();
+    }
+  });
+
   test("K7a: an older map's template object can be selected, moved and deleted, undo restores it, the older columns and the template are never written; a shared object left on another paper is counted under Paper", async ({ page }) => {
     await openEditor(page);
     const nameId = nameIdOf(page);

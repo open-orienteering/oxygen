@@ -4,13 +4,13 @@
  * event A's runners.
  */
 import { describe, it, expect } from "vitest";
-import { QueryClient, dehydrate } from "@tanstack/react-query";
+import { QueryClient, dehydrate, hydrate } from "@tanstack/react-query";
 import type { PersistedClient } from "@tanstack/react-query-persist-client";
 import {
   cacheOwner, switchCacheScope, CACHE_OWNER_KEY, isPersistableQuery,
-  CACHE_BUILD_KEY, buildOfPersisted, claimCacheBuild, isSameBuildOnly, readableBy,
+  buildOfPersisted, isSameBuildOnly, readableBy, stampedWith, type StoredClient,
 } from "../offline/cache-scope";
-import { createIdbPersister, blobKey, type KeyValueStore } from "../offline/persister";
+import { createIdbPersister, createBlobReader, blobKey, type KeyValueStore } from "../offline/persister";
 
 const RUNNERS = [["runner", "list"], { type: "query" }];
 
@@ -177,13 +177,14 @@ describe("answers only their own build reads", () => {
   const SHEET = [["courseMap", "resolveSheet"], { input: { seq: 1 }, type: "query" }];
   const OBJECTS = [["pageObject", "list"], { type: "query" }];
   const COURSES = [["course", "list"], { type: "query" }];
+  const OLD_SHEET = { sheet: { seq: 1 } }; // no `sharedObjects`: the older shape
+  const NEW_SHEET = { sheet: { seq: 1 }, sharedObjects: [] };
 
-  /** The blob a build writes: its own marker (none for a build from before the marker), an owner, three answers, a paused write. */
-  function blobOf(build: string | null): PersistedClient {
+  /** What the provider dehydrates from a cache: an owner, three answers, a paused write. */
+  function dehydrated(sheet: unknown = OLD_SHEET): PersistedClient {
     const qc = new QueryClient();
-    if (build) claimCacheBuild(qc, build);
     qc.setQueryData([...CACHE_OWNER_KEY], "a");
-    qc.setQueryData(SHEET, { sheet: { seq: 1 } }); // no `sharedObjects`: the older shape
+    qc.setQueryData(SHEET, sheet);
     qc.setQueryData(OBJECTS, []);
     qc.setQueryData(COURSES, [{ id: 1 }]);
     qc.getMutationCache().build(qc, { mutationKey: ["queued"], mutationFn: async () => 1 });
@@ -193,24 +194,25 @@ describe("answers only their own build reads", () => {
       clientState: dehydrate(qc, { shouldDehydrateMutation: () => true, shouldDehydrateQuery: isPersistableQuery }),
     };
   }
+  /** The blob in the store: a build with the fix stamps it, a build from before it stores it bare. */
+  const blobOf = (build: string | null, sheet?: unknown): StoredClient =>
+    build ? stampedWith(dehydrated(sheet), build) : dehydrated(sheet);
   const keysOf = (c: PersistedClient | undefined) => (c?.clientState.queries ?? []).map((q) => JSON.stringify(q.queryKey));
 
   it("names the editor's maps, layouts and page objects, and nothing a station reads", () => {
-    for (const path of [["courseMap", "resolveSheet"], ["courseMap", "list"], ["pageObject", "list"], ["layout", "templates"], ["mapTemplate", "list"]]) {
+    for (const path of [["courseMap", "resolveSheet"], ["courseMap", "list"], ["pageObject", "list"], ["layout", "classOverrides"], ["mapTemplate", "list"]]) {
       expect(isSameBuildOnly([path, { type: "query" }]), path.join(".")).toBe(true);
     }
     for (const path of [["runner", "list"], ["course", "list"], ["class", "list"], ["control", "list"], ["competition", "dashboard"], ["users", "me"]]) {
       expect(isSameBuildOnly([path, { type: "query" }]), path.join(".")).toBe(false);
     }
     expect(isSameBuildOnly([...CACHE_OWNER_KEY])).toBe(false);
-    expect(isSameBuildOnly([...CACHE_BUILD_KEY])).toBe(false);
   });
 
-  it("the build is recorded in the blob it writes, and is never collected", () => {
-    const qc = new QueryClient();
-    claimCacheBuild(qc, "build-2");
-    expect(qc.getQueryCache().find({ queryKey: [...CACHE_BUILD_KEY] })?.gcTime).toBe(Infinity);
-    expect(buildOfPersisted(blobOf("build-2"))).toBe("build-2");
+  it("the build is a field of the stored blob, not a query in it", () => {
+    const blob = blobOf("build-2");
+    expect(buildOfPersisted(blob)).toBe("build-2");
+    expect(JSON.stringify(blob.clientState)).not.toContain("build-2");
     expect(buildOfPersisted(blobOf(null))).toBeNull();
     expect(buildOfPersisted(undefined)).toBeNull();
   });
@@ -221,7 +223,7 @@ describe("answers only their own build reads", () => {
     expect(readableBy(undefined, "build-2")).toBeUndefined();
   });
 
-  it("a blob of another build, or of a build from before the marker, loses those answers and keeps the rest", () => {
+  it("a blob of another build, or of a build from before the field, loses those answers and keeps the rest", () => {
     for (const from of ["build-1", null]) {
       const blob = blobOf(from);
       const read = readableBy(blob, "build-2");
@@ -230,18 +232,18 @@ describe("answers only their own build reads", () => {
       expect(keys).not.toContain(JSON.stringify(OBJECTS));
       expect(keys).toContain(JSON.stringify(COURSES));
       expect(keys).toContain(JSON.stringify(CACHE_OWNER_KEY));
-      // The other build's marker does not come along: the live cache holds this build's.
-      expect(keys).not.toContain(JSON.stringify(CACHE_BUILD_KEY));
-      // Paused offline writes are never dropped.
+      // Paused offline writes are never dropped, and the blob's age is as it was.
       expect(read?.clientState.mutations).toHaveLength(1);
+      expect(read?.timestamp).toBe(blob.timestamp);
       // The stored blob itself is not changed by a read.
       expect(keysOf(blob)).toContain(JSON.stringify(SHEET));
     }
   });
 
-  it("the persister's restore applies it, for the event in the URL", async () => {
+  it("the persister stamps what it writes and filters what it restores, for the event in the URL", async () => {
     const { store } = memoryStore();
-    await store.set(blobKey("a"), blobOf("build-1"));
+    await createIdbPersister(store, () => "a", "build-1").persistClient(dehydrated());
+    expect(buildOfPersisted((await store.get(blobKey("a"))) as StoredClient)).toBe("build-1");
     const restored = await createIdbPersister(store, () => "a", "build-2").restoreClient();
     expect(keysOf(restored)).not.toContain(JSON.stringify(SHEET));
     expect(keysOf(restored)).toContain(JSON.stringify(COURSES));
@@ -249,26 +251,42 @@ describe("answers only their own build reads", () => {
     expect(keysOf(same)).toContain(JSON.stringify(SHEET));
   });
 
-  it("an event switch does not bring them back, and keeps this build's marker in the cache and in the next blob", async () => {
+  it("a build from before the field cannot carry this build's name into a blob it writes", async () => {
+    // This build writes; the older build restores it whole, fetches its own older-shaped sheet and saves as
+    // TanStack does (a new blob object from its cache, put in the store as it is); this build comes back.
+    const { store } = memoryStore();
+    await createIdbPersister(store, () => "a", "build-2").persistClient(dehydrated(NEW_SHEET));
+    const older = new QueryClient();
+    const whole = (await store.get(blobKey("a"))) as PersistedClient;
+    hydrate(older, whole.clientState);
+    older.setQueryData(SHEET, OLD_SHEET);
+    await store.set(blobKey("a"), {
+      timestamp: Date.now(),
+      buster: "",
+      clientState: dehydrate(older, { shouldDehydrateMutation: () => true, shouldDehydrateQuery: () => true }),
+    });
+    const back = await createIdbPersister(store, () => "a", "build-2").restoreClient();
+    expect(keysOf(back)).not.toContain(JSON.stringify(SHEET));
+    expect(keysOf(back)).toContain(JSON.stringify(COURSES));
+  });
+
+  it("an event switch reads through the same filter and writes this build's name", async () => {
     const { store } = memoryStore();
     await store.set(blobKey("a"), blobOf("build-1"));
     const qc = new QueryClient();
-    claimCacheBuild(qc, "build-2");
     const persister = createIdbPersister(store, () => null, "build-2");
-    const switchTo = (nameId: string) =>
-      switchCacheScope(qc, nameId, persister, async (n) => readableBy((await store.get(blobKey(n))) as PersistedClient | undefined, "build-2"));
+    const switchTo = (nameId: string) => switchCacheScope(qc, nameId, persister, createBlobReader(store, "build-2"));
     await switchTo("a");
     expect(qc.getQueryData(COURSES)).toEqual([{ id: 1 }]);
     expect(qc.getQueryData(SHEET)).toBeUndefined();
     expect(qc.getQueryData(OBJECTS)).toBeUndefined();
-    expect(qc.getQueryData([...CACHE_BUILD_KEY])).toBe("build-2");
-    // The fresh answer this build fetches is its own: it is saved and read back.
-    qc.setQueryData(SHEET, { sheet: { seq: 1 }, sharedObjects: [] });
+    // The fresh answer this build fetches is its own: it is saved with its name and read back.
+    qc.setQueryData(SHEET, NEW_SHEET);
     await switchTo("b");
-    expect(qc.getQueryData([...CACHE_BUILD_KEY])).toBe("build-2");
-    const written = (await store.get(blobKey("a"))) as PersistedClient;
-    expect(buildOfPersisted(written)).toBe("build-2");
+    expect(buildOfPersisted((await store.get(blobKey("a"))) as StoredClient)).toBe("build-2");
     await switchTo("a");
-    expect(qc.getQueryData(SHEET)).toEqual({ sheet: { seq: 1 }, sharedObjects: [] });
+    expect(qc.getQueryData(SHEET)).toEqual(NEW_SHEET);
+    // Read by the reader of another build, the same blob gives no sheet.
+    expect(keysOf(await createBlobReader(store, "build-3")("a"))).not.toContain(JSON.stringify(SHEET));
   });
 });
