@@ -135,8 +135,9 @@ One list of maps as the only picker, one layout per map, templates as club page 
 
 | Id | Sub-slice | Status |
 |----|-----------|--------|
-| K12 | Moved control numbers on All controls and setter maps | in progress: Rethink layout mode and sheets UX |
-| K15 | Courses page: paper · scale, bulk *Load template* | blocked: K12 |
+| K12a | Moved control numbers on All controls and setter maps: stored, drawn, printed | in progress: Rethink layout mode and sheets UX |
+| K12b | Moved control numbers: the drag in Layout mode | blocked: K12a |
+| K15 | Courses page: paper · scale, bulk *Load template* | blocked: K12b |
 | K17 | Leftovers out; guides, showcase | blocked: K15 |
 | K-gate | The user's check on the club's instance | manual |
 | K18 | Nothing reads the legacy columns (own release) | blocked: K-gate |
