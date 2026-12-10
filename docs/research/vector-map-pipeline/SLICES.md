@@ -135,7 +135,7 @@ One list of maps as the only picker, one layout per map, templates as club page 
 
 | Id | Sub-slice | Status |
 |----|-----------|--------|
-| K9b | *Load template* gallery: *Use on all courses*, *Save as template* | in progress: Rethink layout mode and sheets UX |
+| K9b | *Load template* gallery: *Use on all courses*, *Save as template* | review |
 | K10 | The club's *Map templates* page | ready |
 | K11 | Setter maps for the event only, in the list | blocked: K9b |
 | K12 | Moved control numbers on All controls and setter maps | blocked: K11 |
