@@ -47,8 +47,12 @@ import type { PrintFace, PrintWorkerNeed, PrintWorkerRequest, PrintWorkerRespons
  * 8 (J21, J22): regions and white-outs keep clear of cut-outs; a version-7
  * job is `notStored` likewise. 9 (control names): a sheet may label its
  * controls "<code> <name>"; a version-8 job is `notStored` likewise.
+ * 10 (part sheets): a part sheet keeps the map exchange's kind; a version-9
+ * job is `notStored` likewise. 11 (K12, moved numbers): an all-controls or
+ * setter sheet may carry `viewOptions.labelOffsets`; a version-10 job is
+ * `notStored` likewise.
  */
-export const DEVICE_PRINT_JOB_VERSION = 10;
+export const DEVICE_PRINT_JOB_VERSION = 11;
 /** An idle print worker is terminated after this long (its decoded document is large). */
 export const PRINT_WORKER_IDLE_MS = 60_000;
 /**

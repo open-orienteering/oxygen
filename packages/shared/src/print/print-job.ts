@@ -38,8 +38,13 @@ import { type PrintPatch, prepareDocument } from "./prepared-document.js";
  * hatches and draw the white-out over them. 9 (control names): a setter or
  * all-controls sheet may label its controls "<code> <name>"
  * (`viewOptions.controlNames`) — a version-8 host would print the codes alone.
+ * 10 (part sheets, 2026-12-08): a map exchange's part sheet keeps the
+ * exchange's kind — a job stored at 9 holds it as a plain control and would
+ * print the whole course on every part. 11 (K12, moved numbers): an
+ * all-controls or setter sheet may carry `viewOptions.labelOffsets` — a
+ * version-10 host would print those numbers where the placer puts them.
  */
-export const PRINT_JOB_VERSION = 10;
+export const PRINT_JOB_VERSION = 11;
 
 export type PrintJobGraphicMime = "image/png" | "image/svg+xml";
 

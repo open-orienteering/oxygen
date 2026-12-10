@@ -1263,7 +1263,7 @@ number (`PrintGraphicMissingError`, §8.2 item 5; CRS-010).
 `course-layout.md` §10). The job's shape did not change with
 `events.overprint`: `sheets[].course.appearance` is the three sizes as
 before, in the same key order, so a job at the default has the bytes it
-had and `PRINT_JOB_VERSION` stays at 10. A job stored on a device
+had and `PRINT_JOB_VERSION` did not move with it (it was 10). A job stored on a device
 before the setting was changed (G17, §8.6) composes with the sizes it
 was stored with, as it keeps every other thing it was stored with; the
 next store run replaces it.
