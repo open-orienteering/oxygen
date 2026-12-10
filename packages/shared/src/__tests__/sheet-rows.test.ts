@@ -21,6 +21,7 @@ import {
   allVariationsRow,
   allVariationsSuffix,
   isFlatRow,
+  frozenKindOf,
   isFrozenMapRow,
   layoutSourceOfRow,
   ownLayoutOfRow,
@@ -276,11 +277,11 @@ describe("the read rule: a flat row is read from its own layout (K4a, course-pri
   });
 
   it("old class rows (K14): a row of a class is frozen; printed for its class it keeps its own template and scale, legacy or flat", () => {
-    expect(isFrozenMapRow(row({ classId: "c1" }))).toBe(true);
-    expect(isFrozenMapRow(row())).toBe(false);
-    expect(isFrozenMapRow(row({ classId: null }))).toBe(false);
-    expect(isFrozenMapRow(row({ kind: "all_controls", courseId: null }))).toBe(false);
-    expect(isFrozenMapRow(row({ kind: "setter" }))).toBe(false);
+    const ids = (over: { kind?: string; courseId?: string | null; classId?: string | null } = {}) => ({ kind: "course", courseId: "c", classId: null, ...over });
+    expect(isFrozenMapRow(ids({ classId: "c1" }))).toBe(true);
+    expect(isFrozenMapRow(ids())).toBe(false);
+    expect(isFrozenMapRow(ids({ kind: "all_controls", courseId: null }))).toBe(false);
+    expect(isFrozenMapRow(ids({ kind: "setter", courseId: null }))).toBe(false);
     // The class's stored override is not read for its own old row: the row is printed as it is.
     const cls = { name: "D21", printScale: 4000, sheetTemplate: { ...template(4000), paper: "A3" } };
     const old = legacy({ classId: "c1" });
@@ -295,6 +296,20 @@ describe("the read rule: a flat row is read from its own layout (K4a, course-pri
     expect(flatPrinted.course?.classes).toEqual([{ name: "D21" }]);
     expect(docOf(flatPrinted).printScale).toBe(7500);
     expect(docOf(flatPrinted).paper).toBe("A4");
+  });
+
+  it("old setter maps of one course (K11): a setter row with a course is frozen, the event's is not, and a course's own map never is", () => {
+    expect(isFrozenMapRow({ kind: "setter", courseId: "c", classId: null })).toBe(true);
+    expect(isFrozenMapRow({ kind: "setter", courseId: 7, classId: null })).toBe(true);
+    expect(isFrozenMapRow({ kind: "setter", courseId: null, classId: null })).toBe(false);
+    expect(isFrozenMapRow({ kind: "course", courseId: "c", classId: null })).toBe(false);
+    expect(isFrozenMapRow({ kind: "all_controls", courseId: null, classId: null })).toBe(false);
+    // A class row stays frozen whatever its kind.
+    expect(isFrozenMapRow({ kind: "setter", courseId: null, classId: "k" })).toBe(true);
+    expect(frozenKindOf({ kind: "setter", courseId: "c", classId: null })).toBe("setter");
+    expect(frozenKindOf({ kind: "course", courseId: "c", classId: "k" })).toBe("class");
+    expect(frozenKindOf({ kind: "setter", courseId: "c", classId: "k" })).toBe("class");
+    expect(frozenKindOf({ kind: "course", courseId: "c", classId: null })).toBeNull();
   });
 });
 

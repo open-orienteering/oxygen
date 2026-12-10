@@ -5,6 +5,7 @@
  * course list, and the one rule for which of its entries is shown. Pure.
  */
 
+import { frozenKindOf } from "@oxygen/shared";
 import { defaultSheetFor } from "./frame-fit";
 
 /** A `courseMap.list` row as the list reads it. */
@@ -45,8 +46,13 @@ export interface MapsEntry {
   setterIndex: number | null;
   /** The sheet has no template: nothing to show until *Create sheet* gives it one. */
   noLayout: boolean;
-  /** An old class row (K14, docs/course-layout.md §6 "Old class rows"): shown and printed, never changed. */
+  /**
+   * A frozen row (`isFrozenMapRow`): an old class row (K14, docs/course-layout.md §6 "Old class rows") or an old
+   * setter map of one course (K11, §8). Shown and printed, never changed.
+   */
   frozen: boolean;
+  /** The frozen row is an old setter map of one course (K11). */
+  oldSetter: boolean;
   children: MapsEntry[];
 }
 
@@ -73,23 +79,29 @@ const sheetKey = (seq: number) => `sheet:${seq}`;
 const byOrder = (a: MapsRow, b: MapsRow) => a.sortOrder - b.sortOrder || a.seq - b.seq;
 
 function rowEntry(row: MapsRow, kind: MapsEntryKind, course: number | null, over: Partial<MapsEntry> = {}): MapsEntry {
-  return { key: sheetKey(row.seq), kind, sheet: row.seq, course, label: row.name, setterIndex: null, noLayout: row.templateId === null, frozen: row.class !== null, children: [], ...over };
+  const frozen = frozenKindOf({ kind: row.kind, courseId: row.courseId, classId: row.class?.seq ?? null });
+  return {
+    key: sheetKey(row.seq), kind, sheet: row.seq, course, label: row.name, setterIndex: null, noLayout: row.templateId === null,
+    frozen: frozen !== null, oldSetter: frozen === "setter", children: [], ...over,
+  };
 }
 
 /**
- * The tag beside an entry's name (the list's `maps*` strings): no map yet, an old class row (K14: named as one
- * even when its template is gone, since *Delete* is all that is left for it), a sheet without a layout.
+ * The tag beside an entry's name (the list's `maps*` strings): no map yet, an old class row (K14) or an old
+ * setter map of one course (K11), each named as one even when its template is gone, since *Delete* is all that
+ * is left for it, a sheet without a layout.
  */
-export function mapsEntryTag(e: Pick<MapsEntry, "sheet" | "noLayout" | "frozen">): "noMap" | "oldClass" | "noLayout" | null {
+export function mapsEntryTag(e: Pick<MapsEntry, "sheet" | "noLayout" | "frozen" | "oldSetter">): "noMap" | "oldClass" | "oldSetter" | "noLayout" | null {
   if (e.sheet === null) return "noMap";
-  if (e.frozen) return "oldClass";
+  if (e.frozen) return e.oldSetter ? "oldSetter" : "oldClass";
   return e.noLayout ? "noLayout" : null;
 }
 
 /**
  * The list's groups: Courses (every root or plain course in the given order, its other sheets nested), Whole event
- * (All controls, always), Setter maps (none without setter sheets), Other maps (rows nothing else took; none when
- * empty). Every row is in exactly one entry.
+ * (All controls, always), Setter maps (always, also without setter sheets: it is where they are made, K11; the
+ * event's, then the old ones of a course), Other maps (rows nothing else took; none when empty). Every row is in
+ * exactly one entry.
  */
 export function mapsListOf(rows: readonly MapsRow[], courses: readonly MapsCourse[]): MapsGroup[] {
   const taken = new Set<number>();
@@ -116,7 +128,7 @@ export function mapsListOf(rows: readonly MapsRow[], courses: readonly MapsCours
     ];
     return {
       key: courseKey(c.id), kind: "course", sheet: primary?.seq ?? null, course: c.id, label: c.name, setterIndex: null,
-      noLayout: !!primary && primary.templateId === null, frozen: false, children,
+      noLayout: !!primary && primary.templateId === null, frozen: false, oldSetter: false, children,
     };
   });
 
@@ -125,10 +137,10 @@ export function mapsListOf(rows: readonly MapsRow[], courses: readonly MapsCours
   if (firstAll) take(firstAll);
   const event: MapsEntry = {
     key: ALL_CONTROLS_KEY, kind: "all-controls", sheet: firstAll?.seq ?? null, course: null, label: null, setterIndex: null,
-    noLayout: !!firstAll && firstAll.templateId === null, frozen: false, children: [],
+    noLayout: !!firstAll && firstAll.templateId === null, frozen: false, oldSetter: false, children: [],
   };
 
-  // The event's first, then by course and setter number (as the Field picker, `allSetterSheets`).
+  // The event's first, then the old setter maps of one course (K11), by course and setter number.
   const setters = rows
     .filter((r) => r.kind === "setter" && (r.courseId === null || rootOf.has(r.courseId)))
     .sort((a, b) => (a.courseId ?? 0) - (b.courseId ?? 0) || (a.setter?.index ?? 0) - (b.setter?.index ?? 0) || a.seq - b.seq)
@@ -142,7 +154,7 @@ export function mapsListOf(rows: readonly MapsRow[], courses: readonly MapsCours
   return [
     { id: "courses", entries: courseEntries },
     { id: "event", entries: [event] },
-    ...(setters.length > 0 ? [{ id: "setter" as const, entries: setters }] : []),
+    { id: "setter" as const, entries: setters },
     ...(other.length > 0 ? [{ id: "other" as const, entries: other }] : []),
   ];
 }
@@ -209,15 +221,10 @@ export function mapsEntryLabel(entry: MapsEntry, t: (key: "mapsSetter" | "viewAl
 }
 
 /**
- * Whether the shown map prints a course (K2): a setter map — a course's too — and a map without a course print none,
+ * Whether the shown map prints a course (K2): a setter map — an old one of a course too — and a map without a course print none,
  * so nothing of the editor's course is drawn with them (no highlighted course, checks, scoped course objects); the
  * sites are the sheet's own group (`LayoutRequest.sites`).
  */
 export function canvasViewOf(entry: MapsEntry | null): "course" | "all" {
   return entry && (entry.course === null || entry.kind === "setter") ? "all" : "course";
-}
-
-/** The scope *Setter maps* generates for (§8): the shown map's course, the event for a map without one or with nothing shown. */
-export function setterScopeOfEntry(entry: MapsEntry | null): number | null {
-  return entry?.course ?? null;
 }

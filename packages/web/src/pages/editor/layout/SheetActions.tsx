@@ -22,6 +22,7 @@
 
 import { useState } from "react";
 import { useTranslation } from "react-i18next";
+import { frozenKindOf } from "@oxygen/shared";
 import { trpc } from "../../../lib/trpc";
 import type { VersionBook } from "../../../lib/version-book";
 import { EditorConflict, UndoSkipped, type EditorWrites } from "../../../lib/editor/write-client";
@@ -51,7 +52,9 @@ export function SheetActions(p: {
   const refresh = useRefresh();
   const utils = trpc.useUtils();
   const { sheet, writes, client } = p;
-  const frozen = sheet.classSeq !== null;
+  // An old class row (K14) or an old setter map of one course (K11): one line and Delete.
+  const frozenKind = frozenKindOf({ kind: sheet.kind, courseId: sheet.courseSeq, classId: sheet.classSeq });
+  const frozen = frozenKind !== null;
   if (!p.canEdit && !frozen) return null;
 
   const rename = async (name: string) => {
@@ -117,7 +120,7 @@ export function SheetActions(p: {
   if (frozen) {
     return (
       <div className="space-y-1" data-testid="editor-layout-sheet-actions">
-        <p data-testid="editor-layout-frozen" className="text-[11px] text-slate-600">{t("layoutFrozenClass")}</p>
+        <p data-testid="editor-layout-frozen" className="text-[11px] text-slate-600">{t(frozenKind === "setter" ? "layoutFrozenSetter" : "layoutFrozenClass")}</p>
         {p.canEdit && (
           <button type="button" data-testid="editor-layout-delete-sheet" onClick={() => void remove()} className="text-[11px] text-red-600 hover:underline cursor-pointer">
             {t("layoutDeleteSheet")}
@@ -222,13 +225,15 @@ export function NoSheetActions(p: {
       </div>
     );
   }
-  // An old class row with nothing to show (K14). Without a template `autoSheets` gives it none, so the only thing
-  // left is to delete it; with one, its read failed, and it is still not a row to create a sheet for.
+  // An old class row (K14) or an old setter map of one course (K11) with nothing to show. Without a template
+  // nothing gives it one, so the only thing left is to delete it; with one, its read failed, and it is still not a
+  // row to create a sheet for.
   if (p.entry.frozen && p.entry.sheet !== null) {
-    const { sheet, label, noLayout } = p.entry;
+    const { sheet, label, noLayout, oldSetter } = p.entry;
+    const line = oldSetter ? (noLayout ? "layoutFrozenSetterNoLayout" : "layoutFrozenSetter") : noLayout ? "layoutFrozenClassNoLayout" : "layoutFrozenClass";
     return (
       <div className="space-y-1" data-testid="editor-layout-sheet-actions">
-        <p data-testid="editor-layout-frozen" className="text-[11px] text-slate-600">{t(noLayout ? "layoutFrozenClassNoLayout" : "layoutFrozenClass")}</p>
+        <p data-testid="editor-layout-frozen" className="text-[11px] text-slate-600">{t(line)}</p>
         {p.canEdit && (
           <button type="button" data-testid="editor-layout-delete-sheet" className="text-[11px] text-red-600 hover:underline cursor-pointer"
             onClick={() => {

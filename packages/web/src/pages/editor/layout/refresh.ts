@@ -1,5 +1,5 @@
 /**
- * What Layout mode's sheet sections share (`SheetActions`, `SetterSection`):
+ * What Layout mode's sheet parts share (`SheetActions` in the panel, `SetterSection` in the Maps list):
  * the page's write wrappers and the reload after a sheet or template write.
  */
 

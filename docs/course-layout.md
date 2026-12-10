@@ -223,9 +223,16 @@ of `courseMap.list` is in it exactly once:
   no entry, and with one selected the root's entry is shown.
 - **Whole event** (`editor-maps-group-event`): *All controls*, always an
   entry, with or without its sheet.
-- **Setter maps** (`editor-maps-group-setter`, left out when there are
-  none): the event's setter sheets first (*Setter n*), then the courses'
-  by course and setter number, under their stored names (§8).
+- **Setter maps** (`editor-maps-group-setter`; K11, §8 "In the Maps
+  list"): the event's setter sheets (*Setter n*), then any old setter
+  map of one course (§8), by course and setter number, under its stored
+  name, tagged *old setter map* and `data-frozen`. The group is where
+  setter maps are made: with `courses.edit` it is shown also when the
+  event has none, with the number of setters and *Generate* under its
+  heading, the warning for controls in no setter map, and under the
+  shown setter map's entry that map's controls with *Move to next
+  setter*. A reader sees the group only when it has entries. The old
+  setter map of a removed course is in *Other maps*, with the same tag.
 - **Other maps** (`editor-maps-group-other`, only when needed): any row
   the groups above did not take (a second all-controls row, a course
   sheet whose course is not in the list).
@@ -238,8 +245,13 @@ sheet is created or deleted) and `sheet:<seq>` for every other row. The
 list is a `<nav>` with headed groups and nested lists; one entry is in
 the tab order (roving `tabindex`), `ArrowUp` / `ArrowDown` / `Home` /
 `End` move the focus, `Enter` / `Space` pick, `Tab` moves on from the
-entries (to the list's disclosure, then out of the list; Layout's own
-`Tab` does not take it while the focus is in the list).
+entries (Layout's own `Tab` does not take it while the focus is in the
+list). The *Setter maps* group's controls are tab stops of their own
+(K11, §8 "In the Maps list": the number field, *Generate*, *Add to
+nearest setter map*, the controls' disclosure and each *Move to next
+setter*), in the list's order, so `Tab` reaches them before and after
+the one entry and the list's disclosure last; the arrow keys, `Home`
+and `End` act only while the focus is on an entry.
 What the groups mean is under one closed disclosure (`editor-maps-info`).
 
 **What is shown** (K1, one rule, `shownEntryOf`): the entry last picked,
@@ -622,7 +634,7 @@ library, §9 "In Layout mode"):
 
 | Section | `data-testid` | What it holds |
 |---|---|---|
-| **Paper** | `editor-layout-sheet` (kept from before K3; `editor-layout-paper` is the paper's shape on the canvas) | the paper and orientation read in the header; `editor-layout-scope` (`data-scope="sheet"`, `data-sheet`, `data-section`, `data-own`: whether the map stores its layout, "An older map" above); the map's name and actions (`editor-layout-sheet-actions`: name, *Add a second layout*, *Recalculate*, *Delete*, §6); the page's own fields (K7a, "The map owns its layout" above): `editor-layout-paper-size`, `editor-layout-orientation`, `editor-layout-print-scale`, `editor-layout-margin`; *Show names* on a setter map (`editor-layout-control-names`, §8, until K11); the shared objects left on another paper (`editor-layout-other-paper`) and, for the ones no map draws there, *Move n objects to this paper* (`editor-layout-move-shared`, K7c). No size fields since K13 (§10): *Own overprint sizes: circle n %, line n %, number n %* (`editor-layout-own-sizes`) when the map keeps sizes of its own, with *Use the event's sizes* under it (`editor-layout-use-event-sizes`, K7c), and in Paper's info a link to the event's setting (`editor-layout-overprint-link`), a paragraph on a map's own sizes only when it has them (`editor-layout-own-sizes-info`) and one on the objects of another paper only when the count shows (`editor-layout-other-paper-info`). Without a map: `editor-layout-no-sheet` (or `editor-layout-loading`), and none of the other three (Setter maps follows as before) |
+| **Paper** | `editor-layout-sheet` (kept from before K3; `editor-layout-paper` is the paper's shape on the canvas) | the paper and orientation read in the header; `editor-layout-scope` (`data-scope="sheet"`, `data-sheet`, `data-section`, `data-own`: whether the map stores its layout, "An older map" above); the map's name and actions (`editor-layout-sheet-actions`: name, *Add a second layout*, *Recalculate*, *Delete*, §6); the page's own fields (K7a, "The map owns its layout" above): `editor-layout-paper-size`, `editor-layout-orientation`, `editor-layout-print-scale`, `editor-layout-margin`; *Show names* on an event's setter map (`editor-layout-control-names`, §8); the shared objects left on another paper (`editor-layout-other-paper`) and, for the ones no map draws there, *Move n objects to this paper* (`editor-layout-move-shared`, K7c). No size fields since K13 (§10): *Own overprint sizes: circle n %, line n %, number n %* (`editor-layout-own-sizes`) when the map keeps sizes of its own, with *Use the event's sizes* under it (`editor-layout-use-event-sizes`, K7c), and in Paper's info a link to the event's setting (`editor-layout-overprint-link`), a paragraph on a map's own sizes only when it has them (`editor-layout-own-sizes-info`) and one on the objects of another paper only when the count shows (`editor-layout-other-paper-info`). Without a map: `editor-layout-no-sheet` (or `editor-layout-loading`), and none of the other four |
 | **Template** | `editor-layout-template` (K9a, K9b) | *Load template…* (`editor-layout-load-template`), which opens the gallery in the panel (§9 "In Layout mode"), and after a load what it did (`editor-layout-template-result`); *Save as template…* (`editor-layout-save-template`), its name field in the section and after a save what was stored (`editor-layout-template-saved`). Only on a map with a layout, for a user who may edit; never on an old class row |
 | **Control description** | `editor-layout-block` | shown on the page or not (`editor-layout-description-visible`), the cell size (`editor-layout-cell-size`); its place is dragged on the page |
 | **Selection** | `editor-layout-selection-panel` | `editor-layout-selected` (`data-kind`, `data-object-id`; for a shared page object `data-kind="shared"` and `data-shared`, its row): *Map frame* or *Control description* named, or the object's properties (text, size, align, colour; fill mode, line colour, width), its style fields (`editor-layout-style-*`, J8, §3 "Style fields"), the transform buttons and *Delete*. A page object on a map that can share has *Drawn with* (`editor-layout-drawn-with`, K6b, §3 "Drawn with"). A shared page object (K6a) has the same fields, the line *Drawn on n of m maps* (`editor-layout-drawn-on`, `data-drawn`, `data-total`; the maps on another paper named in `editor-layout-drawn-on-skipped`) and *Delete on all maps* |
@@ -636,9 +648,9 @@ A hidden `editor-layout-state` mirrors the snapshot for tests
 order, `data-preview`, the key of the template the page previews, K9a,
 and `data-preview-target`, where it would go, K9b).
 
-After the five, as before K3: **Setter maps** (`editor-layout-setter`,
-§8; until K11). While the template gallery is open it stands in the
-place of all of them (§9 "In Layout mode"). The *Classes* section (a class's print scale and
+There is no sixth section since K11: *Setter maps* (`editor-layout-setter`
+until then) is the Maps list's group (§8 "In the Maps list"). While the template gallery is open it stands in the
+place of all five (§9 "In Layout mode"). The *Classes* section (a class's print scale and
 template) went with class overrides in K14 (§6).
 
 **An old class row** (K14, §6 "Old class rows") is shown and not
@@ -650,8 +662,8 @@ edited. `editor-layout-scope` has `data-frozen="true"`, and:
   (`editor-layout-delete-sheet`, confirmed; the course's entry is shown
   after). Why it cannot be changed is behind the section's info button.
   No name field, paper, orientation, print scale or margin field, no
-  *Add a second layout*, and no Control description, Selection, On this
-  page or Setter maps section.
+  *Add a second layout*, and no Template, Control description,
+  Selection or On this page section.
 - The rail's tools and the grid toggle are disabled, and the tool keys,
   `Tab`, `Delete`, paste and Ctrl+D do nothing; `F` fits the page and
   `Escape` is as elsewhere.
@@ -673,6 +685,22 @@ edited. `editor-layout-scope` has `data-frozen="true"`, and:
   flat old row too.) An old row
   that has a template and whose read failed shows the ordinary line and
   *Delete this sheet*, not this one.
+
+**An old setter map of one course** (K11, §8 "Old setter maps of one
+course") is shown and not edited in the same way: `data-frozen="true"`
+on `editor-layout-scope` and on its entry, Paper alone with one line
+(`editor-layout-frozen`: "Old setter map of one course: it prints as
+it is and can be deleted, not changed") and *Delete this sheet*, the reason
+behind the section's info button, the rail, the grid and the tool keys
+off, a drag pans, no write, and Export ▾'s *This sheet* prints it. No
+*Show names*, *Recalculate* or *Use the event's sizes*, and no Template
+section. The Maps list offers no controls and no *Move to next setter*
+under its entry; Generate and the warning under the group's heading are
+the event's and stay. After *Delete this sheet* the course's entry is
+shown (nothing, for a removed course's). Without a template (a legacy
+one whose template was deleted): the tag stays *old setter map*, the
+line reads "Old setter map without a template: it cannot be shown or
+printed, only deleted", and *Create sheet* is not offered.
 
 **Explanations are behind info buttons** (K3; the user's rule of little
 inline text). A section with an explanation has a second button in its
@@ -1522,7 +1550,7 @@ web; E2E fixtures and API clients use it. A call that makes a map
 leaves the maps that exist as they print and does not write them, with
 the exceptions this section names: the repair of a course, or of the
 all-controls map, left without any template; an older part 1 when a
-part is added; `setterMaps`, which replaces its scope's setter maps
+part is added; `setterMaps`, which replaces the event's setter maps
 (§8); and `applyToCourses`, which re-points the older maps of the
 courses it names (§5).
 
@@ -1562,9 +1590,9 @@ turns). A placement of the block that avoids the controls is not
 computed (Pending). No template is read, made or re-pointed:
 `template_id` and the legacy columns are not written, and the answer's
 `templateSeq` is the row's anchor (null when that template is gone),
-`createdTemplate` always null. Where the block goes is built as
-recommended; the user's pick between this and "the block stays where it
-was put unless the page turns" is pending (decision log, K4a).
+`createdTemplate` always null. Where the block goes is the user's pick
+(2026-12-10, "Back to the standard spot"), against "the block stays
+where it was put unless the page turns" (decision log, K4a).
 **On an older map** (K7b) the same happens in one write: the row is read
 as its own layout (`readRowLayoutOrWhy`), refitted, and stored, so it is
 the map's own layout after, with its template's objects and sizes as its
@@ -1667,7 +1695,10 @@ legacy row. The shape of the procedure and its refusals are the row's
 own choice (decision log, K7a).
 
 **Old class rows** (K14; `isFrozenMapRow`, `sheet-rows.ts`: a
-`course_maps` row with a class). Nothing makes one any more, and one
+`course_maps` row with a class; since K11 the same predicate is true
+for a setter row with a course, the other frozen kind, §8 "Old setter
+maps of one course", and every refusal below answers both, each named
+in its message). Nothing makes one any more, and one
 that exists is kept as it was left:
 
 - It is listed (`courseMap.list`, the Maps list under its course, §2)
@@ -1700,7 +1731,8 @@ that exists is kept as it was left:
   (§2 "An old class row").
 - No automation writes it: `autoSheets` and a template applied to
   courses (`mapTemplate`) read a course's own rows only, and
-  `recalculateSheet` takes an all-controls or setter sheet. Its
+  `recalculateSheet` takes an all-controls sheet or one of the event's
+  setter sheets. Its
   template is still a template like any other: editing that template
   changes what the row prints, and deleting it leaves the row without
   one (`template_id` `ON DELETE SET NULL`), as for every legacy row.
@@ -1983,8 +2015,9 @@ Unless stated, what follows was decided on the user's standing
 instruction (2026-11-07), for review (README decision log, "F10").
 
 **Rows.** `course_maps.kind = 'setter'` (migration
-`20261108150000_course_maps_setter_kind`), `course_id` NULL for the
-event's setter maps or the course's for a course's, `class_id` NULL,
+`20261108150000_course_maps_setter_kind`), `course_id` NULL (**setter
+maps are the event's only**, K11; a row with a course is an old setter
+map of one course, below), `class_id` NULL,
 `section_index` 0, `props` = `setterSheetPropsSchema` `{ setter: n,
 controlIds: [controls.id …] }` (`course-maps/schema.ts`), its own
 layout with 5 mm description cells (`SETTER_DESCRIPTION_CELL_MM`, 08
@@ -1995,17 +2028,20 @@ window centre NULL. Written by
 `layout.adoptToSetters` (below) only: `courseMap.create` takes no `setter`
 kind.
 
-**`layout.setterMaps { courseId?, groups }`** (`courses.edit`, one
+**`layout.setterMaps { groups }`** (`courses.edit`, one
 transaction, 60 s): `groups` 1 … 20 (`MAX_SETTER_GROUPS`) and at most the
-scope's placed sites (else `BAD_REQUEST`; no placed site →
-`PRECONDITION_FAILED`; an unknown course → `NOT_FOUND`).
+event's placed sites (else `BAD_REQUEST`; no placed site →
+`PRECONDITION_FAILED`). It takes **no course** (K11; research
+`11-layout-model.md` §2 item 9, "Setter maps exist for the whole event
+only", the user's decision): the input is strict, so a call that names
+`courseId` is `BAD_REQUEST` and writes nothing, where an input that
+dropped the unknown key would have replaced the event's setter maps for
+a caller that asked for one course's. Until K11 `courseId` made setter
+maps of that course's sites alone.
 
-1. *The scope's sites* (`setterScopeSites`), placed ones only: without
-   `courseId` every site of the event; with it the course's start,
-   controls and finish (the one sequence rule, `layoutCourseEnds`) and the
-   crossing points its legs run through — and in both scopes the event's
-   map-issue points (702 belongs to no course; it is what a setter fixes on
-   the way).
+1. *The event's sites* (`setterEventSites`), placed ones only: every
+   site of the event, its map-issue points included (702 belongs to no
+   course; it is what a setter fixes on the way).
 2. *The groups* (`groupSites`, `packages/shared/src/course-maps/setter-groups.ts`):
    k-means on paper coordinates (map mm), deterministic — the sites in
    `seq` order, seeds by farthest-first traversal from the lowest-seq site
@@ -2014,7 +2050,9 @@ scope's placed sites (else `BAD_REQUEST`; no placed site →
    centroid among groups of two or more), groups numbered west → east by
    centroid x (then north first), each group's sites in `seq` order. The
    same input always gives the same groups and numbers.
-3. *The sheets*: the scope's setter rows are **deleted** and one row per
+3. *The sheets*: the event's setter rows (`course_id` NULL; an old
+   setter map of one course is not one of them and is left as it is)
+   are **deleted** and one row per
    group is written — *Regenerate* replaces them (their own edits are
    lost; the UI confirms). Each has **its own layout** (K7b,
    `newSetterLayout`; §6 "A new map's layout"): A4 at the scale and
@@ -2035,9 +2073,8 @@ scope's placed sites (else `BAD_REQUEST`; no placed site →
    block of the A4 auto template it was made on, which was the busiest
    template's as it was, hidden included, when that template had the
    same page, and the standard shown one otherwise. Its anchor is the auto
-   template of that layout's key (§5). It is named `Setter n` (the
-   event's) or `<course> · Setter n` (English, as *All controls*),
-   `sort_order` after the scope's other sheets. A setter map therefore
+   template of that layout's key (§5). It is named `Setter n` (English, as *All controls*),
+   `sort_order` after the event's other sheets without a course. A setter map therefore
    draws page furniture only where a shared page object ticks it (§3);
    until K7b it was made on a template seeded with the busiest
    template's look and drew that template's objects.
@@ -2064,7 +2101,7 @@ branch of `resolveMapLayout` (`kind === "setter"` joins it: no layer
 change) over the group's sites only — every site by its kind (702 for a
 map-issue point, 710 for a crossing point, start, finish), labels by code,
 `viewOptions { allControls: true, setterMarks: true }`, no course
-structure (a course's setter map draws no legs), the `all`-scoped course
+structure (an old setter map of one course draws no legs either), the `all`-scoped course
 objects; the description block lists the group's control rows in code
 order, no IOF header, titled with the row's name, at 5 mm. `courseMap.list`
 and `courseMap.resolveSheet` answer `setter { index, controls, unassigned }` (public
@@ -2092,7 +2129,7 @@ key is `props.controlNames` instead: `saveLayout`'s whole-layout form
 writes it there (the first such save carries a legacy row's
 `overrides.controlNames` over). *Generate* keeps it: it reads the key by
 each replaced row's form, and the new maps have `props.controlNames`
-when any replaced map of the scope had it. *Move to next setter*, *Add
+when any replaced map of the event had it. *Move to next setter*, *Add
 to nearest setter map* and *Recalculate* keep it; *Recalculate* on an
 older setter map moves it to `props` as it stores the map's layout (§6). Since K7a every save Layout mode
 sends is the whole-layout form (§2), so a tick or an untick made there
@@ -2103,39 +2140,44 @@ key once its layout is stored. `overrides.controlNames` is written by
 
 **Move to next setter** (`layout.moveToSetter { controlId, sheet }`; 08
 "a manual 'move to next setter' click"): the control (public id) leaves
-the setter sheet of `sheet`'s scope that holds it and joins `sheet`; both
+the event's setter sheet that holds it and joins `sheet`; both
 rows get a new version and their windows stay (08 "moved items stay fixed
 until recalculated"); the same sheet is a no-op, a control in none of the
-scope's setter maps `BAD_REQUEST`, a sheet that is not a setter's
-`NOT_FOUND`. The client picks *next* (`nextSetterSheet`,
+event's setter maps `BAD_REQUEST`, a sheet that is not a setter's
+`NOT_FOUND`, an old setter map of one course `PRECONDITION_FAILED`
+(below). The client picks *next* (`nextSetterSheet`,
 `lib/editor/setter-maps.ts`): the following sheet in setter order, the
 last one's next the first. One undo entry (undo moves it back to its
 sheet); the versions it answers are seeded for both rows.
 
-**Controls added after generation** (a removed course's setter maps report nothing; CRS-002, review D5: no silent
+**Controls added after generation** (CRS-002, review D5: no silent
 auto-assign). `layout.setterMaps` writes the groups once; a control
-created or added to a course afterwards is in none of them and would print
-on no setter map. A scope with setter maps whose sites
-(`setterScopeSites`) are not all in a group is **flagged**, never fixed on
-its own:
+created afterwards is in none of them and would print
+on no setter map. An event with setter maps whose placed sites
+(`setterEventSites`) are not all in a group is **flagged**, never fixed on
+its own. The check is the event's alone since K11: an old setter map of
+one course reports nothing, is never flagged and never blocks a print
+(the row's own choice, decision log "K11: …").
 
 - `courseMap.list` and `resolveSheet` answer `setter.unassigned` (public
-  control ids, ascending; the same on every sheet of the scope), and
-  `list` adds the validation issue `setter_unassigned` to each setter row
-  of the scope (`valid: false`). A scope without setter maps reports
+  control ids, ascending; the same on every setter sheet of the event,
+  `[]` on an old setter map of one course), and
+  `list` adds the validation issue `setter_unassigned` to each of the
+  event's setter rows (`valid: false`). An event without setter maps reports
   nothing.
 - `maps.pdf?setter=1` and `print-job?setter=1` answer **400** `N controls
   are in no setter map: 87, 91. Add them in Layout mode (Setter maps).`
   Printing by `maps=` seqs is not blocked (Pending).
-- `layout.adoptToSetters { courseId? }` (`courses.edit`; same lock as
-  `moveToSetter`) adds each such site to the scope's setter map whose
+- `layout.adoptToSetters {}` (`courses.edit`; same lock as
+  `moveToSetter`; no course and a strict input, as `setterMaps`) adds each such site to the event's setter map whose
   group centroid (the mean of its placed members) is nearest
   (`nearestGroupIndex`, `setter-groups.ts`; a tie goes to the lower setter
   number, an empty group is skipped unless all are empty), bumps the
   changed rows' versions and answers `{ sheets: [{ seq, version, added }] }`.
   The windows stay until *Recalculate*, as for *Move to next setter*.
-- Layout mode's *Setter maps* section shows the warning
-  (`editor-layout-setter-unassigned`, `data-count`: the count and codes)
+- Layout mode shows the warning in the Maps list's *Setter maps* group
+  (`editor-layout-setter-unassigned`, `data-count`: the count and codes;
+  "In the Maps list" below)
   and, with edit rights, **Add to nearest setter map**
   (`editor-layout-setter-adopt`; not an undo entry, like Generate);
   Field mode shows the same line, read-only
@@ -2148,27 +2190,159 @@ own layout: scale and orientation, the window centre NULL, the block on
 the page's standard spot at its cell size. An older setter map is stored
 as its own layout by the same write (§6).
 
-**Layout mode's *Setter maps* section** (`editor-layout-setter`,
-`pages/editor/layout/SetterSection.tsx`, after the five, shown with or
-without a sheet, not on an old class row): the scope (`editor-layout-setter-scope`: it follows
-the shown map — every placed control of the event on *All controls*, an
-event setter map or with nothing shown, else the shown map's course —
-`setterScopeOfEntry`, K1), the number of setters
-(`editor-layout-setter-groups`, default the scope's count or 2),
-*Generate* / *Regenerate* (`editor-layout-setter-generate`, a confirm
-when it replaces; the first new sheet opens; not an undo entry) and how
-many setter maps the scope has (`editor-layout-setter-count`; the sheets
-themselves are the Maps list's *Setter maps* group, §2 — K1 removed the
-section's rows); with a setter sheet open its
-controls in code order (`editor-layout-setter-control`,
-`data-control-id`) each with **Move to next setter**
-(`editor-layout-setter-move`; disabled with one sheet). On the canvas
-Layout mode draws a setter map as it prints (K2, §1 "What the canvas
-draws"): the group's sites by code, no legs — also on a course's setter
-map — and *Show names* on the group only.
+**The locks.** `setterMaps`, `moveToSetter` and `adoptToSetters` first
+take the event's own setter lock (`lockEventSetterRows`: a
+transaction's advisory lock, `pg_advisory_xact_lock(hashtext(
+'setter-maps:<event id>'))`, released at commit or rollback), so two of
+them on one event queue **also while the event has no setter map**: of
+two first *Generate*s the second waits, reads the first's rows and
+replaces them, and a mover that waited for a *Regenerate* reads the new
+rows and answers `NOT_FOUND`, since the map it named was replaced (all
+three run with the generator's 60 s, so a mover that waits is not cut
+off at the default 5 s). Then they lock the event's setter rows in one statement (`WHERE
+"kind" = 'setter' AND "course_id" IS NULL ORDER BY "seq" FOR UPDATE`),
+which is what a writer of one of those rows waits for (`saveLayout`,
+`update`). K11: until then the two movers locked every setter row of
+the event in no stated order and the generator none.
+`moveToSetter` reads the sheet it was given before it locks anything
+and refuses an old setter map of one course there (nothing writes the
+ids that make a row frozen), so it never locks a row outside the
+event's own.
+
+**Old setter maps of one course** (K11; research `11-layout-model.md`
+§5, "Setter maps of one course: **Freeze**: rows stay as list entries
+`<course> · Setter n`, read-only and deletable, printable through
+`?setter=1`; generation becomes event-only", and §7 Q18, a default the
+user did not object to: "read-only (they print as they are) and
+deletable"). A row of kind `setter` with a
+`course_id` was made by `layout.setterMaps { courseId }` before K11.
+Nothing makes one any more and nothing converts one. It is **frozen**
+as an old class row is (§6; `isFrozenMapRow` is true for a row with a
+class and for a setter row with a course, and `frozenKindOf` says which:
+`"class"` first when a row is both; `@oxygen/shared`
+`course-maps/sheet-rows.ts`, read by the API and the editor alike):
+
+- **Read and printed as before.** `courseMap.list` and `resolveSheet
+  { seq }` answer it with `setter { index, controls, unassigned: [] }`
+  (its `index` and controls from its own `props`); `maps.pdf?maps=` and
+  `?setter=1` print it (§7's order: by course seq, so before the
+  event's own, which have no course and print last);
+  `?courses=` and the unfiltered export leave it out as they leave every
+  setter map out.
+- **Every write refuses it**, `PRECONDITION_FAILED` naming it ("This is
+  an old setter map of one course: it can be printed or deleted, not
+  changed"; `frozenRow`, `course-maps/frozen-row.ts`, which names an old
+  class row in the same sentence), whatever version token came with
+  the call: `courseMap.update`, `saveLayout` (both forms), `addLayout`
+  and `useEventSizes` under the row lock and before the token is looked
+  at; `layout.loadTemplate { target: { map } }` (§9) before it locks
+  the row (nothing writes the ids that make a row frozen, so the read
+  needs no lock, and the lock is where a stale token is answered);
+  `courseMap.reorder`, which takes no lock and no token, for a list that
+  names one; and, new with K11, `layout.recalculateSheet` and
+  `layout.moveToSetter` (as the sheet moved to; as the sheet that
+  holds the control it is never looked at: the movers read the event's
+  setter rows only, so a control that only an old row's group holds is
+  "in none of these setter maps", `BAD_REQUEST`).
+  `pageObject.create`, `share`, `unshare` and `moveToPaper` refuse it
+  already (§3: no scope names it). The record says read-only and names
+  no procedure: that the API refuses these writes, as it does for an
+  old class row since K14, is the row's own choice (decision log,
+  "K11: …"), since a row that no screen can edit should not be editable
+  by a call either.
+- **Deleted** by `courseMap.delete` as any map.
+- **Left alone by the rest**: `layout.loadTemplate { courses: "all" }`
+  reads maps of kind `course` only, `layout.saveAsTemplate` reads it and
+  is not refused (a save writes the library, not the map), the flatten
+  (§6 "Carrying existing rows over") still gives an older one its own
+  layout, and no check constraint is added (a restore of an older backup
+  must still load).
+- **In Layout mode** (§2 "An old setter map of one course"): listed
+  under its stored name with the tag *old setter map*, shown as it
+  prints, with *Delete this sheet* and *Export ▾ → This sheet* and
+  nothing else.
+- **Field mode's picker** (`course-editor.md` §9) offers the event's
+  setter maps only. Until K11 a course's setter maps were offered while
+  that course was selected (the row's own choice, decision log).
+
+The production survey of 2026-12-08 found no setter map of either kind,
+so no instance is known to hold such a row.
+
+**In the Maps list** (K11; `pages/editor/layout/SetterSection.tsx` holds
+the two parts, `MapsList` shows them, §2 "The Maps list"). The
+*Setter maps* group (`editor-maps-group-setter`) is where setter maps
+are made and kept, for the whole event, whatever map is shown; no call
+it sends names a course. Until K11 the same controls were a sixth
+section of the panel (`editor-layout-setter`) whose scope followed the
+shown map (`editor-layout-setter-scope`); that section, its scope line,
+its count (`editor-layout-setter-count`) and its empty line are gone.
+
+- **The group is shown to an editor (`courses.edit`) also when the event
+  has no setter map**, since it is the only place to make them; a reader
+  sees it only when it has entries. The list's model always has the
+  group (`mapsListOf`); `MapsList` leaves it out while it has neither an
+  entry nor tools (`setterGroupListed`). What is offered under the
+  heading is one rule, `setterToolsOf` (`lib/editor/setter-maps.ts`):
+  nothing before `courseMap.list` has answered (also after a failed
+  read, where *Regenerate* would otherwise go out as *Generate* without
+  its question), the number field and *Generate* for an editor, the
+  warning for everyone and its button for an editor.
+- **Under the group's heading** (`editor-layout-setter-tools`,
+  `data-count`: the event's setter maps), for an editor: the number of setters
+  (`editor-layout-setter-groups`, default the event's count of setter
+  maps, or 2) and *Generate* / *Regenerate*
+  (`editor-layout-setter-generate`; no confirm the first time, a confirm
+  when it replaces; the first new sheet opens; not an undo entry). The
+  number field keeps its arrow keys and `Enter` in it does not pick an
+  entry (the list's arrow, `Home` and `End` keys act on an entry button
+  only). What the group does is in the list's one closed disclosure
+  (`editor-maps-info`), not beside the controls.
+- **The warning** (`editor-layout-setter-unassigned`, `data-count`: the
+  count and codes) with **Add to nearest setter map**
+  (`editor-layout-setter-adopt`), under the heading too, when the
+  event's setter maps leave a placed control out. A reader sees the
+  warning without the button.
+- **Under the shown setter map's entry** (the event's, not an old one of
+  a course), behind one disclosure (`editor-layout-setter-controls`,
+  `data-sheet`, `data-open`; its button
+  `editor-layout-setter-controls-toggle`, *Controls (n)*,
+  `aria-expanded`; closed at first, and as the editor page left it for
+  as long as the page is open, whichever setter map is shown): its
+  controls in code order (`editor-layout-setter-control`,
+  `data-control-id`), each with **Move to next setter**
+  (`editor-layout-setter-move`; one undo entry; disabled with one
+  setter map).
+- **Disabled** (the field, Generate, *Add to nearest* and every *Move*)
+  while the template gallery is open or a share holds the page (§9, §3).
+  Picking an entry is not: it is how a preview is left.
+- **By the keyboard.** A held `Enter` or `Space` presses Generate, *Add
+  to nearest* and *Move* once: the key's repeats are dropped, so a
+  second write does not go out (and Regenerate's question is not
+  answered by the held key); other keys repeat as they do. A write that
+  takes the pressed button off the page hands the focus on, in the
+  render that removes it and only when the focus is then nowhere: after
+  a *Move*, to the controls' disclosure; after *Add to nearest*, to
+  Generate. A focus the user moved meanwhile stays. The disclosure names
+  its list (`aria-controls`) only while the list exists, and the group
+  has no list element while it has no entry.
+- *Show names* stays in the panel's **Paper** section on an event's
+  setter map (`editor-layout-control-names`): it is a property of the
+  shown map, not of the set.
+- **Where *All controls* is made is unchanged**: its entry is always in
+  the list and the panel's `editor-layout-create-all-controls` makes it
+  (K1). The slice's K11 row (the planner's words, not a decision of the
+  user's) says "All controls and setter maps are created from the
+  list"; for *All controls* that is the entry K1 built. **The user's
+  pick (2026-12-10, "Keep it as it is")**, against a *Create* link on
+  the entry's own line.
+
+On the canvas Layout mode draws a setter map as it prints (K2, §1 "What
+the canvas draws"): the group's sites by code, no legs — also on an old
+setter map of one course — and *Show names* on the group only.
 
 **Export ▾ → Setter maps** (§7, `maps.pdf?setter=1`): every setter sheet
-of the event, course seq (the event's last), sort order, seq.
+of the event, old ones of a course included, by course seq (the event's
+last), sort order, seq.
 
 ## 9. Club page templates
 
@@ -2499,8 +2673,9 @@ are no longer drawn on the map, §3).
   stored layout that does not parse too (as under "Saving": §6's "cannot
   be read", a template outside what a map may store included).
 - All controls and an event's setter map are loaded this way, one at a
-  time. A setter map of one course and the map of a removed course are
-  not refused (K11 freezes the first).
+  time. An old setter map of one course is `PRECONDITION_FAILED` as an
+  old class row is (K11, §8). The map of a removed course is not
+  refused.
 
 **`target: { courses: "all" }`: every course** (*Use on all courses*).
 Every course map on the template's paper gets the margin, the frame and
@@ -2731,19 +2906,19 @@ because another setter changed one of the maps (D6,
 of all of them go with it, since an older step of one map would
 otherwise write back a page from before the load on that map alone. An
 older map stays a map with its own layout after the undo (§2 "An older
-map"). **This is built as recommended on a card that is open with the
-user (2026-12-10); the pick is pending.** The alternatives on the card:
-every load final behind a confirm, or every load undoable through a new
-server procedure.
+map"). **This is the user's pick (2026-12-10, "Undo one map, ask before
+all courses")**, built as recommended before he answered. The other
+options on the card were every load final behind a confirm, and every
+load undoable through a new server procedure.
 
 ***Use on all courses*** (row K9b; `editor-layout-template-use-all`).
 Offered in the picked card's block on a course's own map (kind
 `course`, no class), never on All controls, a setter map or an old
 class row, and only for a card of the page's paper: a template of
 another paper would leave the shown map itself out. **Which cards
-offer it is built as recommended on a card that is open with the user
-(2026-12-10); the pick is pending.** The other option on the card:
-every card. The button is not shown while *Use on <map>*'s Add or
+offer it is the user's pick (2026-12-10, "Only cards for this map's
+paper")**, built as recommended before he answered; the other option on
+the card was every card. The button is not shown while *Use on <map>*'s Add or
 Replace question is open. It opens the all-courses block
 (`editor-layout-template-all`) in the card's block, in the panel;
 *Back* (`-all-back`) or Escape returns to *Use on <map>*. The
@@ -2823,8 +2998,10 @@ on all courses…* as it is left.
   this session, and the maps an earlier load onto a map wrote together
   with one of them, also when the load itself did not touch them. The reply's tokens are heard and linked
   from nothing (`course-editor.md` §3 "Own chain"). A step made after
-  the load undoes as any step. **This is the option recommended on the
-  undo card of 2026-12-10 ("Undo" above); the pick is pending.**
+  the load undoes as any step. **That the load is final behind a confirm
+  is the user's pick on the undo card of 2026-12-10 ("Undo" above:
+  "Undo one map, ask before all courses"); which steps go with it is
+  the row's own.**
 - **Refused**: on the error line in the server's words (a shown map
   changed elsewhere is the refresh notice, above). The card
   stays picked and the block stays open, the confirm starts over, no
@@ -2977,9 +3154,10 @@ graphic's name, pixel size and bytes stay behind an event's
 This is wider than `11-layout-model.md` §4, which has no read of a
 graphic without an event: every signed-in member sees a small copy of
 each club graphic that is asked for by id, whether or not a template
-uses it. **Built as recommended on a card open with the user
-(2026-12-10); the pick is pending.** The other option draws every
-picture as a crossed box on this page and drops both reads.
+uses it. **The user's pick (2026-12-10, "Yes, small thumbnails")**,
+built as recommended before the answer came. The other option on the
+card drew every picture as a crossed box on this page and had neither
+read.
 
 ## 10. Overprint sizes
 
@@ -3095,8 +3273,9 @@ it draws the event's"), another purple alone included, so an older map
 is not made the map's own for nothing and a caller is not answered with
 a token for a write that did not happen. It is not undone: no procedure
 writes a map's own sizes (Pending), so Layout mode asks before it sends
-(§2). Final behind a confirm is built as recommended; the user's pick
-between that and an undo with `Ctrl+Z` is pending (decision log, K7c).
+(§2). **Final behind a confirm is the user's pick (2026-12-10, "Ask
+first, then final")**, against an undo with `Ctrl+Z` through a new
+procedure that restores the sizes (decision log, K7c).
 
 The flatten of existing rows (K16a, §6 "Carrying existing rows over")
 keeps what each map draws: when every map of an event that prints has
@@ -3200,7 +3379,7 @@ the line nor the link.
 | E2E | `e2e/course-editor-layout.spec.ts` "F11: description sheets", `e2e/courses.spec.ts` "Export → Description sheets…" | the dialog from Export ▾ and from the Courses page's menu → `…_descriptions.pdf` with one A4 page per class (`course-print.md` §9.1) |
 | integration | `packages/api/src/__tests__/integration/auto-templates.test.ts` | §6 (`autoSheets` as the editor calls it: a first map with its own layout and its key's anchor, the next course turned to fit, parts as copies of part 1, All controls; the fields form's token on an older map), §5 (a template loaded from the club's old library keyed, a second of its key extra), §7 `maps.pdf?classes=` on older maps; the migration backfill. K14: `setClassOverride` refused for every input, a stored override makes no class sheet or template, `autoSheets` leaves an old class row alone and gives it no part row; `?classes=` prints an old row as it is, the course's sheet with a stored override applied on a legacy row, the new course's sheets after the class is moved, `copies=runners` on an old row, `courses=` and the unfiltered export without it, `maps=` with it; an old row refused by `saveLayout` (both forms, a stale token too), `update` (a stale token too) and `reorder`, unchanged after and after `mapTemplate.applyToCourses` on its course, deleted by `delete`; the old row of a removed class stays listed, `?classes=` not finding the class and `maps=` printing the row; an old row without a template is passed over by `?classes=` (the class prints its course's sheet), refused by `maps=`, listed and still read-only; `resolveSheet { classSeq }` a `BAD_REQUEST` |
 | integration | `packages/api/src/__tests__/integration/setter-maps.test.ts` "Show names…", "Show names of an older setter map…" | §8 Show names: on a made setter map (its own layout) `saveLayout` stores, keeps and drops `props.controlNames`, never on the all-controls or a course map; Recalculate and Generate keep it; the print path's view options and site names. On an older setter map the fields form stores and keeps `overrides.controlNames`, and Generate carries it into the new maps' `props` |
-| unit (web) | `lib/editor/__tests__/maps-list.test.ts` | §2 "The Maps list", "What is shown" (K1): the groups (Setter and Other only when needed), every row once, a course's entry and its nested sheets (own, class, variant courses'), a sheet without a template, the stable keys, the one rule (no pick; a pick under its course; another course picked; the row deleted; a pick lapses, `keptPick`), the arrow-key steps, the canvas view and the Setter maps scope of an entry |
+| unit (web) | `lib/editor/__tests__/maps-list.test.ts` | §2 "The Maps list", "What is shown" (K1): the groups (Setter always since K11, Other only when needed), an old setter map of one course frozen and tagged in the Setter group after the event's, a removed course's in Other (K11), every row once, a course's entry and its nested sheets (own, class, variant courses'), a sheet without a template, the stable keys, the one rule (no pick; a pick under its course; another course picked; the row deleted; a pick lapses, `keptPick`), the arrow-key steps, the canvas view of an entry |
 | unit (web) | `lib/editor/__tests__/state.test.ts` "Layout has no view", `url.test.ts` "Layout has no view", `layout.test.ts` "the paper line", `pages/editor/__tests__/layout-bindings.test.ts` | §2 (K1): entering Layout leaves view All, the view action does nothing there; no `view` with `mode=layout`, `layoutAllControls`; the paper line's text shape at the paper's top-left (top-most corner when turned), drawn only when given |
 | E2E | `e2e/course-editor-layout.spec.ts` "K1: the Maps list" | §2 (K1), regression tests for 11-layout-model §1: issue 1 — a setter map, *All controls* and an old class row (tagged *old class layout*, K14) each give way to the next pick and to a course picked in Course mode, a lapsed pick does not come back with its course (A, B, A), the list, the inspector, the top bar and `sheet=` agreeing after every pick; issue 2 — no template view (K7a): a second sheet and *Setter 2* each show a map with nothing leading into a template and the top bar naming the map, and an old `template=` link opens the course's map and loses the param; issue 4 — the entries' sheets are exactly `courseMap.list`, a second sheet nested, a course without a sheet (*no map yet*) and a sheet without a template (*no layout*); the top bar (no course picker or view group), the Maps toggle (list out of the DOM, the map wider, remembered over a reload, not in the URL), arrows / Home / End / Enter, one entry in the tab order, Tab leaves, a tool key with the focus on an entry |
 | unit (web) | `lib/__tests__/course-layer-request.test.ts` "a sheet that prints no course is drawn from its own group (K2)", "a course's sheet draws that course only (K2)"; `pages/editor/__tests__/layout-model.test.ts` "what the sheet prints of the controls (K2)"; `lib/editor/__tests__/maps-list.test.ts` | §1 "What the canvas draws" (K2): a group with a course highlighted (its sites only, by code, no structure, `allControls`, `setterMarks`), every kind in the group, the top-bar course's filters ignored, the all-controls sheet, Show names on the group, `all`-scoped objects only, an empty group, `layoutSiteFilter`; a course's sheet without other courses' starts, and nothing (no setter marks) when its course is not drawn; `sheetSitesOf` per sheet kind; a course's setter map counts as a map that prints no course |
@@ -3237,14 +3416,16 @@ the line nor the link.
 | integration | `auto-templates.test.ts` "part sheets of a map exchange (F5)" | §6 |
 | unit (web) | `pages/editor/__tests__/layout-model.test.ts` "a course sheet's part…" | `layoutRequestOf` carries `section` for a course sheet |
 | unit (shared) | `packages/shared/src/__tests__/setter-groups.test.ts`, `auto-template.test.ts` "fitScale" | §8 |
-| unit (web) | `lib/editor/__tests__/setter-maps.test.ts`, `export-menu.test.ts` "setter maps" | §8 |
+| unit (web) | `lib/editor/__tests__/setter-maps.test.ts`, `export-menu.test.ts` "setter maps" | §8 (`setterSheetsOf`: the event's setter sheets only, K11; "In the Maps list": `setterToolsOf`, what the group offers an editor and a reader and nothing before the list is read, and `setterGroupListed`, a reader of an event without setter maps does not see the group) |
+| unit (shared) | `packages/shared/src/__tests__/sheet-rows.test.ts` "old setter maps of one course (K11)" | §8 "Old setter maps of one course": `isFrozenMapRow` and `frozenKindOf` for a setter row with and without a course, a course's own map, All controls, a row that is both |
 | unit (web) | `lib/editor/__tests__/export-menu.test.ts` "of a course with variants" | §7 (F8) |
 | integration | `packages/api/src/__tests__/integration/variant-pages.test.ts` | §1 `resolveSheet { variantKey }`, `courseMap.list` per variant, §7 the selection (`course-print.md` §9.1 lists it) |
-| integration | `packages/api/src/__tests__/integration/setter-maps.test.ts` | §6, §8 (CRS-002: `unassigned`, the `setter_unassigned` issue, the 400, `adoptToSetters` in the event and a course scope) |
+| integration | `packages/api/src/__tests__/integration/setter-maps.test.ts` | §6, §8 (CRS-002: `unassigned`, the `setter_unassigned` issue, the 400, `adoptToSetters`, also when none of the event's setter maps' props parse). K11: `setterMaps` and `adoptToSetters` refuse a call that names `courseId` and write nothing. "an old setter map of one course": one with its own layout and an older one, written by the test, listed and read with their own group and nothing missing while their course holds a control they lack, the event's setter maps not flagged for it; printed by `maps=` and `setter=1` (before the event's own, the selection's order asserted), left out of `courses=` and the unfiltered export, never blocking `setter=1`; every write refused with the row byte-equal (`update`, `saveLayout` in both forms and with Show names, `addLayout`, `useEventSizes`, `reorder`, `loadTemplate` onto it with and without a stale token, `recalculateSheet`, `moveToSetter` onto it; a stale token gets the same answer); a move between the event's setter maps leaving it alone; *Add to nearest* with a control missing going to the event's setter map and leaving it byte-equal, Generate leaving it as it is and not taking its Show names; a removed course's still listed, printed and deleted; "two first Generates at once": with no setter map in the event the second waits for the first and replaces its rows, so two maps are left, not four (the event's advisory lock) |
 | unit (shared) | `packages/shared/src/__tests__/setter-groups.test.ts` | `groupSites`, `nearestGroupIndex` |
-| E2E | `e2e/course-editor-layout.spec.ts` (F10) | the warning after a control is added, *Add to nearest setter map* |
-| E2E | `e2e/course-editor-layout.spec.ts` "F10: setter maps" | §8 |
-| E2E | `e2e/field-mode.spec.ts` "Field mode on a desktop" "the setter-map picker…" | `course-editor.md` §9 |
+| E2E | `e2e/course-editor-layout.spec.ts` "F10: setter maps" "a control added after generation…" | §8: with a course's map shown the warning in the Maps list's group, *Add to nearest setter map* by the keyboard as one call with an empty input, the focus on Generate after |
+| E2E | `e2e/course-editor-layout.spec.ts` "F10: setter maps" "the Maps list's Setter maps group…" (K11) | §8 "In the Maps list", with a course's own map shown: the group there without a setter map, no section and none of its ids in the panel; the number field's arrows step the number and move no entry, Enter picks nothing; the field and Generate disabled while the template gallery is open; Generate as one call `{ groups: 2 }` with no question, rows without a course, the first new map shown, Show names in Paper; the controls behind a disclosure closed at first and still open on the next setter map; *Move to next setter* by the keyboard with the focus on the disclosure after, and its undo; Recalculate; Export ▾ → Setter maps; Regenerate after one question; a held Enter on Generate sending one call; the disclosure's `aria-controls` only while its list exists |
+| E2E | `e2e/course-editor-layout.spec.ts` "K11: an old setter map of one course" | §2 "An old setter map of one course", §8: after the event's two in the group, under its stored name, tagged and `data-frozen`; Paper alone with its line, none of the name, paper, Show names, Recalculate, *Use the event's sizes* or Template controls, the reason behind the info button; the rail and its keys off, a click, a drag, Delete and Ctrl+D sending no write and the row stored as it was; no controls under its entry and Generate still offered; *This sheet* prints one page; one without a template named as what it is with Delete alone; Delete showing the course's own map |
+| E2E | `e2e/field-mode.spec.ts` "Field mode on a desktop" "the setter-map picker…" | `course-editor.md` §9: *None* and the event's setter maps, an old setter map of one course not offered (K11) |
 | E2E | `e2e/course-editor-status.spec.ts` "F5: map exchange" | §6, §7: map exchange parts as own sheets, `EXCHANGE_WITHOUT_SHEET` |
 | unit (shared) | `packages/shared/src/__tests__/course-maps.test.ts` "shared page objects: scope and paper key", `sheet-rows.test.ts` "shared page objects: scope, paper, order", `resolve-sheet.test.ts` "shared page objects on the sheet" (K5a) | §3 "Shared page objects": the scope's shape, the paper key, which maps draw an object, the order, text filled per map |
 | unit (web) | `packages/web/src/pages/editor/__tests__/layout-shared.test.ts`, `layout-model.test.ts` "shared page objects are drawn between…", `layout-bindings.test.ts` "shared page objects on the page", `packages/web/src/lib/editor/__tests__/write-client.test.ts` "shared page objects" (with "a row made again by an undone delete…"), `undo-guard.test.ts` "an entry of a page object deleted and made again…"; `packages/shared/src/__tests__/sheet-rows.test.ts` "the rule reads public ids…" (K6a) | §3 "In Layout mode": what the page shows ahead of the read, "Drawn on n of m"; the draw order of the request; a press, a drag, the knob, a crop edge and a vertex on a shared object, one id on both lists; §2 "Version tokens" for a shared row; undo steps of a deleted row sent to the row made in its place on that row's own chain, skipped once it changed elsewhere; a made row shown until a later read lacks it |
@@ -3291,7 +3472,7 @@ the line nor the link.
 
 ## Pending in this chapter
 
-- **Layout mode on the simpler model (slice K).** One layout per map with nothing inherited or locked, templates as club page furniture that is copied in, shared page objects, setter maps for the event only, no class layouts, event-wide overprint sizes: decided by the user on 2026-12-07. Built: the Maps list as the only picker (K1, §2), the canvas drawing what a setter or all-controls map prints (K2, §1), the docked rail and panel (K3, §2), shared page objects (K5a to K6b, §3), no class layouts (K14, §6), the event's overprint sizes (K13, §10), the club's template library without a screen (K8a, K8b, §9), the flatten (K16a, K16b, §6, §9) and **the map's own layout in Layout mode (K7a, §2): whole-layout saves, paper and margin on the map, nothing locked, a second layout, no template view**. Also built: the server half (K7b, §5, §6, §8): every map the server makes has its own layout, chosen from the event's most common course layout, and the event's template writes refuse. Also built: the two Paper actions (K7c, §2, §3, §10) and the template gallery for one map (K9a, §9 "In Layout mode"). Also built: *Use on all courses* and *Save as template* (K9b, §9 "In Layout mode") and the club's Map templates page in Settings (K10a, §9 "The club's page"). Not built: *New* and *Edit on a map* from that page (K10b), setter maps for the event only and *Setter maps* out of the panel (K11), and the removal of what is no longer used (K15, K17, K18). `docs/research/vector-map-pipeline/11-layout-model.md`, `SLICES.md` "Slice K".
+- **Layout mode on the simpler model (slice K).** One layout per map with nothing inherited or locked, templates as club page furniture that is copied in, shared page objects, setter maps for the event only, no class layouts, event-wide overprint sizes: decided by the user on 2026-12-07. Built: the Maps list as the only picker (K1, §2), the canvas drawing what a setter or all-controls map prints (K2, §1), the docked rail and panel (K3, §2), shared page objects (K5a to K6b, §3), no class layouts (K14, §6), the event's overprint sizes (K13, §10), the club's template library without a screen (K8a, K8b, §9), the flatten (K16a, K16b, §6, §9) and **the map's own layout in Layout mode (K7a, §2): whole-layout saves, paper and margin on the map, nothing locked, a second layout, no template view**. Also built: the server half (K7b, §5, §6, §8): every map the server makes has its own layout, chosen from the event's most common course layout, and the event's template writes refuse. Also built: the two Paper actions (K7c, §2, §3, §10) and the template gallery for one map (K9a, §9 "In Layout mode"). Also built: *Use on all courses* and *Save as template* (K9b, §9 "In Layout mode") and the club's Map templates page in Settings (K10a, §9 "The club's page"). Also built: setter maps for the event only, made in the Maps list, with the panel's *Setter maps* section gone and an old setter map of one course read-only (K11, §8, §2). Not built: *New* and *Edit on a map* from that page (K10b), and the removal of what is no longer used (K15, K17, K18). `docs/research/vector-map-pipeline/11-layout-model.md`, `SLICES.md` "Slice K".
 - **Template procedures that are still served** (K7b, §5 "The template writes"; K17 removes them). `mapTemplate.applyToCourses` still re-points a course's older maps at another template; `mapTemplate.loadFromClub` still makes an event template from the club's old library; `courseMap.update { templateId: <a template> }` still re-points one older map. Both re-pointing writes also give a template to an older map that has none, which then reads as that template with its own overrides. These two are the ways left to end with a row read from a template that it was not made on. No screen calls any of them. The fields form of `courseMap.saveLayout` and `courseMap.update { overrides, objects }` are served for older maps the same way.
 
 - **A new map takes no furniture and no sizes from the courses before it** (K7b, §6 "A new map's layout"; research 11 §7 Q6). On an event whose maps are still older maps on a furnished template (before the flatten has run, or on an event the flatten left), a course made now gets the common page without the template's logos, texts and sizes: they are not shared page objects yet. Running the flatten lifts them for the maps that had them; a map made in between is a map with its own layout on that paper without them, which narrows the lift from "every course" to a list of the courses that had them (§6 "Carrying existing rows over"), so the new course stays without until someone ticks it. `docs/migrations/2026-layout-model.md` therefore runs the flatten right after the deploy. The same holds for a new All controls or setter map: it draws furniture only where a shared object ticks it.
@@ -3301,7 +3482,7 @@ the line nor the link.
 - **Two creating calls at once can make two maps, or fail one of them untyped** (older than K7b and unchanged by it; found in its review). `layout.autoSheets` reads a course's maps and then writes without a lock on the course, so two exports of a course without a map at the same moment can each make its first map (the second is then a second layout nobody asked for; delete it). Two `{ allControls: true }` at the same moment end with one map: the index `course_maps_one_all_controls_per_event` refuses the second, which answers an untyped 500 and succeeds when called again. The repair of a course none of whose maps has a template is not under a row lock either. No test runs two creators at once.
 - **A base map beyond 1:100 000 gives a first map that cannot be read** (as before K7b, where it gave an auto template no row could resolve on). The first layout of an event is at the map's scale, a stored layout takes a print scale up to 1:100 000, and `autoSheets` (a course's first map and All controls) stores what the rule gives without parsing it, so on such a map the row it makes is listed as unreadable and prints nothing until it is deleted. A setter map is not affected (its scale is one of the standard five), and `courseMap.create` without a template refuses instead (`BAD_REQUEST`). `setterMaps` stores without parsing too, which cannot fail on scale. No orienteering map has such a scale; `autoSheets` should refuse the same way if one ever does.
 
-- **A map's own sizes cannot be brought back** (K7c, §10): *Use the event's sizes* is final behind a confirm, since no procedure writes a map's own sizes. Built as recommended; the user's pick between this and an undo with `Ctrl+Z` (a procedure that restores the sizes it dropped) is pending.
+- **A map's own sizes cannot be brought back** (K7c, §10): *Use the event's sizes* is final behind a confirm, since no procedure writes a map's own sizes. The user's pick (2026-12-10, "Ask first, then final"), against an undo with `Ctrl+Z`.
 - **The count of shared objects on another paper does not name them** (K7a, K7c; §2): the Paper section says how many, and offers to move the ones no map draws. One that another map still draws on the old paper is changed only from that map, and nothing says which map that is.
 - **What "still drawn on the old paper" does not see** (K7c, §3 "Left on another paper"): the rule reads the event's maps as stored. A class with a stored template of its own (from before K14) that prints its course's older map on the old paper is not counted, so an object can be moved away from that class's print; production holds no such class. And a map of a removed course on the old paper still counts as drawing (it stays listed until it is deleted): an *All courses* object is then not offered, and one whose scope lists the removed course is offered and refused by the server, which names the map (a removed course drops out of a scope on the wire). Delete that map first.
 - **A move is all of the offered objects, to the shown map's paper** (K7c): one of several cannot be moved alone. An offered object is on no page, so it cannot be selected to be narrowed or deleted either; the route is to undo the paper change (or put a map back on the old paper), change the objects there, and change the paper again.
@@ -3317,14 +3498,14 @@ the line nor the link.
 - **A tab open from before the release** (K7a) still shows the template view and sends the old forms: its saves of a map that has since got its own layout are refused with the conflict answer until the tab is reloaded (release note).
 - **Unused code left for K15** (K7a): `components/NewTemplateForm.tsx` and `lib/template-picker.ts`, with their tests, are no longer imported by any screen.
 - **The Courses page's search key `template:` is `layout:`** (K7a): a saved or typed `template:` filter no longer matches anything; the value is the layout's text (`A4 · Portrait · 1:10000`).
-- **Club page templates: what has no screen** (K8a to K10a; §9). Layout mode loads a template onto the shown map (K9a) or onto all courses and saves a map as a new template (K9b); the club's page renames, duplicates and deletes (K10a). Through the API only: a new template that is not a map's page (`clubTemplate.create`), changing what a stored template holds (`clubTemplate.update { template }`, `layout.saveAsTemplate { replace }`), both K10b's (*New* and *Edit on a map*, which wait for the user's pick on what such an edit stores, card of 2026-12-10), and saving an old class row.
-- **Use on all courses has no undo; built as recommended, the user's pick pending** (K9b, §9 "In Layout mode"; the undo card of 2026-12-10). If the pick is "Undo every load", the load needs an inverse on the server, a row of its own. Its limits as built: the steps dropped are those of the rows the reply names and of the rows tied to them (more than the load touched: dropping too much loses an undo, dropping too little would write back an old page), so an undo entry that names no row survives (a shared object deleted before the load is made again by Ctrl+Z after it, on top of the loaded page); a step of another tab or another setter on a written map is skipped by D6 as after any write; and a load that went through behind a lost reply drops nothing, so the older steps of the written maps are then skipped one by one with the notice.
-- **Which cards offer *Use on all courses* is built as recommended, the user's pick pending** (K9b; card of 2026-12-10): only cards of the page's paper. With "every card" the block would also be offered for a template whose paper leaves the shown map out.
+- **Club page templates: what has no screen** (K8a to K10a; §9). Layout mode loads a template onto the shown map (K9a) or onto all courses and saves a map as a new template (K9b); the club's page renames, duplicates and deletes (K10a). Through the API only: a new template that is not a map's page (`clubTemplate.create`), changing what a stored template holds (`clubTemplate.update { template }`, `layout.saveAsTemplate { replace }`), both K10b's (*New* and *Edit on a map*; what such an edit stores is the user's pick of 2026-12-10, "Only that map's own objects": the shared objects the map draws are not stored back), and saving an old class row.
+- **Use on all courses has no undo: the user's pick** (K9b, §9 "In Layout mode"; the undo card of 2026-12-10, "Undo one map, ask before all courses"). Its limits as built: the steps dropped are those of the rows the reply names and of the rows tied to them (more than the load touched: dropping too much loses an undo, dropping too little would write back an old page), so an undo entry that names no row survives (a shared object deleted before the load is made again by Ctrl+Z after it, on top of the loaded page); a step of another tab or another setter on a written map is skipped by D6 as after any write; and a load that went through behind a lost reply drops nothing, so the older steps of the written maps are then skipped one by one with the notice.
+- **Only cards of the page's paper offer *Use on all courses*: the user's pick** (K9b; card of 2026-12-10, "Only cards for this map's paper"). A template of another paper is put on all courses from a map of that paper.
 - **The all-courses block's smaller rules are K9b's own, not asked of the user** (§9 "In Layout mode"): the confirm is a second click in the panel for every such load; the written maps are a count with their names behind a disclosure while a map left out is always named; one line when the template carries a frame, a margin or a spot; the lists are read again as the block opens; Add or Replace is asked only with something to replace; the reply's tokens are heard and not linked; the cached reads of the maps not shown are dropped after a load. For *Save as template*: the name field starts empty and *Save* waits for a name; a taken name is said at the field in the user's language; the editor never stores over a template; the saved line on a venue box says where the template is.
 - **The all-courses summary is the editor's reading of the lists it has just read** (K9b): the server decides under its locks. A map another setter turned, made or deleted between that read and the write is written or left out by the server's rule, and the result line says what happened, which can differ from what the block said. The block cannot tell a map whose layout no map may store (`unreadable`, §6) from one it writes: it counts such a map as written, the server leaves it out, and the result line names it. The shown map alone is checked just before the send; a change another setter makes to it between that read and the server's write is not seen (on a venue box the read is the box's mirror and the load is the cloud's, so the window is as wide as the mirror is behind), and when the page's read after the load then fails too, the next gesture saves this client's page over that change on the load's token.
 - **No browser test for some of K9b's states**: a template that carries a frame (the line is unit-tested as a flag only); a map left out for having no layout; a picture left out by a load or a save; the venue line after a save (the suite runs no box); a lost reply; *Save as template* on All controls or a setter map (the same section and write); the kept row on All controls between the reply and the read (unit-tested; the browser test opens All controls by a fresh read); the dropped cached reads after K9a's load onto a map with parts (the same call, tested through the all-courses load); a save asked for while a share is in flight (it is not sent and the form keeps the name, with no message).
 - **The gallery's smaller rules are K9a's own, not asked of the user** (§9 "In Layout mode"): the gallery takes the panel's place while it is open; a card is picked and previewed before *Use*; Add or Replace is asked only when a map to be written holds objects (Q5's "asks each time" read as "each time there is something to replace"); the paper confirm is a second click on the same button, in the panel (Q2 asks for a confirm and names no form), and a double-click is not that confirm; undo and redo are held while a card is picked; the keyboard's focus goes to the gallery's close button and back, and Tab is the panel's while the gallery is open; the cards are sketches in SVG, not rendered pages (Q15); the section is hidden from a user who may not edit; a server refusal is shown in the server's English.
-- **Undo of a load is built as recommended, the user's pick pending** (K9a, §9 "In Layout mode" "Undo"; card of 2026-12-10). Its limits as built: the undo of a load onto several maps is one save a map, so a save refused part-way leaves the maps before it written back and the rest as loaded (the entry and the older steps of all of them are then dropped); a part is written back as the list held it just before the load, with no token of its own at that read, so a change another setter made to a part in that moment is taken as the state to go back to; and an older map is not made an older map again.
+- **Undo of a load onto one map: the user's pick** (K9a, §9 "In Layout mode" "Undo"; card of 2026-12-10, "Undo one map, ask before all courses"). Its limits as built: the undo of a load onto several maps is one save a map, so a save refused part-way leaves the maps before it written back and the rest as loaded (the entry and the older steps of all of them are then dropped); a part is written back as the list held it just before the load, with no token of its own at that read, so a change another setter made to a part in that moment is taken as the state to go back to; and an older map is not made an older map again.
 - **A part carries no token into a load** (K8b, K9a): only the shown map's token is sent. A part another setter changed between the editor's read and the load is written anyway (the template goes on top of their change with `add`; `replace` removes the objects they added). The editor reads the list inside the load's queue just before the send, so an undo of the load writes back what the part held then, their change included, and an older undo step of this client for that part is skipped (D6); a change that lands in the one round trip between that read and the server's lock is still bridged as this client's own (`course-editor.md` Pending "D6 edges"). On a venue box that read is the box's mirror of the cloud's maps (only writes are forwarded), so there the window is as wide as the mirror is behind: a part changed on the cloud since the box last mirrored it is linked as this client's own, and an undo of the load writes the mirror's older layout over that change.
 - **The summary is the editor's reading of the lists it has** (K9a): the maps a load will write, the paper changes and the shared objects that stay are worked out from `courseMap.list` and `pageObject.list` as last read, by the server's own functions. A list that is behind can name other maps than the server then writes; the result line says what the server did, and a paper change the editor did not see is refused by the server unconfirmed. Not said before the load: with `pageObject.list` not read yet the summary counts no shared objects that stay; a template with a frame or a margin changes those on every part, and the preview shows the shown map only; on a paper change the shared objects of the old paper that stop being drawn are counted only afterwards, by the Paper section's line (§3 "Left on another paper").
 - **The preview is not the print** (K9a): it is the page as the editor draws any page, with the template applied by the server's function. Not shown: a picture the event cannot draw is left out of the preview only once `graphics.list` has answered; a template with a margin and no frame keeps the map's frame on the same paper (`applyPageTemplate`, true of the load too; only a template made through the API is like that, a saved one always has both).
@@ -3358,7 +3539,7 @@ the line nor the link.
 - **An old club template's event images are not carried by `duplicate`** (K8a, §9 "The library"): it leaves out an image that is not a club graphic. Copying such a graphic into the club's needs an event the caller may read (the save, K8b) or an operator (the conversion, K16b, which does copy them).
 - **A venue box does not show the club's library and cannot change it** (K8a, §9 "On a venue box"): its list is the built-ins, and the cloud refuses a write a box forwards. The refusal is the user's pick (2026-12-09, "No, only on the cloud"). The gallery says so on a box and lists the built-ins only (K9a, this row's choice, as its row says). The club's page lists the same on a box (K10a): a box does not read the cloud's library, by that row's choice, and the page cannot tell that it is on a box until a write is refused. No test sends a forward that names an event through a real box for this router.
 - **A club graphic deleted after a template names it** (K8a): the stored template keeps the image, which draws nothing; `duplicate` drops it, and an `update` that still holds it is refused whole. The club's page draws such a picture as a crossed box and counts the missing ones in its panel (K10a); nothing warns when a club graphic that templates name is deleted, and an edit of the template (K10b) must take the image out.
-- **Every signed-in member reads a thumbnail of any club graphic; built as recommended, the user's pick pending** (K10a, §9 "The club's page"; card of 2026-12-10). `clubTemplate.graphics` lists the id and version of every club graphic, whether or not a template names it (the version is the byte count and the time of the last change), and `GET /api/club/graphics/:id/thumb.png` answers a copy of at most 256 px to a user with no grant on any event; the full picture, its name and its pixel size stay behind an event. This is wider than `11-layout-model.md` §4. If the pick is "No, a crossed box instead", both reads go and the page draws every picture as a crossed box. As built: the route rasterises under the print gate for any member (an SVG in a print worker), with no limit of its own; a graphic whose size was never filled is sized on every request (nothing is written, unlike `graphics.list`); on a venue box both reads answer from the box's own table.
+- **Every signed-in member reads a thumbnail of any club graphic: the user's pick** (K10a, §9 "The club's page"; 2026-12-10, "Yes, small thumbnails"). `clubTemplate.graphics` lists the id and version of every club graphic, whether or not a template names it (the version is the byte count and the time of the last change), and `GET /api/club/graphics/:id/thumb.png` answers a copy of at most 256 px to a user with no grant on any event; the full picture, its name and its pixel size stay behind an event. This is wider than `11-layout-model.md` §4. As built: the route rasterises under the print gate for any member (an SVG in a print worker), with no limit of its own; a graphic whose size was never filled is sized on every request (nothing is written, unlike `graphics.list`); on a venue box both reads answer from the box's own table.
 - **The club's page: its smaller rules are K10a's own, not asked of the user** (§9 "The club's page"): a tab of Settings, not a route of its own; a panel docked beside the cards and no dialog (the Settings page's other tabs confirm a delete in a dialog); Delete on a second click of the same button, with no way back; a rename sends the name only; a copy's first name; an old template is tagged and stands beside the club's row of its name; the groups' paper order; the error line says a deleted row in the user's language and anything else in the server's words.
 - **The club's page: known limits** (K10a). The last rename wins, with no version token (K8a's rule; a version token for the library is closed as not built). A delete says the template's name only: nothing tells which maps were made from it, since a map keeps no link to a template. Any signed-in member can delete any template, and a deleted one cannot be brought back (the club's maps have an owner check; the library has none, by `11-layout-model.md` §7). The list is read on window focus, not pushed: a change in another browser shows at the next focus or write. The page does not say that it is on a venue box. The keyboard: on a wide screen the panel is before the cards in the page's order and shown after them, so from a picked card its buttons are reached by Shift+Tab; after a delete the focus is on no control; a double-click on a card picks and drops it (as in the gallery). An armed Delete is disarmed by the focus leaving it only where a click focuses a button (not Safari, nor Firefox on macOS): there it stays armed until Escape, another card or a form, and still takes a second click. A re-read that fails while a list is shown is not said.
 - **No browser test for some of K10a's states**: a member without a grant on any event (integration-tested on both reads), a venue box (a refused write is a routed stand-in), two browsers at once, the phone's layout (the panel above the cards and brought into view by a pick; the first test's assertions hold there, the writes are desktop-only), the failed read of the club's graphics, a focus target that is no longer on the page after a write (dropped, not kept for a later card), no scroll on a pick beside a docked panel, a custom paper's group (unit-tested), the tab in Swedish, an SVG's thumbnail on a card (integration-tested), a taken name when duplicating (the same field and line as a rename's).
@@ -3378,11 +3559,17 @@ the line nor the link.
 - **A failed undo of a share or an unshare costs the map's undo history** (K6b, §3 "Drawn with"): the steps of the sheet and the object are dropped whatever the failure was, also when nothing was written (a box without its cloud). Keeping the step for a retry needs an undo stack that can tell a write that did not happen from one whose answer was lost.
 - **A shared object's colour field writes on every step** (K6a, §3 "In Layout mode"): a colour picker dragged through its values sends one `pageObject.update` per value, as an own object sends one `saveLayout` per value. The writes queue per row; no debounce.
 - **Undo after a delete on another map** (K6a): undo of a shared object's delete makes the row through the map it was deleted on. If that map was deleted meanwhile the undo fails with the server's error and the object stays deleted. The same when a course its scope named was deleted meanwhile: the undo sends the scope the object had, and the server refuses a scope that names a course that is gone.
-- **Recalculate on a map with its own layout: where the block goes** (K4a, §6): built as recommended (the page's standard spot); the user's pick is pending. Objects are not moved when Recalculate turns the page.
+- **Recalculate on a map with its own layout** (K4a, §6): the block goes back to the page's standard spot (the user's pick, 2026-12-10). Objects are not moved when Recalculate turns the page.
 - **The viewer's own controls over the canvas** (K3): the zoom, fit and measure buttons and the scale bar sit in the canvas's corners, over the page when it is zoomed under them. Not moved.
 - **The showcase shot `course-editor-layout`** shows Layout mode before K1 to K3; retaken at the next showcase run on the user's machine, at the latest K17.
 - **`maps=` seqs of setter sheets are not blocked** when controls are in no setter map (§8 "Controls added after generation"); only `?setter=1` is.
-- **Stale members of a setter group**: a control removed from a course stays in the group's `controlIds`; only missing controls are reported.
+- **With the Maps list hidden nothing in Layout mode says that controls are in no setter map** (K11, §8 "In the Maps list"): the warning moved into the list with the rest of the group. Export ▾ → Setter maps still refuses and names them, and Field mode still shows its line.
+- **An old setter map of one course is not checked for controls added to its course** (K11, §8): it reports nothing and `setter=1` prints it as it is. Its info text says so. Until K11 it was flagged and blocked the export.
+- **No constraint stops a setter row with a course** (K11, §8): the API makes none and refuses every write of one, but a restore of an older backup, a venue box's sync from an older cloud, or a hand-written row can still hold one. It is then an old setter map.
+- **`courseMap.reorder { courseId: null }` takes no ordered lock** (found in K11's review, older than it): it updates the rows in the caller's order, so against a generator or mover that holds the event's setter rows one of the two can get the database's deadlock error, untyped. Nothing in the web calls it with setter rows.
+- **A refused write of the Setter maps group says so in the panel, not in the list** (K11, §8): Generate, *Add to nearest* and *Move to next setter* go through the page's one write wrapper, whose error line is the panel's. With the panel in view that is next to nothing; a line in the group itself is not built.
+- **No browser test for some of K11's states**: a reader's view of the Setter maps group (entries and the warning without its button, no group without entries: the rule is unit-tested, `setterToolsOf` and `setterGroupListed`, and no browser test signs in as a reader); the group held while a share is on its way (the gallery's hold is tested); a removed course's old setter map in *Other maps* (the list's unit test and the integration test cover the two halves); a refused Generate's error line.
+- **Stale members of a setter group**: a removed control stays in the group's `controlIds`; only missing controls are reported.
 
 - **A per-runner named map** (the runner's name on her map): F8 prints
   the per-variant stack sized by the assigned runners

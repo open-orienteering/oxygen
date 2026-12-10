@@ -79,7 +79,7 @@ test.describe("Course editor: the template gallery (docs/course-layout.md §9)",
     try {
       await open(page, nameId, course.id, sheet.seq);
       // Paper, Template, then the rest (K3's order with K9a's section in it).
-      await expect.poll(() => sections(page)).toEqual(["editor-layout-sheet", "editor-layout-template", "editor-layout-block", "editor-layout-selection-panel", "editor-layout-objects", "editor-layout-setter"]);
+      await expect.poll(() => sections(page)).toEqual(["editor-layout-sheet", "editor-layout-template", "editor-layout-block", "editor-layout-selection-panel", "editor-layout-objects"]);
       await expect(page.getByTestId("editor-layout-template-toggle")).toContainText("Template");
       await expect(page.getByTestId("editor-layout-template-info-text")).toHaveCount(0);
       await page.getByTestId("editor-layout-template-info").click();

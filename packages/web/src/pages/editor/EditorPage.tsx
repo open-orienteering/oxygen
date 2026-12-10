@@ -2797,7 +2797,7 @@ export function EditorPage() {
       : { kind: "none" as const, name: layoutMode.maps.ready ? t("mapsNone") : "" }),
   };
   const mapsList = state.mode === "layout" && !isMobile && mapsOpen
-    ? <MapsList groups={layoutMode.maps.groups} shownKey={shownMap?.key ?? null} onPick={layoutMode.maps.pick} />
+    ? <MapsList groups={layoutMode.maps.groups} shownKey={shownMap?.key ?? null} onPick={layoutMode.maps.pick} setter={layoutMode.setterParts} />
     : undefined;
   const toolbar = isMobile ? (
     <FieldTopBar

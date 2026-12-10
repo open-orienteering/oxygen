@@ -35,7 +35,7 @@ import { inOneSnapshot, loadPageObjects, loadPageScopeIds, pageObjectToWire, sto
 import { coursesEditProcedure } from "../trpc.js";
 import { baseVersionSchema, lockPageObjectVersion } from "../version-conflict.js";
 import { nameConflict, storedTemplateSchema, templateNameSchema } from "./clubTemplate.js";
-import { frozenRow } from "./courseMap.js";
+import { frozenRow } from "../course-maps/frozen-row.js";
 import { Z_MAX, findMap, lockMap, topZ } from "./pageObject.js";
 
 /**
@@ -192,10 +192,13 @@ export const layoutTemplateProcedures = {
 
         if ("map" in target) {
           const named = await findMap(tx, eventId, target.map);
+          // Before the lock and its version check: a frozen row answers that it is one, whatever token came
+          // with the call (§2, §8). Nothing writes the ids that make a row frozen, so the read needs no lock.
+          if (isFrozenMapRow(named)) throw frozenRow(named);
           // The same layout of the course's other parts (Q10; `sameLayoutOfParts`, the rule the editor shows the
           // maps of before it sends a load).
           const course =
-            named.kind === "course" && named.courseId && !isFrozenMapRow(named)
+            named.kind === "course" && named.courseId
               ? await tx.courseMap.findMany({
                   where: { eventId, kind: "course", courseId: named.courseId, classId: null },
                   select: { seq: true, sectionIndex: true, sortOrder: true },
@@ -209,7 +212,6 @@ export const layoutTemplateProcedures = {
             if (row) rows.push(row);
           }
           const first = rows.find((r) => r.seq === named.seq)!;
-          if (isFrozenMapRow(first)) throw frozenRow();
           const targets: { row: MapRow; layout: CourseMapLayout }[] = [];
           for (const row of rows) {
             const read = readRowLayout(row);

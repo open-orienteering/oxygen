@@ -7,10 +7,17 @@
  * `aria-current`. One entry is in the tab order (roving `tabindex`): the
  * arrow keys, Home and End move the focus, Enter / Space pick (the button's
  * own click), Tab leaves the list.
+ *
+ * The *Setter maps* group also holds what makes and sorts setter maps (K11,
+ * §8 "In the Maps list"): two slots the page fills, one under the group's
+ * heading and one under the shown entry. The list stays presentational: it
+ * shows the group when it has entries or tools (`setterGroupListed`), and its arrow keys
+ * act on an entry only, so a field in a slot keeps its own.
  */
 
-import { useRef, useState, type KeyboardEvent } from "react";
+import { useRef, useState, type KeyboardEvent, type ReactNode } from "react";
 import { useTranslation } from "react-i18next";
+import { setterGroupListed, type SetterTools } from "../../../lib/editor/setter-maps";
 import { MAPS_LIST_ID, flatEntries, mapsEntryLabel, mapsEntryTag, stepEntry, type MapsEntry, type MapsGroup } from "../../../lib/editor/maps-list";
 
 const STEP: Record<string, "up" | "down" | "home" | "end"> = { ArrowUp: "up", ArrowDown: "down", Home: "home", End: "end" };
@@ -20,6 +27,12 @@ export function MapsList(p: {
   /** The shown entry's key; null with nothing shown or while a template is open. */
   shownKey: string | null;
   onPick: (entry: MapsEntry) => void;
+  /**
+   * The Setter maps group's parts (K11): `tools` (`setterToolsOf`; null: none, and the group is left out while it
+   * has no entry) drawn by `header` under the group's heading, `controls` under the shown entry when that is one
+   * of the group's (null: none).
+   */
+  setter?: { tools: SetterTools | null; header: ReactNode; controls: ReactNode };
 }) {
   const { t } = useTranslation("editor");
   const buttons = useRef(new Map<string, HTMLButtonElement>());
@@ -31,7 +44,10 @@ export function MapsList(p: {
   const onKeyDown = (e: KeyboardEvent<HTMLElement>) => {
     const to = STEP[e.key];
     if (!to || e.ctrlKey || e.metaKey || e.altKey) return;
-    const from = (e.target as HTMLElement).closest<HTMLElement>("[data-key]")?.dataset.key ?? tabKey;
+    // An entry's keys only: a field or a button of the Setter maps group keeps its own arrows, Home and End.
+    const on = (e.target as HTMLElement).closest<HTMLElement>("[data-key]");
+    if (!on) return;
+    const from = on.dataset.key ?? tabKey;
     const next = stepEntry(p.groups, from, to);
     e.preventDefault();
     e.stopPropagation();
@@ -42,9 +58,9 @@ export function MapsList(p: {
 
   const entry = (e: MapsEntry, nested: boolean) => {
     const current = e.key === p.shownKey;
-    // An old class row (K14) is named as one: it prints and can be deleted, not changed.
+    // An old class row (K14) and an old setter map of one course (K11) are named as such: they print and can be deleted, not changed.
     const kind = mapsEntryTag(e);
-    const tag = kind === "noMap" ? t("mapsNoMap") : kind === "oldClass" ? t("mapsOldClass") : kind === "noLayout" ? t("mapsNoLayout") : null;
+    const tag = kind === "noMap" ? t("mapsNoMap") : kind === "oldClass" ? t("mapsOldClass") : kind === "oldSetter" ? t("mapsOldSetter") : kind === "noLayout" ? t("mapsNoLayout") : null;
     return (
       <button
         type="button"
@@ -77,13 +93,16 @@ export function MapsList(p: {
       className="w-56 shrink-0 min-h-0 flex flex-col border-r border-slate-200 bg-white text-xs"
     >
       <div className="flex-1 min-h-0 overflow-y-auto py-1">
-        {p.groups.map((g) => (
+        {p.groups.filter((g) => g.id !== "setter" || setterGroupListed(g.entries.length, p.setter?.tools ?? null)).map((g) => (
           <section key={g.id} data-testid={`editor-maps-group-${g.id}`} className="px-1 pb-1.5">
             <h3 id={`${MAPS_LIST_ID}-${g.id}`} className="px-2 pt-1.5 pb-0.5 text-[10px] font-semibold uppercase tracking-wide text-slate-400">{t(`mapsGroup_${g.id}`)}</h3>
-            <ul aria-labelledby={`${MAPS_LIST_ID}-${g.id}`}>
+            {g.id === "setter" && p.setter?.tools && p.setter.header}
+            {/* No list without an entry (the Setter maps group before the first Generate): an empty one is announced as a list of nothing. */}
+            {g.entries.length > 0 && <ul aria-labelledby={`${MAPS_LIST_ID}-${g.id}`}>
               {g.entries.map((e) => (
                 <li key={e.key}>
                   {entry(e, false)}
+                  {g.id === "setter" && e.key === p.shownKey && p.setter?.controls}
                   {e.children.length > 0 && (
                     <ul>
                       {e.children.map((c) => <li key={c.key}>{entry(c, true)}</li>)}
@@ -91,7 +110,7 @@ export function MapsList(p: {
                   )}
                 </li>
               ))}
-            </ul>
+            </ul>}
           </section>
         ))}
       </div>

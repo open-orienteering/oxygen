@@ -64,7 +64,7 @@ from the runners on that variant and the vacancies spread over the variants
 with the fewest. No map upload is needed. See
 [course-print.md](../course-print.md) §6.4.
 
-**Setter maps and new controls.** If you add a control after the setter maps were made, the setter maps do not hold it: Layout mode's *Setter maps* section (and Field mode) warns that it is on no setter map, and *Export ▾ → Setter maps* refuses to print until it is. **Add to nearest setter map** puts each such control on the nearest setter's map; the map windows stay as they were until you press *Recalculate*.
+**Setter maps and new controls.** If you add a control after the setter maps were made, the setter maps do not hold it: Layout mode's Maps list, under *Setter maps*, (and Field mode) warns that it is on no setter map, and *Export ▾ → Setter maps* refuses to print until it is. **Add to nearest setter map**, beside the warning in the Maps list, puts each such control on the nearest setter's map; the map windows stay as they were until you press *Recalculate*.
 
 **A graphic that hides a control.** A picture attached to a control with *hide the control's circle* or *number* replaces them on paper. If that picture cannot be loaded when printing (it was deleted, or belongs to another event), the print stops with a message naming the picture and the control instead of printing the control bare; restore the picture or untick the hide options. A missing logo only gives a warning in the log.
 

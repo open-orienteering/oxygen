@@ -20,7 +20,7 @@ import { useTranslation } from "react-i18next";
 import { displayCode } from "@oxygen/shared";
 import { trpc } from "../../../lib/trpc";
 import { NUDGE_FINE_MM, fieldRows, metreStepMm, nudge, type FieldRow, type NudgeDir } from "../../../lib/editor/field";
-import { allSetterSheets, setterRowInputs } from "../../../lib/editor/setter-maps";
+import { setterSheetsOf, setterRowInputs } from "../../../lib/editor/setter-maps";
 import type { EditorMode, EditorView } from "../../../lib/editor/state";
 import { AREA_CHOICES, type AreaChoice } from "../tools/rail";
 import { CHANGED_ELSEWHERE } from "../../../lib/offline/control-outbox";
@@ -65,7 +65,8 @@ export function FieldSection({ rows, selectedControlId, onSelectRow, onCheck, ca
   const controls = trpc.control.list.useQuery();
   const coords = trpc.course.controlCoordinates.useQuery(undefined, { staleTime: Number.POSITIVE_INFINITY });
   const [setterSeq, setSetterSeq] = useState<number | null>(null);
-  const setters = useMemo(() => allSetterSheets(maps.data ?? []), [maps.data]);
+  // The event's setter maps only (K11): an old setter map of one course is not offered.
+  const setters = useMemo(() => setterSheetsOf(maps.data ?? []), [maps.data]);
   const picked = setters.find((s) => s.seq === setterSeq) ?? null;
   const setterRows = useMemo(() => {
     if (!picked?.setter) return null;

@@ -38,6 +38,7 @@ import { z } from "zod";
 import { Prisma } from "../generated/prisma/client.js";
 import { getBaseMapInfoOrNull } from "../course-maps/map-source.js";
 import { anchorFor, layoutOnPage, newMapPageFor, setterUnassigned } from "../course-maps/auto-sheets.js";
+import { frozenRow } from "../course-maps/frozen-row.js";
 import { carriesShowNames, readRowLayoutOrWhy, writeFlatLayout } from "../course-maps/flatten.js";
 import { readEventOverprint } from "../course-maps/overprint.js";
 import { displayCode, publicControlId } from "../control-id.js";
@@ -314,14 +315,6 @@ function notFound(): never {
   throw new TRPCError({ code: "NOT_FOUND", message: "Course map not found" });
 }
 
-/**
- * An old class row (`class_id` set) is frozen (slice K, K14; docs/course-layout.md §6 "Old class rows"): it is
- * listed, printed and deletable, and no write changes it. Checked under the row lock, before the version token.
- */
-export function frozenRow(): TRPCError {
-  return new TRPCError({ code: "PRECONDITION_FAILED", message: "This is an old class layout: it can be printed or deleted, not changed" });
-}
-
 export const courseMapRouter = router({
   // The sheets and the shared page objects in one snapshot (`inOneSnapshot`): a share or an unshare committing
   // meanwhile is not read half done.
@@ -372,8 +365,8 @@ export const courseMapRouter = router({
     });
 
     const parsed = rows.map(parseMap);
-    // CRS-002: per scope (course uuid, null = event) the controls no setter map holds.
-    const missingByScope = new Map((await setterUnassigned(ctx.db, ctx.event.id)).map((u) => [u.courseUuid, u.sites.map((s) => publicControlId(s))]));
+    // CRS-002: the controls none of the event's setter maps holds. An old setter map of one course reports nothing (K11).
+    const unassigned = (await setterUnassigned(ctx.db, ctx.event.id)).map((s) => publicControlId(s));
     const windowsByCourse = new Map<string, MapWindow[]>();
     const seqById = new Map(controlsForAll.map((c) => [c.id, publicControlId(c)]));
     const windowsKey = (row: { kind: string; seq: number; courseId: string | null; classId: string | null }) =>
@@ -460,7 +453,7 @@ export const courseMapRouter = router({
             })
           : row.validation;
       const resolved = "resolved" in row ? row.resolved : null;
-      const missing = row.kind === "setter" ? missingByScope.get(row.courseId) ?? [] : [];
+      const missing = row.kind === "setter" && row.courseId === null ? unassigned : [];
       const validation =
         missing.length > 0
           ? {
@@ -484,7 +477,7 @@ export const courseMapRouter = router({
         sectionIndex: row.sectionIndex,
         version: row.version,
         class: row.class ? { seq: row.class.seq, name: row.class.name } : null,
-        setter: setterOf(row, "controls" in row ? row.controls : [], seqById, missingByScope.get(row.courseId) ?? []),
+        setter: setterOf(row, "controls" in row ? row.controls : [], seqById, missing),
         course: row.course
           ? {
               seq: row.course.seq,
@@ -590,7 +583,7 @@ export const courseMapRouter = router({
               courseSeq: row.course?.seq ?? null,
               classSeq: row.class?.seq ?? null,
               sectionIndex: row.sectionIndex,
-              setter: setterOf(row, resolved.layout.controls, new Map(allControls.map((c) => [c.id, publicControlId(c)])), row.kind === "setter" ? ((await setterUnassigned(ctx.db, ctx.event.id, { courseUuid: row.courseId }))[0]?.sites.map((s) => publicControlId(s)) ?? []) : []),
+              setter: setterOf(row, resolved.layout.controls, new Map(allControls.map((c) => [c.id, publicControlId(c)])), row.kind === "setter" && row.courseId === null ? (await setterUnassigned(ctx.db, ctx.event.id)).map((s) => publicControlId(s)) : []),
               version: parsed.version,
               windowCenter: parsed.windowCenter,
               overrides: parsed.overrides,
@@ -789,7 +782,7 @@ export const courseMapRouter = router({
           SELECT "version" FROM "oxygen"."course_maps" WHERE "id" = ${existing.id}::uuid FOR UPDATE`;
         const now = rows[0]?.version;
         const current = await tx.courseMap.findUniqueOrThrow({ where: { id: existing.id } });
-        if (isFrozenMapRow(current)) throw frozenRow();
+        if (isFrozenMapRow(current)) throw frozenRow(current);
         if (baseVersion !== undefined && now !== undefined && now !== BigInt(baseVersion)) {
           throw versionConflict({ kind: "sheet", id: existing.seq, version: now.toString(), current: parseMap(current), differing: null });
         }
@@ -878,7 +871,7 @@ export const courseMapRouter = router({
         // The row as it is under the lock: its form (flat or legacy) decides what this write may do.
         const current = await tx.courseMap.findUniqueOrThrow({ where: { id: map.id }, include: { template: { select: { settings: true } } } });
         const { template, ...row } = current;
-        if (isFrozenMapRow(row)) throw frozenRow();
+        if (isFrozenMapRow(row)) throw frozenRow(row);
         const conflict = () => versionConflict({ kind: "sheet", id: map.seq, version: (now ?? row.version).toString(), current: parseMap(row), differing: null });
         if (input.baseVersion !== undefined && now !== undefined && now !== BigInt(input.baseVersion)) throw conflict();
         const overrides = courseMapOverridesSchema.parse(row.overrides);
@@ -945,7 +938,7 @@ export const courseMapRouter = router({
         const rows = await tx.$queryRaw<{ version: bigint }[]>`
           SELECT "version" FROM "oxygen"."course_maps" WHERE "id" = ${map.id}::uuid FOR UPDATE`;
         const row = await tx.courseMap.findUniqueOrThrow({ where: { id: map.id }, include: { template: true, course: { select: { name: true } } } });
-        if (isFrozenMapRow(row)) throw frozenRow();
+        if (isFrozenMapRow(row)) throw frozenRow(row);
         if (row.kind !== "course" || !row.courseId) throw new TRPCError({ code: "BAD_REQUEST", message: "Only a course's map takes a second layout" });
         const now = rows[0]?.version ?? row.version;
         if (input.baseVersion !== undefined && now !== BigInt(input.baseVersion)) {
@@ -1002,7 +995,7 @@ export const courseMapRouter = router({
         const rows = await tx.$queryRaw<{ version: bigint }[]>`
           SELECT "version" FROM "oxygen"."course_maps" WHERE "id" = ${map.id}::uuid FOR UPDATE`;
         const row = await tx.courseMap.findUniqueOrThrow({ where: { id: map.id }, include: { template: true } });
-        if (isFrozenMapRow(row)) throw frozenRow();
+        if (isFrozenMapRow(row)) throw frozenRow(row);
         const now = rows[0]?.version ?? row.version;
         if (input.baseVersion !== undefined && now !== BigInt(input.baseVersion)) {
           const { template: _t, ...plain } = row;
@@ -1047,7 +1040,7 @@ export const courseMapRouter = router({
           course: input.courseId === null ? null : { seq: input.courseId },
           seq: { in: input.mapIds },
         },
-        select: { id: true, seq: true, classId: true },
+        select: { id: true, seq: true, kind: true, courseId: true, classId: true },
       });
       if (maps.length !== new Set(input.mapIds).size) {
         throw new TRPCError({
@@ -1055,8 +1048,9 @@ export const courseMapRouter = router({
           message: "Map order contains an unknown map",
         });
       }
-      // An old class row keeps its place too (K14, course-layout.md §6 "Old class rows").
-      if (maps.some(isFrozenMapRow)) throw frozenRow();
+      // A frozen row keeps its place too (K14, course-layout.md §6 "Old class rows"; K11, §8).
+      const frozen = maps.find(isFrozenMapRow);
+      if (frozen) throw frozenRow(frozen);
       await ctx.db.$transaction(
         input.mapIds.map((seq, sortOrder) =>
           ctx.db.courseMap.update({

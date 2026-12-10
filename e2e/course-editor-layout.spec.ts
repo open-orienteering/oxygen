@@ -9,11 +9,12 @@
 
 import { readFile } from "node:fs/promises";
 import { PNG } from "pngjs";
-import { expect, test, type Locator, type Page } from "@playwright/test";
+import { expect, test, type Locator, type Page, type Response } from "@playwright/test";
 import { reseed } from "./helpers/reseed";
 import { analysePdf, canvasColourAt, cleanup, clickMap, drag, dragHold, editorReady, geometryOf, inkIn, nameIdOf, openEditor, ownObjectsOf, pageToPaperOf, paperToPageOf, printed, probeTemplate, toPage, toPaper, trpcCall, viewCentre, viewSettled, statsRow, type Frame } from "./helpers/editor";
 import { migrateLegacySheetObjects } from "./helpers/legacy-objects";
 import { clearSheetTemplate, markOldClassRow } from "./helpers/old-class-row";
+import { insertOldSetterRow } from "./helpers/old-setter-row";
 import { refuseAsOfflineBox, trpcProcedures, waitForTrpc } from "./helpers/trpc";
 import { type Pt, desktopOnly, courseIdByName, entry, entryOfSheet, listRows, rootCourses } from "./helpers/course-editor-spec";
 import { insertTemplate, insertLegacySheet, dropTemplate } from "./helpers/legacy-map";
@@ -1135,61 +1136,127 @@ test.describe("F11: description sheets (docs/course-print.md §6.4)", () => {
   });
 });
 
-// F10 (docs/course-layout.md §8): Layout mode's Setter maps section, Move to next setter, Recalculate, Export ▾ Setter
-// maps. Its own describe at the end of the file, so the parallel rows' edits above merge cleanly.
+// F10, K11 (docs/course-layout.md §8 "In the Maps list"): the Maps list's Setter maps group makes setter maps for the
+// whole event; Move to next setter, Recalculate, Export ▾ Setter maps. Its own describe at the end of the file, so
+// the parallel rows' edits above merge cleanly.
 test.describe("F10: setter maps (docs/course-layout.md §8)", () => {
   desktopOnly();
 
   type Listed = { seq: number; kind: string; courseId: number | null; windowCenter: Pt | null; template: { autoKey: string | null } | null; setter: { index: number; controls: number[] } | null };
   const setterSheets = async () =>
     (await trpcCall<Listed[]>("courseMap.list", undefined, false)).filter((s) => s.kind === "setter" && s.courseId === null).sort((a, b) => a.setter!.index - b.setter!.index);
+  /** What a call sent: its input, by its place in the batch. */
+  const inputOf = (resp: Response, procedure: string): unknown => {
+    const body = resp.request().postDataJSON() as Record<string, unknown>;
+    return body[String(trpcProcedures(resp.url()).indexOf(procedure))];
+  };
 
   test.afterEach(async () => {
     for (const s of await setterSheets()) await trpcCall("courseMap.delete", { id: s.seq });
   });
 
-  test("Setter maps 2 on All controls: two maps in the Maps list, a control moved to the next setter and back, Recalculate, two pages", async ({ page }) => {
+  test("the Maps list's Setter maps group, with a course's map shown: Generate 2 for the whole event, the shown setter map's controls behind a disclosure, a control moved to the next setter and back, Recalculate, Regenerate asks, two pages", async ({ page }) => {
     await openEditor(page);
-    // Layout entered from view All controls opens the list's All controls (K1): the section's scope is the event.
-    await page.getByTestId("editor-view-all").click();
-    await page.getByTestId("editor-mode-layout").click();
-    await expect(page.locator('[data-testid="editor-maps-entry"][data-key="all-controls"]')).toHaveAttribute("aria-current", "true", { timeout: 30_000 });
-    await expect(page.getByTestId("editor-layout-setter")).toBeVisible({ timeout: 30_000 });
-    await expect(page.getByTestId("editor-layout-setter-scope")).toHaveText(/event/i);
+    for (const s of await setterSheets()) await trpcCall("courseMap.delete", { id: s.seq });
+    // A course's own map is shown: setter maps are the event's, whatever map that is (until K11 this made the
+    // course's setter maps).
+    const [a] = await rootCourses();
+    if (!(await listRows()).some((r) => r.kind === "course" && r.courseId === a.id)) await trpcCall("layout.autoSheets", { courseId: a.id });
+    await page.goto(`/${nameIdOf(page)}/course-editor?course=${a.id}&mode=layout`);
+    await editorReady(page);
+    const courseEntry = entry(page, `course:${a.id}`);
+    await expect(courseEntry).toHaveAttribute("aria-current", "true", { timeout: 30_000 });
+    let dialogs = 0;
+    page.on("dialog", (d) => { dialogs += 1; void d.accept(); });
 
-    await page.getByTestId("editor-layout-setter-groups").fill("2");
-    page.once("dialog", (d) => void d.accept());
+    // The group is there without a setter map: it is where they are made. The panel has no Setter maps section.
+    const group = page.getByTestId("editor-maps-group-setter");
+    const rows = group.getByTestId("editor-maps-entry");
+    await expect(group).toBeVisible();
+    await expect(rows).toHaveCount(0);
+    await expect(page.getByTestId("editor-layout-panel").getByTestId("editor-layout-setter-generate")).toHaveCount(0);
+    for (const gone of ["editor-layout-setter", "editor-layout-setter-scope", "editor-layout-setter-count", "editor-layout-setter-none"]) await expect(page.getByTestId(gone), gone).toHaveCount(0);
+
+    // The number field keeps its own keys: an arrow steps the number and moves no entry; Enter picks nothing.
+    const field = group.getByTestId("editor-layout-setter-groups");
+    const generate = group.getByTestId("editor-layout-setter-generate");
+    await expect(field).toHaveValue("2");
+    await expect(generate).toHaveText("Generate");
+    await field.focus();
+    await page.keyboard.press("ArrowUp");
+    await expect(field).toHaveValue("3");
+    await expect(field).toBeFocused();
+    await page.keyboard.press("ArrowDown");
+    await page.keyboard.press("Enter");
+    await expect(field).toHaveValue("2");
+    await expect(courseEntry).toHaveAttribute("aria-current", "true");
+
+    // Held while the template gallery is open, as the page's other writes are.
+    await page.getByTestId("editor-layout-load-template").click();
+    await expect(generate).toBeDisabled();
+    await expect(field).toBeDisabled();
+    await page.getByTestId("editor-layout-templates-close").click();
+    await expect(generate).toBeEnabled();
+
+    // Generate: one call that names no course, no question the first time, the first new map opens. By a held
+    // Enter: the key's repeats press nothing, so one call goes out.
+    let generates = 0;
+    page.on("request", (r) => { generates += trpcProcedures(r.url()).filter((p) => p === "layout.setterMaps").length; });
     const generated = waitForTrpc(page, "layout.setterMaps");
-    await page.getByTestId("editor-layout-setter-generate").click();
-    await generated;
-    // K1: the setter maps are entries of the Maps list (its Setter maps group), the section only counts them.
-    const rows = page.getByTestId("editor-maps-group-setter").getByTestId("editor-maps-entry");
+    await generate.focus();
+    await page.keyboard.down("Enter");
+    await page.keyboard.down("Enter");
+    await page.keyboard.down("Enter");
+    await page.keyboard.up("Enter");
+    expect(inputOf(await generated, "layout.setterMaps")).toEqual({ groups: 2 });
     await expect(rows).toHaveCount(2, { timeout: 30_000 });
-    await expect(page.getByTestId("editor-layout-setter-count")).toHaveAttribute("data-count", "2");
-    await expect(page.getByTestId("editor-layout-setter-row")).toHaveCount(0);
+    expect(dialogs).toBe(0);
+    expect(generates).toBe(1);
     const [s1, s2] = await setterSheets();
+    expect((await listRows()).filter((r) => r.kind === "setter").map((r) => r.courseId)).toEqual([null, null]);
     await expect(rows.nth(0)).toHaveAttribute("data-sheet", String(s1.seq));
     await expect(rows.nth(0)).toHaveText("Setter 1");
     expect(s1.setter!.controls.length + s2.setter!.controls.length).toBeGreaterThan(2);
     for (const s of [s1, s2]) expect(s.template?.autoKey).toMatch(/^A4-(portrait|landscape)-(4000|5000|7500|10000|15000)$/);
-    // The first opens: the list, the inspector and the top bar name the same map.
+    // The first opens: the list, the inspector and the top bar name the same map. An event's setter map has the
+    // five sections and Show names in Paper.
     const scope = page.getByTestId("editor-layout-scope");
     await expect(scope).toHaveAttribute("data-sheet", String(s1.seq), { timeout: 30_000 });
     await expect(rows.nth(0)).toHaveAttribute("aria-current", "true");
     await expect(page.getByTestId("editor-map-name")).toHaveText("Setter 1");
+    await expect(generate).toHaveText("Regenerate");
+    await expect(page.getByTestId("editor-layout-sheet").getByTestId("editor-layout-control-names")).toHaveCount(1);
 
-    // Setter 2: its controls; Move to next setter wraps to setter 1; undo moves it back.
+    // Its controls are under its entry, behind one disclosure that is closed at first.
+    const controls = group.getByTestId("editor-layout-setter-controls");
+    await expect(controls).toHaveAttribute("data-sheet", String(s1.seq));
+    await expect(controls).toHaveAttribute("data-open", "false");
+    await expect(page.getByTestId("editor-layout-setter-control")).toHaveCount(0);
+    const toggle = controls.getByTestId("editor-layout-setter-controls-toggle");
+    await expect(toggle).toHaveAttribute("aria-expanded", "false");
+    // It names the list it opens only while there is one.
+    expect(await toggle.getAttribute("aria-controls")).toBeNull();
+    await toggle.click();
+    await expect(controls.getByTestId("editor-layout-setter-control")).toHaveCount(s1.setter!.controls.length);
+    await expect(controls.locator(`#${await toggle.getAttribute("aria-controls")}`)).toHaveCount(1);
+
+    // Setter 2: its controls, the disclosure still open; Move to next setter wraps to setter 1; undo moves it back.
     await rows.nth(1).click();
     await expect(scope).toHaveAttribute("data-sheet", String(s2.seq), { timeout: 30_000 });
-    const control = page.getByTestId("editor-layout-setter-control").first();
+    await expect(controls).toHaveAttribute("data-sheet", String(s2.seq));
+    await expect(controls).toHaveAttribute("data-open", "true");
+    const control = controls.getByTestId("editor-layout-setter-control").first();
     await expect(control).toBeVisible();
     const id = Number(await control.getAttribute("data-control-id"));
+    // By the keyboard: the pressed button leaves with its control, and the disclosure takes the focus.
     const moved = waitForTrpc(page, "layout.moveToSetter");
-    await control.getByTestId("editor-layout-setter-move").click();
+    await control.getByTestId("editor-layout-setter-move").focus();
+    await page.keyboard.press("Enter");
     await moved;
     await expect.poll(async () => (await setterSheets())[0].setter!.controls.includes(id), { timeout: 15000 }).toBe(true);
     expect((await setterSheets())[1].setter!.controls).not.toContain(id);
     await expect(page.locator(`[data-testid="editor-layout-setter-control"][data-control-id="${id}"]`)).toHaveCount(0, { timeout: 15000 });
+    await expect(toggle).toBeFocused();
     const back = waitForTrpc(page, "layout.moveToSetter");
     await page.getByTestId("editor-undo").click();
     await back;
@@ -1208,6 +1275,15 @@ test.describe("F10: setter maps (docs/course-layout.md §8)", () => {
     const pdf = await analysePdf(await readFile((await download.path())!));
     expect(pdf.pages).toBe(2);
     expect([...pdf.sizeMm].sort((a, b) => a - b)).toEqual([210, 297]);
+
+    // Regenerate replaces them, after a question.
+    const again = waitForTrpc(page, "layout.setterMaps");
+    await generate.click();
+    await again;
+    expect(dialogs).toBe(1);
+    await expect.poll(async () => (await setterSheets()).map((s) => s.seq).some((seq) => seq === s1.seq || seq === s2.seq), { timeout: 15_000 }).toBe(false);
+    await expect(rows).toHaveCount(2);
+    await expect(rows.nth(0)).toHaveAttribute("aria-current", "true", { timeout: 30_000 });
   });
 
   test("Show names on a setter sheet (course-layout.md §8): the sheet's checkbox labels \"<code> - <name>\", is stored on the sheet and kept by Generate", async ({ page }) => {
@@ -1255,22 +1331,29 @@ test.describe("F10: setter maps (docs/course-layout.md §8)", () => {
     }
   });
 
-  // CRS-002: a control placed after Generate is in no setter map; the section says so and one click adds it.
-  test("a control added after generation is flagged and added to the nearest setter map", async ({ page }) => {
+  // CRS-002: a control placed after Generate is in no setter map; the Maps list's group says so, whatever map is
+  // shown, and one click adds it.
+  test("a control added after generation is flagged in the Maps list and added to the nearest setter map", async ({ page }) => {
     await trpcCall("layout.setterMaps", { groups: 2 });
     const before = (await setterSheets()).reduce((n, s) => n + s.setter!.controls.length, 0);
     const added = await trpcCall<{ id: number }>("control.create", { codes: "977", xpos: 40, ypos: 30 });
     try {
       await openEditor(page);
-      await page.getByTestId("editor-view-all").click();
-      await page.getByTestId("editor-mode-layout").click();
-      const warning = page.getByTestId("editor-layout-setter-unassigned");
+      // A course's map is shown, not a setter map: the warning is the event's.
+      const [a] = await rootCourses();
+      await page.goto(`/${nameIdOf(page)}/course-editor?course=${a.id}&mode=layout`);
+      await editorReady(page);
+      await expect(entry(page, `course:${a.id}`)).toHaveAttribute("aria-current", "true", { timeout: 30_000 });
+      const warning = page.getByTestId("editor-maps-group-setter").getByTestId("editor-layout-setter-unassigned");
       await expect(warning).toBeVisible({ timeout: 30_000 });
       await expect(warning).toContainText("977");
+      // By the keyboard: the warning leaves with its button, and Generate takes the focus.
       const adopted = waitForTrpc(page, "layout.adoptToSetters");
-      await page.getByTestId("editor-layout-setter-adopt").click();
-      await adopted;
+      await page.getByTestId("editor-layout-setter-adopt").focus();
+      await page.keyboard.press("Enter");
+      expect(inputOf(await adopted, "layout.adoptToSetters")).toEqual({});
       await expect(warning).toHaveCount(0, { timeout: 15_000 });
+      await expect(page.getByTestId("editor-layout-setter-generate")).toBeFocused();
       const after = await setterSheets();
       expect(after.reduce((n, s) => n + s.setter!.controls.length, 0)).toBe(before + 1);
       expect(after.some((s) => s.setter!.controls.includes(added.id))).toBe(true);
@@ -1515,7 +1598,8 @@ test.describe("K1: the Maps list", () => {
     let bare: number | null = null;
     try {
       const second = await f.sheet({ kind: "course", courseId: f.a.id, name: "K1 second" });
-      await trpcCall("layout.setterMaps", { courseId: f.b.id, groups: 1 });
+      // An old setter map of one course (K11): nothing makes one any more, so the row is written.
+      await insertOldSetterRow(nameId, f.setters[0].seq, f.b.id);
       // An older map without a template: no procedure makes one (K7b), so the row is written.
       bare = (await insertLegacySheet({ courseId: bareCourse.id, templateId: null })).seq;
 
@@ -1754,8 +1838,9 @@ test.describe("K2: a setter or all-controls map draws what prints", () => {
       await page.getByTestId("editor-mode-layout").click();
       await shown(page, f.setters[0].seq);
 
-      // A course's setter map prints no course either: its group by code, no legs, no sequence numbers.
-      await trpcCall("layout.setterMaps", { courseId: f.a.id, groups: 1 });
+      // An old setter map of one course (K11; written, since nothing makes one) prints no course either: its
+      // group by code, no legs, no sequence numbers.
+      await insertOldSetterRow(nameId, f.setters[0].seq, f.a.id);
       const own = (await listRows()).find((r) => r.kind === "setter" && r.courseId === f.a.id)!;
       await page.goto(`/${nameId}/course-editor?course=${f.a.id}&mode=layout&sheet=${own.seq}`);
       await editorReady(page);
@@ -1974,8 +2059,10 @@ test.describe("K3: docked rail and panel", () => {
       await page.goto(`/${nameId}/course-editor?course=${shown.id}&mode=layout`);
       await editorReady(page);
       await expect(page.getByTestId("editor-layout-scope")).toHaveAttribute("data-scope", "sheet", { timeout: 30_000 });
-      // A course's map: the five (Template the second, K9a), then Setter maps. No Classes section, also for a course with classes (K14).
-      await expect.poll(() => sections(page)).toEqual([FOUR[0], TEMPLATE, ...FOUR.slice(1), "editor-layout-setter"]);
+      // A course's map: the five (Template the second, K9a) and no sixth: Setter maps is the Maps list's group
+      // (K11). No Classes section, also for a course with classes (K14).
+      await expect.poll(() => sections(page)).toEqual([FOUR[0], TEMPLATE, ...FOUR.slice(1)]);
+      await expect(page.getByTestId("editor-layout-setter")).toHaveCount(0);
       await expect(page.getByTestId("editor-layout-classes")).toHaveCount(0);
       await expectIn(page, TEMPLATE, ["editor-layout-load-template"]);
       for (const [id, text] of [[FOUR[0], "Paper"], [TEMPLATE, "Template"], [FOUR[1], "Control description"], [FOUR[2], "Selection"], [FOUR[3], "On this page"]] as const) {
@@ -2333,6 +2420,121 @@ test.describe("K14: old class rows (docs/course-layout.md §6)", () => {
       await expect(entryOfSheet(page, old)).toHaveCount(0);
       await expect(entry(page, `course:${course.id}`)).toHaveAttribute("aria-current", "true");
       await expect(page.getByTestId("editor-layout-sheet-name")).toHaveCount(1);
+    } finally {
+      await f.drop();
+    }
+  });
+});
+
+// K11 (docs/course-layout.md §8 "Old setter maps of one course", §2 "An old setter map of one course"): a setter map
+// made for one course before setter maps became the event's only. Nothing makes one any more, so the rows are written.
+test.describe("K11: an old setter map of one course (docs/course-layout.md §8)", () => {
+  desktopOnly();
+
+  /** The writes a page could ask for on a map. */
+  const WRITES = /^(courseMap\.(saveLayout|update|create|reorder|addLayout|useEventSizes)|pageObject\.(create|update|remove|share|unshare|moveToPaper)|layout\.(recalculateSheet|moveToSetter|loadTemplate|setterMaps|adoptToSetters))$/;
+
+  test("tagged in the Setter maps group after the event's, shown read-only with Paper alone, no controls under its entry, prints, and is deleted; one without a template can only be deleted", async ({ page }) => {
+    await openEditor(page);
+    const nameId = nameIdOf(page);
+    const f = await fixture();
+    try {
+      const old = await insertOldSetterRow(nameId, f.setters[0].seq, f.a.id);
+      // An older one (read from its template) whose template is gone: nothing to show or print.
+      const bare = await insertOldSetterRow(nameId, f.setters[1].seq, f.a.id, { legacy: true, name: `${f.a.name} · Setter 2` });
+      await clearSheetTemplate(nameId, bare.seq);
+      const stored = async () => JSON.stringify(await trpcCall("courseMap.get", { seq: old.seq }, false));
+      const before = await stored();
+      const writes: string[] = [];
+      page.on("request", (r) => { if (r.method() === "POST") writes.push(...trpcProcedures(r.url()).filter((name) => WRITES.test(name))); });
+      await page.goto(`/${nameId}/course-editor?course=${f.a.id}&mode=layout&sheet=${old.seq}`);
+      await editorReady(page);
+      const scope = page.getByTestId("editor-layout-scope");
+      await expect(scope).toHaveAttribute("data-sheet", String(old.seq), { timeout: 30_000 });
+      await expect(scope).toHaveAttribute("data-frozen", "true");
+
+      // The list: the event's two first, in the list's own words; then the old ones under their stored names, tagged.
+      const group = page.getByTestId("editor-maps-group-setter");
+      const rows = group.getByTestId("editor-maps-entry");
+      await expect(rows).toHaveCount(4);
+      await expect(rows.nth(0)).toHaveText("Setter 1");
+      await expect(rows.nth(1)).toHaveText("Setter 2");
+      for (const i of [0, 1]) {
+        await expect(rows.nth(i).getByTestId("editor-maps-entry-tag")).toHaveCount(0);
+        await expect(rows.nth(i)).not.toHaveAttribute("data-frozen", "true");
+      }
+      const row = entryOfSheet(page, old.seq);
+      await expect(row).toHaveAttribute("aria-current", "true");
+      await expect(row).toHaveAttribute("data-kind", "setter");
+      await expect(row).toHaveAttribute("data-frozen", "true");
+      await expect(row).toContainText(old.name);
+      await expect(row.getByTestId("editor-maps-entry-tag")).toHaveText("old setter map");
+      await expect(entryOfSheet(page, bare.seq).getByTestId("editor-maps-entry-tag")).toHaveText("old setter map");
+      await expect(page.getByTestId("editor-map-name")).toHaveText(old.name);
+      // No controls and no Move under its entry; Generate above is the event's and stays.
+      await expect(group.getByTestId("editor-layout-setter-controls")).toHaveCount(0);
+      await expect(group.getByTestId("editor-layout-setter-generate")).toBeEnabled();
+      await expect(group.getByTestId("editor-layout-setter-unassigned")).toHaveCount(0);
+
+      // The panel: Paper alone, saying what the row is; the reason behind the info button.
+      const sections = await page.getByTestId("editor-layout-panel").getByTestId("editor-inspector")
+        .evaluate((el) => [...el.querySelectorAll("section[data-testid]")].filter((x) => !x.parentElement?.closest("section")).map((x) => x.getAttribute("data-testid")));
+      expect(sections).toEqual(["editor-layout-sheet"]);
+      await expect(page.getByTestId("editor-layout-frozen")).toContainText("Old setter map of one course");
+      for (const id of ["editor-layout-sheet-name", "editor-layout-print-scale", "editor-layout-paper-size", "editor-layout-margin", "editor-layout-control-names", "editor-layout-recalculate",
+        "editor-layout-use-event-sizes", "editor-layout-template", "editor-layout-load-template", "editor-layout-template-use-all"]) {
+        await expect(page.getByTestId(id), id).toHaveCount(0);
+      }
+      await expect(page.getByTestId("editor-layout-sheet-info")).toHaveAttribute("aria-expanded", "false");
+      await page.getByTestId("editor-layout-sheet-info").click();
+      await expect(page.getByTestId("editor-layout-sheet-info-text")).toContainText("whole event");
+
+      // The rail and its keys are off; the page is drawn as it prints (its group, no legs) and nothing on it moves.
+      for (const key of ["V", "T", "I", "R", "P"]) await expect(page.getByTestId(`editor-layout-tool-${key}`)).toBeDisabled();
+      await expect(page.getByTestId("editor-snapping")).toBeDisabled();
+      await page.keyboard.press("t");
+      await expect(page.getByTestId("editor-layout-tool-T")).toHaveAttribute("aria-pressed", "false");
+      const paper = await pageToPaperOf(page, { x: 8, y: 8, width: 194, height: 281 });
+      const at = await toPage(page, paper({ x: 60, y: 120 }));
+      await clickMap(page, at);
+      await drag(page, at, { x: at.x + 60, y: at.y + 40 });
+      await page.keyboard.press("Delete");
+      await page.keyboard.press("Control+d");
+      await viewSettled(page);
+      expect(writes).toEqual([]);
+      expect(await stored()).toBe(before);
+
+      // It prints: Export ▾ This sheet.
+      await page.getByTestId("editor-export").click();
+      const [download] = await Promise.all([page.waitForEvent("download"), page.getByTestId("editor-export-sheet").click()]);
+      expect((await analysePdf(await readFile((await download.path())!))).pages).toBe(1);
+
+      // The one without a template: named as what it is, not as a map without a layout; Delete alone.
+      await entryOfSheet(page, bare.seq).click();
+      await expect(entryOfSheet(page, bare.seq)).toHaveAttribute("aria-current", "true", { timeout: 30_000 });
+      await expect(page.getByTestId("editor-layout-frozen")).toContainText("without a template");
+      await expect(page.getByTestId("editor-layout-create-sheet")).toHaveCount(0);
+      await expect(page.getByTestId("editor-layout-tool-T")).toBeDisabled();
+      page.once("dialog", (d) => void d.accept());
+      const gone = waitForTrpc(page, "courseMap.delete");
+      await page.getByTestId("editor-layout-delete-sheet").click();
+      await gone;
+      await expect(entryOfSheet(page, bare.seq)).toHaveCount(0);
+      await expect(entry(page, `course:${f.a.id}`)).toHaveAttribute("aria-current", "true");
+
+      // Delete: the row goes and the course's own map is shown, editable as ever.
+      await row.click();
+      await expect(scope).toHaveAttribute("data-sheet", String(old.seq), { timeout: 30_000 });
+      page.once("dialog", (d) => void d.accept());
+      const deleted = waitForTrpc(page, "courseMap.delete");
+      await page.getByTestId("editor-layout-delete-sheet").click();
+      await deleted;
+      await expect(entryOfSheet(page, old.seq)).toHaveCount(0);
+      await expect(entry(page, `course:${f.a.id}`)).toHaveAttribute("aria-current", "true");
+      await expect(scope).not.toHaveAttribute("data-frozen", "true");
+      await expect(page.getByTestId("editor-layout-sheet-name")).toHaveCount(1);
+      await expect(rows).toHaveCount(2);
+      expect(writes).toEqual([]);
     } finally {
       await f.drop();
     }

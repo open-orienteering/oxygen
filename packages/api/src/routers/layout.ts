@@ -82,42 +82,36 @@ export const layoutRouter = router({
 
   /**
    * Setter maps (docs/course-layout.md §8; 08 §4.6, §6 `layout.setterMaps`):
-   * the scope's — the event's, or with `courseId` that course's — setter
-   * sheets replaced by `groups` sheets of geographically grouped controls,
-   * each with its own A4 layout fitted to its group (K7b). Regenerating replaces
-   * them (edits on the old ones are lost).
+   * the event's setter sheets replaced by `groups` sheets of geographically
+   * grouped controls, each with its own A4 layout fitted to its group (K7b).
+   * Regenerating replaces them (edits on the old ones are lost).
+   *
+   * Setter maps are the event's only (slice K, K11), and the input is strict:
+   * a call that names `courseId`, as callers did until K11, is BAD_REQUEST. An
+   * input that dropped the unknown key would replace the event's setter maps
+   * for a caller that asked for one course's.
    */
   setterMaps: coursesEditProcedure
-    .input(z.object({ courseId: z.number().int().positive().optional(), groups: z.number().int().min(1).max(MAX_SETTER_GROUPS) }))
-    .mutation(async ({ ctx, input }): Promise<SetterMapsResult> => {
-      const course =
-        input.courseId === undefined
-          ? null
-          : await ctx.db.course.findFirst({ where: { eventId: ctx.event.id, seq: input.courseId, removed: false }, select: { id: true } });
-      if (input.courseId !== undefined && !course) throw new TRPCError({ code: "NOT_FOUND", message: "Course not found" });
-      return ctx.db.$transaction((tx) => setterMaps(tx, ctx.event.id, { courseUuid: course?.id ?? null, groups: input.groups }), AUTO_SHEETS_TX);
-    }),
+    .input(z.object({ groups: z.number().int().min(1).max(MAX_SETTER_GROUPS) }).strict())
+    .mutation(({ ctx, input }): Promise<SetterMapsResult> =>
+      ctx.db.$transaction((tx) => setterMaps(tx, ctx.event.id, { groups: input.groups }), AUTO_SHEETS_TX),
+    ),
 
   /**
-   * *Add to nearest setter map* (CRS-002, §8 "Controls added after generation"): each of the scope's controls that is
-   * in no setter map joins the map whose group centroid is nearest. Windows stay until *Recalculate*.
+   * *Add to nearest setter map* (CRS-002, §8 "Controls added after generation"): each of the event's controls that is
+   * in no setter map joins the map whose group centroid is nearest. Windows stay until *Recalculate*. No course and
+   * a strict input, as `setterMaps` (K11).
    */
   adoptToSetters: coursesEditProcedure
-    .input(z.object({ courseId: z.number().int().positive().optional() }))
-    .mutation(async ({ ctx, input }): Promise<AdoptedSetters> => {
-      const course =
-        input.courseId === undefined
-          ? null
-          : await ctx.db.course.findFirst({ where: { eventId: ctx.event.id, seq: input.courseId, removed: false }, select: { id: true } });
-      if (input.courseId !== undefined && !course) throw new TRPCError({ code: "NOT_FOUND", message: "Course not found" });
-      return ctx.db.$transaction((tx) => adoptToSetters(tx, ctx.event.id, { courseUuid: course?.id ?? null }), AUTO_SHEETS_TX);
-    }),
+    .input(z.object({}).strict())
+    .mutation(({ ctx }): Promise<AdoptedSetters> => ctx.db.$transaction((tx) => adoptToSetters(tx, ctx.event.id), AUTO_SHEETS_TX)),
 
-  /** *Move to next setter* (§8): the control (public id) leaves its setter map of `sheet`'s scope for `sheet`; windows stay. */
+  /** *Move to next setter* (§8): the control (public id) leaves the event's setter map that holds it for `sheet`; windows stay. */
   moveToSetter: coursesEditProcedure
     .input(z.object({ controlId: z.number().int().positive(), sheet: z.number().int().positive() }))
     .mutation(async ({ ctx, input }) =>
-      ctx.db.$transaction((tx) => moveToSetter(tx, ctx.event.id, { controlId: input.controlId, sheetSeq: input.sheet })),
+      // The generator's time: a mover waits for a Generate that holds the event's setter lock.
+      ctx.db.$transaction((tx) => moveToSetter(tx, ctx.event.id, { controlId: input.controlId, sheetSeq: input.sheet }), AUTO_SHEETS_TX),
     ),
 
   /** *Recalculate* (§6, §8): an all-controls or setter sheet refitted — scale, orientation, centred window, the block's position. */

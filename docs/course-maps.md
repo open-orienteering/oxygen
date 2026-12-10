@@ -23,7 +23,9 @@ the same geometry.
 An all-controls sheet is a `course_maps` row with
 `kind = 'all_controls'` and no course. A partial unique index allows one such
 map per event. A setter map (F10, `course-layout.md` §8) is a row with
-`kind = 'setter'`, `course_id` NULL (the event's) or set (a course's), and
+`kind = 'setter'`, `course_id` NULL (setter maps are the event's only
+since K11; a row with a course is an old setter map of one course, frozen
+as an old class row is, `course-layout.md` §8), and
 its group in `props { setter, controlIds }`; migration
 `20261108150000_course_maps_setter_kind` relaxed the two CHECK
 constraints that held `kind` to `course` / `all_controls`.
@@ -517,7 +519,7 @@ Event-scoped tRPC routers:
   own layout on the template's page (`BAD_REQUEST` when the template
   makes no layout a row may store), re-points a course's older maps,
   and is `CONFLICT` as a whole when a named course has a map with its
-  own layout. It reads a course's maps only: a setter map made for the
+  own layout. It reads a course's maps only: an old setter map of the
   course is neither re-pointed nor a reason to refuse.
 - `mapTemplate.list` returns `autoKey`, `isExtra`, `version` and
   `sheetCount`
@@ -538,9 +540,12 @@ Event-scoped tRPC routers:
   their retired print overrides, their old class rows),
   `setClassOverride { classId, printScale?, sheetTemplateId? }` (retired
   in K14: `PRECONDITION_FAILED` for every input, nothing written)
-  (`course-layout.md` §5–§6); `setterMaps { courseId?, groups }`,
+  (`course-layout.md` §5–§6); `setterMaps { groups }` and `adoptToSetters {}`
+  (the event's only, strict inputs: a call naming `courseId` is
+  `BAD_REQUEST`, K11),
   `moveToSetter { controlId, sheet }`, `recalculateSheet { sheet }`
-  (F10, `course-layout.md` §6, §8)
+  (F10, `course-layout.md` §6, §8; the last two refuse an old setter map
+  of one course, as every `courseMap` write does)
 - `courseMap` — list with validation (each row with its `class`, a
   setter sheet's `setter { index, controls }`, the
   template's key, `resolved` — document and window — and `validation`;
@@ -618,7 +623,7 @@ token as a decimal string.
   page is its root's map) drop out of a stored scope on the wire and
   are unknown in an input (`loadPageScopeIds`).
 - `create` and `share` on a map that never draws shared objects (a
-  class's map, a setter map of one course) and on a legacy map without
+  class's map, an old setter map of one course) and on a legacy map without
   a template are `PRECONDITION_FAILED`; an unknown map or object is
   `NOT_FOUND`.
 - `create`, `share`, `unshare` and `moveToPaper` on a map whose stored

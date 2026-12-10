@@ -26,7 +26,7 @@
 
 import { useCallback, useEffect, useMemo, useRef, useState, type ReactNode } from "react";
 import { useTranslation } from "react-i18next";
-import { defaultMapAppearance, pageObjectInScope, paperKeyOf, validateCourseMap, type ClubTemplateItem, type CourseMapDocument, type CourseMapLayoutInput, type CourseMapObject, type PageObjectScope, type SharedPageObject } from "@oxygen/shared";
+import { defaultMapAppearance, isFrozenMapRow, pageObjectInScope, paperKeyOf, validateCourseMap, type ClubTemplateItem, type CourseMapDocument, type CourseMapLayoutInput, type CourseMapObject, type PageObjectScope, type SharedPageObject } from "@oxygen/shared";
 import { useQueryClient } from "@tanstack/react-query";
 import { getQueryKey } from "@trpc/react-query";
 import { trpc } from "../../../lib/trpc";
@@ -42,12 +42,13 @@ import { step as polygonStep } from "../tools/polygon";
 import { constrainDescription } from "../../../lib/map-layout-editor";
 import { useMediaQuery } from "../../../hooks/useMediaQuery";
 import { checkInbound, fetchIfIdle } from "../../../lib/editor/url";
-import { ALL_CONTROLS_KEY, canvasViewOf, entryOf, entryOfSheet, keptPick, mapsListOf, pickOf, setterScopeOfEntry, shownEntryOf, type MapsCourse, type MapsEntry, type MapsGroup, type MapsPick } from "../../../lib/editor/maps-list";
+import { ALL_CONTROLS_KEY, canvasViewOf, entryOf, entryOfSheet, keptPick, mapsListOf, pickOf, shownEntryOf, type MapsCourse, type MapsEntry, type MapsGroup, type MapsPick } from "../../../lib/editor/maps-list";
 import { LAYOUT_KEYS, layoutBinding, type LayoutChange, type LayoutGesture, type LayoutSelection, type LayoutTarget, type LayoutTool, type PlaceKind } from "../layout/bindings";
 import { LayoutInspector } from "../layout/LayoutInspector";
 import { GraphicsSection, LayoutRail } from "../layout/LayoutRail";
 import { NoSheetActions, SheetActions, UseEventSizes } from "../layout/SheetActions";
-import { SetterSection } from "../layout/SetterSection";
+import { SetterControls, SetterHeader } from "../layout/SetterSection";
+import { setterSheetsOf, setterToolsOf, type SetterTools } from "../../../lib/editor/setter-maps";
 import { useTemplateLoad } from "../layout/useTemplateLoad";
 import { useCapabilities } from "../../../context/CapabilitiesContext";
 import { NO_OVERLAY, canShare, drawnOn, leavesNoMap, movableToPaper, sharedListed, sharedShown, withAdded, withOffCourses, withPending, withRemoved, withReply, withoutPending, type ScopeMap, type SharedOverlay } from "../layout/shared";
@@ -102,6 +103,8 @@ export interface LayoutMode {
   open: (target: LayoutTarget | null) => void;
   /** The Maps list (K1): its groups, the shown entry (null with nothing shown), a pick. */
   maps: { groups: readonly MapsGroup[]; shown: MapsEntry | null; /** The lists have answered and nothing is waiting to be picked. */ ready: boolean; pick: (entry: MapsEntry) => void };
+  /** The Maps list's Setter maps group (K11, §8 "In the Maps list"): what goes under its heading and under the shown setter map's entry. */
+  setterParts: { tools: SetterTools | null; header: ReactNode; controls: ReactNode };
   /** Show *All controls* (an old `mode=layout&view=all` link; Layout entered from view All). */
   pickAllControls: () => void;
   /** Whether the shown map prints a course (`canvasViewOf`, K2): "all" for All controls and every setter map. */
@@ -179,8 +182,13 @@ export function useLayoutMode(a: LayoutModeArgs): LayoutMode {
   const key = input ? JSON.stringify(input) : "";
   const query = trpc.courseMap.resolveSheet.useQuery(input ?? { seq: 1 }, { enabled: a.enabled && !!input });
   const data: EditorSheet | null = input && query.data?.sheet ? query.data : null;
-  /** An old class row (K14, docs/course-layout.md §6 "Old class rows"): shown, printed and deleted, never changed. */
-  const frozen = data ? data.sheet?.classSeq != null : shownEntry?.frozen === true;
+  /**
+   * A frozen row (`isFrozenMapRow`): an old class row (K14, docs/course-layout.md §6 "Old class rows") or an old
+   * setter map of one course (K11, §8). Shown, printed and deleted, never changed.
+   */
+  const frozen = data?.sheet
+    ? isFrozenMapRow({ kind: data.sheet.kind, courseId: data.sheet.courseSeq, classId: data.sheet.classSeq })
+    : !data && shownEntry?.frozen === true;
 
   // ─── The snapshot: stored, the last write until the refetch has it, a drag's preview ──
   // `seq`: the gesture (or undo step) the snapshot is from; a write's reply never replaces a newer gesture's (CRS-053).
@@ -1225,7 +1233,25 @@ export function useLayoutMode(a: LayoutModeArgs): LayoutMode {
   const pickAllControls = useCallback(() => { setWanted({ key: ALL_CONTROLS_KEY }); }, []);
   const mapsReady = listReady && !wanted;
   const maps = useMemo(() => ({ groups, shown: shownEntry, ready: mapsReady, pick: pickEntry }), [groups, shownEntry, mapsReady, pickEntry]);
-  const setterScope = setterScopeOfEntry(shownEntry);
+  // The Maps list's Setter maps group (K11): the event's, whatever map is shown. The heading's part for an editor
+  // always (it is where setter maps are made), for a reader only with a warning to read; the controls under the
+  // shown entry when that is one of the event's setter maps.
+  const eventSetters = useMemo(() => setterSheetsOf(sheets.data ?? []), [sheets.data]);
+  const [setterControlsOpen, setSetterControlsOpen] = useState(false);
+  const setterHeld = templates.open || moving;
+  const shownSetter = shownEntry?.kind === "setter" && !shownEntry.frozen && shownEntry.sheet !== null && eventSetters.some((r) => r.seq === shownEntry.sheet) ? shownEntry.sheet : null;
+  // Nothing before the list has answered (not `listReady`, which a failed read also sets: Regenerate would go out as Generate).
+  const setterTools = a.courseReady ? setterToolsOf(sheets.data, canEdit) : null;
+  const setterParts = {
+    tools: setterTools,
+    header: setterTools
+      ? <SetterHeader tools={setterTools} disabled={setterHeld} writes={writes} run={run} onOpen={open} />
+      : null,
+    controls: shownSetter !== null
+      ? <SetterControls rows={sheets.data ?? []} sheet={shownSetter} open={setterControlsOpen} onToggle={() => setSetterControlsOpen((v) => !v)}
+          canEdit={canEdit} disabled={setterHeld} writes={writes} run={run} record={record} />
+      : null,
+  };
 
   const rail = <LayoutRail tool={tool} onTool={(w) => onTool(w)} snapping={snapping} onSnapping={() => setSnapping((v) => !v)} imageEnabled={!!a.nameId} disabled={frozen || previewing} />;
   // `I` armed: the graphics library, a section the page puts first in the panel (K3).
@@ -1271,19 +1297,16 @@ export function useLayoutMode(a: LayoutModeArgs): LayoutMode {
         <SheetActions sheet={data.sheet}
           canEdit={canEdit} versions={versions} writes={writes} client={client} run={run} record={record} onOpen={open} />
       ) : null}
-      ownSizesAction={data?.sheet && canEdit && data.sheet.classSeq === null ? <UseEventSizes sheet={data.sheet} writes={writes} client={client} run={run} /> : null}
+      ownSizesAction={data?.sheet && canEdit && !frozen ? <UseEventSizes sheet={data.sheet} writes={writes} client={client} run={run} /> : null}
       template={templates.section}
       gallery={templates.gallery}
       preview={templates.previewed?.ref ?? null}
       previewTarget={templates.previewed?.target ?? null}
     />
-    {!frozen && !templates.open && <SetterSection scope={setterScope} scopeName={setterScope === null ? null : a.courses?.find((c) => c.id === setterScope)?.name ?? null}
-      rows={sheets.data ?? []} openSheet={data?.sheet?.seq ?? null}
-      canEdit={canEdit} versions={versions} writes={writes} run={run} record={record} onOpen={open} />}
     </div>
   );
 
-  return { editor, rail, inspector, graphics, courseOnly: data?.sheet?.kind === "course", onKey, previewing, open, maps, pickAllControls, sheetKey: snap ? sheetKeyOf(snap.layout) : null, sheetSeq,
+  return { editor, rail, inspector, graphics, courseOnly: data?.sheet?.kind === "course", onKey, previewing, open, maps, setterParts, pickAllControls, sheetKey: snap ? sheetKeyOf(snap.layout) : null, sheetSeq,
     canvasView: canvasViewOf(shownEntry),
     // What is being shown, before its resolve lands (no `sheet`-less URL in between): the shown entry's sheet.
     shown: shownEntry?.sheet != null ? { sheet: shownEntry.sheet } : null,

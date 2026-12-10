@@ -15,7 +15,7 @@
 import type { ReactNode } from "react";
 import { useTranslation } from "react-i18next";
 import { Link, useParams } from "react-router-dom";
-import { legacySizesOf, paperKeyOf, type CourseMapObject, type MapFillMode, type PageObjectScope, type PaperOrientation, type PaperSize, type SharedPageObject } from "@oxygen/shared";
+import { frozenKindOf, legacySizesOf, paperKeyOf, type CourseMapObject, type MapFillMode, type PageObjectScope, type PaperOrientation, type PaperSize, type SharedPageObject } from "@oxygen/shared";
 import { MAP_PRINT_ANCHOR, overprintPct as pct } from "../../../lib/overprint-settings";
 import { fillModePatch } from "../../../lib/map-layout-editor";
 import { StyleFields } from "../StyleFields";
@@ -159,7 +159,7 @@ export function LayoutInspector(p: {
     return (
       <>
         <InspectorSection title={t("layoutPaper")} testId="editor-layout-sheet" aside={`${paperLine} · 1:${l.printScale.toLocaleString("sv-SE")}`}
-          info={<p>{t("layoutFrozenClassInfo")}</p>}>
+          info={<p>{t(data.sheet && frozenKindOf({ kind: data.sheet.kind, courseId: data.sheet.courseSeq, classId: data.sheet.classSeq }) === "setter" ? "layoutFrozenSetterInfo" : "layoutFrozenClassInfo")}</p>}>
           <div className="px-2.5 pb-2 space-y-1.5" {...scope} data-frozen="true">
             {p.sheetActions}
           </div>
