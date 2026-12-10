@@ -31,6 +31,7 @@ import {
   getPaperDimensions,
   groupSites,
   isFlatRow,
+  isFrozenMapRow,
   layoutTemplateSource,
   mapTemplateSettingsSchema,
   mostCommonLayout,
@@ -55,12 +56,12 @@ import {
   type PaperSize,
   type SetterSheetProps,
   type TemplateKeyFields,
-  layoutCourseEnds,
 } from "@oxygen/shared";
 import { Prisma as PrismaNS, type MapTemplate, type Prisma, type PrismaClient } from "../generated/prisma/client.js";
 import { nextObjectVersion } from "../course-objects.js";
 import { publicControlId } from "../control-id.js";
 import { carriesShowNames, readRowLayout, readRowLayoutOrWhy, writeFlatLayout } from "./flatten.js";
+import { frozenRow } from "./frozen-row.js";
 import { getBaseMapInfoOrNull } from "./map-source.js";
 
 type Db = PrismaClient | Prisma.TransactionClient;
@@ -504,33 +505,20 @@ function extentOf(points: ReadonlyArray<{ xpos: number; ypos: number }>): { widt
 }
 
 /**
- * The sites a setter visits in a scope (§8): event-wide every placed site;
- * for a course its placed start, controls and finish (the one sequence
- * rule, `layoutCourseEnds`) and the crossing points its legs run through —
- * and, in both scopes, the event's map-issue points (702 belongs to no
- * course and is what a setter fixes on the way).
+ * The sites the event's setters visit (§8): every placed site of the event, its map-issue points included (702
+ * belongs to no course and is what a setter fixes on the way). Setter maps are the event's only (slice K, K11):
+ * until then a course scope took that course's sites alone.
  */
-async function setterScopeSites(db: Db, eventId: bigint, courseUuid: string | null): Promise<SiteRow[]> {
-  const controls = await db.control.findMany({ where: { eventId, removed: false } });
-  if (courseUuid === null) return controls.filter(placed);
-  const c = await db.course.findFirst({
-    where: { id: courseUuid, eventId, removed: false },
-    include: { courseControls: { orderBy: { position: "asc" }, select: { controlId: true } } },
-  });
-  if (!c) throw new TRPCError({ code: "NOT_FOUND", message: "Course not found" });
-  const ids = new Set(c.courseControls.map((cc) => cc.controlId));
-  const all = controls.map((r) => ({ ...r, name: r.name ?? "" }));
-  const ends = layoutCourseEnds(c, c.courseControls.map((cc) => cc.controlId), all);
-  if (ends.start) ids.add(ends.start.id);
-  if (ends.finish) ids.add(ends.finish.id);
-  const parsed = c.structure ? courseLib.courseStructureSchema.safeParse(c.structure) : null;
-  if (parsed?.success) {
-    for (const item of courseLib.structureControlItems(parsed.data)) {
-      const crossing = item.leg?.crossing?.controlId;
-      if (crossing) ids.add(crossing);
-    }
-  }
-  return controls.filter((r) => placed(r) && (ids.has(r.id) || r.kind === "map_issue"));
+async function setterEventSites(db: Db, eventId: bigint): Promise<SiteRow[]> {
+  return (await db.control.findMany({ where: { eventId, removed: false } })).filter(placed);
+}
+
+/**
+ * The event's setter rows (`course_id` NULL) locked in seq order: one generator or mover at a time over them,
+ * and two of them never lock the rows crosswise. An old setter map of one course is not one of them.
+ */
+async function lockEventSetterRows(db: Db, eventId: bigint): Promise<void> {
+  await db.$queryRaw`SELECT "id" FROM "oxygen"."course_maps" WHERE "event_id" = ${eventId} AND "kind" = 'setter' AND "course_id" IS NULL ORDER BY "seq" FOR UPDATE`;
 }
 
 export interface SetterMapsResult {
@@ -540,38 +528,35 @@ export interface SetterMapsResult {
 }
 
 /**
- * `layout.setterMaps { courseId?, groups }` (docs/course-layout.md §8; 08
- * §4.6, §6): the scope's setter sheets replaced by `groups` new ones — the
- * scope's sites (`setterScopeSites`) in deterministic k-means groups
- * (`groupSites`, west → east), one `kind = 'setter'` row per group with its
- * own layout (`newSetterLayout`: A4 at the largest standard scale that holds
- * the group, the most common course layout's orientation tried first and its
- * margin kept, 5 mm description cells in a block that is shown whatever
- * the courses' maps do with theirs, no objects), the auto template of
- * that layout's key as its anchor (`anchorFor`), window centre NULL (centred
- * on the group), `props { setter, controlIds }`, named `Setter n` (event) /
- * `<course> · Setter n` (English, as *All controls*), after the scope's
- * other sheets. `props.controlNames` is set when any replaced sheet had Show
- * names (a legacy row's `overrides.controlNames`, a flat row's
- * `props.controlNames`, K4a).
+ * `layout.setterMaps { groups }` (docs/course-layout.md §8; 08 §4.6, §6): the event's setter sheets replaced by
+ * `groups` new ones — the event's sites (`setterEventSites`) in deterministic k-means groups (`groupSites`,
+ * west → east), one `kind = 'setter'` row per group with its own layout (`newSetterLayout`: A4 at the largest
+ * standard scale that holds the group, the most common course layout's orientation tried first and its margin
+ * kept, 5 mm description cells in a block that is shown whatever the courses' maps do with theirs, no objects),
+ * the auto template of that layout's key as its anchor (`anchorFor`), window centre NULL (centred on the
+ * group), `props { setter, controlIds }`, named `Setter n` (English, as *All controls*), after the event's
+ * other sheets without a course. `props.controlNames` is set when any replaced sheet had Show names (a legacy
+ * row's `overrides.controlNames`, a flat row's `props.controlNames`, K4a).
+ *
+ * It takes no course (slice K, K11): an old setter map of one course (`course_id` set) is neither read nor
+ * replaced.
  */
-export async function setterMaps(db: Db, eventId: bigint, opts: { courseUuid: string | null; groups: number }): Promise<SetterMapsResult> {
-  const course = opts.courseUuid === null ? null : await db.course.findFirst({ where: { id: opts.courseUuid, eventId, removed: false }, select: { id: true, name: true } });
-  if (opts.courseUuid !== null && !course) throw new TRPCError({ code: "NOT_FOUND", message: "Course not found" });
-  const sites = await setterScopeSites(db, eventId, opts.courseUuid);
+export async function setterMaps(db: Db, eventId: bigint, opts: { groups: number }): Promise<SetterMapsResult> {
+  const sites = await setterEventSites(db, eventId);
   if (sites.length === 0) throw new TRPCError({ code: "PRECONDITION_FAILED", message: "No placed controls to group into setter maps" });
   const most = Math.min(MAX_SETTER_GROUPS, sites.length);
   if (opts.groups < 1 || opts.groups > most) {
     throw new TRPCError({ code: "BAD_REQUEST", message: `Choose 1–${most} setter maps for ${sites.length} controls` });
   }
+  await lockEventSetterRows(db, eventId);
   // "Show names" survives a regeneration (docs/course-layout.md §8): on when any replaced sheet had it.
-  const replaced = await db.courseMap.findMany({ where: { eventId, kind: "setter", courseId: opts.courseUuid }, select: { kind: true, overrides: true, props: true, layout: true } });
+  const replaced = await db.courseMap.findMany({ where: { eventId, kind: "setter", courseId: null }, select: { kind: true, overrides: true, props: true, layout: true } });
   // Read by the row's form (K4a): a flat row keeps it in `props`, a legacy row in `overrides`.
   const controlNames = replaced.some((r) => (isFlatRow(r) ? setterSheetPropsSchema.safeParse(r.props).data?.controlNames === true : carriesShowNames(r)));
-  await db.courseMap.deleteMany({ where: { eventId, kind: "setter", courseId: opts.courseUuid } });
+  await db.courseMap.deleteMany({ where: { eventId, kind: "setter", courseId: null } });
   const groups = groupSites(sites.map((s) => ({ ...s, x: s.xpos, y: s.ypos })), opts.groups);
   const common = await commonCourseLayout(db, eventId);
-  const last = await db.courseMap.findFirst({ where: { eventId, courseId: opts.courseUuid }, orderBy: { sortOrder: "desc" }, select: { sortOrder: true } });
+  const last = await db.courseMap.findFirst({ where: { eventId, courseId: null }, orderBy: { sortOrder: "desc" }, select: { sortOrder: true } });
   const out: SetterMapsResult = { sheets: [], createdTemplates: [] };
   for (const [i, group] of groups.entries()) {
     const layout = newSetterLayout(common, await fitOf(db, eventId, group));
@@ -582,9 +567,9 @@ export async function setterMaps(db: Db, eventId: bigint, opts: { courseUuid: st
     const row = await db.courseMap.create({
       data: {
         eventId,
-        courseId: opts.courseUuid,
+        courseId: null,
         kind: "setter",
-        name: course ? `${course.name} · Setter ${setter}` : `Setter ${setter}`,
+        name: `Setter ${setter}`,
         templateId: anchor.template.id,
         layout: json(layout),
         props: json(props),
@@ -624,7 +609,8 @@ export interface RecalculatedSheet {
  * after, its template's objects and sizes with it, as any first write of an
  * older map; Show names of a setter map moves to `props`. One that has no
  * template, or whose stored values do not read, is refused
- * (PRECONDITION_FAILED) and not written.
+ * (PRECONDITION_FAILED) and not written. So is an old setter map of one
+ * course (K11, §8): it is printed or deleted, not changed.
  */
 export async function recalculateSheet(db: Db, eventId: bigint, seq: number): Promise<RecalculatedSheet> {
   // The row's form (flat or legacy) decides what is read: read it under the row lock.
@@ -634,6 +620,7 @@ export async function recalculateSheet(db: Db, eventId: bigint, seq: number): Pr
   if (row.kind !== "all_controls" && row.kind !== "setter") {
     throw new TRPCError({ code: "BAD_REQUEST", message: "Only the all-controls sheet and setter maps are recalculated" });
   }
+  if (isFrozenMapRow(row)) throw frozenRow(row);
   const read = readRowLayoutOrWhy(row);
   if (read === "noLayout") {
     throw new TRPCError({ code: "PRECONDITION_FAILED", message: `Map "${row.name}" has no template and so no layout to recalculate; ${row.kind === "all_controls" ? "export All controls to give it one" : "delete it and make it again"}` });
@@ -663,25 +650,30 @@ export async function recalculateSheet(db: Db, eventId: bigint, seq: number): Pr
 /**
  * `layout.moveToSetter { controlId, sheet }` (docs/course-layout.md §8; 08
  * §4.6 "a manual 'move to next setter' click"): the control leaves the
- * setter sheet of `sheet`'s scope that holds it and joins `sheet`. Both
+ * event's setter sheet that holds it and joins `sheet`. Both
  * rows get a new version; windows are untouched (moved items stay fixed
  * until *Recalculate*). The same sheet is a no-op; a control in none of the
- * scope's setter maps is BAD_REQUEST.
+ * event's setter maps is BAD_REQUEST; an old setter map of one course is
+ * refused (K11: PRECONDITION_FAILED), and is never the sheet a control
+ * leaves.
  */
 export async function moveToSetter(
   db: Db,
   eventId: bigint,
   opts: { controlId: number; sheetSeq: number },
 ): Promise<{ from: number; to: number; sheets: Array<{ seq: number; version: string }> }> {
+  // One mover at a time over the event's setter rows: two `props` read, changed and written.
+  await lockEventSetterRows(db, eventId);
+  // The sheet named, under its own lock when it is not one of the event's (an old setter map of one course).
+  await db.$queryRaw`SELECT "id" FROM "oxygen"."course_maps" WHERE "event_id" = ${eventId} AND "seq" = ${opts.sheetSeq} AND "kind" = 'setter' FOR UPDATE`;
   const target = await db.courseMap.findFirst({ where: { eventId, seq: opts.sheetSeq, kind: "setter" } });
   if (!target) throw new TRPCError({ code: "NOT_FOUND", message: "Setter map not found" });
+  if (isFrozenMapRow(target)) throw frozenRow(target);
   // The public id (first code, else seq; control-id.ts), as every control-facing endpoint.
   const control = (await db.control.findMany({ where: { eventId, removed: false }, select: { id: true, codes: true, seq: true } }))
     .find((c) => publicControlId(c) === opts.controlId);
   if (!control) throw new TRPCError({ code: "NOT_FOUND", message: "Control not found" });
-  // One mover at a time over the event's setter rows: two `props` read, changed and written.
-  await db.$queryRaw`SELECT "id" FROM "oxygen"."course_maps" WHERE "event_id" = ${eventId} AND "kind" = 'setter' FOR UPDATE`;
-  const scope = await db.courseMap.findMany({ where: { eventId, kind: "setter", courseId: target.courseId } });
+  const scope = await db.courseMap.findMany({ where: { eventId, kind: "setter", courseId: null }, orderBy: { seq: "asc" } });
   const propsOf = (r: { props: unknown }): SetterSheetProps => setterSheetPropsSchema.safeParse(r.props).data ?? { setter: 1, controlIds: [] };
   const from = scope.find((r) => propsOf(r).controlIds.includes(control.id));
   if (!from) throw new TRPCError({ code: "BAD_REQUEST", message: "The control is in none of these setter maps" });
@@ -694,41 +686,18 @@ export async function moveToSetter(
   return { from: from.seq, to: to.seq, sheets: [{ seq: from.seq, version: v1.toString() }, { seq: to.seq, version: v2.toString() }] };
 }
 
-/** A scope with setter maps and the sites of it that are in none of its groups (CRS-002). */
-export interface SetterUnassigned {
-  /** The course's uuid; null = the event scope. */
-  courseUuid: string | null;
-  sites: SiteRow[];
-}
-
 /**
- * The scopes with setter maps whose sites (`setterScopeSites`) are not all in a group (docs/course-layout.md §8
- * "Controls added after generation"): `setterMaps` writes the groups once, so a control created or added to a
- * course afterwards is in none and no setter map would print it. Scopes with nothing missing, and scopes without
- * setter maps, are absent. `opts.courseUuid` (null = the event scope) limits the check to one scope.
+ * The placed sites of the event that none of its setter maps holds (docs/course-layout.md §8 "Controls added
+ * after generation"; CRS-002), by public id: `setterMaps` writes the groups once, so a control created
+ * afterwards is in none and no setter map would print it. Empty when nothing is missing and when the event has
+ * no setter map. An old setter map of one course is not looked at (K11): it reports nothing and holds nothing
+ * for the event.
  */
-export async function setterUnassigned(db: Db, eventId: bigint, opts: { courseUuid?: string | null } = {}): Promise<SetterUnassigned[]> {
-  const rows = await db.courseMap.findMany({ where: {
-      eventId,
-      kind: "setter",
-      ...(opts.courseUuid !== undefined ? { courseId: opts.courseUuid } : {}),
-      // A removed course's setter maps report nothing (course.delete only soft-deletes; `setterScopeSites` would throw).
-      OR: [{ courseId: null }, { course: { removed: false } }],
-    },
-    select: { courseId: true, props: true },
-  });
-  const grouped = new Map<string | null, Set<string>>();
-  for (const r of rows) {
-    const set = grouped.get(r.courseId) ?? new Set<string>();
-    for (const id of setterSheetPropsSchema.safeParse(r.props).data?.controlIds ?? []) set.add(id);
-    grouped.set(r.courseId, set);
-  }
-  const out: SetterUnassigned[] = [];
-  for (const [courseUuid, members] of grouped) {
-    const sites = (await setterScopeSites(db, eventId, courseUuid)).filter((s) => !members.has(s.id));
-    if (sites.length > 0) out.push({ courseUuid, sites: sites.sort((a, b) => publicControlId(a) - publicControlId(b)) });
-  }
-  return out;
+export async function setterUnassigned(db: Db, eventId: bigint): Promise<SiteRow[]> {
+  const rows = await db.courseMap.findMany({ where: { eventId, kind: "setter", courseId: null }, select: { props: true } });
+  if (rows.length === 0) return [];
+  const members = new Set(rows.flatMap((r) => setterSheetPropsSchema.safeParse(r.props).data?.controlIds ?? []));
+  return (await setterEventSites(db, eventId)).filter((s) => !members.has(s.id)).sort((a, b) => publicControlId(a) - publicControlId(b));
 }
 
 export interface AdoptedSetters {
@@ -736,27 +705,28 @@ export interface AdoptedSetters {
 }
 
 /**
- * `layout.adoptToSetters { courseId? }` (CRS-002, docs/course-layout.md §8): each of the scope's sites that is in no
- * setter map joins the setter map whose group centroid is nearest (`nearestGroupIndex`; a tie goes to the lower
- * setter number). Same lock as `moveToSetter`; changed rows get a new version, windows stay until *Recalculate*.
+ * `layout.adoptToSetters {}` (CRS-002, docs/course-layout.md §8): each of the event's sites that is in no
+ * setter map joins the event's setter map whose group centroid is nearest (`nearestGroupIndex`; a tie goes to
+ * the lower setter number). Same lock as `moveToSetter`; changed rows get a new version, windows stay until
+ * *Recalculate*. No course (K11): an old setter map of one course is not written.
  */
-export async function adoptToSetters(db: Db, eventId: bigint, opts: { courseUuid: string | null }): Promise<AdoptedSetters> {
-  await db.$queryRaw`SELECT "id" FROM "oxygen"."course_maps" WHERE "event_id" = ${eventId} AND "kind" = 'setter' FOR UPDATE`;
-  const [missing] = await setterUnassigned(db, eventId, { courseUuid: opts.courseUuid });
-  if (!missing) return { sheets: [] };
-  const scope = (await db.courseMap.findMany({ where: { eventId, kind: "setter", courseId: opts.courseUuid } }))
+export async function adoptToSetters(db: Db, eventId: bigint): Promise<AdoptedSetters> {
+  await lockEventSetterRows(db, eventId);
+  const missing = await setterUnassigned(db, eventId);
+  if (missing.length === 0) return { sheets: [] };
+  const scope = (await db.courseMap.findMany({ where: { eventId, kind: "setter", courseId: null } }))
     .flatMap((r) => {
       // A row whose props do not parse is left alone, not rewritten.
       const props = setterSheetPropsSchema.safeParse(r.props).data;
       return props ? [{ row: r, props }] : [];
     })
     .sort((a, b) => a.props.setter - b.props.setter || a.row.seq - b.row.seq);
-  // No setter map of the scope parses: there is nothing to add the controls to.
+  // No setter map of the event parses: there is nothing to add the controls to.
   if (scope.length === 0) return { sheets: [] };
   const controls = new Map((await db.control.findMany({ where: { eventId, removed: false } })).map((c) => [c.id, c]));
   const groups = scope.map((g) => g.props.controlIds.flatMap((id) => (controls.has(id) && placed(controls.get(id)!) ? [{ x: controls.get(id)!.xpos, y: controls.get(id)!.ypos }] : [])));
   const added = scope.map(() => [] as SiteRow[]);
-  for (const site of missing.sites) {
+  for (const site of missing) {
     const i = nearestGroupIndex({ x: site.xpos, y: site.ypos }, groups);
     added[i].push(site);
     groups[i].push({ x: site.xpos, y: site.ypos });

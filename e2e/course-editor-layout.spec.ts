@@ -14,6 +14,7 @@ import { reseed } from "./helpers/reseed";
 import { analysePdf, canvasColourAt, cleanup, clickMap, drag, dragHold, editorReady, geometryOf, inkIn, nameIdOf, openEditor, ownObjectsOf, pageToPaperOf, paperToPageOf, printed, probeTemplate, toPage, toPaper, trpcCall, viewCentre, viewSettled, statsRow, type Frame } from "./helpers/editor";
 import { migrateLegacySheetObjects } from "./helpers/legacy-objects";
 import { clearSheetTemplate, markOldClassRow } from "./helpers/old-class-row";
+import { insertOldSetterRow } from "./helpers/old-setter-row";
 import { refuseAsOfflineBox, trpcProcedures, waitForTrpc } from "./helpers/trpc";
 import { type Pt, desktopOnly, courseIdByName, entry, entryOfSheet, listRows, rootCourses } from "./helpers/course-editor-spec";
 import { insertTemplate, insertLegacySheet, dropTemplate } from "./helpers/legacy-map";
@@ -1515,7 +1516,8 @@ test.describe("K1: the Maps list", () => {
     let bare: number | null = null;
     try {
       const second = await f.sheet({ kind: "course", courseId: f.a.id, name: "K1 second" });
-      await trpcCall("layout.setterMaps", { courseId: f.b.id, groups: 1 });
+      // An old setter map of one course (K11): nothing makes one any more, so the row is written.
+      await insertOldSetterRow(nameId, f.setters[0].seq, f.b.id);
       // An older map without a template: no procedure makes one (K7b), so the row is written.
       bare = (await insertLegacySheet({ courseId: bareCourse.id, templateId: null })).seq;
 
@@ -1754,8 +1756,9 @@ test.describe("K2: a setter or all-controls map draws what prints", () => {
       await page.getByTestId("editor-mode-layout").click();
       await shown(page, f.setters[0].seq);
 
-      // A course's setter map prints no course either: its group by code, no legs, no sequence numbers.
-      await trpcCall("layout.setterMaps", { courseId: f.a.id, groups: 1 });
+      // An old setter map of one course (K11; written, since nothing makes one) prints no course either: its
+      // group by code, no legs, no sequence numbers.
+      await insertOldSetterRow(nameId, f.setters[0].seq, f.a.id);
       const own = (await listRows()).find((r) => r.kind === "setter" && r.courseId === f.a.id)!;
       await page.goto(`/${nameId}/course-editor?course=${f.a.id}&mode=layout&sheet=${own.seq}`);
       await editorReady(page);

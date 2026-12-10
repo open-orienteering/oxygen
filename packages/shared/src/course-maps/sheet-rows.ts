@@ -93,13 +93,33 @@ export function isFlatRow(row: { layout?: unknown }): boolean {
   return row.layout !== null && row.layout !== undefined;
 }
 
+/** The ids that say whether a row is frozen: every reader of `course_maps` has them. */
+export interface FrozenRowIds {
+  kind: string;
+  courseId: string | number | null;
+  classId: string | number | null;
+}
+
 /**
- * An old class row (`course_maps.class_id` set; slice K, K14): class layouts are retired, nothing makes one any
- * more, and the ones that exist are frozen. They are listed, printed as they are (`maps=`, and `classes=` for
- * the class on the course it runs) and may be deleted; no write changes one (docs/course-layout.md §6 "Old class rows").
+ * Which frozen kind a row is, or null (docs/course-layout.md §6 "Old class rows", §8 "Old setter maps of one
+ * course"):
+ *
+ * - `"class"`: an old class row (`class_id` set; slice K, K14). Class layouts are retired.
+ * - `"setter"`: an old setter map of one course (kind `setter` with a `course_id`; K11). Setter maps are the
+ *   event's only.
+ *
+ * Nothing makes either any more. The ones that exist are listed, printed as they are and may be deleted; no
+ * write changes one. A class row is named first when a row is both.
  */
-export function isFrozenMapRow(row: { classId?: string | number | null }): boolean {
-  return row.classId !== null && row.classId !== undefined;
+export function frozenKindOf(row: FrozenRowIds): "class" | "setter" | null {
+  if (row.classId !== null && row.classId !== undefined) return "class";
+  if (row.kind === "setter" && row.courseId !== null && row.courseId !== undefined) return "setter";
+  return null;
+}
+
+/** A frozen row (`frozenKindOf`): an old class row or an old setter map of one course. */
+export function isFrozenMapRow(row: FrozenRowIds): boolean {
+  return frozenKindOf(row) !== null;
 }
 
 /**

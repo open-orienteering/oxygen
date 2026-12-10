@@ -35,7 +35,7 @@ import { inOneSnapshot, loadPageObjects, loadPageScopeIds, pageObjectToWire, sto
 import { coursesEditProcedure } from "../trpc.js";
 import { baseVersionSchema, lockPageObjectVersion } from "../version-conflict.js";
 import { nameConflict, storedTemplateSchema, templateNameSchema } from "./clubTemplate.js";
-import { frozenRow } from "./courseMap.js";
+import { frozenRow } from "../course-maps/frozen-row.js";
 import { Z_MAX, findMap, lockMap, topZ } from "./pageObject.js";
 
 /**
@@ -209,7 +209,7 @@ export const layoutTemplateProcedures = {
             if (row) rows.push(row);
           }
           const first = rows.find((r) => r.seq === named.seq)!;
-          if (isFrozenMapRow(first)) throw frozenRow();
+          if (isFrozenMapRow(first)) throw frozenRow(first);
           const targets: { row: MapRow; layout: CourseMapLayout }[] = [];
           for (const row of rows) {
             const read = readRowLayout(row);

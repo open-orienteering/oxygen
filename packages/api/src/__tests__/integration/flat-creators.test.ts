@@ -544,7 +544,9 @@ describe("courseMap.create and mapTemplate.applyToCourses make maps with their o
     const other = await f.t.db.mapTemplate.findFirstOrThrow({ where: { eventId: f.t.eventId, name: "Other" } });
     // A course with one setter map of its own layout and nothing else.
     const lone = await f.course("Bara utsättare");
-    const [setter] = (await f.caller.layout.setterMaps({ courseId: lone.seq, groups: 1 })).sheets;
+    // An old setter map of one course (K11): no procedure makes one any more, so one of the event's is put under the course.
+    const [setter] = (await f.caller.layout.setterMaps({ groups: 1 })).sheets;
+    await f.t.db.courseMap.update({ where: { eventId_seq: { eventId: f.t.eventId, seq: setter.seq } }, data: { courseId: lone.id } });
     const was = await f.expectFlat(setter.seq);
     expect(was.courseId).toBe(lone.id);
     // A course with an older map and an older setter map.
