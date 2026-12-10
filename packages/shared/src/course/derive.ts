@@ -289,7 +289,8 @@ export function deriveCourse(input: CourseLayerInput, m: CourseMetrics): CourseD
   }
   // J18: a number an attached image hides is not placed at all, whatever `labels` says.
   const hiddenByObject = attachedHides(input.objects).number;
-  const offsets = single?.labelOffsets ?? {};
+  // One course: its own offsets. None or several: the view's (K12, an all-controls or setter sheet's moved numbers).
+  const offsets = (single ? single.labelOffsets : input.viewOptions.labelOffsets) ?? {};
   // The placer's direction preferences are screen conventions: place in y-down, then flip back.
   // Crossing and map-issue points are no placement obstacle (§10.3).
   const circles: PlacementCircle[] = sites.filter((s) => !isMark(s.role)).map((s) => {
