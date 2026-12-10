@@ -189,4 +189,17 @@ describe("committed showcase-course.sql", () => {
     assert.match(loader, /COURSE_FIXTURE="\$REPO_ROOT\/fixtures\/showcase\/showcase-course\.sql"/);
     assert.match(loader, /cat "\$FIXTURE"\n\s*printf "\\n"\n\s*cat "\$COURSE_FIXTURE"/);
   });
+
+  it("is refused by the loader, before anything is loaded, on a schema without the tables it writes", () => {
+    const loader = readFileSync(path.join(ROOT, "scripts", "load-showcase.sh"), "utf8");
+    // Every table the file inserts into that the first demo schema did not have.
+    assert.ok(rows.page_objects.length > 0);
+    const check = loader.indexOf("to_regclass('oxygen.page_objects')");
+    const refuse = loader.indexOf('if [[ "$HAS_TABLE" != "t" ]]; then');
+    const load = loader.indexOf("# ─── 3. Load the map source and the fixture");
+    assert.ok(check > 0 && refuse > check && load > refuse, "the check and its refusal come before the load");
+    assert.match(loader.slice(refuse, load), /Nothing was loaded[\s\S]*exit 2/);
+    // Both ways of reaching psql ask it.
+    assert.equal(loader.split('-tAc "$TABLE_SQL"').length - 1, 2);
+  });
 });

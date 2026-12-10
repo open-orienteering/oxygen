@@ -438,7 +438,11 @@ from; a club graphic another template draws must stay).
   its *Showcase* map as it was, a map without a template ("no layout
   yet"), which the flatten leaves as it is and Layout mode offers
   *Create sheet* for. To get the laid-out map, load the demo again
-  (`pnpm showcase:load` replaces the event).
+  (`pnpm showcase:load` replaces the event). The fixture writes a shared
+  page object, so it loads only into a database at this release's schema
+  or later: the loader refuses an older one before it loads anything,
+  and `scripts/demo.sh` with `OXYGEN_IMAGE` set to an older release
+  needs that release's checkout too.
 
 ## Verified path
 

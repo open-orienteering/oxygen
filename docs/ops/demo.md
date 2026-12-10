@@ -22,13 +22,19 @@ OXYGEN_IMAGE=ghcr.io/open-orienteering/oxygen:v1.2.3 bash scripts/demo.sh
 # or: OXYGEN_IMAGE=ghcr.io/open-orienteering/oxygen:sha-<full-commit> ...
 ```
 
+The fixture is loaded from this checkout, so the image must be at least as
+new as the checkout's schema: the course fixture writes a shared page
+object, and the loader refuses a database without the `page_objects` table
+("Nothing was loaded") instead of leaving a half-loaded event. To try an
+older release, check out that release's tag as well.
+
 The first run takes a minute while Docker pulls the image.
 
 ## Step 2: Open the app
 
 Click **Web Preview** (the icon in the top-right of Cloud Shell) and select port **8080**.
 
-You'll land on the Demo Competition — a fully populated, anonymized showcase derived from a Swedish forest race: 5 classes, 169 runners across 38 clubs, completed runs with splits, and 2 700+ radio/finish punches. The map is a Swedish forest south of Stockholm from [o-kartan.se](https://o-kartan.se), licensed to the project, with invented boulders and landforms ([see "The map"](#the-map)). The race's controls were moved onto it afterwards, so the courses are real but the terrain under them is not where the race was run. The map loads like any uploaded map (source, imported document, the event's pin), so the map, the courses and the overprint draw as on any event. The fixture has no GPS tracks or routes. One course, *Showcase*, has its map laid out for print (A4 portrait at 1:10 000, with the event's name shared between every map of that paper); the race's five courses have no map yet, and get one the first time you open them in Layout mode or export them. Everything is pre-wired so you can explore:
+You'll land on the Demo Competition — a fully populated, anonymized showcase derived from a Swedish forest race: 5 classes, 169 runners across 38 clubs, completed runs with splits, and 2 700+ radio/finish punches. The map is a Swedish forest south of Stockholm from [o-kartan.se](https://o-kartan.se), licensed to the project, with invented boulders and landforms ([see "The map"](#the-map)). The race's controls were moved onto it afterwards, so the courses are real but the terrain under them is not where the race was run. The map loads like any uploaded map (source, imported document, the event's pin), so the map, the courses and the overprint draw as on any event. The fixture has no GPS tracks or routes. One course, *Showcase*, has its map laid out for print (A4 portrait at 1:10 000, with the event's name shared between every map of that paper); the race's five courses have no map yet: Layout mode offers **Create sheet** for each, and an export makes the map it needs. Everything is pre-wired so you can explore:
 
 - **Runners / Start list / Results** — full field with classes, clubs, start times and splits
 - **Courses** — controls and legs on the demo map
@@ -212,8 +218,9 @@ positions, starts and sequences; every course's `course_controls` in place
 of `showcase.sql`'s; the course objects; the courses' maps, each with its
 own layout, and the `map_templates` row each names as its anchor (nothing
 is read from that row, but a map must name one that exists until the old
-columns are dropped, `docs/course-layout.md` §5; when they are, the
-fixture is exported again without it); the event's shared page objects;
+columns are dropped, `docs/course-layout.md` §5; when the editor stops
+asking for it, the fixture is exported again without it); the event's
+shared page objects;
 and the event's seq counters raised past every row, so the next control or course the editor creates takes a free
 `seq`. The race's results stay `showcase.sql`'s: a race course whose
 controls change no longer matches its runners' punches.
@@ -240,7 +247,8 @@ map's features.
 
 - The control positions are the automatic placement above; hand placement in the course editor is the user's, for the race's courses and the showcase course alike.
 - No GPS tracks or routes in the fixture, and no map for the race's five courses (only *Showcase* has one).
-- The fixture writes one row of the old template table (the Showcase map's anchor). The release that drops that table exports the fixture again first.
+- The fixture writes one row of the old template table (the Showcase map's anchor). It is exported again without it when the editor stops asking for an anchor, at the latest before that table is dropped.
+- `export` writes the maps of courses only. An *All controls* map, setter maps and the graphics a layout's images name are not in the fixture, so a demo layout uses texts and shapes, and page objects are shared from a course's map.
 
 ### Regenerate from your own Vinterserien data
 

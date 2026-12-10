@@ -23,7 +23,9 @@ pnpm docs:screenshots --no-load                      # the gallery; without --no
 
 `SHOWCASE_URL` is the web app's address (default `http://127.0.0.1:5173`, the dev server). Shots are written to this folder. Both scripts first check that the demo event really carries the o-kartan demo map, and stop if it does not, so a machine whose demo event holds another map cannot write it into the docs. Club maps of the same forest exist, so the check is by content, not by place: `e2e/showcase/demo-map.ts` reads the source hash in the pinned map document's header and compares it with `fixtures/okartan/okartan-demo.ocd`. The demo's *Showcase* course comes with its map laid out (A4 portrait, 1:10 000, the event's name shared between maps), so the layout, gallery and print shots write nothing to it: picking a card in the gallery only previews. For a course without a map the layout shot makes one first, which is one reason public shots only ever come from the demo.
 
-The Field mode shot pans the map with a touch drag, so the course is clear of the open sheet. The drag starts at the point farthest from every control (a drag on a control would move it), and the shot fails if the drag sent a write. The tx/s pill and the editor's presence chips are styled away before the first paint of every page.
+The Field mode shot pans the map with a touch drag, so the course is clear of the open sheet. A one-finger drag pans, but a touch that rests on a control, or starts on a selected one, moves it, and one that starts on a leg does not pan. So the drag starts at the point farthest from every control, the shot fails if the view did not move, and it fails if the drag sent a write. That last check finds a write, it does not stop one: after such a failure in a public run, load the demo again (`pnpm showcase:load`) before taking any shot. A private run refuses the write itself. In the showcase script the tx/s pill and the editor's presence chips are styled away before the first paint of every page; the gallery script hides nothing.
+
+A second run of the showcase script over the same data is close to the first but not always byte for byte the same: a few pixels of the purple overprint differ between runs, and the header's buttons sit a little differently when the hidden tx/s pill holds a longer number. Commit a retaken picture only where what it shows changed.
 
 Both scripts need the web app and the API. In a cloud session or CI, where nothing runs on the default ports, start them on free ports and name both, for example:
 
@@ -52,7 +54,7 @@ SHOWCASE_PRIVATE=1 SHOWCASE_EVENT=<event name id> SHOWCASE_COURSE=<course name> 
 What a private run does differently:
 
 - Shots go to `.local/showcase-shots/` (gitignored), never into this folder. Look at them, then copy the ones to publish here under the same names.
-- Every write the page sends to the API is refused, except choosing the event and the editor's presence ping, and shots that need a write are skipped. The layout shot therefore needs a course that already has a sheet.
+- Every write the page sends to the API is refused, except choosing the event and the editor's presence ping, and shots that need a write are skipped. The layout shot therefore needs a course that already has a sheet. The gallery shot is skipped, with a line in the output, when the shown map has no *Load template* (it may not be edited) or no template card for its paper.
 - The exported PDF, which is vector data of the map, is written under `.local/` and deleted as soon as it is rasterised.
 - It refuses to start in CI or a hosted shell (Cloud Shell, Codespaces, a cloud session), and against any `SHOWCASE_URL` but `127.0.0.1` or `localhost`.
 

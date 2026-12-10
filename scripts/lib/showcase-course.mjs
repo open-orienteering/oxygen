@@ -9,8 +9,9 @@
  * database where it was edited and writes every row it needs, so a
  * tweak in the editor reaches the fixture with one command:
  *
- *   - the controls that are not the race's (seq not in showcase.sql);
- *   - the course named `Showcase` and its variants (the forks' child courses);
+ *   - every control and course of the event, the race's included (written
+ *     over showcase.sql's rows), the course named `Showcase` and its
+ *     variants (the forks' child courses) among them;
  *   - their `course_controls` and `course_maps` (each map with its own
  *     layout, docs/course-layout.md §6), and the `map_templates` rows those
  *     maps name as their anchor (§5: nothing is read from one, but a map
