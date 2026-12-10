@@ -47,8 +47,9 @@ const PER_CARD_PATHS = new Set(["runner.findByCard", "cardReadout.readout", "rac
 /**
  * The club's page templates (K9a, docs/course-layout.md §9): the list answers every template whole, for the gallery
  * that is open. It is the club's, not an event's, so it stays out of every event's blob: read when a gallery opens.
+ * The same for the club's graphics as the club's page reads them for its cards (K10a, `clubTemplate.graphics`).
  */
-const CLUB_LIBRARY_PATHS = new Set(["clubTemplate.list"]);
+const CLUB_LIBRARY_PATHS = new Set(["clubTemplate.list", "clubTemplate.graphics"]);
 
 function queryPath(key: readonly unknown[]): string {
   return Array.isArray(key[0]) ? (key[0] as string[]).join(".") : "";

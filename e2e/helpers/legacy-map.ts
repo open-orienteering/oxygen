@@ -114,3 +114,24 @@ export async function setMapPart(seq: number, sectionIndex: number, event = EVEN
     if (res.rowCount !== 1) throw new Error(`no map ${seq} in ${event}`);
   });
 }
+
+/**
+ * An old club template (`club_map_templates`), as `mapTemplate.saveToClub` wrote it before the club's page
+ * templates (K8a): the club's library lists it as an old row until it is converted (docs/course-layout.md §9).
+ * The table is the club's, so a reseed does not clear it: remove what a test made with `dropOldClubTemplates`.
+ */
+export async function insertOldClubTemplate(name: string, payload: object): Promise<{ id: string }> {
+  return withDb(async (client) => {
+    const { rows } = await client.query<{ id: string }>(`INSERT INTO oxygen.club_map_templates (name, payload) VALUES ($1, $2::jsonb) RETURNING id::text AS id`, [name, JSON.stringify(payload)]);
+    return { id: rows[0].id };
+  });
+}
+
+/** Best-effort removal of the old club templates whose name starts with `prefix`. */
+export async function dropOldClubTemplates(prefix: string): Promise<void> {
+  try {
+    await withDb((client) => client.query(`DELETE FROM oxygen.club_map_templates WHERE starts_with(name, $1)`, [prefix]));
+  } catch {
+    /* best effort */
+  }
+}
