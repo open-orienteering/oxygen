@@ -1693,6 +1693,8 @@ back to the box's `maps.pdf`.
 | `packages/shared/src/print/__tests__/course-pages.test.ts` (CRS-010) | a hiding attached image without bytes (PNG, and SVG without a rasteriser) throws `PrintGraphicMissingError` naming the control; the same image without hide flags, a page logo and a free image with the flags still warn |
 | `packages/api/src/__tests__/integration/descriptions-pdf.test.ts` (CRS-009) | a forked class: one block per variant (`H21 AB` 3, `H21 BA` 3 from 3 + 1 runners and 2 vacancies; rows differ), `courses=<root>` the per-variant sum, `courses=<child>` one block on the parent's class, a withdrawn runner not counted, a plain class unchanged, page labels per variant |
 | `packages/shared/src/course/__tests__/derive.test.ts` (CRS-024) | an unplaced control takes its number (1, 2, 4, 5), the second part's first number counts it, a `numberHidden` visit keeps its number |
+| `packages/api/src/__tests__/integration/course-map-layout.test.ts` "moved numbers of the all-controls map" (K12), `setter-maps.test.ts` "moved numbers (K12, §8)…" | §5.1 `viewOptions.labelOffsets` through the print job: the entries of the drawn sites by site id, no key without one (the job is then the one from before, compared as JSON), a course sheet never; `maps.pdf?setter=1` draws something else once a number is moved (every stream but the metadata, hashed) |
+| `packages/shared/src/print/__tests__/print-job.test.ts` "reads the document once per hash and refuses another job version" (K12 part), `packages/web/src/print/__tests__/client.test.ts` "composes the version the shared pipeline writes" | §8.5 "Moved numbers and the version": the version is 11 on both sides and a version-10 job is refused |
 | `packages/shared/src/print/__tests__/print-job.test.ts` (G15, G14) | `renderPrintJob` equals `renderCoursePages` for the same inputs (copies, a PNG and an SVG; the PNG fetched once without a box, the SVG once per box by id; a cropped SVG asked with its window); a JSON round trip gives equal bytes; an unfetchable graphic gives `SVG_RASTER` / `IMAGE_MISSING` and a PDF; the document read once per hash; version 1 refused; with a patch (G14): `renderCoursePages`' bytes over the patched prepared document and not the unpatched ones, a JSON round trip equal, a disabled patch the unpatched bytes, a skipped op a `PATCH_ISSUE` warning and still a PDF |
 | `packages/shared/src/print/__tests__/prepared-document.test.ts` (G13, G14) | §8.2 (G13, G14): the prepared document cache, with and without a patch |
 | `e2e/course-maps.spec.ts` "export a course that has no template yet" (G15, G14 part) | §8.5 (G14, G15): the print job of a course with no template yet |
@@ -1780,6 +1782,12 @@ pixels beyond 16 levels; scenes not listed are 0.000 % in all columns):
 | `page-rotated` | 0.027 | — | 0.015 |
 | `page-objects-alpha` (J4) | 0.008 | — | 0.003 |
 | `page-graphics` (J5) | 0.025 | — | 0.014 |
+
+K12 (2026-12-10): `course-moved-numbers` is `course-all-controls`
+without a course and with two numbers at stored offsets, a text scene
+held to the same budgets as its sibling (embedded fonts to the text
+budget, outlines to 0.5 %); it passes all three columns and was not
+measured apart.
 
 J1 (2026-11-18; poppler 24.02): the alpha scenes `alpha-passes`,
 `alpha-text` and `blend-multiply` measure 0.000 % in all three columns;

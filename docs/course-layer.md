@@ -2542,6 +2542,9 @@ label.
 | unit | `derive.test.ts` "an unplaced control takes its number" | §3.5 (CRS-024) |
 | unit | `layer.test.ts` "controlNames (§3.5)" | §3.5 names: the 704 objects' text, a non-ASCII name symbolised warning-free |
 | unit | `derive.test.ts` "controlNames (§3.5)" | §3.5 names: after a code, a sequence number (a repeated visit) and an explicit label; empty or equal names add nothing; a hidden number stays hidden; start unlabelled; off by default; the longer box clears the circle |
+| unit | `derive.test.ts` "viewOptions.labelOffsets (§3.5, K12)" | §3.5 manual positions without a single course: site + offset with no leader, an obstacle for the placed numbers, read with none or several structures and never with exactly one, nothing for a site without a number, the whole text with names |
+| unit | `__tests__/resolve-sheet.test.ts` "labelOffsets (K12…)", `__tests__/sheet-rows.test.ts` "moved numbers of an all-controls or setter map" | §2 `viewOptions.labelOffsets` on sheets: the all-controls and setter kinds carry the entries of their drawn sites in site order, no key without one, a course sheet never; the props schemas and `labelOffsetsOfRow` |
+| unit | `scenes.test.ts` "course-moved-numbers (K12)…" + the scene's stream snapshot and golden (`map-rendering.md` §6.3) | §3.5: the scene |
 | unit | `__tests__/resolve-sheet.test.ts` "controlNames" | §3.5 names on sheets: a setter sheet passes the override and the names, the all-controls and course sheets ignore it |
 | unit (web) | `lib/__tests__/course-layer-request.test.ts` "controlNames", `pages/editor/__tests__/layout-model.test.ts` "controlNames" | §5: names on the sites; only a setter sheet in Layout mode sets the option |
 | integration | `packages/api/src/__tests__/integration/setter-maps.test.ts` "Show names" | §3.5 / `course-layout.md` §8: `saveLayout` stores and drops `overrides.controlNames` on a setter sheet only, Recalculate and Generate keep it, the print path labels with names |
