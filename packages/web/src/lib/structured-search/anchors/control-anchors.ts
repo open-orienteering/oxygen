@@ -4,7 +4,7 @@ import {
   type ControlInfo,
   type RadioType,
 } from "@oxygen/shared";
-import type { AnchorDef, FilterOperator } from "../types";
+import type { AnchorDef, FilterNode, FilterOperator } from "../types";
 
 const BATTERY_LOW = 2.5;
 const BATTERY_WARN = 2.7;
@@ -101,6 +101,66 @@ export type ControlAnchorData = {
   courses?: { id: number; name: string }[];
 };
 
+/** The parts of a `course.list` row the course filter reads. */
+export interface CourseControlsRow {
+  name: string;
+  /** Semicolon-separated public control ids, in course order. */
+  controls: string;
+}
+
+function parseCourseControls(controls: string): number[] {
+  return controls
+    .split(";")
+    .map((s) => parseInt(s.trim(), 10))
+    .filter((n) => Number.isFinite(n));
+}
+
+/**
+ * The courses whose name matches a `course:` value. `eq` and `in` compare
+ * whole names (case-insensitive); `contains` and `wildcard` work as on the
+ * other string anchors.
+ */
+export function coursesMatchingName<C extends CourseControlsRow>(
+  courses: ReadonlyArray<C>,
+  op: FilterOperator,
+  value: string,
+): C[] {
+  return courses.filter((c) => matchString(c.name, op, value));
+}
+
+/**
+ * The one course a filter picks with `course:`: a single root `course`
+ * atom, not negated and not inside an OR group, whose value names exactly
+ * one course. Null for anything else (no course filter, two, a list that
+ * names two courses, a negated one).
+ */
+export function focusedCourse<C extends CourseControlsRow>(
+  roots: ReadonlyArray<FilterNode>,
+  courses: ReadonlyArray<C>,
+): C | null {
+  const atoms = roots.filter((n) => n.kind !== "or" && n.anchor === "course");
+  if (atoms.length !== 1) return null;
+  const atom = atoms[0];
+  if (atom.kind === "or" || atom.negated) return null;
+  const matched = coursesMatchingName(courses, atom.operator, atom.value);
+  return matched.length === 1 ? matched[0] : null;
+}
+
+/**
+ * 1-based positions of each control on one course, counted from the first
+ * control after the start. A control visited twice (a butterfly loop) has
+ * two positions.
+ */
+export function courseControlPositions(controls: string): Map<number, number[]> {
+  const byId = new Map<number, number[]>();
+  parseCourseControls(controls).forEach((id, i) => {
+    const list = byId.get(id);
+    if (list) list.push(i + 1);
+    else byId.set(id, [i + 1]);
+  });
+  return byId;
+}
+
 /**
  * Build the per-control ordinal sets used by the `ordinal:` filter from
  * `course.list` rows. A control at 0-based index `i` of a course with `L`
@@ -114,10 +174,7 @@ export function buildControlOrdinals(
 ): Map<number, Set<number>> {
   const byId = new Map<number, Set<number>>();
   for (const course of courses) {
-    const tokens = course.controls
-      .split(";")
-      .map((s) => parseInt(s.trim(), 10))
-      .filter((n) => Number.isFinite(n));
+    const tokens = parseCourseControls(course.controls);
     for (let i = 0; i < tokens.length; i++) {
       let set = byId.get(tokens[i]);
       if (!set) {
@@ -134,7 +191,12 @@ export function buildControlOrdinals(
 export function createControlAnchors(
   getLabel: (key: string) => string,
   ordinalsById?: ReadonlyMap<number, ReadonlySet<number>>,
+  courses?: ReadonlyArray<CourseControlsRow>,
 ): AnchorDef<ControlInfo>[] {
+  // Control ids per course, built once per course list, for `course:`.
+  const idsByCourse = new Map<CourseControlsRow, Set<number>>(
+    (courses ?? []).map((c) => [c, new Set(parseCourseControls(c.controls))]),
+  );
   return [
     {
       key: "code",
@@ -183,6 +245,32 @@ export function createControlAnchors(
         );
         return wanted.some((n) => Number.isFinite(n) && ordinals.has(n));
       },
+    },
+    {
+      // The controls on a course: course:Gul, course:"Vuxen lång",
+      // course:Gul,Vuxen (on either), course:V* (wildcard). Matches no
+      // control when no course has that name. Start and finish are not in
+      // a course's `controls` string, so they are not matched. Courses not
+      // loaded yet (undefined): the filter keeps every control rather than
+      // flashing an empty list.
+      key: "course",
+      label: getLabel("course"),
+      type: "string",
+      operators: ["eq", "in", "wildcard"],
+      defaultOperator: "eq",
+      color: "purple",
+      suggest: (query) => {
+        const lower = query.toLowerCase();
+        return (courses ?? [])
+          .filter((c) => c.name.toLowerCase().includes(lower))
+          .slice(0, 100)
+          .map((c) => ({ key: c.name, label: c.name }));
+      },
+      match: (item, op, value) =>
+        courses === undefined
+          || coursesMatchingName(courses, op, value).some((c) =>
+            idsByCourse.get(c)?.has(item.id),
+          ),
     },
     {
       key: "name",
