@@ -132,7 +132,7 @@ const LAYOUT_OFFLINE_DELAY_MS = 5_000;
 interface WriteTarget { key: string; sheetSeq: number }
 
 const NO_OBJECTS: CourseMapObject[] = [];
-const NO_OP = () => undefined;
+const noOp = () => undefined;
 
 export function useLayoutMode(a: LayoutModeArgs): LayoutMode {
   const utils = trpc.useUtils();
@@ -1319,7 +1319,7 @@ export function useLayoutMode(a: LayoutModeArgs): LayoutMode {
     shared: sharedDrawn.length,
     loadedOn: editLoadedOn,
     saveBack,
-    onDone: a.onEditDone ?? NO_OP,
+    onDone: a.onEditDone ?? noOp,
   });
 
   const rail = <LayoutRail tool={tool} onTool={(w) => onTool(w)} snapping={snapping} onSnapping={() => setSnapping((v) => !v)} imageEnabled={!!a.nameId} disabled={frozen || previewing} />;
