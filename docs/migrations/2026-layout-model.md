@@ -391,6 +391,18 @@ from; a club graphic another template draws must stay).
   converted template now draws its pictures in every event, and one
   whose name the library had is named `(old)`.
 - A tab open from before the release must be reloaded.
+- Setter maps are the event's only (K11): `layout.setterMaps` and
+  `layout.adoptToSetters` refuse a call that names `courseId`
+  (`BAD_REQUEST`), so a tab or a script from before the release that
+  generates setter maps for one course gets an error and writes nothing.
+  A setter map made for one course before the release stays: listed
+  (tagged *old setter map*), printed by `maps=` and `setter=1`,
+  deletable, and refused by every write. It is no longer checked for
+  controls added to its course, never blocks `setter=1`, and Field mode
+  does not offer it. Generate, the warning and *Move to next setter*
+  are in the Maps list; the panel's *Setter maps* section is gone. The
+  production survey of 2026-12-08 found no setter map on the club's
+  instance, so nothing there changes hands.
 
 ## Verified path
 

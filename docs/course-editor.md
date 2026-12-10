@@ -2006,9 +2006,11 @@ the selection and the undo history (`editorReducer`'s `mode`).
   selected: "Pick a course to list its controls."
 - **A setter map** (F10; 08 §5.5 "the selected course or setter map";
   `course-layout.md` §8): above the list, when the event has setter
-  maps, the picker `editor-field-setter-picker` (*None*, then every setter
-  sheet — the event's first, then by course and setter number,
-  `allSetterSheets`). Picked, the list (`editor-field-list`,
+  maps, the picker `editor-field-setter-picker` (*None*, then the event's
+  setter sheets by setter number, `setterSheetsOf`; since K11 an old
+  setter map of one course is not offered, where until then a course's
+  were listed after the event's: the row's own choice, decision log,
+  "K11: …"). Picked, the list (`editor-field-list`,
   `data-setter` = the sheet's seq) is that setter's controls in the
   sheet's code order (`courseMap.list` `setter.controls`,
   `setterRowInputs` in `lib/editor/setter-maps.ts`; start and finish as
@@ -2021,10 +2023,10 @@ the selection and the undo history (`editorReducer`'s `mode`).
   course's highlight (Pending: a setter's controls highlighted on the
   map needs the layer request, F7's files). Decided on the user's
   standing instruction (2026-11-07), for review.
-  When controls of the setter map's scope are in no setter map (added
+  When controls of the event are in no setter map (added
   after generation, CRS-002), a read-only warning line
   `editor-field-setter-unassigned` (`data-count`) names them under the
-  picker; adding them is Layout mode's (`course-layout.md` §8).
+  picker; adding them is Layout mode's, in its Maps list (`course-layout.md` §8).
 - **The selection** adds above the site fields of §6.6 (notes there
   unchanged): distance and bearing (`editor-field-selection-distance`),
   the check-off toggle and the nudge pad.
@@ -3748,7 +3750,7 @@ whose poll ran meanwhile simply does not conflict (decision log, D10).
   client's writes).
 - **Still on the page's event** (§3 "One event per editor"): reads (the
   query cache is not keyed per event, MC-04), and the Layout key,
-  setter, class-override, club-template and sheet-creation sections, the
+  setter (the Maps list's group since K11), class-override, club-template and sheet-creation sections, the
   export menu, leg routes, climb refresh, overprint cuts and the contour
   interval, which write through the URL-bound client: one sent as the
   page changes event can reach the new event (the page key makes it
