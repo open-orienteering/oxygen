@@ -2602,7 +2602,12 @@ test.describe("K12: moved control numbers (docs/course-layout.md §8)", () => {
       const allSeq = (await listRows()).find((r) => r.kind === "all_controls")!.seq;
       await open(page, nameId, f.a.id, allSeq, 3);
       expect(await stored(allSeq)).toEqual({});
+      const saves: string[] = [];
+      page.on("request", (r) => { if (r.method() === "POST" && trpcProcedures(r.url()).includes("courseMap.saveLayout")) saves.push(r.url()); });
+      // A click selects the number and writes nothing.
       const X = await pick(page, byRoom(await sites(page)));
+      await viewSettled(page);
+      expect(saves).toHaveLength(0);
       const was = X.labelAt!;
       await expect(selected(page)).toHaveAttribute("data-kind", "number");
       await expect(page.getByTestId("editor-layout-number-name")).toHaveAttribute("data-number-id", X.id);
@@ -2614,8 +2619,6 @@ test.describe("K12: moved control numbers (docs/course-layout.md §8)", () => {
       await expect(page.locator('[data-testid="editor-layout-number"]')).toHaveCount(1);
 
       // The drag: 7 mm right and 6 mm down on the map, one write.
-      const saves: string[] = [];
-      page.on("request", (r) => { if (r.method() === "POST" && trpcProcedures(r.url()).includes("courseMap.saveLayout")) saves.push(r.url()); });
       const want = { dx: was.x + 7 - X.x, dy: was.y - 6 - X.y };
       const wrote = waitForTrpc(page, "courseMap.saveLayout");
       await drag(page, await toPage(page, was), await toPage(page, { x: was.x + 7, y: was.y - 6 }));
@@ -2624,7 +2627,7 @@ test.describe("K12: moved control numbers (docs/course-layout.md §8)", () => {
       expect(Object.keys(await stored(allSeq))).toEqual([X.id]);
       expect(saves).toHaveLength(1);
       const moved = (await stored(allSeq))[X.id];
-      // The canvas draws it there, and nothing else moved.
+      // The canvas draws it there.
       await expect.poll(async () => { const at = await labelAt(page, X.id); return !!at && Math.abs(at.x - (X.x + moved.dx)) < 0.01 && Math.abs(at.y - (X.y + moved.dy)) < 0.01; }, { timeout: 15_000 }).toBe(true);
       // The print job carries the one entry, with the same offset.
       const job = Object.values(await inJob(page, nameId, allSeq));
@@ -2703,10 +2706,23 @@ test.describe("K12: moved control numbers (docs/course-layout.md §8)", () => {
       expect(await stored(s2.seq)).toEqual({});
       expect(Object.values(await inJob(page, nameId, s1.seq))).toEqual([y]);
 
-      // Y goes to the other setter map: its entry stays in this map's record and is not drawn here.
-      await trpcCall("layout.moveToSetter", { controlId: Number(Y.id), sheet: s2.seq });
-      await open(page, nameId, f.a.id, s1.seq);
+      // Y goes to the other setter map by the list's *Move to next setter*, while its number is selected: the number
+      // is no longer drawn here, so the selection and its outline go; its entry stays in this map's record.
+      await expect(selected(page)).toHaveAttribute("data-kind", "number");
+      await expect(page.getByTestId("editor-layout-number-name")).toHaveAttribute("data-number-id", Y.id);
+      await expect(page.locator('[data-testid="editor-layout-number"]')).toHaveCount(1);
+      const list = page.getByTestId("editor-maps-group-setter").getByTestId("editor-layout-setter-controls");
+      await list.getByTestId("editor-layout-setter-controls-toggle").click();
+      const row = list.locator(`[data-testid="editor-layout-setter-control"][data-control-id="${Y.id}"]`);
+      await expect(row).toBeVisible();
+      const went = waitForTrpc(page, "layout.moveToSetter");
+      await row.getByTestId("editor-layout-setter-move").click();
+      await went;
       await expect.poll(async () => (await sites(page)).some((s) => s.id === Y.id), { timeout: 15_000 }).toBe(false);
+      await expect(selected(page)).not.toHaveAttribute("data-kind", "number");
+      await expect(page.locator('[data-testid="editor-layout-number"]')).toHaveCount(0);
+      await expect(page.getByTestId("editor-layout-number-reset")).toHaveCount(0);
+      await shown(page, s1.seq);
       expect(await stored(s1.seq)).toEqual({ [Y.id]: y });
       expect(await inJob(page, nameId, s1.seq)).toEqual({});
       // Another number is dragged meanwhile: the save sends the whole record, Y's entry with it.

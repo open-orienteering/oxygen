@@ -19,6 +19,7 @@ import {
   paperKeyOf,
   type CourseMapLayoutInput,
   type CourseMapObject,
+  type LabelOffsets,
   type MapFillMode,
   type MapRect,
   type PathVertex,
@@ -47,7 +48,7 @@ export const HEADER_SIZE_MM = 6;
 export type EditorSheet = inferRouterOutputs<AppRouter>["courseMap"]["resolveSheet"];
 
 /** A moved number's centre relative to its control, map mm, y up (K12, docs/course-layout.md §8 "Moved numbers"). */
-export type LabelOffset = { dx: number; dy: number };
+export type LabelOffset = LabelOffsets[string];
 
 /** What a Layout gesture edits and `courseMap.saveLayout` stores: the map's layout, its window centre, a setter map's Show names, the moved numbers. */
 export interface LayoutSnapshot {

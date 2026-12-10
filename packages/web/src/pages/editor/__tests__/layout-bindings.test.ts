@@ -618,6 +618,20 @@ describe("moved numbers (K12, docs/course-layout.md §8 \"Moved numbers\")", () 
     expect(c.onCommit).toHaveBeenCalledWith({ labelOffset: { id: "31", offset: { dx: 4.33, dy: 3.41 } } });
   });
 
+  it("Escape during the drag (the viewer ends it with no point): the preview is dropped and nothing is written", () => {
+    const c = ctx({ numbers });
+    const b = layoutBinding(c);
+    expect(b.onPointerDown!(press(14, 23))).toBe(true);
+    b.onPointerDrag!({ x: 20, y: 30 });
+    expect(c.onPreview).toHaveBeenLastCalledWith({ labelOffset: { id: "31", offset: { dx: 10, dy: 10 } } });
+    b.onPointerUp!(null);
+    expect(c.onPreview).toHaveBeenLastCalledWith(null);
+    expect(c.onCommit).not.toHaveBeenCalled();
+    // The next release is no late commit of the cancelled drag.
+    b.onPointerUp!({ x: 20, y: 30 });
+    expect(c.onCommit).not.toHaveBeenCalled();
+  });
+
   it("the number's centre stays inside the map frame", () => {
     const c = ctx({ numbers });
     const b = layoutBinding(c);
