@@ -2456,7 +2456,10 @@ are no longer drawn on the map, §3).
   part's rows (by sort order, then seq). So the first layout of part 1
   takes the first layout of part 2, and a second layout of a part
   (decision 11) is loaded only with the second layouts. An old class row
-  is never one of them. A part without a layout, or with one that does
+  is never one of them. The rule is `sameLayoutOfParts`
+  (`@oxygen/shared` `course-maps/template.ts`, K9a): one function for
+  the server and for the editor, which names the maps a load will write
+  before it sends it. A part without a layout, or with one that does
   not parse, is left alone and named in `skipped` (`noLayout`,
   `unreadable`).
 - When the named map or any of those parts is on **another paper** than

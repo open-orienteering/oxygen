@@ -11,6 +11,7 @@ import {
   layoutOnPaper,
   standardDescriptionSpot,
   pageTemplateOfLegacy,
+  sameLayoutOfParts,
   pageTemplatePaperKey,
   pageTemplateSchema,
   templateRefSchema,
@@ -350,5 +351,44 @@ describe("a layout on another paper (`layoutOnPaper`, K7a)", () => {
     expect(back).not.toHaveProperty("appearance");
     // A margin that leaves no page: the whole page, never a throw.
     expect(layoutOnPaper({ ...layout, printMarginMm: 200 }, { paper: "A5", orientation: "portrait" }).mapFrame).toEqual({ x: 0, y: 0, width: 148, height: 210 });
+  });
+});
+
+describe("the same layout of a course's other parts (`sameLayoutOfParts`, Q10, K9a)", () => {
+  const row = (seq: number, sectionIndex: number, sortOrder = 0) => ({ seq, sectionIndex, sortOrder });
+  const seqs = (rows: { seq: number }[]) => rows.map((r) => r.seq);
+
+  it("a course of one part has no other part", () => {
+    expect(sameLayoutOfParts([row(1, 0)], row(1, 0))).toEqual([]);
+    // A second layout of the same part is not another part.
+    expect(sameLayoutOfParts([row(1, 0), row(2, 0, 1)], row(1, 0))).toEqual([]);
+  });
+
+  it("two and three parts: the other parts' maps, whichever part is named", () => {
+    const course = [row(1, 0), row(2, 1), row(3, 2)];
+    expect(seqs(sameLayoutOfParts(course, row(1, 0)))).toEqual([2, 3]);
+    expect(seqs(sameLayoutOfParts(course, row(2, 1)))).toEqual([1, 3]);
+    expect(sameLayoutOfParts(course, row(2, 1))[0]).toBe(course[0]);
+  });
+
+  it("second layouts are paired by their place in each part: by sort order, then seq, however the rows are given", () => {
+    // Part 0: maps 1 and 4 (a second layout); part 1: maps 2 and 3, where 3 is sorted first.
+    const course = [row(4, 0, 1), row(2, 1, 1), row(1, 0, 0), row(3, 1, 0)];
+    expect(seqs(sameLayoutOfParts(course, row(1, 0)))).toEqual([3]);
+    expect(seqs(sameLayoutOfParts(course, row(4, 0)))).toEqual([2]);
+    expect(seqs(sameLayoutOfParts(course, row(2, 1)))).toEqual([4]);
+    // The same sort order: the lower seq is first.
+    expect(seqs(sameLayoutOfParts([row(1, 0), row(5, 0), row(2, 1), row(6, 1)], row(5, 0)))).toEqual([6]);
+  });
+
+  it("unequal numbers of layouts: a part without a map at that place is left out", () => {
+    const course = [row(1, 0, 0), row(4, 0, 1), row(2, 1, 0), row(3, 2, 0), row(5, 2, 1)];
+    expect(seqs(sameLayoutOfParts(course, row(4, 0)))).toEqual([5]);
+    expect(seqs(sameLayoutOfParts(course, row(1, 0)))).toEqual([2, 3]);
+  });
+
+  it("a map that is not one of the rows (a class's map, All controls) has no parts", () => {
+    expect(sameLayoutOfParts([row(1, 0), row(2, 1)], row(9, 0))).toEqual([]);
+    expect(sameLayoutOfParts([], row(9, 0))).toEqual([]);
   });
 });
