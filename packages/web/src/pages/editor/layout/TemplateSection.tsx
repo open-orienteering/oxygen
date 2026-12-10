@@ -172,7 +172,7 @@ export function TemplateSection({ onOpen, result: r, openerRef, save, saverRef, 
 /** Which of the gallery's buttons a click has armed: a load that changes a map's paper goes on the second click. */
 export type ArmedButton = "use" | "add" | "replace";
 
-export function TemplateGallery({ closeRef, ...p }: {
+export function TemplateGallery({ closeRef, allRef, useAllRef, ...p }: {
   /** `clubTemplate.list` as the gallery groups it; null while it is read. */
   groups: GalleryGroups | null;
   failed: boolean;
@@ -194,6 +194,9 @@ export function TemplateGallery({ closeRef, ...p }: {
   armed: ArmedButton | null;
   busy: boolean;
   closeRef?: Ref<HTMLButtonElement>;
+  /** The all-courses block's first control, and the button that opens the block: the keyboard's place as it opens and closes. */
+  allRef?: Ref<HTMLButtonElement>;
+  useAllRef?: Ref<HTMLButtonElement>;
   /** `again`: the click is the second (or later) of a multi-click, which never confirms a change of paper. */
   onUse: (button: ArmedButton, again: boolean) => void;
   /** The pointer or the focus is on *Replace* (the page previews it), or has left it. */
@@ -246,7 +249,7 @@ export function TemplateGallery({ closeRef, ...p }: {
         data-left={c.left.map((l) => `${l.seq}:${l.paper ?? "noLayout"}`).join(",")} data-makes={c.makes} data-own={c.ownObjects}
         data-shared-deleted={c.sharedLeaving.deleted} data-shared-kept={c.sharedLeaving.kept} data-skipped-images={c.skippedImages} className="space-y-1">
         <div className="text-[11px] text-slate-500">
-          <button type="button" data-testid="editor-layout-template-all-maps" aria-expanded={all.namesOpen} onClick={all.onNames}
+          <button type="button" ref={allRef} data-testid="editor-layout-template-all-maps" aria-expanded={all.namesOpen} onClick={all.onNames}
             className="flex w-full items-center gap-1 text-left hover:underline cursor-pointer">
             <span className="text-slate-400">{all.namesOpen ? "▾" : "▸"}</span>
             {t("layoutTemplateAllWrites", { count: c.writes.length })}
@@ -323,7 +326,7 @@ export function TemplateGallery({ closeRef, ...p }: {
               </div>
             )}
             {!p.asking && p.all?.offered && (
-              <button type="button" data-testid="editor-layout-template-use-all" disabled={p.busy} onClick={p.all.onEnter}
+              <button type="button" ref={useAllRef} data-testid="editor-layout-template-use-all" disabled={p.busy} onClick={p.all.onEnter}
                 className="block text-left text-[11px] text-purple-700 hover:underline cursor-pointer disabled:opacity-50">
                 {t("layoutTemplateUseAll")}
               </button>

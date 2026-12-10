@@ -1305,6 +1305,31 @@ describe("EditorWrites: a template loaded onto all courses (docs/course-layout.m
     expect(w.versions.get("sheet", 5)).toBe("61");
   });
 
+  it("the shown map changed elsewhere since its page was read: a refresh, and nothing is sent", async () => {
+    const f = fakeClient();
+    const w = new EditorWrites(f.client);
+    w.versions.seed("sheet", 3, "10");
+    // The read inside the queue hears somebody else's write of the shown map.
+    const before = async () => { w.versions.seed("sheet", 3, "12"); };
+    const sent = w.loadTemplateOnCourses({ template: T, mode: "replace" }, { sheets: [3, 5], objects: [] }, { id: 3, since: "10" }, before);
+    await expect(sent).rejects.toBeInstanceOf(EditorConflict);
+    await expect(sent).rejects.toMatchObject({ kind: "sheet", id: 3, decision: { kind: "refresh" } });
+    expect(f.calls).toEqual([]);
+  });
+
+  it("the shown map at the end of this client's own chain is sent, after what runs before the send", async () => {
+    const f = fakeClient();
+    const w = new EditorWrites(f.client);
+    w.versions.seed("sheet", 3, "10");
+    await w.writeRow("sheet", 3, async () => ({ version: "11" }));
+    f.ok(loaded([[3, "12"]]));
+    let sentAtBefore = -1;
+    await w.loadTemplateOnCourses({ template: T, mode: "add" }, { sheets: [], objects: [] }, { id: 3, since: "10" }, async () => { sentAtBefore = f.calls.length; w.versions.seed("sheet", 3, "11"); });
+    expect(sentAtBefore).toBe(0);
+    expect(f.calls).toHaveLength(1);
+    expect(w.versions.get("sheet", 3)).toBe("12");
+  });
+
   it("the shared rows the load made are this client's own from the start; the written maps are not tied (there is no undo entry to lose)", async () => {
     const f = fakeClient();
     const w = new EditorWrites(f.client);

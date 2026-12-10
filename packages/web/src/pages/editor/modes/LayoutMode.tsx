@@ -399,7 +399,6 @@ export function useLayoutMode(a: LayoutModeArgs): LayoutMode {
     return next;
   }, []);
   // ─── Shared page objects' writes (K6a): one row, one write, one undo entry ──
-  /** Every map in the object's scope draws the new state: their reads and the list's issues are refetched. */
   /**
    * The cached reads of the maps that are not shown go (K9b): a load wrote maps this page does not show, and a
    * read from before it, shown while the map's next read is on its way, is a page a gesture could be built on.
@@ -408,6 +407,7 @@ export function useLayoutMode(a: LayoutModeArgs): LayoutMode {
   const dropOtherReads = useCallback(() => {
     queryClient.removeQueries({ queryKey: getQueryKey(trpc.courseMap.resolveSheet), type: "inactive" });
   }, [queryClient]);
+  /** Every map in the object's scope draws the new state: their reads and the list's issues are refetched. */
   const sharedWritten = useCallback(() => {
     void utils.courseMap.resolveSheet.invalidate();
     void utils.courseMap.list.invalidate();
@@ -815,7 +815,7 @@ export function useLayoutMode(a: LayoutModeArgs): LayoutMode {
   const { forget } = a;
   const loadOnCourses = useCallback(async (item: ClubTemplateItem, mode: "add" | "replace", maps: readonly number[], applied: LayoutSnapshot, landed: () => void): Promise<TemplateLoaded | undefined> => {
     if (!writeTarget || !stored || frozen || movingRef.current || moves !== movesRef.current) return undefined;
-    const w = writeTarget, map = w.sheetSeq;
+    const w = writeTarget, map = w.sheetSeq, since = storedSince;
     // A Replace takes these rows off the courses: the load waits for this client's writes of them.
     const leaving = mode === "replace" ? (sharedList ?? []).filter((o) => o.paper === item.paper && (o.scope.courses === "all" || o.scope.courses.length > 0)).map((o) => o.id) : [];
     const first = async () => {
@@ -823,7 +823,12 @@ export function useLayoutMode(a: LayoutModeArgs): LayoutMode {
       if (moves !== movesRef.current) return undefined;
       let res: TemplateLoaded;
       try {
-        res = await writes.loadTemplateOnCourses({ template: item.ref, mode }, { sheets: maps, objects: leaving });
+        // The load takes no token, and the page becomes the load's at the reply: the maps are read inside the load's
+        // queue just before the send, and a shown map somebody else has written since this page was read is a
+        // refresh (the notice, the page read again), with nothing sent.
+        res = await writes.loadTemplateOnCourses({ template: item.ref, mode }, { sheets: maps, objects: leaving }, { id: map, since }, async () => {
+          for (const r of await client.courseMap.list.query()) versions.seed("sheet", r.seq, r.version);
+        });
       } catch (e) {
         // Not loaded as far as this page knows: what the summary was made from is read again, and a template deleted meanwhile leaves the gallery.
         sharedWritten();
@@ -857,7 +862,7 @@ export function useLayoutMode(a: LayoutModeArgs): LayoutMode {
       movingRef.current = false;
       setMoving(false);
     }
-  }, [writeTarget, stored, frozen, moves, sharedList, writes, versions, utils, run, forget, setOverlay, sharedWritten, dropOtherReads]);
+  }, [writeTarget, stored, storedSince, frozen, moves, sharedList, writes, versions, client, utils, run, forget, setOverlay, sharedWritten, dropOtherReads]);
   useEffect(() => { loadAllRef.current = loadOnCourses; }, [loadOnCourses]);
 
   /**

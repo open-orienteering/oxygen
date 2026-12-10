@@ -11,7 +11,7 @@ import { PNG } from "pngjs";
 import { reseed } from "./helpers/reseed";
 import { canvasColourAt, cleanup, drag, editorReady, nameIdOf, openEditor, pageToPaperOf, probeTemplate, toPage, trpcCall, viewSettled, type Frame } from "./helpers/editor";
 import { refuseAsOfflineBox, trpcProcedures, waitForTrpc } from "./helpers/trpc";
-import { desktopOnly, rootCourses } from "./helpers/course-editor-spec";
+import { desktopOnly, entryOfSheet, rootCourses } from "./helpers/course-editor-spec";
 import { dropTemplate, insertLegacySheet, setMapPart } from "./helpers/legacy-map";
 
 /** The club's templates and graphics this file made and a failed run left: a reseed clears an event, not the club's library. */
@@ -641,6 +641,13 @@ test.describe("Course editor: the template gallery (docs/course-layout.md §9)",
       await expect(page.getByTestId("editor-layout-template-use-all")).toHaveCount(0);
 
       await open(page, nameId, f.a.id, f.sheetA.seq);
+      // Another map the load will write, read in this session before it: its page from before the load is cached.
+      await entryOfSheet(page, f.sheetB.seq).click();
+      await expect(page.getByTestId("editor-layout-scope")).toHaveAttribute("data-sheet", String(f.sheetB.seq), { timeout: 30_000 });
+      await expect.poll(() => rowsOnPage(page)).toEqual([f.forCourses.id, f.forAll.id]);
+      await entryOfSheet(page, f.sheetA.seq).click();
+      await expect(page.getByTestId("editor-layout-scope")).toHaveAttribute("data-sheet", String(f.sheetA.seq), { timeout: 30_000 });
+      await viewSettled(page);
       // A step from before the load, on a map it will write.
       const margin = waitForTrpc(page, "courseMap.saveLayout");
       await page.getByTestId("editor-layout-margin").fill("7");
@@ -662,6 +669,8 @@ test.describe("Course editor: the template gallery (docs/course-layout.md §9)",
       await expect(block).toHaveAttribute("data-reading", "false", { timeout: 15_000 });
       await expect(page.getByTestId("editor-layout-template-apply")).toHaveAttribute("data-target", "all");
       await expect(page.getByTestId("editor-layout-template-use-map")).toHaveCount(0);
+      // The keyboard goes with it (the button that opened the block is gone): to the block's first control.
+      await expect(page.getByTestId("editor-layout-template-all-maps")).toBeFocused();
       // In the panel, as everything of the gallery: nothing floats over the page.
       await expect(page.getByTestId("editor-layout-panel").getByTestId("editor-layout-template-all")).toBeVisible();
       await expect(page.locator("[role='dialog']")).toHaveCount(0);
@@ -713,9 +722,21 @@ test.describe("Course editor: the template gallery (docs/course-layout.md §9)",
       await page.keyboard.press("Escape");
       await expect(add).toHaveAttribute("data-armed", "false");
       await expect(block).toBeVisible();
+      // A held Enter is one press: it arms, and its repeats are not the confirm.
+      await add.focus();
+      await page.keyboard.down("Enter");
+      await page.keyboard.down("Enter");
+      await page.keyboard.down("Enter");
+      await page.keyboard.up("Enter");
+      await expect(add).toHaveAttribute("data-armed", "true");
+      expect(sent).toEqual([]);
+      await page.keyboard.press("Escape");
+      await expect(add).toHaveAttribute("data-armed", "false");
       await page.keyboard.press("Escape");
       await expect(block).toHaveCount(0);
       await expect(page.getByTestId("editor-layout-template-use-map")).toBeVisible();
+      // Back where the block was opened from.
+      await expect(page.getByTestId("editor-layout-template-use-all")).toBeFocused();
       await expect(state(page)).toHaveAttribute("data-preview-target", "map");
       expect(sent).toEqual([]);
 
@@ -799,8 +820,13 @@ test.describe("Course editor: the template gallery (docs/course-layout.md §9)",
       await expect(page.getByTestId("editor-layout-margin")).toHaveValue("7");
       await expect(page.getByTestId("editor-conflict")).toHaveCount(0);
 
-      // Another written map, opened: read anew, it draws the same shared rows and its own object.
-      await open(page, nameId, f.b.id, f.sheetB.seq);
+      // Another written map, picked in the list: the page this session read of it before the load is not shown
+      // while its read is on its way (no page at all until then), and then it draws the load's rows.
+      const reading = await holdReads(page);
+      await entryOfSheet(page, f.sheetB.seq).click();
+      await expect(state(page)).toHaveCount(0);
+      await reading.release();
+      await expect(page.getByTestId("editor-layout-scope")).toHaveAttribute("data-sheet", String(f.sheetB.seq), { timeout: 30_000 });
       await expect.poll(() => rowsOnPage(page)).toEqual([f.forCourses.id, f.forAll.id, ...made.map((r) => r.id)]);
       await expect(state(page)).toHaveAttribute("data-objects", "1");
     } finally {
@@ -827,6 +853,22 @@ test.describe("Course editor: the template gallery (docs/course-layout.md §9)",
       const block = await enterAll(page, f.item);
       await expect(block).toHaveAttribute("data-own", "2");
       const replace = page.getByTestId("editor-layout-template-all-replace");
+      // Another setter wrote the shown map since the page read it: the load takes no token, so the editor reads
+      // the maps just before it sends, and refuses with the refresh notice. Nothing is sent and nothing changes.
+      await trpcCall("courseMap.update", { id: f.sheetA.seq, name: `K9b renamed ${stamp()}` });
+      const reread = waitForTrpc(page, "courseMap.resolveSheet");
+      await replace.click();
+      await replace.click();
+      await expect(page.getByTestId("editor-conflict")).toHaveAttribute("data-kind", "refresh", { timeout: 15_000 });
+      expect(sent).not.toContain("layout.loadTemplate");
+      expect(await ids(f.sheetA.seq)).toEqual(["own-a"]);
+      expect((await sharedList()).map((r) => r.id)).toEqual([f.forCourses.id, f.forAll.id]);
+      await page.getByTestId("editor-conflict-dismiss").click();
+      await reread;
+      await expect(block).toBeVisible();
+      await expect(replace).toHaveAttribute("data-armed", "false");
+      await expect(block).toHaveAttribute("data-reading", "false", { timeout: 15_000 });
+      sent.length = 0;
       // Armed, the page shows Replace: no object of the map's own, the template's two alone.
       await replace.click();
       await expect(replace).toHaveAttribute("data-armed", "true");

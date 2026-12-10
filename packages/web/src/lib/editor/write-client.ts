@@ -973,13 +973,27 @@ export class EditorWrites {
    * steps; there is no undo of this load). Linking from the book's token (`adoptOwn`) would take another setter's
    * change for this client's. The shared rows the load made are this client's from the start. `changePaper` is
    * never sent: a map on another paper is left out by the server.
+   *
+   * `shown`: the map the page shows and the token its page was built on (`since`). The page becomes the load's at
+   * the reply, so the load is sent only while that map is where this client's own writes left it: `before` runs
+   * inside the queues just before the send (the page reads the maps there, which seeds their tokens), and a map
+   * somebody else has written since is a refresh, as a stale token is, with nothing sent.
    */
-  loadTemplateOnCourses(input: { template: TemplateRef; mode: "add" | "replace" }, queued: { sheets: readonly number[]; objects: readonly number[] }): Promise<TemplateLoaded> {
+  loadTemplateOnCourses(
+    input: { template: TemplateRef; mode: "add" | "replace" },
+    queued: { sheets: readonly number[]; objects: readonly number[] },
+    shown?: { id: number; since: string | undefined },
+    before?: () => Promise<void>,
+  ): Promise<TemplateLoaded> {
     const client = this.client.layout;
     if (!client) throw new Error("template loads are not available");
-    const sheets = [...new Set(queued.sheets)].sort((a, b) => a - b);
+    const sheets = [...new Set([...queued.sheets, ...(shown ? [shown.id] : [])])].sort((a, b) => a - b);
     const rows = [...new Set(queued.objects.map((id) => this.rowNow("pageObject", id)))].sort((a, b) => a - b);
     return this.serialRows("sheet", sheets, () => this.serialRows("pageObject", rows, async () => {
+      await before?.();
+      if (shown && shown.since !== undefined && !this.stillMine("sheet", shown.id, shown.since)) {
+        throw new EditorConflict({ kind: "refresh", differing: null }, "sheet", shown.id);
+      }
       const res = await client.loadTemplate.mutate({ template: input.template, target: { courses: "all" }, mode: input.mode });
       for (const m of res.maps) this.noteOwn("sheet", m.id, undefined, m.version);
       for (const o of res.shared) this.noteOwn("pageObject", o.id, undefined, o.version);

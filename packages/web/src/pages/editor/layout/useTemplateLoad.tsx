@@ -51,7 +51,8 @@ export interface TemplateLoadArgs {
   loadAll: (item: ClubTemplateItem, mode: "add" | "replace", maps: readonly number[], applied: LayoutSnapshot, landed: () => void) => Promise<TemplateLoaded | undefined>;
   /**
    * *Save as template* (K9b): the shown map saved under `name`. What was stored; `taken` when the club has a
-   * template of that name (said at the field); undefined when it was refused otherwise (the page's error line says why).
+   * template of that name (said at the field); undefined when it was refused otherwise (the page's error line says
+   * why) or not sent because the page is held by a share or a load in flight (the form keeps the name).
    */
   save: (name: string) => Promise<{ saved: TemplateSaved } | { taken: true } | undefined>;
 }
@@ -177,15 +178,18 @@ export function useTemplateLoad(a: TemplateLoadArgs): TemplateLoad {
   // it opens, the opener again when the gallery is closed by hand or by a load; not when the map changes under it.
   // Once per opening and per closing by hand or by a load (a count, so a later remount of the panel takes nothing).
   // The save form the same way: its name field as it opens (and after a taken name), its opener as it closes.
-  type FocusTo = "close" | "opener" | "name" | "saver";
+  // The all-courses block the same way: its first control as it opens, *Use on all courses…* again as it is left.
+  type FocusTo = "close" | "opener" | "name" | "saver" | "all" | "useAll";
   const openerRef = useRef<HTMLButtonElement>(null);
   const closeRef = useRef<HTMLButtonElement>(null);
   const saverRef = useRef<HTMLButtonElement>(null);
   const nameRef = useRef<HTMLInputElement>(null);
+  const allRef = useRef<HTMLButtonElement>(null);
+  const useAllRef = useRef<HTMLButtonElement>(null);
   const [focus, setFocus] = useState<{ n: number; to: FocusTo }>({ n: 0, to: "opener" });
   useEffect(() => {
     if (focus.n === 0) return;
-    ({ close: closeRef, opener: openerRef, name: nameRef, saver: saverRef })[focus.to].current?.focus();
+    ({ close: closeRef, opener: openerRef, name: nameRef, saver: saverRef, all: allRef, useAll: useAllRef })[focus.to].current?.focus();
   }, [focus]);
   const focusOn = useCallback((to: FocusTo) => setFocus((f) => ({ n: f.n + 1, to })), []);
 
@@ -297,7 +301,7 @@ export function useTemplateLoad(a: TemplateLoadArgs): TemplateLoad {
     if (!g) return false;
     if (busy) return true;
     if (g.armed) patch({ armed: null });
-    else if (g.target === "all") patch({ target: "map", replace: false, names: false });
+    else if (g.target === "all") { patch({ target: "map", replace: false, names: false }); focusOn("useAll"); }
     else if (g.asking) patch({ asking: false, replace: false });
     else if (g.picked) patch({ picked: null });
     else { focusOn("opener"); setGallery(null); }
@@ -349,11 +353,13 @@ export function useTemplateLoad(a: TemplateLoadArgs): TemplateLoad {
         reading: reading > 0,
         namesOpen: g.names,
         onNames: () => patch({ names: !g.names }),
-        onEnter: () => { patch({ target: "all", asking: false, armed: null, replace: false, names: false }); readLists(); },
-        onLeave: () => patch({ target: "map", armed: null, replace: false, names: false }),
+        onEnter: () => { patch({ target: "all", asking: false, armed: null, replace: false, names: false }); readLists(); focusOn("all"); },
+        onLeave: () => { patch({ target: "map", armed: null, replace: false, names: false }); focusOn("useAll"); },
         onUse: onUseAll,
       }}
       closeRef={closeRef}
+      allRef={allRef}
+      useAllRef={useAllRef}
       onClose={() => { focusOn("opener"); setGallery(null); }}
       imageUrl={imageUrl}
     />

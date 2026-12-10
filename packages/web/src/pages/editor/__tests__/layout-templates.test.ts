@@ -1,6 +1,6 @@
 import { describe, expect, it } from "vitest";
 import { BUILTIN_TEMPLATE_IDS, builtinTemplateItems, pageTemplatePaperKey, type ClubTemplateItem, type CourseMapLayoutInput, type CourseMapObject, type PageTemplate, type SharedPageObject } from "@oxygen/shared";
-import { builtinNameKey, coursesSummaryOf, galleryGroupsOf, loadSummaryOf, paperOfKey, previewOf, previewOnCoursesOf, refKey, sameRef, type LoadMapRow } from "../layout/templates";
+import { builtinNameKey, coursesSummaryOf, galleryGroupsOf, isNameTaken, loadSummaryOf, paperOfKey, previewOf, previewOnCoursesOf, refKey, sameRef, type LoadMapRow } from "../layout/templates";
 import type { LayoutSnapshot } from "../layout/model";
 import en from "../../../i18n/locales/en/editor.json";
 import sv from "../../../i18n/locales/sv/editor.json";
@@ -262,7 +262,6 @@ describe("what a load onto all courses will do, said before it is sent (K9b)", (
     expect(s.sharedLeaving).toEqual({ deleted: 2, kept: 2 });
     expect(s.replaces).toBe(true);
     // What the shown map draws now, which Add keeps: rows 1, 3 and 4 (row 2 is another course's).
-    expect(s.sharedDrawn).toBe(3);
   });
 
   it("counts the pictures the event cannot draw, and says when the template moves the frame, the margin or the block", () => {
@@ -305,5 +304,21 @@ describe("the page a load onto all courses would leave, drawn before anything is
     const pictures = club(U2, "Logos", template({ objects: [rect("t1"), image("i1", 7)] }));
     expect(previewOnCoursesOf(snap(), pictures, "add", new Set([9]), []).shared.map((r) => r.object.kind)).toEqual(["rectangle"]);
     expect(previewOnCoursesOf(snap(), pictures, "add", new Set([7]), drawn)).toEqual(previewOnCoursesOf(snap(), pictures, "add", new Set([7]), drawn));
+  });
+});
+
+describe("a save refused because the club has a template of that name (docs/course-layout.md §9 \"In Layout mode\", K9b)", () => {
+  it("a CONFLICT without a version payload is a taken name", () => {
+    expect(isNameTaken({ message: "A template named \"Club night\" already exists", data: { code: "CONFLICT", httpStatus: 409 } })).toBe(true);
+  });
+
+  it("a stale token is a CONFLICT too, with its version payload: not a taken name", () => {
+    expect(isNameTaken({ data: { code: "CONFLICT", httpStatus: 409, kind: "sheet", version: "9", differing: null } })).toBe(false);
+  });
+
+  it("any other refusal, and an error without data, is not", () => {
+    expect(isNameTaken({ data: { code: "PRECONDITION_FAILED", httpStatus: 412 } })).toBe(false);
+    expect(isNameTaken(new Error("offline"))).toBe(false);
+    expect(isNameTaken(null)).toBe(false);
   });
 });

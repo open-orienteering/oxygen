@@ -374,7 +374,10 @@ own. Linking from the book's token there would take a change another
 setter made since this client's last read for this client's own, so an
 older undo step of a written map never passes as this client's;
 Layout mode drops those steps when the load answers, since the load
-has no undo. `layout.saveAsTemplate` writes no row of the event and
+has no undo. The one map whose page becomes the load's at the reply,
+the shown one, is checked instead: the load is sent only while that
+map is where this client's own writes left it (`stillMine`, after a
+`courseMap.list` read inside the write's queue), else it is a refresh. `layout.saveAsTemplate` writes no row of the event and
 notes nothing.
 
 **Write gate** (`WriteGate`, `lib/editor/write-gate.ts`): ordinary writes

@@ -169,8 +169,6 @@ export interface CoursesSummary {
    * 2026-12-09): `deleted` are gone, `kept` stay for All controls or the setter maps, which still draw them.
    */
   sharedLeaving: { deleted: number; kept: number };
-  /** The shared objects the shown map draws now on the template's paper: Add keeps them. */
-  sharedDrawn: number;
   /** There is something to replace: Add or Replace is a question (Q5 as K9a read it). */
   replaces: boolean;
   /** The template carries a frame, a margin or a block spot: each written map's changes with it. */
@@ -211,8 +209,6 @@ export function coursesSummaryOf(input: {
   // The server's test under Replace: a row whose scope names any course (not only a written map's).
   const leaving = writes.length > 0 ? onPaper.filter((o) => o.scope.courses === "all" || o.scope.courses.length > 0) : [];
   const kept = leaving.filter((o) => o.scope.allControls === true || o.scope.setter === true).length;
-  const shownRow = input.maps.find((m) => m.seq === shown.seq);
-  const shownScope = shownRow ? { kind: shownRow.kind, courseId: shownRow.courseId, classId: shownRow.class?.seq ?? null } : null;
   const ownObjects = writes.reduce((n, w) => n + w.objects, 0);
   const t = item.template;
   return {
@@ -222,7 +218,6 @@ export function coursesSummaryOf(input: {
     skippedImages: item.template.objects.length - usable,
     ownObjects,
     sharedLeaving: { deleted: leaving.length - kept, kept },
-    sharedDrawn: shownScope && shown.paper === item.paper ? onPaper.filter((o) => pageObjectInScope(o.scope, shownScope)).length : 0,
     replaces: ownObjects > 0 || leaving.length > 0,
     movesFrame: t.mapFrame !== undefined || t.printMarginMm !== undefined || t.description !== undefined,
   };
