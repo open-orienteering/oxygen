@@ -79,9 +79,18 @@ export function changesData(): void {
   test.skip(PRIVATE, "changes data: public demo only");
 }
 
-/** Chrome that says nothing to a reader of the docs: the database transactions-per-second pill, presence chips. */
+/**
+ * Chrome that says nothing to a reader of the docs: the database transactions-per-second pill (hidden in place, so
+ * the header keeps its layout) and the editor's presence chips (taken out, so a chip left by the shot before does
+ * not push the toolbar onto a second row).
+ */
+const NOISE_CSS = `[data-testid="db-status-button"] { visibility: hidden !important; } [data-testid="editor-presence"] { display: none !important; }`;
+
 export async function hideNoise(page: Page): Promise<void> {
-  await page.addStyleTag({ content: `[data-testid="db-status-button"], [data-testid="editor-presence"] { visibility: hidden !important; }` });
+  // Until its first two readings the pill is a placeholder with no test id (DbLoadIndicator): wait for the real one,
+  // so the first shot of a run does not show it. A page without the pill is shot as it is.
+  await page.getByTestId("db-status-button").waitFor({ state: "attached", timeout: 15_000 }).catch(() => undefined);
+  await page.addStyleTag({ content: NOISE_CSS });
 }
 
 /** Write `<name>.png`, of the page or of one element. */
@@ -106,6 +115,16 @@ export async function mapDrawn(page: Page, timeout = 90_000): Promise<void> {
 
 /** Make the run's event the selected competition; fails loudly when the API refuses (auth on, or no such event). */
 export async function selectEvent(page: Page): Promise<void> {
+  // The noise is out from the first paint of every page this test opens, so the map is fitted to the room it keeps.
+  await page.addInitScript((css) => {
+    const add = () => {
+      const style = document.createElement("style");
+      style.textContent = css;
+      document.head.appendChild(style);
+    };
+    if (document.head) add();
+    else document.addEventListener("DOMContentLoaded", add);
+  }, NOISE_CSS);
   const res = await page.request.post("/trpc/competition.select", { data: { nameId: EVENT }, headers: { "x-competition-id": EVENT } });
   if (!res.ok()) throw new Error(`competition.select ${EVENT}: HTTP ${res.status()} ${(await res.text()).slice(0, 200)}`);
 }

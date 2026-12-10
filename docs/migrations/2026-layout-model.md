@@ -432,6 +432,13 @@ from; a club graphic another template draws must stay).
   procedure and no change to the print job. Unlike the bulk *Template*
   field of before K7a it never changes a map's paper (a map on another
   paper is left out and named) and it cannot be undone.
+- The Demo Competition's fixture changed (K17c): its *Showcase* course
+  comes with a map that holds its own layout (A4 portrait, 1:10 000) and
+  one shared page object. A demo loaded from an earlier release keeps
+  its *Showcase* map as it was, a map without a template ("no layout
+  yet"), which the flatten leaves as it is and Layout mode offers
+  *Create sheet* for. To get the laid-out map, load the demo again
+  (`pnpm showcase:load` replaces the event).
 
 ## Verified path
 

@@ -1,6 +1,6 @@
 /**
- * The course editor: the README hero, layout mode with the printed page, and
- * map mode.
+ * The course editor: the README hero, layout mode with the printed page and
+ * its template gallery, and map mode.
  */
 import { execFileSync } from "node:child_process";
 import { mkdirSync } from "node:fs";
@@ -80,6 +80,27 @@ test("layout mode and the printed page", async ({ page }) => {
   await mapDrawn(page);
   await page.waitForTimeout(1500);
   await shot(page, "course-editor-layout");
+
+  // The template gallery (docs/course-layout.md §9 "Load template"): its cards, and one picked, so the page shows
+  // what loading it would draw. Picking a card writes nothing; the gallery is closed again before the export.
+  await page.getByTestId("editor-layout-load-template").click();
+  const gallery = page.getByTestId("editor-layout-templates");
+  await expect(gallery).toBeVisible({ timeout: 30_000 });
+  const cards = gallery.getByTestId("editor-layout-template-card");
+  await expect(cards.first()).toBeVisible({ timeout: 30_000 });
+  await cards.first().click();
+  await expect(page.getByTestId("editor-layout-template-apply")).toBeVisible({ timeout: 30_000 });
+  // The cards for other papers too, when there are any: the gallery is the whole library.
+  const other = page.getByTestId("editor-layout-templates-other");
+  if (await other.count()) {
+    await other.click();
+    await expect(page.getByTestId("editor-layout-templates-other-list")).toBeVisible();
+  }
+  await mapDrawn(page);
+  await page.waitForTimeout(1500);
+  await shot(page, "course-editor-templates");
+  await page.getByTestId("editor-layout-templates-close").click();
+  await expect(gallery).toBeHidden();
 
   // The printed result: Export ▾ This sheet, its page as a PNG (pdftoppm, from poppler).
   await page.getByTestId("editor-export").click();

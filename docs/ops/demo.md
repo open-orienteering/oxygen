@@ -28,7 +28,7 @@ The first run takes a minute while Docker pulls the image.
 
 Click **Web Preview** (the icon in the top-right of Cloud Shell) and select port **8080**.
 
-You'll land on the Demo Competition — a fully populated, anonymized showcase derived from a Swedish forest race: 5 classes, 169 runners across 38 clubs, completed runs with splits, and 2 700+ radio/finish punches. The map is a Swedish forest south of Stockholm from [o-kartan.se](https://o-kartan.se), licensed to the project, with invented boulders and landforms ([see "The map"](#the-map)). The race's controls were moved onto it afterwards, so the courses are real but the terrain under them is not where the race was run. The map loads like any uploaded map (source, imported document, the event's pin), so the map, the courses and the overprint draw as on any event. The fixture currently has no GPS tracks, routes or saved course sheets; Layout mode's **Create sheet** makes one from the default template in one click (the showcase screenshot run does exactly that). Everything is pre-wired so you can explore:
+You'll land on the Demo Competition — a fully populated, anonymized showcase derived from a Swedish forest race: 5 classes, 169 runners across 38 clubs, completed runs with splits, and 2 700+ radio/finish punches. The map is a Swedish forest south of Stockholm from [o-kartan.se](https://o-kartan.se), licensed to the project, with invented boulders and landforms ([see "The map"](#the-map)). The race's controls were moved onto it afterwards, so the courses are real but the terrain under them is not where the race was run. The map loads like any uploaded map (source, imported document, the event's pin), so the map, the courses and the overprint draw as on any event. The fixture has no GPS tracks or routes. One course, *Showcase*, has its map laid out for print (A4 portrait at 1:10 000, with the event's name shared between every map of that paper); the race's five courses have no map yet, and get one the first time you open them in Layout mode or export them. Everything is pre-wired so you can explore:
 
 - **Runners / Start list / Results** — full field with classes, clubs, start times and splits
 - **Courses** — controls and legs on the demo map
@@ -169,8 +169,11 @@ Repeat steps 2–3 as often as you like; `apply` is idempotent.
 Besides the race's five courses, the demo has a course named **Showcase**
 that is there to show the course editor: a three-way fork after control 2,
 a butterfly loop at control 6 (A and B, both orders), a corridor over
-the two legs into controls 13 and 14, an out-of-bounds area and a printed
-sheet. Its 3 fork branches times the loop's 2 orders give 6 variants
+the two legs into controls 13 and 14, an out-of-bounds area and a map laid
+out for print: A4 portrait at 1:10 000, the course's name and the scale as
+the map's own texts, the event's name as a page object shared with every
+map on that paper, and the control description on the page
+(`docs/course-layout.md` §3, §6). Its 3 fork branches times the loop's 2 orders give 6 variants
 (*Showcase AAB* … *Showcase CBA*). It has no runners. Its own controls
 have codes from 101 up, its start code 3 and its finish code 4; its last
 control is the race's 64. The race's start and finish have codes 5 and 6.
@@ -183,7 +186,8 @@ setup as the course editor left it, the race's courses included:
 1. `pnpm showcase:load` into a database you can edit, with the app on it,
    and open **Demo Competition → Course Editor**.
 2. Edit the courses: move controls, change the fork or the loop, draw
-   objects, lay out the sheets, change a race course's controls.
+   objects, lay out the maps in Layout mode (paper, scale, texts, what is
+   shared between maps), change a race course's controls.
 3. Point every course at its own start and finish and give the starts and
    finishes codes, then write it all back:
    ```bash
@@ -205,9 +209,12 @@ variants follow. It stops if there is not exactly one of each.
 `export` writes every control and course of the event as an upsert on
 `id`, so the race's rows in `showcase.sql` take the editor's codes,
 positions, starts and sequences; every course's `course_controls` in place
-of `showcase.sql`'s; the course objects; the sheets (without the
-instance's print template); and the event's seq counters raised past
-every row, so the next control or course the editor creates takes a free
+of `showcase.sql`'s; the course objects; the courses' maps, each with its
+own layout, and the `map_templates` row each names as its anchor (nothing
+is read from that row, but a map must name one that exists until the old
+columns are dropped, `docs/course-layout.md` §5; when they are, the
+fixture is exported again without it); the event's shared page objects;
+and the event's seq counters raised past every row, so the next control or course the editor creates takes a free
 `seq`. The race's results stay `showcase.sql`'s: a race course whose
 controls change no longer matches its runners' punches.
 
@@ -226,13 +233,14 @@ map's features.
 | Script | `scripts/__tests__/demo-map.test.mjs` | the Puit de Laven test map's injection (it is no longer the demo's map) |
 | Script | `scripts/__tests__/release-compose.test.mjs` | under `USE_DOCKER=1` the loader re-matches with the image's CLI and no host `pnpm` / Node; the source travels base64 on stdin; the map file is the o-kartan demo map, kind `ocad` |
 | Unit (api) | `packages/api/src/__tests__/demo-map-enrich.test.ts` | the demo map's invented detail ([demo-map.md](demo-map.md#tests)) |
-| Script | `scripts/__tests__/showcase-course.test.mjs` | a row's `json_populate_record` line reads back the same (quotes, backslashes; lat / lng cleared), controls and courses as upserts on `id`; `export` through a stub client (every control and course, the course controls replaced after the courses, objects, sheets without the instance template, the seq counters, no Showcase course refused); `withEnds` (another start or finish replaced, the leg into the finish kept, missing ends added, a control run as start or finish kept, a leading group); the committed file: the race's courses and controls, the Showcase course, its variants and sheet in the demo event, every control it names written by the file, every start and finish coded with no code shared, the Showcase course at its own start and finish and every other at the race's, no source names; the loader runs it after `showcase.sql` |
-| Integration (api) | `packages/api/src/__tests__/integration/showcase-fixture.test.ts` | load as the loader does, pin at 1:15 000 south of Stockholm, `course.mapMetadata`, control `lat` / `lng`, race courses from the coded race start to the race finish, lengths equal `rebuildCourseLengths`, the showcase course (both groups, 6 variants, corridor, out-of-bounds area, sheet, controls pinned), a second load (`docs/map-storage.md` §10) |
+| Script | `scripts/__tests__/showcase-course.test.mjs` | a row's `json_populate_record` line reads back the same (quotes, backslashes; lat / lng cleared), controls and courses as upserts on `id`; `export` through a stub client (every control and course, the course controls replaced after the courses, objects, the maps with their layouts and only the anchors they name, each before its map, the shared page objects after the maps, the seq counters of all six tables, no Showcase course refused); `withEnds` (another start or finish replaced, the leg into the finish kept, missing ends added, a control run as start or finish kept, a leading group); the committed file: the race's courses and controls, the Showcase course, its variants and map in the demo event, that map's own layout (A4 portrait, 1:10 000, its two own texts, the description shown, the one template row its anchor) and the one page object shared with every map of its paper, every control it names written by the file, every start and finish coded with no code shared, the Showcase course at its own start and finish and every other at the race's, no source names; the loader runs it after `showcase.sql` |
+| Integration (api) | `packages/api/src/__tests__/integration/showcase-fixture.test.ts` | load as the loader does, pin at 1:15 000 south of Stockholm, `course.mapMetadata`, control `lat` / `lng`, race courses from the coded race start to the race finish, lengths equal `rebuildCourseLengths`, the showcase course (both groups, 6 variants, corridor, out-of-bounds area, map, controls pinned), the Showcase map read by `courseMap.list`, `pageObject.list` and `courseMap.resolveSheet` as any map is (valid, its own layout, the shared title drawn under its own texts, the next shared object's seq free), a second load (one map, one shared object and one anchor, not two) (`docs/map-storage.md` §10) |
 
 ### Pending
 
-- The control positions are the automatic placement above; hand placement in the course editor is the user's, for the race's courses and the showcase course alike. The screenshots still feature course A until the showcase course is tweaked.
-- No GPS tracks, routes or printable course sheets in the fixture.
+- The control positions are the automatic placement above; hand placement in the course editor is the user's, for the race's courses and the showcase course alike.
+- No GPS tracks or routes in the fixture, and no map for the race's five courses (only *Showcase* has one).
+- The fixture writes one row of the old template table (the Showcase map's anchor). The release that drops that table exports the fixture again first.
 
 ### Regenerate from your own Vinterserien data
 

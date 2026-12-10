@@ -4,8 +4,8 @@ Laying out course-map sheets and exporting print-ready PDFs. This page is the de
 
 ## Course maps and export for printing
 
-An event has no Maps or Map templates page of its own any more (old links
-redirect; the club's templates are listed under **Settings → Map
+An event has no Maps or Map templates page of its own (links to those
+pages redirect; the club's templates are listed under **Settings → Map
 templates**, see [the course editor guide](course-editor.md)): the
 **Courses** page shows, per course, the layout of its map
 as text (paper, orientation and print scale, such as *A4 · Portrait ·
@@ -13,8 +13,7 @@ as text (paper, orientation and print scale, such as *A4 · Portrait ·
 paper or scale), whether its maps
 are ready to print, **Edit layout** and the course's PDF, and its export
 menu prints all maps or the all-controls map. A map's layout is the map's
-own and is changed in Layout mode; the Courses page no longer has a
-template picker or a Template field in bulk edit.
+own and is changed in Layout mode.
 **Load template…** in the Courses page's toolbar puts one of the club's
 templates on the maps of all courses at once, without opening a map. It
 opens a block above the table with the templates as cards: first the ones
@@ -55,8 +54,8 @@ symbols in IOF layer order, no conversion step. A map whose colours cannot
 take the course layer is refused with the reason rather than printed wrong.
 The PDF is put together in the browser whenever the device can — the
 same file, byte for byte in content, as the server would make — so a
-large export no longer waits on the server; a phone with little memory,
-or a very large export, is printed by the server as before.
+large export does not wait on the server; a phone with little memory,
+or a very large export, is printed by the server.
 See
 [course-maps.md](../course-maps.md) and [course-print.md](../course-print.md).
 

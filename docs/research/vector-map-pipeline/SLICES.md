@@ -137,7 +137,7 @@ One list of maps as the only picker, one layout per map, templates as club page 
 |----|-----------|--------|
 | K15b | Courses page: a load onto the ticked courses (only if the user picks it) | blocked: the user's pick |
 | K17b | The club library's reading rule and the old links (as the user picks) | blocked: the user's picks |
-| K17c | Guides, release-note lines, showcase | in progress: Rethink layout mode and sheets UX |
+| K17c | Guides, release-note lines, showcase | review |
 | K-gate | The user's check on the club's instance | manual |
 | K18 | Nothing reads the legacy columns (own release) | blocked: K-gate |
 | K-drop | The drop release | blocked: K18 |
