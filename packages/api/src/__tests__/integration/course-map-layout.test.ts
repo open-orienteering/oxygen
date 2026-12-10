@@ -333,7 +333,7 @@ describe("courseMap.saveLayout, the whole-layout form (course-maps.md API; cours
     await dropTemplate(template.seq);
   });
 
-  it("refuses: a stale token (CONFLICT with the row), today's input on a flat row (CONFLICT, the client reloads), a row without a template (PRECONDITION_FAILED); nothing is written", async () => {
+  it("refuses: a stale token (CONFLICT with the row), a row without a template (PRECONDITION_FAILED); nothing is written", async () => {
     const was = await rowOf(sheet.course);
     const layout = { ...(await inputOf(sheet.course)), printScale: 4000 };
     const data = (extra: object = {}) => expect.objectContaining({ data: expect.objectContaining({ kind: "sheet", id: sheet.course, version: was.version.toString(), differing: null, ...extra }) });
@@ -341,10 +341,6 @@ describe("courseMap.saveLayout, the whole-layout form (course-maps.md API; cours
       code: "CONFLICT",
       cause: data({ current: expect.objectContaining({ layout: was.layout }) }),
     });
-    await expect(
-      caller.courseMap.saveLayout({ id: sheet.course, windowCenter: { x: 0, y: 0 }, printScale: 4000, description: { visible: true, x: 1, y: 1, cellSizeMm: 6 }, objects: [], baseVersion: was.version.toString() }),
-    ).rejects.toMatchObject({ code: "CONFLICT", cause: data() });
-    await expect(caller.courseMap.saveLayout({ id: sheet.course, windowCenter: { x: 0, y: 0 }, printScale: 4000, description: { visible: true, x: 1, y: 1, cellSizeMm: 6 }, objects: [] })).rejects.toMatchObject({ code: "CONFLICT" });
     expect(await rowOf(sheet.course)).toEqual(was);
 
     // The anchor rule: a row keeps a template until the legacy columns go, so a whole layout is not saved onto a row without one.
@@ -356,7 +352,7 @@ describe("courseMap.saveLayout, the whole-layout form (course-maps.md API; cours
     await expect(caller.courseMap.saveLayout({ id: 999_999, layout, windowCenter: null })).rejects.toMatchObject({ code: "NOT_FOUND" });
   });
 
-  it("an input with a layout that does not validate is refused, not saved as fields, even when it carries the fields too", async () => {
+  it("an input with a layout that does not validate is refused, also when it carries the fields of the form that went (K17a) beside it", async () => {
     const made = await legacyRow();
     const was = await rowOf(made.seq);
     const { paperWidthMm: _w, ...layout } = { ...(await inputOf(made.seq)), paper: "custom" as const, paperWidthMm: 300, paperHeightMm: 400 };
@@ -365,21 +361,14 @@ describe("courseMap.saveLayout, the whole-layout form (course-maps.md API; cours
     expect(await rowOf(made.seq)).toEqual(was);
     await caller.courseMap.delete({ id: made.seq });
   });
-
-  it("today's input still writes a legacy row as before", async () => {
-    const made = await legacyRow();
-    await caller.courseMap.saveLayout({ id: made.seq, windowCenter: { x: 1, y: 2 }, printScale: 5000, description: { visible: true, x: 1, y: 1, cellSizeMm: 6 }, objects: [own] });
-    expect(await rowOf(made.seq)).toMatchObject({ layout: null, windowCenter: { x: 1, y: 2 }, overrides: { printScale: 5000, description: { visible: true, x: 1, y: 1, cellSizeMm: 6 } }, objects: [own] });
-    await caller.courseMap.delete({ id: made.seq });
-  });
 });
 
-describe("courseMap.update on a flat row (course-maps.md API)", () => {
-  it("refuses templateId (a value or null), overrides and objects with CONFLICT and writes nothing; name, order and window centre go through", async () => {
+describe("courseMap.update (course-maps.md API)", () => {
+  it("a map with its own layout: templateId (a value or null), overrides and objects are no input (BAD_REQUEST, nothing written); name, order and window centre go through", async () => {
     const was = await rowOf(sheet.course);
     expect(was.layout).not.toBeNull();
     for (const field of [{ templateId: templateSeq }, { templateId: null }, { overrides: { printScale: 4000 } }, { objects: [] }]) {
-      await expect(caller.courseMap.update({ id: sheet.course, name: "Not written", ...field }), JSON.stringify(field)).rejects.toMatchObject({ code: "CONFLICT", message: expect.stringContaining(Object.keys(field)[0]) });
+      await expect(caller.courseMap.update({ id: sheet.course, name: "Not written", ...field } as never), JSON.stringify(field)).rejects.toMatchObject({ code: "BAD_REQUEST", message: expect.stringContaining(Object.keys(field)[0]) });
     }
     expect(await rowOf(sheet.course)).toEqual(was);
     const renamed = await caller.courseMap.update({ id: sheet.course, name: "Blå, flat", sortOrder: 3, windowCenter: { x: -71, y: 6 }, baseVersion: was.version.toString() });
@@ -393,14 +382,16 @@ describe("courseMap.update on a flat row (course-maps.md API)", () => {
     await caller.courseMap.update({ id: sheet.course, name: was.name, sortOrder: was.sortOrder, windowCenter: was.windowCenter as { x: number; y: number } });
   });
 
-  it("a legacy row takes a template, overrides and objects as before; its template is not removed (K7b)", async () => {
+  it("an older map takes none of the three either: BAD_REQUEST, nothing written; its name is written and the three columns stay as they were", async () => {
     const made = await legacyRow();
     const other = await plainTemplate("Another page");
-    await expect(caller.courseMap.update({ id: made.seq, templateId: other.seq, overrides: { printScale: 4000 }, objects: [own] })).resolves.toMatchObject({ templateId: other.id, overrides: { printScale: 4000 }, objects: [own], layout: null });
-    // No write takes a map's template away: an older map could not be read without it. Nothing of the call is written.
     const before = await rowOf(made.seq);
-    await expect(caller.courseMap.update({ id: made.seq, templateId: null, name: "Bare" })).rejects.toMatchObject({ code: "PRECONDITION_FAILED" });
-    expect(await rowOf(made.seq)).toMatchObject({ templateId: other.id, name: before.name, version: before.version });
+    for (const field of [{ templateId: other.seq }, { templateId: null }, { overrides: { printScale: 4000 } }, { objects: [own] }]) {
+      await expect(caller.courseMap.update({ id: made.seq, name: "Not written", ...field } as never), JSON.stringify(field)).rejects.toMatchObject({ code: "BAD_REQUEST" });
+    }
+    expect(await rowOf(made.seq)).toEqual(before);
+    await expect(caller.courseMap.update({ id: made.seq, name: "Older, renamed" })).resolves.toMatchObject({ name: "Older, renamed", layout: null });
+    expect(await rowOf(made.seq)).toMatchObject({ layout: null, templateId: before.templateId, overrides: before.overrides, objects: before.objects });
     await caller.courseMap.delete({ id: made.seq });
     await dropTemplate(other.seq);
   });
@@ -417,7 +408,7 @@ describe("Recalculate and the setter-map writers on a flat row (course-layout.md
     const templates = await ctx.db.mapTemplate.count({ where: { eventId: ctx.eventId } });
     const r = await caller.layout.recalculateSheet({ sheet: sheet.all });
     const row = await rowOf(sheet.all);
-    expect(r).toEqual({ seq: sheet.all, version: row.version.toString(), templateSeq: templateSeq, createdTemplate: null });
+    expect(r).toEqual({ seq: sheet.all, version: row.version.toString(), templateSeq });
     expect(row.version).not.toBe(was.version);
     const now = row.layout as unknown as CourseMapLayout;
     // The fixture's sites span 45 × 50 map mm at 1:7 500: they fit A4 portrait at the largest standard scale.
@@ -434,7 +425,7 @@ describe("Recalculate and the setter-map writers on a flat row (course-layout.md
     await caller.courseMap.saveLayout({ id: sheet.setter, layout: { ...(await inputOf(sheet.setter)), printScale: 15000 }, windowCenter: { x: 1, y: 1 }, controlNames: true });
     const was = await rowOf(sheet.setter);
     const r = await caller.layout.recalculateSheet({ sheet: sheet.setter });
-    expect(r).toMatchObject({ seq: sheet.setter, templateSeq, createdTemplate: null });
+    expect(r).toEqual({ seq: sheet.setter, version: (await rowOf(sheet.setter)).version.toString(), templateSeq });
     const row = await rowOf(sheet.setter);
     expect(row.layout).toMatchObject({ printScale: 4000, description: { x: spot.x, y: spot.y, cellSizeMm: (was.layout as unknown as CourseMapLayout).description.cellSizeMm } });
     expect(row.windowCenter).toBeNull();

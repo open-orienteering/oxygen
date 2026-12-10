@@ -1,7 +1,7 @@
 /**
  * K14 (docs/course-layout.md §6 "Old class rows"): a class's own sheet from
  * before class layouts were retired. Nothing in the API makes one any more
- * (`layout.setClassOverride` refuses, `courseMap.create` takes no class), so
+ * (the procedure that set one is gone, `courseMap.create` takes no class), so
  * an E2E that needs one marks an existing course sheet as the class's,
  * straight in the E2E database: `class_id` set, nothing else touched.
  */

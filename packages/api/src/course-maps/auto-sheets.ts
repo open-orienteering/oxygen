@@ -5,9 +5,9 @@
  * - Every template carries `auto_key` (`templateAutoKey`); of the templates
  *   sharing a key one is the auto template (`is_extra = false`, at most one
  *   per key — the partial unique index `map_templates_one_auto_per_key`),
- *   the others are extra. `syncTemplateKey` keeps both after any write that
- *   may change a key; a key left without its auto template promotes one of
- *   its extras by decision (3) (`pickAutoTemplate`).
+ *   the others are extra. Nothing writes a template's fields any more
+ *   (the event's template procedures went with slice K's K17a), so a key
+ *   never changes; `ensureAutoTemplate` and `busiestTemplate` read it.
  * - `ensureAutoTemplate` returns the auto template of a key, creating it
  *   named after the key the first time a course or class needs it.
  * - `autoSheets` gives a course its first sheet and one own sheet per part
@@ -68,36 +68,6 @@ type Db = PrismaClient | Prisma.TransactionClient;
 
 function json(value: unknown): Prisma.InputJsonValue {
   return value as Prisma.InputJsonValue;
-}
-
-/** Promote the auto template of a key that has none, by decision (3). */
-async function promoteAuto(db: Db, eventId: bigint, autoKey: string): Promise<void> {
-  const rows = await db.mapTemplate.findMany({
-    where: { eventId, autoKey },
-    select: { id: true, seq: true, isExtra: true, createdAt: true, _count: { select: { maps: true } } },
-  });
-  if (rows.length === 0 || rows.some((r) => !r.isExtra)) return;
-  const id = pickAutoTemplate(rows.map((r) => ({ id: r.id, seq: r.seq, createdAt: r.createdAt, sheetCount: r._count.maps })));
-  if (id) await db.mapTemplate.update({ where: { id }, data: { isExtra: false } });
-}
-
-/**
- * After a template write: its `auto_key` from its fields; when the key
- * changed (or the row is new) it is the auto template of the new key unless
- * that key already has one (then extra), and the key it left promotes one
- * of its extras. An unchanged key keeps `is_extra` as it is.
- */
-export async function syncTemplateKey(db: Db, templateId: string): Promise<MapTemplate> {
-  const row = await db.mapTemplate.findUniqueOrThrow({ where: { id: templateId } });
-  const key = templateAutoKey(row);
-  if (row.autoKey === key) return row;
-  const other = await db.mapTemplate.findFirst({
-    where: { eventId: row.eventId, autoKey: key, isExtra: false, id: { not: row.id } },
-    select: { id: true },
-  });
-  const updated = await db.mapTemplate.update({ where: { id: row.id }, data: { autoKey: key, isExtra: other !== null } });
-  if (row.autoKey && !row.isExtra) await promoteAuto(db, row.eventId, row.autoKey);
-  return updated;
 }
 
 /** A free template name: `base`, `base (2)`, … (names are unique per event). */
@@ -591,11 +561,9 @@ export interface RecalculatedSheet {
   version: string;
   /**
    * The map's template (its seq): the anchor it had, null when that template is gone. A recalculation refits
-   * the map's own layout and neither re-points nor makes a template (`createdTemplate` is always null; the
-   * field stays for callers of the earlier shape).
+   * the map's own layout and neither re-points nor makes a template.
    */
   templateSeq: number | null;
-  createdTemplate: number | null;
 }
 
 /**
@@ -648,7 +616,7 @@ export async function recalculateSheet(db: Db, eventId: bigint, seq: number): Pr
       version,
     },
   });
-  return { seq: row.seq, version: version.toString(), templateSeq: row.template?.seq ?? null, createdTemplate: null };
+  return { seq: row.seq, version: version.toString(), templateSeq: row.template?.seq ?? null };
 }
 
 /**

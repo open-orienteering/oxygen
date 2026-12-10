@@ -40,7 +40,7 @@ test.describe("Settings: the club's Map templates (docs/course-layout.md §9)", 
   const box = (id: string): Obj => ({ id, anchor: "page", kind: "rectangle", x: 20, y: 10, width: 40, height: 16, fillMode: "solid", fill: "#ff0000" });
   const image = (id: string, graphicId: number, y = 40): Obj => ({ id, anchor: "page", kind: "image", graphicId, x: 20, y, width: 40, height: 20 });
   const portrait = (objects: Obj[]) => ({ paper: "A4", orientation: "portrait", objects });
-  /** An old club template's payload, as `mapTemplate.saveToClub` wrote it. */
+  /** An old club template's payload, as the old library's save wrote it. */
   const oldPayload = {
     paper: "A4", paperWidthMm: null, paperHeightMm: null, orientation: "landscape", printScale: 7500,
     settings: {

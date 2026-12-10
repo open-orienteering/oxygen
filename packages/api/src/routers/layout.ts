@@ -2,9 +2,9 @@
  * Templates by key and sheets (docs/course-layout.md §5–§6; research 08
  * §4.4, §4.6, §6 `layout.autoSheets`). Layout data is cloud-owned and not
  * journaled (08 §4.8). Class print overrides are retired (slice K, K14):
- * `setClassOverride` refuses, `classOverrides` still reads what is stored,
- * and the override columns stay out of `class.upserted`
- * (`referenceJournal.ts`) until they are dropped.
+ * nothing sets one (the refusing procedure went with K17a), `classOverrides`
+ * still reads what is stored, and the override columns stay out of
+ * `class.upserted` (`referenceJournal.ts`) until they are dropped.
  */
 
 import { TRPCError } from "@trpc/server";
@@ -143,23 +143,5 @@ export const layoutRouter = router({
         sheetTemplateSeq: r.sheetTemplate?.seq ?? null,
         sheets: r.sheets.map((s) => s.seq),
       }));
-    }),
-
-  /**
-   * Retired (slice K, K14; docs/course-layout.md §6): every class prints its
-   * course's map, so nothing sets or clears a class's print override any
-   * more. The procedure stays, with its input, until the old client is gone
-   * (K17), so a caller gets a typed refusal instead of an unknown procedure.
-   */
-  setClassOverride: coursesEditProcedure
-    .input(
-      z.object({
-        classId: z.number().int().positive(),
-        printScale: z.number().int().min(500).max(100_000).nullable().optional(),
-        sheetTemplateId: z.number().int().positive().nullable().optional(),
-      }),
-    )
-    .mutation((): never => {
-      throw new TRPCError({ code: "PRECONDITION_FAILED", message: "Class print overrides are retired: every class prints its course's map" });
     }),
 });

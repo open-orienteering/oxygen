@@ -274,20 +274,16 @@ describe("setter maps (course-layout.md §8, F10)", () => {
     await t.db.control.update({ where: { id: c.c31.id }, data: { name: "" } });
   });
 
-  it("Show names of an older setter map (overrides.controlNames): the fields form of saveLayout stores and keeps it, and a regeneration carries it into the new maps", async () => {
-    // An older map is a row read from its template; no procedure makes one any more (K7b), so the row is written as one.
+  it("Show names of an older setter map (overrides.controlNames) is read where it is stored, a regeneration carries it into the new maps, and the map's first save of its own layout keeps it", async () => {
+    // An older map is a row read from its template, with Show names among its overrides. No procedure makes or
+    // writes one (K7b; the fields form of saveLayout went with K17a), so the row is written as one.
+    const older = (id: string) =>
+      t.db.$executeRawUnsafe(`UPDATE "oxygen"."course_maps" SET "layout" = NULL, "overrides" = '{"description":{"cellSizeMm":5},"controlNames":true}'::jsonb WHERE "id" = '${id}'::uuid`);
     const [west] = await setterRows();
-    await t.db.$executeRawUnsafe(`UPDATE "oxygen"."course_maps" SET "layout" = NULL, "overrides" = '{"description":{"cellSizeMm":5}}'::jsonb WHERE "id" = '${west.id}'::uuid`);
-    const save = (controlNames?: boolean) => caller.courseMap.saveLayout({
-      id: west.seq, windowCenter: { x: -55, y: 3 }, printScale: 10000,
-      description: { visible: true, x: 20, y: 20, cellSizeMm: 5 }, objects: [], ...(controlNames === undefined ? {} : { controlNames }),
-    });
+    await older(west.id);
     const overrides = async () => (await t.db.courseMap.findUniqueOrThrow({ where: { id: west.id } })).overrides as Record<string, unknown>;
-    await save(true);
     expect((await overrides()).controlNames).toBe(true);
-    expect((await caller.courseMap.resolveSheet({ seq: west.seq })).sheet?.overrides.controlNames).toBe(true);
-    await save();
-    expect((await overrides()).controlNames).toBe(true);
+    expect((await caller.courseMap.resolveSheet({ seq: west.seq })).sheet).toMatchObject({ controlNames: true, overrides: { controlNames: true } });
     await caller.layout.setterMaps({ groups: 2 });
     const regenerated = await setterRows();
     expect(regenerated.map((r) => [r.layout !== null, (r.props as Record<string, unknown>).controlNames, r.overrides])).toEqual([[true, true, {}], [true, true, {}]]);
@@ -296,6 +292,19 @@ describe("setter maps (course-layout.md §8, F10)", () => {
     for (const r of await setterRows()) await caller.courseMap.saveLayout({ id: r.seq, windowCenter: null, layout: courseMapLayoutSchema.parse(r.layout), controlNames: false });
     await caller.layout.setterMaps({ groups: 2 });
     expect((await setterRows()).every((r) => !("controlNames" in (r.props as object)))).toBe(true);
+    // The first save of an older map's own layout, with Show names omitted: kept from the override, now in props.
+    const [again] = await setterRows();
+    const own = courseMapLayoutSchema.parse(again.layout);
+    await older(again.id);
+    await caller.courseMap.saveLayout({ id: again.seq, windowCenter: null, layout: own });
+    const saved = await t.db.courseMap.findUniqueOrThrow({ where: { id: again.id } });
+    expect(saved.layout).toEqual(own);
+    expect((saved.props as Record<string, unknown>).controlNames).toBe(true);
+    expect(saved.overrides).toEqual({ description: { cellSizeMm: 5 }, controlNames: true });
+    // Unticked and generated again: the event's maps are new rows, with no override and no Show names.
+    await caller.courseMap.saveLayout({ id: again.seq, windowCenter: null, layout: own, controlNames: false });
+    await caller.layout.setterMaps({ groups: 2 });
+    expect((await setterRows()).map((r) => [r.overrides, "controlNames" in (r.props as object)])).toEqual([[{}, false], [{}, false]]);
   });
 
   it("recalculateSheet refits the all-controls map in its own layout: a standard scale, centred, the block on the standard spot; its template is not re-pointed", async () => {
@@ -318,7 +327,7 @@ describe("setter maps (course-layout.md §8, F10)", () => {
     expect(STANDARD_PRINT_SCALES as readonly number[]).toContain(layout.printScale);
     const spot = defaultTemplateSettings(getPaperDimensions(layout.paper, layout.orientation), layout.printMarginMm).description;
     expect(layout.description).toEqual({ visible: true, x: spot.x, y: spot.y, cellSizeMm: 7 });
-    expect(r).toEqual({ seq, version: after.version.toString(), templateSeq: before.template!.seq, createdTemplate: null });
+    expect(r).toEqual({ seq, version: after.version.toString(), templateSeq: before.template!.seq });
     expect(await t.db.mapTemplate.count({ where: { eventId: t.eventId } })).toBe(templates);
   });
 
@@ -510,7 +519,6 @@ describe("setter maps (course-layout.md §8, F10)", () => {
       const before = [await asStored(flat.id), await asStored(legacy.id)];
       const eventRows = await Promise.all((await setterRows()).map((r) => asStored(r.id)));
       const layout = courseMapLayoutSchema.parse(flat.layout);
-      const fields = { windowCenter: { x: 0, y: 0 }, printScale: 7500, description: { visible: true, x: 20, y: 20, cellSizeMm: 5 }, objects: [] };
       const [west] = await setterRows();
       for (const row of [flat, legacy]) {
         const refused: Array<[string, () => Promise<unknown>]> = [
@@ -518,7 +526,6 @@ describe("setter maps (course-layout.md §8, F10)", () => {
           ["update, a stale token", () => caller.courseMap.update({ id: row.seq, name: "Renamed", baseVersion: "1" })],
           ["saveLayout, the whole layout", () => caller.courseMap.saveLayout({ id: row.seq, layout, windowCenter: null })],
           ["saveLayout, the whole layout, a stale token", () => caller.courseMap.saveLayout({ id: row.seq, layout, windowCenter: null, baseVersion: "1" })],
-          ["saveLayout, the fields", () => caller.courseMap.saveLayout({ id: row.seq, ...fields })],
           ["saveLayout, Show names", () => caller.courseMap.saveLayout({ id: row.seq, layout, windowCenter: null, controlNames: true })],
           ["addLayout", () => caller.courseMap.addLayout({ id: row.seq })],
           ["useEventSizes", () => caller.courseMap.useEventSizes({ id: row.seq })],

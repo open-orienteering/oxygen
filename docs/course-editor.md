@@ -365,8 +365,7 @@ was written by nobody else since. A write that sends no token
 links from the book's token as it is sent. Procedures that write other
 rows and answer their tokens are linked the same way (`adoptOwn`): a
 `control.update` kind change answers the courses it re-mirrored
-(`courses`), `mapTemplate.applyToCourses` the course sheets it moved
-(`sheets`), `layout.moveToSetter` / `adoptToSetters` their sheets.
+(`courses`), `layout.moveToSetter` / `adoptToSetters` their sheets.
 `layout.loadTemplate` onto a map (course-layout.md §9 "In Layout
 mode") sends the named map's token and answers every map it wrote: the
 named map links from the token sent, each other part from the book's,

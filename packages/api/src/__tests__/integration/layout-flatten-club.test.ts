@@ -43,7 +43,7 @@ let handDuplicate: { id: string; updatedAt: Date };
 
 const text = (id: string, value = "{event}"): CourseMapObject => ({ id, kind: "text", anchor: "page", x: 10, y: 10, text: value, fontSizeMm: 4, color: "#000000" }) as CourseMapObject;
 const image = (id: string, graphicId: number): CourseMapObject => ({ id, kind: "image", anchor: "page", graphicId, x: 10, y: 20, width: 30, height: 10 }) as CourseMapObject;
-/** An old club template, as `mapTemplate.saveToClub` wrote it. */
+/** An old club template, as the old library's save wrote it (the procedure went with K17a). */
 const oldPayload = (objects: unknown[] = [text("old")]) => ({
   paper: "A4", paperWidthMm: null, paperHeightMm: null, orientation: "portrait", printScale: 7500,
   settings: {
@@ -264,9 +264,9 @@ describe("convertLegacyClubTemplates (K16b)", () => {
     expect(await oldTable()).toEqual(before.table);
   });
 
-  it("the old library still lists a converted row; removing the converted template takes its old row", async () => {
-    // Every old row, the one that cannot be read too (the old list shows it without a paper).
-    expect((await inE1.mapTemplate.listClub()).filter((r) => ids.includes(r.id)).map((r) => r.id).sort()).toEqual([...ids].sort());
+  it("a converted row is still in the old table; removing the converted template takes its old row", async () => {
+    // Every old row, the one that cannot be read too: a conversion deletes none (the old library's own list went with K17a).
+    expect((await e1.db.clubMapTemplate.findMany({ where: { id: { in: ids } } })).map((r) => r.id).sort()).toEqual([...ids].sort());
     const twin = (await twinOf(old.again.id))!;
     expect(await library.clubTemplate.remove({ ref: { source: "club", id: twin.id } })).toEqual({ ok: true });
     expect(await e1.db.clubMapTemplate.findUnique({ where: { id: old.again.id } })).toBeNull();

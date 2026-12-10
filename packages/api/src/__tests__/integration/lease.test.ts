@@ -2834,13 +2834,18 @@ describe("layout writes on a venue box are forwarded to the cloud (G18)", () => 
     const { box, local } = await venueBox(dead);
     try {
       const headers = { "content-type": "application/json", "x-event-id": CHECKOUT_NAME };
-      const offline = await box.inject({ method: "POST", url: "/trpc/mapTemplate.update", headers, payload: {} });
+      const offline = await box.inject({ method: "POST", url: "/trpc/courseMap.update", headers, payload: {} });
       expect(offline.statusCode).toBe(412);
-      expect(offline.json()).toMatchObject({ error: { data: { code: "PRECONDITION_FAILED", reason: "CLOUD_UNREACHABLE", path: "mapTemplate.update" } } });
+      expect(offline.json()).toMatchObject({ error: { data: { code: "PRECONDITION_FAILED", reason: "CLOUD_UNREACHABLE", path: "courseMap.update" } } });
       const mixed = await box.inject({ method: "POST", url: "/trpc/course.presence,graphics.delete?batch=1", headers, payload: { 0: {}, 1: {} } });
       expect(mixed.statusCode).toBe(412);
       expect((mixed.json() as Array<{ error: { data: { reason: string } } }>).map((e) => e.error.data.reason)).toEqual(["MIXED_BATCH", "MIXED_BATCH"]);
       expect(local).toEqual([]);
+      // A path that left the API (K17a) is no cloud-owned write: the box does not ask the cloud for it and hands
+      // it to its own router (here the harness's stand-in), which has no such procedure.
+      const gone = await box.inject({ method: "POST", url: "/trpc/mapTemplate.update", headers, payload: {} });
+      expect(gone.statusCode).toBe(200);
+      expect(local).toEqual(["/trpc/mapTemplate.update"]);
     } finally {
       await box.close();
     }

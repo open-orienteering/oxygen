@@ -1,6 +1,6 @@
 /**
- * K7b (docs/course-layout.md §5, §6): the server makes no map that is read from a template any more, and the
- * event's template procedures refuse (`mapTemplate.create`, `update`, `duplicate`, `delete`). A template is still
+ * K7b, K17a (docs/course-layout.md §5, §6): the server makes no map that is read from a template, and the
+ * event's template procedures are gone. A template is still
  * what an older map is read from and what `courseMap.create { templateId }` takes its page from, so an E2E that
  * needs one writes the row itself, straight in the E2E database, as `old-class-row.ts` does for a class's row.
  * The same for an older map (a legacy row: `layout` NULL, read as its template with its overrides and objects),
@@ -47,6 +47,37 @@ export async function insertTemplate(t: TemplateRow, event = EVENT): Promise<{ s
     if (rows.length !== 1) throw new Error(`no event ${event}`);
     return { seq: rows[0].seq };
   });
+}
+
+export interface StoredTemplate {
+  seq: number;
+  /** The row's concurrency token, as text: it changes with every write of the row. */
+  version: string;
+  paper: string;
+  orientation: string;
+}
+
+/**
+ * The event's templates as stored, by seq. No procedure lists them (the event's template procedures went with
+ * K17a), so a test that proves "the template was not written" reads the rows.
+ */
+export async function readTemplates(event = EVENT): Promise<StoredTemplate[]> {
+  return withDb(async (client) => {
+    const { rows } = await client.query<StoredTemplate>(
+      `SELECT t.seq, t.version::text AS version, t.paper, t.orientation
+         FROM oxygen.map_templates t JOIN oxygen.events e ON e.id = t.event_id
+        WHERE e.name_id = $1 ORDER BY t.seq`,
+      [event],
+    );
+    return rows;
+  });
+}
+
+/** One of the event's templates as stored; fails when there is none with that seq. */
+export async function readTemplate(seq: number, event = EVENT): Promise<StoredTemplate> {
+  const row = (await readTemplates(event)).find((t) => t.seq === seq);
+  if (!row) throw new Error(`no template ${seq} in ${event}`);
+  return row;
 }
 
 /**
@@ -116,7 +147,7 @@ export async function setMapPart(seq: number, sectionIndex: number, event = EVEN
 }
 
 /**
- * An old club template (`club_map_templates`), as `mapTemplate.saveToClub` wrote it before the club's page
+ * An old club template (`club_map_templates`), as the old library's save wrote it before the club's page
  * templates (K8a): the club's library lists it as an old row until it is converted (docs/course-layout.md §9).
  * The table is the club's, so a reseed does not clear it: remove what a test made with `dropOldClubTemplates`.
  */
