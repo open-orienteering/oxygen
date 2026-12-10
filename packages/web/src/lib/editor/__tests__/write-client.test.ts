@@ -34,7 +34,7 @@ function fakeClient() {
       moveToPaper: { mutate: vi.fn(respond("pageMove")) },
       moveBack: { mutate: vi.fn(respond("pageMoveBack")) },
     },
-    layout: { loadTemplate: { mutate: vi.fn(respond("loadTemplate")) } },
+    layout: { loadTemplate: { mutate: vi.fn(respond("loadTemplate")) }, saveAsTemplate: { mutate: vi.fn(respond("saveAsTemplate")) } },
     mapPatch: {
       applyChange: { mutate: vi.fn(respond("patchApply")) },
       setEnabled: { mutate: vi.fn(respond("patchEnabled")) },
@@ -1222,5 +1222,58 @@ describe("EditorWrites: a template loaded onto a map (docs/course-layout.md §9 
     f.fail(new Error("The template is for A4-landscape"));
     await expect(w.loadTemplateOnMap({ template: T, map: 3, mode: "add" }, [])).rejects.toThrow("A4-landscape");
     expect(w.versions.get("sheet", 3)).toBe("10");
+  });
+});
+
+describe("EditorWrites: a map saved as a template (docs/course-layout.md §9 \"In Layout mode\", K9b)", () => {
+  const deferred = <T,>() => {
+    let resolve!: (v: T) => void;
+    const p = new Promise<T>((r) => { resolve = r; });
+    return { p, resolve };
+  };
+  const saved = { template: { ref: { source: "club" as const, id: "t" }, name: "Night", paper: "A4-portrait" }, promoted: 1, skippedImages: 0 };
+
+  it("one write that names the map and the name, never a template to replace; no token is sent or noted", async () => {
+    const f = fakeClient();
+    const w = new EditorWrites(f.client);
+    w.versions.seed("sheet", 3, "10");
+    f.ok(saved);
+    const { value, rows } = await w.collect(() => w.saveAsTemplate({ map: 3, name: "Night" }, []));
+    expect(f.calls).toEqual([{ proc: "saveAsTemplate", input: { map: 3, name: "Night" } }]);
+    expect(value.promoted).toBe(1);
+    // The map is read, not written: its token stands and an undo entry has nothing of the save.
+    expect(rows).toEqual([]);
+    expect(w.versions.get("sheet", 3)).toBe("10");
+  });
+
+  it("waits behind a save of the map and a write of a shared row it draws: the template holds what they stored", async () => {
+    const f = fakeClient();
+    const w = new EditorWrites(f.client);
+    w.versions.seed("sheet", 3, "10");
+    w.versions.seed("pageObject", 7, "40");
+    const sheet = deferred<{ version: string }>();
+    const row = deferred<{ id: number; version: string }>();
+    const first = w.writeRow("sheet", 3, () => sheet.p);
+    f.ok(row.p);
+    const second = w.updatePageObject({ id: 7, z: 4 });
+    f.ok(saved);
+    const save = w.saveAsTemplate({ map: 3, name: "Night" }, [7]);
+    for (let i = 0; i < 10; i++) await Promise.resolve();
+    expect(f.calls.map((c) => c.proc)).toEqual(["pageUpdate"]);
+    sheet.resolve({ version: "11" });
+    await first;
+    for (let i = 0; i < 10; i++) await Promise.resolve();
+    expect(f.calls.map((c) => c.proc)).toEqual(["pageUpdate"]);
+    row.resolve({ id: 7, version: "41" });
+    await second;
+    await save;
+    expect(f.calls.map((c) => c.proc)).toEqual(["pageUpdate", "saveAsTemplate"]);
+  });
+
+  it("a refusal is the caller's: a taken name is not a version conflict", async () => {
+    const f = fakeClient();
+    const w = new EditorWrites(f.client);
+    f.fail(new Error("A template named Night exists"));
+    await expect(w.saveAsTemplate({ map: 3, name: "Night" }, [])).rejects.toThrow("named Night");
   });
 });
