@@ -194,7 +194,7 @@ export function CoursesTemplateResult({ result: r, onDismiss }: { result: Course
         ))}
         {r.sharedMade > 0 && <span className="block">{te("layoutTemplateAllMade", { count: r.sharedMade })}</span>}
         {r.sharedNarrowed > 0 && <span className="block">{te("layoutTemplateTickedNarrowedResult", { count: r.sharedNarrowed })}</span>}
-        {r.sharedRemoved > 0 && <span className="block">{te("layoutTemplateAllRemoved", { count: r.sharedRemoved })}</span>}
+        {r.sharedRemoved > 0 && <span className="block">{te(r.target === "ticked" ? "layoutTemplateTickedRemovedResult" : "layoutTemplateAllRemoved", { count: r.sharedRemoved })}</span>}
         {r.sharedKept > 0 && <span className="block">{te("layoutTemplateAllKept", { count: r.sharedKept })}</span>}
         {r.skippedImages > 0 && <span className="block text-amber-700">{te("layoutTemplateSkippedImages", { count: r.skippedImages })}</span>}
       </span>

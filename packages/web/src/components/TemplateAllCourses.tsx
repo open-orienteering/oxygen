@@ -93,7 +93,7 @@ export function TemplateAllCourses({ prefix, summary: c, reading, busy, armed, n
         {c.ownObjects > 0 && <span className="block" data-testid={`${prefix}-all-own`}>{t("layoutTemplateAllReplaceOwn", { count: c.ownObjects })}</span>}
         {leaving > 0 && (
           <span className="block" data-testid={`${prefix}-all-shared`}>
-            {t("layoutTemplateAllReplaceShared", { count: leaving })}
+            {t(ticked ? "layoutTemplateTickedReplaceShared" : "layoutTemplateAllReplaceShared", { count: leaving })}
             {c.sharedLeaving.kept > 0 && <> {t("layoutTemplateAllReplaceKept", { count: c.sharedLeaving.kept })}</>}
           </span>
         )}
