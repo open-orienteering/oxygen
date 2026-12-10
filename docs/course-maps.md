@@ -588,7 +588,9 @@ Event-scoped tRPC routers:
   event-scoped, listed here with the layout routers: `list`, `create`,
   `update`, `duplicate`, `remove`, for any signed-in user, with no
   event; cloud-owned, and a write a venue box forwards is refused by
-  the cloud ([`course-layout.md`](course-layout.md) §9)
+  the cloud ([`course-layout.md`](course-layout.md) §9). `graphics`
+  (K10a) answers `{ id, version }` of the club's graphics for the
+  club's Map templates page and writes nothing
 
 **`pageObject`** (K5a; "Shared page objects" in Data model;
 `routers/pageObject.ts`). Reads need `courses.view`, writes
@@ -732,6 +734,7 @@ GET /api/maps/:nameId/print-job?<the maps.pdf query>   (the job maps.pdf compose
 GET /api/maps/:nameId/graphics/:id
 GET /api/maps/:nameId/graphics/:id/print.png[?w=&h=[&crop=]]   (the PNG a print embeds; SVG needs w, h, crop = its window; G15)
 GET /api/maps/:nameId/graphics/:id/thumb.png[?v=]       (≤ 256 px on the longer side, never enlarged; immutable cache; J2)
+GET /api/club/graphics/:id/thumb.png[?v=]              (a club graphic's thumbnail with no event, any signed-in user; K10a)
 ```
 
 **SVG validation (CRS-003).** An SVG is validated by **parsing**, not by
@@ -807,6 +810,14 @@ reused after deletes), so the picker asks `thumb.png?v=<version>` from
 `graphics.list` (`<sizeBytes>-<updated_at ms>`; the row's trigger stamps
 `updated_at` on any write) and the answer is `Cache-Control: private,
 max-age=31536000, immutable` per URL; the route ignores `v`.
+
+`GET /api/club/graphics/:id/thumb.png` (K10a) is the same thumbnail of
+a **club** graphic with no event named: any signed-in user
+(`assertClubRestAccess`), no kiosk key, 404 for an event's graphic. The
+club's Map templates page draws its cards with it and reads the
+versions from `clubTemplate.graphics`
+([`course-layout.md`](course-layout.md) §9 "The club's page"). The raw
+bytes and `print.png` have no such route.
 
 The other routes require `courses.view` (the kiosk key where stated). `print-job` has `maps.pdf`'s selection,
 order, caps and 400s; a host composes it with `renderPrintJob`

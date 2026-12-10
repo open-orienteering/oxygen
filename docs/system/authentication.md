@@ -230,8 +230,8 @@ back as `CLOUD_AUTH`.
 forward with the right secret and a node id is `ctx.nodeForward`, which
 `authedProcedure` admits whether or not that node holds any lease, so it can call
 what only needs a signed-in user: `classPreset`, `controlSeries`, the club map
-rename, Eventor browsing and `clubTemplate.list` (the library's writes refuse
-it, above). Event capabilities are never granted without the
+rename, Eventor browsing, `clubTemplate.list` and `clubTemplate.graphics`
+(the library's writes refuse it, above). Event capabilities are never granted without the
 lease. This is by design for the node-owned cloud data; narrowing it needs
 per-procedure review
 ([proxy-auth-followups](../bugfixes/proxy-auth-followups.md)).
@@ -424,6 +424,7 @@ them; for anyone else a refused lookup leaves manual entry.
 | `/api/export/course-data` | `courses.view` |
 | `/api/map-sources/:hash` | `event.manage` and `courses.view` on an event whose map is that source (`?event=` / `x-event-id`), **instance admin** if it was copied from the club library; or the uploader of a club map version with that source, or an instance admin. Never the kiosk key. See [map-storage.md](../map-storage.md) §4.4 |
 | `/api/maps/:nameId/graphics/:id[/print.png\|/thumb.png]` | `courses.view`, or the event's kiosk key (J2). All three answer `Content-Security-Policy: default-src 'none'; style-src 'unsafe-inline'; sandbox` and `X-Content-Type-Options: nosniff`; the raw route also `Content-Disposition: attachment` for an SVG (CRS-003) |
+| `/api/club/graphics/:id/thumb.png` | any signed-in user (`assertClubRestAccess`), no event and never a kiosk key: a club graphic at most 256 px for the club's Map templates page (K10a, [course-layout.md](../course-layout.md) §9 "The club's page"); an event's graphic is 404. The same headers as the event's thumbnail |
 | `/health`, `/ready`, `/api/version`, `/api/club-logo/*` | open |
 
 Every API response carries `X-Content-Type-Options: nosniff` (a global

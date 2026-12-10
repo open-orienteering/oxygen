@@ -3,6 +3,7 @@ import { z } from "zod";
 import {
   MAX_GRAPHIC_UPLOAD_BYTES,
   graphicPixelSize,
+  graphicVersion,
   prepareGraphicUpload,
 } from "../course-maps/graphics.js";
 import { printGate } from "../course-maps/print-worker-host.js";
@@ -59,7 +60,7 @@ function listItem(row: {
     widthPx: row.widthPx || null,
     heightPx: row.heightPx || null,
     club: row.eventId === null,
-    version: `${row.sizeBytes}-${row.updatedAt.getTime()}`,
+    version: graphicVersion(row),
   };
 }
 
