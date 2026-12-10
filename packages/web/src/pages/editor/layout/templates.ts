@@ -154,6 +154,99 @@ export function previewOf(stored: LayoutSnapshot, item: ClubTemplateItem, mode: 
   return { ...stored, layout: layout as CourseMapLayoutInput, older: null };
 }
 
+export interface CoursesSummary {
+  /** The course maps the load writes: every one on the template's paper that has a layout, in the server's order (by seq). `objects`: its own. */
+  writes: { seq: number; name: string; objects: number }[];
+  /** The course maps it leaves out: on another paper (`paper`), or with nothing to load into (`paper: null`). */
+  left: { seq: number; name: string; paper: string | null }[];
+  /** How many shared objects the load makes: the template's, less the pictures the event cannot draw. */
+  makes: number;
+  skippedImages: number;
+  /** Replace: the objects of their own the written maps lose. */
+  ownObjects: number;
+  /**
+   * Replace: the shared objects on the template's paper that name a course leave the courses (the user's pick,
+   * 2026-12-09): `deleted` are gone, `kept` stay for All controls or the setter maps, which still draw them.
+   */
+  sharedLeaving: { deleted: number; kept: number };
+  /** The shared objects the shown map draws now on the template's paper: Add keeps them. */
+  sharedDrawn: number;
+  /** There is something to replace: Add or Replace is a question (Q5 as K9a read it). */
+  replaces: boolean;
+  /** The template carries a frame, a margin or a block spot: each written map's changes with it. */
+  movesFrame: boolean;
+}
+
+/**
+ * What *Use on all courses* will do, by the server's own rules (`layout.loadTemplate` with `courses: "all"`):
+ * every map of a course that is not removed, not a class's, on the template's paper and with a layout is written;
+ * the template's objects become one shared set; under Replace each written map's own objects go and the shared
+ * objects on that paper that name any course leave the courses. The shown map is read from the page (`shown`),
+ * the others from `maps` (`courseMap.list`). `courses`: the ids of the event's courses (`course.list`, which has
+ * no removed one), null while not read. `shared`: the event's shared objects as this client last wrote them.
+ */
+export function coursesSummaryOf(input: {
+  item: ClubTemplateItem;
+  shown: { seq: number; paper: string; objects: number };
+  maps: readonly LoadMapRow[];
+  courses: ReadonlySet<number> | null;
+  shared: readonly SharedPageObject[];
+  graphics: ReadonlySet<number> | null;
+}): CoursesSummary {
+  const { item, shown, courses } = input;
+  const ofCourses = input.maps
+    .filter((m) => m.kind === "course" && !m.class && m.courseId !== null && (courses === null || courses.has(m.courseId)))
+    .sort((a, b) => a.seq - b.seq);
+  const writes: CoursesSummary["writes"] = [];
+  const left: CoursesSummary["left"] = [];
+  for (const m of ofCourses) {
+    const here = m.seq === shown.seq;
+    if (!here && !m.resolved) { left.push({ seq: m.seq, name: m.name, paper: null }); continue; }
+    const paper = here ? shown.paper : paperKeyOf(m.resolved!.document);
+    if (paper !== item.paper) left.push({ seq: m.seq, name: m.name, paper });
+    else writes.push({ seq: m.seq, name: m.name, objects: here ? shown.objects : m.resolved!.document.objects.length });
+  }
+  const usable = usableObjects(item, input.graphics).length;
+  const onPaper = input.shared.filter((o) => o.paper === item.paper);
+  // The server's test under Replace: a row whose scope names any course (not only a written map's).
+  const leaving = writes.length > 0 ? onPaper.filter((o) => o.scope.courses === "all" || o.scope.courses.length > 0) : [];
+  const kept = leaving.filter((o) => o.scope.allControls === true || o.scope.setter === true).length;
+  const shownRow = input.maps.find((m) => m.seq === shown.seq);
+  const shownScope = shownRow ? { kind: shownRow.kind, courseId: shownRow.courseId, classId: shownRow.class?.seq ?? null } : null;
+  const ownObjects = writes.reduce((n, w) => n + w.objects, 0);
+  const t = item.template;
+  return {
+    writes,
+    left,
+    makes: usable,
+    skippedImages: item.template.objects.length - usable,
+    ownObjects,
+    sharedLeaving: { deleted: leaving.length - kept, kept },
+    sharedDrawn: shownScope && shown.paper === item.paper ? onPaper.filter((o) => pageObjectInScope(o.scope, shownScope)).length : 0,
+    replaces: ownObjects > 0 || leaving.length > 0,
+    movesFrame: t.mapFrame !== undefined || t.printMarginMm !== undefined || t.description !== undefined,
+  };
+}
+
+/**
+ * The page as a load of `item` onto all courses would leave the shown map: `applyPageTemplate`, the server's
+ * function, with the template's objects placed as a shared set, so the map's layout gets none of them (Add keeps
+ * its own objects, Replace empties them), and the shared rows the page would then draw: under Add the ones it
+ * draws now (`drawn`) and the template's on top, under Replace the template's alone (every shared object a course's
+ * map draws names a course, so all of them leave). The new rows are placeholders (negative ids, `preview-<n>`
+ * object ids), stable so that a redraw is the same page; the load makes its own.
+ */
+export function previewOnCoursesOf(stored: LayoutSnapshot, item: ClubTemplateItem, mode: "add" | "replace", graphics: ReadonlySet<number> | null, drawn: readonly SharedPageObject[]): { snap: LayoutSnapshot; shared: SharedPageObject[] } {
+  const usable = usableObjects(item, graphics);
+  let n = 0;
+  const applied = applyPageTemplate(stored.layout, { ...item.template, objects: usable }, { mode, place: "shared", newId: () => `preview-${n++}` });
+  const { appearance: _sizes, ...layout } = applied.layout;
+  const kept = mode === "add" ? drawn : [];
+  const top = kept.reduce((z, r) => Math.max(z, r.z), -1) + 1;
+  const made = applied.placed.map((object, i): SharedPageObject => ({ id: -(i + 1), object, scope: { courses: "all" }, paper: item.paper, z: top + i, version: "0" }));
+  return { snap: { ...stored, layout: layout as CourseMapLayoutInput, older: null }, shared: [...kept, ...made] };
+}
+
 /**
  * A save refused because the club has a template of that name (`CONFLICT` from `layout.saveAsTemplate`,
  * course-layout.md §9 "Saving a map as a template"). A stale token is a `CONFLICT` too, with a version payload: not this.

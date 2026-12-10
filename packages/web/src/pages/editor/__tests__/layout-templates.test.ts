@@ -1,6 +1,6 @@
 import { describe, expect, it } from "vitest";
 import { BUILTIN_TEMPLATE_IDS, builtinTemplateItems, pageTemplatePaperKey, type ClubTemplateItem, type CourseMapLayoutInput, type CourseMapObject, type PageTemplate, type SharedPageObject } from "@oxygen/shared";
-import { builtinNameKey, galleryGroupsOf, loadSummaryOf, paperOfKey, previewOf, refKey, sameRef, type LoadMapRow } from "../layout/templates";
+import { builtinNameKey, coursesSummaryOf, galleryGroupsOf, loadSummaryOf, paperOfKey, previewOf, previewOnCoursesOf, refKey, sameRef, type LoadMapRow } from "../layout/templates";
 import type { LayoutSnapshot } from "../layout/model";
 import en from "../../../i18n/locales/en/editor.json";
 import sv from "../../../i18n/locales/sv/editor.json";
@@ -206,5 +206,104 @@ describe("the page a load would leave, drawn before anything is written (K9a)", 
 
   it("is the same page for the same input: a redraw does not make new objects", () => {
     expect(previewOf(snap(), club(U1, "Sprint"), "add", null)).toEqual(previewOf(snap(), club(U1, "Sprint"), "add", null));
+  });
+});
+
+describe("what a load onto all courses will do, said before it is sent (K9b)", () => {
+  const landscape = { document: { paper: "A4", orientation: "landscape", objects: [] } };
+  const item = club(U1, "Sprint");
+  const all = (over: Partial<Parameters<typeof coursesSummaryOf>[0]> = {}) =>
+    coursesSummaryOf({ item, shown: { seq: 3, paper: "A4-portrait", objects: 1 }, maps: [map(3, "A")], courses: null, shared: [], graphics: null, ...over });
+
+  it("writes every course's map on the template's paper, in the server's order; the shown map is read from the page", () => {
+    const two = { document: { paper: "A4", orientation: "portrait", objects: [rect("a"), rect("b")] } };
+    const s = all({ maps: [map(5, "B", { courseId: 2 }), map(3, "A"), map(4, "A second", { sortOrder: 1, resolved: two })] });
+    // The list says map 3 holds no object; the page, which may be ahead of it, says one.
+    expect(s.writes).toEqual([{ seq: 3, name: "A", objects: 1 }, { seq: 4, name: "A second", objects: 2 }, { seq: 5, name: "B", objects: 0 }]);
+    expect(s.left).toEqual([]);
+    expect(s.makes).toBe(2);
+  });
+
+  it("names the course maps it leaves out: on another paper with that paper, or with nothing to load into", () => {
+    const s = all({ maps: [map(3, "A"), map(5, "B", { courseId: 2, resolved: landscape }), map(6, "C", { courseId: 3, resolved: null })] });
+    expect(s.writes.map((w) => w.seq)).toEqual([3]);
+    expect(s.left).toEqual([{ seq: 5, name: "B", paper: "A4-landscape" }, { seq: 6, name: "C", paper: null }]);
+  });
+
+  it("only a course's own maps: never All controls, a setter map, an old class row or a removed course's map", () => {
+    const maps = [map(3, "A"), map(7, "All", { kind: "all_controls", courseId: null }), map(8, "Setter", { kind: "setter" }), map(9, "Class", { class: { seq: 1 } }), map(10, "Gone", { courseId: 9 })];
+    const s = all({ maps, courses: new Set([1]) });
+    expect(s.writes.map((w) => w.seq)).toEqual([3]);
+    expect(s.left).toEqual([]);
+    // The courses not read yet: a removed course's map cannot be told apart, so it is listed.
+    expect(all({ maps }).writes.map((w) => w.seq)).toEqual([3, 10]);
+  });
+
+  it("nothing to ask when no written map holds objects of its own and the courses draw no shared object on that paper (Q5)", () => {
+    const s = all({ shown: { seq: 3, paper: "A4-portrait", objects: 0 } });
+    expect(s.replaces).toBe(false);
+    expect(s.ownObjects).toBe(0);
+    expect(s.sharedLeaving).toEqual({ deleted: 0, kept: 0 });
+    expect(all().replaces).toBe(true);
+    expect(all().ownObjects).toBe(1);
+  });
+
+  it("Replace: the shared objects on that paper that name a course leave the courses; one All controls or a setter map draws is kept", () => {
+    const rows = [
+      shared(1),
+      shared(2, { scope: { courses: [2] } }),
+      shared(3, { scope: { courses: "all", allControls: true } }),
+      shared(4, { scope: { courses: [1], setter: true } }),
+      // Not touched: names no course, or is on another paper.
+      shared(5, { scope: { courses: [], allControls: true } }),
+      shared(6, { paper: "A4-landscape" }),
+    ];
+    const s = all({ shown: { seq: 3, paper: "A4-portrait", objects: 0 }, shared: rows });
+    expect(s.sharedLeaving).toEqual({ deleted: 2, kept: 2 });
+    expect(s.replaces).toBe(true);
+    // What the shown map draws now, which Add keeps: rows 1, 3 and 4 (row 2 is another course's).
+    expect(s.sharedDrawn).toBe(3);
+  });
+
+  it("counts the pictures the event cannot draw, and says when the template moves the frame, the margin or the block", () => {
+    const pictures = club(U2, "Logos", template({ objects: [rect("t1"), image("i1", 7), image("i2", 8)] }));
+    expect(all({ item: pictures, graphics: new Set([7]) })).toMatchObject({ makes: 2, skippedImages: 1 });
+    expect(all({ item: pictures })).toMatchObject({ makes: 3, skippedImages: 0 });
+    expect(all().movesFrame).toBe(false);
+    expect(all({ item: club(U3, "Framed", template({ printMarginMm: 8 })) }).movesFrame).toBe(true);
+    expect(all({ item: club(U3, "Framed", template({ mapFrame: { x: 10, y: 40, width: 190, height: 247 } })) }).movesFrame).toBe(true);
+    expect(all({ item: club(U3, "Framed", template({ description: { x: 1, y: 2 } })) }).movesFrame).toBe(true);
+  });
+});
+
+describe("the page a load onto all courses would leave, drawn before anything is written (K9b)", () => {
+  const drawn = [shared(1), shared(2, { scope: { courses: [1], allControls: true } })];
+
+  it("Add keeps the map's own objects and the shared ones, and draws the template's as shared objects on top", () => {
+    const p = previewOnCoursesOf(snap(), club(U1, "Sprint"), "add", null, drawn);
+    expect(p.snap.layout.objects.map((o) => o.id)).toEqual(["own"]);
+    expect(p.shared.map((r) => r.id)).toEqual([1, 2, -1, -2]);
+    expect(p.shared.slice(2).map((r) => [r.scope, r.paper, r.object.id])).toEqual([[{ courses: "all" }, "A4-portrait", "preview-0"], [{ courses: "all" }, "A4-portrait", "preview-1"]]);
+    expect(p.shared[2].z).toBeGreaterThan(p.shared[1].z);
+    expect(p.shared[3].z).toBeGreaterThan(p.shared[2].z);
+  });
+
+  it("Replace empties the map's own objects and the shared ones the courses drew: the template's stand alone", () => {
+    const p = previewOnCoursesOf(snap(), club(U1, "Sprint"), "replace", null, drawn);
+    expect(p.snap.layout.objects).toEqual([]);
+    expect(p.shared.map((r) => r.id)).toEqual([-1, -2]);
+  });
+
+  it("takes the template's frame, margin and block spot, keeps the scale and whether the block is shown; an older map is its own after", () => {
+    const framed = club(U2, "Framed", template({ printMarginMm: 8, mapFrame: { x: 10, y: 40, width: 190, height: 247 }, description: { x: 20, y: 30 } }));
+    const p = previewOnCoursesOf(snap({ printScale: 7500 }, 12), framed, "add", null, []);
+    expect(p.snap.layout).toMatchObject({ printScale: 7500, printMarginMm: 8, mapFrame: { x: 10, y: 40, width: 190, height: 247 }, description: { visible: true, x: 20, y: 30 } });
+    expect(p.snap.older).toBeNull();
+  });
+
+  it("leaves out a picture the event cannot draw, and is the same page for the same input", () => {
+    const pictures = club(U2, "Logos", template({ objects: [rect("t1"), image("i1", 7)] }));
+    expect(previewOnCoursesOf(snap(), pictures, "add", new Set([9]), []).shared.map((r) => r.object.kind)).toEqual(["rectangle"]);
+    expect(previewOnCoursesOf(snap(), pictures, "add", new Set([7]), drawn)).toEqual(previewOnCoursesOf(snap(), pictures, "add", new Set([7]), drawn));
   });
 });
