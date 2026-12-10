@@ -1,7 +1,7 @@
 import { describe, expect, it } from "vitest";
 import { course, defaultMapAppearance, type CourseMapObject } from "@oxygen/shared";
 import { cropChange, sizeChange } from "../../../lib/editor/style-fields";
-import { drawnObjects, duplicatePageObject, pastePageObject, FILL_MODES, geometryOf, rectOfStyleGeometry, transformPathOf, styleChangeOf, styleGeometryOf, styleShowOf, layoutRequestOf, namesSheet, onOtherPaper, pathObject, placeObject, sheetKeyOf, snapshotOf, withMargin, withObjects, withPaper, written, type EditorSheet } from "../layout/model";
+import { drawnObjects, duplicatePageObject, pastePageObject, FILL_MODES, geometryOf, rectOfStyleGeometry, transformPathOf, styleChangeOf, styleGeometryOf, styleShowOf, layoutRequestOf, namesSheet, numbersSheet, withLabelOffset, onOtherPaper, pathObject, placeObject, sheetKeyOf, snapshotOf, withMargin, withObjects, withPaper, written, type EditorSheet } from "../layout/model";
 
 const own = { id: "s", kind: "text" as const, anchor: "page" as const, x: 20, y: 30, text: "{course}", fontSizeMm: 4, color: "#000000" };
 const furniture = { id: "t", kind: "text" as const, anchor: "page" as const, x: 20, y: 280, text: "{event}", fontSizeMm: 3, color: "#000000" };
@@ -189,6 +189,39 @@ describe("Layout model: the map's own layout (docs/course-layout.md §2; K7a)", 
     expect(of({ kind: "setter", setter: null })).toEqual([]);
     expect(of({ kind: "course" })).toBe("course");
     expect(of({ kind: "course", classSeq: 7 })).toBe("course");
+  });
+
+  it("moved numbers (K12, course-layout.md §8): the read's record in the snapshot and the layer request on All controls and an event's setter map; never on a course's map or a frozen row", () => {
+    const record = { "31": { dx: -4, dy: 2 }, "77": { dx: 1, dy: 1 } };
+    const of = (over: Record<string, unknown>) => {
+      const s = sheet();
+      return { ...s, sheet: { ...s.sheet!, courseSeq: null, classSeq: null, labelOffsets: record, ...over } } as EditorSheet;
+    };
+    const request = (s: EditorSheet, snap = snapshotOf(s)) => layoutRequestOf(s, snap, geometryOf(s, snap)).labelOffsets;
+    for (const s of [of({ kind: "all_controls" }), of({ kind: "setter", setter: { index: 1, controls: [31], unassigned: [] } })]) {
+      expect(numbersSheet(s)).toBe(true);
+      // The whole record, also the entry of a control the map does not draw: a save sends it back as it is.
+      expect(snapshotOf(s).labelOffsets).toEqual(record);
+      expect(request(s)).toEqual(record);
+      expect(request(s, { ...snapshotOf(s), labelOffsets: {} })).toBeUndefined();
+    }
+    for (const s of [of({ kind: "course", courseSeq: 3 }), of({ kind: "setter", courseSeq: 3 }), of({ kind: "all_controls", classSeq: 7 })]) {
+      expect(numbersSheet(s)).toBe(false);
+      expect(snapshotOf(s).labelOffsets).toEqual({});
+      // A stale snapshot value still draws nothing there.
+      expect(request(s, { ...snapshotOf(s), labelOffsets: record })).toBeUndefined();
+    }
+  });
+
+  it("withLabelOffset: one key set or removed; the same record is the same snapshot (no write)", () => {
+    const s = sheet();
+    const snap = { ...snapshotOf(s), labelOffsets: { "31": { dx: -4, dy: 2 } } };
+    expect(withLabelOffset(snap, "32", { dx: 1, dy: 0 }).labelOffsets).toEqual({ "31": { dx: -4, dy: 2 }, "32": { dx: 1, dy: 0 } });
+    expect(withLabelOffset(snap, "31", { dx: 5, dy: 5 }).labelOffsets).toEqual({ "31": { dx: 5, dy: 5 } });
+    expect(withLabelOffset(snap, "31", null).labelOffsets).toEqual({});
+    expect(withLabelOffset(snap, "31", { dx: -4, dy: 2 })).toBe(snap);
+    expect(withLabelOffset(snap, "99", null)).toBe(snap);
+    expect(snap.labelOffsets).toEqual({ "31": { dx: -4, dy: 2 } });
   });
 
   it("controlNames (course-layout.md §8): a setter sheet's Show names as the read says it, in the snapshot and the layer request; an all-controls or course sheet never", () => {

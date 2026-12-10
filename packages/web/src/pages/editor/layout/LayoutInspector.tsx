@@ -54,6 +54,10 @@ export function LayoutInspector(p: {
   snap: LayoutSnapshot | null;
   geometry: SheetGeometry | null;
   selection: LayoutSelection;
+  /** The selected number (K12, §8 "Moved numbers"): its text as drawn, and whether the map holds a place for it. */
+  number?: { id: string; text: string; moved: boolean } | null;
+  /** *Reset position*: the selected number back to automatic placement. */
+  onNumberReset?: () => void;
   selectedObject: CourseMapObject | null;
   editable: CourseMapObject[];
   /** The shared page objects the map draws, in draw order (K6a). */
@@ -243,11 +247,23 @@ export function LayoutInspector(p: {
         </div>
       </InspectorSection>
       <InspectorSection title={t("selection")} testId="editor-layout-selection-panel"
-        info={<><p>{t("layoutFrameHint")}</p><p>{t("layoutDescription")}</p></>}>
+        info={<><p>{t("layoutFrameHint")}</p><p>{t("layoutDescription")}</p><p>{t("layoutNumberInfo")}</p></>}>
         <div className="px-2.5 pb-2 space-y-1.5" data-testid="editor-layout-selected" data-kind={p.selection?.kind ?? ""} data-object-id={o?.id ?? ""}
           data-shared={p.selection?.kind === "shared" ? p.selection.id : ""}>
           {p.selection?.kind === "frame" && <p className="text-[11px] font-medium text-slate-600">{t("layoutSelFrame")}</p>}
           {p.selection?.kind === "description" && <p className="text-[11px] font-medium text-slate-600">{t("layoutSelBlock")}</p>}
+          {p.selection?.kind === "number" && p.number && (
+            <>
+              <p className="text-[11px] font-medium text-slate-600" data-testid="editor-layout-number-name" data-number-id={p.number.id} data-moved={p.number.moved ? "true" : "false"}>
+                {t("layoutSelNumber", { number: p.number.text })}
+              </p>
+              {/* Always in place: disabled while the number sits where it is placed automatically. */}
+              <button type="button" data-testid="editor-layout-number-reset" disabled={!p.number.moved || !p.canEdit} onClick={p.onNumberReset}
+                className="px-2 py-1 text-[11px] rounded border border-slate-300 text-slate-700 hover:bg-slate-50 disabled:opacity-40 disabled:cursor-default">
+                {t("layoutNumberReset")}
+              </button>
+            </>
+          )}
           {!p.selection && <p className="text-[11px] text-slate-400">{t("nothingSelected")}</p>}
           {o && <ObjectProperties o={o} t={t} purple={p.purple} onPatch={(patch) => p.onObject(o.id, patch)} />}
           {o && (() => {

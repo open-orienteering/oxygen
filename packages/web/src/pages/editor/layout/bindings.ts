@@ -35,7 +35,9 @@ type Pt = { x: number; y: number };
 type PathObject = Extract<CourseMapObject, { kind: "path" }>;
 
 /** `shared`: a shared page object by its row (seq): body ids are not unique on a page (K6a, docs/course-layout.md §3). */
-export type LayoutSelection = { kind: "object"; id: string } | { kind: "shared"; id: number } | { kind: "frame" } | { kind: "description" } | null;
+export type LayoutSelection = { kind: "object"; id: string } | { kind: "shared"; id: number } | { kind: "frame" } | { kind: "description" }
+  /** A control's number on All controls or a setter map, by control id (K12, docs/course-layout.md §8 "Moved numbers"). */
+  | { kind: "number"; id: string } | null;
 
 /** What the rail arms (08 §5.2 Layout tools; `L` / `R` / `P` added, `O` removed again, docs/course-layout.md §3). */
 export type PlaceKind = "header" | "text" | "image" | "whiteout" | "line" | "rectangle" | "path" | "description";
@@ -64,6 +66,8 @@ export type LayoutGesture =
   | ({ kind: "crop"; edge: BoxEdge; base: Extract<CourseMapObject, { kind: "image" }>; to: Pt; moved: boolean } & OnObject)
   | { kind: "description"; from: Pt; base: DescriptionBlockSettings; moved: boolean }
   | { kind: "align"; from: Pt; base: Pt; moved: boolean }
+  /** A control's number (K12): `site` and `label` (the number's centre) as drawn at the press, `from` the press, all paper mm. */
+  | { kind: "number"; id: string; from: Pt; site: Pt; label: Pt; moved: boolean }
   /** A vertex or a handle grip of the selected path, in page mm (`geometry-gestures.ts`). */
   | ({ kind: "geometry"; base: PathObject; drag: GeometryDrag } & OnObject)
   | null;
@@ -77,6 +81,8 @@ export interface LayoutChange {
   description?: DescriptionBlockSettings;
   centre?: Pt;
   shared?: { id: number; object: CourseMapObject };
+  /** One number's place (K12): its centre relative to its control, map mm, y up. Part of the map's snapshot. */
+  labelOffset?: { id: string; offset: { dx: number; dy: number } };
 }
 
 /** A shared page object the page draws: its row's seq and its body. */
@@ -101,6 +107,12 @@ export interface LayoutBindingContext {
   snapping: boolean;
   /** The line above the paper (K1, §2): paper · orientation · scale. */
   paperLine?: string;
+  /**
+   * The numbers a press can take (K12, §8 "Moved numbers"): by control id, the control's place and its number's
+   * centre as the canvas draws them (paper mm), null for a control that draws no number. Given on the shown All
+   * controls map or an event's setter map only; absent, no number is pressed (a course's map, a preview).
+   */
+  numbers?: (id: string) => { site: Pt; label: Pt } | null;
   /** An old class row (K14, §6 "Old class rows"): the page is drawn and nothing on it is selected, moved or placed. */
   readOnly?: boolean;
   /** An image corner drag keeps the ratio while on; Shift inverts it (J8; live during the drag, J9). */
@@ -143,6 +155,14 @@ function put(c: Pick<LayoutBindingContext, "editable">, on: OnObject, next: Cour
 export function gestureChange(c: Pick<LayoutBindingContext, "geometry" | "editable" | "block" | "snapping">, g: NonNullable<LayoutGesture>, to: Pt): LayoutChange {
   const { printable } = c.geometry;
   if (g.kind === "align") return { centre: alignedCentre(g.base, g.from, to) };
+  if (g.kind === "number") {
+    // The number goes with the pointer from where it was grabbed (no grid: it sits against map detail, not the
+    // page), its centre kept inside the map frame; stored to 10 µm.
+    const centre = { x: g.label.x + (to.x - g.from.x), y: g.label.y + (to.y - g.from.y) };
+    const kept = toView(clampPagePoint(toPage(centre, c.geometry), c.geometry.frame), c.geometry);
+    const mm = (v: number) => Math.round(v * 100) / 100 || 0;
+    return { labelOffset: { id: g.id, offset: { dx: mm(kept.x - g.site.x), dy: mm(kept.y - g.site.y) } } };
+  }
   // The drag's own state (`dragGeometry` updates it with the keys held); `to` is already in it.
   if (g.kind === "geometry") return g.drag.moved ? pathChange(c, g, g.base, draggedGeometry(g.drag), movedVertex(g.drag)) : {};
   if (g.kind === "box" || g.kind === "rotate" || g.kind === "crop") return put(c, g, transformed(c, g));
@@ -283,6 +303,9 @@ export function layoutBinding(c: LayoutBindingContext): EditorToolBinding {
   } else if (selected && c.tool.kind !== "draw") {
     shapes.push(...selectionShapes(courseMapObjectPageBounds(selected), objectHandles(selected), g, "editor-layout-selection"));
   }
+  // The selected number (K12): marked at its centre; the number itself is the course layer's.
+  const number = sel?.kind === "number" ? c.numbers?.(sel.id) ?? null : null;
+  if (number && sel?.kind === "number") shapes.push({ kind: "handle", x: number.label.x, y: number.label.y, active: true, testId: "editor-layout-number", data: { id: sel.id } });
   if (c.block && c.selection?.kind === "description") shapes.push(...selectionShapes(c.block, [], g, "editor-layout-selection"));
   if (c.block) shapes.push({ kind: "line", points: rectInView(c.block, g), closed: true, color: "transparent", widthPx: 0, testId: "editor-layout-description" });
 
@@ -357,6 +380,15 @@ export function layoutBinding(c: LayoutBindingContext): EditorToolBinding {
         c.onSelect({ kind: "description" });
         c.gesture.current = { kind: "description", from: p.pt, base: c.description, moved: false };
         return true;
+      }
+      // A control's number (K12): under the page's objects and the block, before the frame.
+      if (c.numbers && p.target?.kind === "number") {
+        const n = c.numbers(p.target.id);
+        if (n) {
+          c.onSelect({ kind: "number", id: p.target.id });
+          c.gesture.current = { kind: "number", id: p.target.id, from: p.pt, site: n.site, label: n.label, moved: false };
+          return true;
+        }
       }
       // Align map: only the selected frame drags (08 §5.3 "frame drag = align map"); else a drag pans.
       if (c.selection?.kind === "frame" && inRect(page, g.frame)) {

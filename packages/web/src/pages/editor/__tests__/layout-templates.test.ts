@@ -21,7 +21,7 @@ const layout = (over: Partial<CourseMapLayoutInput> = {}): CourseMapLayoutInput 
   objects: [rect("own")],
   ...over,
 }) as CourseMapLayoutInput;
-const snap = (over: Partial<CourseMapLayoutInput> = {}, older: number | null = null): LayoutSnapshot => ({ centre: { x: 100, y: 100 }, layout: layout(over), controlNames: false, older });
+const snap = (over: Partial<CourseMapLayoutInput> = {}, older: number | null = null): LayoutSnapshot => ({ centre: { x: 100, y: 100 }, layout: layout(over), controlNames: false, labelOffsets: {}, older });
 
 describe("the template gallery's list (docs/course-layout.md §9 \"In Layout mode\", K9a)", () => {
   it("names a template by where it is from and its id", () => {

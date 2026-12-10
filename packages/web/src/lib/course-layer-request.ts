@@ -121,6 +121,12 @@ export interface LayoutRequest {
   /** A setter sheet's Show names (docs/course-layout.md §8). */
   controlNames?: boolean;
   /**
+   * The moved numbers of a sheet that prints no course (K12, docs/course-layout.md §8 "Moved numbers"): by control
+   * id, the number's centre relative to the control in map mm. Read only with `sites` `"all"` or a group; the
+   * entries of the drawn sites go on the view options, as `resolveSheet` builds the printed sheet.
+   */
+  labelOffsets?: Readonly<Record<string, { dx: number; dy: number }>>;
+  /**
    * What the sheet prints of the event's controls (K2, docs/course-layout.md §1): a sheet that prints no course
    * draws its own group, whatever course the editor has selected — `"all"` (the all-controls sheet) or the group's
    * control ids (a setter sheet; `resolveSheet`'s `sheet.setter.controls`) — by kind, labelled by code, with no
@@ -314,6 +320,10 @@ export function courseLayerRequest(input: CourseRequestInput): CourseLayerReques
   const sequence = input.sequenceLabels && !!single && (single.orderMode ?? "ordered") === "ordered";
   // A course's sheet prints the course's own sites (and the marks its legs may run through), nothing else.
   const drawnSites = input.layout?.sites === "course" ? sites.filter((s) => onCourse.has(s.id) || isMark(s)) : sites;
+  // K12: a sheet that prints no course draws its own moved numbers, those of the sites it draws.
+  const record = group ? input.layout?.labelOffsets : undefined;
+  const kept = record ? drawnSites.flatMap((s) => (record[s.id] ? [[s.id, record[s.id]] as const] : [])) : [];
+  const moved = kept.length ? Object.fromEntries(kept) : null;
   return {
     structure: structures.length === 0 ? null : structures,
     sites: drawnSites,
@@ -329,6 +339,7 @@ export function courseLayerRequest(input: CourseRequestInput): CourseLayerReques
       ...(highlighted.some((c) => c.tint) ? { allVariations: true } : {}),
       ...(labels ? { labels } : {}),
       ...(input.layout?.controlNames ? { controlNames: true } : {}),
+      ...(moved ? { labelOffsets: moved } : {}),
       ...(input.autoCuts === false ? { autoCuts: false } : {}),
       ...(input.layout
         ? {

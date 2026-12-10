@@ -46,7 +46,10 @@ export const HEADER_SIZE_MM = 6;
 
 export type EditorSheet = inferRouterOutputs<AppRouter>["courseMap"]["resolveSheet"];
 
-/** What a Layout gesture edits and `courseMap.saveLayout` stores: the map's layout, its window centre, a setter map's Show names. */
+/** A moved number's centre relative to its control, map mm, y up (K12, docs/course-layout.md §8 "Moved numbers"). */
+export type LabelOffset = { dx: number; dy: number };
+
+/** What a Layout gesture edits and `courseMap.saveLayout` stores: the map's layout, its window centre, a setter map's Show names, the moved numbers. */
 export interface LayoutSnapshot {
   /** The window centre, paper mm. */
   centre: Pt;
@@ -54,6 +57,12 @@ export interface LayoutSnapshot {
   layout: CourseMapLayoutInput;
   /** A setter map's "Show names" (docs/course-layout.md §8); false on every other map. */
   controlNames: boolean;
+  /**
+   * The moved numbers of All controls or a setter map by control id, as the read answers them (every stored entry,
+   * also of a control the map does not draw now): a save sends the whole record, so it is never `{}` by default
+   * on such a map. `{}` on every other map, where the server ignores it.
+   */
+  labelOffsets: Readonly<Record<string, LabelOffset>>;
   /**
    * Null: the map stores this layout. A number: an older map not written since it was made on a template; that
    * many of `layout.objects`, from the bottom, were the template's. They are drawn under the shared page objects,
@@ -67,11 +76,32 @@ export function namesSheet(s: Pick<EditorSheet, "sheet">): boolean {
   return s.sheet?.kind === "setter";
 }
 
+/**
+ * A sheet whose numbers can be moved (K12): All controls and an event's setter map. Not a course's map (its
+ * numbers are the course's), not an old setter map of one course or an old class row (frozen, §6).
+ */
+export function numbersSheet(s: Pick<EditorSheet, "sheet">): boolean {
+  const sh = s.sheet;
+  return !!sh && (sh.kind === "all_controls" || sh.kind === "setter") && sh.courseSeq === null && sh.classSeq === null;
+}
+
+/** The snapshot with one number moved (`offset`) or back to automatic placement (null); the same record: the snapshot. */
+export function withLabelOffset(snap: LayoutSnapshot, id: string, offset: LabelOffset | null): LayoutSnapshot {
+  const had = snap.labelOffsets[id];
+  if (offset === null) {
+    if (!had) return snap;
+    const { [id]: _gone, ...rest } = snap.labelOffsets;
+    return { ...snap, labelOffsets: rest };
+  }
+  if (had && had.dx === offset.dx && had.dy === offset.dy) return snap;
+  return { ...snap, labelOffsets: { ...snap.labelOffsets, [id]: { dx: offset.dx, dy: offset.dy } } };
+}
+
 /** The snapshot of what the server holds: the map's resolved document without its symbol sizes, whatever form the row has. */
 export function snapshotOf(s: EditorSheet): LayoutSnapshot {
   const { appearance: _sizes, ...layout } = s.document;
   const older = s.sheet && s.sheet.layout === null ? Math.min(layout.objects.length, Math.max(0, s.sheet.under ?? 0)) : null;
-  return { centre: windowCentre(s.window), layout, controlNames: namesSheet(s) && s.sheet?.controlNames === true, older };
+  return { centre: windowCentre(s.window), layout, controlNames: namesSheet(s) && s.sheet?.controlNames === true, labelOffsets: numbersSheet(s) ? s.sheet?.labelOffsets ?? {} : {}, older };
 }
 
 /** The snapshot as it is once written: the map stores it. */
@@ -162,6 +192,7 @@ export function layoutRequestOf(s: EditorSheet, snap: LayoutSnapshot, g: SheetGe
     // are not edited in Layout mode.
     appearance: s.appearance,
     ...(namesSheet(s) && snap.controlNames ? { controlNames: true } : {}),
+    ...(numbersSheet(s) && Object.keys(snap.labelOffsets).length ? { labelOffsets: snap.labelOffsets } : {}),
     ...(s.sheet?.kind === "course" && s.sheet.sectionIndex !== undefined ? { section: s.sheet.sectionIndex } : {}),
     ...(sites !== undefined ? { sites } : {}),
   };
