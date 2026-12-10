@@ -84,6 +84,19 @@ test.describe("Settings: the club's Map templates (docs/course-layout.md §9)", 
     return sent;
   };
   const named = (sent: { procedure: string }[], procedure: string) => sent.filter((s) => s.procedure === procedure);
+  /** The page's reads of the list held until `release()`: what the page allows between a write's reply and the read after it. */
+  async function holdList(page: Page): Promise<{ release: () => Promise<void> }> {
+    const pattern = /\/trpc\/[^?]*clubTemplate\.list/;
+    let open!: () => void;
+    const gate = new Promise<void>((r) => { open = r; });
+    const held: Promise<void>[] = [];
+    await page.route(pattern, (route) => {
+      const sent = gate.then(() => route.continue());
+      held.push(sent);
+      return sent;
+    });
+    return { release: async () => { open(); await Promise.all(held); await page.unroute(pattern); } };
+  }
   /** The window gets the focus again (react-query listens to the page becoming visible). */
   const refocus = (page: Page) => page.evaluate(() => { window.dispatchEvent(new Event("visibilitychange")); document.dispatchEvent(new Event("visibilitychange")); });
 
@@ -217,9 +230,19 @@ test.describe("Settings: the club's Map templates (docs/course-layout.md §9)", 
     const renamed = `K10 renamed ${stamp()}`;
     await field.fill(renamed);
     await expect(page.getByTestId("library-template-form-taken")).toHaveCount(0);
+    // From the send until the list has been read again the page is held: the cards and the form's buttons are
+    // off and the field is read-only, so a second Enter or Escape does nothing and no other card can be picked.
+    const reads = await holdList(page);
     const updated = waitForTrpc(page, "clubTemplate.update");
     await field.press("Enter");
     await updated;
+    await expect(card(page, key(taken.ref))).toBeDisabled();
+    await expect(field).toHaveAttribute("readonly", "");
+    await expect(page.getByTestId("library-template-form-submit")).toBeDisabled();
+    await field.press("Enter");
+    await field.press("Escape");
+    await expect(page.getByTestId("library-template-form")).toBeVisible();
+    await reads.release();
     await expect(page.getByTestId("library-template-panel-name")).toHaveText(renamed);
     await expect(card(page, key(first.ref))).toContainText(renamed);
     await expect(page.getByTestId("library-template-rename")).toBeFocused();
@@ -367,7 +390,9 @@ test.describe("Settings: the club's Map templates (docs/course-layout.md §9)", 
     // So does a form: Delete is plain again when the form is left.
     await del.click();
     await expect(del).toHaveAttribute("data-armed", "true");
-    await page.getByTestId("library-template-duplicate").click();
+    // (The click is sent to the button itself, so that Delete keeps the focus: the form disarms, not the blur.)
+    await page.getByTestId("library-template-duplicate").dispatchEvent("click");
+    await expect(page.getByTestId("library-template-form")).toBeVisible();
     await page.getByTestId("library-template-form-cancel").click();
     await expect(del).toHaveAttribute("data-armed", "false");
     // A held Enter is one press: it arms, and its repeats are not the confirm.

@@ -149,10 +149,10 @@ describe("GET /api/club/graphics/:id/thumb.png (K10a)", () => {
     expect((await get(thumb("999999999"), asMember())).statusCode).toBe(404);
     // Not decimal digits, not positive, or past what the database holds: refused before the database is asked.
     for (const bad of ["x", "0", "-1", "1.5", "1e3", "1e30", "0x10", "%2012", "99999999999999999999"]) expect((await get(thumb(bad), asMember())).statusCode, bad).toBe(400);
-    // The event's thumbnail reads an id the same way.
+    // The event's three graphic routes read an id the same way.
     process.env.AUTH_MODE = "off";
     try {
-      for (const bad of ["1e30", "0x10"]) expect((await get(`/api/maps/${t.nameId}/graphics/${bad}/thumb.png`)).statusCode, bad).toBe(400);
+      for (const bad of ["1e30", "0x10"]) for (const path of ["", "/print.png", "/thumb.png"]) expect((await get(`/api/maps/${t.nameId}/graphics/${bad}${path}`)).statusCode, `${bad}${path}`).toBe(400);
     } finally {
       process.env.AUTH_MODE = "proxy";
     }

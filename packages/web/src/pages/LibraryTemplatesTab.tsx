@@ -80,7 +80,10 @@ export function LibraryTemplatesTab() {
   useEffect(() => {
     if (showPanel.current) {
       showPanel.current = false;
-      panelRef.current?.scrollIntoView({ block: "nearest" });
+      // Only where the panel is not docked: beside the cards it sticks to the window and is in view already, and
+      // a scroll there would move the cards under the pointer.
+      const panel = panelRef.current;
+      if (panel && getComputedStyle(panel).position !== "sticky") panel.scrollIntoView({ block: "nearest" });
     }
     const target = focusNext.current;
     if (!target) return;
@@ -332,8 +335,10 @@ export function LibraryTemplatesTab() {
                       aria-describedby={form.taken !== null ? "library-template-form-taken" : undefined}
                       onChange={(e) => setForm({ ...form, name: e.target.value, taken: null })}
                       onKeyDown={(e) => {
-                        oncePerPress(e);
-                        if (e.key === "Escape") closeForm(form.kind);
+                        // A held Enter does not send (Space repeats as in any field).
+                        if (e.repeat && e.key === "Enter") e.preventDefault();
+                        // Not during a write: its answer (a taken name) needs the form to be said in.
+                        if (e.key === "Escape" && !busy) closeForm(form.kind);
                       }}
                       className="mt-1 w-full rounded-lg border border-slate-200 px-3 py-1.5 text-sm text-slate-900"
                     />
@@ -344,10 +349,10 @@ export function LibraryTemplatesTab() {
                     </p>
                   )}
                   <div className="mt-2 flex gap-2">
-                    <button type="submit" data-testid="library-template-form-submit" disabled={busy || !form.name.trim()} className="rounded-lg bg-blue-600 px-3 py-1.5 text-sm text-white hover:bg-blue-700 cursor-pointer disabled:opacity-50">
+                    <button type="submit" data-testid="library-template-form-submit" disabled={busy || !form.name.trim()} onKeyDown={oncePerPress} className="rounded-lg bg-blue-600 px-3 py-1.5 text-sm text-white hover:bg-blue-700 cursor-pointer disabled:opacity-50">
                       {t(form.kind === "rename" ? "templateSave" : "templateMakeCopy")}
                     </button>
-                    <button type="button" data-testid="library-template-form-cancel" disabled={busy} onClick={() => closeForm(form.kind)} className={actionClass}>
+                    <button type="button" data-testid="library-template-form-cancel" disabled={busy} onClick={() => closeForm(form.kind)} onKeyDown={oncePerPress} className={actionClass}>
                       {t("templateCancel")}
                     </button>
                   </div>
