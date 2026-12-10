@@ -47,7 +47,7 @@ export function TemplateEditSection(p: {
   // Not for a reader or on a venue box, where no save back can come.
   const offered = p.state !== "reader" && p.state !== "venue" && p.state !== "reading";
   return (
-    <InspectorSection title={t("templateSession")} testId="editor-template-session" whole aside={p.name ?? undefined}
+    <InspectorSection title={t("templateSession")} testId="editor-template-session" whole
       info={<><p>{t("templateSessionInfo")}</p><p>{t("templateSessionInfoMap")}</p></>}>
       <div className="px-2.5 pb-2 space-y-1.5" data-testid="editor-template-session-body" data-state={p.state} data-armed={p.armed ? p.armed.join(",") : ""}>
         {p.name !== null && <p data-testid="editor-template-session-name" className="text-xs text-slate-700 truncate">{p.name}</p>}
