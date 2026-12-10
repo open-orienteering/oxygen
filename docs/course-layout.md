@@ -3084,7 +3084,11 @@ anywhere.
 - **What it offers** (`sessionStateOf`, `layout/template-edit.ts`;
   the first that holds): `reader` (the user may not edit the event's
   courses, so neither loads nor saves), `reading` (the lease or the
-  club's list has not answered), `venue` (a venue box, where the
+  club's list has not answered; the list counts once it has been read
+  since the section was mounted, so what the club's page left in the
+  browser's cache is not taken for it, which after *New* would not
+  hold the template yet), `unread` (one of the two could not be read
+  and nothing older is known: an alert that says to reload), `venue` (a venue box, where the
   library is the cloud's to change, "On a venue box"; read before
   `gone` because a box's list holds the built-ins only), `gone` (the
   template is not among the club's rows: deleted, or the link names
@@ -3092,18 +3096,23 @@ anywhere.
   is not opened for it), `frozen` (an old class row or an old setter
   map of one course, §6, §8), `noLayout` (a map without a layout has no
   page to store), else `ready`. One line says which (`-state`; an alert
-  for `gone`). *Save back* works in `ready` only; it is shown disabled
-  in `gone`, `pick`, `frozen` and `noLayout`, and not shown to a
-  reader, on a venue box or while reading.
+  for `gone` and `unread`). *Save back* works in `ready` only; it is
+  shown disabled in `gone`, `pick`, `frozen` and `noLayout`, and not
+  shown to a reader, on a venue box, while reading or unread.
 - **The gallery opens by itself once** per page load, on the first map
   shown on which the Template section loads and whose page has been
-  read, with the session's card picked and the other papers' list open
-  so that the card is in view whatever its paper. Nothing is written
+  read, with the session's card picked and the other papers' list open,
+  so that the card is among the cards whatever its paper (nothing
+  scrolls to it). The opening stays through a change of the map's key
+  that is not another map (a course with variations names its variant
+  once the course is read). Nothing is written
   until *Use on <map>*. A reload opens it again; a template that is
   gone opens it with no card picked. A load of the card is any load
   ("In Layout mode": Add or Replace, the second click for another
-  paper, one undo step), and the session notes the maps it wrote. The
-  session's own card does not offer *Use on all courses*: its objects
+  paper, one undo step). The session keeps the set of maps that
+  **hold the template**: a load of it wrote them or a save back stored
+  them; the load's undo takes its maps out and its redo puts them
+  back. The session's own card does not offer *Use on all courses*: its objects
   would become shared rows, which a save back leaves out.
 - **The map is the event's.** What the session puts on the map stays
   on it, a step undone as any while the page is open; *Done* does not
@@ -3113,22 +3122,30 @@ anywhere.
   map back", the latter a row of its own).
 - ***Save back*** reads `clubTemplate.list` again on every click
   (`useTemplateEdit`), then, by `saveBackCheckOf`:
-  - the list could not be read: one line (`-failed`), nothing sent;
+  - the list could not be read: one line (`-failed`), nothing sent.
+    The read is asked whatever the browser says of the network, so
+    without one it fails and is said, and is not held back until the
+    network returns;
+  - while the list was read the session was ended, another map was
+    shown or a load took the page: nothing is sent and nothing said
+    (the click was for what is no longer shown);
   - the template is not there: the state is `gone`;
   - a reason to ask first: `changed` (the template's `updatedAt` is
-    not what this session last read or stored: another browser or the
-    club's page stored it meanwhile; a rename counts), `paper` (the
+    not the one of this session's first read or, after a save back,
+    of its last save: another browser or the club's page stored it
+    meanwhile; a rename counts), `paper` (the
     shown map is on another paper than the template, so the save
-    changes the template's paper), `otherMap` (the template was
-    neither loaded onto nor saved back from the shown map in this page
-    load; the line names the map). With any, the button arms
+    changes the template's paper), `otherMap` (the shown map does not hold the
+    template, above: nothing loaded it there or saved it from there in
+    this page load, or that load was undone; the line names the map). With any, the button arms
     (`data-armed="true"`, *Save back anyway*), the reasons are listed
     (`-reasons`, an alert; the body's `data-armed` holds them) and
     nothing is sent. A second, separate click sends when the reasons
     just read are the ones that were shown, and arms anew when they
     are not; the later clicks of a double-click and the repeats of a
-    held Enter or Space are not that click. Showing another map
-    disarms;
+    held Enter or Space are not that click (`saveBackClickCounts`,
+    `saveBackStepOf`). Showing another map disarms, and so does a load
+    of the template, its undo or its redo;
   - else one `layout.saveAsTemplate { map, name, replace, own: true }`
     under the name just read, so a rename elsewhere is kept
     (`EditorWrites.saveAsTemplate`, queued behind this client's writes
@@ -3140,10 +3157,12 @@ anywhere.
   out in `data-skipped-images`), the session's `updatedAt` is the
   reply's, and the club's list (and `graphics.list` after a copy) is
   read again. A template deleted or a name taken between the read and
-  the write (`NOT_FOUND`, a `CONFLICT` without a version payload) is
-  not an error line: the list is read again and the next click starts
-  over. Any other refusal is on the page's error line in the server's
-  words.
+  the write (`NOT_FOUND` with the template no longer in the list, a
+  `CONFLICT` without a version payload) is not an error line: the list
+  is read again and the next click starts over. Any other refusal is on
+  the page's error line in the server's words, and so is a `NOT_FOUND`
+  while the library still has the template: it is the map that is gone
+  (deleted elsewhere).
 - ***Save back* waits** (disabled) while the gallery is open or shows
   a preview, while a write holds the page, and until the shown map's
   page has been read.
@@ -3153,7 +3172,8 @@ anywhere.
   (`-shared`, `data-count`; the page's count).
 - ***Done*** ends the session: the section and the URL parameter go,
   the editor stays on the map, and the map and its undo steps stay as
-  they are.
+  they are. It is never held: pressed while a save back's read is out,
+  that save back sends nothing.
 
 ### The club's page
 
@@ -3611,8 +3631,8 @@ the line nor the link.
 | unit (web) | `packages/web/src/lib/__tests__/template-library.test.ts`; `cache-scope.test.ts` (K10a) | §9 "The club's page": the groups (one per paper, A4, A3, A5, custom sizes, portrait first; the list's order; an old template beside the club's row of its name; none for an empty list), what a card offers by its source, what a template holds (objects, pictures, missing pictures, not counted before the graphics are read; the block, the frame, the margin), a copy's first name (numbered, within 120 characters), the thumbnail URL, the names shared with the gallery; neither of the page's reads is persisted |
 | E2E | `e2e/map-templates.spec.ts` (K10a) | §9 "The club's page". The tab and its URL; the groups in order, the club's rows, the built-ins under Oxygen by their translated names, a card's shapes, an old template tagged in its paper's group; a picture's thumbnail asked without an event and answering a PNG, a deleted graphic's crossed box; the empty panel, no dialog; a picked card's panel (name, paper, objects, pictures, what it places, the missing count), what a built-in and an old template offer, a second click dropping the pick; the info button; the list read again on focus; nothing written by looking. Rename: the field with the focus, a taken name at the field with nothing changed, one `update` of `{ id, name }` with the template's objects untouched, the page held from the send until the list is read again (the read held: a card and Save off, the field read-only, a second Enter and Escape doing nothing); the same name (also with spaces around it) and Escape sending nothing, the focus back on the button after a save and after Escape; a held Enter on Rename and on Duplicate opening the form and sending nothing (checked to fail without the guard: a held Enter made a copy). Duplicate: the first name, one `duplicate`, the copy picked, a missing picture left out and said, the next free name, a built-in copied into the club's rows; a write refused as a box without its cloud on the error line with the form kept; a row deleted under the page said and the list read again. Delete: a double-click and a held Enter arm and send nothing, another card, Escape and a form (with the focus kept on Delete) disarm, the second separate click sends one `remove`; an old template; a row already gone with no error; Layout mode's gallery listing the renamed row and not the deleted one |
 | integration | `packages/api/src/__tests__/integration/template-load-save.test.ts` "`own` (K10b): …", "through a venue box …" | §9 "Saving a map as a template": `own: true` stores the map's own objects and none of the shared ones it draws, with the paper, frame, margin and spot as without it; `own` without `replace` makes a new row; the map is not written; `replace` with `own` through a venue box is `FORBIDDEN` |
-| unit (web) | `lib/editor/__tests__/write-client.test.ts` "a save back …", `url.test.ts` "editTemplate …", `layout-href.test.ts` "templateEditHref", `pages/editor/__tests__/layout-template-edit.test.ts`, `lib/__tests__/template-library.test.ts` "a new template and the event it is edited on (K10b)" | §9 "Editing a template on a map", "The club's page"; `course-editor.md` §1 "URL". The write client sends `{ map, name, replace, own }` as given, behind the map's writes, and notes no token. `editTemplate`: a uuid, only with `mode=layout`, after `sheet`, round-trips, dropped and named elsewhere or malformed, never written on a phone. `sessionStateOf`: every state and their order (venue before gone, reader first). `saveBackCheckOf`: gone, each reason alone and together, none. The page: *Edit on a map* for a club row only, the blank template, the events newest first and the first pick (the next to come, today counts, else the latest) |
-| E2E | `e2e/course-editor-templates.spec.ts` "K10b: a club template's edit session" (3 tests); the first gallery test (an ordinary session has no `editor-template-session…` id) | §9 "Editing a template on a map". Opened by URL: the section first in the panel and whole above the gallery, the card picked, no POST, no *Use on all courses*, *Save back* waiting while the gallery is open; *Use* with Add; the shared count; one `layout.saveAsTemplate { map, name, replace, own: true }`, the template then holding the map's three own objects and not the shared one, the map's version unchanged; renamed elsewhere: a double-click arms and sends nothing, the button where and as large as it was, a click of its own sends under the new name; another map arms with `otherMap` and going back disarms; a reload resumes and writes nothing; *Done* removes the section and the parameter. Deleted meanwhile: said, *Save back* disabled and *Done* where it was; a link naming no template; a venue box (`lease.status` rewritten). An old setter map of one course: `frozen`, no gallery, and the next map gets the one opening |
+| unit (web) | `lib/editor/__tests__/write-client.test.ts` "a save back …", `url.test.ts` "editTemplate …", `layout-href.test.ts` "templateEditHref", `pages/editor/__tests__/layout-template-edit.test.ts`, `lib/__tests__/template-library.test.ts` "a new template and the event it is edited on (K10b)" | §9 "Editing a template on a map", "The club's page"; `course-editor.md` §1 "URL". The write client sends `{ map, name, replace, own }` as given, behind the map's writes, and notes no token. `editTemplate`: a uuid, only with `mode=layout`, after `sheet`, round-trips, dropped and named elsewhere or malformed, never written on a phone. `sessionStateOf`: every state and their order (venue before gone, reader first, a failed read). `saveBackCheckOf`: gone, each reason alone and together, none. `saveBackClickCounts`, `saveBackStepOf`: a later click of a multi-click on an armed button does not count; send, arm, arm anew on other reasons or another map, gone. The page: *Edit on a map* for a club row only, the blank template, the events newest first and the first pick (the next to come, today counts, else the latest) |
+| E2E | `e2e/course-editor-templates.spec.ts` "K10b: a club template's edit session" (3 tests); the first gallery test (an ordinary session has no `editor-template-session…` id) | §9 "Editing a template on a map". Opened by URL: the section first in the panel and whole above the gallery, the card picked, no POST, no *Use on all courses*, *Save back* waiting while the gallery is open; *Use* with Add; the shared count; one `layout.saveAsTemplate { map, name, replace, own: true }`, the template then holding the map's three own objects and not the shared one, the map's version unchanged; renamed elsewhere: a double-click arms and sends nothing, the button where and as large as it was, a click of its own sends under the new name; another map arms with `otherMap` and going back disarms; a reload resumes and writes nothing; *Done* removes the section and the parameter. The load undone: a save back asks with `otherMap` and sends nothing; redone: nothing is asked. Deleted meanwhile: said, *Save back* disabled and *Done* where it was; a link naming no template; a venue box (`lease.status` rewritten). An old setter map of one course: `frozen`, no gallery, and the next map gets the one opening; that map deleted elsewhere: the refusal on the error line, the template not called gone |
 | E2E | `e2e/map-templates.spec.ts` "New asks the name, the paper and the event…", "Edit on a map is offered for a club row only…" (K10b) | §9 "The club's page". *New*: the form in the panel with no card picked, the keyboard in the name field, A4/A3/A5, every event offered and one picked, no name no write, Escape back to the button; a taken name at the field; a refused create (`refuseAsOfflineBox`) on the error line with the form as filled; then one `clubTemplate.create` with the blank template and the editor open on the event with `mode=layout&editTemplate=<id>` and the session naming the template. *Edit on a map*: not on a built-in or an old template; the event field focused, Cancel back to the button; nothing written and the editor's session open; neither button at a phone's width |
 | E2E | `e2e/course-editor-templates.spec.ts` (K9a); `course-editor-layout.spec.ts` "the panel's sections", "explanations under info buttons", "an old class row is tagged…" | §9 "In Layout mode": the Template section second in the panel with its info, none on a map without a layout or on an old class row; the list read when the gallery opens; the gallery in the panel in the sections' place, no dialog; this paper's club templates and the built-in under *Oxygen* by its translated name; a card's shapes; the other papers behind a counted disclosure, each with its paper; the focus on the gallery's close button as it opens and back on *Load template…* when it is closed; nothing written by opening and closing. The preview: the page's state and a pixel of the template's red box, no write and the map's token unchanged, the rail disabled and a tool key ignored; Escape, a second click and another map drop it, and the gallery stays closed on the way back. *Use on <map>*: asked only with own objects, Add previewed and Replace under the pointer; one `layout.loadTemplate` on the page's token without `changePaper`; the template's objects under the map's own in the stored layout and the print job; the result line; the next gesture one accepted save; Ctrl+Z the gesture, Ctrl+Z the load (one save, the map as it was, the result line gone), Ctrl+Y (the load's layout, the same ids); with a card picked the undo button is disabled and Ctrl+Z and Ctrl+Y send nothing; the question's line with several objects; Replace. Another paper: the summary names both maps (a second map made the course's part 2 in the test's database), the first click arms and writes nothing, Escape takes it back, a double-click arms and does not send; refused as an offline box with the preview kept; refused on a stale token with the refresh notice; the second click sends `changePaper`, both maps turned, the older map its own; Ctrl+Z turns both back by one save each, Ctrl+Y forward |
 
@@ -3645,7 +3665,7 @@ the line nor the link.
 - **Unused code left for K15** (K7a): `components/NewTemplateForm.tsx` and `lib/template-picker.ts`, with their tests, are no longer imported by any screen.
 - **The Courses page's search key `template:` is `layout:`** (K7a): a saved or typed `template:` filter no longer matches anything; the value is the layout's text (`A4 · Portrait · 1:10000`).
 - **Club page templates: what has no screen** (K8a to K10b; §9). Layout mode loads a template onto the shown map (K9a) or onto all courses and saves a map as a new template (K9b); the club's page renames, duplicates and deletes (K10a), makes a blank template and opens a club template's edit session, whose *Save back* stores the map's own objects over the template (K10b). Through the API only: `clubTemplate.create` with anything but a blank template, `clubTemplate.update { template }`, `layout.saveAsTemplate { replace }` without `own`, and saving an old class row.
-- **An edit session's limits** (K10b; §9 "Editing a template on a map"). (1) A template has no version token, so *Save back*'s read, compare and write are not one step: a template stored elsewhere between the read and the write is overwritten without the confirm (a deleted one or a taken name is caught by the write). (2) Nothing says whether the map's page differs from what was last saved back, and leaving the editor with changes not saved back asks nothing. (3) The map keeps what the session put on it and nothing marks it; *Done* does not put it back (**the user's pick is pending**, §9). (4) The session's section is in Layout mode's panel only: in another mode the session lasts but shows nothing, and the URL carries it with `mode=layout` only, so a reload from another mode ends it. (5) The gallery's one opening is per page load, not per session. (6) `otherMap` knows the loads and saves of this page load only: after a reload the first save back from any map asks. (7) *New* stores the blank template before the editor opens, so a session that is abandoned leaves a blank template in the library. (8) The club's page offers every event of `competition.list`, also one whose courses the member may not edit. (9) No browser test runs the session as a reader, with the gallery's preview held, or the `paper` reason; `sessionStateOf` and `saveBackCheckOf` are unit-tested for them.
+- **An edit session's limits** (K10b; §9 "Editing a template on a map"). (1) A template has no version token, so *Save back*'s read, compare and write are not one step: a template stored elsewhere between the read and the write is overwritten without the confirm (a deleted one or a taken name is caught by the write). (2) Nothing says whether the map's page differs from what was last saved back, and leaving the editor with changes not saved back asks nothing. (3) The map keeps what the session put on it and nothing marks it; *Done* does not put it back (**the user's pick is pending**, §9). (4) The session's section is in Layout mode's panel only: in another mode the session lasts but shows nothing, and the URL carries it with `mode=layout` only, so a reload from another mode ends it. (5) The gallery's one opening is per page load, not per session. (6) `otherMap` knows the loads and saves of this page load only: after a reload the first save back from any map asks. (7) *New* stores the blank template before the editor opens, so a session that is abandoned leaves a blank template in the library. (8) The club's page offers every event of `competition.list`, also one whose courses the member may not edit. (9) The page is held during a save back's write, not during its read of the list: a gesture made in that window is stored by the save that follows it. (10) *Done* removes the section, so a double-click's second click lands on what moves up (the Paper section's name field: the focus, no write), and after *Done* by the keyboard the focus is on nothing. An armed *Save back* is not disarmed by Escape or by the focus leaving it. (11) On a narrow window with the Maps list open the panel is not shown, and the section with it (K9a's limit for the gallery). (12) Not in a browser test, and unit-tested only where a pure rule holds it (`sessionStateOf`, `saveBackCheckOf`, `saveBackClickCounts`, `saveBackStepOf`): the session as a reader; the `pick`, `noLayout` and `unread` lines; the `paper` reason; a confirm that arms anew when the reasons change; the `-failed` line; the list read again after a template deleted or a name taken at the write; a click dropped because the map changed while the list was read; held Enter or Space on the two buttons; the page and the Setter maps group held during the write; the picture counts on the saved line; the session through a mode switch; Escape on the *Edit on a map* form; the opening kept through a key change on a course with variations; no false `gone` after *New* with the club's list cached (the tests open the tab by a full load).
 - **Use on all courses has no undo: the user's pick** (K9b, §9 "In Layout mode"; the undo card of 2026-12-10, "Undo one map, ask before all courses"). Its limits as built: the steps dropped are those of the rows the reply names and of the rows tied to them (more than the load touched: dropping too much loses an undo, dropping too little would write back an old page), so an undo entry that names no row survives (a shared object deleted before the load is made again by Ctrl+Z after it, on top of the loaded page); a step of another tab or another setter on a written map is skipped by D6 as after any write; and a load that went through behind a lost reply drops nothing, so the older steps of the written maps are then skipped one by one with the notice.
 - **Only cards of the page's paper offer *Use on all courses*: the user's pick** (K9b; card of 2026-12-10, "Only cards for this map's paper"). A template of another paper is put on all courses from a map of that paper.
 - **The all-courses block's smaller rules are K9b's own, not asked of the user** (§9 "In Layout mode"): the confirm is a second click in the panel for every such load; the written maps are a count with their names behind a disclosure while a map left out is always named; one line when the template carries a frame, a margin or a spot; the lists are read again as the block opens; Add or Replace is asked only with something to replace; the reply's tokens are heard and not linked; the cached reads of the maps not shown are dropped after a load. For *Save as template*: the name field starts empty and *Save* waits for a name; a taken name is said at the field in the user's language; *Save as template* never stores over a template (an edit session's *Save back* does, K10b); the saved line on a venue box says where the template is.

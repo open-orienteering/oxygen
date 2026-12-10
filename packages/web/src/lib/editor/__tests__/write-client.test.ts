@@ -1398,7 +1398,7 @@ describe("EditorWrites: a map saved as a template (docs/course-layout.md §9 \"I
     expect(w.versions.get("sheet", 3)).toBe("10");
   });
 
-  it("a save back (K10b): the template to store over and `own` go out as given, behind the map's writes; an ordinary save names neither", async () => {
+  it("a save back (K10b): the template to store over and `own` go out as given, with no token noted; an ordinary save names neither", async () => {
     const f = fakeClient();
     const w = new EditorWrites(f.client);
     w.versions.seed("sheet", 3, "10");

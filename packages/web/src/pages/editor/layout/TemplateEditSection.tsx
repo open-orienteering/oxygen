@@ -24,7 +24,7 @@ export function TemplateEditSection(p: {
   state: SessionState;
   /** The template's name as the club's list last had it (kept when it is gone); null when it was never read. */
   name: string | null;
-  /** The shown map's name, for the button; null with none. */
+  /** The shown map's name, for the line that asks before a save back from a map the template was not loaded onto; null with none. */
   mapName: string | null;
   /** The gallery is open or a write holds the page: nothing is sent. */
   held: boolean;
@@ -45,7 +45,8 @@ export function TemplateEditSection(p: {
   const small = "px-1.5 py-0.5 rounded border text-[11px] cursor-pointer disabled:opacity-50 disabled:cursor-default";
   const ready = p.state === "ready";
   // Not for a reader or on a venue box, where no save back can come.
-  const offered = p.state !== "reader" && p.state !== "venue" && p.state !== "reading";
+  const offered = p.state !== "reader" && p.state !== "venue" && p.state !== "reading" && p.state !== "unread";
+  const alarming = p.state === "gone" || p.state === "unread";
   return (
     <InspectorSection title={t("templateSession")} testId="editor-template-session" whole
       info={<><p>{t("templateSessionInfo")}</p><p>{t("templateSessionInfoMap")}</p></>}>
@@ -63,12 +64,13 @@ export function TemplateEditSection(p: {
               {p.armed ? t("templateSessionSaveConfirm") : t("templateSessionSave")}
             </button>
           )}
-          <button type="button" data-testid="editor-template-session-done" disabled={p.busy} onKeyDown={once} onClick={p.onDone} className={`${small} border-slate-200 text-slate-600 hover:bg-slate-50`}>
+          {/* Never held: a session can always be ended, also while a save back's read is out (it then sends nothing). */}
+          <button type="button" data-testid="editor-template-session-done" onKeyDown={once} onClick={p.onDone} className={`${small} border-slate-200 text-slate-600 hover:bg-slate-50`}>
             {t("templateSessionDone")}
           </button>
         </div>
         {p.state !== "ready" && p.state !== "reading" && (
-          <p data-testid="editor-template-session-state" role={p.state === "gone" ? "alert" : undefined} className={`text-[11px] ${p.state === "gone" ? "text-amber-700" : "text-slate-500"}`}>
+          <p data-testid="editor-template-session-state" role={alarming ? "alert" : undefined} className={`text-[11px] ${alarming ? "text-amber-700" : "text-slate-500"}`}>
             {t(`templateSession_${p.state}`)}
           </p>
         )}

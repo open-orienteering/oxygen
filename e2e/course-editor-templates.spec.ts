@@ -1001,13 +1001,30 @@ test.describe("K10b: a club template's edit session (docs/course-layout.md §9)"
       await expect(page.getByTestId("editor-layout-templates")).toHaveCount(0);
       await expect.poll(() => sections(page)).toEqual(["editor-template-session", "editor-layout-sheet", "editor-layout-template", "editor-layout-block", "editor-layout-selection-panel", "editor-layout-objects"]);
       await expect(page.getByTestId("editor-template-session-shared")).toHaveAttribute("data-count", "1");
-      const mapBefore = await stored(sheet.seq);
-      expect(mapBefore.layout?.objects).toHaveLength(3);
+      expect((await stored(sheet.seq)).layout?.objects).toHaveLength(3);
+
+      // The load undone, the map no longer holds the template: a save back would store the page without it, so it
+      // asks first and sends nothing. Redone, the map holds it again and nothing is asked.
+      await expect(saveBack(page)).toBeEnabled();
+      await page.keyboard.press("Control+z");
+      await expect.poll(async () => (await stored(sheet.seq)).layout?.objects.length).toBe(1);
+      await expect(saveBack(page)).toBeEnabled();
+      sent.length = 0;
+      await saveBack(page).click();
+      await expect(session(page)).toHaveAttribute("data-armed", "otherMap");
+      await expect(page.getByTestId("editor-template-session-reasons")).toContainText("A");
+      expect(sent.filter((x) => x === "layout.saveAsTemplate")).toEqual([]);
+      await page.keyboard.press("Control+y");
+      await expect.poll(async () => (await stored(sheet.seq)).layout?.objects.length).toBe(3);
+      await expect(session(page)).toHaveAttribute("data-armed", "");
+      const loadedAgain = await stored(sheet.seq);
+      expect(loadedAgain.layout?.objects).toHaveLength(3);
 
       // Save back: the list is read again, then one write that names the template, the name just read and `own`.
       await expect(saveBack(page)).toBeEnabled();
       await expect(saveBack(page)).toHaveText("Save back");
       sent.length = 0;
+      const mapBefore = await stored(sheet.seq);
       let request = page.waitForRequest((r) => r.method() === "POST" && trpcProcedures(r.url()).includes("layout.saveAsTemplate"));
       let saved = waitForTrpc(page, "layout.saveAsTemplate");
       await saveBack(page).click();
@@ -1137,7 +1154,7 @@ test.describe("K10b: a club template's edit session (docs/course-layout.md §9)"
     }
   });
 
-  test("on an old setter map of one course the session says why and does not open the gallery; the next map that takes a template gets the one opening", async ({ page }) => {
+  test("on an old setter map of one course the session says why and does not open the gallery; the next map that takes a template gets the one opening; a map deleted elsewhere is said as the map's refusal", async ({ page }) => {
     await openEditor(page);
     const nameId = nameIdOf(page);
     const [a] = await rootCourses();
@@ -1156,6 +1173,19 @@ test.describe("K10b: a club template's edit session (docs/course-layout.md §9)"
       await entryOfSheet(page, sheet.seq).click();
       await expect(card(page, item)).toHaveAttribute("aria-pressed", "true", { timeout: 30_000 });
       await expect(session(page)).toHaveAttribute("data-state", "ready");
+
+      // The shown map deleted elsewhere: the save back's refusal is the map's, not the template's. It is said on
+      // the error line in the server's words, and the session does not call the template gone.
+      await page.getByTestId("editor-layout-templates-close").click();
+      await saveBack(page).click();
+      await expect(session(page)).toHaveAttribute("data-armed", "otherMap");
+      await trpcCall("courseMap.delete", { id: sheet.seq });
+      const refused = page.waitForResponse((r) => trpcProcedures(r.url()).includes("layout.saveAsTemplate"));
+      await saveBack(page).click();
+      await refused;
+      await expect(page.getByTestId("editor-error")).toContainText(/not found/i);
+      await expect(session(page)).not.toHaveAttribute("data-state", "gone");
+      await expect(page.getByTestId("editor-template-session-name")).toHaveText(item.name);
     } finally {
       await cleanup("clubTemplate.remove", { ref: item.ref });
       await cleanup("courseMap.delete", { id: old.seq });

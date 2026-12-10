@@ -804,6 +804,7 @@
   "templateSession_reader": "You may not edit courses in this event, so the template cannot be loaded or saved here.",
   "templateSession_venue": "On a venue computer a club template cannot be saved back. Do it on the cloud.",
   "templateSession_gone": "This template is no longer in the club's library.",
+  "templateSession_unread": "The club's templates could not be read. Reload the page to try again.",
   "templateSession_pick": "Pick a map in the Maps list to edit the template on.",
   "templateSession_frozen": "This map cannot be changed, so the template cannot be edited on it. Pick another map.",
   "templateSession_noLayout": "This map has no layout yet. Pick another map, or create its layout first.",

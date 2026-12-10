@@ -804,6 +804,7 @@
   "templateSession_reader": "Du får inte ändra banor i den här tävlingen, så mallen kan inte läsas in eller sparas här.",
   "templateSession_venue": "På en arenadator kan en av klubbens mallar inte sparas tillbaka. Gör det i molnet.",
   "templateSession_gone": "Mallen finns inte längre i klubbens bibliotek.",
+  "templateSession_unread": "Klubbens mallar kunde inte läsas. Ladda om sidan för att försöka igen.",
   "templateSession_pick": "Välj en karta i kartlistan att redigera mallen på.",
   "templateSession_frozen": "Den här kartan kan inte ändras, så mallen kan inte redigeras på den. Välj en annan karta.",
   "templateSession_noLayout": "Den här kartan har ingen layout ännu. Välj en annan karta, eller skapa dess layout först.",

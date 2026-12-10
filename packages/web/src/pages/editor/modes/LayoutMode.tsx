@@ -241,10 +241,12 @@ export function useLayoutMode(a: LayoutModeArgs): LayoutMode {
   /** *Use on all courses* (K9b), defined with the page's writes below. */
   const loadAllRef = useRef<(item: ClubTemplateItem, mode: "add" | "replace", maps: readonly number[], applied: LayoutSnapshot, landed: () => void) => Promise<TemplateLoaded | undefined>>(async () => undefined);
   const courseIds = useMemo(() => (a.courses ? new Set(a.courses.map((c) => c.id)) : null), [a.courses]);
-  // A club template's edit session (K10b): the maps a load of that template wrote in this page load.
+  // A club template's edit session (K10b): the maps that hold the template in this page load (a load of it wrote
+  // them or a save back stored them; a load's undo takes its maps out, its redo puts them back).
   const editId = a.editTemplate ?? null;
   const [editLoadedOn, setEditLoadedOn] = useState<ReadonlySet<number>>(() => new Set());
   const onEditLoaded = useCallback((maps: readonly number[]) => setEditLoadedOn((was) => new Set([...was, ...maps])), []);
+  const onEditSaved = useCallback((seq: number) => setEditLoadedOn((was) => (was.has(seq) ? was : new Set(was).add(seq))), []);
   const editArg = useMemo(() => (editId !== null ? { id: editId, onLoaded: onEditLoaded } : null), [editId, onEditLoaded]);
   const templates = useTemplateLoad({
     edit: editArg,
@@ -806,23 +808,30 @@ export function useLayoutMode(a: LayoutModeArgs): LayoutMode {
       sharedWritten();
       return true;
     };
+    // An edit session's template (K10b): undone, its maps no longer hold it, so a save back from one asks first again.
+    const ofSession = editId !== null && item.ref.source === "club" && item.ref.id === editId;
+    const sessionHolds = (holds: boolean) => {
+      if (ofSession) setEditLoadedOn((on) => { const next = new Set(on); for (const id of wrote) { if (holds) next.add(id); else next.delete(id); } return next; });
+    };
     const undo = async (): Promise<true> => {
       const done = await putBack(was, before);
       if (res) forgetLoad(res);
+      sessionHolds(false);
       return done;
     };
     const redo = async (): Promise<true> => {
       const k = left.find((r) => r.id === map);
-      if (k) return putBack(left, { centre: k.windowCenter ?? before.centre, layout: k.layout, controlNames: before.controlNames, older: null });
+      if (k) { const done = await putBack(left, { centre: k.windowCenter ?? before.centre, layout: k.layout, controlNames: before.controlNames, older: null }); sessionHolds(true); return done; }
       // The read after the load failed, so what it left is not known: the load is sent again.
       shownAs(await writes.loadTemplateOnMap({ template: item.ref, map, mode, changePaper }, wrote.filter((id) => id !== map), undefined, readOthers));
       sharedWritten();
+      sessionHolds(true);
       return true;
     };
     const rows = () => wrote.map((id) => ({ kind: "sheet" as const, id }));
     record(step(undo, rows), step(redo, rows), first);
     return res;
-  }, [writeTarget, stored, storedSince, frozen, moves, writes, versions, client, utils, run, record, save, step, sharedWritten, forgetLoad, dropOtherReads]);
+  }, [writeTarget, stored, storedSince, frozen, moves, writes, versions, client, utils, run, record, save, step, sharedWritten, forgetLoad, dropOtherReads, editId]);
   useEffect(() => { loadRef.current = loadTemplate; }, [loadTemplate]);
 
   /**
@@ -932,11 +941,13 @@ export function useLayoutMode(a: LayoutModeArgs): LayoutMode {
           return { saved } as const;
         } catch (e) {
           const code = (e as { data?: { code?: unknown } | null } | null)?.data?.code;
-          if (code === "NOT_FOUND" || isNameTaken(e)) {
-            await utils.clubTemplate.list.invalidate().catch(() => undefined);
-            return { again: true } as const;
-          }
-          throw e;
+          if (code !== "NOT_FOUND" && !isNameTaken(e)) throw e;
+          // The template is gone, or its name was taken meanwhile: the session reads the list again and says so.
+          // A `NOT_FOUND` with the template still in the library is the map's (deleted elsewhere): that is said
+          // on the error line in the server's words, as any refusal.
+          const listed = await utils.clubTemplate.list.fetch(undefined, { staleTime: 0 }).catch(() => null);
+          if (code === "NOT_FOUND" && (!listed || listed.some((i) => i.ref.source === "club" && i.ref.id === id))) throw e;
+          return { again: true } as const;
         }
       });
     } finally {
@@ -1318,6 +1329,7 @@ export function useLayoutMode(a: LayoutModeArgs): LayoutMode {
     held: setterHeld || previewing || (editMap !== null && editMap.hasLayout && !editMap.frozen && editMapPaper === null),
     shared: sharedDrawn.length,
     loadedOn: editLoadedOn,
+    onSaved: onEditSaved,
     saveBack,
     onDone: a.onEditDone ?? noOp,
   });

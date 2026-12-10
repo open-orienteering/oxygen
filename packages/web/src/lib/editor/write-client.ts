@@ -190,7 +190,7 @@ export interface EditorClient {
     loadTemplate: {
       mutate(input: { template: TemplateRef; target: { map: number; mapBaseVersion?: string } | { courses: "all" }; mode: "add" | "replace"; changePaper?: boolean }): Promise<TemplateLoaded>;
     };
-    /** Never with `replace` from the editor: saving over a template is the club's page (K10). */
+    /** `replace` with `own` is an edit session's *Save back* (K10b); *Save as template* sends neither. */
     saveAsTemplate?: { mutate(input: { map: number; name: string; replace?: string; own?: boolean }): Promise<TemplateSaved> };
   };
   /** Map mode's corrections (docs/course-editor.md §13; docs/map-patches.md §3.2). */

@@ -129,11 +129,13 @@ export function useTemplateLoad(a: TemplateLoadArgs): TemplateLoad {
   const [saveForm, setSaveForm] = useState<(SaveForm & { key: string }) | null>(null);
   const [savedLine, setSavedLine] = useState<(Omit<SavedResult, "venue"> & { key: string }) | null>(null);
   // The session's one opening of the gallery (K10b): once the first map that takes a template has its page.
-  const [editOpened, setEditOpened] = useState(false);
+  // Kept with the map it was made on and the gallery as it was opened, to know that opening while it is untouched.
+  const [editOpened, setEditOpened] = useState<{ seq: number | null; gallery: Gallery } | null>(null);
   const editId = a.edit?.id ?? null;
   if (editId !== null && !editOpened && a.enabled && a.stored && !gallery) {
-    setEditOpened(true);
-    setGallery({ key: a.pageKey, ...CLOSED, picked: { source: "club", id: editId }, other: true });
+    const opened: Gallery = { key: a.pageKey, ...CLOSED, picked: { source: "club", id: editId }, other: true };
+    setEditOpened({ seq: a.sheetSeq, gallery: opened });
+    setGallery(opened);
   }
   const g = a.enabled && gallery && gallery.key === a.pageKey ? gallery : null;
   const open = g !== null;
@@ -141,7 +143,15 @@ export function useTemplateLoad(a: TemplateLoadArgs): TemplateLoad {
   const form = a.enabled && saveForm && saveForm.key === a.pageKey ? saveForm : null;
   // Another map, or no map to load onto: the gallery and what the last load said go (state adjusted while rendering,
   // so coming back to the map does not find the gallery open again).
-  if (gallery && (!a.enabled || gallery.key !== a.pageKey)) setGallery(null);
+  if (gallery && (!a.enabled || gallery.key !== a.pageKey)) {
+    // The session's own opening, not yet touched, on the same map under a key that changed (a course with
+    // variations names its variant once the course is read): it is that map's still, and the one opening is not spent.
+    if (a.enabled && editOpened && gallery === editOpened.gallery && a.sheetSeq === editOpened.seq) {
+      const moved: Gallery = { ...gallery, key: a.pageKey };
+      setEditOpened({ seq: editOpened.seq, gallery: moved });
+      setGallery(moved);
+    } else setGallery(null);
+  }
   if (result && result.key !== a.pageKey) setResult(null);
   if (saveForm && (!a.enabled || saveForm.key !== a.pageKey)) setSaveForm(null);
   if (savedLine && savedLine.key !== a.pageKey) setSavedLine(null);

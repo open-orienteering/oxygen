@@ -10,11 +10,11 @@
  * kept. Templates carry no version token: the read and the write are not one step (Pending).
  */
 
-import { useCallback, useRef, useState, type ReactNode } from "react";
+import { useCallback, useEffect, useRef, useState, type ReactNode } from "react";
 import { trpc } from "../../../lib/trpc";
 import type { TemplateSaved } from "../../../lib/editor/write-client";
 import { TemplateEditSection, type SavedBack } from "./TemplateEditSection";
-import { editedTemplateOf, saveBackCheckOf, sessionStateOf, type SaveBackReason } from "./template-edit";
+import { editedTemplateOf, saveBackCheckOf, saveBackClickCounts, saveBackStepOf, sessionStateOf, type SaveBackReason } from "./template-edit";
 
 export interface TemplateEditArgs {
   /** The session's template (its uuid, from the URL); null: no session, and nothing of it is rendered or read. */
@@ -28,8 +28,13 @@ export interface TemplateEditArgs {
   held: boolean;
   /** The shared objects the shown map draws, which a save back leaves out. */
   shared: number;
-  /** The maps (seq) the template was loaded onto in this page load. */
+  /**
+   * The maps (seq) that hold the template in this page load: a load of it wrote them, or a save back stored one of
+   * them, and that load has not been undone. A save back from any other map asks first.
+   */
   loadedOn: ReadonlySet<number>;
+  /** A save back stored the map `seq`: it holds the template now. */
+  onSaved: (seq: number) => void;
   /**
    * The save back itself (Layout mode's: behind the map's writes, holding the page). What was stored; `again`
    * when the server no longer had the template or the name was taken meanwhile (the list is read again and the
@@ -49,9 +54,14 @@ export function useTemplateEdit(a: TemplateEditArgs): TemplateEdit {
   const active = a.id !== null && a.enabled;
   // Read when the session starts and again by every save back: the library is the club's, and its page or another
   // browser may have stored the template meanwhile.
-  const list = trpc.clubTemplate.list.useQuery(undefined, { enabled: active, staleTime: 0, refetchOnWindowFocus: false });
+  // Asked whatever the browser says of the network: a read that cannot go out fails and is said, where a paused
+  // one would hold *Save back* until the network is back and then send for a click long past.
+  const list = trpc.clubTemplate.list.useQuery(undefined, { enabled: active, staleTime: 0, refetchOnWindowFocus: false, networkMode: "always" });
   const lease = trpc.lease.status.useQuery(undefined, { enabled: active, staleTime: 60_000, refetchOnWindowFocus: false });
-  const item = a.id !== null ? editedTemplateOf(list.data, a.id) : null;
+  // Only a list read since the section was mounted counts: the list the club's page left in the cache does not
+  // hold a template that *New* has just made, and is not this session's read to compare a later one with.
+  const listed = list.isFetchedAfterMount ? list.data : undefined;
+  const item = a.id !== null ? editedTemplateOf(listed, a.id) : null;
   /** The template's `updatedAt` as this session last read or stored it; `undefined` before the first read. */
   const [known, setKnown] = useState<string | null | undefined>(undefined);
   // The first read is the baseline (state adjusted while rendering).
@@ -59,32 +69,37 @@ export function useTemplateEdit(a: TemplateEditArgs): TemplateEdit {
   // The name stays when the template goes: the section says which template is gone, and its lines do not move.
   const [lastName, setLastName] = useState<string | null>(null);
   if (item && item.name !== lastName) setLastName(item.name);
-  const [armed, setArmed] = useState<{ map: number; reasons: SaveBackReason[] } | null>(null);
+  /** `loaded`: the maps that held the template when the button was armed. */
+  const [armed, setArmed] = useState<{ map: number; reasons: SaveBackReason[]; loaded: ReadonlySet<number> } | null>(null);
   const [saved, setSaved] = useState<(SavedBack & { map: number }) | null>(null);
-  const [savedFrom, setSavedFrom] = useState<ReadonlySet<number>>(() => new Set());
   const [busy, setBusy] = useState(false);
   const [failed, setFailed] = useState(false);
   const busyRef = useRef(false);
 
   const { map } = a;
   // Another map: the confirm starts over, and what the last save said was the other map's.
-  if (armed && armed.map !== (map?.seq ?? null)) setArmed(null);
+  // So does a load, its undo or its redo: what was asked was about the page before it.
+  if (armed && (armed.map !== (map?.seq ?? null) || armed.loaded !== a.loadedOn)) setArmed(null);
   if (saved && saved.map !== (map?.seq ?? null)) setSaved(null);
 
   const state = sessionStateOf({
     id: a.id ?? "",
     canEdit: a.canEdit,
     venue: lease.data === undefined ? undefined : lease.data.nodeRole === "venue",
-    listed: list.data,
+    listed,
+    failed: (lease.data === undefined && lease.isError) || (listed === undefined && list.isError),
     map: map ? { frozen: map.frozen, hasLayout: map.hasLayout } : null,
   });
 
-  const { id, held, loadedOn, saveBack } = a;
+  const { id, held, loadedOn, saveBack, onSaved } = a;
+  // The session, the shown map and the hold as they are now, for a click whose read of the list is still out.
+  const live = useRef({ id, map: map?.seq ?? null, held });
+  useEffect(() => { live.current = { id, map: map?.seq ?? null, held }; });
   const refetch = list.refetch;
   const onSave = useCallback(async (again: boolean) => {
     if (id === null || state !== "ready" || !map || map.paper === null || held || busyRef.current) return;
     // The second click of a double-click is not the confirm: it armed the button, the answer is a click of its own.
-    if (again && armed) return;
+    if (!saveBackClickCounts({ again, armed: armed !== null })) return;
     busyRef.current = true;
     setBusy(true);
     setFailed(false);
@@ -92,24 +107,28 @@ export function useTemplateEdit(a: TemplateEditArgs): TemplateEdit {
     try {
       const fresh = await refetch();
       if (fresh.isError || !fresh.data) { setFailed(true); setArmed(null); return; }
-      const listed = editedTemplateOf(fresh.data, id);
-      const check = saveBackCheckOf({ known: known ?? null, listed, pagePaper: map.paper, loadedHere: loadedOn.has(map.seq) || savedFrom.has(map.seq) });
+      // While the list was read the session ended, another map was shown or the page was taken by a load: the
+      // click was for what is no longer there, and nothing is sent.
+      const now = live.current;
+      if (now.id !== id || now.map !== map.seq || now.held) return;
+      const row = editedTemplateOf(fresh.data, id);
+      const check = saveBackCheckOf({ known: known ?? null, listed: row, pagePaper: map.paper, loadedHere: loadedOn.has(map.seq) });
+      const step = saveBackStepOf({ check, armed, map: map.seq });
       // Gone: the list just read says so through the section's state.
-      if (check === "gone" || !listed) { setArmed(null); return; }
+      if (step === "gone" || !row) { setArmed(null); return; }
       // Asked first, and again when the reasons are no longer the ones that were confirmed.
-      const confirmed = armed !== null && armed.map === map.seq && armed.reasons.join() === check.confirm.join();
-      if (check.confirm.length > 0 && !confirmed) { setArmed({ map: map.seq, reasons: check.confirm }); return; }
-      const res = await saveBack(id, listed.name);
+      if (step !== "send") { setArmed({ map: map.seq, reasons: step.arm, loaded: loadedOn }); return; }
+      const res = await saveBack(id, row.name);
       setArmed(null);
       if (!res || "again" in res) return;
       setKnown(res.saved.template.updatedAt);
-      setSavedFrom((s) => new Set(s).add(map.seq));
+      onSaved(map.seq);
       setSaved({ map: map.seq, name: res.saved.template.name, promoted: res.saved.promoted, skippedImages: res.saved.skippedImages });
     } finally {
       busyRef.current = false;
       setBusy(false);
     }
-  }, [id, state, map, held, armed, refetch, known, loadedOn, savedFrom, saveBack]);
+  }, [id, state, map, held, armed, refetch, known, loadedOn, saveBack, onSaved]);
 
   const section = a.id !== null && a.enabled ? (
     <TemplateEditSection

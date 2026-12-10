@@ -1,6 +1,6 @@
 import { describe, expect, it } from "vitest";
 import type { ClubTemplateItem } from "@oxygen/shared";
-import { editedTemplateOf, saveBackCheckOf, sessionStateOf } from "../layout/template-edit";
+import { editedTemplateOf, saveBackCheckOf, saveBackClickCounts, saveBackStepOf, sessionStateOf } from "../layout/template-edit";
 
 // A club template's edit session (docs/course-layout.md §9 "Editing a template on a map"; K10b).
 const ID = "018f0000-0000-7000-8000-00000000abcd";
@@ -35,6 +35,14 @@ describe("what the session's section offers", () => {
   it("nothing until the lease and the list have answered", () => {
     expect(sessionStateOf({ ...base, venue: undefined })).toBe("reading");
     expect(sessionStateOf({ ...base, listed: undefined })).toBe("reading");
+  });
+
+  it("a read that failed with nothing older to go by is said; a reader and a venue box still come first, and a read that came does not count as failed", () => {
+    expect(sessionStateOf({ ...base, venue: undefined, failed: true })).toBe("unread");
+    expect(sessionStateOf({ ...base, listed: undefined, failed: true })).toBe("unread");
+    expect(sessionStateOf({ ...base, canEdit: false, listed: undefined, failed: true })).toBe("reader");
+    expect(sessionStateOf({ ...base, venue: true, listed: undefined, failed: true })).toBe("venue");
+    expect(sessionStateOf({ ...base, failed: true })).toBe("ready");
   });
 
   it("a venue box is said before a template that is not in its list (a box lists built-ins only)", () => {
@@ -76,5 +84,36 @@ describe("a save back, checked against the list just read", () => {
     expect(saveBackCheckOf({ ...base, pagePaper: "A3-landscape" })).toEqual({ confirm: ["paper"] });
     expect(saveBackCheckOf({ ...base, loadedHere: false })).toEqual({ confirm: ["otherMap"] });
     expect(saveBackCheckOf({ ...base, listed: item({ updatedAt: "x" }), pagePaper: "A3-landscape", loadedHere: false })).toEqual({ confirm: ["changed", "paper", "otherMap"] });
+  });
+});
+
+describe("a click on Save back", () => {
+  it("counts, except the later clicks of a multi-click on an armed button: the answer is a click of its own", () => {
+    expect(saveBackClickCounts({ again: false, armed: false })).toBe(true);
+    expect(saveBackClickCounts({ again: false, armed: true })).toBe(true);
+    // The second click of a double-click that found nothing to ask is one more save, not a confirm.
+    expect(saveBackClickCounts({ again: true, armed: false })).toBe(true);
+    expect(saveBackClickCounts({ again: true, armed: true })).toBe(false);
+  });
+
+  it("sends when there is nothing to ask, armed or not", () => {
+    expect(saveBackStepOf({ check: { confirm: [] }, armed: null, map: 3 })).toBe("send");
+    expect(saveBackStepOf({ check: { confirm: [] }, armed: { map: 3, reasons: ["changed"] }, map: 3 })).toBe("send");
+  });
+
+  it("arms with the reasons on the first click and sends on the next when they are the same", () => {
+    expect(saveBackStepOf({ check: { confirm: ["changed", "otherMap"] }, armed: null, map: 3 })).toEqual({ arm: ["changed", "otherMap"] });
+    expect(saveBackStepOf({ check: { confirm: ["changed", "otherMap"] }, armed: { map: 3, reasons: ["changed", "otherMap"] }, map: 3 })).toBe("send");
+  });
+
+  it("arms anew when the reasons changed since it was armed, or it was armed on another map", () => {
+    expect(saveBackStepOf({ check: { confirm: ["changed", "paper"] }, armed: { map: 3, reasons: ["paper"] }, map: 3 })).toEqual({ arm: ["changed", "paper"] });
+    expect(saveBackStepOf({ check: { confirm: ["paper"] }, armed: { map: 3, reasons: ["changed", "paper"] }, map: 3 })).toEqual({ arm: ["paper"] });
+    expect(saveBackStepOf({ check: { confirm: ["otherMap"] }, armed: { map: 4, reasons: ["otherMap"] }, map: 3 })).toEqual({ arm: ["otherMap"] });
+  });
+
+  it("says gone whatever the button was armed with", () => {
+    expect(saveBackStepOf({ check: "gone", armed: null, map: 3 })).toBe("gone");
+    expect(saveBackStepOf({ check: "gone", armed: { map: 3, reasons: ["changed"] }, map: 3 })).toBe("gone");
   });
 });
