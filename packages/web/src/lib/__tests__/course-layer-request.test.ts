@@ -309,6 +309,20 @@ describe("Layout mode's sheet (docs/course-layout.md §1)", () => {
       expect(r.sites).toMatchObject([{ id: "1", name: "n1" }]);
     });
 
+    it("moved numbers (K12, course-layout.md §8): the sheet's record rides on the view options for the sites it draws; a course's sheet and no record add no key", () => {
+      const labelOffsets = { "1": { dx: -4, dy: 2 }, "3": { dx: 0, dy: 6 }, "99": { dx: 1, dy: 1 } };
+      const all = courseLayerRequest(base({ layout: { ...layout, sites: "all", labelOffsets } }));
+      expect(all.structure).toBeNull();
+      expect(all.viewOptions.labelOffsets).toEqual({ "1": labelOffsets["1"], "3": labelOffsets["3"] });
+      const group = courseLayerRequest(base({ layout: { ...layout, sites: ["1"], labelOffsets } }));
+      expect(group.viewOptions.labelOffsets).toEqual({ "1": labelOffsets["1"] });
+      expect("labelOffsets" in courseLayerRequest(base({ layout: { ...layout, sites: ["2"], labelOffsets } })).viewOptions).toBe(false);
+      expect("labelOffsets" in courseLayerRequest(base({ layout: { ...layout, sites: "all", labelOffsets: {} } })).viewOptions).toBe(false);
+      expect("labelOffsets" in courseLayerRequest(base({ layout: { ...layout, sites: "all" } })).viewOptions).toBe(false);
+      // A course's sheet: its numbers are the course's.
+      expect("labelOffsets" in courseLayerRequest(base({ layout: { ...layout, sites: "course", labelOffsets } })).viewOptions).toBe(false);
+    });
+
     it("only all-scoped course objects; the provisional visit and the course's label offsets are ignored", () => {
       const obj = (id: number, inCourses: number[] | null) => ({ id, kind: "oob_area", geometry: [{ x: 0, y: 0 }, { x: 5, y: 0 }, { x: 5, y: 5 }], props: {}, scope: { all: true }, z: 0, version: "1", inCourses }) as course.CourseObject;
       const r = courseLayerRequest(base({

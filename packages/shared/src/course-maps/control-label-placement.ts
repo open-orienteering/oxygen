@@ -122,6 +122,13 @@ export const CONTROL_NUMBER_CAP_HEIGHT_RATIO = 1409 / 2048;
 
 /** Keep in sync with the SVG renderer's font metrics. */
 const CHAR_WIDTH_RATIO = 0.65;
+/**
+ * The box the placer reserves for a label of `text` at the em `labelSize` (same unit out as in): what an editor
+ * outlines around a selected number (docs/course-layout.md §8 "Moved numbers").
+ */
+export function labelBoxSize(text: string, labelSize: number): { w: number; h: number } {
+  return { w: text.length * labelSize * CHAR_WIDTH_RATIO, h: labelSize * LINE_HEIGHT_RATIO };
+}
 const LINE_HEIGHT_RATIO = 1.2;
 
 /** Clearance between circle edge and label box edge, per font unit. */
@@ -305,12 +312,7 @@ export function placeControlLabels(
     )
     .map((e) => e.c);
 
-  const labelBox = (c: PlacementCircle, x: number, y: number): PlacedControlLabel => ({
-    x,
-    y,
-    w: c.label!.length * labelSize * CHAR_WIDTH_RATIO,
-    h: labelSize * LINE_HEIGHT_RATIO,
-  });
+  const labelBox = (c: PlacementCircle, x: number, y: number): PlacedControlLabel => ({ x, y, ...labelBoxSize(c.label!, labelSize) });
   const linePad = labelSize * 0.1;
   const paddedBox = (rect: PlacedControlLabel): PlacedControlLabel => ({
     ...rect,

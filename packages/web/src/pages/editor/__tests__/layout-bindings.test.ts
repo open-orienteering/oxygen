@@ -585,3 +585,96 @@ describe("shared page objects on the page (K6a, docs/course-layout.md §3 \"In L
     expect(crop.onPreview.mock.calls[0][0].shared.id).toBe(9);
   });
 });
+
+describe("moved numbers (K12, docs/course-layout.md §8 \"Moved numbers\")", () => {
+  // Control 31 at paper (10, 20), its number's centre at (14, 23) as the canvas draws it, in a box of 5 × 4 mm.
+  const numbers = (id: string) => (id === "31" ? { site: { x: 10, y: 20 }, label: { x: 14, y: 23 }, size: { w: 5, h: 4 } } : null);
+  const on31: Partial<ToolPointer> = { target: { kind: "number", id: "31" } };
+  const press = (x: number, y: number, over: Partial<ToolPointer> = on31): ToolPointer => ({ pt: { x, y }, target: null, shift: false, mmPerPx: 0.1, ...over });
+
+  it("a press on a number selects it and arms the drag; the number goes with the pointer from where it was grabbed, one commit", () => {
+    const c = ctx({ numbers });
+    const b = layoutBinding(c);
+    // Grabbed a little off its centre.
+    expect(b.onPointerDown!(press(14.5, 22.5))).toBe(true);
+    expect(c.onSelect).toHaveBeenCalledWith({ kind: "number", id: "31" });
+    b.onPointerDrag!({ x: 19.5, y: 19.5 });
+    expect(c.onPreview).toHaveBeenLastCalledWith({ labelOffset: { id: "31", offset: { dx: 9, dy: 0 } } });
+    b.onPointerUp!({ x: 20.5, y: 18.5 });
+    expect(c.onPreview).toHaveBeenLastCalledWith(null);
+    expect(c.onCommit).toHaveBeenCalledTimes(1);
+    expect(c.onCommit).toHaveBeenCalledWith({ labelOffset: { id: "31", offset: { dx: 10, dy: -1 } } });
+  });
+
+  it("a click on a number selects it and writes nothing; with the grid on a drag is still free (no 1 mm steps)", () => {
+    const c = ctx({ numbers, snapping: true });
+    const b = layoutBinding(c);
+    expect(b.onPointerDown!(press(14, 23))).toBe(true);
+    b.onPointerUp!({ x: 14, y: 23 });
+    expect(c.onCommit).not.toHaveBeenCalled();
+    expect(b.onPointerDown!(press(14, 23))).toBe(true);
+    b.onPointerDrag!({ x: 14.33, y: 23.41 });
+    b.onPointerUp!({ x: 14.33, y: 23.41 });
+    expect(c.onCommit).toHaveBeenCalledWith({ labelOffset: { id: "31", offset: { dx: 4.33, dy: 3.41 } } });
+  });
+
+  it("Escape during the drag (the viewer ends it with no point): the preview is dropped and nothing is written", () => {
+    const c = ctx({ numbers });
+    const b = layoutBinding(c);
+    expect(b.onPointerDown!(press(14, 23))).toBe(true);
+    b.onPointerDrag!({ x: 20, y: 30 });
+    expect(c.onPreview).toHaveBeenLastCalledWith({ labelOffset: { id: "31", offset: { dx: 10, dy: 10 } } });
+    b.onPointerUp!(null);
+    expect(c.onPreview).toHaveBeenLastCalledWith(null);
+    expect(c.onCommit).not.toHaveBeenCalled();
+    // The next release is no late commit of the cancelled drag.
+    b.onPointerUp!({ x: 20, y: 30 });
+    expect(c.onCommit).not.toHaveBeenCalled();
+  });
+
+  it("the number's centre stays inside the map frame", () => {
+    const c = ctx({ numbers });
+    const b = layoutBinding(c);
+    b.onPointerDown!(press(14, 23));
+    // Far out to the right and up: the frame's right edge is paper x 95, its top paper y 138.5.
+    b.onPointerDrag!({ x: 500, y: 900 });
+    b.onPointerUp!({ x: 500, y: 900 });
+    expect(c.onCommit).toHaveBeenCalledWith({ labelOffset: { id: "31", offset: { dx: 85, dy: 118.5 } } });
+  });
+
+  it("what lies over it wins: the map's own object, a shared one and the block take the press before the number", () => {
+    const over = (o: Partial<LayoutBindingContext>, x: number, y: number) => {
+      const c = ctx({ numbers, ...o });
+      expect(layoutBinding(c).onPointerDown!({ ...at(x, y), ...on31 })).toBe(true);
+      return c.onSelect.mock.calls[0][0];
+    };
+    expect(over({}, 60, 60)).toEqual({ kind: "object", id: "box" });
+    expect(over({ editable: [], shared: [{ id: 4, object: box }] }, 60, 60)).toEqual({ kind: "shared", id: 4 });
+    expect(over({ editable: [] }, 150, 20)).toEqual({ kind: "description" });
+    // And the number is taken before the frame aligns the map.
+    expect(over({ editable: [], selection: { kind: "frame" } }, 100, 150)).toEqual({ kind: "number", id: "31" });
+  });
+
+  it("no numbers to move: a course's map (no lookup), a number the lookup does not know, a read-only page, an armed placement", () => {
+    const off = ctx({});
+    expect(layoutBinding(off).onPointerDown!(press(14, 23))).toBe(false);
+    expect(off.onSelect).not.toHaveBeenCalled();
+    const unknown = ctx({ numbers });
+    expect(layoutBinding(unknown).onPointerDown!(press(14, 23, { target: { kind: "number", id: "99" } }))).toBe(false);
+    // A circle is not a number: the control itself is never moved here.
+    expect(layoutBinding(unknown).onPointerDown!(press(10, 20, { target: { kind: "site", id: "31" } }))).toBe(false);
+    expect(layoutBinding(ctx({ numbers, readOnly: true })).onPointerDown).toBeUndefined();
+    expect(layoutBinding(ctx({ numbers, tool: { kind: "place", what: "text" } })).onPointerDown!(press(14, 23))).toBe(false);
+  });
+
+  it("the selected number is outlined on the UI layer, around it and never over its digits; a number that is no longer drawn is not", () => {
+    const handle = (c: LayoutBindingContext) => layoutBinding(c).shapes!.filter((s) => s.testId === "editor-layout-number");
+    expect(handle(ctx({ numbers, selection: { kind: "number", id: "31" } }))).toEqual([{
+      kind: "line", closed: true, dashed: true, color: "#2563eb", widthPx: 1.5, testId: "editor-layout-number", data: { id: "31" },
+      points: [{ x: 11.5, y: 21 }, { x: 16.5, y: 21 }, { x: 16.5, y: 25 }, { x: 11.5, y: 25 }],
+    }]);
+    expect(handle(ctx({ numbers, selection: { kind: "number", id: "99" } }))).toEqual([]);
+    expect(handle(ctx({ numbers }))).toEqual([]);
+    expect(handle(ctx({ selection: { kind: "number", id: "31" } }))).toEqual([]);
+  });
+});

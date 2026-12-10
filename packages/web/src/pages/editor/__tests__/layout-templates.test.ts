@@ -21,7 +21,7 @@ const layout = (over: Partial<CourseMapLayoutInput> = {}): CourseMapLayoutInput 
   objects: [rect("own")],
   ...over,
 }) as CourseMapLayoutInput;
-const snap = (over: Partial<CourseMapLayoutInput> = {}, older: number | null = null): LayoutSnapshot => ({ centre: { x: 100, y: 100 }, layout: layout(over), controlNames: false, older });
+const snap = (over: Partial<CourseMapLayoutInput> = {}, older: number | null = null): LayoutSnapshot => ({ centre: { x: 100, y: 100 }, layout: layout(over), controlNames: false, labelOffsets: {}, older });
 
 describe("the template gallery's list (docs/course-layout.md §9 \"In Layout mode\", K9a)", () => {
   it("names a template by where it is from and its id", () => {
@@ -177,6 +177,10 @@ describe("the page a load would leave, drawn before anything is written (K9a)", 
     const p = previewOf(stored, item, "add", null);
     expect(p.centre).toEqual(stored.centre);
     expect(p.controlNames).toBe(true);
+    // The moved numbers are the map's, never a template's (K12, §8 "Moved numbers"): a load keeps the record whole.
+    const moved = { ...stored, labelOffsets: { "31": { dx: 4, dy: -2 }, "44": { dx: 0, dy: 6 } } };
+    expect(previewOf(moved, item, "add", null).labelOffsets).toEqual(moved.labelOffsets);
+    expect(previewOf(moved, item, "replace", null).labelOffsets).toEqual(moved.labelOffsets);
     expect(p.layout.printScale).toBe(10_000);
     expect(p.layout.mapFrame).toEqual({ x: 10, y: 30, width: 190, height: 250 });
     expect(p.layout.printMarginMm).toBe(8);
@@ -287,6 +291,8 @@ describe("the page a load onto all courses would leave, drawn before anything is
   });
 
   it("Replace empties the map's own objects and the shared ones the courses drew: the template's stand alone", () => {
+    const kept = { "31": { dx: 4, dy: -2 } };
+    expect(previewOnCoursesOf({ ...snap(), labelOffsets: kept }, club(U1, "Sprint"), "replace", null, drawn).snap.labelOffsets).toEqual(kept);
     const p = previewOnCoursesOf(snap(), club(U1, "Sprint"), "replace", null, drawn);
     expect(p.snap.layout.objects).toEqual([]);
     expect(p.shared.map((r) => r.id)).toEqual([-1, -2]);

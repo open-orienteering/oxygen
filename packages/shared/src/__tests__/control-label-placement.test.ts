@@ -13,6 +13,7 @@
 
 import { describe, it, expect } from "vitest";
 import {
+  labelBoxSize,
   placeControlLabels,
   type PlacementCircle,
   type PlacementSeg,
@@ -568,5 +569,17 @@ describe("placeControlLabels — collisions (course-layer.md §3.5)", () => {
     const withNaN = placeControlLabels(circles, [leg, { x1: NaN, y1: 0, x2: 1, y2: 0 }], OPTS);
     expect([...withNaN]).toEqual([...placeControlLabels(circles, [leg], OPTS)]);
     expect(withNaN.get("a")?.collides).toBeUndefined();
+  });
+});
+
+describe("labelBoxSize (course-layout.md §8 \"Moved numbers\")", () => {
+  it("is the box the placer reserves: wider with every character, as high as one line", () => {
+    const one = labelBoxSize("5", 4), three = labelBoxSize("105", 4);
+    expect(three.w).toBeCloseTo(3 * one.w, 9);
+    expect(three.h).toBe(one.h);
+    expect(one.h).toBeGreaterThan(4);
+    // The placed box of a label is this box.
+    const placed = placeControlLabels([{ id: "a", x: 0, y: 0, label: "105" }], [], { radius: 3, labelSize: 4 }).get("a")!;
+    expect({ w: placed.w, h: placed.h }).toEqual(three);
   });
 });

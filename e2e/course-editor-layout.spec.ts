@@ -11,7 +11,7 @@ import { readFile } from "node:fs/promises";
 import { PNG } from "pngjs";
 import { expect, test, type Locator, type Page, type Response } from "@playwright/test";
 import { reseed } from "./helpers/reseed";
-import { analysePdf, canvasColourAt, cleanup, clickMap, drag, dragHold, editorReady, geometryOf, inkIn, nameIdOf, openEditor, ownObjectsOf, pageToPaperOf, paperToPageOf, printed, probeTemplate, toPage, toPaper, trpcCall, viewCentre, viewSettled, statsRow, type Frame } from "./helpers/editor";
+import { analysePdf, canvasColourAt, cleanup, clickMap, coveredBy, drag, dragHold, editorReady, geometryOf, inkIn, nameIdOf, openEditor, ownObjectsOf, pageToPaperOf, paperToPageOf, printed, probeTemplate, toPage, toPaper, trpcCall, viewCentre, viewSettled, statsRow, type Frame } from "./helpers/editor";
 import { migrateLegacySheetObjects } from "./helpers/legacy-objects";
 import { clearSheetTemplate, markOldClassRow } from "./helpers/old-class-row";
 import { insertOldSetterRow } from "./helpers/old-setter-row";
@@ -2535,6 +2535,210 @@ test.describe("K11: an old setter map of one course (docs/course-layout.md §8)"
       await expect(page.getByTestId("editor-layout-sheet-name")).toHaveCount(1);
       await expect(rows).toHaveCount(2);
       expect(writes).toEqual([]);
+    } finally {
+      await f.drop();
+    }
+  });
+});
+
+// K12 (docs/course-layout.md §8 "Moved numbers"; 11-layout-model §2 item 8): on All controls and an event's setter
+// map a control's number is dragged to its place, per map; a course's map takes none.
+test.describe("K12: moved control numbers (docs/course-layout.md §8)", () => {
+  desktopOnly();
+
+  type Offsets = Record<string, { dx: number; dy: number }>;
+  type Site = { id: string; role: string; x: number; y: number; labelAt: Pt | null };
+  const sites = (page: Page): Promise<Site[]> =>
+    page.locator('[data-testid="course-layer"] [data-testid="course-site"]').evaluateAll((els) => els.map((el) => {
+      const l = el.querySelector('[data-testid="course-label"]');
+      return {
+        id: el.getAttribute("data-site-id")!, role: el.getAttribute("data-role")!,
+        x: Number(el.getAttribute("data-x")), y: Number(el.getAttribute("data-y")),
+        labelAt: l ? { x: Number(l.getAttribute("data-x")), y: Number(l.getAttribute("data-y")) } : null,
+      };
+    }));
+  const labelAt = async (page: Page, id: string) => (await sites(page)).find((s) => s.id === id)?.labelAt ?? null;
+  /** The map's record as the editor's read answers it (public control ids). */
+  const stored = async (seq: number) => (await trpcCall<{ sheet: { labelOffsets: Offsets } }>("courseMap.resolveSheet", { seq }, false)).sheet.labelOffsets;
+  /** The moved numbers on the printed sheet (control uuids; no key = none). */
+  const inJob = async (page: Page, nameId: string, seq: number): Promise<Offsets> => {
+    const res = await page.request.get(`/api/maps/${nameId}/print-job?maps=${seq}`);
+    expect(res.ok()).toBe(true);
+    return ((await res.json()) as { sheets: { course: { viewOptions: { labelOffsets?: Offsets } } }[] }).sheets[0].course.viewOptions.labelOffsets ?? {};
+  };
+  const selected = (page: Page) => page.getByTestId("editor-layout-selected");
+  const shown = async (page: Page, seq: number) => {
+    await expect(page.getByTestId("editor-layout-scope")).toHaveAttribute("data-sheet", String(seq), { timeout: 30_000 });
+    await viewSettled(page);
+  };
+  const open = async (page: Page, nameId: string, course: number, seq: number, count?: number) => {
+    await page.goto(`/${nameId}/course-editor?course=${course}&mode=layout&sheet=${seq}`);
+    await editorReady(page);
+    await shown(page, seq);
+    await expect.poll(async () => (await sites(page)).filter((s) => s.labelAt).length, { timeout: 30_000 }).toBeGreaterThanOrEqual(count ?? 1);
+  };
+  const near = (a: { dx: number; dy: number } | undefined, b: { dx: number; dy: number }) => !!a && Math.abs(a.dx - b.dx) < 0.5 && Math.abs(a.dy - b.dy) < 0.5;
+  /** Controls with a number, the one that stands most alone first: its number has no other ink or page object near it. */
+  const byRoom = (all: readonly Site[], among: (s: Site) => boolean = () => true) => {
+    const alone = (s: Site) => Math.min(...all.filter((o) => o.id !== s.id).map((o) => Math.hypot(o.x - s.x, o.y - s.y)));
+    return all.filter((s) => s.role === "control" && s.labelAt && among(s)).sort((a, b) => alone(b) - alone(a));
+  };
+  /** A click on a control's number selects it: the first of `candidates` whose number takes the press (none lies under a page object or the block). */
+  const pick = async (page: Page, candidates: readonly Site[]): Promise<Site> => {
+    for (const s of candidates.slice(0, 6)) {
+      const at = await toPage(page, s.labelAt!);
+      if (await coveredBy(page, at)) continue;
+      await page.mouse.click(at.x, at.y);
+      if ((await selected(page).getAttribute("data-kind")) === "number") return s;
+    }
+    throw new Error("no number of the map took a click");
+  };
+
+  test("All controls: a number is dragged to its place in one write, drawn and printed there; Ctrl+Z, redo, Reset position; Delete leaves it; a course's map takes no number", async ({ page }) => {
+    await openEditor(page);
+    const nameId = nameIdOf(page);
+    const f = await fixture();
+    try {
+      const allSeq = (await listRows()).find((r) => r.kind === "all_controls")!.seq;
+      await open(page, nameId, f.a.id, allSeq, 3);
+      expect(await stored(allSeq)).toEqual({});
+      const saves: string[] = [];
+      page.on("request", (r) => { if (r.method() === "POST" && trpcProcedures(r.url()).includes("courseMap.saveLayout")) saves.push(r.url()); });
+      // A click selects the number and writes nothing.
+      const X = await pick(page, byRoom(await sites(page)));
+      await viewSettled(page);
+      expect(saves).toHaveLength(0);
+      const was = X.labelAt!;
+      await expect(selected(page)).toHaveAttribute("data-kind", "number");
+      await expect(page.getByTestId("editor-layout-number-name")).toHaveAttribute("data-number-id", X.id);
+      await expect(page.getByTestId("editor-layout-number-name")).toHaveAttribute("data-moved", "false");
+      const reset = page.getByTestId("editor-layout-number-reset");
+      await expect(reset).toBeDisabled();
+      const resetBox = await reset.boundingBox();
+      // The mark on the canvas is the UI layer's; nothing of the editor's chrome floats over the page for it.
+      await expect(page.locator('[data-testid="editor-layout-number"]')).toHaveCount(1);
+
+      // The drag: 7 mm right and 6 mm down on the map, one write.
+      const want = { dx: was.x + 7 - X.x, dy: was.y - 6 - X.y };
+      const wrote = waitForTrpc(page, "courseMap.saveLayout");
+      await drag(page, await toPage(page, was), await toPage(page, { x: was.x + 7, y: was.y - 6 }));
+      await wrote;
+      await expect.poll(async () => near((await stored(allSeq))[X.id], want), { timeout: 15_000 }).toBe(true);
+      expect(Object.keys(await stored(allSeq))).toEqual([X.id]);
+      expect(saves).toHaveLength(1);
+      const moved = (await stored(allSeq))[X.id];
+      // The canvas draws it there.
+      await expect.poll(async () => { const at = await labelAt(page, X.id); return !!at && Math.abs(at.x - (X.x + moved.dx)) < 0.01 && Math.abs(at.y - (X.y + moved.dy)) < 0.01; }, { timeout: 15_000 }).toBe(true);
+      // The print job carries the one entry, with the same offset.
+      const job = Object.values(await inJob(page, nameId, allSeq));
+      expect(job).toEqual([moved]);
+      await expect(page.getByTestId("editor-layout-number-name")).toHaveAttribute("data-moved", "true");
+      await expect(reset).toBeEnabled();
+      expect(await reset.boundingBox()).toEqual(resetBox);
+
+      // Ctrl+Z takes it back to automatic placement, redo moves it again: one undo entry.
+      await page.keyboard.press("Control+z");
+      await expect.poll(() => stored(allSeq), { timeout: 15_000 }).toEqual({});
+      await expect.poll(async () => { const at = await labelAt(page, X.id); return !!at && Math.abs(at.x - was.x) < 0.01 && Math.abs(at.y - was.y) < 0.01; }, { timeout: 15_000 }).toBe(true);
+      expect(await inJob(page, nameId, allSeq)).toEqual({});
+      await page.keyboard.press("Control+y");
+      await expect.poll(() => stored(allSeq), { timeout: 15_000 }).toEqual({ [X.id]: moved });
+
+      // Delete does nothing to a number: it stays selected and where it is.
+      const at = await toPage(page, { x: X.x + moved.dx, y: X.y + moved.dy });
+      await page.mouse.click(at.x, at.y);
+      await expect(selected(page)).toHaveAttribute("data-kind", "number");
+      await page.keyboard.press("Delete");
+      await expect(selected(page)).toHaveAttribute("data-kind", "number");
+      expect(await stored(allSeq)).toEqual({ [X.id]: moved });
+
+      // Reset position: back to automatic placement, the button in place and disabled; one undo entry of its own.
+      await expect(reset).toBeEnabled();
+      const cleared = waitForTrpc(page, "courseMap.saveLayout");
+      await reset.click();
+      await cleared;
+      await expect.poll(() => stored(allSeq), { timeout: 15_000 }).toEqual({});
+      await expect(reset).toBeDisabled();
+      expect(await reset.boundingBox()).toEqual(resetBox);
+      await page.keyboard.press("Control+z");
+      await expect.poll(() => stored(allSeq), { timeout: 15_000 }).toEqual({ [X.id]: moved });
+      await page.keyboard.press("Control+z");
+      await expect.poll(() => stored(allSeq), { timeout: 15_000 }).toEqual({});
+
+      // A course's map: its numbers are the course's, so a drag from one pans (nothing is written) and a click on one
+      // selects no number.
+      const courseSeq = (await listRows()).find((r) => r.kind === "course" && r.courseId === f.a.id && r.class === null)!.seq;
+      await open(page, nameId, f.a.id, courseSeq);
+      const before = saves.length;
+      const numbered = (await sites(page)).filter((s) => s.role === "control" && s.labelAt);
+      expect(numbered.length).toBeGreaterThan(0);
+      const p = await toPage(page, numbered[0].labelAt!);
+      await drag(page, p, { x: p.x + 40, y: p.y + 30 });
+      await viewSettled(page);
+      expect(saves.length).toBe(before);
+      const q = await toPage(page, numbered[0].labelAt!);
+      await page.mouse.click(q.x, q.y);
+      await expect(selected(page)).not.toHaveAttribute("data-kind", "number");
+      expect(await stored(courseSeq)).toEqual({});
+      await expect(page.getByTestId("editor-layout-number-reset")).toHaveCount(0);
+    } finally {
+      await f.drop();
+    }
+  });
+
+  test("a setter map: its own record, kept whole by a later drag when a control has gone to another setter map and come back", async ({ page }) => {
+    await openEditor(page);
+    const nameId = nameIdOf(page);
+    const f = await fixture();
+    try {
+      const [s1, s2] = f.setters;
+      expect(s1.setter!.controls.length).toBeGreaterThan(2);
+      await open(page, nameId, f.a.id, s1.seq, 2);
+      const group = new Set(s1.setter!.controls.map(String));
+      const Y = await pick(page, byRoom(await sites(page), (s) => group.has(s.id)));
+      const was = Y.labelAt!;
+      const wrote = waitForTrpc(page, "courseMap.saveLayout");
+      await drag(page, await toPage(page, was), await toPage(page, { x: was.x - 6, y: was.y + 5 }));
+      await wrote;
+      await expect.poll(async () => near((await stored(s1.seq))[Y.id], { dx: was.x - 6 - Y.x, dy: was.y + 5 - Y.y }), { timeout: 15_000 }).toBe(true);
+      const y = (await stored(s1.seq))[Y.id];
+      // The other setter map and All controls have no record: a number is moved per map.
+      expect(await stored(s2.seq)).toEqual({});
+      expect(Object.values(await inJob(page, nameId, s1.seq))).toEqual([y]);
+
+      // Y goes to the other setter map by the list's *Move to next setter*, while its number is selected: the number
+      // is no longer drawn here, so the selection and its outline go; its entry stays in this map's record.
+      await expect(selected(page)).toHaveAttribute("data-kind", "number");
+      await expect(page.getByTestId("editor-layout-number-name")).toHaveAttribute("data-number-id", Y.id);
+      await expect(page.locator('[data-testid="editor-layout-number"]')).toHaveCount(1);
+      const list = page.getByTestId("editor-maps-group-setter").getByTestId("editor-layout-setter-controls");
+      await list.getByTestId("editor-layout-setter-controls-toggle").click();
+      const row = list.locator(`[data-testid="editor-layout-setter-control"][data-control-id="${Y.id}"]`);
+      await expect(row).toBeVisible();
+      const went = waitForTrpc(page, "layout.moveToSetter");
+      await row.getByTestId("editor-layout-setter-move").click();
+      await went;
+      await expect.poll(async () => (await sites(page)).some((s) => s.id === Y.id), { timeout: 15_000 }).toBe(false);
+      await expect(selected(page)).not.toHaveAttribute("data-kind", "number");
+      await expect(page.locator('[data-testid="editor-layout-number"]')).toHaveCount(0);
+      await expect(page.getByTestId("editor-layout-number-reset")).toHaveCount(0);
+      await shown(page, s1.seq);
+      expect(await stored(s1.seq)).toEqual({ [Y.id]: y });
+      expect(await inJob(page, nameId, s1.seq)).toEqual({});
+      // Another number is dragged meanwhile: the save sends the whole record, Y's entry with it.
+      const Z = await pick(page, byRoom(await sites(page), (s) => group.has(s.id) && s.id !== Y.id));
+      const zWas = Z.labelAt!;
+      const again = waitForTrpc(page, "courseMap.saveLayout");
+      await drag(page, await toPage(page, zWas), await toPage(page, { x: zWas.x + 5, y: zWas.y + 5 }));
+      await again;
+      await expect.poll(async () => Object.keys(await stored(s1.seq)).sort(), { timeout: 15_000 }).toEqual([Y.id, Z.id].sort());
+      expect((await stored(s1.seq))[Y.id]).toEqual(y);
+
+      // Y comes back: its number is where it was put.
+      await trpcCall("layout.moveToSetter", { controlId: Number(Y.id), sheet: s1.seq });
+      await open(page, nameId, f.a.id, s1.seq);
+      await expect.poll(async () => { const at = await labelAt(page, Y.id); return !!at && Math.abs(at.x - (Y.x + y.dx)) < 0.01 && Math.abs(at.y - (Y.y + y.dy)) < 0.01; }, { timeout: 15_000 }).toBe(true);
+      expect(Object.values(await inJob(page, nameId, s1.seq))).toHaveLength(2);
     } finally {
       await f.drop();
     }

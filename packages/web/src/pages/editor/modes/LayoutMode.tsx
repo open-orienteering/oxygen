@@ -26,7 +26,7 @@
 
 import { useCallback, useEffect, useMemo, useRef, useState, type ReactNode } from "react";
 import { useTranslation } from "react-i18next";
-import { defaultMapAppearance, isFrozenMapRow, pageObjectInScope, paperKeyOf, validateCourseMap, type ClubTemplateItem, type CourseMapDocument, type CourseMapLayoutInput, type CourseMapObject, type PageObjectScope, type SharedPageObject } from "@oxygen/shared";
+import { defaultMapAppearance, isFrozenMapRow, labelBoxSize, pageObjectInScope, paperKeyOf, validateCourseMap, type ClubTemplateItem, type CourseMapDocument, type CourseMapLayoutInput, type CourseMapObject, type PageObjectScope, type SharedPageObject } from "@oxygen/shared";
 import { useQueryClient } from "@tanstack/react-query";
 import { getQueryKey } from "@trpc/react-query";
 import { trpc } from "../../../lib/trpc";
@@ -53,9 +53,11 @@ import { useTemplateLoad } from "../layout/useTemplateLoad";
 import { useTemplateEdit } from "../layout/useTemplateEdit";
 import { useCapabilities } from "../../../context/CapabilitiesContext";
 import { NO_OVERLAY, canShare, drawnOn, leavesNoMap, movableToPaper, sharedListed, sharedShown, withAdded, withOffCourses, withPending, withRemoved, withReply, withoutPending, type ScopeMap, type SharedOverlay } from "../layout/shared";
-import { drawnObjects, duplicatePageObject, geometryOf, layoutRequestOf, onOtherPaper, pastePageObject, pathObject, placeObject, sheetKeyOf, snapshotOf, styleChangeOf, transformPathOf, withObjects, written, type EditorSheet, type PathTransform, type LayoutSnapshot } from "../layout/model";
+import { drawnObjects, duplicatePageObject, geometryOf, layoutRequestOf, numbersSheet, onOtherPaper, pastePageObject, pathObject, placeObject, sheetKeyOf, snapshotOf, styleChangeOf, transformPathOf, withLabelOffset, withObjects, written, type EditorSheet, type PathTransform, type LayoutSnapshot } from "../layout/model";
 
 type Pt = { x: number; y: number };
+/** The sites a canvas drew, as far as the number drag reads them (K12, docs/course-layout.md §8 "Moved numbers"). */
+type DrawnSites = readonly { id: string; x: number; y: number; label?: { text: string; x: number; y: number } }[];
 
 export interface LayoutModeArgs {
   enabled: boolean;
@@ -386,7 +388,7 @@ export function useLayoutMode(a: LayoutModeArgs): LayoutMode {
     let wrote: { version: string };
     try {
       wrote = await writes.writeRow("sheet", id, (baseVersion) => client.courseMap.saveLayout.mutate({
-        id, layout: s.layout, windowCenter: s.centre, controlNames: s.controlNames, baseVersion,
+        id, layout: s.layout, windowCenter: s.centre, controlNames: s.controlNames, labelOffsets: s.labelOffsets, baseVersion,
       }), since);
     } catch (e) {
       // Another setter wrote the sheet: refresh and redo (no merge of whole snapshots), or the undo is skipped (D6).
@@ -420,6 +422,7 @@ export function useLayoutMode(a: LayoutModeArgs): LayoutMode {
     if (c.centre) next = { ...next, centre: c.centre };
     if (c.description) next = { ...next, layout: { ...next.layout, description: c.description } };
     if (c.objects) next = withObjects(next, c.objects);
+    if (c.labelOffset) next = withLabelOffset(next, c.labelOffset.id, c.labelOffset.offset);
     return next;
   }, []);
   // ─── Shared page objects' writes (K6a): one row, one write, one undo entry ──
@@ -823,7 +826,7 @@ export function useLayoutMode(a: LayoutModeArgs): LayoutMode {
     };
     const redo = async (): Promise<true> => {
       const k = left.find((r) => r.id === map);
-      if (k) { const done = await putBack(left, { centre: k.windowCenter ?? before.centre, layout: k.layout, controlNames: before.controlNames, older: null }); sessionHolds(true); return done; }
+      if (k) { const done = await putBack(left, { centre: k.windowCenter ?? before.centre, layout: k.layout, controlNames: before.controlNames, labelOffsets: before.labelOffsets, older: null }); sessionHolds(true); return done; }
       // The read after the load failed, so what it left is not known: the load is sent again.
       shownAs(await writes.loadTemplateOnMap({ template: item.ref, map, mode, changePaper }, wrote.filter((id) => id !== map), undefined, readOthers));
       sharedWritten();
@@ -1022,11 +1025,43 @@ export function useLayoutMode(a: LayoutModeArgs): LayoutMode {
     return previewName ? `${t("layoutTemplatePreview", { name: previewName })} · ${line}` : line;
   }, [data, snap, t, previewName]);
 
+  // ─── Moved numbers (K12, §8 "Moved numbers") ─────────────
+  /**
+   * The numbers of the shown map as the canvas drew them, by control id: on All controls and an event's setter
+   * map only, for someone who may edit, and not on a frozen row or a previewed template.
+   */
+  // Layout mode's own canvas reports what it drew (`MapViewer.onCourseInfo`): where each control and its number are,
+  // and the em its numbers are set in.
+  const [canvas, setCanvas] = useState<{ sites: DrawnSites; em: number } | null>(null);
+  const onCourseInfo = useCallback<NonNullable<MapViewerEditorProps["onCourseInfo"]>>((info) => {
+    setCanvas(info?.derivation ? { sites: info.derivation.sites, em: info.metrics?.numberEmMm ?? 0 } : null);
+  }, []);
+  const takesNumbers = !!data && numbersSheet(data) && canEdit && !frozen && !previewing;
+  const numbers = useMemo(() => {
+    if (!takesNumbers || !canvas) return null;
+    return new Map(canvas.sites.flatMap((s) => (s.label
+      ? [[s.id, { site: { x: s.x, y: s.y }, label: { x: s.label.x, y: s.label.y }, size: labelBoxSize(s.label.text, canvas.em), text: s.label.text }] as const]
+      : [])));
+  }, [takesNumbers, canvas]);
+  const numberAt = useMemo(() => (numbers ? (id: string) => numbers.get(id) ?? null : undefined), [numbers]);
+  // A selected number that is no longer drawn (its control went to another setter map, or was deleted) is no selection.
+  if (selection?.kind === "number" && (!takesNumbers || (numbers && !numbers.has(selection.id)))) setSelection(null);
+  const selectedNumber = useMemo(() => {
+    if (selection?.kind !== "number" || !snap) return null;
+    return { id: selection.id, text: numbers?.get(selection.id)?.text ?? selection.id, moved: selection.id in snap.labelOffsets };
+  }, [selection, numbers, snap]);
+  /** *Reset position*: the number goes back to automatic placement, one write, one undo entry. */
+  const resetNumber = useCallback(() => {
+    const sel = selectionRef.current;
+    if (sel?.kind === "number") changeSnapshot((s) => withLabelOffset(s, sel.id, null));
+  }, [changeSnapshot]);
+
   const binding = useMemo(() => {
     if (!a.enabled || !geometry || !snap) return null;
     return layoutBinding({
       geometry, editable: objects, shared: sharedDrawn, description: snap.layout.description, block, centre: snap.centre,
       selection, tool, snapping, gesture, aspectLock, cropMode, onCropMode: setCropMode, paperLine, readOnly: frozen || previewing,
+      numbers: numberAt,
       onPreview: (c) => {
         setSharedDraft(c?.shared ?? null);
         setDraft(c && !c.shared && stored ? apply(stored, c) : null);
@@ -1043,7 +1078,7 @@ export function useLayoutMode(a: LayoutModeArgs): LayoutMode {
         onCancel: () => setTool({ kind: "select" }),
       } : undefined,
     });
-  }, [a.enabled, geometry, snap, objects, sharedDrawn, block, selection, tool, snapping, aspectLock, cropMode, setCropMode, stored, apply, change, place, drawHover, finishPath, focusedVertex, onVertexFocus, paperLine, frozen, previewing]);
+  }, [a.enabled, geometry, snap, objects, sharedDrawn, block, selection, tool, snapping, aspectLock, cropMode, setCropMode, stored, apply, change, place, drawHover, finishPath, focusedVertex, onVertexFocus, paperLine, frozen, previewing, numberAt]);
 
   const sharedBodies = useMemo(() => sharedDrawn.map((r) => r.object), [sharedDrawn]);
   const layoutRequest = useMemo(() => (a.enabled && data && snap && geometry ? layoutRequestOf(data, snap, geometry, sharedBodies) : null), [a.enabled, data, snap, geometry, sharedBodies]);
@@ -1086,6 +1121,8 @@ export function useLayoutMode(a: LayoutModeArgs): LayoutMode {
       if (row) void removeShared(row);
     }
     else if (selection?.kind === "description") change({ description: { ...stored.layout.description, visible: false } });
+    // A number is not deleted (K12): it stays selected, and *Reset position* puts it back.
+    else if (selection?.kind === "number") return;
     setSelection(null);
   }, [stored, selection, sharedStored, removeShared, change]);
 
@@ -1269,7 +1306,8 @@ export function useLayoutMode(a: LayoutModeArgs): LayoutMode {
     layout: layoutRequest,
     viewRequest,
     onDismiss: () => setSelection(null),
-  }), [binding, layoutRequest, viewRequest]);
+    onCourseInfo,
+  }), [binding, layoutRequest, viewRequest, onCourseInfo]);
 
   // What `open` and a pick read at the time of the call (both keep their identity: the page's URL effect depends on `open`).
   const now = useRef({ selectedCourseId, onPickCourse, groups, listReady });
@@ -1351,6 +1389,8 @@ export function useLayoutMode(a: LayoutModeArgs): LayoutMode {
       snap={snap}
       geometry={geometry}
       selection={selection}
+      number={selectedNumber}
+      onNumberReset={resetNumber}
       selectedObject={selectedObject}
       editable={objects}
       shared={sharedDrawn}
