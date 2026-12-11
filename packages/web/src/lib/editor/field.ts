@@ -46,14 +46,39 @@ export interface FieldRow extends FieldRowInput {
   distanceM: number | null;
   bearingDeg: number | null;
   checked: boolean;
+  /** Put out in the forest (§9 "Field tasks"). */
+  out: boolean;
+  collected: boolean;
 }
 
+/** The field marks set per control (`fieldMark.list`), by the control's public id. */
+export type FieldMarksById = ReadonlyMap<number, { out: unknown; collected: unknown }>;
+
 /** The control list (§9): course order, distance and bearing from the fix (blank without one or without a position). */
-export function fieldRows(rows: readonly FieldRowInput[], fix: Pt | null, mapScale: number | null, checked: ReadonlySet<number>): FieldRow[] {
+export function fieldRows(rows: readonly FieldRowInput[], fix: Pt | null, mapScale: number | null, checked: ReadonlySet<number>, marks: FieldMarksById = new Map()): FieldRow[] {
   return rows.map((r) => {
     const far = fix && r.pt && mapScale ? { distanceM: distanceM(fix, r.pt, mapScale), bearingDeg: bearingDeg(fix, r.pt) } : { distanceM: null, bearingDeg: null };
-    return { ...r, ...far, checked: checked.has(r.id) };
+    const m = marks.get(r.id);
+    return { ...r, ...far, checked: checked.has(r.id), out: !!m?.out, collected: !!m?.collected };
   });
+}
+
+// ─── Field tasks (§9 "Field tasks", slice L) ─────────────────
+
+/** What the setter is out doing: checking sites, putting controls out, or collecting them. */
+export type FieldTask = "check" | "out" | "collected";
+export const FIELD_TASKS: readonly FieldTask[] = ["check", "out", "collected"];
+/** Kept per browser, like the placement loupe: not editor state, no undo. */
+export const FIELD_TASK_KEY = "oxygen.editor.fieldTask";
+
+/** The row's state for the task: what its one toggle shows. */
+export const markedFor = (r: Pick<FieldRow, "checked" | "out" | "collected">, task: FieldTask): boolean =>
+  task === "check" ? r.checked : task === "out" ? r.out : r.collected;
+
+/** The task's count over the list's controls (start and finish are not counted, as for check-offs). */
+export function taskCount(rows: readonly FieldRow[], task: FieldTask): { done: number; count: number } {
+  const controls = rows.filter((r) => r.kind === "control");
+  return { done: controls.filter((r) => markedFor(r, task)).length, count: controls.length };
 }
 
 // ─── Nudge pad (§9 "Precision") ──────────────────────────────
@@ -110,3 +135,15 @@ export function bandCentreOffsetPx(sheetPx: number): Pt {
 /** The mode the editor opens in: the URL's (F31, docs/course-editor.md §1 "URL") — but Layout and Map (§13) are not phone modes — else the device's. */
 export const initialModeFor = (o: { phone: boolean; url?: EditorMode | null }): EditorMode =>
   o.url && !(o.phone && (o.url === "layout" || o.url === "map")) ? o.url : o.phone ? "field" : "course";
+
+/**
+ * The "Next" line while placing or collecting (§9 "Field tasks", row L4): the nearest control of the list not done
+ * for the task; without a fix (no distances), the first in list order. `allDone` when every control is done.
+ */
+export function nextForTask(rows: readonly FieldRow[], task: FieldTask): { row: FieldRow; allDone: false } | { row: null; allDone: true } | null {
+  if (task === "check") return null;
+  const todo = rows.filter((r) => r.kind === "control" && !markedFor(r, task));
+  if (todo.length === 0) return rows.some((r) => r.kind === "control") ? { row: null, allDone: true } : null;
+  const near = todo.filter((r) => r.distanceM !== null).sort((a, b) => a.distanceM! - b.distanceM!)[0];
+  return { row: near ?? todo[0], allDone: false };
+}

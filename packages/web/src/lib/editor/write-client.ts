@@ -151,6 +151,17 @@ export interface TrackImportItem {
 }
 
 /** What the editor needs of the tRPC client (structural: `utils.client` fits). */
+/** `fieldMark.set`'s input (slice L). */
+export interface FieldMarkSetInput {
+  id: string;
+  controlId: number;
+  mark: "out" | "collected";
+  on: boolean;
+  at: string;
+  via: "tap" | "gps";
+  fix?: { lat: number; lng: number; accuracyM: number; distanceM: number } | null;
+}
+
 export interface EditorClient {
   course: {
     setStructure: { mutate(input: { courseId: number; structure: course.WireCourseStructure; baseVersion?: string }): Promise<{ version: string }> };
@@ -167,6 +178,8 @@ export interface EditorClient {
     delete: { mutate(input: { id: number }): Promise<{ courses: { id: number; version: string }[] }> };
     check: { mutate(input: { controlId: number; checked: boolean }): Promise<{ version: string }> };
   };
+  /** Field marks (§9 "Field tasks", slice L): no token, never a conflict. */
+  fieldMark?: { set: { mutate(input: FieldMarkSetInput): Promise<unknown> } };
   courseObject?: {
     // The kinds' props are a discriminated union the router validates; the editor builds them per kind.
     // eslint-disable-next-line @typescript-eslint/no-explicit-any -- structural fit for the router's input type
@@ -702,6 +715,12 @@ export class EditorWrites {
       this.noteOwn("control", id, base, res.version);
       return res;
     });
+  }
+
+  /** `fieldMark.set` (§9 "Field tasks", slice L): no token in or out, so no chain; the op id makes a replay harmless. */
+  async setFieldMark(input: FieldMarkSetInput): Promise<void> {
+    if (!this.client.fieldMark) throw new Error("field marks are not available");
+    await this.client.fieldMark.set.mutate(input);
   }
 
   /** `control.delete`: the cascade advances the tokens of the courses that lost it. */

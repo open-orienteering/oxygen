@@ -46,7 +46,10 @@ import { nearestSite, objectCentre, shownObject, shownObjects, attachPatch, cent
 import { useOnlineStatus } from "../../hooks/useOnlineStatus";
 import { useCapabilities } from "../../context/CapabilitiesContext";
 import { paperFrameOf } from "../../lib/vector-map";
-import { bandCentreOffsetPx, fieldRows, fixToPaper, initialModeFor, type Detent } from "../../lib/editor/field";
+import { FIELD_TASK_KEY, bandCentreOffsetPx, fieldRows, fixToPaper, initialModeFor, nextForTask, taskCount, type Detent, type FieldTask } from "../../lib/editor/field";
+import { unlockFieldAudio } from "../../lib/editor/field-feedback";
+import { useAutoMark } from "./useAutoMark";
+import { useWakeLock } from "../../hooks/useWakeLock";
 import { BottomSheet } from "../../components/editor/BottomSheet";
 import { IOF_SYMBOLS } from "../../iof-symbols";
 import { iofSymbolName } from "../../iof-symbol-meta";
@@ -106,7 +109,8 @@ import { ProfileMini, ProfilePanel } from "./ProfilePanel";
 import { createHoverDotStore } from "../../lib/editor/hover-dot";
 import type { EditorCheck } from "../../lib/editor/checks";
 import { CourseSection, MultiSection, SelectionSection } from "./modes/CourseMode";
-import { AddMenu, FieldQueueNotice, FieldSection, FieldSelection, FieldTopBar, FixStatus, OverflowMenu, type AddChoice } from "./modes/FieldMode";
+import { AddMenu, FieldQueueNotice, FieldSection, FieldSelection, FieldTopBar, FixStatus, OverflowMenu, useFieldSetters, type AddChoice } from "./modes/FieldMode";
+import { MARKS_POLL_MS } from "./useFieldOutbox";
 import { useFieldFix } from "./useFieldFix";
 import { useFieldOutbox } from "./useFieldOutbox";
 import type { ControlMoveEntry } from "../../lib/offline/control-outbox";
@@ -364,7 +368,18 @@ export function EditorPage() {
   const fix = fieldMode ? geo.position : null;
   const paperFix = useMemo(() => (fix ? fixToPaper(paperFrame, fix) : null), [fix, paperFrame]);
   const checkedIds = useMemo(() => new Set((controlList.data ?? []).filter((c) => c.checkedAt).map((c) => c.id)), [controlList.data]);
-  const fieldList = useMemo(() => fieldRows(rows, paperFix, mapScale, checkedIds), [rows, paperFix, mapScale, checkedIds]);
+  // Field tasks (§9 "Field tasks", slice L): the marks (put out, collected), what the setter is out doing, the list
+  // in scope (the picked setter map's, else the course's).
+  const fieldMarks = trpc.fieldMark.list.useQuery(undefined, { enabled: !!nameId, refetchInterval: fieldMode ? MARKS_POLL_MS : false });
+  const marksById = useMemo(() => new Map((fieldMarks.data?.controls ?? []).map((m) => [m.controlId, m])), [fieldMarks.data]);
+  const [fieldTask, setFieldTask] = useLocalStorage<FieldTask>(FIELD_TASK_KEY, "check");
+  const [setterSeq, setSetterSeq] = useState<number | null>(null);
+  const fieldList = useMemo(() => fieldRows(rows, paperFix, mapScale, checkedIds, marksById), [rows, paperFix, mapScale, checkedIds, marksById]);
+  const fieldSetters = useFieldSetters({ setterSeq, fix: paperFix, mapScale, marks: marksById });
+  /** The list the toggles, the counts, the Next line and the GPS marks are about. */
+  const scopeRows = fieldSetters.rows ?? fieldList;
+  // A locked phone gets no GPS in a browser: the screen stays on while placing or collecting (row L3).
+  const screen = useWakeLock(fieldMode && fieldTask !== "check");
 
   // ─── Write plumbing ──────────────────────────────────────
   const invalidate = useCallback(() => {
@@ -1167,6 +1182,36 @@ export function EditorPage() {
       recordField(() => outbox.write({ kind: "check", controlId: id, checked: !checked }), redo);
     })();
   }, [outbox, run, recordField]);
+
+  /**
+   * A field mark (§9 "Field tasks", slice L; `courses.review`): put out or collected, set or cleared. One write, one
+   * undo entry (undo is the opposite mark), through the outbox: it waits offline and is replayed by its op id.
+   */
+  const setMark = useCallback((id: number, mark: "out" | "collected", on: boolean, opts: { via?: "tap" | "gps"; at?: string; fix?: { lat: number; lng: number; accuracyM: number; distanceM: number } | null } = {}) => {
+    void (async () => {
+      const at = opts.at ?? new Date().toISOString();
+      const redo = () => outbox.write({ kind: "mark", controlId: id, mark, on, at: new Date().toISOString(), via: "tap", fix: null });
+      const first = () => outbox.write({ kind: "mark", controlId: id, mark, on, at, via: opts.via ?? "tap", fix: opts.fix ?? null });
+      if ((await run(first)) === undefined) return;
+      recordField(() => outbox.write({ kind: "mark", controlId: id, mark, on: !on, at: new Date().toISOString(), via: "tap", fix: null }), redo);
+    })();
+  }, [outbox, run, recordField]);
+  /** The row's toggle: the task's state (a check-off, or a mark). */
+  const toggleForTask = useCallback((id: number, value: boolean) => {
+    if (fieldTask === "check") checkControl(id, value);
+    else setMark(id, fieldTask, value);
+  }, [fieldTask, checkControl, setMark]);
+  /** The task picker's tap: also lets the GPS mark's beep play later (iOS needs a tap). */
+  const pickFieldTask = useCallback((task: FieldTask) => {
+    if (task !== "check") unlockFieldAudio();
+    setFieldTask(task);
+  }, [setFieldTask]);
+  // GPS marks while placing or collecting (row L4): at once, buzz or beep; undo is the toggle or Undo.
+  const fieldNext = useMemo(() => (fieldMode ? nextForTask(scopeRows, fieldTask) : null), [fieldMode, scopeRows, fieldTask]);
+  const autoMark = useAutoMark({
+    active: fieldMode && canReview && !geo.paused, task: fieldTask, rows: scopeRows, fix, paperFix, mapScale,
+    onMark: (task, made) => setMark(made.id, task, true, { via: "gps", at: made.at, fix: made.fix }),
+  });
 
   /**
    * The nudge pad (§9): each press is one move with undo, queued behind the previous so presses faster than
@@ -2921,13 +2966,14 @@ export function EditorPage() {
     : null;
   const selectedFieldRow = selectedCoord
     ? fieldList.find((r) => r.id === selectedCoord.id)
-      ?? fieldRows([{ id: selectedCoord.id, code: selectedCoord.code, kind: kindOf(selectedCoord.id), pt: selectedFieldPt }], paperFix, mapScale, checkedIds)[0]
+      ?? scopeRows.find((r) => r.id === selectedCoord.id)
+      ?? fieldRows([{ id: selectedCoord.id, code: selectedCoord.code, kind: kindOf(selectedCoord.id), pt: selectedFieldPt }], paperFix, mapScale, checkedIds, marksById)[0]
     : null;
   const fieldSelection = fieldMode && selectedCoord && selectedFieldPt ? (
     <FieldSelection row={selectedFieldRow} pt={selectedFieldPt} mapScale={mapScale}
       onNudge={(to) => nudgeTo(selectedCoord.id, selectedFieldPt, to)}
-      onCheck={(checked) => checkControl(selectedCoord.id, checked)}
-      canCheck={canReview} canMove />
+      onToggle={(value) => toggleForTask(selectedCoord.id, value)} task={fieldTask}
+      canToggle={canReview} canMove />
   ) : null;
   const selectRow = (id: number) => {
     dispatch({ type: "select", id });
@@ -2936,13 +2982,16 @@ export function EditorPage() {
   };
   const fieldSection = (
     <>
-      <div className="px-2.5 py-1"><FixStatus accuracyM={fix?.accuracy ?? null} error={geo.error} watching={geo.watching} /></div>
-      <FieldSection rows={fieldList} selectedControlId={state.selectedControlId} onSelectRow={selectRow}
-        onCheck={checkControl} canCheck={canReview} hasCourse={!!(selectedCourse && structure)} fix={paperFix} mapScale={mapScale} />
+      <div className="px-2.5 py-1"><FixStatus accuracyM={fix?.accuracy ?? null} error={geo.error} watching={geo.watching} paused={geo.paused} screen={fieldTask === "check" ? null : screen} weak={autoMark.weak} /></div>
+      <FieldSection rows={fieldList} setters={fieldSetters} onPickSetter={setSetterSeq} task={fieldTask} onTask={pickFieldTask} next={fieldNext}
+        selectedControlId={state.selectedControlId} onSelectRow={selectRow}
+        onToggle={toggleForTask} canToggle={canReview} hasCourse={!!(selectedCourse && structure)} />
     </>
   );
-  const fieldKpi = fieldMode && selectedCourse
-    ? t("fieldKpiChecked", { checked: fieldList.filter((r) => r.kind === "control" && r.checked).length, count: fieldList.filter((r) => r.kind === "control").length })
+  // The peek line's count: the task's, over the list in scope (the picked setter map's, else the course's).
+  // While placing or collecting, the peek line names the next control too.
+  const fieldKpi = fieldMode && (selectedCourse || fieldSetters.rows)
+    ? [t(`fieldKpi_${fieldTask}`, taskCount(scopeRows, fieldTask)), fieldNext?.row ? fieldNext.row.code : null].filter(Boolean).join(" · ")
     : null;
 
   // ─── Shared by both layouts ──────────────────────────────

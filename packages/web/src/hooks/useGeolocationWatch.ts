@@ -1,89 +1,29 @@
 import { useCallback, useEffect, useRef, useState } from "react";
+import { browserGeoWatchDeps, createGeoWatch, type GeoWatch, type GeoWatchState } from "../lib/geo-watch";
 
-export type GeolocationFix = {
-  lat: number;
-  lng: number;
-  accuracy: number;
-};
+export type { GeolocationFix, GeolocationWatchError } from "../lib/geo-watch";
+export { WATCH_RESTART_MS } from "../lib/geo-watch";
 
-export type GeolocationWatchError =
-  | "unsupported"
-  | "insecure"
-  | "denied"
-  | "unavailable"
-  | "timeout"
-  | "unknown";
+export interface GeolocationWatchOptions {
+  /** Field mode (row L3, `lib/geo-watch.ts`): restarts after a timeout, pauses while the page is hidden. */
+  resilient?: boolean;
+}
 
 /**
  * Starts / stops `navigator.geolocation.watchPosition` with cleanup on
  * unmount. Position updates are forwarded as React state; callers decide
  * how to center the map.
  */
-export function useGeolocationWatch() {
-  const [watching, setWatching] = useState(false);
-  const [position, setPosition] = useState<GeolocationFix | null>(null);
-  const [error, setError] = useState<GeolocationWatchError | null>(null);
-  const watchIdRef = useRef<number | null>(null);
-
-  const stop = useCallback(() => {
-    if (watchIdRef.current != null && typeof navigator !== "undefined" && navigator.geolocation) {
-      navigator.geolocation.clearWatch(watchIdRef.current);
-    }
-    watchIdRef.current = null;
-    setWatching(false);
-  }, []);
-
-  const start = useCallback(() => {
-    setError(null);
-    if (typeof window === "undefined" || typeof navigator === "undefined" || !navigator.geolocation) {
-      setError("unsupported");
-      setWatching(false);
-      return;
-    }
-    if (!window.isSecureContext) {
-      setError("insecure");
-      setWatching(false);
-      return;
-    }
-    if (watchIdRef.current != null) {
-      navigator.geolocation.clearWatch(watchIdRef.current);
-      watchIdRef.current = null;
-    }
-    setWatching(true);
-    watchIdRef.current = navigator.geolocation.watchPosition(
-      (pos) => {
-        setPosition({
-          lat: pos.coords.latitude,
-          lng: pos.coords.longitude,
-          accuracy: pos.coords.accuracy,
-        });
-        setError(null);
-      },
-      (err) => {
-        const code =
-          err.code === err.PERMISSION_DENIED
-            ? "denied"
-            : err.code === err.POSITION_UNAVAILABLE
-              ? "unavailable"
-              : err.code === err.TIMEOUT
-                ? "timeout"
-                : "unknown";
-        setError(code);
-        setWatching(false);
-        if (watchIdRef.current != null) {
-          navigator.geolocation.clearWatch(watchIdRef.current);
-          watchIdRef.current = null;
-        }
-      },
-      {
-        enableHighAccuracy: true,
-        maximumAge: 5_000,
-        timeout: 15_000,
-      },
-    );
-  }, []);
-
-  useEffect(() => () => stop(), [stop]);
-
-  return { watching, position, error, start, stop };
+export function useGeolocationWatch(opts: GeolocationWatchOptions = {}) {
+  const resilient = !!opts.resilient;
+  const [state, setState] = useState<GeoWatchState>({ watching: false, position: null, error: null, paused: false });
+  const watch = useRef<GeoWatch | null>(null);
+  useEffect(() => {
+    const w = createGeoWatch(browserGeoWatchDeps(), resilient, (patch) => setState((s) => ({ ...s, ...patch })));
+    watch.current = w;
+    return () => { w.dispose(); if (watch.current === w) watch.current = null; };
+  }, [resilient]);
+  const start = useCallback(() => watch.current?.start(), []);
+  const stop = useCallback(() => watch.current?.stop(), []);
+  return { ...state, start, stop };
 }

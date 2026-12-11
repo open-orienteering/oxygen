@@ -2,8 +2,9 @@
  * Field mode's outbox (row D9c; docs/course-editor.md §9 "Offline",
  * docs/system/offline-architecture.md "Station resilience"): the course editor's
  * moves (`control.update { xpos, ypos }` — a long-press drag, a nudge, the
- * pad's numeric fields, their undo / redo) and check-offs
- * (`control.check`) wait here while the device has no connection, and are
+ * pad's numeric fields, their undo / redo), check-offs (`control.check`) and
+ * field marks (`fieldMark.set`: put out, collected; slice L, §9 "Field
+ * tasks") wait here while the device has no connection, and are
  * replayed in order on reconnect through `EditorWrites` under G1's rules
  * (§3 "Conflicts").
  *
@@ -12,6 +13,10 @@
  * upserts and skips the version token, so neither the field-move rebase nor
  * "Moved by X" could happen through it (decision log, D9c).
  *
+ * - **Field marks** (slice L): one entry per control and mark, coalesced as a
+ *   check-off; each carries the op id the server keys its row by, so a replay
+ *   inserts nothing twice. They never conflict. An entry of a kind this
+ *   release does not know (a newer release wrote it) is left pending.
  * - **One move and one check entry per control.** A second move of the same
  *   control keeps the entry's first `from` and token and takes the newest
  *   position; a move back to where the entry started, or a check toggled
@@ -47,11 +52,22 @@ export interface MoveInput {
   description?: unknown;
 }
 
+/** A field mark's write (`fieldMark.set`, §9 "Field tasks", slice L): put out or collected, set or cleared. */
+export interface MarkInput {
+  mark: "out" | "collected";
+  on: boolean;
+  /** When it happened on the device (ISO); a GPS mark: the fix's time. */
+  at: string;
+  via: "tap" | "gps";
+  fix?: { lat: number; lng: number; accuracyM: number; distanceM: number } | null;
+}
+
 /** What the page asks to write. */
 export type FieldWrite =
   /** `from` set: a move under the field-move rule; unset (an undo restoring a description): a plain control write. */
   | { kind: "move"; input: MoveInput; from?: Pt; baseVersion?: string }
-  | { kind: "check"; controlId: number; checked: boolean };
+  | { kind: "check"; controlId: number; checked: boolean }
+  | ({ kind: "mark"; controlId: number } & MarkInput);
 
 export type ControlWriteStatus = "pending" | "conflict" | "failed";
 
@@ -86,7 +102,22 @@ export interface ControlCheckEntry extends EntryBase {
   checked: boolean;
 }
 
-export type ControlWrite = ControlMoveEntry | ControlCheckEntry;
+/**
+ * A field mark (slice L). `opId` is the server row's id: a replay of a write that landed before its answer was
+ * lost inserts nothing. A merge into an entry in flight mints a new one (the newer value is another write).
+ */
+export interface ControlMarkEntry extends EntryBase, MarkInput {
+  kind: "mark";
+  opId: string;
+}
+
+export type ControlWrite = ControlMoveEntry | ControlCheckEntry | ControlMarkEntry;
+
+/** The kinds this release replays; an entry of another kind (written by a newer release) waits untouched. */
+const KNOWN_KINDS: ReadonlySet<string> = new Set(["move", "check", "mark"]);
+
+/** A fresh op id for a mark's write. */
+export const newOpId = (): string => crypto.randomUUID();
 
 /** A `failed` entry's reason when the write could not be merged (§3: "Changed elsewhere"). */
 export const CHANGED_ELSEWHERE = "changed-elsewhere";
@@ -103,10 +134,20 @@ export interface EnqueueOp {
 }
 
 /** Merges a write into the event's entries (the coalescing rules above). Pure. */
-export function enqueueInto(entries: readonly ControlWrite[], w: FieldWrite, competitionId: string, now: number): EnqueueOp {
+export function enqueueInto(entries: readonly ControlWrite[], w: FieldWrite, competitionId: string, now: number, opId: () => string = newOpId): EnqueueOp {
   const controlId = w.kind === "move" ? w.input.id : w.controlId;
-  const existing = entries.find((e) => e.competitionId === competitionId && e.kind === w.kind && e.controlId === controlId);
+  const existing = entries.find((e) => e.competitionId === competitionId && e.kind === w.kind && e.controlId === controlId
+    && (w.kind !== "mark" || (e as ControlMarkEntry).mark === w.mark));
   const fresh = { competitionId, controlId, status: "pending" as const, rev: 0, attempts: 0, createdAt: now };
+  if (w.kind === "mark") {
+    const input: MarkInput = { mark: w.mark, on: w.on, at: w.at, via: w.via, fix: w.fix ?? null };
+    if (!existing) return { add: { ...fresh, kind: "mark", ...input, opId: opId() } };
+    const e = existing as ControlMarkEntry;
+    if (e.on === w.on) return {};
+    // Toggled back before it was sent: nothing to send (the server still has the value before the entry).
+    if (!e.sending) return { delete: e.seq! };
+    return { put: { ...e, ...input, opId: opId(), status: "pending", error: undefined, rev: e.rev + 1 } };
+  }
   if (w.kind === "move") {
     if (!existing) return { add: { ...fresh, kind: "move", input: w.input, from: w.from, baseVersion: w.baseVersion } };
     const e = existing as ControlMoveEntry;
@@ -146,6 +187,25 @@ export function overlayCoordinates<T extends { id: number; mapX: number; mapY: n
     return { ...r, mapX: m.xpos, mapY: m.ypos };
   });
   return changed ? out : rows;
+}
+
+/** The field-mark states (`fieldMark.list`) with the queued marks applied; the same array when nothing changes. */
+export function overlayMarks<T extends { controlId: number; out: unknown; collected: unknown }>(rows: T[], entries: readonly ControlWrite[], make: (controlId: number) => T): T[] {
+  const marks = entries.filter((e): e is ControlMarkEntry => e.kind === "mark");
+  if (marks.length === 0) return rows;
+  const out = new Map(rows.map((r) => [r.controlId, r]));
+  let changed = false;
+  for (const m of marks) {
+    const cur = out.get(m.controlId) ?? make(m.controlId);
+    if (!!cur[m.mark] === m.on) continue;
+    changed = true;
+    const info = m.on ? { at: m.at, via: m.via, by: null } : null;
+    // A put-out after a collect shows out only (the state rule, @oxygen/shared `fieldMarkStates`).
+    const next = { ...cur, [m.mark]: info, ...(m.mark === "out" && m.on ? { collected: null } : {}) };
+    out.set(m.controlId, next);
+  }
+  if (!changed) return rows;
+  return [...out.values()].filter((r) => r.out || r.collected);
 }
 
 /** The control-list rows with the queued check-offs applied (a stored time kept); the same array when nothing changes. */
@@ -278,8 +338,8 @@ export function discard(store: ControlWriteStore, seq: number): Promise<void> {
 
 // ─── Drain ──────────────────────────────────────────────────
 
-/** The two `EditorWrites` calls the drain makes. */
-export type DrainWrites = Pick<EditorWrites, "updateControl" | "checkControl">;
+/** The `EditorWrites` calls the drain makes. */
+export type DrainWrites = Pick<EditorWrites, "updateControl" | "checkControl" | "setFieldMark">;
 
 export interface DrainResult {
   sent: number;
@@ -335,7 +395,7 @@ export function drain(
       if (opts.active && !opts.active()) { result.stopped = true; break; }
       // Pick the next pending entry and mark it in flight, in one step.
       const sent = await store.atomic(async (tx) => {
-        const next = (await tx.list(competitionId)).find((e) => e.status === "pending" && (e.seq ?? 0) >= cursor);
+        const next = (await tx.list(competitionId)).find((e) => e.status === "pending" && (e.seq ?? 0) >= cursor && KNOWN_KINDS.has(e.kind));
         if (!next) return null;
         const marked = { ...next, sending: true } as ControlWrite;
         await tx.put(marked);
@@ -346,7 +406,9 @@ export function drain(
       try {
         const res = sent.kind === "move"
           ? await writes.updateControl(sent.input, sent.from, { baseVersion: sent.baseVersion })
-          : await writes.checkControl(sent.controlId, sent.checked);
+          : sent.kind === "check"
+            ? await writes.checkControl(sent.controlId, sent.checked)
+            : await writes.setFieldMark({ id: sent.opId, controlId: sent.controlId, mark: sent.mark, on: sent.on, at: sent.at, via: sent.via, fix: sent.fix ?? null }).then(() => ({ version: "" }));
         outcome = { ok: res };
       } catch (e) {
         if (e instanceof EditorConflict && e.decision.kind === "moved") {
