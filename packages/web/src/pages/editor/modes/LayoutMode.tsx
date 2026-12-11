@@ -49,8 +49,8 @@ import { GraphicsSection, LayoutRail } from "../layout/LayoutRail";
 import { NoSheetActions, SheetActions, UseEventSizes } from "../layout/SheetActions";
 import { SetterControls, SetterHeader } from "../layout/SetterSection";
 import { DistributeSection } from "../layout/DistributeSection";
-import { useRefresh } from "../layout/refresh";
-import { moveHereOf, setterSheetsOf, setterToolsOf, setterViewOf, type SetterTools } from "../../../lib/editor/setter-maps";
+import { recalculateSheetWrite, useRefresh } from "../layout/refresh";
+import { emphasisOf, moveHereOf, recalculateClick, setterSheetsOf, setterToolsOf, setterViewOf, type SetterTools } from "../../../lib/editor/setter-maps";
 import { useTemplateLoad } from "../layout/useTemplateLoad";
 import { useTemplateEdit } from "../layout/useTemplateEdit";
 import { useCapabilities } from "../../../context/CapabilitiesContext";
@@ -1048,20 +1048,41 @@ export function useLayoutMode(a: LayoutModeArgs): LayoutMode {
   if (distributing && (!a.enabled || (shownEntry && shownEntry.kind !== "all-controls"))) setDistributing(false);
   const distributeOn = distributing && data?.sheet?.kind === "all_controls" && !frozen && !previewing;
   const setterView = useMemo(() => setterViewOf(sheets.data ?? []), [sheets.data]);
+  /** The lasso's outline in flight (K19c), paper mm; the binding reports it, this page draws it. */
+  const [lasso, setLasso] = useState<Array<{ x: number; y: number }> | null>(null);
+  /** The setter map emphasised from its row (K19c): drawing only. Gone with the view and with the map. */
+  const [emphasised, setEmphasised] = useState<number | null>(null);
+  /**
+   * The row's *Recalculate* that was clicked once (K19c): the next click on it sends. Armed on what the row
+   * said then (`outside`): the confirm is for that, so a count that changed, a line that went, and every move,
+   * undo and redo disarm it.
+   */
+  const [recalcArmed, setRecalcArmed] = useState<{ sheet: number; outside: number } | null>(null);
+  /** What the last *Move here* did, as the server answered it (K19c): the section's result line. */
+  const [moveResult, setMoveResult] = useState<{ sheet: number; moved: number; skipped: number } | null>(null);
+  if (!distributeOn && (lasso || emphasised !== null || recalcArmed !== null || moveResult)) {
+    setLasso(null); setEmphasised(null); setRecalcArmed(null); setMoveResult(null);
+  }
+  if (emphasised !== null && distributeOn && sheets.data && !setterView.sheets.some((x) => x.seq === emphasised)) setEmphasised(null);
+  if (recalcArmed !== null && distributeOn && sheets.data && !setterView.sheets.some((x) => x.seq === recalcArmed.sheet && x.outside > 0 && x.outside === recalcArmed.outside)) setRecalcArmed(null);
+  // The result line names a setter map: gone with it (a *Regenerate*).
+  if (moveResult !== null && distributeOn && sheets.data && !setterView.sheets.some((x) => x.seq === moveResult.sheet)) setMoveResult(null);
   const distributeSites = useMemo<DistributeSite[] | null>(() => {
     if (!distributeOn || !canvas) return null;
     // A little outside the control's own circle, whatever the site draws (a start's triangle, a finish's rings).
     const rMm = (canvas.circleMm || 3) * 1.45;
     return canvas.sites.map((s) => {
       const of = setterView.of.get(Number(s.id));
+      const emphasis = emphasisOf(setterView, emphasised, Number(s.id));
       const box = s.label ? labelBoxSize(s.label.text, canvas.em) : null;
       return {
         id: s.id, x: s.x, y: s.y, rMm,
         badge: s.label && box ? { x: s.label.x + box.w / 2, y: s.label.y } : { x: s.x + rMm, y: s.y },
         setter: of ? { index: of.index, colour: of.colour } : null,
+        ...(emphasis ? { emphasis } : {}),
       };
     });
-  }, [distributeOn, canvas, setterView]);
+  }, [distributeOn, canvas, setterView, emphasised]);
   // Picked controls are the view's: gone with it, and a control the canvas no longer draws is no longer picked.
   if (selection?.kind === "controls") {
     if (!distributeOn) setSelection(null);
@@ -1098,7 +1119,7 @@ export function useLayoutMode(a: LayoutModeArgs): LayoutMode {
       geometry, editable: objects, shared: sharedDrawn, description: snap.layout.description, block, centre: snap.centre,
       selection, tool, snapping, gesture, aspectLock, cropMode, onCropMode: setCropMode, paperLine, readOnly: frozen || previewing,
       numbers: numberAt,
-      distribute: distributeSites ? { sites: distributeSites, select: canEdit } : undefined,
+      distribute: distributeSites ? { sites: distributeSites, select: canEdit, lasso, onLasso: setLasso } : undefined,
       onPreview: (c) => {
         setSharedDraft(c?.shared ?? null);
         setDraft(c && !c.shared && stored ? apply(stored, c) : null);
@@ -1115,7 +1136,7 @@ export function useLayoutMode(a: LayoutModeArgs): LayoutMode {
         onCancel: () => setTool({ kind: "select" }),
       } : undefined,
     });
-  }, [a.enabled, geometry, snap, objects, sharedDrawn, block, selection, tool, snapping, aspectLock, cropMode, setCropMode, stored, apply, change, place, drawHover, finishPath, focusedVertex, onVertexFocus, paperLine, frozen, previewing, numberAt, distributeSites, canEdit]);
+  }, [a.enabled, geometry, snap, objects, sharedDrawn, block, selection, tool, snapping, aspectLock, cropMode, setCropMode, stored, apply, change, place, drawHover, finishPath, focusedVertex, onVertexFocus, paperLine, frozen, previewing, numberAt, distributeSites, canEdit, lasso]);
 
   const sharedBodies = useMemo(() => sharedDrawn.map((r) => r.object), [sharedDrawn]);
   const layoutRequest = useMemo(() => (a.enabled && data && snap && geometry ? layoutRequestOf(data, snap, geometry, sharedBodies) : null), [a.enabled, data, snap, geometry, sharedBodies]);
@@ -1395,6 +1416,8 @@ export function useLayoutMode(a: LayoutModeArgs): LayoutMode {
     const plan = moveHereOf(setterView, sel?.kind === "controls" ? sel.ids.map(Number) : [], sheet);
     if ("blocked" in plan) return;
     const send = async (moves: Array<{ sheet: number | null; controls: number[] }>) => {
+      // Every move, undo and redo disarms a row's *Recalculate*: it was armed on the groups as they were.
+      setRecalcArmed(null);
       const r = await client.layout.assignToSetters.mutate({ moves });
       writes.adoptOwn("sheet", r.sheets);
       await refreshSheets();
@@ -1407,12 +1430,18 @@ export function useLayoutMode(a: LayoutModeArgs): LayoutMode {
     const redo = async () => {
       const r = await send([{ sheet, controls: plan.controls }]);
       last = r.moved.map((m) => ({ control: m.controlId, from: m.from, to: m.to }));
+      // The result line (K19c) says what the server did, not what was picked; a later move replaces it.
+      // An answer with nothing moved and nothing skipped (the controls were there already) has nothing to say.
+      setMoveResult(r.moved.length + r.skipped.length > 0 ? { sheet, moved: r.moved.length, skipped: r.skipped.length } : null);
       return r;
     };
     const undo = async () => {
       const back = inverseAssignments(last);
       if (back.length > 0) await send(back);
+      setMoveResult(null);
     };
+    // A move that fails must not leave the line of the one before it.
+    setMoveResult(null);
     setAssigning(true);
     try {
       const r = await run(redo);
@@ -1422,6 +1451,27 @@ export function useLayoutMode(a: LayoutModeArgs): LayoutMode {
       setAssigning(false);
     }
   }, [setterView, client, writes, refreshSheets, run, record]);
+  /**
+   * *Recalculate* on a row of the distribute view (K19c): the map is not the one shown and the refit has no undo,
+   * so the first click arms the button and a later click of its own sends (`recalculateClick`). The Paper
+   * section's write, no undo entry; the lists are read again, and the row's line goes with the issue.
+   */
+  const recalculateRow = useCallback(async (sheet: number, again: boolean) => {
+    const step = recalculateClick(recalcArmed?.sheet ?? null, sheet, again);
+    if (step === "ignore") return;
+    if (step === "arm") { setRecalcArmed({ sheet, outside: setterView.sheets.find((x) => x.seq === sheet)?.outside ?? 0 }); return; }
+    setRecalcArmed(null);
+    setAssigning(true);
+    try {
+      await run(async () => {
+        const r = await recalculateSheetWrite(writes, client, sheet);
+        await refreshSheets();
+        return r;
+      });
+    } finally {
+      setAssigning(false);
+    }
+  }, [recalcArmed, setterView, run, writes, client, refreshSheets]);
   // Nothing before the list has answered (not `listReady`, which a failed read also sets: Regenerate would go out as Generate).
   const setterTools = a.courseReady ? setterToolsOf(sheets.data, canEdit) : null;
   const setterParts = {
@@ -1507,7 +1557,9 @@ export function useLayoutMode(a: LayoutModeArgs): LayoutMode {
       ) : null}
       ownSizesAction={data?.sheet && canEdit && !frozen ? <UseEventSizes sheet={data.sheet} writes={writes} client={client} run={run} /> : null}
       distribute={distributeOn
-        ? <DistributeSection view={setterView} selected={pickedControls} canEdit={canEdit} held={setterHeld || assigning} onMove={(sheet) => void moveHere(sheet)} />
+        ? <DistributeSection view={setterView} selected={pickedControls} canEdit={canEdit} held={setterHeld || assigning} onMove={(sheet) => void moveHere(sheet)}
+            emphasised={emphasised} onEmphasise={(sheet) => setEmphasised((was) => (was === sheet ? null : sheet))}
+            recalcArmed={recalcArmed?.sheet ?? null} onRecalculate={(sheet, again) => void recalculateRow(sheet, again)} result={moveResult} />
         : null}
       controls={pickedControls.length}
       template={templates.section}

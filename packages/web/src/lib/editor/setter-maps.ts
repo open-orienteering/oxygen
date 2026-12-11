@@ -19,6 +19,8 @@ export interface SetterSheetRow {
   courseId: number | null;
   sortOrder: number;
   setter: { index: number; controls: number[]; /** Controls of the event in no setter map (CRS-002); always empty on an old setter map of one course. */ unassigned: number[] } | null;
+  /** The list's validation of the row (absent in a caller that does not read it): one `control_outside_frame` issue per control of the map outside its frame. */
+  validation?: { issues: ReadonlyArray<{ code: string }> };
 }
 
 /**
@@ -114,6 +116,8 @@ export interface SetterViewSheet {
   colour: string;
   /** Its group, public control ids as listed. */
   controls: number[];
+  /** How many of its controls are outside its frame, as the list's validation reports it (K19c): the row then offers *Recalculate*. */
+  outside: number;
 }
 
 export interface SetterView {
@@ -127,7 +131,10 @@ export interface SetterView {
 
 /** What the distribute view reads of `courseMap.list`: the event's setter maps with a colour each, and which map holds which control. */
 export function setterViewOf(rows: readonly SetterSheetRow[]): SetterView {
-  const sheets = setterSheetsOf(rows).map((r) => ({ seq: r.seq, index: r.setter!.index, name: r.name, colour: setterColour(r.setter!.index), controls: [...r.setter!.controls] }));
+  const sheets = setterSheetsOf(rows).map((r) => ({
+    seq: r.seq, index: r.setter!.index, name: r.name, colour: setterColour(r.setter!.index), controls: [...r.setter!.controls],
+    outside: (r.validation?.issues ?? []).filter((i) => i.code === "control_outside_frame").length,
+  }));
   const of = new Map<number, SetterViewSheet>();
   for (const s of sheets) for (const id of s.controls) if (!of.has(id)) of.set(id, s);
   return { sheets, of, unassigned: [...(setterSheetsOf(rows)[0]?.setter?.unassigned ?? [])] };
@@ -158,6 +165,39 @@ export function toggledControls(selected: readonly string[], id: string | null, 
   if (id === null) return shift ? [...selected] : [];
   if (!shift) return selected.length === 1 && selected[0] === id ? [] : [id];
   return selected.includes(id) ? selected.filter((x) => x !== id) : [...selected, id];
+}
+
+/**
+ * A lasso in the distribute view (K19c): the controls inside it are added to the picked ones, in the order
+ * picked then found, each once. (Course mode's lasso replaces its selection; here Shift means "add", and an
+ * empty lasso must not lose a long pick.)
+ */
+export function lassoedControls(selected: readonly string[], inside: readonly string[]): string[] {
+  const out = [...selected];
+  for (const id of inside) if (!out.includes(id)) out.push(id);
+  return out;
+}
+
+/**
+ * One setter map emphasised in the distribute view (K19c): a control of that map is "on" (its ring filled),
+ * every other one "off" (an outline), the controls in no setter map too. A control that two setter maps hold is
+ * on for either. With no map emphasised, or one that is no longer a setter map of the event: null (rings as in
+ * K19b).
+ */
+export function emphasisOf(view: SetterView, sheet: number | null, control: number): "on" | "off" | null {
+  const s = sheet === null ? undefined : view.sheets.find((x) => x.seq === sheet);
+  if (!s) return null;
+  return s.controls.includes(control) ? "on" : "off";
+}
+
+/**
+ * A click on a row's *Recalculate* in the distribute view (K19c). The refit has no undo and the map is not the
+ * one on the screen, so it asks by a second click on the same button: the first click arms it, a later click
+ * sends, and the second click of a double-click (`again`) never confirms.
+ */
+export function recalculateClick(armed: number | null, sheet: number, again: boolean): "arm" | "send" | "ignore" {
+  if (armed !== sheet) return "arm";
+  return again ? "ignore" : "send";
 }
 
 /**

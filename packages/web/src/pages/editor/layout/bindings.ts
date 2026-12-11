@@ -28,9 +28,9 @@ import {
 } from "../../../lib/editor/geometry-gestures";
 import { courseMapObjectPageBounds } from "@oxygen/shared";
 import { areaBinding, HANDLE_PX, type GestureRef } from "../tools/bindings";
-import type { PolygonState } from "../tools/polygon";
+import { pointInPolygon, type PolygonState } from "../tools/polygon";
 import { mapVertices, type Vertex } from "../../../lib/editor/geometry-edit";
-import { UNASSIGNED_COLOUR, toggledControls } from "../../../lib/editor/setter-maps";
+import { UNASSIGNED_COLOUR, lassoedControls, toggledControls } from "../../../lib/editor/setter-maps";
 
 type Pt = { x: number; y: number };
 type PathObject = Extract<CourseMapObject, { kind: "path" }>;
@@ -52,6 +52,8 @@ export interface DistributeSite {
   /** Where the setter number goes: the right end of the control's code as drawn, else the ring's right side. */
   badge: Pt;
   setter: { index: number; colour: string } | null;
+  /** One setter map is emphasised (K19c): this control is of it (`on`: ring filled) or not (`off`: an outline). Absent: none is. */
+  emphasis?: "on" | "off";
 }
 
 /** The selection mark of the distribute view: a black ring outside the setter map's. */
@@ -88,6 +90,8 @@ export type LayoutGesture =
   | { kind: "number"; id: string; from: Pt; site: Pt; label: Pt; moved: boolean }
   /** A vertex or a handle grip of the selected path, in page mm (`geometry-gestures.ts`). */
   | ({ kind: "geometry"; base: PathObject; drag: GeometryDrag } & OnObject)
+  /** The distribute view's lasso (K19c): the outline so far, paper mm. */
+  | { kind: "lasso"; points: Pt[] }
   | null;
 
 /**
@@ -135,8 +139,11 @@ export interface LayoutBindingContext {
    * The distribute view (K19b, §8 "Distributing controls"): given while it is on. Every site is ringed in its
    * setter map's colour with the setter number; with `select` a click on a control (its circle or its number)
    * picks it alone and Shift-click adds or takes it out. Editor overlay only: nothing of it is printed.
+   * K19c: with `select`, a Shift-press on anything but a ringed control draws a lasso; its outline in flight is
+   * the page's (`onLasso` with the points so far, null when it ends; `lasso` to draw), and the release adds the
+   * controls inside it to the picked ones.
    */
-  distribute?: { sites: readonly DistributeSite[]; select: boolean };
+  distribute?: { sites: readonly DistributeSite[]; select: boolean; lasso?: readonly Pt[] | null; onLasso?: (points: Pt[] | null) => void };
   /** An old class row (K14, §6 "Old class rows"): the page is drawn and nothing on it is selected, moved or placed. */
   readOnly?: boolean;
   /** An image corner drag keeps the ratio while on; Shift inverts it (J8; live during the drag, J9). */
@@ -178,6 +185,8 @@ function put(c: Pick<LayoutBindingContext, "editable">, on: OnObject, next: Cour
 /** What a drag from `g.from` to `to` changes. */
 export function gestureChange(c: Pick<LayoutBindingContext, "geometry" | "editable" | "block" | "snapping">, g: NonNullable<LayoutGesture>, to: Pt): LayoutChange {
   const { printable } = c.geometry;
+  // The distribute view's lasso (K19c) changes nothing on the page: it only picks.
+  if (g.kind === "lasso") return {};
   if (g.kind === "align") return { centre: alignedCentre(g.base, g.from, to) };
   if (g.kind === "number") {
     // The number goes with the pointer from where it was grabbed (no grid: it sits against map detail, not the
@@ -304,7 +313,12 @@ export function layoutBinding(c: LayoutBindingContext): EditorToolBinding {
 
   // Images are drawn by the map engine with the page layer (J6), not on the UI layer.
   const shapes: ToolShape[] = [...sheetShapes(g, c.selection?.kind === "frame", c.paperLine)];
-  if (c.distribute) shapes.push(...distributeShapes(c.distribute.sites, sel?.kind === "controls" ? sel.ids : []));
+  if (c.distribute) {
+    shapes.push(...distributeShapes(c.distribute.sites, sel?.kind === "controls" ? sel.ids : []));
+    const lasso = c.distribute.lasso;
+    // The selection's colour, not Course mode's blue: blue is the first setter map's.
+    if (lasso && lasso.length >= 2) shapes.push({ kind: "line", points: [...lasso], closed: true, dashed: true, color: SELECTED_CONTROL_COLOUR, widthPx: 1.5, testId: "editor-layout-lasso" });
+  }
   if (selected?.kind === "path" && c.tool.kind !== "draw") {
     // The course editor's selected path (§7 "Editing geometry"): its outline along the curves, handles, grips.
     const inView = mapVertices(selected.points, (q) => toView(q, g));
@@ -423,6 +437,16 @@ export function layoutBinding(c: LayoutBindingContext): EditorToolBinding {
           return true;
         }
       }
+      if (c.distribute) {
+        // The lasso (K19c): a Shift-press on anything but a ringed control, for who may pick. A Shift-press on a
+        // ringed control stays a Shift-click (not taken: a drag from it pans). No align drag in this view.
+        const on = p.target;
+        const ringed = !!on && (on.kind === "site" || on.kind === "number") && c.distribute.sites.some((s) => s.id === on.id);
+        if (!c.distribute.select || !p.shift || ringed) return false;
+        c.gesture.current = { kind: "lasso", points: [p.pt] };
+        c.distribute.onLasso?.([p.pt]);
+        return true;
+      }
       // Align map: only the selected frame drags (08 §5.3 "frame drag = align map"); else a drag pans.
       if (c.selection?.kind === "frame" && inRect(page, g.frame)) {
         c.gesture.current = { kind: "align", from: p.pt, base: c.centre, moved: false };
@@ -435,6 +459,11 @@ export function layoutBinding(c: LayoutBindingContext): EditorToolBinding {
       if (!gst) return;
       if (gst.kind === "geometry") {
         if (dragGeometry(gst.drag, geometryPoint(c, gst.drag, pt), mods)) c.onPreview(gestureChange(c, gst, pt));
+        return;
+      }
+      if (gst.kind === "lasso") {
+        gst.points.push(pt);
+        c.distribute?.onLasso?.([...gst.points]);
         return;
       }
       gst.moved = true;
@@ -454,6 +483,15 @@ export function layoutBinding(c: LayoutBindingContext): EditorToolBinding {
         const r = releaseGeometry(gst.drag, pt ? geometryPoint(c, gst.drag, pt) : null, pathRule(gst.base));
         if (r?.kind === "commit") c.onCommit(pathChange(c, gst, gst.base, r.geometry, movedVertex(gst.drag)));
         else if (r?.kind === "focus") c.onVertexFocus?.(r.index);
+        return;
+      }
+      if (gst?.kind === "lasso") {
+        // Released: the ringed controls whose centre is inside join the picked ones. Fewer than three points (a
+        // Shift-click on nothing), nothing inside, or a cancelled drag (`pt` null) leaves the selection as it was.
+        c.distribute?.onLasso?.(null);
+        if (!pt || !c.distribute || gst.points.length < 3) return;
+        const inside = c.distribute.sites.filter((s) => pointInPolygon(s, gst.points)).map((s) => s.id);
+        if (inside.length > 0) c.onSelect({ kind: "controls", ids: lassoedControls(sel?.kind === "controls" ? sel.ids : [], inside) });
         return;
       }
       if (gst && pt && gst.moved) {
@@ -509,7 +547,9 @@ export function distributeShapes(sites: readonly DistributeSite[], selected: rea
   for (const s of sites) {
     const colour = s.setter?.colour ?? UNASSIGNED_COLOUR;
     const data = { id: s.id, setter: s.setter ? String(s.setter.index) : "" };
-    out.push({ kind: "circle", x: s.x, y: s.y, rMm: s.rMm, color: colour, fill: `${colour}2e`, widthPx: 3, dashed: !s.setter, testId: "editor-layout-setter-ring", data });
+    // One setter map emphasised (K19c): its rings filled more, every other a thin outline.
+    const ring = s.emphasis === "on" ? { fill: `${colour}73`, widthPx: 3 } : s.emphasis === "off" ? { widthPx: 1.5 } : { fill: `${colour}2e`, widthPx: 3 };
+    out.push({ kind: "circle", x: s.x, y: s.y, rMm: s.rMm, color: colour, ...ring, dashed: !s.setter, testId: "editor-layout-setter-ring", data: s.emphasis ? { ...data, emphasis: s.emphasis } : data });
     if (picked.has(s.id)) out.push({ kind: "circle", x: s.x, y: s.y, rMm: s.rMm * 1.3, color: SELECTED_CONTROL_COLOUR, widthPx: 2.5, testId: "editor-layout-control-selected", data: { id: s.id } });
     out.push({ kind: "badge", x: s.badge.x, y: s.badge.y, text: s.setter ? String(s.setter.index) : "–", color: colour, testId: "editor-layout-setter-number", data });
   }
