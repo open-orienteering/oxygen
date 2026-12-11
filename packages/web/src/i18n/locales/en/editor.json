@@ -466,7 +466,7 @@
   "layoutDistributeNameTitle": "Highlight this setter map's controls on the map",
   "layoutDistributeOutside_one": "{{count}} control is outside the map's frame",
   "layoutDistributeOutside_other": "{{count}} controls are outside the map's frame",
-  "layoutDistributeRecalculateTitle": "Fit this setter map to its controls again: new scale, orientation and centre. This cannot be undone.",
+  "layoutDistributeRecalculateTitle": "Fit this setter map to its controls again: new scale, orientation and centre, and the control description back in its standard place. This cannot be undone.",
   "layoutDistributeRecalculateConfirm": "Click again",
   "layoutDistributeResult_one": "{{count}} control moved to {{name}}.",
   "layoutDistributeResult_other": "{{count}} controls moved to {{name}}.",

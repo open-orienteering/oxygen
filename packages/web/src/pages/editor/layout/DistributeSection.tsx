@@ -16,7 +16,7 @@
 import { useEffect, useRef, type KeyboardEvent } from "react";
 import { useTranslation } from "react-i18next";
 import { InspectorSection } from "../Inspector";
-import { UNASSIGNED_COLOUR, moveHereOf, type SetterView } from "../../../lib/editor/setter-maps";
+import { UNASSIGNED_COLOUR, moveHereOf, recalculateClick, type SetterView } from "../../../lib/editor/setter-maps";
 
 /** A held key does not press the button again (the setter tools' rule). */
 const once = (e: KeyboardEvent<HTMLButtonElement>) => { if (e.repeat && (e.key === "Enter" || e.key === " ")) e.preventDefault(); };
@@ -40,17 +40,17 @@ export function DistributeSection(p: {
 }) {
   const { t } = useTranslation("editor");
   const { view, selected } = p;
-  // After a *Recalculate* the row's line and button go: the focus they held goes to the row's name, not nowhere.
+  // After a *Recalculate* sent from a row, its line and button go: the focus the button held goes to the row's
+  // name when it would otherwise be nowhere. Only for the click that sent, and only once the write is through.
   const names = useRef(new Map<number, HTMLButtonElement>());
-  const clicked = useRef<number | null>(null);
+  const sent = useRef<number | null>(null);
   useEffect(() => {
-    const seq = clicked.current;
+    const seq = sent.current;
     if (seq === null || p.held) return;
+    sent.current = null;
     const row = view.sheets.find((s) => s.seq === seq);
-    if (row && row.outside > 0) return;
-    clicked.current = null;
     const active = document.activeElement;
-    if (!active || active === document.body) names.current.get(seq)?.focus();
+    if (row && row.outside === 0 && (!active || active === document.body)) names.current.get(seq)?.focus();
   }, [view, p.held]);
   const resultSheet = p.result ? view.sheets.find((s) => s.seq === p.result!.sheet) ?? null : null;
   return (
@@ -88,7 +88,7 @@ export function DistributeSection(p: {
                       // Armed, the button keeps its box: both texts are laid out in the same cell.
                       <button type="button" data-testid="editor-layout-distribute-recalculate" data-armed={p.recalcArmed === s.seq ? "true" : "false"} disabled={p.held}
                         title={t("layoutDistributeRecalculateTitle")}
-                        onKeyDown={once} onClick={(e) => { clicked.current = s.seq; p.onRecalculate(s.seq, e.detail > 1); }}
+                        onKeyDown={once} onClick={(e) => { if (recalculateClick(p.recalcArmed, s.seq, e.detail > 1) === "send") sent.current = s.seq; p.onRecalculate(s.seq, e.detail > 1); }}
                         className={`shrink-0 px-2 py-0.5 rounded border cursor-pointer disabled:opacity-40 disabled:cursor-default ${p.recalcArmed === s.seq ? "border-amber-500 bg-amber-50 text-amber-800" : "border-slate-300 text-slate-700 hover:bg-slate-50"}`}>
                         <span className="grid">
                           <span className={`col-start-1 row-start-1 ${p.recalcArmed === s.seq ? "invisible" : ""}`} aria-hidden={p.recalcArmed === s.seq}>{t("layoutRecalculate")}</span>

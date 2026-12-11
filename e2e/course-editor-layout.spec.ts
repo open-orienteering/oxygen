@@ -3193,6 +3193,20 @@ test.describe("K19b: distributing controls between setter maps (docs/course-layo
       expect(await recalc(s2.seq).boundingBox()).toEqual(box);
       expect(await moveHere(page, s2.seq).boundingBox()).toEqual(moveBox);
       expect(sent).toEqual(["layout.assignToSetters"]);
+      // It was armed on the groups as they were: an undo of the move disarms it, and so does the redo.
+      await page.keyboard.press("Control+z");
+      await expect.poll(groups, { timeout: 15_000 }).toEqual(was);
+      await expect(row(page, s2.seq)).toHaveAttribute("data-outside", String(outsideWas), { timeout: 15_000 });
+      await expect(recalc(s2.seq)).toHaveAttribute("data-armed", "false");
+      await recalc(s2.seq).click();
+      await expect(recalc(s2.seq)).toHaveAttribute("data-armed", "true");
+      await page.keyboard.press("Control+y");
+      await expect(row(page, s2.seq)).toHaveAttribute("data-outside", String(outsideWas + moving), { timeout: 15_000 });
+      await expect(recalc(s2.seq)).toHaveAttribute("data-armed", "false");
+      await recalc(s2.seq).click();
+      await expect(recalc(s2.seq)).toHaveAttribute("data-armed", "true");
+      const moves = ["layout.assignToSetters", "layout.assignToSetters", "layout.assignToSetters"];
+      expect(sent).toEqual(moves);
       // The next click sends one refit of that map; its line and button go, and the focus is on the row's name.
       const refit = waitForTrpc(page, "layout.recalculateSheet");
       await recalc(s2.seq).click();
@@ -3202,16 +3216,32 @@ test.describe("K19b: distributing controls between setter maps (docs/course-layo
       await expect(recalc(s2.seq)).toHaveCount(0);
       await expect(name(s2.seq)).toBeFocused();
       expect(await outsideOf(s2.seq)).toBe(0);
-      expect(sent).toEqual(["layout.assignToSetters", "layout.recalculateSheet"]);
+      expect(sent).toEqual([...moves, "layout.recalculateSheet"]);
       // The refit is no undo entry: Ctrl+Z takes the move back (one assignToSetters), and the result line goes.
       await page.keyboard.press("Control+z");
       await expect.poll(groups, { timeout: 15_000 }).toEqual(was);
       await expect(result).toHaveCount(0);
-      expect(sent).toEqual(["layout.assignToSetters", "layout.recalculateSheet", "layout.assignToSetters"]);
+      expect(sent).toEqual([...moves, "layout.recalculateSheet", "layout.assignToSetters"]);
       await expect(row(page, s2.seq)).toHaveAttribute("data-outside", String(await outsideOf(s2.seq)));
       // Redo shows the line again.
       await page.keyboard.press("Control+y");
       await expect(result).toHaveAttribute("data-moved", String(moving), { timeout: 15_000 });
+      // With nothing picked, Escape in the middle of a lasso ends it and the same key then leaves the view (the
+      // page's own Escape step after a cancelled drag). The emphasis and the result line go with the view.
+      await name(s1.seq).click();
+      await expect(name(s1.seq)).toHaveAttribute("aria-pressed", "true");
+      await page.keyboard.press("Escape");
+      await expect(selected(page)).not.toHaveAttribute("data-kind", "controls");
+      await expect(toggle(page)).toHaveAttribute("aria-pressed", "true");
+      expect(await lassoRound(page, v.round(A.id), v.avoid, "escape")).toBe(true);
+      await expect(toggle(page)).toHaveAttribute("aria-pressed", "false");
+      await expect(page.getByTestId("editor-layout-setter-ring")).toHaveCount(0);
+      await expect(result).toHaveCount(0);
+      await toggle(page).click();
+      await expect.poll(async () => (await rings(page)).length, { timeout: 30_000 }).toBe(placed);
+      await expect(name(s1.seq)).toHaveAttribute("aria-pressed", "false");
+      await expect(page.locator('[data-testid="editor-layout-setter-ring"][data-emphasis]')).toHaveCount(0);
+      await expect(result).toHaveCount(0);
       await page.keyboard.press("Control+z");
       await expect.poll(groups, { timeout: 15_000 }).toEqual(was);
     } finally {
