@@ -224,7 +224,7 @@ reached the cloud.
 | Columns | Writer | During a lease |
 |---|---|---|
 | `id`, `nameId`, `removed`, `createdAt`, `updatedAt` | — | identity: never copied |
-| `zeroTime`, `date` | `event.setTimeSettings` (zero time) | results closure: venue-owned, kept out of the refresh; a zero-time move is refused on both nodes |
+| `zeroTime`, `date` | `event.setTimeSettings` (zero time, date) | results closure: venue-owned, kept out of the refresh; a zero-time move or a date change is refused on both nodes |
 | `timeZone` | `event.setTimeSettings` | venue-owned |
 | `kioskKey` | `event.regenerateKioskKey` | venue-owned |
 | `cardFeeCents` | `event.setCardFee` | venue-owned |
