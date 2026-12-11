@@ -41,19 +41,22 @@ export interface SetterTools {
   unassigned: number[];
   /** *Add to nearest setter map* under the warning. */
   adopt: boolean;
+  /** *Distribute controls* (K19b): for a reader only with a setter map to look at; an editor always has the button (disabled, with why, without one). */
+  distribute: boolean;
 }
 
 /**
  * The tools of the *Setter maps* group (K11): null for none. Nothing is offered before `courseMap.list` has
  * answered (`rows` undefined, also after a failed read: *Regenerate* would then go out as *Generate*, without
- * its question). A reader gets the warning without its button, and nothing while no control is missing.
+ * its question). A reader gets the warning without its button and, with a setter map in the event, *Distribute
+ * controls* to look at the groups (K19b); nothing while the event has no setter map and no control is missing.
  */
 export function setterToolsOf(rows: readonly SetterSheetRow[] | undefined, canEdit: boolean): SetterTools | null {
   if (rows === undefined) return null;
   const sheets = setterSheetsOf(rows);
   const unassigned = sheets[0]?.setter?.unassigned ?? [];
-  if (!canEdit && unassigned.length === 0) return null;
-  return { count: sheets.length, generate: canEdit, unassigned, adopt: canEdit && unassigned.length > 0 };
+  if (!canEdit && unassigned.length === 0 && sheets.length === 0) return null;
+  return { count: sheets.length, generate: canEdit, unassigned, adopt: canEdit && unassigned.length > 0, distribute: canEdit || sheets.length > 0 };
 }
 
 /** Whether the Maps list shows its *Setter maps* group: with a setter map in it, or with tools to show above them. */
@@ -89,3 +92,76 @@ export function setterRowInputs(controls: readonly number[], info: ReadonlyMap<n
     return [{ id, code: c.code, kind, pt: c.pt }];
   });
 }
+
+// ─── Distributing controls between setter maps (K19b; docs/course-layout.md §8 "Distributing controls") ───
+
+/**
+ * The setter maps' colours in the distribute view, by setter number (the ninth takes the first's again). None is
+ * the overprint purple, the grey of a control in no setter map, or the black of the selection mark.
+ */
+export const SETTER_COLOURS = ["#2563eb", "#ea580c", "#16a34a", "#dc2626", "#0891b2", "#854d0e", "#65a30d", "#db2777"] as const;
+/** A control in no setter map: a dashed grey ring. */
+export const UNASSIGNED_COLOUR = "#64748b";
+
+export const setterColour = (index: number): string => SETTER_COLOURS[(Math.max(1, Math.round(index)) - 1) % SETTER_COLOURS.length];
+
+/** One of the event's setter maps as the distribute view shows it. */
+export interface SetterViewSheet {
+  seq: number;
+  /** The setter's number. */
+  index: number;
+  name: string;
+  colour: string;
+  /** Its group, public control ids as listed. */
+  controls: number[];
+}
+
+export interface SetterView {
+  /** The event's setter maps in setter order. */
+  sheets: SetterViewSheet[];
+  /** The setter map of a control (public id): the first in setter order that holds it. Absent: in none. */
+  of: ReadonlyMap<number, SetterViewSheet>;
+  /** The event's controls in no setter map (public ids), as the list reports them. */
+  unassigned: number[];
+}
+
+/** What the distribute view reads of `courseMap.list`: the event's setter maps with a colour each, and which map holds which control. */
+export function setterViewOf(rows: readonly SetterSheetRow[]): SetterView {
+  const sheets = setterSheetsOf(rows).map((r) => ({ seq: r.seq, index: r.setter!.index, name: r.name, colour: setterColour(r.setter!.index), controls: [...r.setter!.controls] }));
+  const of = new Map<number, SetterViewSheet>();
+  for (const s of sheets) for (const id of s.controls) if (!of.has(id)) of.set(id, s);
+  return { sheets, of, unassigned: [...(setterSheetsOf(rows)[0]?.setter?.unassigned ?? [])] };
+}
+
+/** Why *Move here* cannot be pressed: nothing is selected, or every selected control is in this map already. */
+export type MoveHereBlock = "none" | "allHere";
+
+/**
+ * *Move here* on a setter map's row for the selected controls: the controls it would send (those not in that
+ * map and no other already, in the order selected), or why it is disabled. The server would leave the others
+ * where they are too; the button says so before the press. A control that two setter maps hold (an old fault
+ * of stored groups) is sent also to one of its own maps: the move takes it out of the other.
+ */
+export function moveHereOf(view: SetterView, selected: readonly number[], sheet: number): { controls: number[] } | { blocked: MoveHereBlock } {
+  if (selected.length === 0) return { blocked: "none" };
+  const only = (id: number) => view.sheets.every((s) => (s.seq === sheet) === s.controls.includes(id));
+  const controls = selected.filter((id) => !only(id));
+  return controls.length === 0 ? { blocked: "allHere" } : { controls };
+}
+
+/**
+ * A click in the distribute view. On a control: it alone (again: nothing), or with Shift added to or taken out
+ * of the selection. On nothing (`null`): the selection is dropped, and kept with Shift, so a Shift-click that
+ * misses a control does not lose a long pick.
+ */
+export function toggledControls(selected: readonly string[], id: string | null, shift: boolean): string[] {
+  if (id === null) return shift ? [...selected] : [];
+  if (!shift) return selected.length === 1 && selected[0] === id ? [] : [id];
+  return selected.includes(id) ? selected.filter((x) => x !== id) : [...selected, id];
+}
+
+/**
+ * The radius of the setter number's disc on the screen, px: 8 at working zooms, smaller as the page is zoomed
+ * out (2.2 mm of the map), never under 5.5.
+ */
+export const setterBadgeRadiusPx = (pxPerMm: number): number => Math.max(5.5, Math.min(8, 2.2 * pxPerMm));

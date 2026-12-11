@@ -26,7 +26,7 @@
 
 import { useCallback, useEffect, useMemo, useRef, useState, type ReactNode } from "react";
 import { useTranslation } from "react-i18next";
-import { defaultMapAppearance, isFrozenMapRow, labelBoxSize, pageObjectInScope, paperKeyOf, validateCourseMap, type ClubTemplateItem, type CourseMapDocument, type CourseMapLayoutInput, type CourseMapObject, type PageObjectScope, type SharedPageObject } from "@oxygen/shared";
+import { defaultMapAppearance, inverseAssignments, isFrozenMapRow, labelBoxSize, pageObjectInScope, paperKeyOf, validateCourseMap, type ClubTemplateItem, type CourseMapDocument, type CourseMapLayoutInput, type CourseMapObject, type PageObjectScope, type SharedPageObject } from "@oxygen/shared";
 import { useQueryClient } from "@tanstack/react-query";
 import { getQueryKey } from "@trpc/react-query";
 import { trpc } from "../../../lib/trpc";
@@ -43,12 +43,14 @@ import { constrainDescription } from "../../../lib/map-layout-editor";
 import { useMediaQuery } from "../../../hooks/useMediaQuery";
 import { checkInbound, fetchIfIdle } from "../../../lib/editor/url";
 import { ALL_CONTROLS_KEY, canvasViewOf, entryOf, entryOfSheet, keptPick, mapsListOf, pickOf, shownEntryOf, type MapsCourse, type MapsEntry, type MapsGroup, type MapsPick } from "../../../lib/editor/maps-list";
-import { LAYOUT_KEYS, layoutBinding, type LayoutChange, type LayoutGesture, type LayoutSelection, type LayoutTarget, type LayoutTool, type PlaceKind } from "../layout/bindings";
+import { LAYOUT_KEYS, layoutBinding, type DistributeSite, type LayoutChange, type LayoutGesture, type LayoutSelection, type LayoutTarget, type LayoutTool, type PlaceKind } from "../layout/bindings";
 import { LayoutInspector } from "../layout/LayoutInspector";
 import { GraphicsSection, LayoutRail } from "../layout/LayoutRail";
 import { NoSheetActions, SheetActions, UseEventSizes } from "../layout/SheetActions";
 import { SetterControls, SetterHeader } from "../layout/SetterSection";
-import { setterSheetsOf, setterToolsOf, type SetterTools } from "../../../lib/editor/setter-maps";
+import { DistributeSection } from "../layout/DistributeSection";
+import { useRefresh } from "../layout/refresh";
+import { moveHereOf, setterSheetsOf, setterToolsOf, setterViewOf, type SetterTools } from "../../../lib/editor/setter-maps";
 import { useTemplateLoad } from "../layout/useTemplateLoad";
 import { useTemplateEdit } from "../layout/useTemplateEdit";
 import { useCapabilities } from "../../../context/CapabilitiesContext";
@@ -113,7 +115,7 @@ export interface LayoutMode {
   /** The Maps list (K1): its groups, the shown entry (null with nothing shown), a pick. */
   maps: { groups: readonly MapsGroup[]; shown: MapsEntry | null; /** The lists have answered and nothing is waiting to be picked. */ ready: boolean; pick: (entry: MapsEntry) => void };
   /** The Maps list's Setter maps group (K11, §8 "In the Maps list"): what goes under its heading and under the shown setter map's entry. */
-  setterParts: { tools: SetterTools | null; header: ReactNode; controls: ReactNode };
+  setterParts: { tools: SetterTools | null; header: ReactNode; controls: ReactNode; /** The setter maps' colours by sheet while the distribute view is on (K19b), else null. */ swatches: ReadonlyMap<number, string> | null };
   /** Show *All controls* (an old `mode=layout&view=all` link; Layout entered from view All). */
   pickAllControls: () => void;
   /** Whether the shown map prints a course (`canvasViewOf`, K2): "all" for All controls and every setter map. */
@@ -1032,11 +1034,45 @@ export function useLayoutMode(a: LayoutModeArgs): LayoutMode {
    */
   // Layout mode's own canvas reports what it drew (`MapViewer.onCourseInfo`): where each control and its number are,
   // and the em its numbers are set in.
-  const [canvas, setCanvas] = useState<{ sites: DrawnSites; em: number } | null>(null);
+  const [canvas, setCanvas] = useState<{ sites: DrawnSites; em: number; circleMm: number } | null>(null);
   const onCourseInfo = useCallback<NonNullable<MapViewerEditorProps["onCourseInfo"]>>((info) => {
-    setCanvas(info?.derivation ? { sites: info.derivation.sites, em: info.metrics?.numberEmMm ?? 0 } : null);
+    setCanvas(info?.derivation ? { sites: info.derivation.sites, em: info.metrics?.numberEmMm ?? 0, circleMm: info.metrics?.circleRadiusMm ?? 0 } : null);
   }, []);
-  const takesNumbers = !!data && numbersSheet(data) && canEdit && !frozen && !previewing;
+  // ─── Distributing controls between setter maps (K19b, §8 "Distributing controls") ───
+  /**
+   * The view: on All controls, every control ringed in its setter map's colour. Page state, off at first and
+   * never in the URL; it goes off when another map is shown and when Layout mode is left. While it is on a number is not dragged: a click on
+   * a control's number picks the control.
+   */
+  const [distributing, setDistributing] = useState(false);
+  if (distributing && (!a.enabled || (shownEntry && shownEntry.kind !== "all-controls"))) setDistributing(false);
+  const distributeOn = distributing && data?.sheet?.kind === "all_controls" && !frozen && !previewing;
+  const setterView = useMemo(() => setterViewOf(sheets.data ?? []), [sheets.data]);
+  const distributeSites = useMemo<DistributeSite[] | null>(() => {
+    if (!distributeOn || !canvas) return null;
+    // A little outside the control's own circle, whatever the site draws (a start's triangle, a finish's rings).
+    const rMm = (canvas.circleMm || 3) * 1.45;
+    return canvas.sites.map((s) => {
+      const of = setterView.of.get(Number(s.id));
+      const box = s.label ? labelBoxSize(s.label.text, canvas.em) : null;
+      return {
+        id: s.id, x: s.x, y: s.y, rMm,
+        badge: s.label && box ? { x: s.label.x + box.w / 2, y: s.label.y } : { x: s.x + rMm, y: s.y },
+        setter: of ? { index: of.index, colour: of.colour } : null,
+      };
+    });
+  }, [distributeOn, canvas, setterView]);
+  // Picked controls are the view's: gone with it, and a control the canvas no longer draws is no longer picked.
+  if (selection?.kind === "controls") {
+    if (!distributeOn) setSelection(null);
+    else if (distributeSites) {
+      const drawn = selection.ids.filter((id) => distributeSites.some((x) => x.id === id));
+      if (drawn.length !== selection.ids.length) setSelection(drawn.length > 0 ? { kind: "controls", ids: drawn } : null);
+    }
+  }
+  const pickedControls = useMemo(() => (selection?.kind === "controls" ? selection.ids.map(Number) : []), [selection]);
+
+  const takesNumbers = !!data && numbersSheet(data) && canEdit && !frozen && !previewing && !distributeOn;
   const numbers = useMemo(() => {
     if (!takesNumbers || !canvas) return null;
     return new Map(canvas.sites.flatMap((s) => (s.label
@@ -1062,6 +1098,7 @@ export function useLayoutMode(a: LayoutModeArgs): LayoutMode {
       geometry, editable: objects, shared: sharedDrawn, description: snap.layout.description, block, centre: snap.centre,
       selection, tool, snapping, gesture, aspectLock, cropMode, onCropMode: setCropMode, paperLine, readOnly: frozen || previewing,
       numbers: numberAt,
+      distribute: distributeSites ? { sites: distributeSites, select: canEdit } : undefined,
       onPreview: (c) => {
         setSharedDraft(c?.shared ?? null);
         setDraft(c && !c.shared && stored ? apply(stored, c) : null);
@@ -1078,7 +1115,7 @@ export function useLayoutMode(a: LayoutModeArgs): LayoutMode {
         onCancel: () => setTool({ kind: "select" }),
       } : undefined,
     });
-  }, [a.enabled, geometry, snap, objects, sharedDrawn, block, selection, tool, snapping, aspectLock, cropMode, setCropMode, stored, apply, change, place, drawHover, finishPath, focusedVertex, onVertexFocus, paperLine, frozen, previewing, numberAt]);
+  }, [a.enabled, geometry, snap, objects, sharedDrawn, block, selection, tool, snapping, aspectLock, cropMode, setCropMode, stored, apply, change, place, drawHover, finishPath, focusedVertex, onVertexFocus, paperLine, frozen, previewing, numberAt, distributeSites, canEdit]);
 
   const sharedBodies = useMemo(() => sharedDrawn.map((r) => r.object), [sharedDrawn]);
   const layoutRequest = useMemo(() => (a.enabled && data && snap && geometry ? layoutRequestOf(data, snap, geometry, sharedBodies) : null), [a.enabled, data, snap, geometry, sharedBodies]);
@@ -1123,6 +1160,8 @@ export function useLayoutMode(a: LayoutModeArgs): LayoutMode {
     else if (selection?.kind === "description") change({ description: { ...stored.layout.description, visible: false } });
     // A number is not deleted (K12): it stays selected, and *Reset position* puts it back.
     else if (selection?.kind === "number") return;
+    // Nor are picked controls (K19b): Delete is not a way to take a control out of the event.
+    else if (selection?.kind === "controls") return;
     setSelection(null);
   }, [stored, selection, sharedStored, removeShared, change]);
 
@@ -1190,6 +1229,8 @@ export function useLayoutMode(a: LayoutModeArgs): LayoutMode {
       if (cropMode) { setCropMode(null); return true; }
       if (tool.kind !== "select") { setTool({ kind: "select" }); return true; }
       if (selection) { setSelection(null); return true; }
+      // Then the distribute view itself (K19b).
+      if (distributing) { setDistributing(false); return true; }
       return false;
     }
     // An old class row (K14), and a page that previews a template (K9a): no tool, selection, delete or paste; `F` still fits the page.
@@ -1255,7 +1296,7 @@ export function useLayoutMode(a: LayoutModeArgs): LayoutMode {
       return true;
     }
     return false;
-  }, [tool, selection, cropMode, setCropMode, deleteSelected, objects, sharedDrawn, fit, onTool, geometry, finishPath, selectedPath, focusedVertex, updateObject, a.nameId, canEdit, selectedObject, duplicateObject, pasteObject, frozen, previewing, templateEscape, templateTakesTab]);
+  }, [tool, selection, cropMode, setCropMode, deleteSelected, objects, sharedDrawn, fit, onTool, geometry, finishPath, selectedPath, focusedVertex, updateObject, a.nameId, canEdit, selectedObject, duplicateObject, pasteObject, frozen, previewing, templateEscape, templateTakesTab, distributing, setDistributing]);
 
   // ─── Validation (validate.ts, unchanged codes) ───────────
   const issues = useMemo(() => {
@@ -1339,17 +1380,61 @@ export function useLayoutMode(a: LayoutModeArgs): LayoutMode {
   const [setterControlsOpen, setSetterControlsOpen] = useState(false);
   const setterHeld = templates.open || moving;
   const shownSetter = shownEntry?.kind === "setter" && !shownEntry.frozen && shownEntry.sheet !== null && eventSetters.some((r) => r.seq === shownEntry.sheet) ? shownEntry.sheet : null;
+  // *Distribute controls* (K19b): the press shows All controls with the view on, a second press turns it off.
+  const hasAllControls = (sheets.data ?? []).some((r) => r.kind === "all_controls");
+  const toggleDistribute = useCallback(() => {
+    if (!distributing) pickAllControls();
+    setDistributing(!distributing);
+  }, [distributing, setDistributing, pickAllControls]);
+  const swatches = useMemo(() => new Map(setterView.sheets.map((x) => [x.seq, x.colour])), [setterView]);
+  const refreshSheets = useRefresh();
+  const [assigning, setAssigning] = useState(false);
+  /** *Move here*: the picked controls to that setter map, one write, one undo entry built from what the server moved. */
+  const moveHere = useCallback(async (sheet: number) => {
+    const sel = selectionRef.current;
+    const plan = moveHereOf(setterView, sel?.kind === "controls" ? sel.ids.map(Number) : [], sheet);
+    if ("blocked" in plan) return;
+    const send = async (moves: Array<{ sheet: number | null; controls: number[] }>) => {
+      const r = await client.layout.assignToSetters.mutate({ moves });
+      writes.adoptOwn("sheet", r.sheets);
+      await refreshSheets();
+      return r;
+    };
+    // What the last run of the move changed, as the server answered it: the undo turns that round, so an undo
+    // after a redo puts back what the redo found (a control may have been moved by a step without an undo
+    // entry in between, *Add to nearest setter map* for one).
+    let last: Array<{ control: number; from: number | null; to: number | null }> = [];
+    const redo = async () => {
+      const r = await send([{ sheet, controls: plan.controls }]);
+      last = r.moved.map((m) => ({ control: m.controlId, from: m.from, to: m.to }));
+      return r;
+    };
+    const undo = async () => {
+      const back = inverseAssignments(last);
+      if (back.length > 0) await send(back);
+    };
+    setAssigning(true);
+    try {
+      const r = await run(redo);
+      // A move of which the server made nothing records no undo entry.
+      if (r && r.moved.length > 0) record(undo, redo);
+    } finally {
+      setAssigning(false);
+    }
+  }, [setterView, client, writes, refreshSheets, run, record]);
   // Nothing before the list has answered (not `listReady`, which a failed read also sets: Regenerate would go out as Generate).
   const setterTools = a.courseReady ? setterToolsOf(sheets.data, canEdit) : null;
   const setterParts = {
     tools: setterTools,
     header: setterTools
-      ? <SetterHeader tools={setterTools} disabled={setterHeld} writes={writes} run={run} onOpen={open} />
+      ? <SetterHeader tools={setterTools} disabled={setterHeld} writes={writes} run={run} onOpen={open}
+          distribute={{ on: distributing, blocked: eventSetters.length === 0 ? "noMaps" : hasAllControls ? null : "noAll", onToggle: toggleDistribute }} />
       : null,
     controls: shownSetter !== null
       ? <SetterControls rows={sheets.data ?? []} sheet={shownSetter} open={setterControlsOpen} onToggle={() => setSetterControlsOpen((v) => !v)}
           canEdit={canEdit} disabled={setterHeld} writes={writes} run={run} record={record} />
       : null,
+    swatches: distributeOn ? swatches : null,
   };
 
   // ─── A club template's edit session (K10b) ───
@@ -1421,6 +1506,10 @@ export function useLayoutMode(a: LayoutModeArgs): LayoutMode {
           canEdit={canEdit} versions={versions} writes={writes} client={client} run={run} record={record} onOpen={open} />
       ) : null}
       ownSizesAction={data?.sheet && canEdit && !frozen ? <UseEventSizes sheet={data.sheet} writes={writes} client={client} run={run} /> : null}
+      distribute={distributeOn
+        ? <DistributeSection view={setterView} selected={pickedControls} canEdit={canEdit} held={setterHeld || assigning} onMove={(sheet) => void moveHere(sheet)} />
+        : null}
+      controls={pickedControls.length}
       template={templates.section}
       gallery={templates.gallery}
       preview={templates.previewed?.ref ?? null}

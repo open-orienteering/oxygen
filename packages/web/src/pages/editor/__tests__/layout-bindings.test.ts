@@ -3,7 +3,8 @@ import type { CourseMapObject } from "@oxygen/shared";
 import type { ToolPointer } from "../../../components/MapViewer";
 import { sheetWindow, toView, upOf, type SheetGeometry } from "../../../lib/editor/layout";
 import { rotationAt } from "../../../lib/editor/transform-gestures";
-import { LAYOUT_KEYS, layoutBinding, type LayoutBindingContext, type LayoutGesture } from "../layout/bindings";
+import { LAYOUT_KEYS, SELECTED_CONTROL_COLOUR, distributeShapes, layoutBinding, type DistributeSite, type LayoutBindingContext, type LayoutGesture } from "../layout/bindings";
+import { UNASSIGNED_COLOUR } from "../../../lib/editor/setter-maps";
 import type { GestureRef } from "../tools/bindings";
 import type { PolygonState } from "../tools/polygon";
 
@@ -676,5 +677,97 @@ describe("moved numbers (K12, docs/course-layout.md §8 \"Moved numbers\")", () 
     expect(handle(ctx({ numbers, selection: { kind: "number", id: "99" } }))).toEqual([]);
     expect(handle(ctx({ numbers }))).toEqual([]);
     expect(handle(ctx({ selection: { kind: "number", id: "31" } }))).toEqual([]);
+  });
+});
+
+describe("the distribute view (K19b, docs/course-layout.md §8 \"Distributing controls\")", () => {
+  // 31 and 32 in setter map 1 (blue), 41 in map 2, 50 in none; paper mm as the canvas drew them.
+  const sites: DistributeSite[] = [
+    { id: "31", x: 10, y: 20, rMm: 4, badge: { x: 16, y: 23 }, setter: { index: 1, colour: "#2563eb" } },
+    { id: "32", x: 30, y: 20, rMm: 4, badge: { x: 36, y: 23 }, setter: { index: 1, colour: "#2563eb" } },
+    { id: "41", x: 50, y: 20, rMm: 4, badge: { x: 56, y: 23 }, setter: { index: 2, colour: "#ea580c" } },
+    { id: "50", x: 70, y: 20, rMm: 4, badge: { x: 74, y: 20 }, setter: null },
+  ];
+  const click = (id: string | null, kind: "site" | "number" = "site", shift = false): ToolPointer =>
+    ({ pt: { x: 0, y: 0 }, target: id === null ? null : { kind, id }, shift, mmPerPx: 0.1 });
+  const shapesOf = (b: ReturnType<typeof layoutBinding>, testId: string) => (b.shapes ?? []).filter((s) => "testId" in s && s.testId === testId);
+  /** A ring or a number disc as the assertions read it. */
+  const as_ = (s: unknown) => s as { data: { id: string; setter: string }; color: string; dashed?: boolean; text: string; x: number; y: number; rMm: number };
+
+  it("off: no ring is drawn, and a click on a control selects the frame or nothing as before", () => {
+    const c = ctx();
+    const b = layoutBinding(c);
+    expect(shapesOf(b, "editor-layout-setter-ring")).toEqual([]);
+    b.onClick!({ ...at(105, 148.5), target: { kind: "site", id: "31" } });
+    expect(c.onSelect).toHaveBeenCalledWith({ kind: "frame" });
+  });
+
+  it("draws a ring and a number disc per control in its setter map's colour; a control in none a dashed grey ring and a dash", () => {
+    const b = layoutBinding(ctx({ distribute: { sites, select: true } }));
+    expect(distributeShapes(sites, [])).toEqual(b.shapes!.filter((s) => "testId" in s && /setter-(ring|number)|control-selected/.test(s.testId ?? "")));
+    const rings = shapesOf(b, "editor-layout-setter-ring");
+    expect(rings.map((s) => [as_(s).data, as_(s).color, !!as_(s).dashed])).toEqual([
+      [{ id: "31", setter: "1" }, "#2563eb", false], [{ id: "32", setter: "1" }, "#2563eb", false],
+      [{ id: "41", setter: "2" }, "#ea580c", false], [{ id: "50", setter: "" }, UNASSIGNED_COLOUR, true],
+    ]);
+    expect(rings[0]).toMatchObject({ kind: "circle", x: 10, y: 20, rMm: 4, widthPx: 3 });
+    expect(shapesOf(b, "editor-layout-setter-number").map((s) => [as_(s).text, as_(s).x, as_(s).y, as_(s).color])).toEqual([
+      ["1", 16, 23, "#2563eb"], ["1", 36, 23, "#2563eb"], ["2", 56, 23, "#ea580c"], ["–", 74, 20, UNASSIGNED_COLOUR],
+    ]);
+    expect(shapesOf(b, "editor-layout-control-selected")).toEqual([]);
+  });
+
+  it("the picked controls wear a black ring outside their own", () => {
+    const b = layoutBinding(ctx({ distribute: { sites, select: true }, selection: { kind: "controls", ids: ["41", "31"] } }));
+    expect(shapesOf(b, "editor-layout-control-selected").map((s) => [as_(s).data.id, as_(s).rMm > 4, as_(s).color])).toEqual([
+      ["31", true, SELECTED_CONTROL_COLOUR], ["41", true, SELECTED_CONTROL_COLOUR],
+    ]);
+  });
+
+  it("a click picks the control alone, by its circle or its number; Shift adds one and takes one out; a click on nothing drops them and does not select the frame", () => {
+    const c = ctx({ distribute: { sites, select: true } });
+    layoutBinding(c).onClick!(click("31"));
+    expect(c.onSelect).toHaveBeenLastCalledWith({ kind: "controls", ids: ["31"] });
+    layoutBinding({ ...c, selection: { kind: "controls", ids: ["31"] } }).onClick!(click("41", "number", true));
+    expect(c.onSelect).toHaveBeenLastCalledWith({ kind: "controls", ids: ["31", "41"] });
+    layoutBinding({ ...c, selection: { kind: "controls", ids: ["31", "41"] } }).onClick!(click("31", "site", true));
+    expect(c.onSelect).toHaveBeenLastCalledWith({ kind: "controls", ids: ["41"] });
+    layoutBinding({ ...c, selection: { kind: "controls", ids: ["31", "41"] } }).onClick!(click("32"));
+    expect(c.onSelect).toHaveBeenLastCalledWith({ kind: "controls", ids: ["32"] });
+    // On nothing, inside the frame: no frame selection in this view.
+    layoutBinding({ ...c, selection: { kind: "controls", ids: ["31"] } }).onClick!({ ...at(105, 148.5) });
+    expect(c.onSelect).toHaveBeenLastCalledWith(null);
+    // A Shift-click on nothing keeps the picked controls (a miss does not lose a long pick).
+    layoutBinding({ ...c, selection: { kind: "controls", ids: ["31", "41"] } }).onClick!({ ...at(105, 148.5), shift: true });
+    expect(c.onSelect).toHaveBeenLastCalledWith({ kind: "controls", ids: ["31", "41"] });
+    // A site the view does not ring (not drawn as one of the event's controls) picks nothing.
+    layoutBinding(c).onClick!(click("999"));
+    expect(c.onSelect).toHaveBeenLastCalledWith(null);
+  });
+
+  it("a press on a control takes no gesture (a drag from it pans); a reader's click picks nothing", () => {
+    const c = ctx({ distribute: { sites, select: true } });
+    expect(layoutBinding(c).onPointerDown!(click("31"))).toBe(false);
+    expect(layoutBinding(c).onPointerDown!(click("31", "number"))).toBe(false);
+    expect(c.gesture.current).toBeNull();
+    const reader = ctx({ distribute: { sites, select: false } });
+    layoutBinding(reader).onClick!(click("31"));
+    expect(reader.onSelect).toHaveBeenLastCalledWith(null);
+    expect(shapesOf(layoutBinding(reader), "editor-layout-setter-ring")).toHaveLength(4);
+  });
+
+  it("no number is pressed while the view is on, even when the binding can move numbers: the press is left for the click, which picks the control", () => {
+    const numbers = () => ({ site: { x: 10, y: 20 }, label: { x: 14, y: 23 }, size: { w: 6, h: 4 } });
+    // The lookup alone: a press on a number takes the drag (K12b).
+    const moving = ctx({ numbers });
+    expect(layoutBinding(moving).onPointerDown!(click("31", "number"))).toBe(true);
+    expect(moving.gesture.current).toMatchObject({ kind: "number", id: "31" });
+    // With the view on the same press is not taken, and nothing is selected by it.
+    const c = ctx({ numbers, distribute: { sites, select: true } });
+    expect(layoutBinding(c).onPointerDown!(click("31", "number"))).toBe(false);
+    expect(c.gesture.current).toBeNull();
+    expect(c.onSelect).not.toHaveBeenCalled();
+    layoutBinding(c).onClick!(click("31", "number"));
+    expect(c.onSelect).toHaveBeenLastCalledWith({ kind: "controls", ids: ["31"] });
   });
 });

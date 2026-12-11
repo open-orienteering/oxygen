@@ -365,7 +365,8 @@ was written by nobody else since. A write that sends no token
 links from the book's token as it is sent. Procedures that write other
 rows and answer their tokens are linked the same way (`adoptOwn`): a
 `control.update` kind change answers the courses it re-mirrored
-(`courses`), `layout.moveToSetter` / `adoptToSetters` their sheets.
+(`courses`), `layout.moveToSetter` / `adoptToSetters` /
+`assignToSetters` (K19b's *Move here*) their sheets.
 `layout.loadTemplate` onto a map (course-layout.md §9 "In Layout
 mode") sends the named map's token and answers every map it wrote: the
 named map links from the token sent, each other part from the book's,
@@ -738,7 +739,9 @@ tool takes the pointer-down itself, as the area tool does, §6.4). A
 `ToolPointer` carries `shift`, `alt` (mouse only; touch never), the
 shared hit test's `target` under the pointer (§5; Layout mode's binding
 reads a `number` target for its number drag on All controls and a
-setter map, K12b, `course-layout.md` §8 "Moved numbers") and the
+setter map, K12b, `course-layout.md` §8 "Moved numbers", and a `site`
+or `number` target for a click that picks a control in the distribute
+view, K19b, §8 "Distributing controls") and the
 zoom's mm per px; `onPointerDrag` gets the keys held now (`{ shift, alt
 }`), so Shift and Alt act live during a drag; Alt held at the area
 tool's press places a corner (§6.4, F18). `onPointerDrag` returns the

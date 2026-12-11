@@ -611,12 +611,15 @@ white-out outside, see §3),
 then the shared ones, the order of *On this page*), `Delete` the
 selected path's focused vertex (§3), else the selected object (a shared
 one on every map that draws it, §3 "In Layout mode"; or hides
-the block; nothing on a selected number, §8 "Moved numbers"), `Enter` closes the polygon being drawn (from three vertices),
+the block; nothing on a selected number, §8 "Moved numbers", and nothing
+on the picked controls of the distribute view, §8 "Distributing
+controls"), `Enter` closes the polygon being drawn (from three vertices),
 `Escape` first cancels a mouse drag in flight — a move, resize, align
 map, vertex, rotate, crop or number drag ends with nothing written and its
 preview dropped (the viewer's rule, `course-editor.md` §3, F24; user
 2026-11-11) — then leaves crop mode (J9), then drops the tool (a polygon being drawn is discarded), then the
-selection; `Ctrl+Z` / `Ctrl+Y` undo / redo; `Ctrl+D` duplicates the
+selection, then turns the distribute view off when it is on (K19b, §8
+"Distributing controls"); `Ctrl+Z` / `Ctrl+Y` undo / redo; `Ctrl+D` duplicates the
 selected object 3 mm right and down on the page with a new id, `Ctrl+C` /
 `Ctrl+X` copy / cut it, `Ctrl+V` pastes the clipboard's page object with
 its bounds' centre on the pointer (else the view's centre), kept on the
@@ -632,7 +635,8 @@ page object give the shown map an own copy, and cut also deletes the
 shared object (§3 "In Layout mode").
 
 **Inspector** (`layout/LayoutInspector.tsx`; K3, K7a, K9a). The panel
-has five sections, in this order, each an `InspectorSection` that
+has five sections, in this order (and a sixth before them while the
+distribute view is on, K19b, below the table), each an `InspectorSection` that
 collapses (the *Template* section of before K7a, with the template's
 key and the old club templates nested in it, went with the template
 view; since K9a a section of that name loads a template of the club's
@@ -643,7 +647,7 @@ library, §9 "In Layout mode"):
 | **Paper** | `editor-layout-sheet` (kept from before K3; `editor-layout-paper` is the paper's shape on the canvas) | the paper and orientation read in the header; `editor-layout-scope` (`data-scope="sheet"`, `data-sheet`, `data-section`, `data-own`: whether the map stores its layout, "An older map" above); the map's name and actions (`editor-layout-sheet-actions`: name, *Add a second layout*, *Recalculate*, *Delete*, §6); the page's own fields (K7a, "The map owns its layout" above): `editor-layout-paper-size`, `editor-layout-orientation`, `editor-layout-print-scale`, `editor-layout-margin`; *Show names* on an event's setter map (`editor-layout-control-names`, §8); the shared objects left on another paper (`editor-layout-other-paper`) and, for the ones no map draws there, *Move n objects to this paper* (`editor-layout-move-shared`, K7c). No size fields since K13 (§10): *Own overprint sizes: circle n %, line n %, number n %* (`editor-layout-own-sizes`) when the map keeps sizes of its own, with *Use the event's sizes* under it (`editor-layout-use-event-sizes`, K7c), and in Paper's info a link to the event's setting (`editor-layout-overprint-link`), a paragraph on a map's own sizes only when it has them (`editor-layout-own-sizes-info`) and one on the objects of another paper only when the count shows (`editor-layout-other-paper-info`). Without a map: `editor-layout-no-sheet` (or `editor-layout-loading`), and none of the other four |
 | **Template** | `editor-layout-template` (K9a, K9b) | *Load template…* (`editor-layout-load-template`), which opens the gallery in the panel (§9 "In Layout mode"), and after a load what it did (`editor-layout-template-result`); *Save as template…* (`editor-layout-save-template`), its name field in the section and after a save what was stored (`editor-layout-template-saved`). Only on a map with a layout, for a user who may edit; never on an old class row |
 | **Control description** | `editor-layout-block` | shown on the page or not (`editor-layout-description-visible`), the cell size (`editor-layout-cell-size`); its place is dragged on the page |
-| **Selection** | `editor-layout-selection-panel` | `editor-layout-selected` (`data-kind`, `data-object-id`; for a shared page object `data-kind="shared"` and `data-shared`, its row): *Map frame* or *Control description* named, or the object's properties (text, size, align, colour; fill mode, line colour, width), its style fields (`editor-layout-style-*`, J8, §3 "Style fields"), the transform buttons and *Delete*. A page object on a map that can share has *Drawn with* (`editor-layout-drawn-with`, K6b, §3 "Drawn with"). A shared page object (K6a) has the same fields, the line *Drawn on n of m maps* (`editor-layout-drawn-on`, `data-drawn`, `data-total`; the maps on another paper named in `editor-layout-drawn-on-skipped`) and *Delete on all maps*. A selected number of All controls or a setter map (`data-kind="number"`, K12b, §8 "Moved numbers") is named (`editor-layout-number-name`) and has *Reset position* (`editor-layout-number-reset`) |
+| **Selection** | `editor-layout-selection-panel` | `editor-layout-selected` (`data-kind`, `data-object-id`; for a shared page object `data-kind="shared"` and `data-shared`, its row): *Map frame* or *Control description* named, or the object's properties (text, size, align, colour; fill mode, line colour, width), its style fields (`editor-layout-style-*`, J8, §3 "Style fields"), the transform buttons and *Delete*. A page object on a map that can share has *Drawn with* (`editor-layout-drawn-with`, K6b, §3 "Drawn with"). A shared page object (K6a) has the same fields, the line *Drawn on n of m maps* (`editor-layout-drawn-on`, `data-drawn`, `data-total`; the maps on another paper named in `editor-layout-drawn-on-skipped`) and *Delete on all maps*. A selected number of All controls or a setter map (`data-kind="number"`, K12b, §8 "Moved numbers") is named (`editor-layout-number-name`) and has *Reset position* (`editor-layout-number-reset`). The picked controls of the distribute view (`data-kind="controls"`, `data-count`; K19b, §8 "Distributing controls") are a line *n controls* and nothing else |
 | **On this page** | `editor-layout-objects` | the map's objects (`editor-layout-object-row`), every one selectable (none is locked, K7a), then the shared page objects the map draws (the same row with `data-shared`, marked *shared*; K6a), and the validation issues (`editor-layout-issues`, `editor-layout-issue`, `validate.ts`'s codes, computed live from the snapshot and the shared objects) |
 
 A hidden `editor-layout-state` mirrors the snapshot for tests
@@ -654,9 +658,15 @@ A hidden `editor-layout-state` mirrors the snapshot for tests
 order, `data-preview`, the key of the template the page previews, K9a,
 and `data-preview-target`, where it would go, K9b).
 
-There is no sixth section since K11: *Setter maps* (`editor-layout-setter`
-until then) is the Maps list's group (§8 "In the Maps list"). While the template gallery is open it stands in the
-place of all five (§9 "In Layout mode"). The *Classes* section (a class's print scale and
+The *Setter maps* section of before K11 (`editor-layout-setter`) is the
+Maps list's group (§8 "In the Maps list"). Since K19b a sixth section
+of that title, `editor-layout-distribute`, is in the panel only while
+the distribute view is on (§8 "Distributing controls"): it is rendered
+before Paper, so it is the panel's first section unless the graphics
+library (`I` armed) or a template's edit session stands above the
+panel, which keep their place. While the template gallery is open it
+stands in the place of all six (§9 "In Layout mode"); the rings stay
+on the map until a template is previewed. The *Classes* section (a class's print scale and
 template) went with class overrides in K14 (§6).
 
 **An old class row** (K14, §6 "Old class rows") is shown and not
@@ -837,7 +847,8 @@ object's ends and a text's corners resize (`resizeMapObject` with the
 printable clamps; a turned text's drag is taken into its own frame and,
 as a turned box's, not clamped), a rectangle's or image's corners resize as
 "Transform handles" below; the block moves by its own drag. A click on nothing inside the frame selects the frame; elsewhere
-it deselects.
+it deselects (not while the distribute view is on, §8 "Distributing
+controls": there a click on nothing only drops the picked controls).
 
 **Style fields** (J8; `layout/model.ts` `styleShowOf`, `styleChangeOf`):
 the inspector reuses Course mode's style fields (`StyleFields`,
@@ -2145,7 +2156,9 @@ can sit where the setter put it, per map: the same control may be moved
 on *Setter 2* and not on *All controls*. (A course's own map takes its
 numbers from the course, `course-layer.md` §3.5; nothing here changes
 that.) What is stored, drawn and printed is K12a; the drag in Layout
-mode is K12b ("In Layout mode" below).
+mode is K12b ("In Layout mode" below). While the distribute view is on
+(K19b, "Distributing controls" below) no number is dragged on All
+controls: a click on a number picks its control there.
 
 - *Stored*: `course_maps.props.labelOffsets`, a record from the
   control's uuid to `{ dx, dy }`, the number's centre relative to the
@@ -2353,9 +2366,94 @@ ids) that join it; `sheet: null` is *no setter map*. No screen offers
   row is. The All controls map stores no group, so its print job is the
   same before and after.
 
-No screen sends it yet: the view that does (Layout mode on the All
-controls map, each control ringed in its setter map's colour with the
-setter number, click selection and *Move here*) is K19b's, in Pending.
+**Distributing controls** (K19b; `pages/editor/layout/DistributeSection.tsx`,
+`layout/bindings.ts` `distributeShapes`, `lib/editor/setter-maps.ts`).
+The screen for `assignToSetters`: on the *All controls* map every
+control shows which setter map holds it, controls are picked on the map
+and sent to a setter map. **Where, how a control shows its map, and
+what happens to the windows are the user's three picks of 2026-12-11**
+(decision log, "K19: …"): Layout mode on the All controls map; a
+"Colour ring and setter number"; the windows "Stay, and offer
+Recalculate". Everything else below is the plan's or the row's own.
+
+- **The view.** *Distribute controls* (`editor-layout-setter-distribute`,
+  `aria-pressed`; a working name, the user left naming for later) is in
+  the Maps list's *Setter maps* group, under *Generate*. Pressed, it shows
+  the *All controls* map with the view on; pressed again, or Escape with
+  nothing selected, turns it off, and so do any other map picked in
+  the list and leaving Layout mode. The view is page state: off at
+  first, never in the URL. For who may edit the button is always in
+  place, disabled with its reason as its title while the event has no
+  setter map ("Generate setter maps first") or no All controls map
+  ("Create the All controls map first"). While the setter tools are
+  held (the template gallery, a share in flight) it is disabled as the
+  group's other buttons are, without a reason of its own: its title
+  then says what it does. A reader has it once the
+  event has a setter map (`setterToolsOf` `distribute`), to look at the
+  groups.
+- **On the map** (UI layer only: nothing of it is printed, stored or
+  part of the print job). Every control the canvas drew
+  (`MapViewer.onCourseInfo`) has a **ring** in its setter map's colour,
+  lightly filled, a little outside its own circle
+  (`editor-layout-setter-ring`, `data-id`, `data-setter`), and the
+  **setter number** on a disc of that colour at the right end of the
+  control's code (`editor-layout-setter-number`, `data-text`; the code
+  stays where it prints). A control in no setter map has a dashed grey
+  ring and a dash. Eight fixed colours by setter number
+  (`SETTER_COLOURS`; the ninth map takes the first's again, and the
+  number tells them apart), none of them the overprint purple. While the
+  view is on, each setter map's entry in the Maps list carries its
+  colour (`editor-maps-entry-swatch`). The disc's radius is 8 px at
+  working zooms, 2.2 mm of the map when the page is zoomed out, and
+  never under 5.5 px (`setterBadgeRadiusPx`).
+- **Picking.** A click on a control, on its circle or on its number,
+  picks it alone (again: nothing); Shift-click adds one or takes one
+  out; a click on nothing, and Escape, drop the picked controls, and a
+  Shift-click on nothing keeps them (a miss does not lose a long pick).
+  `Tab` moves the selection to a page object as always, which drops
+  them too. A picked control wears a black ring outside its own
+  (`editor-layout-control-selected`). The selection is
+  `{ kind: "controls", ids }` (`editor-layout-selected`
+  `data-kind="controls"`, `data-count`; the Selection section says "n
+  controls"). A press on a control starts no drag, so a drag from one
+  pans. While the view is on **no number is dragged** ("Moved numbers"
+  above): a click on a number means its control here, and the binding
+  takes no press on a number while it is given the view. A click on
+  nothing does not select the frame, so a stray click cannot arm *align
+  map*. Delete does nothing to picked controls. A reader's click picks
+  nothing. Page objects and the block are pressed as always.
+- **The panel section** *Setter maps* (`editor-layout-distribute`),
+  before Paper while the view is on (so first in the panel, but under
+  the graphics library while `I` is armed and under a template's edit
+  session, §2 "Inspector"): a row per setter map of the
+  event (`editor-layout-distribute-row`, `data-sheet`, `data-setter`,
+  `data-count`: its colour, its name, how many controls it holds) with
+  **Move here** (`editor-layout-distribute-assign`), and a line for the
+  controls in no setter map (`editor-layout-distribute-unassigned`,
+  `data-count`). The button is always in place, disabled with the
+  reason as its title: nothing is picked, or every picked control is in
+  that map and in no other already (`moveHereOf`; a control that two
+  setter maps hold, an old fault of stored groups, can be sent to
+  either, and the move takes it out of the other). A reader sees the
+  rows without buttons. The section's explanation is behind its info button.
+- **Move here** sends the picked controls that are not in that map
+  alone already in **one** `layout.assignToSetters`, adopts the
+  versions it answers (`adoptOwn`), reads the list again, and records
+  **one undo entry** built from the answer's `moved`
+  (`inverseAssignments`): undo sends every control back to where it was
+  (to no setter map for one that was in none), redo sends the same move
+  again. The undo is rebuilt from **the last answer**, the redo's when
+  there was one: a control that a step without an undo entry moved
+  between an undo and a redo (*Add to nearest setter map*) goes back to
+  where the redo found it. A control that two setter maps held goes
+  back to the first of them only (K19a, "Assign to setter maps"). A
+  move the server made nothing of (every control skipped) records
+  nothing. The controls
+  stay picked after the move. The setter maps' windows stay; the
+  section's info names *Recalculate* (the offer on the row of a map
+  that no longer fits is K19c's).
+- **Kept as they were**: *Move to next setter* in the shown setter
+  map's list, *Add to nearest setter map*, *Generate* / *Regenerate*.
 
 **Controls added after generation** (CRS-002, review D5: no silent
 auto-assign). `layout.setterMaps` writes the groups once; a control
@@ -2500,7 +2598,11 @@ its count (`editor-layout-setter-count`) and its empty line are gone.
   nothing before `courseMap.list` has answered (also after a failed
   read, where *Regenerate* would otherwise go out as *Generate* without
   its question), the number field and *Generate* for an editor, the
-  warning for everyone and its button for an editor.
+  warning for everyone and its button for an editor, and *Distribute
+  controls* (K19b, "Distributing controls" above) for an editor always
+  and for a reader once the event has a setter map, so a reader of such
+  an event now has the tools' part under the heading with that one
+  button in it.
 - **Under the group's heading** (`editor-layout-setter-tools`,
   `data-count`: the event's setter maps), for an editor: the number of setters
   (`editor-layout-setter-groups`, default the event's count of setter
@@ -4066,6 +4168,9 @@ the line nor the link.
 | integration | `packages/api/src/__tests__/integration/setter-maps.test.ts` | §6, §8 (CRS-002: `unassigned`, the `setter_unassigned` issue, the 400, `adoptToSetters`, also when none of the event's setter maps' props parse). K11: `setterMaps` and `adoptToSetters` refuse a call that names `courseId` and write nothing. "an old setter map of one course": one with its own layout and an older one, written by the test, listed and read with their own group and nothing missing while their course holds a control they lack, the event's setter maps not flagged for it; printed by `maps=` and `setter=1` (before the event's own, the selection's order asserted), left out of `courses=` and the unfiltered export, never blocking `setter=1`; every write refused with the row byte-equal (`update`, `saveLayout` with and without Show names, `addLayout`, `useEventSizes`, `reorder`, `loadTemplate` onto it with and without a stale token, `recalculateSheet`, `moveToSetter` onto it; a stale token gets the same answer); a move between the event's setter maps leaving it alone; *Add to nearest* with a control missing going to the event's setter map and leaving it byte-equal, Generate leaving it as it is and not taking its Show names; a removed course's still listed, printed and deleted; "two first Generates at once": with no setter map in the event the second waits for the first and replaces its rows, so two maps are left, not four (the event's advisory lock) |
 | unit (shared) | `packages/shared/src/__tests__/setter-groups.test.ts` | `groupSites`, `nearestGroupIndex`; K19a "assignControls": a control leaves the map that held it and is last in the one it joins, several maps and none in one call, a control in two maps leaves both, one already there is not moved, an emptied map, a move to a sheet that is not among the groups left out whole, the input left as it was; `inverseAssignments` restores the groups as sets and groups by `from` |
 | integration | `packages/api/src/__tests__/integration/setter-maps.test.ts` "layout.assignToSetters" (K19a, 8 tests) | §8 "Assign to setter maps": three maps, moves to two of them and to none in one call (only the changed rows written, the third map's version as it was, every row byte-equal but its group and version with a moved window, Show names and a moved number on one, the missing control reported as `unassigned`, the All controls print job the same, the answer turned round restoring the groups, a control already there writing nothing); unknown and removed controls in `skipped`; a control in two maps leaving both, by `assignToSetters` and by `moveToSetter` (sent to one of the two: the other is the `from` and the one row written; sent to a third: both left), an unplaced one joining from none, a key of `props` the schema does not know kept by the write, `moveToSetter` of an unknown control `NOT_FOUND`; every refusal with all rows byte-equal (not a setter map, an unknown seq, a good move beside a refused one, the twelve bad inputs, a sheet number beyond the column among them and for `moveToSetter` too, the bounds themselves passing the input check); a map whose group cannot be read refused as a target by `assignToSetters` and `moveToSetter` and left as it is by a move between the others; an emptied map listed, read and printed; two calls at once losing neither's control; a member without `courses.edit` refused. In "an old setter map of one course": `assignToSetters` onto it refused alone and beside a move to one of the event's, and a move between the event's maps leaving it byte-equal |
+| unit (web) | `lib/editor/__tests__/setter-maps.test.ts` "distributing controls between setter maps (K19b)" | §8 "Distributing controls": eight colours by setter number, none the overprint purple, the unassigned grey or black; `setterViewOf` (setter order, each control's map, a control of two maps, an old setter map of one course holding nothing); `moveHereOf` (the controls not there already, the two reasons, a control two maps hold); `toggledControls` (a click and a Shift-click on a control and on nothing); `setterBadgeRadiusPx`; `setterToolsOf` `distribute` for an editor and a reader |
+| unit (web) | `pages/editor/__tests__/layout-bindings.test.ts` "the distribute view (K19b)" | §8 "Distributing controls": no ring with the view off; a ring and a number disc per control, dashed grey and a dash for one in no setter map; the black ring of a picked control; a click, a click on a number, Shift-click, a click on nothing (no frame selection), a Shift-click on nothing (kept), a site the view does not ring; no gesture from a press; a reader's click; a binding that can move numbers takes no press on a number while it is given the view |
+| E2E | `e2e/course-editor-layout.spec.ts` "K19b: distributing controls between setter maps" (2 tests) | §8 "Distributing controls": the button from a course's map shows All controls with the view on; a ring and a number per control matching the list's groups, the list entries' and the rows' colours; the section first in the panel, *Move here* in place and disabled with its reasons; click and Shift-click; one `layout.assignToSetters` for two controls, counts, rings and the server's groups after; the controls still picked; Ctrl+Z and redo as one entry; Delete; Escape twice; a visit to Course mode and another map each leaving the view. A click on a number picking its control and a drag from it writing nothing; a control in no setter map (dashed ring, dash, its line) taken in by *Move here* and put back in none by the undo. In "F10: setter maps": the button disabled with "Generate setter maps first" before there is a setter map |
 | unit (api) | `packages/api/src/__tests__/map-refresh.test.ts` "refreshesMapRows" | `layout.assignToSetters` forwarded from a box refreshes its map rows, as every `layout.` write |
 | E2E | `e2e/course-editor-layout.spec.ts` "F10: setter maps" "a control added after generation…" | §8: with a course's map shown the warning in the Maps list's group, *Add to nearest setter map* by the keyboard as one call with an empty input, the focus on Generate after |
 | E2E | `e2e/course-editor-layout.spec.ts` "F10: setter maps" "the Maps list's Setter maps group…" (K11) | §8 "In the Maps list", with a course's own map shown: the group there without a setter map, no section and none of its ids in the panel; the number field's arrows step the number and move no entry, Enter picks nothing; the field and Generate disabled while the template gallery is open; Generate as one call `{ groups: 2 }` with no question, rows without a course, the first new map shown, Show names in Paper; the controls behind a disclosure closed at first and still open on the next setter map; *Move to next setter* by the keyboard with the focus on the disclosure after, and its undo; Recalculate; Export ▾ → Setter maps; Regenerate after one question; a held Enter on Generate sending one call; the disclosure's `aria-controls` only while its list exists |
@@ -4127,7 +4232,8 @@ the line nor the link.
 
 ## Pending in this chapter
 
-- **Distributing controls between setter maps: the screen** (K19b, K19c; §8 "Assign to setter maps"; asked for by the user on 2026-12-11). Built: the call (K19a). Not built: the view. **The user's three picks, 2026-12-11:** (1) it lives in Layout mode on the All controls map, answered in words ("if it doesn't make the code too weird, it could be in layout mode as proposed"; naming is left for later, in his words "We can think about naming later"); (2) a control shows its setter map by a "Colour ring and setter number" (against colour only, and against the setter number in place of the code); (3) after a move the maps' windows "Stay, and offer Recalculate" (against refitting at once, and against offering nothing). K19b: the view, click and Shift-click selection, a panel row per setter map with *Move here*, one write and one undo entry. K19c: a lasso, one map emphasised, the maps a move left with a control outside their frame and the *Recalculate* offer. Not asked and not planned: adding a setter map without *Regenerate*. Until K19b the groups are reshaped as before, one control at a time (*Move to next setter*).
+- **Distributing controls between setter maps: what is left** (K19c; §8 "Distributing controls"; asked for by the user on 2026-12-11). Built: the call (K19a), the view, click selection and *Move here* (K19b). Not built, K19c: a lasso, one setter map emphasised, the maps a move left with a control outside their frame and the *Recalculate* offer on their row (that the windows stay and *Recalculate* is offered is the user's pick, "Stay, and offer Recalculate"; where the offer sits is the plan's), a result line after a move. Not asked and not planned: adding a setter map without *Regenerate*. The name *Distribute controls* is a working name (the user: "We can think about naming later").
+- **The distribute view: known limits** (K19b). (1) Only a control the canvas reports as drawn has a ring and can be picked on the map: one without a position has none, and whether a control outside the All controls map's frame has one was not checked; either is moved from its setter map's list as before. (2) No touch: picking is a mouse click (Layout mode's binding takes no touch presses). (3) A control that answers `skipped` (deleted elsewhere since the list was read) is left out without a message; the list read after the move no longer shows it. (4) *Move here* does not wait for a save of a setter map that is still in flight from before the view was opened; such a save can then be answered as stale and shows the page's refresh notice. (5) With more than eight setter maps two share a colour; the number on the disc tells them apart. (6) No browser test for a reader's view (the tools and the binding are unit-tested). (7) Not tested: the button's state without an All controls map, and held; that a move the server made nothing of records no undo entry; that the undo after a redo is built from the redo's answer (the three are in `LayoutMode` and `SetterSection`, which have no unit harness). (8) An undo after a *Regenerate* names a setter map that is gone: the server answers `NOT_FOUND` ("Setter map not found", English only), the entry is dropped and older entries stay usable, as for *Move to next setter*. (9) `Tab` drops the picked controls (it selects a page object). (10) The public shot `docs/screenshots/course-editor-layout.png` shows the *Setter maps* group without *Distribute controls*; it is retaken with K19c, the last row to change the group.
 - **Movers against other writers: not tested** (K19a, §8 "The locks"). No test holds a mover behind a *Regenerate* to see it answer `NOT_FOUND` for the replaced map, and none runs `assignToSetters` beside a `saveLayout` of one of its rows. The reasoning is §8's (the event's setter lock, the rows locked in seq order, each row read again under the lock; `saveLayout` reads `props` under its row lock). The deadlock of a mover with a `courseMap.reorder` that names the event's setter rows out of seq order (below, K11) is as it was.
 - **An emptied setter map is not flagged** (K19a, §8 "Assign to setter maps"): a map whose last control was moved away is listed, prints a page without a control in `?setter=1`, and no validation issue names it. A single move could leave one already; the row's own default, not asked.
 

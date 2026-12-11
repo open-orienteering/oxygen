@@ -1228,6 +1228,10 @@ test.describe("F10: setter maps (docs/course-layout.md §8)", () => {
     const generate = group.getByTestId("editor-layout-setter-generate");
     await expect(field).toHaveValue("2");
     await expect(generate).toHaveText("Generate");
+    // Distribute controls (K19b) is in place before there is a setter map: disabled, its title says why.
+    const distribute = page.getByTestId("editor-layout-setter-distribute");
+    await expect(distribute).toBeDisabled();
+    await expect(distribute).toHaveAttribute("title", "Generate setter maps first");
     await field.focus();
     await page.keyboard.press("ArrowUp");
     await expect(field).toHaveValue("3");
@@ -2785,6 +2789,249 @@ test.describe("K12: moved control numbers (docs/course-layout.md §8)", () => {
       await open(page, nameId, f.a.id, s1.seq);
       await expect.poll(async () => { const at = await labelAt(page, Y.id); return !!at && Math.abs(at.x - (Y.x + y.dx)) < 0.01 && Math.abs(at.y - (Y.y + y.dy)) < 0.01; }, { timeout: 15_000 }).toBe(true);
       expect(Object.values(await inJob(page, nameId, s1.seq))).toHaveLength(2);
+    } finally {
+      await f.drop();
+    }
+  });
+});
+
+// K19b (docs/course-layout.md §8 "Distributing controls"): on All controls every control is ringed in its setter
+// map's colour with the setter number; controls are picked by a click and sent to a setter map in one write.
+test.describe("K19b: distributing controls between setter maps (docs/course-layout.md §8)", () => {
+  desktopOnly();
+
+  type Ring = { id: string; setter: string; x: number; y: number };
+  const rings = (page: Page): Promise<Ring[]> =>
+    page.locator('[data-testid="editor-layout-setter-ring"]').evaluateAll((els) => els.map((el) => ({
+      id: el.getAttribute("data-id")!, setter: el.getAttribute("data-setter")!, x: Number(el.getAttribute("data-x")), y: Number(el.getAttribute("data-y")),
+    })));
+  const selected = (page: Page) => page.getByTestId("editor-layout-selected");
+  const toggle = (page: Page) => page.getByTestId("editor-layout-setter-distribute");
+  const row = (page: Page, seq: number) => page.locator(`[data-testid="editor-layout-distribute-row"][data-sheet="${seq}"]`);
+  const moveHere = (page: Page, seq: number) => row(page, seq).getByTestId("editor-layout-distribute-assign");
+  const groups = async () => new Map((await listRows()).filter((r) => r.kind === "setter" && r.courseId === null).map((r) => [r.seq, new Set(r.setter!.controls)]));
+  /** Controls of `group` that stand most alone, so a click on one is on nothing else. */
+  const alone = (all: readonly Ring[], group: ReadonlySet<number>) => {
+    const room = (s: Ring) => Math.min(...all.filter((o) => o.id !== s.id).map((o) => Math.hypot(o.x - s.x, o.y - s.y)));
+    return all.filter((s) => group.has(Number(s.id))).sort((a, b) => room(b) - room(a));
+  };
+  /** A click on the map, with Shift held or not. */
+  const click = async (page: Page, at: Pt, shift = false) => {
+    if (shift) await page.keyboard.down("Shift");
+    await page.mouse.click(at.x, at.y);
+    if (shift) await page.keyboard.up("Shift");
+  };
+  /** Clicks controls of `candidates` (Shift held: adds) until `want` are picked; a control under a page object or the block is passed over. */
+  const pick = async (page: Page, candidates: readonly Ring[], want: number, shift = false): Promise<Ring[]> => {
+    const got: Ring[] = [];
+    const before = shift ? Number((await selected(page).getAttribute("data-count")) || 0) : 0;
+    for (const s of candidates) {
+      if (got.length === want) break;
+      const at = await toPage(page, { x: s.x, y: s.y });
+      if (await coveredBy(page, at)) continue;
+      await click(page, at, shift || got.length > 0);
+      const count = before + got.length + 1;
+      const took = await expect.poll(() => selected(page).getAttribute("data-count"), { timeout: 2_000 }).toBe(String(count)).then(() => true, () => false);
+      if (took) got.push(s);
+    }
+    expect(got).toHaveLength(want);
+    return got;
+  };
+
+  test("the view on All controls: rings in the setter maps' colours with the setter number, a click and Shift-click pick controls, Move here sends them in one write with one undo entry; Escape and another map leave the view", async ({ page }) => {
+    await openEditor(page);
+    const nameId = nameIdOf(page);
+    const f = await fixture();
+    try {
+      const [s1, s2] = f.setters;
+      const allSeq = (await listRows()).find((r) => r.kind === "all_controls")!.seq;
+      const was = await groups();
+      expect(was.get(s1.seq)!.size).toBeGreaterThan(2);
+      // A course's map is shown: the button is in the Setter maps group, not pressed, and nothing is ringed.
+      const courseSeq = (await listRows()).find((r) => r.kind === "course" && r.courseId === f.a.id && r.class === null)!.seq;
+      await page.goto(`/${nameId}/course-editor?course=${f.a.id}&mode=layout&sheet=${courseSeq}`);
+      await editorReady(page);
+      await expect(page.getByTestId("editor-layout-scope")).toHaveAttribute("data-sheet", String(courseSeq), { timeout: 30_000 });
+      await expect(toggle(page)).toHaveAttribute("aria-pressed", "false");
+      await expect(page.getByTestId("editor-layout-setter-ring")).toHaveCount(0);
+      await expect(page.getByTestId("editor-layout-distribute")).toHaveCount(0);
+      await expect(page.getByTestId("editor-maps-entry-swatch")).toHaveCount(0);
+
+      // Pressed: All controls is shown with the view on.
+      const sent: string[] = [];
+      page.on("request", (r) => { if (r.method() === "POST") sent.push(...trpcProcedures(r.url()).filter((p) => /^layout\.(assignToSetters|moveToSetter)$|^courseMap\.saveLayout$/.test(p))); });
+      await toggle(page).click();
+      await expect(page.getByTestId("editor-layout-scope")).toHaveAttribute("data-sheet", String(allSeq), { timeout: 30_000 });
+      await expect(toggle(page)).toHaveAttribute("aria-pressed", "true");
+      await viewSettled(page);
+      const placed = [...was.get(s1.seq)!, ...was.get(s2.seq)!].length;
+      await expect.poll(async () => (await rings(page)).length, { timeout: 30_000 }).toBe(placed);
+      const all = await rings(page);
+      // Every control wears its setter map's number; the number disc and the list entry carry the same colour.
+      for (const r of all) expect([r.id, r.setter]).toEqual([r.id, was.get(s1.seq)!.has(Number(r.id)) ? "1" : "2"]);
+      await expect(page.getByTestId("editor-layout-setter-number")).toHaveCount(placed);
+      await expect(page.locator(`[data-testid="editor-layout-setter-number"][data-id="${all[0].id}"]`)).toHaveAttribute("data-text", all[0].setter);
+      const swatches = page.getByTestId("editor-maps-group-setter").getByTestId("editor-maps-entry-swatch");
+      await expect(swatches).toHaveCount(2);
+      const colours = await swatches.evaluateAll((els) => els.map((el) => el.getAttribute("data-colour")));
+      expect(new Set(colours).size).toBe(2);
+      expect(await page.getByTestId("editor-layout-distribute-swatch").evaluateAll((els) => els.map((el) => el.getAttribute("data-colour")))).toEqual(colours);
+      const ringColour = (id: string) => page.locator(`[data-testid="editor-layout-setter-ring"][data-id="${id}"]`).getAttribute("stroke");
+      expect(await ringColour(String([...was.get(s1.seq)!][0]))).toBe(colours[0]);
+      expect(await ringColour(String([...was.get(s2.seq)!][0]))).toBe(colours[1]);
+
+      // The panel's section, first in the panel: a row a setter map with its count, Move here in place and disabled.
+      const section = page.getByTestId("editor-layout-distribute");
+      await expect(section).toBeVisible();
+      expect(await section.evaluate((el) => el.parentElement?.firstElementChild === el)).toBe(true);
+      await expect(row(page, s1.seq)).toHaveAttribute("data-count", String(was.get(s1.seq)!.size));
+      await expect(row(page, s2.seq)).toHaveAttribute("data-count", String(was.get(s2.seq)!.size));
+      for (const s of [s1, s2]) {
+        await expect(moveHere(page, s.seq)).toBeDisabled();
+        await expect(moveHere(page, s.seq)).toHaveAttribute("title", "Select controls on the map first");
+      }
+      const box = await moveHere(page, s2.seq).boundingBox();
+
+      // A click picks a control, Shift-click adds one and takes one out again.
+      const [A, B] = await pick(page, alone(all, was.get(s1.seq)!), 2);
+      await expect(selected(page)).toHaveAttribute("data-count", "2");
+      await expect(page.getByTestId("editor-layout-control-selected")).toHaveCount(2);
+      const atB = await toPage(page, { x: B.x, y: B.y });
+      await click(page, atB, true);
+      await expect(selected(page)).toHaveAttribute("data-count", "1");
+      await click(page, atB, true);
+      await expect(selected(page)).toHaveAttribute("data-count", "2");
+      await expect(page.getByTestId("editor-layout-distribute-rows")).toHaveAttribute("data-selected", `${A.id},${B.id}`);
+      // Their own map's button says they are there already; the other's is ready, in the same place.
+      await expect(moveHere(page, s1.seq)).toBeDisabled();
+      await expect(moveHere(page, s1.seq)).toHaveAttribute("title", "The selected controls are in this setter map already");
+      await expect(moveHere(page, s2.seq)).toBeEnabled();
+      expect(await moveHere(page, s2.seq).boundingBox()).toEqual(box);
+      expect(sent).toEqual([]);
+
+      // Move here: one write for both controls.
+      const wrote = waitForTrpc(page, "layout.assignToSetters");
+      await moveHere(page, s2.seq).click();
+      await wrote;
+      const ids = [Number(A.id), Number(B.id)];
+      const inSecond = async () => { const g = await groups(); return ids.every((id) => g.get(s2.seq)!.has(id) && !g.get(s1.seq)!.has(id)); };
+      await expect.poll(inSecond, { timeout: 15_000 }).toBe(true);
+      expect(sent).toEqual(["layout.assignToSetters"]);
+      await expect(row(page, s1.seq)).toHaveAttribute("data-count", String(was.get(s1.seq)!.size - 2));
+      await expect(row(page, s2.seq)).toHaveAttribute("data-count", String(was.get(s2.seq)!.size + 2));
+      for (const id of [A.id, B.id]) await expect(page.locator(`[data-testid="editor-layout-setter-ring"][data-id="${id}"]`)).toHaveAttribute("data-setter", "2");
+      // The controls stay picked, and are now in the map they were sent to.
+      await expect(selected(page)).toHaveAttribute("data-count", "2");
+      await expect(moveHere(page, s2.seq)).toBeDisabled();
+      await expect(moveHere(page, s1.seq)).toBeEnabled();
+
+      // One undo entry: Ctrl+Z puts both back, redo sends them again.
+      await page.keyboard.press("Control+z");
+      await expect.poll(groups, { timeout: 15_000 }).toEqual(was);
+      await expect(page.locator(`[data-testid="editor-layout-setter-ring"][data-id="${A.id}"]`)).toHaveAttribute("data-setter", "1");
+      await page.keyboard.press("Control+y");
+      await expect.poll(inSecond, { timeout: 15_000 }).toBe(true);
+      await page.keyboard.press("Control+z");
+      await expect.poll(groups, { timeout: 15_000 }).toEqual(was);
+      expect(sent).toEqual(["layout.assignToSetters", "layout.assignToSetters", "layout.assignToSetters", "layout.assignToSetters"]);
+
+      // Delete takes no control away; Escape drops the picked controls, and then leaves the view.
+      await page.keyboard.press("Delete");
+      await expect(selected(page)).toHaveAttribute("data-count", "2");
+      await page.keyboard.press("Escape");
+      await expect(selected(page)).not.toHaveAttribute("data-kind", "controls");
+      await expect(page.getByTestId("editor-layout-control-selected")).toHaveCount(0);
+      await expect(toggle(page)).toHaveAttribute("aria-pressed", "true");
+      await page.keyboard.press("Escape");
+      await expect(toggle(page)).toHaveAttribute("aria-pressed", "false");
+      await expect(page.getByTestId("editor-layout-setter-ring")).toHaveCount(0);
+      await expect(section).toHaveCount(0);
+      await expect(page.getByTestId("editor-maps-entry-swatch")).toHaveCount(0);
+
+      // On again; a visit to Course mode leaves the view.
+      await toggle(page).click();
+      await expect.poll(async () => (await rings(page)).length, { timeout: 30_000 }).toBe(placed);
+      await page.getByTestId("editor-mode-course").click();
+      await expect(page.getByTestId("editor-mode-course")).toHaveAttribute("aria-pressed", "true");
+      await page.getByTestId("editor-mode-layout").click();
+      await expect(toggle(page)).toHaveAttribute("aria-pressed", "false", { timeout: 30_000 });
+      await expect(page.getByTestId("editor-layout-setter-ring")).toHaveCount(0);
+
+      // On again; another map picked in the list leaves the view.
+      await toggle(page).click();
+      await expect.poll(async () => (await rings(page)).length, { timeout: 30_000 }).toBe(placed);
+      await entryOfSheet(page, s1.seq).click();
+      await expect(page.getByTestId("editor-layout-scope")).toHaveAttribute("data-sheet", String(s1.seq), { timeout: 30_000 });
+      await expect(toggle(page)).toHaveAttribute("aria-pressed", "false");
+      await expect(page.getByTestId("editor-layout-setter-ring")).toHaveCount(0);
+      expect(await groups()).toEqual(was);
+      expect(sent.filter((p) => p !== "layout.assignToSetters")).toEqual([]);
+    } finally {
+      await f.drop();
+    }
+  });
+
+  test("a click on a control's number picks the control (no number is dragged in the view); a control in no setter map has a dashed ring, a dash and its line, and Move here takes it in", async ({ page }) => {
+    await openEditor(page);
+    const nameId = nameIdOf(page);
+    const f = await fixture();
+    try {
+      const [s1, s2] = f.setters;
+      const allSeq = (await listRows()).find((r) => r.kind === "all_controls")!.seq;
+      const was = await groups();
+      // One control out of every setter map, as an undo of a move from none leaves it.
+      const out = [...was.get(s2.seq)!][0];
+      await trpcCall("layout.assignToSetters", { moves: [{ sheet: null, controls: [out] }] });
+      await page.goto(`/${nameId}/course-editor?course=${f.a.id}&mode=layout&sheet=${allSeq}`);
+      await editorReady(page);
+      await expect(page.getByTestId("editor-layout-scope")).toHaveAttribute("data-sheet", String(allSeq), { timeout: 30_000 });
+      await toggle(page).click();
+      await viewSettled(page);
+      await expect.poll(async () => (await rings(page)).length, { timeout: 30_000 }).toBeGreaterThan(2);
+      const ring = page.locator(`[data-testid="editor-layout-setter-ring"][data-id="${out}"]`);
+      await expect(ring).toHaveAttribute("data-setter", "");
+      await expect(ring).toHaveAttribute("stroke-dasharray", /\d/);
+      await expect(page.locator(`[data-testid="editor-layout-setter-number"][data-id="${out}"]`)).toHaveAttribute("data-text", "–");
+      await expect(page.getByTestId("editor-layout-distribute-unassigned")).toHaveAttribute("data-count", "1");
+
+      // The number of a control of the first map: a click on it picks the control, and a drag from it writes nothing.
+      const saves: string[] = [];
+      page.on("request", (r) => { if (r.method() === "POST" && trpcProcedures(r.url()).includes("courseMap.saveLayout")) saves.push(r.url()); });
+      const labels = await page.locator('[data-testid="course-layer"] [data-testid="course-site"]').evaluateAll((els) => els.flatMap((el) => {
+        const l = el.querySelector('[data-testid="course-label"]');
+        return l ? [{ id: el.getAttribute("data-site-id")!, x: Number(l.getAttribute("data-x")), y: Number(l.getAttribute("data-y")) }] : [];
+      }));
+      let picked: string | null = null;
+      for (const l of labels.filter((x) => was.get(s1.seq)!.has(Number(x.id)))) {
+        const at = await toPage(page, { x: l.x, y: l.y });
+        if (await coveredBy(page, at)) continue;
+        await page.mouse.click(at.x, at.y);
+        if ((await selected(page).getAttribute("data-kind")) === "controls") { picked = l.id; break; }
+      }
+      expect(picked).not.toBeNull();
+      await expect(page.getByTestId("editor-layout-distribute-rows")).toHaveAttribute("data-selected", picked!);
+      await expect(page.getByTestId("editor-layout-number")).toHaveCount(0);
+      const l = labels.find((x) => x.id === picked)!;
+      const from = await toPage(page, { x: l.x, y: l.y });
+      await drag(page, from, { x: from.x + 40, y: from.y + 30 });
+      await viewSettled(page);
+      expect(saves).toEqual([]);
+
+      // The control in no setter map is picked by its ring and sent to the first map: its line goes.
+      const at = await toPage(page, { x: Number(await ring.getAttribute("data-x")), y: Number(await ring.getAttribute("data-y")) });
+      expect(await coveredBy(page, at), "the control in no setter map is under a page object or the block").toBeFalsy();
+      await page.mouse.click(at.x, at.y);
+      await expect(page.getByTestId("editor-layout-distribute-rows")).toHaveAttribute("data-selected", String(out));
+      const wrote = waitForTrpc(page, "layout.assignToSetters");
+      await moveHere(page, s1.seq).click();
+      await wrote;
+      await expect.poll(async () => (await groups()).get(s1.seq)!.has(out), { timeout: 15_000 }).toBe(true);
+      await expect(ring).toHaveAttribute("data-setter", "1");
+      await expect(page.getByTestId("editor-layout-distribute-unassigned")).toHaveCount(0);
+      // Undone, it is in no setter map again (the server's `sheet: null`).
+      await page.keyboard.press("Control+z");
+      await expect.poll(async () => [...(await groups()).values()].some((g) => g.has(out)), { timeout: 15_000 }).toBe(false);
+      await expect(ring).toHaveAttribute("data-setter", "");
     } finally {
       await f.drop();
     }

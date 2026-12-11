@@ -30,6 +30,7 @@ import { courseMapObjectPageBounds } from "@oxygen/shared";
 import { areaBinding, HANDLE_PX, type GestureRef } from "../tools/bindings";
 import type { PolygonState } from "../tools/polygon";
 import { mapVertices, type Vertex } from "../../../lib/editor/geometry-edit";
+import { UNASSIGNED_COLOUR, toggledControls } from "../../../lib/editor/setter-maps";
 
 type Pt = { x: number; y: number };
 type PathObject = Extract<CourseMapObject, { kind: "path" }>;
@@ -37,7 +38,24 @@ type PathObject = Extract<CourseMapObject, { kind: "path" }>;
 /** `shared`: a shared page object by its row (seq): body ids are not unique on a page (K6a, docs/course-layout.md §3). */
 export type LayoutSelection = { kind: "object"; id: string } | { kind: "shared"; id: number } | { kind: "frame" } | { kind: "description" }
   /** A control's number on All controls or a setter map, by control id (K12, docs/course-layout.md §8 "Moved numbers"). */
-  | { kind: "number"; id: string } | null;
+  | { kind: "number"; id: string }
+  /** Controls picked in the distribute view, by control id in the order picked (K19b, §8 "Distributing controls"). Never empty. */
+  | { kind: "controls"; ids: string[] } | null;
+
+/** A control as the distribute view rings it (K19b): where the canvas drew it, and its setter map (null: in none). */
+export interface DistributeSite {
+  id: string;
+  /** The control's centre, paper mm, and the ring's radius. */
+  x: number;
+  y: number;
+  rMm: number;
+  /** Where the setter number goes: the right end of the control's code as drawn, else the ring's right side. */
+  badge: Pt;
+  setter: { index: number; colour: string } | null;
+}
+
+/** The selection mark of the distribute view: a black ring outside the setter map's. */
+export const SELECTED_CONTROL_COLOUR = "#0f172a";
 
 /** What the rail arms (08 §5.2 Layout tools; `L` / `R` / `P` added, `O` removed again, docs/course-layout.md §3). */
 export type PlaceKind = "header" | "text" | "image" | "whiteout" | "line" | "rectangle" | "path" | "description";
@@ -113,6 +131,12 @@ export interface LayoutBindingContext {
    * controls map or an event's setter map only; absent, no number is pressed (a course's map, a preview).
    */
   numbers?: (id: string) => { site: Pt; label: Pt; size: { w: number; h: number } } | null;
+  /**
+   * The distribute view (K19b, §8 "Distributing controls"): given while it is on. Every site is ringed in its
+   * setter map's colour with the setter number; with `select` a click on a control (its circle or its number)
+   * picks it alone and Shift-click adds or takes it out. Editor overlay only: nothing of it is printed.
+   */
+  distribute?: { sites: readonly DistributeSite[]; select: boolean };
   /** An old class row (K14, §6 "Old class rows"): the page is drawn and nothing on it is selected, moved or placed. */
   readOnly?: boolean;
   /** An image corner drag keeps the ratio while on; Shift inverts it (J8; live during the drag, J9). */
@@ -280,6 +304,7 @@ export function layoutBinding(c: LayoutBindingContext): EditorToolBinding {
 
   // Images are drawn by the map engine with the page layer (J6), not on the UI layer.
   const shapes: ToolShape[] = [...sheetShapes(g, c.selection?.kind === "frame", c.paperLine)];
+  if (c.distribute) shapes.push(...distributeShapes(c.distribute.sites, sel?.kind === "controls" ? sel.ids : []));
   if (selected?.kind === "path" && c.tool.kind !== "draw") {
     // The course editor's selected path (§7 "Editing geometry"): its outline along the curves, handles, grips.
     const inView = mapVertices(selected.points, (q) => toView(q, g));
@@ -389,7 +414,8 @@ export function layoutBinding(c: LayoutBindingContext): EditorToolBinding {
         return true;
       }
       // A control's number (K12): under the page's objects and the block, before the frame.
-      if (c.numbers && p.target?.kind === "number") {
+      // Not in the distribute view (K19b): a number there means its control, and a click picks it.
+      if (c.numbers && !c.distribute && p.target?.kind === "number") {
         const n = c.numbers(p.target.id);
         if (n) {
           c.onSelect({ kind: "number", id: p.target.id });
@@ -457,9 +483,37 @@ export function layoutBinding(c: LayoutBindingContext): EditorToolBinding {
         c.onPlace(placing.what, page, placing.graphicId);
         return;
       }
+      if (c.distribute) {
+        // A control, by its circle or its number; a click on nothing drops the picked controls, a Shift-click on
+        // nothing keeps them (the frame is not selected in this view: a stray click must not arm *align map*).
+        const on = p.target;
+        const hit = c.distribute.select && on && (on.kind === "site" || on.kind === "number") ? on.id : null;
+        const id = hit !== null && c.distribute.sites.some((s) => s.id === hit) ? hit : null;
+        const ids = toggledControls(sel?.kind === "controls" ? sel.ids : [], id, p.shift);
+        c.onSelect(ids.length > 0 ? { kind: "controls", ids } : null);
+        return;
+      }
       c.onSelect(inRect(page, g.frame) ? { kind: "frame" } : null);
     },
   };
+}
+
+/**
+ * The distribute view's overlay (K19b): per control a ring in its setter map's colour, lightly filled, and the
+ * setter number on a disc of that colour; a control in no setter map a dashed grey ring and a dash; a picked
+ * control a black ring outside its own.
+ */
+export function distributeShapes(sites: readonly DistributeSite[], selected: readonly string[]): ToolShape[] {
+  const picked = new Set(selected);
+  const out: ToolShape[] = [];
+  for (const s of sites) {
+    const colour = s.setter?.colour ?? UNASSIGNED_COLOUR;
+    const data = { id: s.id, setter: s.setter ? String(s.setter.index) : "" };
+    out.push({ kind: "circle", x: s.x, y: s.y, rMm: s.rMm, color: colour, fill: `${colour}2e`, widthPx: 3, dashed: !s.setter, testId: "editor-layout-setter-ring", data });
+    if (picked.has(s.id)) out.push({ kind: "circle", x: s.x, y: s.y, rMm: s.rMm * 1.3, color: SELECTED_CONTROL_COLOUR, widthPx: 2.5, testId: "editor-layout-control-selected", data: { id: s.id } });
+    out.push({ kind: "badge", x: s.badge.x, y: s.badge.y, text: s.setter ? String(s.setter.index) : "–", color: colour, testId: "editor-layout-setter-number", data });
+  }
+  return out;
 }
 
 /**
