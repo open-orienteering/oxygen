@@ -56,18 +56,20 @@ describe("page view maths (docs/course-layout.md §1)", () => {
     expect(selected.kind === "line" && selected.dashed).toBeFalsy();
   });
 
-  it("the paper line (K1): a screen-size text at the paper's top-left corner, only when given; the top-most corner on a turned window", () => {
+  it("the paper line (K1): a screen-size text at the paper's own top-left corner, only when given, running along the paper's top edge", () => {
     expect(sheetShapes(geometry(), false).some((s) => s.kind === "text")).toBe(false);
     const line = sheetShapes(geometry(), false, "A4 · Portrait · 1:10 000").find((s) => s.kind === "text")!;
     expect(line).toMatchObject({ kind: "text", text: "A4 · Portrait · 1:10 000", testId: "editor-layout-paper-line", dyPx: -6 });
-    const corner = toView({ x: 0, y: 0 }, geometry());
-    expect(line.kind === "text" && [line.x, line.y]).toEqual([corner.x, corner.y]);
-    // Turned: still a corner of the paper, and none is higher in the view.
-    const g = geometry(25);
-    const turned = sheetShapes(g, false, "x").find((s) => s.kind === "text")!;
-    const corners = [{ x: 0, y: 0 }, { x: 210, y: 0 }, { x: 210, y: 297 }, { x: 0, y: 297 }].map((p) => toView(p, g));
-    expect(turned.kind === "text" && corners.some((c) => Math.abs(c.x - turned.x) < 1e-9 && Math.abs(c.y - turned.y) < 1e-9)).toBe(true);
-    expect(turned.kind === "text" && turned.y).toBeCloseTo(Math.max(...corners.map((c) => c.y)), 9);
+    // Whichever way the window is turned: the page's corner (0, 0), and the text runs towards the page's top-right
+    // corner, so the line sits on the paper's top edge and never leans against it.
+    for (const rot of [0, 25, -25]) {
+      const g = geometry(rot);
+      const turned = sheetShapes(g, false, "x").find((s) => s.kind === "text")!;
+      if (turned.kind !== "text") throw new Error("not a text");
+      const corner = toView({ x: 0, y: 0 }, g), right = toView({ x: 210, y: 0 }, g);
+      expect([turned.x, turned.y]).toEqual([corner.x, corner.y]);
+      expect(turned.along).toEqual(right);
+    }
   });
 
   it("the page's bounds in paper mm: the fit of F", () => {

@@ -813,7 +813,11 @@ returns to select from any tool; right-click exits an exclusive tool.
   2026-11-23: the number stood twice, once inside the circle). Where
   the UI layer still draws the label (no course, a reuse, `S`, `M`, a
   crossing point) it stands outside the ring at any zoom: anchored
-  0.75 radius up and right of the centre on paper, plus 6 px. The
+  0.75 radius up and right of the centre on paper, plus 6 px. The label
+  and the description read level on the screen
+  (`docs/bugfixes/layout-paper-line-leans.md`); known limit: with the
+  view turned far round by hand the anchor is no longer up and right of
+  the ring on the screen, and the level text can cross the ring. The
   pending leg's length label carries its climb when heights are read
   (`course-elevation.md` §5). A second, thinner
   UI-layer circle on top of it was the "blue thin circle" of feedback
@@ -847,7 +851,8 @@ returns to select from any tool; right-click exits an exclusive tool.
   reached the layer with no start, and only the length label showed).
 - **Leg length** (`editor-leg-length`): the first pending leg's length
   on the ground as a UI-layer label at its midpoint, "‹n› m" rounded to
-  the metre (paper mm × the map scale, `lib/editor/leg-length.ts`). It is
+  the metre (paper mm × the map scale, `lib/editor/leg-length.ts`),
+  level on the screen however the map is turned. It is
   the pending leg's one readout, beside the pointer: since P2 there is no
   status-bar number (`editor-pending-leg-length` is gone). While a control is
   dragged (any tool) the viewer labels both legs of every visit of it in

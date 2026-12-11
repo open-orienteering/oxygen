@@ -2242,6 +2242,11 @@ completion rings by those sizes, and the editor's targets are the hit
 index's (§5.5 "Editor targets"). A move or a label drag is a new input
 per pointer move; the engine keeps one request in flight (§5.2 "Engine"),
 so the layer re-derives at the worker's rate and every reply redraws.
+The UI layer's SVG is turned with the map (the meridians vertical), so a
+text set into it would lean by the meridian tilt: an editor's text shape
+is turned back about its anchor and reads level on the screen, or runs
+along a line it names (`uiTextTurnDeg`, `lib/map-viewport.ts`;
+`docs/bugfixes/layout-paper-line-leans.md`).
 
 **Fallback.** A document whose stack has no lower and upper purple
 (`LoadSummary.courseLayer.supported === false`, `CourseStackError`) draws

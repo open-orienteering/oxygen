@@ -38,6 +38,7 @@ import {
   pxPerMapMm,
   refitted,
   revealView,
+  uiTextTurnDeg,
   viewportRotationDeg,
   zoomAt,
 } from "../lib/map-viewport";
@@ -457,7 +458,12 @@ export type ToolShape =
    * drawn that many screen px from `from` towards `x`, `y` (a rotate knob's fixed stem, J9).
    */
   | { kind: "grip"; x: number; y: number; from: { x: number; y: number }; lengthPx?: number; testId?: string; data?: Record<string, string> }
-  | { kind: "text"; x: number; y: number; text: string; dxPx?: number; dyPx?: number; color?: string; testId?: string };
+  /**
+   * A screen-size text at `x`, `y`, level on the screen whatever the map's turn. With `along` (paper mm) it runs
+   * along the line from its anchor towards that point instead. `dxPx`, `dyPx` shift it along and across its own
+   * baseline.
+   */
+  | { kind: "text"; x: number; y: number; along?: { x: number; y: number }; text: string; dxPx?: number; dyPx?: number; color?: string; testId?: string };
 
 /**
  * An editor tool's hooks into the viewer (docs/course-editor.md §6). The
@@ -3303,17 +3309,17 @@ export function MapViewer({
             )}
             {editor?.markers && editor.markers.length > 0 && viewport && (
               <g data-testid="editor-check-layer" className="pointer-events-none">
-                {editor.markers.map((sh, i) => toolShapeNode(sh, i, mapMmToScreen, symbolScale))}
+                {editor.markers.map((sh, i) => toolShapeNode(sh, i, mapMmToScreen, symbolScale, rotDeg))}
               </g>
             )}
             {editor?.hoverDot && viewport && <HoverDotMark store={editor.hoverDot} project={mapMmToScreen} />}
             {editor?.tool?.shapes && viewport && (
               <g data-testid="editor-tool-layer" className="pointer-events-none">
-                {editor.tool.shapes.map((sh, i) => toolShapeNode(sh, i, mapMmToScreen, symbolScale))}
+                {editor.tool.shapes.map((sh, i) => toolShapeNode(sh, i, mapMmToScreen, symbolScale, rotDeg))}
               </g>
             )}
             {dragLegLabels.length > 0 && viewport && (
-              <g className="pointer-events-none">{dragLegLabels.map((sh, i) => toolShapeNode(sh, i, mapMmToScreen, symbolScale))}</g>
+              <g className="pointer-events-none">{dragLegLabels.map((sh, i) => toolShapeNode(sh, i, mapMmToScreen, symbolScale, rotDeg))}</g>
             )}
           </g>
         </svg>
@@ -4066,6 +4072,7 @@ function toolShapeNode(
   key: number,
   project: (x: number, y: number) => { x: number; y: number } | null,
   pxPerMm: number,
+  rotDeg: number,
 ): ReactNode {
   const color = ("color" in sh && sh.color) || "#7c3aed";
   const data = "data" in sh && sh.data ? Object.fromEntries(Object.entries(sh.data).map(([k, v]) => [`data-${k}`, v])) : {};
@@ -4081,10 +4088,12 @@ function toolShapeNode(
       if (!p) return null;
       const r = setterBadgeRadiusPx(pxPerMm);
       const cx = p.x + r + 2, cy = p.y;
+      const level = uiTextTurnDeg({ x: cx, y: cy }, null, rotDeg);
       return (
         <g key={key} data-testid={sh.testId} data-x={sh.x} data-y={sh.y} data-text={sh.text} {...data}>
           <circle cx={cx} cy={cy} r={r} fill={sh.color} stroke="#ffffff" strokeWidth={r > 6 ? 1.5 : 1} />
-          <text x={cx} y={cy} fill="#ffffff" fontSize={r * 1.3} fontWeight={700} textAnchor="middle" dominantBaseline="central">{sh.text}</text>
+          <text x={cx} y={cy} fill="#ffffff" fontSize={r * 1.3} fontWeight={700} textAnchor="middle" dominantBaseline="central"
+            transform={level !== 0 ? `rotate(${level}, ${cx}, ${cy})` : undefined}>{sh.text}</text>
         </g>
       );
     }
@@ -4140,7 +4149,9 @@ function toolShapeNode(
     case "text": {
       const p = project(sh.x, sh.y);
       if (!p) return null;
+      const turn = uiTextTurnDeg(p, sh.along ? project(sh.along.x, sh.along.y) : null, rotDeg);
       return <text key={key} x={p.x + (sh.dxPx ?? 0)} y={p.y + (sh.dyPx ?? 0)} fill={color} fontSize={12} fontWeight={600}
+        transform={turn !== 0 ? `rotate(${turn}, ${p.x}, ${p.y})` : undefined}
         paintOrder="stroke" stroke="#ffffff" strokeWidth={3} data-testid={sh.testId}>{sh.text}</text>;
     }
   }
