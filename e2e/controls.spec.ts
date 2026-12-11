@@ -1,5 +1,6 @@
 import { test, expect } from "@playwright/test";
 import { reseed } from "./helpers/reseed";
+import { E2E_API_PORT } from "./helpers/ports";
 
 test.beforeAll(reseed);
 
@@ -19,6 +20,16 @@ async function clickTab(page: import("@playwright/test").Page, name: string) {
     await page.getByTestId("more-menu-button").click();
     await page.getByTestId("more-menu-content").getByRole("link", { name, exact: true }).click();
   }
+}
+
+/** A field mark on the seeded event (slice L), as the course setter's phone would write it. */
+async function setMark(controlId: number, mark: "out" | "collected", on: boolean) {
+  const res = await fetch(`http://localhost:${E2E_API_PORT}/trpc/fieldMark.set`, {
+    method: "POST",
+    headers: { "content-type": "application/json", "x-competition-id": "itest", "x-forwarded-email": "e2e-admin@oxygen.test" },
+    body: JSON.stringify({ id: crypto.randomUUID(), controlId, mark, on, at: new Date().toISOString(), via: "tap" }),
+  });
+  expect(res.ok, await res.text()).toBe(true);
 }
 
 test.describe("Controls Page", () => {
@@ -252,6 +263,32 @@ test.describe("Controls Page", () => {
     page.on("dialog", (dialog) => dialog.accept());
     await page.getByTitle("Remove control").click();
     await expect(page.getByText("No controls found")).toBeVisible({ timeout: 5000 });
+  });
+
+  test("shows what is placed in the forest and collected, and filters by it (slice L)", async ({ page }) => {
+    await setMark(67, "out", true);
+    await setMark(81, "out", true);
+    await setMark(81, "collected", true);
+    try {
+      await page.goto("/itest/controls");
+      await expect(page.getByText("23 controls")).toBeVisible({ timeout: 15000 });
+      const stateOf = (code: string) => page.getByRole("row", { name: new RegExp(`^${code} `) }).getByTestId("control-field-state");
+      await expect(stateOf("67")).toHaveAttribute("data-state", "out");
+      await expect(stateOf("67")).toHaveText("Placed");
+      await expect(stateOf("81")).toHaveAttribute("data-state", "collected");
+      await expect(stateOf("61")).toHaveAttribute("data-state", "");
+      // Still in the forest after the race: placed and not collected.
+      await page.goto(`/itest/controls?q=${encodeURIComponent("placed:yes")}`);
+      await expect(page.getByText("1 control")).toBeVisible({ timeout: 15000 });
+      await expect(stateOf("67")).toBeVisible();
+      await page.goto(`/itest/controls?q=${encodeURIComponent("placed:collected")}`);
+      await expect(page.getByText("1 control")).toBeVisible({ timeout: 15000 });
+      await expect(stateOf("81")).toBeVisible();
+    } finally {
+      await setMark(67, "out", false);
+      await setMark(81, "collected", false);
+      await setMark(81, "out", false);
+    }
   });
 
   test("should filter controls by ordinal within a course", async ({ page }) => {

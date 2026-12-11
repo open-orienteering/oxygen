@@ -11,8 +11,10 @@ import {
   outboxCounts,
   overlayChecks,
   overlayCoordinates,
+  overlayMarks,
   resolveConflict,
   retry,
+  type ControlMarkEntry,
   type ControlMoveEntry,
   type ControlWrite,
   type ControlWriteStore,
@@ -35,7 +37,7 @@ async function listOf(store: ControlWriteStore): Promise<ControlWrite[]> {
 
 /** A fake of the two `EditorWrites` calls the drain makes; each call takes the next scripted answer. */
 function fakeWrites() {
-  const calls: { proc: "move" | "check"; args: unknown[] }[] = [];
+  const calls: { proc: "move" | "check" | "mark"; args: unknown[] }[] = [];
   const answers: Array<() => unknown> = [];
   let hook: (() => Promise<void>) | null = null;
   const next = async () => {
@@ -46,6 +48,7 @@ function fakeWrites() {
   const writes: DrainWrites = {
     updateControl: vi.fn(async (...args: unknown[]) => { calls.push({ proc: "move", args }); return next(); }) as DrainWrites["updateControl"],
     checkControl: vi.fn(async (...args: unknown[]) => { calls.push({ proc: "check", args }); return next(); }) as DrainWrites["checkControl"],
+    setFieldMark: vi.fn(async (...args: unknown[]) => { calls.push({ proc: "mark", args }); await next(); }) as DrainWrites["setFieldMark"],
   };
   return {
     writes,
@@ -332,5 +335,105 @@ describe("drain: bound to the editor's event (MC-17, CRS-015)", () => {
     const f = fakeWrites();
     expect(await drain(store, f.writes, EV, { active: () => false })).toMatchObject({ sent: 0, stopped: true });
     expect(f.calls).toEqual([]);
+  });
+});
+
+// ─── Field marks (slice L, §9 "Field tasks") ─────────────────
+
+const markW = (controlId: number, mark: "out" | "collected", on: boolean, at = "2026-12-13T08:00:00.000Z") =>
+  ({ kind: "mark" as const, controlId, mark, on, at, via: "tap" as const, fix: null });
+let ops = 0;
+const opId = () => `op-${++ops}`;
+
+describe("field marks in the outbox (slice L, row L2b)", () => {
+  it("one entry per control and mark, with its op id; a toggle back drops it; out and collected are apart", () => {
+    const a = enqueueInto([], markW(31, "out", true), EV, 1, opId);
+    expect(a.add).toMatchObject({ kind: "mark", controlId: 31, mark: "out", on: true, opId: expect.stringMatching(/^op-/), status: "pending" });
+    const e = { ...a.add!, seq: 1 } as ControlWrite;
+    expect(enqueueInto([e], markW(31, "out", true), EV, 2, opId)).toEqual({});
+    expect(enqueueInto([e], markW(31, "out", false), EV, 2, opId)).toEqual({ delete: 1 });
+    expect(enqueueInto([e], markW(31, "collected", true), EV, 2, opId).add).toMatchObject({ mark: "collected" });
+    expect(enqueueInto([e], check(31, true), EV, 2, opId).add).toMatchObject({ kind: "check" });
+  });
+
+  it("a toggle of an entry in flight goes out after it, under a new op id", () => {
+    const e = { ...enqueueInto([], markW(31, "out", true), EV, 1, opId).add!, seq: 1, sending: true } as ControlMarkEntry;
+    const b = enqueueInto([e], markW(31, "out", false), EV, 2, opId);
+    expect(b.put).toMatchObject({ seq: 1, on: false, rev: 1 });
+    expect((b.put as ControlMarkEntry).opId).not.toBe(e.opId);
+  });
+
+  it("shown at once over the server's states: set, cleared, a put-out clears collected", () => {
+    const rows = [{ controlId: 31, out: { at: "x" }, collected: { at: "y" } }];
+    const make = (controlId: number) => ({ controlId, out: null as unknown, collected: null as unknown });
+    const entry = (controlId: number, mark: "out" | "collected", on: boolean, seq: number) => ({ ...enqueueInto([], markW(controlId, mark, on), EV, 1, opId).add!, seq }) as ControlWrite;
+    expect(overlayMarks(rows, [], make)).toBe(rows);
+    const shown = overlayMarks(rows, [entry(32, "out", true, 1), entry(31, "collected", false, 2)], make);
+    expect(shown.map((r) => [r.controlId, !!r.out, !!r.collected])).toEqual([[31, true, false], [32, true, false]]);
+    const again = overlayMarks([{ controlId: 33, out: null, collected: { at: "y" } }], [entry(33, "out", true, 1)], make);
+    expect(again.map((r) => [!!r.out, !!r.collected])).toEqual([[true, false]]);
+    // Nothing to change: the same array.
+    expect(overlayMarks(rows, [entry(31, "out", true, 1)], make)).toBe(rows);
+  });
+
+  it("drains through fieldMark.set with the entry's op id and time; a refusal is kept as failed", async () => {
+    const store = memoryControlWriteStore();
+    const w = fakeWrites();
+    await enqueue(store, EV, markW(31, "out", true, "2026-12-13T07:59:00.000Z"));
+    await enqueue(store, EV, markW(32, "collected", true));
+    const [first] = await listOf(store);
+    w.ok("1");
+    w.fail(serverError("FORBIDDEN", "Missing capability courses.review"));
+    const r = await drain(store, w.writes, EV);
+    expect(r).toMatchObject({ sent: 1, failed: 1 });
+    expect(w.calls[0]).toMatchObject({ proc: "mark", args: [{ id: (first as ControlMarkEntry).opId, controlId: 31, mark: "out", on: true, at: "2026-12-13T07:59:00.000Z", via: "tap" }] });
+    const left = await listOf(store);
+    expect(left).toHaveLength(1);
+    expect(left[0]).toMatchObject({ controlId: 32, status: "failed", error: "Missing capability courses.review" });
+  });
+
+  it("no answer stops the drain with the mark pending, to be sent again under the same op id", async () => {
+    const store = memoryControlWriteStore();
+    const w = fakeWrites();
+    await enqueue(store, EV, markW(31, "out", true));
+    w.fail(networkError());
+    expect(await drain(store, w.writes, EV)).toMatchObject({ stopped: true });
+    const [e] = await listOf(store);
+    expect(e).toMatchObject({ status: "pending" });
+    w.ok("1");
+    await drain(store, w.writes, EV);
+    expect((w.calls[1].args[0] as { id: string }).id).toBe((w.calls[0].args[0] as { id: string }).id);
+    expect(await listOf(store)).toEqual([]);
+  });
+
+  it("a write that may have landed is not dropped by a toggle back: the newer value goes out under a new id", async () => {
+    // Queued after a direct send lost its answer: the same id, flagged as tried.
+    const q = enqueueInto([], { ...markW(31, "out", true), opId: "sent-1" }, EV, 1, opId);
+    expect(q.add).toMatchObject({ opId: "sent-1", tried: true });
+    const back = enqueueInto([{ ...q.add!, seq: 1 } as ControlWrite], markW(31, "out", false), EV, 2, opId);
+    expect(back.put).toMatchObject({ seq: 1, on: false, tried: false });
+    expect((back.put as ControlMarkEntry).opId).not.toBe("sent-1");
+    // A drain attempt with no answer flags the entry too.
+    const store = memoryControlWriteStore();
+    const w = fakeWrites();
+    await enqueue(store, EV, markW(32, "out", true));
+    w.fail(networkError());
+    await drain(store, w.writes, EV);
+    const [e] = await listOf(store);
+    expect(e).toMatchObject({ tried: true, status: "pending" });
+    await enqueue(store, EV, markW(32, "out", false));
+    expect(await listOf(store)).toEqual([expect.objectContaining({ controlId: 32, on: false, tried: false })]);
+  });
+
+  it("leaves an entry of a kind this release does not know pending and untouched", async () => {
+    const store = memoryControlWriteStore();
+    const w = fakeWrites();
+    await store.atomic((tx) => tx.add({ kind: "future", competitionId: EV, controlId: 31, status: "pending", rev: 0, attempts: 0, createdAt: 1 } as unknown as ControlWrite));
+    await enqueue(store, EV, check(32, true));
+    const r = await drain(store, w.writes, EV);
+    expect(r).toMatchObject({ sent: 1, failed: 0 });
+    expect((await listOf(store)).map((e) => e.kind)).toEqual(["future"]);
+    // Not counted: the notice and the retry go quiet once this release's entries are sent.
+    expect(outboxCounts(await listOf(store))).toMatchObject({ total: 0, pending: 0 });
   });
 });

@@ -188,10 +188,20 @@ export function buildControlOrdinals(
   return byId;
 }
 
+/** A control's field state on the Controls page (§9 "Field tasks", slice L): placed in the forest, collected, or neither. */
+export type ControlFieldState = "out" | "collected" | null;
+
+/** The state the `placed:` filter and the column show: collected wins over placed (it was placed, then taken in). */
+export function controlFieldState(m: { out: unknown; collected: unknown } | undefined): ControlFieldState {
+  return m?.collected ? "collected" : m?.out ? "out" : null;
+}
+
 export function createControlAnchors(
   getLabel: (key: string) => string,
   ordinalsById?: ReadonlyMap<number, ReadonlySet<number>>,
   courses?: ReadonlyArray<CourseControlsRow>,
+  /** The field marks by public id (`fieldMark.list`), for `placed:`. */
+  fieldMarks?: ReadonlyMap<number, { out: unknown; collected: unknown }>,
 ): AnchorDef<ControlInfo>[] {
   // Control ids per course, built once per course list, for `course:`.
   const idsByCourse = new Map<CourseControlsRow, Set<number>>(
@@ -409,6 +419,28 @@ export function createControlAnchors(
         { key: "no", label: "No" },
       ],
       match: (item, _op, value) => matchBool(!!item.config?.checkedAt, value),
+    },
+    {
+      // Field marks (slice L): what is still in the forest after the race.
+      key: "placed",
+      label: getLabel("fieldState"),
+      type: "enum",
+      operators: ["eq"],
+      defaultOperator: "eq",
+      color: "orange",
+      suggest: () => [
+        { key: "yes", label: getLabel("fieldStateOut") },
+        { key: "collected", label: getLabel("fieldStateCollected") },
+        { key: "no", label: getLabel("fieldStateNone") },
+      ],
+      match: (item, _op, value) => {
+        const state = controlFieldState(fieldMarks?.get(item.id));
+        const v = value.toLowerCase();
+        if (v === "collected") return state === "collected";
+        if (v === "yes" || v === "out" || v === "true") return state === "out";
+        if (v === "no" || v === "false" || v === "none") return state === null;
+        return false;
+      },
     },
   ];
 }

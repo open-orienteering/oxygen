@@ -138,6 +138,14 @@ tRPC, never journaled, and **cloud-owned even during a lease**:
   checkout snapshot: `mapTrack.` writes are forwarded, and a box's
   `mapTrack.list` answers empty during a lease (mapping is not a venue
   task; user 2026-11-14).
+- **Field marks** (`control_field_marks`, `docs/course-editor.md` §9
+  "Field tasks", slice L row L1): a control placed or collected in the
+  forest. Cloud-owned, not lease-guarded, not journaled and not in the
+  checkout snapshot: `fieldMark.` writes are forwarded, so a setter can
+  place on race morning and collect after the race while the event is
+  checked out (user 2026-12-11). A box's own `fieldMark.list` reads its
+  empty table, so Field mode on a box offers Check only (no Place or
+  Collect); the setters' phones work against the cloud.
 - **Layout and print data** (row G18, slice G answer 4): sheets
   (`course_maps`), templates, the page objects several maps share
   (`page_objects`, slice K row K5b), course objects and the graphics they draw

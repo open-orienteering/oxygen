@@ -4,6 +4,7 @@ import { createClassAnchors } from "../anchors/class-anchors";
 import { createCourseAnchors } from "../anchors/course-anchors";
 import {
   createControlAnchors,
+  controlFieldState,
   buildControlOrdinals,
   coursesMatchingName,
   courseControlPositions,
@@ -183,6 +184,18 @@ describe("control anchors", () => {
   it("filters by checked yes", () => {
     const tokens = [{ id: "1", anchor: "checked", operator: "eq" as const, value: "yes" }];
     expect(applyFilters(ctrls, tokens, anchors).map((c) => c.id)).toEqual([31, 60]);
+  });
+
+  it("filters by placed: still in the forest, collected, neither (slice L, §9 \"Field tasks\")", () => {
+    const marks = new Map([[31, { out: { at: "a" }, collected: null }], [42, { out: { at: "a" }, collected: { at: "b" } }], [55, { out: null, collected: { at: "b" } }]]);
+    const withMarks = createControlAnchors(lbl, undefined, undefined, marks) as AnchorDef<ControlInfo>[];
+    const by = (value: string) => applyFilters(ctrls, [{ id: "1", anchor: "placed", operator: "eq" as const, value }], withMarks).map((c) => c.id);
+    expect(by("yes")).toEqual([31]);
+    expect(by("collected")).toEqual([42, 55]);
+    expect(by("no")).toEqual([60]);
+    expect(controlFieldState(undefined)).toBeNull();
+    // Without the marks (not loaded yet): every control is "not placed".
+    expect(applyFilters(ctrls, [{ id: "1", anchor: "placed", operator: "eq" as const, value: "no" }], anchors).map((c) => c.id)).toEqual([31, 42, 55, 60]);
   });
 });
 

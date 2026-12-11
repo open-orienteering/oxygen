@@ -2030,12 +2030,15 @@ the selection and the undo history (`editorReducer`'s `mode`).
   sheet's code order (`courseMap.list` `setter.controls`,
   `setterRowInputs` in `lib/editor/setter-maps.ts`; start and finish as
   such, every other kind a checkable control row), with the same
-  distance, bearing, tap and check-off, and a line
-  `editor-field-setter-kpi` "Setter n · k/m checked"; a course need not be
-  selected. *None* is the course's list. The pick is the list's
-  (`FieldSection`, phone and desktop alike): the top bar's course picker
-  and the peek line's KPI stay the course's, and the canvas keeps the
-  course's highlight (Pending: a setter's controls highlighted on the
+  distance, bearing, tap and toggle, and a line
+  `editor-field-setter-kpi` "Setter n · k/m checked" (the task's count,
+  "Field tasks" below); a course need not be selected. *None* is the
+  course's list. The pick is page state since slice L (`EditorPage`
+  `setterSeq`, read by `pages/editor/useFieldSetters.ts`), because the
+  GPS marks and the Next line work on the list in scope: the picked setter
+  map's, else the course's. The top bar's course picker stays the
+  course's; the peek line's count is the list in scope's (since slice L;
+  before it was the course's); the canvas keeps the course's highlight (Pending: a setter's controls highlighted on the
   map needs the layer request, F7's files). Decided on the user's
   standing instruction (2026-11-07), for review.
   When controls of the event are in no setter map (added
@@ -2054,6 +2057,102 @@ the selection and the undo history (`editorReducer`'s `mode`).
   is the opposite check. The toggle reads `control.list`'s `checkedAt`, so
   it survives a reload. Disabled without `courses.review`. The peek row's
   KPIs count "n/m checked" over the course's controls.
+- **Field tasks** (slice L; the user's ask of 2026-12-11; decision log,
+  `decisions/slice-l.md`). Besides checking sites, the setter puts the
+  controls out in the forest before the race and collects them after it.
+  - **The task** `editor-field-task` (`data-task`): a segmented control
+    **Check · Place · Collect** (`editor-field-task-<check|out|collected>`)
+    at the head of the list's section, beside the setter-map picker. It is
+    kept per browser (`localStorage` `oxygen.editor.fieldTask`, like the
+    placement loupe), not editor state, no undo. **On a venue box** the
+    picker is not shown and the task is Check (`lease.status` `nodeRole`
+    `venue`): the marks table is the cloud's and the box's is empty, so a
+    mark made there would vanish at the next poll; the setters' phones
+    work against the cloud. The row's one toggle
+    (`editor-field-check`, `data-task`), the selection's
+    (`editor-field-selection-check`), the setter line and the counts
+    follow it: *Check* is the check-off above; *Place* is the control's
+    **placed** mark (code and spec: `out`, since "placed" already means
+    "has a map position" here); *Collect* its **collected** mark. The
+    other states show as small signs on the row (`editor-field-row-marks`:
+    ✓ checked, ⚑ placed, ⤓ collected, the words in the title); every row
+    carries `data-checked`, `data-out`, `data-collected`. The course's
+    list (no setter picked) has its own count line `editor-field-list-kpi`
+    ("7/12 placed"); the peek line's count `editor-field-kpi` is the
+    task's over the list in scope, followed while placing or collecting by
+    the next control's code.
+  - **Next** `editor-field-next` (Place, Collect): the first line of the
+    list names the nearest control of the list not done for the task
+    ("Next 34 · 120 m · 245°"; without a fix the first in list order;
+    "All placed" / "All collected" when none is left). A tap selects and
+    centres it. `nextForTask` in `lib/editor/field.ts`.
+  - **The marks** (`fieldMark.*`, `control_field_marks`): one append-only
+    row per write (`id` minted by the device, the op id; `mark` `out` /
+    `collected`; `is_set`; `marked_at` the device's time, clamped by the
+    server to [now − 24 h, now + 1 min]; `marked_by`; `via` `tap` / `gps`;
+    a GPS mark's `fix` { lat, lng, accuracyM, distanceM }). The state per
+    control (`fieldMarkStates`, `@oxygen/shared`): placed is the newest
+    `out` row's value, collected the newest `collected` row's, and a
+    placing newer than the collect shows the control placed and not
+    collected (undoing that placing shows the collect again). The two are
+    otherwise independent: a collect needs no recorded placing (decision
+    log). `fieldMark.list` (`courses.view`) answers the controls with a
+    mark set, by public id; `fieldMark.set { id, controlId, mark, on, at,
+    via, fix? }` (`courses.review`, as a check-off) inserts, a replayed `id`
+    inserting nothing (`ON CONFLICT DO NOTHING`; the same id for another
+    control or mark is `CONFLICT`), and answers the control's state. No
+    token and no conflict, like a check-off. **Cloud-owned and not
+    lease-guarded** (`cloud-ownership.ts` `fieldMark.`), not journaled, not
+    in the checkout snapshot: placing on race morning and collecting after
+    the race happen while the event is usually checked out to a venue box
+    (the user's pick, 2026-12-11). A check-off still is a race write,
+    refused during a lease. In the per-event backup after `controls`. A
+    tap is one write and one undo entry (undo writes the opposite), through
+    the outbox below; the mark list is fetched every 10 s while in Field
+    mode (another setter's marks).
+  - **GPS marks** (`lib/editor/auto-mark.ts` `autoStep`, the page's
+    `useAutoMark`): with Place or Collect picked, `courses.review`, the
+    GPS not paused and the page visible, a control the setter has stood at
+    is marked at once, `via: "gps"`, with a vibration where the browser has
+    one (not iOS Safari) and a short tone (Web Audio, which iOS lets run
+    only after a tap: made by the tap that picks the task and made or
+    resumed by any tap in Field mode while placing or collecting, so a
+    reload or a screen that was off needs one tap) — the user's pick,
+    2026-12-11; undo is the toggle
+    or Undo. The rules, first guesses for the forest test (row L-field):
+    a fix counts only with accuracy ±20 m or better and at most 10 s old
+    (else the fix line says "GPS too weak to mark (±n m)",
+    `data-auto="weak"`); the control is within R = clamp(accuracy, 10 m,
+    20 m) in unrounded ground metres, at a reported speed of at most
+    2.5 m/s; three such fixes in a row spanning at least 5 s; a fix between
+    R and R + 10 m keeps the count, farther starts over. Only the list in
+    scope, controls only (start and finish by hand); two controls within R
+    mark nothing; a control already done is never touched and GPS never
+    un-marks. A control un-marked while the setter stands at it (an undone
+    GPS mark) is not marked again until a fix good enough to count has
+    been more than 30 m from it. A fix too old to count says "Waiting for
+    a fresh GPS fix to mark" instead of the accuracy line.
+  - **The GPS while placing or collecting** (row L3). Field mode's watch is
+    *resilient* (`lib/geo-watch.ts`): a timeout or a lost position starts
+    it again after 2 s instead of ending it (a denial still ends it; the
+    viewer's locate button keeps the plain watch); while the page is hidden
+    the browser delivers nothing, so the fix line says "GPS paused while
+    the screen was off" (`data-state="paused"`) until a fix taken after the
+    page came back arrives, and the watch is started afresh when it is
+    shown. The fix carries the device's `timestamp` and `speed`. With Place
+    or Collect picked the page holds a **screen wake lock**
+    (`lib/wake-lock.ts`, `useWakeLock`; "· screen kept on", `data-screen`),
+    asked for again when the page is shown (the browser drops it when
+    hidden or on low battery). A web page gets no GPS in the background;
+    a native wrapper with background location is a later step
+    (`decisions/slice-l.md`).
+  - **Controls page** (row L5): a column *Placed* (`control-field-state`,
+    `data-state` `out` / `collected` / empty; collected wins) and the
+    filter `placed:yes` (placed, not collected: still in the forest),
+    `placed:collected`, `placed:no`. The unit column that was called
+    *Checked* (the SI unit's programming time, `control_units.checked_at`)
+    is called *Programmed*, so the two meanings of "checked" no longer
+    meet; its filter key stays `checked:`.
 - **Nudge pad** (08 §5.5 "Precision"; `editor-nudge-pad`): arrows
   `editor-nudge-<up|down|left|right>-<mm|m>` move the selected site by
   0.1 mm on paper, or — the unit button `editor-nudge-unit` — by 1 m on the
@@ -2069,8 +2168,8 @@ the selection and the undo history (`editorReducer`'s `mode`).
   phone's `+` (§10) is the field's way to create.
 - **Offline** (row D9c; 08 §5.5 "Offline", §12 "Field-mode conflicts";
   decision log, D9 and D9c). Field mode's moves — a long-press drag, a
-  nudge, the pad's numeric fields — and its check-offs, with their undo /
-  redo, go through the device's **outbox** (`lib/offline/control-outbox.ts`,
+  nudge, the pad's numeric fields — its check-offs and its field marks
+  (slice L), with their undo / redo, go through the device's **outbox** (`lib/offline/control-outbox.ts`,
   the page's `useFieldOutbox`). The map keeps drawing from the cached
   document (B4, `map-storage.md` §7.1).
   - **When a write queues.** Offline (`navigator.onLine` false), while
@@ -2086,6 +2185,25 @@ the selection and the undo history (`editorReducer`'s `mode`).
     timing journal's `events` outbox and `events.push` are not used
     (decision log, D9c: they carry last-writer-wins upserts without the
     version token).
+  - **Field marks** (row L2b): one entry per control and mark (`kind:
+    "mark"`), coalesced like a check-off (toggled back before it is sent:
+    dropped); the entry keeps the op id the server keys its row by, so a
+    write that landed before its answer was lost inserts nothing on
+    replay (a direct send whose answer was lost is queued under the id it
+    was sent with), and a value merged into an entry in flight goes out
+    after it under a new op id. An entry that was sent with no answer
+    (`tried`: the lost answer, or a drain attempt that got none) may have
+    landed, so a toggle back is not a drop: the newer value goes out under
+    a new op id. A refusal of an online tap puts back that control's row
+    only, over whatever the cache holds by then. Shown at once over `fieldMark.list` (`overlayMarks`;
+    online too, before the answer). A refusal is *failed* (Retry /
+    Discard); marks never conflict. No Dexie version change (the table's
+    index is unchanged). An entry of a kind this release does not know (a
+    newer release wrote it) is left pending, untouched, and not counted
+    (no notice, no retry for it). The other way round, a tab still on a
+    release before slice L would send a mark entry as a check-off, be
+    refused and keep it *failed* (Discard drops it): accepted, since the
+    service worker moves open tabs to the new release (decision log).
   - **One move and one check entry per control.** A second move of a
     control merges into its entry: the first `from` and token are kept,
     the newest position taken. A move back to where the entry started,
@@ -3690,6 +3808,14 @@ whose poll ran meanwhile simply does not conflict (decision log, D10).
 | unit (web) | `lib/__tests__/course-overlay-ids.test.ts` | §6.1 (P5) |
 | E2E | `e2e/course-editor-placing.spec.ts` "P5: the pending leg from a just-placed start" (`chromium`) | §6.1 (P5) |
 | E2E | `e2e/field-mode.spec.ts` (`mobile` project: Pixel 7, `vector`) | §9 (incl. "Offline", D9c; F10), §10 (incl. "Loupe", F27) |
+| unit (shared) | `packages/shared/src/__tests__/field-marks.test.ts` | §9 "Field tasks" (row L1): the newest row wins, a tie to the later row, a placing newer than the collect hides it, the two marks otherwise independent, unset controls left out |
+| integration | `packages/api/src/__tests__/integration/field-marks.test.ts` | §9 "Field tasks" (L1): set / list by public id and code, a replayed id writes nothing, the same id elsewhere is `CONFLICT`, `at` clamped, `fix` kept, a removed control left out, the event's delete cascades, access (`courses.view` / `courses.review`), allowed under a venue lease while `control.check` is refused, not in the checkout snapshot, no journal row |
+| integration | `backup-restore-roundtrip.test.ts` | `control_field_marks` in the per-event backup |
+| unit (web) | `lib/editor/__tests__/field.test.ts` (tasks), `auto-mark.test.ts` | §9 "Field tasks", "GPS marks" (L2a, L4): `markedFor`, `taskCount`, `nextForTask`; the accuracy, age, radius, speed, three-fixes-over-5 s, hysteresis, two-candidates, start / finish, done and re-arm rules |
+| unit (web) | `lib/__tests__/geo-watch.test.ts`, `wake-lock.test.ts` | §9 "The GPS while placing or collecting" (L3): restart after a timeout or a lost position, a denial ends it, paused while hidden, older fixes ignored; the wake lock asked again when shown, released when off |
+| unit (web) | `lib/__tests__/control-outbox.test.ts` (marks) | §9 "Offline", field marks (L2b): queued per control and mark, the newest kept with its op id, the overlay, the drain's `setFieldMark`, an unknown kind left pending |
+| E2E | `e2e/field-mode.spec.ts` "Field tasks: Place and Collect" (`chromium`, desktop) | §9 "Field tasks" (L2a–L4): the task picker, a tap marks and undo un-marks, the KPI and Next; a faked GPS standing at a control marks it once, undo leaves it un-marked; a setter map's list counts its controls ("Setter 1 · k/n placed") and a refused tap is taken back; offline marks wait and are sent |
+| unit (web), E2E | `lib/structured-search/__tests__/new-anchors.test.ts` "placed"; `e2e/controls.spec.ts` "shows what is placed…" | §9 "Controls page" (L5): the column, the `placed:` filter, *Programmed* |
 | unit (web) | `lib/editor/__tests__/setter-maps.test.ts` "a setter's Field rows" | §9 (F10): the sheet's order, start / finish as such, other kinds as controls, unknown ids left out, distance / bearing / checked through `fieldRows` |
 | unit, integration, E2E | `course-layout.md` "Tests" | Layout mode |
 | unit (web) | `pages/editor/__tests__/placement.test.ts` "X: the map exchange tool", `rail.test.ts` "railKeyOf", `lib/editor/__tests__/sequence.test.ts` "part headings" | §6.9 |
@@ -3700,6 +3826,14 @@ whose poll ran meanwhile simply does not conflict (decision log, D10).
 | E2E | `e2e/course-editor.spec.ts` "F7: variations and loops" (`chromium`), "F7 on a phone" (`mobile`) | §12 (F8, F15) |
 
 ## Pending in this chapter
+
+- **Field tasks, slice L** (§9 "Field tasks"): the GPS rule's numbers
+  are first guesses until the forest test (row L-field); the map draws no
+  per-state marker for placed or collected controls (the list and the
+  Controls page show them); the check-off still lives on `controls`
+  (`control.check`, a race write) and not in the marks table; GPS in the
+  background needs a native app (a web page gets none while the screen
+  is off). None of these is planned yet.
 
 - **A fitted view follows the canvas in every mode** (K3,
   `course-layout.md` §1 "A fitted page follows the canvas"): a view

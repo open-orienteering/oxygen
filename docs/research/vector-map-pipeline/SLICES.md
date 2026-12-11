@@ -139,6 +139,15 @@ One list of maps as the only picker, one layout per map, templates as club page 
 | K18 | Nothing reads the legacy columns (own release) | blocked: K-gate |
 | K-drop | The drop release | blocked: K18 |
 
+## Slice L — Field tasks: placed and collected controls (user 2026-12-11)
+
+Field mode marks controls placed and collected, by a tap or by the GPS while placing or collecting. Built on slice K's feature branch (the user's pick). Rows: [slices/slice-l.md](slices/slice-l.md).
+
+| Id | Sub-slice | Status |
+|----|-----------|--------|
+| L1–L5 | Marks table, task picker, outbox, GPS marks, Controls page | review |
+| L-field | The forest test | manual |
+
 ## General — outside the map pipeline
 
 | Id | Sub-slice | Spec home | Research | Depends on | Area (files a session may touch) | Status |

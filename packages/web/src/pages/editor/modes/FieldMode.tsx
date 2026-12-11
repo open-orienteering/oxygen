@@ -3,10 +3,11 @@
  *
  * - the GPS watch is `useFieldFix` (the viewer draws the fix and its
  *   accuracy ring);
- * - `FieldSection` — the selected course's controls in course order with
- *   distance and bearing from the fix and a check-off toggle;
- * - `FieldSelection` — the selected control's distance / bearing, check-off
- *   and the nudge pad (±0.1 mm, ±1 m, numeric x / y);
+ * - `FieldSection` — the task (Check · Place · Collect, §9 "Field tasks"),
+ *   the selected course's or setter map's controls with distance and bearing
+ *   from the fix and the task's toggle, and the "Next" line;
+ * - `FieldSelection` — the selected control's distance / bearing, the task's
+ *   toggle and the nudge pad (±0.1 mm, ±1 m, numeric x / y);
  * - `FieldTopBar`, `AddMenu` — the phone's compact top bar and the floating
  *   `+` that opens the creation tools;
  * - `FieldQueueNotice` — offline, or with writes waiting in the device's
@@ -14,124 +15,175 @@
  *   (§9 "Offline", row D9c).
  */
 
-import { useMemo, useState, type ReactNode } from "react";
+import { useState, type ReactNode } from "react";
 import { Link } from "react-router-dom";
 import { useTranslation } from "react-i18next";
-import { displayCode } from "@oxygen/shared";
-import { trpc } from "../../../lib/trpc";
-import { NUDGE_FINE_MM, fieldRows, metreStepMm, nudge, type FieldRow, type NudgeDir } from "../../../lib/editor/field";
-import { setterSheetsOf, setterRowInputs } from "../../../lib/editor/setter-maps";
+import { FIELD_TASKS, NUDGE_FINE_MM, markedFor, metreStepMm, nudge, taskCount, type FieldRow, type FieldTask, type NudgeDir } from "../../../lib/editor/field";
+import type { WakeLockState } from "../../../lib/wake-lock";
 import type { EditorMode, EditorView } from "../../../lib/editor/state";
 import { AREA_CHOICES, type AreaChoice } from "../tools/rail";
+import type { FieldSetters } from "../useFieldSetters";
+import { AUTO_MARK } from "../../../lib/editor/auto-mark";
 import { CHANGED_ELSEWHERE } from "../../../lib/offline/control-outbox";
 
 type Pt = { x: number; y: number };
 
-/** The fix's state as one line: accuracy, waiting, or why there is none. */
-export function FixStatus({ accuracyM, error, watching }: { accuracyM: number | null; error: string | null; watching: boolean }) {
+/** The fix's state as one line: accuracy, waiting, paused, or why there is none; and, in Place / Collect, the screen lock. */
+export function FixStatus({ accuracyM, error, watching, paused = false, screen = null, weak = false }: {
+  accuracyM: number | null;
+  error: string | null;
+  watching: boolean;
+  /** The page was hidden (screen off): no fix since it came back (row L3). */
+  paused?: boolean;
+  /** The screen wake lock while placing or collecting (row L3); null when not asked for. */
+  screen?: WakeLockState | null;
+  /** Placing or collecting: the fix is too poor for a GPS mark (row L4). */
+  weak?: boolean;
+}) {
   const { t } = useTranslation("editor");
-  const text = accuracyM !== null
-    ? t("fieldFixAccuracy", { m: Math.round(accuracyM) })
-    : error === "denied" ? t("fieldFixDenied")
-      : error ? t("fieldFixUnavailable")
-        : watching ? t("fieldFixWaiting") : t("fieldFixOff");
-  const state = accuracyM !== null ? "fix" : error === "denied" ? "denied" : error ? "unavailable" : watching ? "waiting" : "off";
-  return <span data-testid="editor-field-fix" data-state={state} className="text-slate-500">{text}</span>;
+  const text = paused ? t("fieldFixPaused")
+    : weak && accuracyM !== null && accuracyM > AUTO_MARK.maxAccuracyM ? t("fieldAutoWeak", { m: Math.round(accuracyM) })
+    : weak ? t("fieldAutoStale")
+    : accuracyM !== null && error !== "denied"
+      ? t("fieldFixAccuracy", { m: Math.round(accuracyM) })
+      : error === "denied" ? t("fieldFixDenied")
+        : error ? t("fieldFixUnavailable")
+          : watching ? t("fieldFixWaiting") : t("fieldFixOff");
+  const state = paused ? "paused" : accuracyM !== null && error !== "denied" ? "fix" : error === "denied" ? "denied" : error ? "unavailable" : watching ? "waiting" : "off";
+  return (
+    <span data-testid="editor-field-fix" data-state={state} data-screen={screen ?? ""} data-auto={weak ? "weak" : ""} className={weak ? "text-amber-700" : "text-slate-500"}>
+      {text}{screen === "on" && <> · {t("fieldScreenOn")}</>}
+    </span>
+  );
 }
 
 const ROW = "min-h-11 w-full flex items-center gap-2 px-2.5 text-left";
 
+
 /**
- * The control list (§9): course order, distance and bearing from the fix,
- * check-off. Above it the setter-map picker (F10; 08 §5.5 "the selected
- * course or setter map"): with a setter map picked the list is that
- * setter's controls in the sheet's code order — the same rows, distances
- * and check-offs — with its own "Setter n · k/m checked" line; *None* is
- * the course's list. The pick is this list's; the course stays selected.
+ * The control list (§9): course order, distance and bearing from the fix, one toggle per control row. Above it
+ * the task (§9 "Field tasks", slice L: Check · Place · Collect — what the toggle and the counts are about) and the
+ * setter-map picker (F10; 08 §5.5 "the selected course or setter map"): with a setter map picked the list is
+ * that setter's controls in the sheet's code order — the same rows, distances and toggles — with its own
+ * "Setter n · k/m …" line; *None* is the course's list. The pick is this list's; the course stays selected.
+ * While placing or collecting, the first line names the nearest control not done yet ("Next").
  */
-export function FieldSection({ rows, selectedControlId, onSelectRow, onCheck, canCheck, hasCourse, fix = null, mapScale = null }: {
+export function FieldSection({ rows, setters, onPickSetter, task, onTask, next = null, selectedControlId, onSelectRow, onToggle, canToggle, hasCourse }: {
   rows: FieldRow[];
+  setters: FieldSetters;
+  onPickSetter: (seq: number | null) => void;
+  task: FieldTask;
+  /** Null: Check only (a venue box has no marks), no picker. */
+  onTask: ((task: FieldTask) => void) | null;
+  /** Place / Collect: the nearest row not done (L4); null otherwise or when all are done. */
+  next?: { row: FieldRow; allDone: false } | { row: null; allDone: true } | null;
   selectedControlId: number | null;
   onSelectRow: (id: number) => void;
-  onCheck: ((id: number, checked: boolean) => void) | null;
-  canCheck: boolean;
+  onToggle: ((id: number, value: boolean) => void) | null;
+  canToggle: boolean;
   hasCourse: boolean;
-  /** The fix on paper and the map's scale, for a setter's rows (the course's come computed). */
-  fix?: Pt | null;
-  mapScale?: number | null;
 }) {
   const { t } = useTranslation("editor");
-  const maps = trpc.courseMap.list.useQuery(undefined, { staleTime: 30_000 });
-  const controls = trpc.control.list.useQuery();
-  const coords = trpc.course.controlCoordinates.useQuery(undefined, { staleTime: Number.POSITIVE_INFINITY });
-  const [setterSeq, setSetterSeq] = useState<number | null>(null);
-  // The event's setter maps only (K11): an old setter map of one course is not offered.
-  const setters = useMemo(() => setterSheetsOf(maps.data ?? []), [maps.data]);
-  const picked = setters.find((s) => s.seq === setterSeq) ?? null;
-  const setterRows = useMemo(() => {
-    if (!picked?.setter) return null;
-    const pts = new Map((coords.data ?? []).map((c) => [c.id, c.mapX !== 0 || c.mapY !== 0 ? { x: c.mapX, y: c.mapY } : null]));
-    const info = new Map((controls.data ?? []).map((c) => [c.id, { code: displayCode({ codes: c.codes, name: c.name, seq: c.id, kind: c.kind }), kind: c.kind, pt: pts.get(c.id) ?? null }]));
-    const checked = new Set((controls.data ?? []).filter((c) => c.checkedAt).map((c) => c.id));
-    return fieldRows(setterRowInputs(picked.setter.controls, info), fix, mapScale, checked);
-  }, [picked, coords.data, controls.data, fix, mapScale]);
-  const picker = setters.length > 0 && (
-    <div className="px-2.5 py-1 flex items-center gap-2">
-      <label className="flex items-center gap-1.5 text-slate-500 min-w-0">
-        {t("fieldSetterPicker")}
-        <select data-testid="editor-field-setter-picker" value={picked?.seq ?? ""}
-          onChange={(e) => setSetterSeq(e.target.value === "" ? null : Number(e.target.value))}
-          className="min-w-0 max-w-[10rem] min-h-9 text-xs border border-slate-200 rounded-md px-1.5 bg-white">
-          <option value="">{t("fieldSetterNone")}</option>
-          {setters.map((s) => <option key={s.seq} value={s.seq}>{s.name}</option>)}
-        </select>
-      </label>
-      {picked?.setter && setterRows && (
-        <span data-testid="editor-field-setter-kpi" className="ml-auto shrink-0 text-emerald-700">
-          {t("fieldSetterKpi", { n: picked.setter.index, checked: setterRows.filter((r) => r.kind === "control" && r.checked).length, count: setterRows.filter((r) => r.kind === "control").length })}
-        </span>
+  const { setters: list, picked, rows: setterRows, codeOf } = setters;
+  const segment = (active: boolean) => `min-h-9 px-2.5 text-xs cursor-pointer ${active ? "bg-purple-100 text-purple-700 font-medium" : "text-slate-600"}`;
+  const taskPicker = onTask && (
+    <div className="flex rounded-md border border-slate-200 overflow-hidden shrink-0" role="group" aria-label={t("fieldTask")} data-testid="editor-field-task" data-task={task}>
+      {FIELD_TASKS.map((k) => (
+        <button key={k} type="button" data-testid={`editor-field-task-${k}`} aria-pressed={task === k} className={segment(task === k)} onClick={() => onTask(k)}>
+          {t(`fieldTask_${k}`)}
+        </button>
+      ))}
+    </div>
+  );
+  const kpi = setterRows && picked?.setter ? (() => { const c = taskCount(setterRows, task); return t("fieldSetterKpi", { n: picked.setter.index, kpi: t(`fieldKpi_${task}`, c) }); })() : null;
+  const picker = (
+    <div className="px-2.5 py-1 flex items-center gap-2 flex-wrap">
+      {taskPicker}
+      {list.length > 0 && (
+        <label className="flex items-center gap-1.5 text-slate-500 min-w-0">
+          {t("fieldSetterPicker")}
+          <select data-testid="editor-field-setter-picker" value={picked?.seq ?? ""}
+            onChange={(e) => onPickSetter(e.target.value === "" ? null : Number(e.target.value))}
+            className="min-w-0 max-w-[10rem] min-h-9 text-xs border border-slate-200 rounded-md px-1.5 bg-white">
+            <option value="">{t("fieldSetterNone")}</option>
+            {list.map((s) => <option key={s.seq} value={s.seq}>{s.name}</option>)}
+          </select>
+        </label>
+      )}
+      {kpi && <span data-testid="editor-field-setter-kpi" data-task={task} className="ml-auto shrink-0 text-emerald-700">{kpi}</span>}
+      {!kpi && hasCourse && rows.length > 0 && (
+        <span data-testid="editor-field-list-kpi" data-task={task} className="ml-auto shrink-0 text-emerald-700">{t(`fieldKpi_${task}`, taskCount(rows, task))}</span>
       )}
     </div>
   );
-  const codeOf = useMemo(() => new Map((controls.data ?? []).map((c) => [c.id, displayCode({ codes: c.codes, name: c.name, seq: c.id, kind: c.kind })])), [controls.data]);
   const missing = picked?.setter?.unassigned ?? [];
   const warning = missing.length > 0 && (
     <p className="px-2.5 py-1 text-amber-700" data-testid="editor-field-setter-unassigned" data-count={missing.length}>
       {t("layoutSetterUnassigned", { count: missing.length, codes: missing.map((id) => codeOf.get(id) ?? String(id)).join(", ") })}
     </p>
   );
+  const nextLine = next && (
+    next.row ? (
+      <button type="button" data-testid="editor-field-next" data-control-id={next.row.id} data-distance-m={next.row.distanceM ?? ""}
+        onClick={() => onSelectRow(next.row.id)} className="mx-2.5 my-1 min-h-9 px-2 rounded-md bg-purple-50 text-purple-800 text-left text-sm tabular-nums cursor-pointer">
+        {next.row.distanceM !== null ? t("fieldNext", { code: next.row.code, m: next.row.distanceM, deg: next.row.bearingDeg }) : t("fieldNextNoFix", { code: next.row.code })}
+      </button>
+    ) : (
+      <p data-testid="editor-field-next" data-control-id="" className="px-2.5 py-1 text-emerald-700">{t(task === "out" ? "fieldAllDone_out" : "fieldAllDone_collected")}</p>
+    )
+  );
   if (!setterRows && !hasCourse) return <>{picker}{warning}<p className="px-2.5 py-2 text-slate-400" data-testid="editor-field-no-course">{t("fieldNoCourse")}</p></>;
   return (
     <>
     {picker}
     {warning}
-    <FieldList rows={setterRows ?? rows} selectedControlId={selectedControlId} onSelectRow={onSelectRow} onCheck={onCheck} canCheck={canCheck} setter={picked?.seq ?? null} />
+    {nextLine}
+    <FieldList rows={setterRows ?? rows} task={task} selectedControlId={selectedControlId} onSelectRow={onSelectRow} onToggle={onToggle} canToggle={canToggle} setter={picked?.seq ?? null} />
     </>
   );
 }
 
-function FieldList({ rows, selectedControlId, onSelectRow, onCheck, canCheck, setter }: {
+/** The marks a row has besides the task's own (its toggle): small signs, the words in the title. */
+function OtherMarks({ row, task }: { row: FieldRow; task: FieldTask }) {
+  const { t } = useTranslation("editor");
+  const signs = ([
+    ["check", row.checked, "✓", t("fieldCheck"), "text-emerald-600"],
+    ["out", row.out, "⚑", t("fieldMark_out"), "text-orange-600"],
+    ["collected", row.collected, "⤓", t("fieldMark_collected"), "text-slate-500"],
+  ] as const).filter(([k, on]) => on && k !== task);
+  if (signs.length === 0) return null;
+  return (
+    <span className="flex gap-0.5 text-xs" data-testid="editor-field-row-marks">
+      {signs.map(([k, , sign, label, cls]) => <span key={k} title={label} aria-label={label} className={cls}>{sign}</span>)}
+    </span>
+  );
+}
+
+function FieldList({ rows, task, selectedControlId, onSelectRow, onToggle, canToggle, setter }: {
   rows: FieldRow[];
+  task: FieldTask;
   selectedControlId: number | null;
   onSelectRow: (id: number) => void;
-  onCheck: ((id: number, checked: boolean) => void) | null;
-  canCheck: boolean;
+  onToggle: ((id: number, value: boolean) => void) | null;
+  canToggle: boolean;
   setter: number | null;
 }) {
   const { t } = useTranslation("editor");
   return (
-    <ul data-testid="editor-field-list" data-setter={setter ?? ""} className="divide-y divide-slate-100">
+    <ul data-testid="editor-field-list" data-setter={setter ?? ""} data-task={task} className="divide-y divide-slate-100">
       {rows.map((r, i) => (
         <li key={`${r.id}-${i}`} data-testid="editor-field-row" data-control-id={r.id} data-kind={r.kind}
           data-distance-m={r.distanceM ?? ""} data-bearing-deg={r.bearingDeg ?? ""} data-checked={r.checked ? "true" : "false"}
+          data-out={r.out ? "true" : "false"} data-collected={r.collected ? "true" : "false"}
           className={`flex items-center ${r.id === selectedControlId ? "bg-purple-50" : ""}`}>
           <button type="button" className={`${ROW} flex-1 min-w-0 cursor-pointer`} onClick={() => onSelectRow(r.id)}>
             <span className="w-10 font-medium text-slate-700 truncate">{r.kind === "control" ? r.code : t(r.kind === "start" ? "kindStart" : "kindFinish")}</span>
             <span className="flex-1 text-slate-600 tabular-nums">{r.distanceM !== null ? t("fieldDistance", { m: r.distanceM }) : "—"}</span>
+            <OtherMarks row={r} task={task} />
             <span className="w-12 text-right text-slate-500 tabular-nums">{r.bearingDeg !== null ? `${r.bearingDeg}°` : ""}</span>
           </button>
           {r.kind === "control" && (
-            <CheckToggle checked={r.checked} disabled={!onCheck || !canCheck} onChange={(v) => onCheck?.(r.id, v)} testId="editor-field-check" />
+            <CheckToggle checked={markedFor(r, task)} disabled={!onToggle || !canToggle} onChange={(v) => onToggle?.(r.id, v)} testId="editor-field-check" task={task} />
           )}
         </li>
       ))}
@@ -139,27 +191,35 @@ function FieldList({ rows, selectedControlId, onSelectRow, onCheck, canCheck, se
   );
 }
 
-function CheckToggle({ checked, disabled, onChange, testId, label }: { checked: boolean; disabled: boolean; onChange: (v: boolean) => void; testId: string; label?: string }) {
+const TOGGLE_ON: Record<FieldTask, string> = {
+  check: "bg-emerald-600 border-emerald-600 text-white",
+  out: "bg-orange-500 border-orange-500 text-white",
+  collected: "bg-slate-600 border-slate-600 text-white",
+};
+
+function CheckToggle({ checked, disabled, onChange, testId, label, task }: { checked: boolean; disabled: boolean; onChange: (v: boolean) => void; testId: string; label?: string; task: FieldTask }) {
   const { t } = useTranslation("editor");
+  const title = task === "check" ? t("fieldCheck") : t(`fieldMark_${task}`);
   return (
-    <button type="button" data-testid={testId} aria-pressed={checked} disabled={disabled} title={t("fieldCheck")}
+    <button type="button" data-testid={testId} data-task={task} aria-pressed={checked} disabled={disabled} title={title}
       onClick={() => onChange(!checked)}
-      className={`min-h-11 min-w-11 px-2 flex items-center justify-center gap-1.5 rounded-md cursor-pointer disabled:opacity-40 disabled:cursor-default ${checked ? "text-emerald-700" : "text-slate-400"}`}>
-      <span aria-hidden className={`w-5 h-5 rounded border flex items-center justify-center text-xs ${checked ? "bg-emerald-600 border-emerald-600 text-white" : "border-slate-300"}`}>{checked ? "✓" : ""}</span>
+      className={`min-h-11 min-w-11 px-2 flex items-center justify-center gap-1.5 rounded-md cursor-pointer disabled:opacity-40 disabled:cursor-default ${checked ? "text-slate-800" : "text-slate-400"}`}>
+      <span aria-hidden className={`w-5 h-5 rounded border flex items-center justify-center text-xs ${checked ? TOGGLE_ON[task] : "border-slate-300"}`}>{checked ? "✓" : ""}</span>
       {label && <span className="text-xs">{label}</span>}
     </button>
   );
 }
 
-/** The selected control in Field mode: distance / bearing from the fix, check-off, the nudge pad (§9). */
-export function FieldSelection({ row, pt, mapScale, onNudge, onCheck, canCheck, canMove }: {
+/** The selected control in Field mode: distance / bearing from the fix, the task's toggle, the nudge pad (§9). */
+export function FieldSelection({ row, pt, mapScale, onNudge, onToggle, canToggle, canMove, task = "check" }: {
   row: FieldRow | null;
   pt: Pt | null;
   mapScale: number | null;
   onNudge: (pt: Pt) => void;
-  onCheck: ((checked: boolean) => void) | null;
-  canCheck: boolean;
+  onToggle: ((value: boolean) => void) | null;
+  canToggle: boolean;
   canMove: boolean;
+  task?: FieldTask;
 }) {
   const { t } = useTranslation("editor");
   return (
@@ -170,7 +230,8 @@ export function FieldSelection({ row, pt, mapScale, onNudge, onCheck, canCheck, 
             {row.distanceM !== null ? t("fieldDistanceBearing", { m: row.distanceM, deg: row.bearingDeg }) : t("fieldNoDistance")}
           </span>
           {row.kind === "control" && (
-            <CheckToggle checked={row.checked} disabled={!onCheck || !canCheck} onChange={(v) => onCheck?.(v)} testId="editor-field-selection-check" label={t("fieldCheck")} />
+            <CheckToggle checked={markedFor(row, task)} disabled={!onToggle || !canToggle} onChange={(v) => onToggle?.(v)} testId="editor-field-selection-check"
+              label={task === "check" ? t("fieldCheck") : t(`fieldMark_${task}`)} task={task} />
           )}
         </div>
       )}

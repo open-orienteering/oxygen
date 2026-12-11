@@ -3,7 +3,7 @@
  * `lib/offline/control-outbox.ts`). `write` sends a move or a check-off at once when the device is online
  * and nothing waits; offline, with entries waiting (order is kept), or when the request gets no answer, it
  * queues the write — with the control's token as it is now — and the queued position or check shows at
- * once: the hook patches `course.controlCoordinates` and `control.list` in the query cache (the canvas reads
+ * once: the hook patches `course.controlCoordinates`, `control.list` and `fieldMark.list` in the query cache (the canvas reads
  * the cache itself) after every refetch, while the entry waits.
  *
  * The drain runs on mount, when the device comes back online, when the tab is shown again, and every
@@ -20,9 +20,12 @@ import {
   drain,
   enqueue,
   isNetworkFailure,
+  knownEntry,
+  newOpId,
   outboxCounts,
   overlayChecks,
   overlayCoordinates,
+  overlayMarks,
   resolveConflict,
   retry as retryEntry,
   type ControlWrite,
@@ -33,6 +36,8 @@ import type { EditorWrites } from "../../lib/editor/write-client";
 
 /** How often a pending queue is retried while the browser says it is online. */
 export const RETRY_MS = 10_000;
+/** How often the field marks are fetched again (another setter's marks). */
+export const MARKS_POLL_MS = 10_000;
 
 const store = dexieControlWriteStore();
 const NONE: ControlWrite[] = [];
@@ -68,11 +73,30 @@ const samePositions = (a: { mapX: number; mapY: number }[], b: { mapX: number; m
   a.length === b.length && a.every((r, i) => r.mapX === b[i].mapX && r.mapY === b[i].mapY);
 const sameChecks = (a: { checkedAt: string | null }[], b: { checkedAt: string | null }[]) =>
   a.length === b.length && a.every((r, i) => r.checkedAt === b[i].checkedAt);
+type MarkRow = { controlId: number; out: unknown; collected: unknown };
+const sameMarks = (a: { controls: MarkRow[] }, b: { controls: MarkRow[] }) =>
+  a.controls.length === b.controls.length && a.controls.every((r, i) => r.controlId === b.controls[i].controlId && !!r.out === !!b.controls[i].out && !!r.collected === !!b.controls[i].collected);
+const overlayMarkList = <T extends { controls: MarkRow[] }>(d: T, entries: readonly ControlWrite[]): T => {
+  const controls = overlayMarks(d.controls, entries, (controlId) => ({ controlId, out: null, collected: null }) as T["controls"][number]);
+  return controls === d.controls ? d : { ...d, controls };
+};
 
-export function useFieldOutbox({ competitionId, writes, online, onSettled }: {
+/** The list with one control's row put back as it was (`row` null: the control had no mark). */
+const withRow = <T extends { controls: MarkRow[] }>(d: T, controlId: number, row: T["controls"][number] | null): T => {
+  const controls = d.controls.filter((c) => c.controlId !== controlId);
+  if (row) controls.push(row);
+  controls.sort((a, b) => a.controlId - b.controlId);
+  return { ...d, controls };
+};
+
+export function useFieldOutbox({ competitionId, writes, online, onSettled, marksOn, fieldMode }: {
   competitionId: string;
   writes: EditorWrites;
   online: boolean;
+  /** Field marks are read here (not on a venue box, whose table is empty: slice L). */
+  marksOn: boolean;
+  /** The marks are polled only in Field mode. */
+  fieldMode: boolean;
   /** Reload the rows (the page's cache invalidation). */
   onSettled: () => void;
 }): FieldOutbox {
@@ -87,6 +111,9 @@ export function useFieldOutbox({ competitionId, writes, online, onSettled }: {
 
   const coords = trpc.course.controlCoordinates.useQuery(undefined, { staleTime: Number.POSITIVE_INFINITY });
   const list = trpc.control.list.useQuery();
+  // Field marks (slice L): other setters' marks show within the poll.
+  const marks = trpc.fieldMark.list.useQuery(undefined, { enabled: marksOn, refetchInterval: fieldMode ? MARKS_POLL_MS : false });
+  const marksOverlay = useRef<Overlaid<NonNullable<typeof marks.data>>>({ base: undefined, baseAt: 0 });
   const coordsOverlay = useRef<Overlaid<NonNullable<typeof coords.data>>>({ base: undefined, baseAt: 0 });
   const listOverlay = useRef<Overlaid<NonNullable<typeof list.data>>>({ base: undefined, baseAt: 0 });
 
@@ -101,9 +128,10 @@ export function useFieldOutbox({ competitionId, writes, online, onSettled }: {
     if (typeof navigator !== "undefined" && !navigator.onLine) return;
     // A sent write is the server's now: into the base, so the shown value holds until the refetch answers.
     const onSent = (e: ControlWrite) => {
-      const c = coordsOverlay.current, l = listOverlay.current;
+      const c = coordsOverlay.current, l = listOverlay.current, m = marksOverlay.current;
       if (c.base) c.base = overlayCoordinates(c.base, [e]);
       if (l.base) l.base = overlayChecks(l.base, [e]);
+      if (m.base) m.base = overlayMarkList(m.base, [e]);
     };
     // Only while this editor is open on the entries' event (MC-17): `writes` is pinned to it, and a drain stops
     // once the page has moved to another event or closed, leaving the rest for that event's next drain.
@@ -113,23 +141,42 @@ export function useFieldOutbox({ competitionId, writes, online, onSettled }: {
   }, [writes, competitionId]);
 
   const write = useCallback(async (w: FieldWrite): Promise<"sent" | "queued"> => {
-    const queue = async () => {
+    const queue = async (sentId?: string) => {
       const baseVersion = w.kind === "move" ? w.baseVersion ?? writes.versions.get("control", w.input.id) : undefined;
-      await enqueue(store, competitionId, w.kind === "move" ? { ...w, baseVersion } : w);
+      await enqueue(store, competitionId, w.kind === "move" ? { ...w, baseVersion } : w.kind === "mark" && sentId ? { ...w, opId: sentId } : w);
       void drainNow();
       return "queued" as const;
     };
-    const waiting = (await store.atomic((tx) => tx.list(competitionId))).length > 0;
+    const waiting = (await store.atomic((tx) => tx.list(competitionId))).some(knownEntry);
     if (!navigator.onLine || waiting) return queue();
+    // A mark's id is minted here: when the answer is lost the entry is queued under the same id (a replay inserts nothing).
+    const opId = w.kind === "mark" ? newOpId() : undefined;
     try {
       if (w.kind === "move") await writes.updateControl(w.input, w.from, w.baseVersion ? { baseVersion: w.baseVersion } : undefined);
-      else await writes.checkControl(w.controlId, w.checked);
+      else if (w.kind === "check") await writes.checkControl(w.controlId, w.checked);
+      else {
+        // Shown at once: the cache gets the mark before the answer, and keeps it (the refetch carries it).
+        const m = marksOverlay.current;
+        const entry = { kind: "mark" as const, controlId: w.controlId, mark: w.mark, on: w.on, at: w.at, via: w.via, fix: w.fix ?? null } as ControlWrite;
+        const cached = utils.fieldMark.list.getData();
+        const prevRow = cached?.controls.find((c) => c.controlId === w.controlId) ?? null;
+        utils.fieldMark.list.setData(undefined, (cur) => (cur ? overlayMarkList(cur, [entry]) : cur));
+        try {
+          await writes.setFieldMark({ id: opId!, controlId: w.controlId, mark: w.mark, on: w.on, at: w.at, via: w.via, fix: w.fix ?? null });
+        } catch (e) {
+          // Refused: only this control goes back, over whatever the cache holds now (a later mark, a poll's answer).
+          if (cached && !isNetworkFailure(e)) utils.fieldMark.list.setData(undefined, (cur) => (cur ? withRow(cur, w.controlId, prevRow) : cur));
+          throw e;
+        }
+        if (m.base) m.base = overlayMarkList(m.base, [entry]);
+        void utils.fieldMark.list.invalidate();
+      }
       return "sent";
     } catch (e) {
-      if (isNetworkFailure(e)) return queue();
+      if (isNetworkFailure(e)) return queue(opId);
       throw e;
     }
-  }, [writes, competitionId, drainNow]);
+  }, [writes, competitionId, drainNow, utils]);
 
   // Drain on mount, on reconnect, while pending (every RETRY_MS), and when the tab is shown again.
   const hasPending = counts.pending > 0;
@@ -150,7 +197,9 @@ export function useFieldOutbox({ competitionId, writes, online, onSettled }: {
       (next, at) => utils.course.controlCoordinates.setData(undefined, next, { updatedAt: at }));
     applyOverlay(listOverlay.current, list.data, list.dataUpdatedAt, (rows) => overlayChecks(rows, entries), sameChecks,
       (next, at) => utils.control.list.setData(undefined, next, { updatedAt: at }));
-  }, [entries, coords.data, coords.dataUpdatedAt, list.data, list.dataUpdatedAt, utils]);
+    applyOverlay(marksOverlay.current, marks.data, marks.dataUpdatedAt, (d) => overlayMarkList(d, entries), sameMarks,
+      (next, at) => utils.fieldMark.list.setData(undefined, next, { updatedAt: at }));
+  }, [entries, coords.data, coords.dataUpdatedAt, list.data, list.dataUpdatedAt, marks.data, marks.dataUpdatedAt, utils]);
 
   const after = useCallback(async (op: Promise<void>) => {
     await op;

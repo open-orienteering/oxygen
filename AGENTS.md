@@ -129,7 +129,8 @@ shaped the original layout was retired in May 2026
   `id UUID PRIMARY KEY DEFAULT uuidv7()` plus a per-event
   `seq INT NOT NULL` populated by the `allocate_event_seq()` trigger from
   `oxygen.event_seqs`. URLs and tRPC inputs use `seq`; joins use `id`.
-- **Append-only / immutable** (`card_readouts`, `punches`, `event_log`) use
+- **Append-only / immutable** (`card_readouts`, `punches`, `event_log`, and
+  `control_field_marks`, whose id the device mints as the write's op id) use
   UUID PK only.
 - **Pure server-side** (`map_files`, `tracks`, `routes`) use `BIGSERIAL`.
 - **Content-addressed map store** (`map_sources`, `map_documents`,
