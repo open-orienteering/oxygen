@@ -9,7 +9,7 @@ Oxygen has two kinds of backup:
 
 A single event: its rows in these tables of the `oxygen` schema, in this order, which is foreign-key order (every table after each dumped table it references, so the sections restore in file order):
 
-`events`, `graphics`, `controls`, `courses`, `course_controls`, `map_templates`, `classes`, `class_course_pools`, `course_objects`, `leg_routes`, `course_maps`, `page_objects`, `card_readouts`, `cards`, `runners`, `teams`, `control_units`, `punches`, `card_readout_backups`, `journal`, `map_sources`, `map_documents`, `map_document_colour_settings`, `club_symbol_decisions`, `map_files`, `map_patches`, `map_gps_tracks`, `map_colour_settings`, `tracks`, `routes`, `event_permissions`, `event_seqs`.
+`events`, `graphics`, `controls`, `courses`, `course_controls`, `map_templates`, `classes`, `class_course_pools`, `course_objects`, `leg_routes`, `course_maps`, `page_objects`, `card_readouts`, `cards`, `runners`, `teams`, `control_units`, `punches`, `card_readout_backups`, `journal`, `map_sources`, `map_documents`, `map_document_colour_settings`, `club_symbol_decisions`, `map_files`, `map_patches`, `map_gps_tracks`, `control_field_marks`, `map_colour_settings`, `tracks`, `routes`, `event_permissions`, `event_seqs`.
 
 `page_objects` (the page objects several maps share, [course-maps.md](../course-maps.md) "Shared page objects") is an event-scoped section since slice K row K5a, and the restore writes the graphics' new numbers into a shared image's `graphicId` as it does for the sheets (row K5b; phase 1 below). A backup from before the table restores with no shared page objects.
 

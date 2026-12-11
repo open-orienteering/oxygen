@@ -29,14 +29,16 @@ export function useAutoMark({ active, task, rows, fix, paperFix, mapScale, onMar
   onMark: (task: "out" | "collected", made: AutoMarkMade) => void;
 }): { weak: boolean } {
   const state = useRef<AutoState>(AUTO_START);
-  const [weak, setWeak] = useState(false);
+  // Tagged with the task and active flag it was found under, so a new task shows no old "too weak".
+  const [weak, setWeak] = useState<{ key: string; on: boolean }>({ key: "", on: false });
+  const key = `${task}|${active}`;
   const rowsRef = useRef(rows);
   rowsRef.current = rows;
   const onMarkRef = useRef(onMark);
   onMarkRef.current = onMark;
 
   // A new task or a pause starts over.
-  useEffect(() => { state.current = AUTO_START; setWeak(false); }, [task, active]);
+  useEffect(() => { state.current = AUTO_START; }, [task, active]);
 
   useEffect(() => {
     if (!active || task === "check" || !fix || !paperFix || !mapScale) return;
@@ -49,7 +51,7 @@ export function useAutoMark({ active, task, rows, fix, paperFix, mapScale, onMar
       Date.now(),
     );
     state.current = step.state;
-    setWeak(step.weak);
+    setWeak({ key: `${task}|${active}`, on: step.weak });
     if (step.mark) {
       signalFieldMark();
       onMarkRef.current(task, {
@@ -60,5 +62,5 @@ export function useAutoMark({ active, task, rows, fix, paperFix, mapScale, onMar
     }
   }, [active, task, fix, paperFix, mapScale]);
 
-  return { weak: active && task !== "check" && weak };
+  return { weak: active && task !== "check" && weak.key === key && weak.on };
 }

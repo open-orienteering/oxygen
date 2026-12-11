@@ -15,16 +15,14 @@
  *   (§9 "Offline", row D9c).
  */
 
-import { useMemo, useState, type ReactNode } from "react";
+import { useState, type ReactNode } from "react";
 import { Link } from "react-router-dom";
 import { useTranslation } from "react-i18next";
-import { displayCode } from "@oxygen/shared";
-import { trpc } from "../../../lib/trpc";
-import { FIELD_TASKS, NUDGE_FINE_MM, fieldRows, markedFor, metreStepMm, nudge, taskCount, type FieldMarksById, type FieldRow, type FieldTask, type NudgeDir } from "../../../lib/editor/field";
+import { FIELD_TASKS, NUDGE_FINE_MM, markedFor, metreStepMm, nudge, taskCount, type FieldRow, type FieldTask, type NudgeDir } from "../../../lib/editor/field";
 import type { WakeLockState } from "../../../lib/wake-lock";
-import { setterSheetsOf, setterRowInputs } from "../../../lib/editor/setter-maps";
 import type { EditorMode, EditorView } from "../../../lib/editor/state";
 import { AREA_CHOICES, type AreaChoice } from "../tools/rail";
+import type { FieldSetters } from "../useFieldSetters";
 import { CHANGED_ELSEWHERE } from "../../../lib/offline/control-outbox";
 
 type Pt = { x: number; y: number };
@@ -59,31 +57,6 @@ export function FixStatus({ accuracyM, error, watching, paused = false, screen =
 
 const ROW = "min-h-11 w-full flex items-center gap-2 px-2.5 text-left";
 
-/** The event's setter maps for Field mode's picker, and the picked one's rows (F10, K11; the pick is the page's, slice L). */
-export function useFieldSetters({ setterSeq, fix, mapScale, marks }: {
-  setterSeq: number | null;
-  fix: Pt | null;
-  mapScale: number | null;
-  marks: FieldMarksById;
-}) {
-  const maps = trpc.courseMap.list.useQuery(undefined, { staleTime: 30_000 });
-  const controls = trpc.control.list.useQuery();
-  const coords = trpc.course.controlCoordinates.useQuery(undefined, { staleTime: Number.POSITIVE_INFINITY });
-  // The event's setter maps only (K11): an old setter map of one course is not offered.
-  const setters = useMemo(() => setterSheetsOf(maps.data ?? []), [maps.data]);
-  const picked = setters.find((s) => s.seq === setterSeq) ?? null;
-  const rows = useMemo(() => {
-    if (!picked?.setter) return null;
-    const pts = new Map((coords.data ?? []).map((c) => [c.id, c.mapX !== 0 || c.mapY !== 0 ? { x: c.mapX, y: c.mapY } : null]));
-    const info = new Map((controls.data ?? []).map((c) => [c.id, { code: displayCode({ codes: c.codes, name: c.name, seq: c.id, kind: c.kind }), kind: c.kind, pt: pts.get(c.id) ?? null }]));
-    const checked = new Set((controls.data ?? []).filter((c) => c.checkedAt).map((c) => c.id));
-    return fieldRows(setterRowInputs(picked.setter.controls, info), fix, mapScale, checked, marks);
-  }, [picked, coords.data, controls.data, fix, mapScale, marks]);
-  const codeOf = useMemo(() => new Map((controls.data ?? []).map((c) => [c.id, displayCode({ codes: c.codes, name: c.name, seq: c.id, kind: c.kind })])), [controls.data]);
-  return { setters, picked, rows, codeOf };
-}
-
-export type FieldSetters = ReturnType<typeof useFieldSetters>;
 
 /**
  * The control list (§9): course order, distance and bearing from the fix, one toggle per control row. Above it
