@@ -135,6 +135,9 @@ One list of maps as the only picker, one layout per map, templates as club page 
 
 | Id | Sub-slice | Status |
 |----|-----------|--------|
+| K19a | Assign controls to setter maps: the server call | ready |
+| K19b | Distributing controls on the map: the view, the selection and *Move here* | blocked: K19a |
+| K19c | Distributing controls: the lasso, one map emphasised, maps that no longer fit | blocked: K19b |
 | K-gate | The user's check on the club's instance | manual |
 | K18 | Nothing reads the legacy columns (own release) | blocked: K-gate |
 | K-drop | The drop release | blocked: K18 |
