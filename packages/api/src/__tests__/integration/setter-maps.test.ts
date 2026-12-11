@@ -14,12 +14,15 @@ import { resolve } from "node:path";
 import Fastify, { type FastifyInstance } from "fastify";
 import { PDFDocument, PDFName, PDFRawStream } from "pdf-lib";
 import { afterAll, beforeAll, describe, expect, it } from "vitest";
-import { STANDARD_PRINT_SCALES, courseMapLayoutSchema, defaultTemplateSettings, getPaperDimensions, setterSheetPropsSchema, resolveSheet, sheetInputForMapRow, templateAutoKey } from "@oxygen/shared";
+import { STANDARD_PRINT_SCALES, SYSTEM_GROUP_IDS, courseMapLayoutSchema, defaultTemplateSettings, getPaperDimensions, inverseAssignments, setterSheetPropsSchema, resolveSheet, sheetInputForMapRow, templateAutoKey } from "@oxygen/shared";
+import { MAX_SETTER_GROUPS } from "../../course-maps/auto-sheets.js";
 import { buildPrintJob, registerCourseMapRoutes, selectPrintPages } from "../../course-maps/routes.js";
 import { createTestEvent, disconnect, type TestEventContext } from "../helpers/test-db.js";
 import { makeCaller } from "../helpers/caller.js";
 import { applyEventMap } from "../../event-map.js";
 import { clearEventDocumentCaches } from "../../map-store/event-document.js";
+import { grantSystemGroup } from "../../permissions.js";
+import { publicControlId } from "../../control-id.js";
 
 const fixture = resolve(__dirname, "../../../../../e2e/test.ocd");
 
@@ -452,6 +455,246 @@ describe("setter maps (course-layout.md §8, F10)", () => {
     expect(await inJob()).toEqual([undefined, undefined]);
   }, 120_000);
 
+  describe("layout.assignToSetters: controls sent to setter maps in one write (K19a, §8 \"Assign to setter maps\")", () => {
+    type Row = Awaited<ReturnType<typeof setterRows>>[number];
+    /** The public id (first code, else seq) of a control of the event by its row id. */
+    const publicIds = new Map<string, number>();
+    const pub = (id: string): number => publicIds.get(id)!;
+    /** The event's setter rows by seq (the order of the answer's `sheets`). */
+    const bySeq = async () => (await setterRows()).sort((a, b) => a.seq - b.seq);
+    const groups = async () => new Map((await bySeq()).map((r) => [r.seq, new Set(groupOf(r).map(pub))]));
+    const stored = async () => Promise.all((await bySeq()).map((r) => asStored(r.id)));
+    /** A row but its group and version: what a move never writes. */
+    const rest = (r: Row) => {
+      const { controlIds: _c, ...props } = r.props as { controlIds: string[] };
+      return JSON.stringify({ name: r.name, templateId: r.templateId, windowCenter: r.windowCenter, layout: r.layout, overrides: r.overrides, objects: r.objects, sortOrder: r.sortOrder, props });
+    };
+    /** Three setter maps: `big` holds three sites or more, `mid` and `small` at least one each. */
+    let big: Row, mid: Row, small: Row;
+
+    beforeAll(async () => {
+      for (const x of await t.db.control.findMany({ where: { eventId: t.eventId } })) publicIds.set(x.id, publicControlId(x));
+      await caller.layout.autoSheets({ allControls: true }); // the All controls map, whatever ran before
+      await caller.layout.setterMaps({ groups: 3 });
+      [small, mid, big] = (await setterRows()).sort((a, b) => groupOf(a).length - groupOf(b).length || a.seq - b.seq);
+      expect(groupOf(big).length).toBeGreaterThanOrEqual(3);
+      expect(groupOf(small).length).toBeGreaterThanOrEqual(1);
+      // Show names, moved numbers and a moved window on the map the controls leave.
+      const layout = (({ appearance: _a, ...l }) => l)(courseMapLayoutSchema.parse(big.layout));
+      await caller.courseMap.saveLayout({ id: big.seq, layout, windowCenter: { x: 3, y: -4 }, controlNames: true, labelOffsets: { [String(pub(groupOf(big)[0]))]: { dx: 2, dy: -1 } } });
+      big = (await setterRows()).find((r) => r.id === big.id)!;
+      expect(big.props).toMatchObject({ controlNames: true, labelOffsets: { [groupOf(big)[0]]: { dx: 2, dy: -1 } } });
+    }, 90_000);
+    afterAll(async () => {
+      await caller.layout.setterMaps({ groups: 2 }); // fresh rows for the tests after these
+    }, 90_000);
+
+    it("several maps and none in one call: only the changed rows are written; windows, layouts, Show names and moved numbers stay; the answer's `moved`, turned round, restores the groups", async () => {
+      const before = await bySeq();
+      const was = await groups();
+      const [b0, b1] = groupOf(big).map(pub);
+      const m0 = pub(groupOf(mid)[0]);
+      const event = await t.db.event.findUniqueOrThrow({ where: { id: t.eventId } });
+      const allControlsJob = async () => JSON.stringify((await buildPrintJob(t.db, event, { allControls: "1" }, { graphicBytes: false })).job);
+      const job = await allControlsJob();
+
+      const r = await caller.layout.assignToSetters({
+        moves: [
+          { sheet: mid.seq, controls: [b0] },
+          { sheet: big.seq, controls: [m0] },
+          { sheet: null, controls: [b1] },
+        ],
+      });
+      const after = await bySeq();
+      const row = (of: Row, rows: Row[]) => rows.find((x) => x.id === of.id)!;
+      expect(r.moved).toEqual([
+        { controlId: b0, from: big.seq, to: mid.seq },
+        { controlId: m0, from: mid.seq, to: big.seq },
+        { controlId: b1, from: big.seq, to: null },
+      ]);
+      expect(r.skipped).toEqual([]);
+      // The rows written, by seq, each with its new version; the third map is not one of them.
+      expect(r.sheets).toEqual([big, mid].sort((a, b) => a.seq - b.seq).map((x) => ({ seq: x.seq, version: row(x, after).version.toString() })));
+      expect(row(big, after).version).toBeGreaterThan(big.version);
+      expect(row(mid, after).version).toBeGreaterThan(row(mid, before).version);
+      expect(row(small, after).version).toBe(row(small, before).version);
+      // The groups: each control left the map that held it and is last in the one it joined.
+      const now = await groups();
+      expect(now.get(big.seq)).toEqual(new Set([...was.get(big.seq)!].filter((x) => x !== b0 && x !== b1).concat(m0)));
+      expect(now.get(mid.seq)).toEqual(new Set([...was.get(mid.seq)!].filter((x) => x !== m0).concat(b0)));
+      expect(now.get(small.seq)).toEqual(was.get(small.seq));
+      expect(groupOf(row(mid, after)).at(-1)).toBe(groupOf(big)[0]);
+      // Nothing but the group and the version of a row is written.
+      expect(after.map(rest)).toEqual(before.map(rest));
+      // The control in no setter map is reported as any control missing from them (§8 "Controls added after generation").
+      expect((await caller.courseMap.list()).find((m) => m.seq === big.seq)?.setter?.unassigned).toEqual([b1]);
+      // Setter groups are no part of the All controls map: its print job is the same.
+      expect(await allControlsJob()).toBe(job);
+
+      // The undo: every moved control back to where it came from, in one call.
+      const undo = inverseAssignments(r.moved.map((m) => ({ control: m.controlId, from: m.from, to: m.to })));
+      const back = await caller.layout.assignToSetters({ moves: undo });
+      expect(await groups()).toEqual(was);
+      expect(back.moved).toHaveLength(3);
+      expect(back.sheets.map((x) => x.seq)).toEqual([big.seq, mid.seq].sort((a, b) => a - b));
+      expect((await bySeq()).map(rest)).toEqual(before.map(rest));
+      expect((await caller.courseMap.list()).find((m) => m.seq === big.seq)?.setter?.unassigned).toEqual([]);
+
+      // A control already in the map named: nothing is written and nothing answered as moved.
+      const held = await stored();
+      expect(await caller.layout.assignToSetters({ moves: [{ sheet: big.seq, controls: [pub(groupOf(row(big, await bySeq()))[0])] }] })).toEqual({ sheets: [], moved: [], skipped: [] });
+      expect(await stored()).toEqual(held);
+    }, 90_000);
+
+    it("a control the event does not have, or a removed one, is left out and answered in `skipped`; the rest move", async () => {
+      const gone = await t.db.control.create({ data: { eventId: t.eventId, codes: "77", xpos: -40, ypos: 1, removed: true } });
+      const b0 = pub(groupOf((await bySeq()).find((x) => x.id === big.id)!)[0]);
+      const held = await stored();
+      expect(await caller.layout.assignToSetters({ moves: [{ sheet: mid.seq, controls: [9999, 77] }] })).toEqual({ sheets: [], moved: [], skipped: [9999, 77] });
+      expect(await stored()).toEqual(held);
+      const r = await caller.layout.assignToSetters({ moves: [{ sheet: mid.seq, controls: [9999, b0, 77] }] });
+      expect(r.moved).toEqual([{ controlId: b0, from: big.seq, to: mid.seq }]);
+      expect(r.skipped).toEqual([9999, 77]);
+      await caller.layout.assignToSetters({ moves: [{ sheet: big.seq, controls: [b0] }] });
+      await t.db.control.delete({ where: { id: gone.id } });
+    });
+
+    it("a control in two of the event's setter maps leaves both, by assignToSetters and by moveToSetter; one in none joins from none; a key of props the schema does not know is kept", async () => {
+      const rows = await bySeq();
+      const [bigNow, smallNow] = [rows.find((x) => x.id === big.id)!, rows.find((x) => x.id === small.id)!];
+      const twice = groupOf(bigNow)[0];
+      // As older data or a hand edit could leave it: the same control in two groups.
+      // And a key of `props` that the schema does not know: the group is written into the value as stored.
+      await t.db.courseMap.update({ where: { id: smallNow.id }, data: { props: { ...(smallNow.props as object), controlIds: [...groupOf(smallNow), twice], later: "kept" } } });
+      const r = await caller.layout.assignToSetters({ moves: [{ sheet: mid.seq, controls: [pub(twice), 50] }] });
+      expect((await t.db.courseMap.findUniqueOrThrow({ where: { id: small.id } })).props).toMatchObject({ later: "kept", setter: (smallNow.props as { setter: number }).setter });
+      const now = await groups();
+      expect([now.get(big.seq)!.has(pub(twice)), now.get(small.seq)!.has(pub(twice)), now.get(mid.seq)!.has(pub(twice))]).toEqual([false, false, true]);
+      expect(r.sheets.map((x) => x.seq)).toEqual(rows.map((x) => x.seq));
+      // `from` is the first map by seq that held it; the unplaced 50 was in none.
+      expect(r.moved).toEqual([
+        { controlId: pub(twice), from: Math.min(big.seq, small.seq), to: mid.seq },
+        { controlId: 50, from: null, to: mid.seq },
+      ]);
+      await caller.layout.assignToSetters({ moves: [{ sheet: big.seq, controls: [pub(twice)] }, { sheet: null, controls: [50] }] });
+
+      // moveToSetter, on the same write: sent to one of the two maps that hold it, the control leaves the other,
+      // which is the `from` and the one row written; sent to a third, it leaves both.
+      const again = async () => {
+        const now = (await bySeq()).find((x) => x.id === small.id)!;
+        await t.db.courseMap.update({ where: { id: small.id }, data: { props: { ...(now.props as object), controlIds: [...groupOf(now), twice] } } });
+      };
+      await again();
+      const home = await caller.layout.moveToSetter({ controlId: pub(twice), sheet: big.seq });
+      expect([home.from, home.to, home.sheets.map((x) => x.seq)]).toEqual([small.seq, big.seq, [small.seq]]);
+      await again();
+      const away = await caller.layout.moveToSetter({ controlId: pub(twice), sheet: mid.seq });
+      expect([away.from, away.to]).toEqual([Math.min(big.seq, small.seq), mid.seq]);
+      expect(away.sheets.map((x) => x.seq)).toEqual([...[big.seq, small.seq].sort((a, b) => a - b), mid.seq]);
+      expect([...(await groups()).values()].filter((g) => g.has(pub(twice)))).toHaveLength(1);
+      await caller.layout.moveToSetter({ controlId: pub(twice), sheet: big.seq });
+      // A control the event does not have.
+      expect((await errorOf(caller.layout.moveToSetter({ controlId: 9999, sheet: mid.seq }))).code).toBe("NOT_FOUND");
+      const kept = (await bySeq()).find((x) => x.id === small.id)!;
+      const { later: _l, ...plain } = kept.props as Record<string, unknown>;
+      await t.db.courseMap.update({ where: { id: small.id }, data: { props: plain as object } });
+    });
+
+    it("refuses and writes nothing: a sheet that is no setter map of the event, a sheet or a control named twice, counts out of bounds, an unknown key", async () => {
+      const held = await stored();
+      const b0 = pub(groupOf((await bySeq()).find((x) => x.id === big.id)!)[0]);
+      const courseSheet = await t.db.courseMap.findFirstOrThrow({ where: { eventId: t.eventId, kind: "course" } });
+      const assign = (input: unknown) => errorOf(caller.layout.assignToSetters(input as Parameters<typeof caller.layout.assignToSetters>[0]));
+      expect((await assign({ moves: [{ sheet: courseSheet.seq, controls: [b0] }] })).code).toBe("NOT_FOUND");
+      expect((await assign({ moves: [{ sheet: 999_999, controls: [b0] }] })).code).toBe("NOT_FOUND");
+      // One good move beside one that is refused: neither is written.
+      expect((await assign({ moves: [{ sheet: mid.seq, controls: [b0] }, { sheet: 999_999, controls: [31] }] })).code).toBe("NOT_FOUND");
+      const bad: Array<[string, unknown]> = [
+        ["no moves", { moves: [] }],
+        ["a move without controls", { moves: [{ sheet: mid.seq, controls: [] }] }],
+        ["a sheet named twice", { moves: [{ sheet: mid.seq, controls: [b0] }, { sheet: mid.seq, controls: [41] }] }],
+        ["no setter map named twice", { moves: [{ sheet: null, controls: [b0] }, { sheet: null, controls: [41] }] }],
+        ["a control named twice in one move", { moves: [{ sheet: mid.seq, controls: [b0, b0] }] }],
+        ["a control named for two maps", { moves: [{ sheet: mid.seq, controls: [b0] }, { sheet: small.seq, controls: [b0] }] }],
+        ["more moves than setter maps can be, and none", { moves: [{ sheet: null, controls: [1] }, ...Array.from({ length: MAX_SETTER_GROUPS + 1 }, (_, i) => ({ sheet: i + 1, controls: [i + 2] }))] }],
+        ["more controls in a move than the bound", { moves: [{ sheet: mid.seq, controls: Array.from({ length: 2001 }, (_, i) => i + 1) }] }],
+        ["a control id that is no positive whole number", { moves: [{ sheet: mid.seq, controls: [0] }] }],
+        ["a sheet number no row can have", { moves: [{ sheet: 3_000_000_000, controls: [b0] }] }],
+        ["an unknown key", { moves: [{ sheet: mid.seq, controls: [b0] }], courseId: course.seq }],
+        ["an unknown key in a move", { moves: [{ sheet: mid.seq, controls: [b0], recalculate: true }] }],
+      ];
+      for (const [what, input] of bad) expect([what, (await assign(input)).code]).toEqual([what, "BAD_REQUEST"]);
+      expect(await stored()).toEqual(held);
+      expect((await errorOf(caller.layout.moveToSetter({ controlId: b0, sheet: 3_000_000_000 }))).code).toBe("BAD_REQUEST");
+      // The bounds themselves pass the input check (the sheets named do not exist: NOT_FOUND, past it).
+      const most = { moves: [{ sheet: null, controls: Array.from({ length: 2000 }, (_, i) => i + 100_000) }, ...Array.from({ length: MAX_SETTER_GROUPS }, (_, i) => ({ sheet: 900_000 + i, controls: [i + 1] }))] };
+      expect((await assign(most)).code).toBe("NOT_FOUND");
+      expect(await stored()).toEqual(held);
+    });
+
+    it("a setter map whose stored group cannot be read is refused as a target and never rewritten, by assignToSetters and by moveToSetter; a move between the others leaves it alone", async () => {
+      const rows = await bySeq();
+      const midNow = rows.find((x) => x.id === mid.id)!;
+      const [b0, b1] = groupOf(rows.find((x) => x.id === big.id)!).map(pub);
+      await t.db.courseMap.update({ where: { id: mid.id }, data: { props: { broken: true } } });
+      const held = await stored();
+      for (const write of [() => caller.layout.assignToSetters({ moves: [{ sheet: small.seq, controls: [b1] }, { sheet: mid.seq, controls: [b0] }] }), () => caller.layout.moveToSetter({ controlId: b0, sheet: mid.seq })]) {
+        const error = await errorOf(write());
+        expect(error.code).toBe("PRECONDITION_FAILED");
+        expect(error.message).toContain(`"${mid.name}"`);
+        expect(await stored()).toEqual(held);
+      }
+      const r = await caller.layout.assignToSetters({ moves: [{ sheet: small.seq, controls: [b0] }] });
+      expect(r.sheets.map((x) => x.seq)).toEqual([big.seq, small.seq].sort((a, b) => a - b));
+      expect((await t.db.courseMap.findUniqueOrThrow({ where: { id: mid.id } })).props).toEqual({ broken: true });
+      await caller.layout.assignToSetters({ moves: [{ sheet: big.seq, controls: [b0] }] });
+      await t.db.courseMap.update({ where: { id: mid.id }, data: { props: midNow.props as object } });
+    });
+
+    it("a move may empty a setter map: it stays in the list with no control, is read, and prints a page", async () => {
+      const was = await groups();
+      const all = [...was.get(small.seq)!];
+      const r = await caller.layout.assignToSetters({ moves: [{ sheet: big.seq, controls: all }] });
+      expect(r.moved.map((m) => [m.controlId, m.from, m.to])).toEqual(all.map((id) => [id, small.seq, big.seq]));
+      expect(groupOf((await bySeq()).find((x) => x.id === small.id)!)).toEqual([]);
+      const listed = (await caller.courseMap.list()).find((m) => m.seq === small.seq);
+      expect(listed?.setter).toMatchObject({ controls: [], unassigned: [] });
+      expect((await caller.courseMap.resolveSheet({ seq: small.seq })).sheet).toBeTruthy();
+      const printed = await server.inject({ method: "GET", url: pdfUrl("?setter=1") });
+      // It prints as any setter map, a page without a control, and no check reports it: the setter deletes it.
+      expect(printed.statusCode).toBe(200);
+      expect((await PDFDocument.load(printed.rawPayload)).getPageCount()).toBe(3);
+      expect(listed?.validation).toEqual({ valid: true, issues: [] });
+      await caller.layout.assignToSetters({ moves: inverseAssignments(r.moved.map((m) => ({ control: m.controlId, from: m.from, to: m.to }))) });
+      expect(await groups()).toEqual(was);
+    });
+
+    it("two calls at once run one after the other: neither loses the other's control", async () => {
+      const was = await groups();
+      const [b0, b1] = groupOf((await bySeq()).find((x) => x.id === big.id)!).map(pub);
+      const [x, y] = await Promise.all([
+        caller.layout.assignToSetters({ moves: [{ sheet: mid.seq, controls: [b0] }] }),
+        caller.layout.assignToSetters({ moves: [{ sheet: mid.seq, controls: [b1] }] }),
+      ]);
+      const now = await groups();
+      expect([...now.get(mid.seq)!].sort()).toEqual([...was.get(mid.seq)!, b0, b1].sort());
+      expect([...now.get(big.seq)!].sort()).toEqual([...was.get(big.seq)!].filter((id) => id !== b0 && id !== b1).sort());
+      expect(x.sheets.find((s) => s.seq === mid.seq)?.version).not.toBe(y.sheets.find((s) => s.seq === mid.seq)?.version);
+      await caller.layout.assignToSetters({ moves: [{ sheet: big.seq, controls: [b0, b1] }] });
+    });
+
+    it("needs the right to edit courses: a member who may view is refused and nothing is written", async () => {
+      const member = await t.db.user.create({ data: { email: `member-${randomBytes(4).toString("hex")}@setter-test.example`, displayName: "Member", isAdmin: false, active: true } });
+      await grantSystemGroup(t.db, { eventId: t.eventId, userId: member.id, groupId: SYSTEM_GROUP_IDS.member });
+      const held = await stored();
+      const b0 = pub(groupOf((await bySeq()).find((x) => x.id === big.id)!)[0]);
+      const asMember = makeCaller(t.event, { user: member, authEnabled: true, identityEmail: member.email, kioskKey: null });
+      expect((await errorOf(asMember.layout.assignToSetters({ moves: [{ sheet: mid.seq, controls: [b0] }] }))).code).toBe("FORBIDDEN");
+      expect(await stored()).toEqual(held);
+      await t.db.user.delete({ where: { id: member.id } });
+    });
+  });
+
   it("layout.adoptToSetters leaves the event's setter maps alone when none of their props parse (CRS-002)", async () => {
     const rows = await setterRows();
     for (const row of rows) await t.db.courseMap.update({ where: { id: row.id }, data: { props: { broken: true } } });
@@ -536,6 +779,8 @@ describe("setter maps (course-layout.md §8, F10)", () => {
           ["recalculateSheet", () => caller.layout.recalculateSheet({ sheet: row.seq })],
           // As the sheet moved to: 31 is in the event's west map and in the old row's group.
           ["moveToSetter", () => caller.layout.moveToSetter({ controlId: 31, sheet: row.seq })],
+          ["assignToSetters", () => caller.layout.assignToSetters({ moves: [{ sheet: row.seq, controls: [31] }] })],
+          ["assignToSetters, beside a move to one of the event's", () => caller.layout.assignToSetters({ moves: [{ sheet: west.seq, controls: [41] }, { sheet: row.seq, controls: [31] }] })],
         ];
         for (const [what, write] of refused) {
           const error = await errorOf(write());
@@ -548,6 +793,11 @@ describe("setter maps (course-layout.md §8, F10)", () => {
       const [, east] = await setterRows();
       await caller.layout.moveToSetter({ controlId: 31, sheet: east.seq });
       await caller.layout.moveToSetter({ controlId: 31, sheet: west.seq });
+      expect([await asStored(flat.id), await asStored(legacy.id)]).toEqual(before);
+      // So does assignToSetters, to a map and to none: 31 and 32 are in both old rows' groups.
+      const out = await caller.layout.assignToSetters({ moves: [{ sheet: east.seq, controls: [31] }, { sheet: null, controls: [32] }] });
+      expect(out.moved).toEqual([{ controlId: 31, from: west.seq, to: east.seq }, { controlId: 32, from: west.seq, to: null }]);
+      await caller.layout.assignToSetters({ moves: [{ sheet: west.seq, controls: [31, 32] }] });
       expect([await asStored(flat.id), await asStored(legacy.id)]).toEqual(before);
       expect((await setterRows()).map((r) => new Set(groupOf(r)))).toEqual(eventRows.map((r) => new Set((JSON.parse(r) as { props: { controlIds: string[] } }).props.controlIds)));
     }, 90_000);

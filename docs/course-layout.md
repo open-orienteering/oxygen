@@ -2253,15 +2253,109 @@ mode is K12b ("In Layout mode" below).
 
 **Move to next setter** (`layout.moveToSetter { controlId, sheet }`; 08
 "a manual 'move to next setter' click"): the control (public id) leaves
-the event's setter sheet that holds it and joins `sheet`; both
-rows get a new version and their windows stay (08 "moved items stay fixed
+the event's setter sheet that holds it and joins `sheet`; the rows
+written get a new version and their windows stay (08 "moved items stay fixed
 until recalculated"); the same sheet is a no-op, a control in none of the
 event's setter maps `BAD_REQUEST`, a sheet that is not a setter's
 `NOT_FOUND`, an old setter map of one course `PRECONDITION_FAILED`
 (below). The client picks *next* (`nextSetterSheet`,
 `lib/editor/setter-maps.ts`): the following sheet in setter order, the
 last one's next the first. One undo entry (undo moves it back to its
-sheet); the versions it answers are seeded for both rows.
+sheet); the versions it answers are seeded for the rows written. Since
+K19a it runs on the rule and the write of `assignToSetters` (below).
+What changed with that, all of it for data or calls the screens do not
+make:
+
+- a sheet whose stored group cannot be read is refused
+  (`PRECONDITION_FAILED`, naming the map) where the move wrote an empty
+  group 1 over it and so lost that map's setter number, *Show names* and
+  moved numbers;
+- a control that two of the event's setter maps hold (older data, or a
+  row edited by hand) leaves both, where it left the first only; sent
+  to one of the two it leaves the other, which is then the `from` and
+  the one row written (it was a no-op);
+- two controls with one public id: the one whose code it is, else the
+  first by seq (`byPublicId`), where the move took whichever its read
+  gave first;
+- the sheet is looked at before the control: a sheet that was replaced
+  or cannot be read is answered before an unknown control (`NOT_FOUND`)
+  or a control in none (`BAD_REQUEST`);
+- a sheet number beyond what the column holds is `BAD_REQUEST` (it
+  failed in the query);
+- the rows are written in seq order, so the row joined can have the
+  lower of the new versions.
+
+Its answer is `{ from, to, sheets }` as before: the rows written (the
+sheets it left, then the one it joined), or the sheet alone with its
+present version when nothing was written.
+
+**Assign to setter maps** (`layout.assignToSetters { moves: [{ sheet,
+controls }] }`, `courses.edit`; slice K, K19a). The user asked on
+2026-12-11 for a way to give several controls to another setter map at
+once, where the groups could be reshaped one control at a time only; the
+call and its shape are the plan's. Any
+number of controls go to any of the event's setter maps in **one
+write**: each move names a setter map (its seq) and the controls (public
+ids) that join it; `sheet: null` is *no setter map*. No screen offers
+`null`; it is what an undo needs for a control that was in none.
+
+- **The rule** (`assignControls`, `@oxygen/shared`
+  `course-maps/setter-groups.ts`, pure): a control named leaves **every**
+  setter map of the event that holds it and is put **last** in the group
+  it joins. A control already in the map named, and in no other, is not
+  moved. A move whose sheet is not one of the groups given to the rule
+  is left out whole (the server refuses such a call before the rule
+  runs; a screen that plans a move from a list it read earlier must not
+  take controls out of their maps for a map that is gone). A map may be left with no control (a single move could empty
+  one already): it stays in the list, is read, prints a page without a
+  control, and no check reports it; the setter deletes it.
+- **What is written.** Only the rows whose group changed, each with a
+  new version, in seq order: `props.controlIds` and `version`, nothing
+  else (the group is put into `props` as stored, so a key the schema
+  does not know stays too). The windows and layouts stay (08 "moved items stay fixed until
+  recalculated"; the user's pick of 2026-12-11 for the screen that
+  follows, "Stay, and offer Recalculate"), and so do *Show names* and
+  each map's moved numbers: an entry neither follows its control nor is
+  pruned, as for a single move ("Moved numbers" above). A map whose
+  stored group does not read holds nothing and is never written.
+- **The input** is strict and bounded: 1 to `MAX_SETTER_GROUPS + 1`
+  moves (every setter map there can be, and none), 1 to 2000 controls
+  in a move (`MAX_ASSIGNED_CONTROLS`), a sheet named once and a control
+  named once in the whole call (either twice would make the order of the
+  moves decide where a control ends), a sheet number the column can
+  hold (up to 2 147 483 647), positive whole numbers. Anything else is
+  `BAD_REQUEST` before a row is read.
+- **Refused, with nothing written** (one transaction: a call with one
+  good move and one refused move writes neither): a sheet that is not one
+  of the event's setter maps, `NOT_FOUND`; an old setter map of one
+  course, `PRECONDITION_FAILED` (below); a setter map whose stored group
+  cannot be read, `PRECONDITION_FAILED`.
+- **A control the event does not have** (unknown, or removed) is left
+  out and answered in `skipped`, and the rest move: a control deleted
+  elsewhere between the editor's read and the write must not fail a
+  move of forty others (as a moved number's key, "Moved numbers"). Two
+  controls with one public id: the one whose code it is, else the first
+  by seq (`byPublicId`, `label-offsets.ts`). A control without a
+  position is a control like any other here: no map draws it, and
+  nothing in this call looks at positions.
+- **The answer** `{ sheets: [{ seq, version }], moved: [{ controlId,
+  from, to }], skipped }`: the rows written by seq; each control that
+  changed map in the order named, with the map it was in (when two
+  held it, the first by seq that is not the one it joins; `null` =
+  none) and the one it is in; the ids
+  left out. **The undo is the answer turned round**
+  (`inverseAssignments`): every moved control back to its `from` in one
+  call, which restores the groups as sets (a control comes back last in
+  its group, and the group's order is no part of what a setter map
+  draws or prints: the block is in code order).
+- **No version token** goes in, as for `moveToSetter`: the group is
+  rewritten from the row as read under the lock, and nothing else of the
+  row is. The All controls map stores no group, so its print job is the
+  same before and after.
+
+No screen sends it yet: the view that does (Layout mode on the All
+controls map, each control ringed in its setter map's colour with the
+setter number, click selection and *Move here*) is K19b's, in Pending.
 
 **Controls added after generation** (CRS-002, review D5: no silent
 auto-assign). `layout.setterMaps` writes the groups once; a control
@@ -2303,7 +2397,8 @@ own layout: scale and orientation, the window centre NULL, the block on
 the page's standard spot at its cell size. An older setter map is stored
 as its own layout by the same write (§6).
 
-**The locks.** `setterMaps`, `moveToSetter` and `adoptToSetters` first
+**The locks.** `setterMaps`, `moveToSetter`, `assignToSetters` and
+`adoptToSetters` first
 take the event's own setter lock (`lockEventSetterRows`: a
 transaction's advisory lock, `pg_advisory_xact_lock(hashtext(
 'setter-maps:<event id>'))`, released at commit or rollback), so two of
@@ -2311,16 +2406,19 @@ them on one event queue **also while the event has no setter map**: of
 two first *Generate*s the second waits, reads the first's rows and
 replaces them, and a mover that waited for a *Regenerate* reads the new
 rows and answers `NOT_FOUND`, since the map it named was replaced (all
-three run with the generator's 60 s, so a mover that waits is not cut
-off at the default 5 s). Then they lock the event's setter rows in one statement (`WHERE
+four run with the generator's 60 s, so a mover that waits is not cut
+off at the default 5 s). Two `assignToSetters` at once run one after the
+other, so neither writes a group it read before the other's write. Then they lock the event's setter rows in one statement (`WHERE
 "kind" = 'setter' AND "course_id" IS NULL ORDER BY "seq" FOR UPDATE`),
 which is what a writer of one of those rows waits for (`saveLayout`,
 `update`). K11: until then the two movers locked every setter row of
 the event in no stated order and the generator none.
-`moveToSetter` reads the sheet it was given before it locks anything
-and refuses an old setter map of one course there (nothing writes the
-ids that make a row frozen), so it never locks a row outside the
-event's own.
+`moveToSetter` and `assignToSetters` read the sheets they were given
+before they lock anything (`lockedSetterState`) and refuse an old setter
+map of one course there (nothing writes the ids that make a row
+frozen), so they never lock a row outside the event's own. Under the
+lock each sheet named is looked up again among the event's rows, and
+its group must read.
 
 **Old setter maps of one course** (K11; research `11-layout-model.md`
 §5, "Setter maps of one course: **Freeze**: rows stay as list entries
@@ -2356,7 +2454,10 @@ class and for a setter row with a course, and `frozenKindOf` says which:
   `layout.moveToSetter` (as the sheet moved to; as the sheet that
   holds the control it is never looked at: the movers read the event's
   setter rows only, so a control that only an old row's group holds is
-  "in none of these setter maps", `BAD_REQUEST`).
+  "in none of these setter maps", `BAD_REQUEST`); and since K19a
+  `layout.assignToSetters` for a move that names one, with its other
+  moves unwritten (a control an old row's group holds stays in it,
+  whatever map of the event it is assigned to).
   `pageObject.create`, `share`, `unshare` and `moveToPaper` refuse it
   already (§3: no scope names it). The record says read-only and names
   no procedure: that the API refuses these writes, as it does for an
@@ -3963,7 +4064,9 @@ the line nor the link.
 | unit (web) | `lib/editor/__tests__/export-menu.test.ts` "of a course with variants" | §7 (F8) |
 | integration | `packages/api/src/__tests__/integration/variant-pages.test.ts` | §1 `resolveSheet { variantKey }`, `courseMap.list` per variant, §7 the selection (`course-print.md` §9.1 lists it) |
 | integration | `packages/api/src/__tests__/integration/setter-maps.test.ts` | §6, §8 (CRS-002: `unassigned`, the `setter_unassigned` issue, the 400, `adoptToSetters`, also when none of the event's setter maps' props parse). K11: `setterMaps` and `adoptToSetters` refuse a call that names `courseId` and write nothing. "an old setter map of one course": one with its own layout and an older one, written by the test, listed and read with their own group and nothing missing while their course holds a control they lack, the event's setter maps not flagged for it; printed by `maps=` and `setter=1` (before the event's own, the selection's order asserted), left out of `courses=` and the unfiltered export, never blocking `setter=1`; every write refused with the row byte-equal (`update`, `saveLayout` with and without Show names, `addLayout`, `useEventSizes`, `reorder`, `loadTemplate` onto it with and without a stale token, `recalculateSheet`, `moveToSetter` onto it; a stale token gets the same answer); a move between the event's setter maps leaving it alone; *Add to nearest* with a control missing going to the event's setter map and leaving it byte-equal, Generate leaving it as it is and not taking its Show names; a removed course's still listed, printed and deleted; "two first Generates at once": with no setter map in the event the second waits for the first and replaces its rows, so two maps are left, not four (the event's advisory lock) |
-| unit (shared) | `packages/shared/src/__tests__/setter-groups.test.ts` | `groupSites`, `nearestGroupIndex` |
+| unit (shared) | `packages/shared/src/__tests__/setter-groups.test.ts` | `groupSites`, `nearestGroupIndex`; K19a "assignControls": a control leaves the map that held it and is last in the one it joins, several maps and none in one call, a control in two maps leaves both, one already there is not moved, an emptied map, a move to a sheet that is not among the groups left out whole, the input left as it was; `inverseAssignments` restores the groups as sets and groups by `from` |
+| integration | `packages/api/src/__tests__/integration/setter-maps.test.ts` "layout.assignToSetters" (K19a, 8 tests) | §8 "Assign to setter maps": three maps, moves to two of them and to none in one call (only the changed rows written, the third map's version as it was, every row byte-equal but its group and version with a moved window, Show names and a moved number on one, the missing control reported as `unassigned`, the All controls print job the same, the answer turned round restoring the groups, a control already there writing nothing); unknown and removed controls in `skipped`; a control in two maps leaving both, by `assignToSetters` and by `moveToSetter` (sent to one of the two: the other is the `from` and the one row written; sent to a third: both left), an unplaced one joining from none, a key of `props` the schema does not know kept by the write, `moveToSetter` of an unknown control `NOT_FOUND`; every refusal with all rows byte-equal (not a setter map, an unknown seq, a good move beside a refused one, the twelve bad inputs, a sheet number beyond the column among them and for `moveToSetter` too, the bounds themselves passing the input check); a map whose group cannot be read refused as a target by `assignToSetters` and `moveToSetter` and left as it is by a move between the others; an emptied map listed, read and printed; two calls at once losing neither's control; a member without `courses.edit` refused. In "an old setter map of one course": `assignToSetters` onto it refused alone and beside a move to one of the event's, and a move between the event's maps leaving it byte-equal |
+| unit (api) | `packages/api/src/__tests__/map-refresh.test.ts` "refreshesMapRows" | `layout.assignToSetters` forwarded from a box refreshes its map rows, as every `layout.` write |
 | E2E | `e2e/course-editor-layout.spec.ts` "F10: setter maps" "a control added after generation…" | §8: with a course's map shown the warning in the Maps list's group, *Add to nearest setter map* by the keyboard as one call with an empty input, the focus on Generate after |
 | E2E | `e2e/course-editor-layout.spec.ts` "F10: setter maps" "the Maps list's Setter maps group…" (K11) | §8 "In the Maps list", with a course's own map shown: the group there without a setter map, no section and none of its ids in the panel; the number field's arrows step the number and move no entry, Enter picks nothing; the field and Generate disabled while the template gallery is open; Generate as one call `{ groups: 2 }` with no question, rows without a course, the first new map shown, Show names in Paper; the controls behind a disclosure closed at first and still open on the next setter map; *Move to next setter* by the keyboard with the focus on the disclosure after, and its undo; Recalculate; Export ▾ → Setter maps; Regenerate after one question; a held Enter on Generate sending one call; the disclosure's `aria-controls` only while its list exists |
 | E2E | `e2e/course-editor-layout.spec.ts` "K11: an old setter map of one course" | §2 "An old setter map of one course", §8: after the event's two in the group, under its stored name, tagged and `data-frozen`; Paper alone with its line, none of the name, paper, Show names, Recalculate, *Use the event's sizes* or Template controls, the reason behind the info button; the rail and its keys off, a click, a drag, Delete and Ctrl+D sending no write and the row stored as it was; no controls under its entry and Generate still offered; *This sheet* prints one page; one without a template named as what it is with Delete alone; Delete showing the course's own map |
@@ -4023,6 +4126,10 @@ the line nor the link.
 | E2E | `e2e/course-editor-templates.spec.ts` (K9a); `course-editor-layout.spec.ts` "the panel's sections", "explanations under info buttons", "an old class row is tagged…" | §9 "In Layout mode": the Template section second in the panel with its info, none on a map without a layout or on an old class row; the list read when the gallery opens; the gallery in the panel in the sections' place, no dialog; this paper's club templates and the built-in under *Oxygen* by its translated name; a card's shapes; the other papers behind a counted disclosure, each with its paper; the focus on the gallery's close button as it opens and back on *Load template…* when it is closed; nothing written by opening and closing. The preview: the page's state and a pixel of the template's red box, no write and the map's token unchanged, the rail disabled and a tool key ignored; Escape, a second click and another map drop it, and the gallery stays closed on the way back. *Use on <map>*: asked only with own objects, Add previewed and Replace under the pointer; one `layout.loadTemplate` on the page's token without `changePaper`; the template's objects under the map's own in the stored layout and the print job; the result line; the next gesture one accepted save; Ctrl+Z the gesture, Ctrl+Z the load (one save, the map as it was, the result line gone), Ctrl+Y (the load's layout, the same ids); with a card picked the undo button is disabled and Ctrl+Z and Ctrl+Y send nothing; the question's line with several objects; Replace. Another paper: the summary names both maps (a second map made the course's part 2 in the test's database), the first click arms and writes nothing, Escape takes it back, a double-click arms and does not send; refused as an offline box with the preview kept; refused on a stale token with the refresh notice; the second click sends `changePaper`, both maps turned, the older map its own; Ctrl+Z turns both back by one save each, Ctrl+Y forward |
 
 ## Pending in this chapter
+
+- **Distributing controls between setter maps: the screen** (K19b, K19c; §8 "Assign to setter maps"; asked for by the user on 2026-12-11). Built: the call (K19a). Not built: the view. **The user's three picks, 2026-12-11:** (1) it lives in Layout mode on the All controls map, answered in words ("if it doesn't make the code too weird, it could be in layout mode as proposed"; naming is left for later, in his words "We can think about naming later"); (2) a control shows its setter map by a "Colour ring and setter number" (against colour only, and against the setter number in place of the code); (3) after a move the maps' windows "Stay, and offer Recalculate" (against refitting at once, and against offering nothing). K19b: the view, click and Shift-click selection, a panel row per setter map with *Move here*, one write and one undo entry. K19c: a lasso, one map emphasised, the maps a move left with a control outside their frame and the *Recalculate* offer. Not asked and not planned: adding a setter map without *Regenerate*. Until K19b the groups are reshaped as before, one control at a time (*Move to next setter*).
+- **Movers against other writers: not tested** (K19a, §8 "The locks"). No test holds a mover behind a *Regenerate* to see it answer `NOT_FOUND` for the replaced map, and none runs `assignToSetters` beside a `saveLayout` of one of its rows. The reasoning is §8's (the event's setter lock, the rows locked in seq order, each row read again under the lock; `saveLayout` reads `props` under its row lock). The deadlock of a mover with a `courseMap.reorder` that names the event's setter rows out of seq order (below, K11) is as it was.
+- **An emptied setter map is not flagged** (K19a, §8 "Assign to setter maps"): a map whose last control was moved away is listed, prints a page without a control in `?setter=1`, and no validation issue names it. A single move could leave one already; the row's own default, not asked.
 
 - **Moved numbers: known limits** (K12a, K12b; §8 "Moved numbers"). (1) *Reset position* is per number (the user's pick, 2026-12-10): there is no reset for a whole map, so a map with many moved numbers is put back one number at a time. (2) No touch drag: on a tablet a number is not moved (Layout mode's binding does not ask for touch presses: `touchPress`, `course-editor.md` §6). (3) No numbers on a course's own map in Layout mode: those are the course's and are dragged in Course mode (`course-layer.md` §3.5). (4) The arrow keys do not nudge a selected number, and `Tab` does not reach one. (5) A number under a page object or under the control description cannot be pressed until that object is moved; the frame's inner edge is the limit of a drag, so a number cannot be put in the page's margin. (6) A control that is deleted and then restored (an undone delete) finds its number where it was only if no save sent the record in between: the read does not answer a removed control's entry, and a given record replaces the whole one; since K12b every whole-layout save of All controls or a setter map sends the record, so any Layout mode write on that map in between drops the entry. (7) A moved number keeps its distance in map millimetres, so after the print scale is changed it sits nearer to or farther from its circle on paper. (8) Two controls that share a public id (one's code equal to another's seq) cannot both be named in `labelOffsets`: the one whose code it is is taken, else the first by seq (new writes refuse such a clash, so this is older or imported data). (9) Nothing marks a moved number in the setter map's control list or on the canvas until it is selected (`data-moved` on the Selection section's line). (10) Course mode's *All controls* view and Field mode draw the event's controls from the course request, not from a map row, and show no moved number. (11) The delete-then-restore loss of (6) is accepted, not solved: keeping it would need the read to answer removed controls' entries, a server change K12b does not make (decision log, "K12b: the number drag…" item 10). (12) Between a map switch (or a write) and the canvas's next report the lookup of drawn numbers is the previous drawing's, for one worker round trip; a press in that window reads the same drawing the hit test does. (13) No browser test for: a number drag or a reset made while the page is held (dropped) or behind a write in flight (queued), *Number 31 - K* with Show names, a template load's undo and redo on a map with moved numbers (the previews keep the record: `layout-templates.test.ts`), a user without `courses.edit`, a frozen row and a previewed template (each is the binding's `numbers` being absent, unit-tested in `layout-bindings.test.ts`; the gate itself, `takesNumbers` in `LayoutMode.tsx`, is not).
 

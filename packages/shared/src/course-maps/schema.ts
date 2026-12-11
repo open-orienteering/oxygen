@@ -332,7 +332,7 @@ export const setterSheetPropsSchema = z.object({
   controlIds: z.array(z.string()),
   /** Show names (docs/course-layout.md §8) on a flat row, which has no `overrides` to keep it in (K4a). A legacy row keeps it in `overrides.controlNames`. */
   controlNames: z.boolean().optional(),
-  /** Moved numbers (K12): in this schema so `moveToSetter` and `adoptToSetters`, which rewrite the props through it, keep them. */
+  /** Moved numbers (K12): in this schema so `moveToSetter`, `assignToSetters` and `adoptToSetters`, which rewrite the props through it, keep them. */
   labelOffsets: storedLabelOffsets,
 });
 export type SetterSheetProps = z.infer<typeof setterSheetPropsSchema>;

@@ -26,6 +26,7 @@
 import { randomUUID } from "node:crypto";
 import { TRPCError } from "@trpc/server";
 import {
+  assignControls,
   course as courseLib,
   courseMapLayoutSchema,
   defaultTemplateSettings,
@@ -63,6 +64,7 @@ import { nextObjectVersion } from "../course-objects.js";
 import { publicControlId } from "../control-id.js";
 import { carriesShowNames, readRowLayout, readRowLayoutOrWhy, writeFlatLayout } from "./flatten.js";
 import { frozenRow } from "./frozen-row.js";
+import { byPublicId } from "./label-offsets.js";
 import { getBaseMapInfoOrNull } from "./map-source.js";
 
 type Db = PrismaClient | Prisma.TransactionClient;
@@ -464,6 +466,8 @@ export async function ensureAllControlsSheet(
 
 /** `groups` of `layout.setterMaps`: at most this many setter maps of an event. */
 export const MAX_SETTER_GROUPS = 20;
+/** The most controls one move of `layout.assignToSetters` names: far above any event's controls, and a bound on the input. */
+export const MAX_ASSIGNED_CONTROLS = 2000;
 
 type SiteRow = { id: string; seq: number; codes: string; xpos: number; ypos: number };
 
@@ -620,45 +624,139 @@ export async function recalculateSheet(db: Db, eventId: bigint, seq: number): Pr
   return { seq: row.seq, version: version.toString(), templateSeq: row.template?.seq ?? null };
 }
 
+/** One move of `layout.assignToSetters`: the controls (public ids) that join `sheet` (a setter map's seq), or no setter map (`null`). */
+export interface SetterMove {
+  sheet: number | null;
+  controls: readonly number[];
+}
+
+export interface AssignedToSetters {
+  /** The rows written, by seq, each with its new version. A row whose group did not change is not written and not here. */
+  sheets: Array<{ seq: number; version: string }>;
+  /** Each control that changed map, in the order named: where it was (the first map by seq, other than the one it joins, that held it; `null` = none) and where it is. */
+  moved: Array<{ controlId: number; from: number | null; to: number | null }>;
+  /** The ids named that are no control of the event (unknown, or removed), in the order named. */
+  skipped: number[];
+}
+
+/** What a mover reads under the event's setter lock: the event's controls by public id and its setter rows by seq. */
+interface SetterState {
+  control: (publicId: number) => { id: string; seq: number; codes: string } | undefined;
+  /** The event's setter rows by seq with their group as read; `props` null = the stored value does not read. `stored`: the value as it is in the row. */
+  rows: Array<{ id: string; seq: number; name: string; version: bigint; props: SetterSheetProps | null; stored: object }>;
+}
+
+/**
+ * The movers' common start (§8 "Assign to setter maps", "The locks"): the sheets named are checked before any
+ * lock (nothing writes the ids that make a row frozen, and an old setter map of one course is then never
+ * locked here), the event's setter lock is taken, and the controls and the event's setter rows are read under
+ * it. A sheet named must be one of the event's setter maps, still there under the lock (a Regenerate this call
+ * waited for has replaced the rows it named: NOT_FOUND), and its stored group must read (PRECONDITION_FAILED:
+ * a fallback group written over it would lose its Show names and moved numbers).
+ */
+async function lockedSetterState(db: Db, eventId: bigint, sheetSeqs: readonly number[]): Promise<SetterState> {
+  const named = await db.courseMap.findMany({ where: { eventId, seq: { in: [...sheetSeqs] }, kind: "setter" }, select: { id: true, seq: true, kind: true, courseId: true, classId: true } });
+  for (const seq of sheetSeqs) {
+    const target = named.find((r) => r.seq === seq);
+    if (!target) throw new TRPCError({ code: "NOT_FOUND", message: "Setter map not found" });
+    if (isFrozenMapRow(target)) throw frozenRow(target);
+  }
+  // One mover at a time over the event's setter rows: each `props` is read, changed and written.
+  await lockEventSetterRows(db, eventId);
+  // The public id (first code, else seq; control-id.ts), as every control-facing endpoint.
+  const byId = byPublicId(await db.control.findMany({ where: { eventId, removed: false }, select: { id: true, codes: true, seq: true } }));
+  const rows = (await db.courseMap.findMany({ where: { eventId, kind: "setter", courseId: null }, orderBy: { seq: "asc" } })).map((r) => ({
+    id: r.id,
+    seq: r.seq,
+    name: r.name,
+    version: r.version,
+    props: setterSheetPropsSchema.safeParse(r.props).data ?? null,
+    stored: typeof r.props === "object" && r.props !== null && !Array.isArray(r.props) ? r.props : {},
+  }));
+  for (const seq of sheetSeqs) {
+    const target = rows.find((r) => r.seq === seq);
+    if (!target) throw new TRPCError({ code: "NOT_FOUND", message: "Setter map not found" });
+    if (!target.props) throw new TRPCError({ code: "PRECONDITION_FAILED", message: `Setter map "${target.name}" cannot be read, so no control is moved to it; delete it, or generate the setter maps again` });
+  }
+  return { control: (publicId) => byId.get(String(publicId)), rows };
+}
+
+/**
+ * The write of the movers, under the lock `lockedSetterState` took: `assignControls` over the groups that
+ * read (a row whose stored group does not read holds nothing and is never written), then one update per row
+ * whose group changed, in seq order, each with a new version. Only `props.controlIds` and `version` are
+ * written: the window, the layout, Show names and the map's moved numbers stay, and so does every other key of
+ * the stored `props` (the group is put into the value as stored, not into what the schema read of it).
+ */
+async function writeAssignments(db: Db, state: SetterState, moves: readonly SetterMove[]): Promise<AssignedToSetters> {
+  const skipped: number[] = [];
+  const publicOf = new Map<string, number>();
+  const asked = moves.map((move) => ({
+    sheet: move.sheet,
+    controls: move.controls.flatMap((publicId) => {
+      const control = state.control(publicId);
+      if (!control) {
+        skipped.push(publicId);
+        return [];
+      }
+      publicOf.set(control.id, publicId);
+      return [control.id];
+    }),
+  }));
+  const readable = state.rows.flatMap((r) => (r.props ? [{ ...r, props: r.props }] : []));
+  const result = assignControls(readable.map((r) => ({ sheet: r.seq, controls: r.props.controlIds })), asked);
+  const sheets: AssignedToSetters["sheets"] = [];
+  for (const [i, group] of result.groups.entries()) {
+    if (!group.changed) continue;
+    const version = nextObjectVersion();
+    await db.courseMap.update({ where: { id: readable[i].id }, data: { props: json({ ...readable[i].stored, controlIds: group.controls }), version } });
+    sheets.push({ seq: group.sheet, version: version.toString() });
+  }
+  return { sheets, moved: result.moved.map((m) => ({ controlId: publicOf.get(m.control)!, from: m.from, to: m.to })), skipped };
+}
+
+/**
+ * `layout.assignToSetters { moves: [{ sheet, controls }] }` (docs/course-layout.md §8 "Assign to setter maps";
+ * slice K, K19a): each control named (public id) leaves every setter map of the event that holds it and joins
+ * the map of its move, last in its group; `sheet: null` is no setter map. One transaction under the event's
+ * setter lock; only the rows whose group changed are written. A control the event does not have is left out
+ * and answered in `skipped`. Windows stay (moved items stay fixed until *Recalculate*). Refused with nothing
+ * written: a sheet that is not one of the event's setter maps (NOT_FOUND), an old setter map of one course
+ * (K11: PRECONDITION_FAILED), a setter map whose stored group cannot be read (PRECONDITION_FAILED).
+ */
+export async function assignToSetters(db: Db, eventId: bigint, moves: readonly SetterMove[]): Promise<AssignedToSetters> {
+  const state = await lockedSetterState(db, eventId, moves.flatMap((m) => (m.sheet === null ? [] : [m.sheet])));
+  return writeAssignments(db, state, moves);
+}
+
 /**
  * `layout.moveToSetter { controlId, sheet }` (docs/course-layout.md §8; 08
  * §4.6 "a manual 'move to next setter' click"): the control leaves the
- * event's setter sheet that holds it and joins `sheet`. Both
- * rows get a new version; windows are untouched (moved items stay fixed
- * until *Recalculate*). The same sheet is a no-op; a control in none of the
+ * event's setter sheet that holds it and joins `sheet`, by the rule and
+ * the write of `assignToSetters` (K19a). The rows written get a new
+ * version; windows are untouched (moved items stay fixed until
+ * *Recalculate*). The same sheet is a no-op; a control in none of the
  * event's setter maps is BAD_REQUEST; an old setter map of one course is
  * refused (K11: PRECONDITION_FAILED), and is never the sheet a control
- * leaves.
+ * leaves; a sheet whose stored group cannot be read is refused
+ * (PRECONDITION_FAILED) where it was rewritten until K19a.
  */
 export async function moveToSetter(
   db: Db,
   eventId: bigint,
   opts: { controlId: number; sheetSeq: number },
 ): Promise<{ from: number; to: number; sheets: Array<{ seq: number; version: string }> }> {
-  // The sheet named, before any lock: nothing writes the ids that make a row frozen, and an old setter map of
-  // one course is then never locked here (only the event's rows are, in seq order).
-  const target = await db.courseMap.findFirst({ where: { eventId, seq: opts.sheetSeq, kind: "setter" }, select: { id: true, kind: true, courseId: true, classId: true } });
-  if (!target) throw new TRPCError({ code: "NOT_FOUND", message: "Setter map not found" });
-  if (isFrozenMapRow(target)) throw frozenRow(target);
-  // One mover at a time over the event's setter rows: two `props` read, changed and written.
-  await lockEventSetterRows(db, eventId);
-  // The public id (first code, else seq; control-id.ts), as every control-facing endpoint.
-  const control = (await db.control.findMany({ where: { eventId, removed: false }, select: { id: true, codes: true, seq: true } }))
-    .find((c) => publicControlId(c) === opts.controlId);
+  const state = await lockedSetterState(db, eventId, [opts.sheetSeq]);
+  const control = state.control(opts.controlId);
   if (!control) throw new TRPCError({ code: "NOT_FOUND", message: "Control not found" });
-  const scope = await db.courseMap.findMany({ where: { eventId, kind: "setter", courseId: null }, orderBy: { seq: "asc" } });
-  const propsOf = (r: { props: unknown }): SetterSheetProps => setterSheetPropsSchema.safeParse(r.props).data ?? { setter: 1, controlIds: [] };
-  const from = scope.find((r) => propsOf(r).controlIds.includes(control.id));
+  const from = state.rows.find((r) => r.props?.controlIds.includes(control.id));
   if (!from) throw new TRPCError({ code: "BAD_REQUEST", message: "The control is in none of these setter maps" });
-  // Read under the lock: a Regenerate that this call waited for has replaced the row it named.
-  const to = scope.find((r) => r.id === target.id);
-  if (!to) throw new TRPCError({ code: "NOT_FOUND", message: "Setter map not found" });
-  if (from.id === to.id) return { from: from.seq, to: to.seq, sheets: [{ seq: to.seq, version: to.version.toString() }] };
-  const fromProps = propsOf(from), toProps = propsOf(to);
-  const v1 = nextObjectVersion(), v2 = nextObjectVersion();
-  await db.courseMap.update({ where: { id: from.id }, data: { props: json({ ...fromProps, controlIds: fromProps.controlIds.filter((id) => id !== control.id) }), version: v1 } });
-  await db.courseMap.update({ where: { id: to.id }, data: { props: json({ ...toProps, controlIds: [...toProps.controlIds, control.id] }), version: v2 } });
-  return { from: from.seq, to: to.seq, sheets: [{ seq: from.seq, version: v1.toString() }, { seq: to.seq, version: v2.toString() }] };
+  const to = state.rows.find((r) => r.seq === opts.sheetSeq)!;
+  const written = await writeAssignments(db, state, [{ sheet: to.seq, controls: [opts.controlId] }]);
+  // Nothing moved: the sheet it is in. Else the sheets it left, then the one it joined; `from` is the sheet it
+  // left (the first, when two others held it), as `assignToSetters` answers it.
+  if (written.sheets.length === 0) return { from: from.seq, to: to.seq, sheets: [{ seq: to.seq, version: to.version.toString() }] };
+  return { from: written.moved[0]?.from ?? from.seq, to: to.seq, sheets: [...written.sheets.filter((s) => s.seq !== to.seq), ...written.sheets.filter((s) => s.seq === to.seq)] };
 }
 
 /**
