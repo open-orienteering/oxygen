@@ -67,7 +67,8 @@ export type FieldWrite =
   /** `from` set: a move under the field-move rule; unset (an undo restoring a description): a plain control write. */
   | { kind: "move"; input: MoveInput; from?: Pt; baseVersion?: string }
   | { kind: "check"; controlId: number; checked: boolean }
-  | ({ kind: "mark"; controlId: number } & MarkInput);
+  /** `opId`: a direct send's id whose answer was lost (the write may have landed; queued under the same id). */
+  | ({ kind: "mark"; controlId: number; opId?: string } & MarkInput);
 
 export type ControlWriteStatus = "pending" | "conflict" | "failed";
 
@@ -109,6 +110,8 @@ export interface ControlCheckEntry extends EntryBase {
 export interface ControlMarkEntry extends EntryBase, MarkInput {
   kind: "mark";
   opId: string;
+  /** Sent once with no answer (a lost answer, a network failure in the drain): it may have landed. */
+  tried?: boolean;
 }
 
 export type ControlWrite = ControlMoveEntry | ControlCheckEntry | ControlMarkEntry;
@@ -141,12 +144,13 @@ export function enqueueInto(entries: readonly ControlWrite[], w: FieldWrite, com
   const fresh = { competitionId, controlId, status: "pending" as const, rev: 0, attempts: 0, createdAt: now };
   if (w.kind === "mark") {
     const input: MarkInput = { mark: w.mark, on: w.on, at: w.at, via: w.via, fix: w.fix ?? null };
-    if (!existing) return { add: { ...fresh, kind: "mark", ...input, opId: opId() } };
+    if (!existing) return { add: { ...fresh, kind: "mark", ...input, opId: w.opId ?? opId(), ...(w.opId ? { tried: true } : {}) } };
     const e = existing as ControlMarkEntry;
     if (e.on === w.on) return {};
-    // Toggled back before it was sent: nothing to send (the server still has the value before the entry).
-    if (!e.sending) return { delete: e.seq! };
-    return { put: { ...e, ...input, opId: opId(), status: "pending", error: undefined, rev: e.rev + 1 } };
+    // Toggled back before it was ever sent: nothing to send (the server still has the value before the entry).
+    if (!e.sending && !e.tried) return { delete: e.seq! };
+    // In flight, or sent before with no answer (it may have landed): the newer value is a write of its own.
+    return { put: { ...e, ...input, opId: opId(), tried: false, status: "pending", error: undefined, rev: e.rev + 1 } };
   }
   if (w.kind === "move") {
     if (!existing) return { add: { ...fresh, kind: "move", input: w.input, from: w.from, baseVersion: w.baseVersion } };
@@ -230,9 +234,13 @@ export interface OutboxCounts {
   failed: number;
 }
 
+/** Whether this release replays the entry; one of a newer release's kinds is left alone and not counted. */
+export const knownEntry = (e: ControlWrite): boolean => KNOWN_KINDS.has(e.kind);
+
 export function outboxCounts(entries: readonly ControlWrite[]): OutboxCounts {
-  const c: OutboxCounts = { total: entries.length, pending: 0, conflict: 0, failed: 0 };
-  for (const e of entries) c[e.status]++;
+  const known = entries.filter(knownEntry);
+  const c: OutboxCounts = { total: known.length, pending: 0, conflict: 0, failed: 0 };
+  for (const e of known) c[e.status]++;
   return c;
 }
 
@@ -424,7 +432,7 @@ export function drain(
       const again = await store.atomic(async (tx) => {
         const cur = await tx.get(sent.seq!);
         if (!cur) return false;
-        if (outcome === "network") { await tx.put({ ...cur, sending: false }); return false; }
+        if (outcome === "network") { await tx.put({ ...cur, sending: false, ...(cur.kind === "mark" && cur.rev === sent.rev ? { tried: true } : {}) } as ControlWrite); return false; }
         if ("ok" in outcome) {
           if (cur.rev === sent.rev) { await tx.delete(cur.seq!); return false; }
           // Merged into while in flight: the newer value goes next, a move from where this one put it, on its token.

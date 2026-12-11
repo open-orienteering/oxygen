@@ -371,9 +371,13 @@ export function EditorPage() {
   const checkedIds = useMemo(() => new Set((controlList.data ?? []).filter((c) => c.checkedAt).map((c) => c.id)), [controlList.data]);
   // Field tasks (§9 "Field tasks", slice L): the marks (put out, collected), what the setter is out doing, the list
   // in scope (the picked setter map's, else the course's).
-  const fieldMarks = trpc.fieldMark.list.useQuery(undefined, { enabled: !!nameId, refetchInterval: fieldMode ? MARKS_POLL_MS : false });
+  // On a venue box the marks table is empty (cloud-owned, not in the snapshot): Field mode offers Check only there.
+  const lease = trpc.lease.status.useQuery(undefined, { staleTime: 60_000, refetchOnWindowFocus: false });
+  const marksOn = !!nameId && lease.data?.nodeRole !== "venue";
+  const fieldMarks = trpc.fieldMark.list.useQuery(undefined, { enabled: marksOn, refetchInterval: fieldMode ? MARKS_POLL_MS : false });
   const marksById = useMemo(() => new Map((fieldMarks.data?.controls ?? []).map((m) => [m.controlId, m])), [fieldMarks.data]);
-  const [fieldTask, setFieldTask] = useLocalStorage<FieldTask>(FIELD_TASK_KEY, "check");
+  const [storedTask, setFieldTask] = useLocalStorage<FieldTask>(FIELD_TASK_KEY, "check");
+  const fieldTask: FieldTask = marksOn ? storedTask : "check";
   const [setterSeq, setSetterSeq] = useState<number | null>(null);
   const fieldList = useMemo(() => fieldRows(rows, paperFix, mapScale, checkedIds, marksById), [rows, paperFix, mapScale, checkedIds, marksById]);
   const fieldSetters = useFieldSetters({ setterSeq, fix: paperFix, mapScale, marks: marksById });
@@ -469,7 +473,7 @@ export function EditorPage() {
 
   // Field mode's writes through the device's outbox (§9 "Offline", D9c): moves and check-offs queue while
   // offline and replay on reconnect. Their undo entries go through it too, so they alone undo while offline.
-  const outbox = useFieldOutbox({ competitionId: nameId ?? "", writes, online, onSettled: invalidate });
+  const outbox = useFieldOutbox({ competitionId: nameId ?? "", writes, online, onSettled: invalidate, marksOn, fieldMode });
   // No D6 rows: a queued entry's replay keeps the outbox's own conflict rules (§9 "Offline", docs/course-editor.md §3 Pending).
   const recordField = useCallback((undo: () => Promise<unknown>, redo: () => Promise<unknown>) => {
     const entry = { undo, redo };
@@ -1207,6 +1211,13 @@ export function EditorPage() {
     if (task !== "check") unlockFieldAudio();
     setFieldTask(task);
   }, [setFieldTask]);
+  // The task may be Place or Collect from an earlier visit (kept per device), and iOS suspends the audio when the
+  // screen goes off: any tap while placing or collecting makes or resumes the context the beep needs.
+  useEffect(() => {
+    if (!fieldMode || fieldTask === "check") return;
+    document.addEventListener("pointerdown", unlockFieldAudio, { passive: true });
+    return () => document.removeEventListener("pointerdown", unlockFieldAudio);
+  }, [fieldMode, fieldTask]);
   // GPS marks while placing or collecting (row L4): at once, buzz or beep; undo is the toggle or Undo.
   const fieldNext = useMemo(() => (fieldMode ? nextForTask(scopeRows, fieldTask) : null), [fieldMode, scopeRows, fieldTask]);
   const autoMark = useAutoMark({
@@ -2984,7 +2995,7 @@ export function EditorPage() {
   const fieldSection = (
     <>
       <div className="px-2.5 py-1"><FixStatus accuracyM={fix?.accuracy ?? null} error={geo.error} watching={geo.watching} paused={geo.paused} screen={fieldTask === "check" ? null : screen} weak={autoMark.weak} /></div>
-      <FieldSection rows={fieldList} setters={fieldSetters} onPickSetter={setSetterSeq} task={fieldTask} onTask={pickFieldTask} next={fieldNext}
+      <FieldSection rows={fieldList} setters={fieldSetters} onPickSetter={setSetterSeq} task={fieldTask} onTask={marksOn ? pickFieldTask : null} next={fieldNext}
         selectedControlId={state.selectedControlId} onSelectRow={selectRow}
         onToggle={toggleForTask} canToggle={canReview} hasCourse={!!(selectedCourse && structure)} />
     </>

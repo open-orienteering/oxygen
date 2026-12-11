@@ -33,9 +33,9 @@ export function useAutoMark({ active, task, rows, fix, paperFix, mapScale, onMar
   const [weak, setWeak] = useState<{ key: string; on: boolean }>({ key: "", on: false });
   const key = `${task}|${active}`;
   const rowsRef = useRef(rows);
-  rowsRef.current = rows;
   const onMarkRef = useRef(onMark);
-  onMarkRef.current = onMark;
+  // Before the step's effect below (effects run in order), so a fix sees this render's rows and callback.
+  useEffect(() => { rowsRef.current = rows; onMarkRef.current = onMark; });
 
   // A new task or a pause starts over.
   useEffect(() => { state.current = AUTO_START; }, [task, active]);

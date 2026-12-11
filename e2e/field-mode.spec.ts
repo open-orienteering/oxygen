@@ -815,6 +815,46 @@ test.describe("Field tasks: Place and Collect (docs/course-editor.md §9 \"Field
     }
   });
 
+  test("a setter map's list: Place counts its controls; a refused tap is taken back", async ({ page }) => {
+    type Listed = { seq: number; kind: string; setter: { index: number; controls: number[] } | null };
+    await clearMarks();
+    await trpcCall("layout.setterMaps", { groups: 2 });
+    try {
+      const [first] = (await trpcCall<Listed[]>("courseMap.list", undefined, false)).filter((s) => s.kind === "setter").sort((a, b) => a.setter!.index - b.setter!.index);
+      await openEditor(page);
+      await page.getByTestId("editor-mode-field").click();
+      await page.getByTestId("editor-field-task-out").click();
+      await page.getByTestId("editor-field-setter-picker").selectOption(String(first.seq));
+      // The setter's sites (start and finish among them); the count is of its controls.
+      await expect(page.getByTestId("editor-field-list").getByTestId("editor-field-row")).toHaveCount(first.setter!.controls.length, { timeout: 15000 });
+      const rows = page.getByTestId("editor-field-list").locator('[data-testid="editor-field-row"][data-kind="control"]');
+      const n = await rows.count();
+      const kpi = page.getByTestId("editor-field-setter-kpi");
+      await expect(kpi).toHaveText(`Setter 1 · 0/${n} placed`);
+      await expect(kpi).toHaveAttribute("data-task", "out");
+      await rows.first().getByTestId("editor-field-check").click();
+      await expect(kpi).toHaveText(`Setter 1 · 1/${n} placed`, { timeout: 15000 });
+      // The server refuses the next tap: shown at once, then taken back (only that control).
+      const refuse = (route: Route) => {
+        if (route.request().method() !== "POST" || !procedures(route.request().url()).includes("fieldMark.set")) return route.continue();
+        const error = { error: { message: "Missing capability courses.review", code: -32003, data: { code: "FORBIDDEN", httpStatus: 403, path: "fieldMark.set" } } };
+        const batch = new URL(route.request().url()).searchParams.has("batch");
+        return route.fulfill({ status: 403, contentType: "application/json", body: JSON.stringify(batch ? [error] : error) });
+      };
+      await page.route("**/trpc/**", refuse);
+      const second = rows.nth(1);
+      await second.getByTestId("editor-field-check").click();
+      await expect(second).toHaveAttribute("data-out", "false", { timeout: 15000 });
+      await expect(rows.first()).toHaveAttribute("data-out", "true");
+      await expect(kpi).toHaveText(`Setter 1 · 1/${n} placed`);
+      await page.unroute("**/trpc/**", refuse);
+    } finally {
+      await clearMarks();
+      for (const s of (await trpcCall<Listed[]>("courseMap.list", undefined, false)).filter((m) => m.kind === "setter")) await trpcCall("courseMap.delete", { id: s.seq });
+      await page.evaluate(() => localStorage.removeItem("oxygen.editor.fieldTask")).catch(() => undefined);
+    }
+  });
+
   test("offline: a mark is kept, shown at once and sent on reconnect", async ({ page, context }) => {
     await clearMarks();
     try {

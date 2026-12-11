@@ -406,6 +406,25 @@ describe("field marks in the outbox (slice L, row L2b)", () => {
     expect(await listOf(store)).toEqual([]);
   });
 
+  it("a write that may have landed is not dropped by a toggle back: the newer value goes out under a new id", async () => {
+    // Queued after a direct send lost its answer: the same id, flagged as tried.
+    const q = enqueueInto([], { ...markW(31, "out", true), opId: "sent-1" }, EV, 1, opId);
+    expect(q.add).toMatchObject({ opId: "sent-1", tried: true });
+    const back = enqueueInto([{ ...q.add!, seq: 1 } as ControlWrite], markW(31, "out", false), EV, 2, opId);
+    expect(back.put).toMatchObject({ seq: 1, on: false, tried: false });
+    expect((back.put as ControlMarkEntry).opId).not.toBe("sent-1");
+    // A drain attempt with no answer flags the entry too.
+    const store = memoryControlWriteStore();
+    const w = fakeWrites();
+    await enqueue(store, EV, markW(32, "out", true));
+    w.fail(networkError());
+    await drain(store, w.writes, EV);
+    const [e] = await listOf(store);
+    expect(e).toMatchObject({ tried: true, status: "pending" });
+    await enqueue(store, EV, markW(32, "out", false));
+    expect(await listOf(store)).toEqual([expect.objectContaining({ controlId: 32, on: false, tried: false })]);
+  });
+
   it("leaves an entry of a kind this release does not know pending and untouched", async () => {
     const store = memoryControlWriteStore();
     const w = fakeWrites();
@@ -414,5 +433,7 @@ describe("field marks in the outbox (slice L, row L2b)", () => {
     const r = await drain(store, w.writes, EV);
     expect(r).toMatchObject({ sent: 1, failed: 0 });
     expect((await listOf(store)).map((e) => e.kind)).toEqual(["future"]);
+    // Not counted: the notice and the retry go quiet once this release's entries are sent.
+    expect(outboxCounts(await listOf(store))).toMatchObject({ total: 0, pending: 0 });
   });
 });

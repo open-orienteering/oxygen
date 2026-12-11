@@ -7,7 +7,7 @@
  * undo is the row's toggle or Undo.
  *
  * 1. **Good fixes only**: accuracy ±`maxAccuracyM` or better, at most `maxAgeMs` old; a fix already seen (same
- *    time) is skipped. A worse fix pauses the count and reports `weak`.
+ *    time) is skipped. A worse fix starts the count over and reports `weak`.
  * 2. **Close enough**: within `R = clamp(accuracy, minRadiusM, maxRadiusM)` of the control (unrounded ground
  *    metres), and not faster than `maxSpeedMps` when the device reports a speed.
  * 3. **Long enough**: `dwellFixes` counting fixes in a row spanning at least `dwellMs` (walking past does not
@@ -82,13 +82,15 @@ export function autoStep(prev: AutoState, fix: AutoFix, rows: readonly AutoRow[]
   const dist = new Map(controls.map((r) => [r.id, groundM(fix.pt, r.pt, mapScale)]));
   const doneNow = new Set(controls.filter((r) => r.done).map((r) => r.id));
   const R = clamp(fix.accuracyM, AUTO_MARK.minRadiusM, AUTO_MARK.maxRadiusM);
-  // An un-mark while standing at a control (an undone auto-mark): leave it alone until the setter has walked off.
-  const suppressed = new Set([...prev.suppressed].filter((id) => (dist.get(id) ?? Infinity) <= AUTO_MARK.rearmM));
+  const good = fix.accuracyM <= AUTO_MARK.maxAccuracyM && now - fix.timestamp <= AUTO_MARK.maxAgeMs;
+  // An un-mark while standing at a control (an undone auto-mark): leave it alone until a good fix shows the setter
+  // has walked off (a poor fix's jump does not re-arm it).
+  const suppressed = new Set(good ? [...prev.suppressed].filter((id) => (dist.get(id) ?? Infinity) <= AUTO_MARK.rearmM) : prev.suppressed);
   for (const id of prev.done) if (!doneNow.has(id) && (dist.get(id) ?? Infinity) <= R + AUTO_MARK.hysteresisM) suppressed.add(id);
   const base = { ...prev, lastTs: fix.timestamp, suppressed, done: doneNow };
   const reset = (weak = false): AutoStep => ({ state: { ...base, candidate: null, count: 0, since: 0 }, mark: null, weak });
 
-  if (fix.accuracyM > AUTO_MARK.maxAccuracyM || now - fix.timestamp > AUTO_MARK.maxAgeMs) return reset(true);
+  if (!good) return reset(true);
   if (fix.speed !== null && fix.speed > AUTO_MARK.maxSpeedMps) return reset();
   const within = controls.filter((r) => dist.get(r.id)! <= R);
   if (within.length === 0) {

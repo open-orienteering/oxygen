@@ -23,6 +23,7 @@ import type { WakeLockState } from "../../../lib/wake-lock";
 import type { EditorMode, EditorView } from "../../../lib/editor/state";
 import { AREA_CHOICES, type AreaChoice } from "../tools/rail";
 import type { FieldSetters } from "../useFieldSetters";
+import { AUTO_MARK } from "../../../lib/editor/auto-mark";
 import { CHANGED_ELSEWHERE } from "../../../lib/offline/control-outbox";
 
 type Pt = { x: number; y: number };
@@ -41,7 +42,8 @@ export function FixStatus({ accuracyM, error, watching, paused = false, screen =
 }) {
   const { t } = useTranslation("editor");
   const text = paused ? t("fieldFixPaused")
-    : weak && accuracyM !== null ? t("fieldAutoWeak", { m: Math.round(accuracyM) })
+    : weak && accuracyM !== null && accuracyM > AUTO_MARK.maxAccuracyM ? t("fieldAutoWeak", { m: Math.round(accuracyM) })
+    : weak ? t("fieldAutoStale")
     : accuracyM !== null && error !== "denied"
       ? t("fieldFixAccuracy", { m: Math.round(accuracyM) })
       : error === "denied" ? t("fieldFixDenied")
@@ -71,7 +73,8 @@ export function FieldSection({ rows, setters, onPickSetter, task, onTask, next =
   setters: FieldSetters;
   onPickSetter: (seq: number | null) => void;
   task: FieldTask;
-  onTask: (task: FieldTask) => void;
+  /** Null: Check only (a venue box has no marks), no picker. */
+  onTask: ((task: FieldTask) => void) | null;
   /** Place / Collect: the nearest row not done (L4); null otherwise or when all are done. */
   next?: { row: FieldRow; allDone: false } | { row: null; allDone: true } | null;
   selectedControlId: number | null;
@@ -83,7 +86,7 @@ export function FieldSection({ rows, setters, onPickSetter, task, onTask, next =
   const { t } = useTranslation("editor");
   const { setters: list, picked, rows: setterRows, codeOf } = setters;
   const segment = (active: boolean) => `min-h-9 px-2.5 text-xs cursor-pointer ${active ? "bg-purple-100 text-purple-700 font-medium" : "text-slate-600"}`;
-  const taskPicker = (
+  const taskPicker = onTask && (
     <div className="flex rounded-md border border-slate-200 overflow-hidden shrink-0" role="group" aria-label={t("fieldTask")} data-testid="editor-field-task" data-task={task}>
       {FIELD_TASKS.map((k) => (
         <button key={k} type="button" data-testid={`editor-field-task-${k}`} aria-pressed={task === k} className={segment(task === k)} onClick={() => onTask(k)}>

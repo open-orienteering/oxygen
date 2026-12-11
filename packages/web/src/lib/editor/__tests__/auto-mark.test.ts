@@ -90,6 +90,18 @@ describe("autoStep", () => {
     expect(walk([100, 100, 100, 100], { state: away.state, t0: 5_000_000 }).marks).toEqual([31]);
   });
 
+  it("a poor fix far away does not re-arm an un-marked control", () => {
+    const first = walk([100, 100, 100, 100]);
+    const done = walk([100], { state: first.state, rowsAt: () => rows({ 31: { done: true } }), t0: 2_000_000 });
+    const again = walk([100], { state: done.state, t0: 3_000_000 });
+    expect(again.state.suppressed.has(31)).toBe(true);
+    // A ±50 m fix jumping 60 m away: too poor to count, still suppressed.
+    const jump = walk([160], { state: again.state, accuracyM: 50, t0: 4_000_000 });
+    expect(jump.weak).toBe(true);
+    expect(jump.state.suppressed.has(31)).toBe(true);
+    expect(walk([100, 100, 100, 100], { state: jump.state, t0: 5_000_000 }).marks).toEqual([]);
+  });
+
   it("an undo before the next fix is still an un-mark: not marked again", () => {
     const first = walk([100, 100, 100, 100]);
     expect(first.state.done.has(31)).toBe(true);

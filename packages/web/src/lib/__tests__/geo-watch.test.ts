@@ -97,6 +97,10 @@ describe("createGeoWatch", () => {
     expect(state).toMatchObject({ watching: false, error: "denied" });
     advance(WATCH_RESTART_MS * 2);
     expect(live()).toHaveLength(0);
+    // Hidden and shown again: a denied watch stays ended.
+    setVisibility("hidden");
+    setVisibility("visible");
+    expect(live()).toHaveLength(0);
     w.start();
     fail(3);
     w.stop();

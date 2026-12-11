@@ -144,7 +144,8 @@ tRPC, never journaled, and **cloud-owned even during a lease**:
   checkout snapshot: `fieldMark.` writes are forwarded, so a setter can
   place on race morning and collect after the race while the event is
   checked out (user 2026-12-11). A box's own `fieldMark.list` reads its
-  empty table; the setters' phones read the cloud.
+  empty table, so Field mode on a box offers Check only (no Place or
+  Collect); the setters' phones work against the cloud.
 - **Layout and print data** (row G18, slice G answer 4): sheets
   (`course_maps`), templates, the page objects several maps share
   (`page_objects`, slice K row K5b), course objects and the graphics they draw

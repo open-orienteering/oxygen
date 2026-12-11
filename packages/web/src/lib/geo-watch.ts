@@ -103,6 +103,8 @@ export function createGeoWatch(deps: GeoWatchDeps, resilient: boolean, onChange:
           restart = deps.setTimeout(() => { restart = null; if (wanted) begin(); }, WATCH_RESTART_MS);
           return;
         }
+        // Ended (a denial, or the plain watch's error): showing the page again does not restart it.
+        wanted = false;
         onChange({ error: code, watching: false });
       },
       OPTIONS,
