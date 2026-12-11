@@ -3036,4 +3036,186 @@ test.describe("K19b: distributing controls between setter maps (docs/course-layo
       await f.drop();
     }
   });
+
+  // ─── K19c: the lasso, one map emphasised, a map that no longer fits, the result line ───
+  type Box = { x0: number; y0: number; x1: number; y1: number };
+  /**
+   * Shift-drags a lasso round the screen rectangle `r`, from its corner farthest from every point of `avoid` (the
+   * controls and their numbers: a Shift-press on one is a Shift-click, not a lasso) and round the other three.
+   * `end: "escape"` presses Escape before the release. False when the press started no lasso (the drag is
+   * cancelled with Escape and released).
+   */
+  const lassoRound = async (page: Page, r: Box, avoid: readonly Pt[], end: "release" | "escape" = "release"): Promise<boolean> => {
+    const corners = [{ x: r.x0, y: r.y0 }, { x: r.x1, y: r.y0 }, { x: r.x1, y: r.y1 }, { x: r.x0, y: r.y1 }];
+    const clear = (c: Pt) => Math.min(...avoid.map((a) => Math.hypot(a.x - c.x, a.y - c.y)));
+    let i = -1;
+    for (let k = 0; k < 4; k++) if (!(await coveredBy(page, corners[k])) && (i < 0 || clear(corners[k]) > clear(corners[i]))) i = k;
+    if (i < 0) return false;
+    const path = [...corners.slice(i), ...corners.slice(0, i)];
+    await page.keyboard.down("Shift");
+    await page.mouse.move(path[0].x, path[0].y);
+    await page.mouse.down();
+    await page.mouse.move(path[0].x + (path[1].x - path[0].x) / 3, path[0].y + (path[1].y - path[0].y) / 3, { steps: 3 });
+    const started = await expect(page.getByTestId("editor-layout-lasso")).toHaveCount(1, { timeout: 2_000 }).then(() => true, () => false);
+    if (started) for (const q of path.slice(1)) await page.mouse.move(q.x, q.y, { steps: 6 });
+    if (!started || end === "escape") await page.keyboard.press("Escape");
+    await page.mouse.up();
+    await page.keyboard.up("Shift");
+    return started;
+  };
+  const outsideOf = async (seq: number) =>
+    (await trpcCall<Array<{ seq: number; validation: { issues: Array<{ code: string }> } }>>("courseMap.list", undefined, false))
+      .find((r) => r.seq === seq)!.validation.issues.filter((i) => i.code === "control_outside_frame").length;
+
+  test("K19c: a Shift-drag lassoes controls and adds them to the picked ones; a row's name emphasises its map; a setter map with controls outside its frame offers Recalculate by a second click; a line says what a move did", async ({ page }) => {
+    await openEditor(page);
+    const nameId = nameIdOf(page);
+    const f = await fixture();
+    try {
+      const [s1, s2] = f.setters;
+      const allSeq = (await listRows()).find((r) => r.kind === "all_controls")!.seq;
+      const was = await groups();
+      // The second setter map looks far away from its controls: every one of them is outside its frame.
+      await trpcCall("courseMap.update", { id: s2.seq, windowCenter: { x: 5000, y: 5000 } });
+      const outsideWas = await outsideOf(s2.seq);
+      expect(outsideWas, "the list reports the second map's controls outside its frame").toBeGreaterThan(0);
+      expect(await outsideOf(s1.seq)).toBe(0);
+
+      await page.goto(`/${nameId}/course-editor?course=${f.a.id}&mode=layout&sheet=${allSeq}`);
+      await editorReady(page);
+      await expect(page.getByTestId("editor-layout-scope")).toHaveAttribute("data-sheet", String(allSeq), { timeout: 30_000 });
+      const sent: string[] = [];
+      page.on("request", (r) => { if (r.method() === "POST") sent.push(...trpcProcedures(r.url()).filter((p) => /^layout\.|^courseMap\.(saveLayout|update)$/.test(p))); });
+      await toggle(page).click();
+      await viewSettled(page);
+      const placed = [...was.get(s1.seq)!, ...was.get(s2.seq)!].length;
+      await expect.poll(async () => (await rings(page)).length, { timeout: 30_000 }).toBe(placed);
+      const all = await rings(page);
+
+      // The rows: the first map fits, the second says how many of its controls are outside its frame and offers Recalculate.
+      const outside = (seq: number) => row(page, seq).getByTestId("editor-layout-distribute-outside");
+      const recalc = (seq: number) => row(page, seq).getByTestId("editor-layout-distribute-recalculate");
+      const name = (seq: number) => row(page, seq).getByTestId("editor-layout-distribute-name");
+      await expect(row(page, s1.seq)).toHaveAttribute("data-outside", "0");
+      await expect(outside(s1.seq)).toHaveCount(0);
+      await expect(recalc(s1.seq)).toHaveCount(0);
+      await expect(row(page, s2.seq)).toHaveAttribute("data-outside", String(outsideWas));
+      await expect(outside(s2.seq)).toHaveAttribute("data-count", String(outsideWas));
+      await expect(outside(s2.seq)).toContainText(`${outsideWas} control`);
+      await expect(recalc(s2.seq)).toHaveAttribute("data-armed", "false");
+      await expect(page.getByTestId("editor-layout-distribute-result")).toHaveCount(0);
+
+      // A row's name emphasises its map: its rings are marked on, every other off; again, none. Nothing is sent.
+      const ringOf = (id: string) => page.locator(`[data-testid="editor-layout-setter-ring"][data-id="${id}"]`);
+      const of1 = all.find((x) => x.setter === "1")!, of2 = all.find((x) => x.setter === "2")!;
+      await expect(name(s1.seq)).toHaveAttribute("aria-pressed", "false");
+      await expect(ringOf(of1.id)).not.toHaveAttribute("data-emphasis", /./);
+      await name(s1.seq).click();
+      await expect(name(s1.seq)).toHaveAttribute("aria-pressed", "true");
+      await expect(ringOf(of1.id)).toHaveAttribute("data-emphasis", "on");
+      await expect(ringOf(of2.id)).toHaveAttribute("data-emphasis", "off");
+      await expect(page.locator('[data-testid="editor-layout-setter-ring"][data-emphasis="on"]')).toHaveCount(was.get(s1.seq)!.size);
+      await name(s2.seq).click();
+      await expect(name(s1.seq)).toHaveAttribute("aria-pressed", "false");
+      await expect(ringOf(of2.id)).toHaveAttribute("data-emphasis", "on");
+      await name(s2.seq).click();
+      await expect(name(s2.seq)).toHaveAttribute("aria-pressed", "false");
+      await expect(page.locator('[data-testid="editor-layout-setter-ring"][data-emphasis]')).toHaveCount(0);
+      expect(sent).toEqual([]);
+
+      // The lasso: a rectangle round one control, small enough to hold no other. Zoomed in on A, the control of
+      // the first map that stands most alone, until there is room to draw round it.
+      const [A] = alone(all, was.get(s1.seq)!);
+      const viewer = (await page.getByTestId("map-viewer").boundingBox())!;
+      const labelsOf = () => page.locator('[data-testid="course-layer"] [data-testid="course-label"]').evaluateAll((els) => els.map((el) => ({ x: Number(el.getAttribute("data-x")), y: Number(el.getAttribute("data-y")) })));
+      const laidOut = async () => {
+        const onPage = await paperToPageOf(page);
+        const px = all.map((s) => ({ ...s, at: onPage({ x: s.x, y: s.y }) }));
+        const room = (id: string) => { const me = px.find((s) => s.id === id)!; return Math.min(...px.filter((o) => o.id !== id).map((o) => Math.hypot(o.at.x - me.at.x, o.at.y - me.at.y))); };
+        const round = (id: string): Box => { const me = px.find((s) => s.id === id)!; const h = Math.min(70, room(id) * 0.45); return { x0: me.at.x - h, y0: me.at.y - h, x1: me.at.x + h, y1: me.at.y + h }; };
+        const seen = (s: { at: Pt }) => s.at.x > viewer.x + 100 && s.at.x < viewer.x + viewer.width - 100 && s.at.y > viewer.y + 100 && s.at.y < viewer.y + viewer.height - 100;
+        return { px, room, round, seen, avoid: [...px.map((s) => s.at), ...(await labelsOf()).map(onPage)] };
+      };
+      let v = await laidOut();
+      for (let i = 0; i < 12 && v.room(A.id) < 90; i++) {
+        const at = v.px.find((s) => s.id === A.id)!.at;
+        await page.mouse.move(at.x, at.y);
+        await page.mouse.wheel(0, -300);
+        await viewSettled(page);
+        v = await laidOut();
+      }
+      expect(v.room(A.id), "room round A after zooming in").toBeGreaterThanOrEqual(60);
+      expect(v.seen(v.px.find((s) => s.id === A.id)!)).toBe(true);
+      // C: another control in view with room round it.
+      const C = v.px.filter((s) => s.id !== A.id && v.seen(s)).sort((x, y) => v.room(y.id) - v.room(x.id))[0];
+      expect(C, "a second control in view").toBeTruthy();
+      expect(v.room(C.id)).toBeGreaterThanOrEqual(40);
+      expect(await lassoRound(page, v.round(A.id), v.avoid), "a lasso starts round A").toBe(true);
+      await expect(page.getByTestId("editor-layout-lasso")).toHaveCount(0);
+      await expect(page.getByTestId("editor-layout-distribute-rows")).toHaveAttribute("data-selected", A.id);
+      // A second lasso adds to what is picked.
+      expect(await lassoRound(page, v.round(C.id), v.avoid), "a lasso starts round C").toBe(true);
+      await expect(page.getByTestId("editor-layout-distribute-rows")).toHaveAttribute("data-selected", `${A.id},${C.id}`);
+      await expect(page.getByTestId("editor-layout-control-selected")).toHaveCount(2);
+      // Escape in the middle of a lasso ends it with nothing added; the same key then drops the picked controls
+      // (the viewer's rule for a drag in flight), and the view stays on.
+      expect(await lassoRound(page, v.round(A.id), v.avoid, "escape")).toBe(true);
+      await expect(page.getByTestId("editor-layout-lasso")).toHaveCount(0);
+      await expect(selected(page)).not.toHaveAttribute("data-kind", "controls");
+      await expect(toggle(page)).toHaveAttribute("aria-pressed", "true");
+      expect(sent).toEqual([]);
+
+      // Both picked again and sent to the second map: the result line says what the server moved (the controls
+      // of the two that were not in that map already).
+      expect(await lassoRound(page, v.round(A.id), v.avoid)).toBe(true);
+      expect(await lassoRound(page, v.round(C.id), v.avoid)).toBe(true);
+      await expect(selected(page)).toHaveAttribute("data-count", "2");
+      const moving = [A.id, C.id].filter((id) => !was.get(s2.seq)!.has(Number(id))).length;
+      const wrote = waitForTrpc(page, "layout.assignToSetters");
+      await moveHere(page, s2.seq).click();
+      await wrote;
+      const result = page.getByTestId("editor-layout-distribute-result");
+      await expect(result).toHaveAttribute("data-moved", String(moving), { timeout: 15_000 });
+      await expect(result).toHaveAttribute("data-sheet", String(s2.seq));
+      await expect(result).toHaveAttribute("data-skipped", "0");
+      await expect(result).toContainText(`${moving} control`);
+      // The second map now holds more controls outside its frame: the row follows the list.
+      await expect.poll(() => outsideOf(s2.seq), { timeout: 15_000 }).toBe(outsideWas + moving);
+      await expect(row(page, s2.seq)).toHaveAttribute("data-outside", String(outsideWas + moving));
+      expect(sent).toEqual(["layout.assignToSetters"]);
+
+      // Recalculate asks by a second click: a double-click only arms it, the button keeps its box, nothing is sent.
+      const box = await recalc(s2.seq).boundingBox();
+      const moveBox = await moveHere(page, s2.seq).boundingBox();
+      await recalc(s2.seq).dblclick();
+      await expect(recalc(s2.seq)).toHaveAttribute("data-armed", "true");
+      await expect(recalc(s2.seq)).toHaveText(/Click again/);
+      expect(await recalc(s2.seq).boundingBox()).toEqual(box);
+      expect(await moveHere(page, s2.seq).boundingBox()).toEqual(moveBox);
+      expect(sent).toEqual(["layout.assignToSetters"]);
+      // The next click sends one refit of that map; its line and button go, and the focus is on the row's name.
+      const refit = waitForTrpc(page, "layout.recalculateSheet");
+      await recalc(s2.seq).click();
+      await refit;
+      await expect(row(page, s2.seq)).toHaveAttribute("data-outside", "0", { timeout: 15_000 });
+      await expect(outside(s2.seq)).toHaveCount(0);
+      await expect(recalc(s2.seq)).toHaveCount(0);
+      await expect(name(s2.seq)).toBeFocused();
+      expect(await outsideOf(s2.seq)).toBe(0);
+      expect(sent).toEqual(["layout.assignToSetters", "layout.recalculateSheet"]);
+      // The refit is no undo entry: Ctrl+Z takes the move back (one assignToSetters), and the result line goes.
+      await page.keyboard.press("Control+z");
+      await expect.poll(groups, { timeout: 15_000 }).toEqual(was);
+      await expect(result).toHaveCount(0);
+      expect(sent).toEqual(["layout.assignToSetters", "layout.recalculateSheet", "layout.assignToSetters"]);
+      await expect(row(page, s2.seq)).toHaveAttribute("data-outside", String(await outsideOf(s2.seq)));
+      // Redo shows the line again.
+      await page.keyboard.press("Control+y");
+      await expect(result).toHaveAttribute("data-moved", String(moving), { timeout: 15_000 });
+      await page.keyboard.press("Control+z");
+      await expect.poll(groups, { timeout: 15_000 }).toEqual(was);
+    } finally {
+      await f.drop();
+    }
+  });
 });

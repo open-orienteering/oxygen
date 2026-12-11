@@ -31,7 +31,7 @@ import type { MapsEntry } from "../../../lib/editor/maps-list";
 import type { LayoutTarget } from "./bindings";
 import type { EditorSheet } from "./model";
 import { TextField } from "./fields";
-import { useRefresh, type Record_, type Run } from "./refresh";
+import { recalculateSheetWrite, useRefresh, type Record_, type Run } from "./refresh";
 
 export type { Record_, Run };
 
@@ -99,7 +99,7 @@ export function SheetActions(p: {
   // F10 (§6, §8): an all-controls or setter sheet refitted on the server — not an undo entry, as create / delete.
   const recalculate = async () => {
     await p.run(async () => {
-      const r = await writes.writeRowUnversioned("sheet", sheet.seq, () => client.layout.recalculateSheet.mutate({ sheet: sheet.seq }));
+      const r = await recalculateSheetWrite(writes, client, sheet.seq);
       await refresh();
       return r;
     });

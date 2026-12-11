@@ -461,7 +461,11 @@ from; a club graphic another template draws must stay).
   sends the picked controls to a setter map in one step. It is a view
   on screen only: nothing is stored for it and nothing prints
   differently. A reader of an event with setter maps now sees the
-  button under the *Setter maps* heading.
+  button under the *Setter maps* heading. Since K19c a Shift-drag
+  lassoes controls, a setter map's row can highlight its controls, and
+  a setter map that has a control outside its frame offers
+  *Recalculate* on its row (asked by a second click; it sends the
+  same `layout.recalculateSheet` as the Paper section's button).
 - The Courses page has *Load template…* again (K15a), in the copy-in
   model: one `layout.loadTemplate` onto the maps of all courses, the
   write Layout mode's *Use on all courses* sends. No migration, no new

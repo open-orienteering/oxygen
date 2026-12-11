@@ -741,7 +741,8 @@ shared hit test's `target` under the pointer (§5; Layout mode's binding
 reads a `number` target for its number drag on All controls and a
 setter map, K12b, `course-layout.md` §8 "Moved numbers", and a `site`
 or `number` target for a click that picks a control in the distribute
-view, K19b, §8 "Distributing controls") and the
+view, K19b, §8 "Distributing controls"; there a Shift-press on any
+other target, or on none, is taken as a lasso, K19c) and the
 zoom's mm per px; `onPointerDrag` gets the keys held now (`{ shift, alt
 }`), so Shift and Alt act live during a drag; Alt held at the area
 tool's press places a corner (§6.4, F18). `onPointerDrag` returns the

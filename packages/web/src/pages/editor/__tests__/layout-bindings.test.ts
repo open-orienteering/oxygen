@@ -770,4 +770,104 @@ describe("the distribute view (K19b, docs/course-layout.md §8 \"Distributing co
     layoutBinding(c).onClick!(click("31", "number"));
     expect(c.onSelect).toHaveBeenLastCalledWith({ kind: "controls", ids: ["31"] });
   });
+
+  // ─── K19c: the lasso, one setter map emphasised ───
+  /** A Shift-press or a plain one at a paper point, on nothing unless a target is given. */
+  const press = (x: number, y: number, shift = true, target: ToolPointer["target"] = null): ToolPointer => ({ pt: { x, y }, target, shift, mmPerPx: 0.1 });
+
+  it("K19c: no align drag in the view, even with the frame selected (a press inside the frame is not taken)", () => {
+    const plain = ctx({ selection: { kind: "frame" } });
+    expect(layoutBinding(plain).onPointerDown!(at(105, 148.5))).toBe(true);
+    expect(plain.gesture.current).toMatchObject({ kind: "align" });
+    const c = ctx({ distribute: { sites, select: true }, selection: { kind: "frame" } });
+    expect(layoutBinding(c).onPointerDown!(at(105, 148.5))).toBe(false);
+    expect(c.gesture.current).toBeNull();
+  });
+
+  it("K19c lasso: a Shift-press on nothing is taken, the drag reports its outline, and the release adds the controls inside it to the picked ones; nothing is committed", () => {
+    const onLasso = vi.fn();
+    const c = ctx({ distribute: { sites, select: true, onLasso }, selection: { kind: "controls", ids: ["41"] } });
+    const b = layoutBinding(c);
+    expect(b.onPointerDown!(press(5, 15))).toBe(true);
+    expect(c.gesture.current).toMatchObject({ kind: "lasso" });
+    expect(onLasso).toHaveBeenLastCalledWith([{ x: 5, y: 15 }]);
+    // Round 31 (10, 20) and 32 (30, 20); 41 (50, 20) and 50 (70, 20) stay outside.
+    for (const q of [{ x: 35, y: 15 }, { x: 35, y: 25 }, { x: 5, y: 25 }]) b.onPointerDrag!(q);
+    expect(onLasso).toHaveBeenLastCalledWith([{ x: 5, y: 15 }, { x: 35, y: 15 }, { x: 35, y: 25 }, { x: 5, y: 25 }]);
+    b.onPointerUp!({ x: 5, y: 25 });
+    expect(onLasso).toHaveBeenLastCalledWith(null);
+    expect(c.onSelect).toHaveBeenCalledTimes(1);
+    expect(c.onSelect).toHaveBeenLastCalledWith({ kind: "controls", ids: ["41", "31", "32"] });
+    expect(c.onCommit).not.toHaveBeenCalled();
+    expect(c.gesture.current).toBeNull();
+  });
+
+  it("K19c lasso: not from a ringed control or its number (a Shift-click there), not without Shift, not for a reader, not with a tool armed; a page object under the press takes it", () => {
+    const onLasso = vi.fn();
+    const d = { sites, select: true, onLasso };
+    for (const p of [press(10, 20, true, { kind: "site", id: "31" }), press(16, 23, true, { kind: "number", id: "31" }), press(5, 15, false)]) {
+      const c = ctx({ distribute: d });
+      expect(layoutBinding(c).onPointerDown!(p)).toBe(false);
+      expect(c.gesture.current).toBeNull();
+    }
+    const reader = ctx({ distribute: { ...d, select: false } });
+    expect(layoutBinding(reader).onPointerDown!(press(5, 15))).toBe(false);
+    const armed = ctx({ distribute: d, tool: { kind: "place", what: "text" } });
+    expect(layoutBinding(armed).onPointerDown!(press(5, 15)) ?? false).toBe(false);
+    // The rectangle on the page (50..80, 50..70 page mm) is pressed as always.
+    const over = ctx({ distribute: d });
+    expect(layoutBinding(over).onPointerDown!(at(60, 60, { shift: true }))).toBe(true);
+    expect(over.gesture.current).toMatchObject({ kind: "move", id: "box" });
+    // A site the view does not ring is nothing: the lasso starts there.
+    const other = ctx({ distribute: d });
+    expect(layoutBinding(other).onPointerDown!(press(5, 15, true, { kind: "site", id: "999" }))).toBe(true);
+    expect(onLasso).toHaveBeenCalledTimes(1);
+  });
+
+  it("K19c lasso: fewer than three points, nothing inside, or a cancelled drag (Escape, the pointer leaving) picks nothing and keeps what was picked", () => {
+    const run = (points: Array<{ x: number; y: number }>, end: { x: number; y: number } | null) => {
+      const onLasso = vi.fn();
+      const c = ctx({ distribute: { sites, select: true, onLasso }, selection: { kind: "controls", ids: ["41"] } });
+      const b = layoutBinding(c);
+      b.onPointerDown!(press(points[0].x, points[0].y));
+      for (const q of points.slice(1)) b.onPointerDrag!(q);
+      b.onPointerUp!(end);
+      expect(onLasso).toHaveBeenLastCalledWith(null);
+      expect(c.gesture.current).toBeNull();
+      return c.onSelect;
+    };
+    // A Shift-click on nothing (one point) and a two-point drag.
+    expect(run([{ x: 5, y: 15 }], { x: 5, y: 15 })).not.toHaveBeenCalled();
+    expect(run([{ x: 5, y: 15 }, { x: 35, y: 25 }], { x: 35, y: 25 })).not.toHaveBeenCalled();
+    // An outline round no control.
+    expect(run([{ x: 5, y: 40 }, { x: 35, y: 40 }, { x: 35, y: 50 }, { x: 5, y: 50 }], { x: 5, y: 50 })).not.toHaveBeenCalled();
+    // Round 31 and 32, cancelled.
+    expect(run([{ x: 5, y: 15 }, { x: 35, y: 15 }, { x: 35, y: 25 }, { x: 5, y: 25 }], null)).not.toHaveBeenCalled();
+  });
+
+  it("K19c lasso: the outline in flight is a closed dashed line in the selection's colour", () => {
+    const lasso = [{ x: 5, y: 15 }, { x: 35, y: 15 }, { x: 35, y: 25 }];
+    const b = layoutBinding(ctx({ distribute: { sites, select: true, lasso } }));
+    expect(shapesOf(b, "editor-layout-lasso")).toEqual([expect.objectContaining({ kind: "line", points: lasso, closed: true, dashed: true, color: SELECTED_CONTROL_COLOUR })]);
+    expect(shapesOf(layoutBinding(ctx({ distribute: { sites, select: true } })), "editor-layout-lasso")).toEqual([]);
+    // One point is no outline yet.
+    expect(shapesOf(layoutBinding(ctx({ distribute: { sites, select: true, lasso: [lasso[0]] } })), "editor-layout-lasso")).toEqual([]);
+  });
+
+  it("K19c emphasis: the emphasised map's rings are filled and marked on, every other ring is an outline and marked off; discs and the picked ring are unchanged, and without emphasis no mark is set", () => {
+    const some: DistributeSite[] = sites.map((s) => ({ ...s, emphasis: s.setter?.index === 2 ? "on" : "off" }));
+    const b = layoutBinding(ctx({ distribute: { sites: some, select: true }, selection: { kind: "controls", ids: ["31"] } }));
+    const rings = shapesOf(b, "editor-layout-setter-ring").map((s) => s as unknown as { data: Record<string, string>; fill?: string; widthPx: number; color: string });
+    expect(rings.map((r) => [r.data.id, r.data.emphasis])).toEqual([["31", "off"], ["32", "off"], ["41", "on"], ["50", "off"]]);
+    expect(rings[2].fill).toBe("#ea580c73");
+    expect(rings[2].widthPx).toBe(3);
+    for (const r of [rings[0], rings[1], rings[3]]) { expect(r.fill).toBeUndefined(); expect(r.widthPx).toBe(1.5); }
+    // Colours stay the maps' own.
+    expect(rings.map((r) => r.color)).toEqual(["#2563eb", "#2563eb", "#ea580c", UNASSIGNED_COLOUR]);
+    expect(shapesOf(b, "editor-layout-setter-number")).toEqual(shapesOf(layoutBinding(ctx({ distribute: { sites, select: true } })), "editor-layout-setter-number"));
+    expect(shapesOf(b, "editor-layout-control-selected")).toHaveLength(1);
+    // No emphasis: the K19b ring, with no mark.
+    const plain = shapesOf(layoutBinding(ctx({ distribute: { sites, select: true } })), "editor-layout-setter-ring").map((s) => s as unknown as { data: Record<string, string>; fill?: string });
+    expect(plain.every((r) => !("emphasis" in r.data) && /2e$/.test(r.fill ?? ""))).toBe(true);
+  });
 });

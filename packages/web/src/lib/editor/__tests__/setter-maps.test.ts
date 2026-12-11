@@ -1,6 +1,6 @@
 import { describe, expect, it } from "vitest";
 import { defaultMapAppearance } from "@oxygen/shared";
-import { SETTER_COLOURS, UNASSIGNED_COLOUR, moveHereOf, nextSetterSheet, setterBadgeRadiusPx, setterColour, setterGroupListed, setterRowInputs, setterSheetsOf, setterToolsOf, setterViewOf, toggledControls, type SetterSheetRow } from "../setter-maps";
+import { SETTER_COLOURS, UNASSIGNED_COLOUR, emphasisOf, lassoedControls, moveHereOf, nextSetterSheet, recalculateClick, setterBadgeRadiusPx, setterColour, setterGroupListed, setterRowInputs, setterSheetsOf, setterToolsOf, setterViewOf, toggledControls, type SetterSheetRow } from "../setter-maps";
 import { fieldRows } from "../field";
 
 const row = (seq: number, courseId: number | null, index: number | null, kind = "setter"): SetterSheetRow => ({
@@ -111,6 +111,39 @@ describe("distributing controls between setter maps (K19b, course-layout.md §8)
     expect(toggledControls(["31", "32"], null, false)).toEqual([]);
     expect(toggledControls(["31", "32"], null, true)).toEqual(["31", "32"]);
     expect(toggledControls([], null, true)).toEqual([]);
+  });
+
+  it("K19c, the lasso adds the controls inside it to the picked ones, each once, in the order picked then found", () => {
+    expect(lassoedControls([], ["31", "32"])).toEqual(["31", "32"]);
+    expect(lassoedControls(["41", "31"], ["31", "32"])).toEqual(["41", "31", "32"]);
+    expect(lassoedControls(["41"], [])).toEqual(["41"]);
+    expect(lassoedControls(["41"], ["32", "32"])).toEqual(["41", "32"]);
+  });
+
+  it("K19c, one setter map emphasised: its controls are on, every other off, the controls in none too; a control of two maps is on for either; no map, or a map that is gone, emphasises nothing", () => {
+    const view = setterViewOf([sheet(4, 1, [31, 32]), sheet(9, 2, [31, 42], [50])]);
+    expect([31, 32, 42, 50].map((id) => emphasisOf(view, 4, id))).toEqual(["on", "on", "off", "off"]);
+    expect([31, 32, 42, 50].map((id) => emphasisOf(view, 9, id))).toEqual(["on", "off", "on", "off"]);
+    expect(emphasisOf(view, null, 31)).toBeNull();
+    expect(emphasisOf(view, 77, 31)).toBeNull();
+  });
+
+  it("K19c, a setter map's controls outside its frame are counted from the list's validation: 0 without it, other issues not counted", () => {
+    const issue = (code: string) => ({ code, message: "", controlId: "x" });
+    const rows = [
+      { ...sheet(4, 1, [31, 32]), validation: { issues: [issue("control_outside_frame"), issue("map_scale_missing"), issue("control_outside_frame")] } },
+      { ...sheet(9, 2, [41]), validation: { issues: [] } },
+      sheet(12, 3, [51]),
+    ];
+    expect(setterViewOf(rows).sheets.map((s) => [s.seq, s.outside])).toEqual([[4, 2], [9, 0], [12, 0]]);
+  });
+
+  it("K19c, Recalculate on a row asks by a second click: the first arms, a later one sends, a double-click's second click never confirms, and another row's button arms anew", () => {
+    expect(recalculateClick(null, 4, false)).toBe("arm");
+    expect(recalculateClick(null, 4, true)).toBe("arm");
+    expect(recalculateClick(4, 4, true)).toBe("ignore");
+    expect(recalculateClick(4, 4, false)).toBe("send");
+    expect(recalculateClick(4, 9, false)).toBe("arm");
   });
 
   it("the setter number's disc is 8 px at working zooms, 2.2 mm of the map when zoomed out, and never under 5.5 px", () => {
