@@ -737,12 +737,15 @@ describe("the distribute view (K19b, docs/course-layout.md §8 \"Distributing co
     // On nothing, inside the frame: no frame selection in this view.
     layoutBinding({ ...c, selection: { kind: "controls", ids: ["31"] } }).onClick!({ ...at(105, 148.5) });
     expect(c.onSelect).toHaveBeenLastCalledWith(null);
+    // A Shift-click on nothing keeps the picked controls (a miss does not lose a long pick).
+    layoutBinding({ ...c, selection: { kind: "controls", ids: ["31", "41"] } }).onClick!({ ...at(105, 148.5), shift: true });
+    expect(c.onSelect).toHaveBeenLastCalledWith({ kind: "controls", ids: ["31", "41"] });
     // A site the view does not ring (not drawn as one of the event's controls) picks nothing.
     layoutBinding(c).onClick!(click("999"));
     expect(c.onSelect).toHaveBeenLastCalledWith(null);
   });
 
-  it("a press on a control takes no gesture (a drag from it pans); a reader's click picks nothing; no number is pressed while the view is on", () => {
+  it("a press on a control takes no gesture (a drag from it pans); a reader's click picks nothing", () => {
     const c = ctx({ distribute: { sites, select: true } });
     expect(layoutBinding(c).onPointerDown!(click("31"))).toBe(false);
     expect(layoutBinding(c).onPointerDown!(click("31", "number"))).toBe(false);
@@ -751,5 +754,20 @@ describe("the distribute view (K19b, docs/course-layout.md §8 \"Distributing co
     layoutBinding(reader).onClick!(click("31"));
     expect(reader.onSelect).toHaveBeenLastCalledWith(null);
     expect(shapesOf(layoutBinding(reader), "editor-layout-setter-ring")).toHaveLength(4);
+  });
+
+  it("no number is pressed while the view is on, even when the binding can move numbers: the press is left for the click, which picks the control", () => {
+    const numbers = () => ({ site: { x: 10, y: 20 }, label: { x: 14, y: 23 }, size: { w: 6, h: 4 } });
+    // The lookup alone: a press on a number takes the drag (K12b).
+    const moving = ctx({ numbers });
+    expect(layoutBinding(moving).onPointerDown!(click("31", "number"))).toBe(true);
+    expect(moving.gesture.current).toMatchObject({ kind: "number", id: "31" });
+    // With the view on the same press is not taken, and nothing is selected by it.
+    const c = ctx({ numbers, distribute: { sites, select: true } });
+    expect(layoutBinding(c).onPointerDown!(click("31", "number"))).toBe(false);
+    expect(c.gesture.current).toBeNull();
+    expect(c.onSelect).not.toHaveBeenCalled();
+    layoutBinding(c).onClick!(click("31", "number"));
+    expect(c.onSelect).toHaveBeenLastCalledWith({ kind: "controls", ids: ["31"] });
   });
 });

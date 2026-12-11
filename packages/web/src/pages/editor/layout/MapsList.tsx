@@ -79,7 +79,7 @@ export function MapsList(p: {
         onClick={() => p.onPick(e)}
         className={`w-full flex items-baseline gap-1.5 text-left rounded px-2 py-1 cursor-pointer focus:outline-none focus-visible:ring-2 focus-visible:ring-purple-400 ${nested ? "pl-5" : ""} ${current ? "bg-purple-100 text-purple-800 font-medium" : "text-slate-700 hover:bg-slate-50"}`}
       >
-        {swatch && <span aria-hidden="true" data-testid="editor-maps-entry-swatch" data-colour={swatch} className="shrink-0 self-center w-2.5 h-2.5 rounded-full" style={{ backgroundColor: swatch }} />}
+        {swatch && <svg aria-hidden="true" data-testid="editor-maps-entry-swatch" data-colour={swatch} viewBox="0 0 10 10" className="shrink-0 self-center w-2.5 h-2.5"><circle cx="5" cy="5" r="5" fill={swatch} /></svg>}
         <span className="truncate min-w-0">{mapsEntryLabel(e, t)}</span>
         {tag && <span data-testid="editor-maps-entry-tag" className="shrink-0 text-[10px] font-normal text-slate-400">{tag}</span>}
       </button>

@@ -8,9 +8,13 @@
  * map already. A reader sees the rows without buttons.
  */
 
+import type { KeyboardEvent } from "react";
 import { useTranslation } from "react-i18next";
 import { InspectorSection } from "../Inspector";
 import { UNASSIGNED_COLOUR, moveHereOf, type SetterView } from "../../../lib/editor/setter-maps";
+
+/** A held key does not press the button again (the setter tools' rule). */
+const once = (e: KeyboardEvent<HTMLButtonElement>) => { if (e.repeat && (e.key === "Enter" || e.key === " ")) e.preventDefault(); };
 
 export function DistributeSection(p: {
   view: SetterView;
@@ -34,12 +38,12 @@ export function DistributeSection(p: {
             const title = blocked === "none" ? t("layoutDistributeMoveNone") : blocked === "allHere" ? t("layoutDistributeMoveAllHere") : t("layoutDistributeMoveTitle", { count: "controls" in plan ? plan.controls.length : 0, n: s.index });
             return (
               <li key={s.seq} data-testid="editor-layout-distribute-row" data-sheet={s.seq} data-setter={s.index} data-count={s.controls.length} className="flex items-center gap-2 text-[11px]">
-                <span aria-hidden="true" data-testid="editor-layout-distribute-swatch" data-colour={s.colour} className="shrink-0 w-3 h-3 rounded-full border border-white ring-1 ring-slate-300" style={{ backgroundColor: s.colour }} />
+                <svg aria-hidden="true" data-testid="editor-layout-distribute-swatch" data-colour={s.colour} viewBox="0 0 12 12" className="shrink-0 w-3 h-3"><circle cx="6" cy="6" r="5" fill={s.colour} /></svg>
                 <span className="min-w-0 flex-1 truncate font-medium text-slate-700">{s.name}</span>
                 <span className="shrink-0 tabular-nums text-slate-500">{s.controls.length}</span>
                 {p.canEdit && (
                   <button type="button" data-testid="editor-layout-distribute-assign" disabled={p.held || blocked !== null} title={title}
-                    onClick={() => p.onMove(s.seq)}
+                    onKeyDown={once} onClick={() => p.onMove(s.seq)}
                     className="shrink-0 px-2 py-0.5 rounded border border-slate-300 text-slate-700 hover:bg-slate-50 cursor-pointer disabled:opacity-40 disabled:cursor-default">
                     {t("layoutDistributeMove")}
                   </button>
@@ -50,7 +54,7 @@ export function DistributeSection(p: {
         </ul>
         {view.unassigned.length > 0 && (
           <p data-testid="editor-layout-distribute-unassigned" data-count={view.unassigned.length} className="flex items-center gap-2 text-[11px] text-slate-600">
-            <span aria-hidden="true" className="shrink-0 w-3 h-3 rounded-full border border-dashed" style={{ borderColor: UNASSIGNED_COLOUR }} />
+            <svg aria-hidden="true" viewBox="0 0 12 12" className="shrink-0 w-3 h-3"><circle cx="6" cy="6" r="5" fill="none" stroke={UNASSIGNED_COLOUR} strokeWidth="1.5" strokeDasharray="3 2" /></svg>
             <span className="min-w-0 flex-1">{t("layoutDistributeUnassigned")}</span>
             <span className="shrink-0 tabular-nums text-slate-500">{view.unassigned.length}</span>
           </p>

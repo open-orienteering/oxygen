@@ -138,17 +138,30 @@ export type MoveHereBlock = "none" | "allHere";
 
 /**
  * *Move here* on a setter map's row for the selected controls: the controls it would send (those not in that
- * map already, in the order selected), or why it is disabled. The server would leave the others where they are
- * too; the button says so before the press.
+ * map and no other already, in the order selected), or why it is disabled. The server would leave the others
+ * where they are too; the button says so before the press. A control that two setter maps hold (an old fault
+ * of stored groups) is sent also to one of its own maps: the move takes it out of the other.
  */
 export function moveHereOf(view: SetterView, selected: readonly number[], sheet: number): { controls: number[] } | { blocked: MoveHereBlock } {
   if (selected.length === 0) return { blocked: "none" };
-  const controls = selected.filter((id) => view.of.get(id)?.seq !== sheet);
+  const only = (id: number) => view.sheets.every((s) => (s.seq === sheet) === s.controls.includes(id));
+  const controls = selected.filter((id) => !only(id));
   return controls.length === 0 ? { blocked: "allHere" } : { controls };
 }
 
-/** A click on a control in the distribute view: it alone, or with Shift added to or taken out of the selection. */
-export function toggledControls(selected: readonly string[], id: string, shift: boolean): string[] {
+/**
+ * A click in the distribute view. On a control: it alone (again: nothing), or with Shift added to or taken out
+ * of the selection. On nothing (`null`): the selection is dropped, and kept with Shift, so a Shift-click that
+ * misses a control does not lose a long pick.
+ */
+export function toggledControls(selected: readonly string[], id: string | null, shift: boolean): string[] {
+  if (id === null) return shift ? [...selected] : [];
   if (!shift) return selected.length === 1 && selected[0] === id ? [] : [id];
   return selected.includes(id) ? selected.filter((x) => x !== id) : [...selected, id];
 }
+
+/**
+ * The radius of the setter number's disc on the screen, px: 8 at working zooms, smaller as the page is zoomed
+ * out (2.2 mm of the map), never under 5.5.
+ */
+export const setterBadgeRadiusPx = (pxPerMm: number): number => Math.max(5.5, Math.min(8, 2.2 * pxPerMm));

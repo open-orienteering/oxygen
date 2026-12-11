@@ -1041,11 +1041,11 @@ export function useLayoutMode(a: LayoutModeArgs): LayoutMode {
   // ─── Distributing controls between setter maps (K19b, §8 "Distributing controls") ───
   /**
    * The view: on All controls, every control ringed in its setter map's colour. Page state, off at first and
-   * never in the URL; it goes off when another map is shown. While it is on a number is not dragged: a click on
+   * never in the URL; it goes off when another map is shown and when Layout mode is left. While it is on a number is not dragged: a click on
    * a control's number picks the control.
    */
   const [distributing, setDistributing] = useState(false);
-  if (distributing && shownEntry && shownEntry.kind !== "all-controls") setDistributing(false);
+  if (distributing && (!a.enabled || (shownEntry && shownEntry.kind !== "all-controls"))) setDistributing(false);
   const distributeOn = distributing && data?.sheet?.kind === "all_controls" && !frozen && !previewing;
   const setterView = useMemo(() => setterViewOf(sheets.data ?? []), [sheets.data]);
   const distributeSites = useMemo<DistributeSite[] | null>(() => {
@@ -1394,18 +1394,30 @@ export function useLayoutMode(a: LayoutModeArgs): LayoutMode {
     const sel = selectionRef.current;
     const plan = moveHereOf(setterView, sel?.kind === "controls" ? sel.ids.map(Number) : [], sheet);
     if ("blocked" in plan) return;
-    const send = (moves: Array<{ sheet: number | null; controls: number[] }>) => async () => {
+    const send = async (moves: Array<{ sheet: number | null; controls: number[] }>) => {
       const r = await client.layout.assignToSetters.mutate({ moves });
       writes.adoptOwn("sheet", r.sheets);
       await refreshSheets();
       return r;
     };
-    const redo = send([{ sheet, controls: plan.controls }]);
+    // What the last run of the move changed, as the server answered it: the undo turns that round, so an undo
+    // after a redo puts back what the redo found (a control may have been moved by a step without an undo
+    // entry in between, *Add to nearest setter map* for one).
+    let last: Array<{ control: number; from: number | null; to: number | null }> = [];
+    const redo = async () => {
+      const r = await send([{ sheet, controls: plan.controls }]);
+      last = r.moved.map((m) => ({ control: m.controlId, from: m.from, to: m.to }));
+      return r;
+    };
+    const undo = async () => {
+      const back = inverseAssignments(last);
+      if (back.length > 0) await send(back);
+    };
     setAssigning(true);
     try {
       const r = await run(redo);
-      // The undo sends every control the server moved back to where it was (none: no undo entry).
-      if (r && r.moved.length > 0) record(send(inverseAssignments(r.moved.map((m) => ({ control: m.controlId, from: m.from, to: m.to })))), redo);
+      // A move of which the server made nothing records no undo entry.
+      if (r && r.moved.length > 0) record(undo, redo);
     } finally {
       setAssigning(false);
     }

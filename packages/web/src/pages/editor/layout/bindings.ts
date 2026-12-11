@@ -414,7 +414,8 @@ export function layoutBinding(c: LayoutBindingContext): EditorToolBinding {
         return true;
       }
       // A control's number (K12): under the page's objects and the block, before the frame.
-      if (c.numbers && p.target?.kind === "number") {
+      // Not in the distribute view (K19b): a number there means its control, and a click picks it.
+      if (c.numbers && !c.distribute && p.target?.kind === "number") {
         const n = c.numbers(p.target.id);
         if (n) {
           c.onSelect({ kind: "number", id: p.target.id });
@@ -483,12 +484,12 @@ export function layoutBinding(c: LayoutBindingContext): EditorToolBinding {
         return;
       }
       if (c.distribute) {
-        // A control, by its circle or its number; a click on nothing drops the picked controls (the frame is not
-        // selected in this view: a stray click must not arm *align map*).
+        // A control, by its circle or its number; a click on nothing drops the picked controls, a Shift-click on
+        // nothing keeps them (the frame is not selected in this view: a stray click must not arm *align map*).
         const on = p.target;
         const hit = c.distribute.select && on && (on.kind === "site" || on.kind === "number") ? on.id : null;
         const id = hit !== null && c.distribute.sites.some((s) => s.id === hit) ? hit : null;
-        const ids = id === null ? [] : toggledControls(sel?.kind === "controls" ? sel.ids : [], id, p.shift);
+        const ids = toggledControls(sel?.kind === "controls" ? sel.ids : [], id, p.shift);
         c.onSelect(ids.length > 0 ? { kind: "controls", ids } : null);
         return;
       }

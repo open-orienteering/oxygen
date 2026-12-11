@@ -1,6 +1,6 @@
 import { describe, expect, it } from "vitest";
 import { defaultMapAppearance } from "@oxygen/shared";
-import { SETTER_COLOURS, UNASSIGNED_COLOUR, moveHereOf, nextSetterSheet, setterColour, setterGroupListed, setterRowInputs, setterSheetsOf, setterToolsOf, setterViewOf, toggledControls, type SetterSheetRow } from "../setter-maps";
+import { SETTER_COLOURS, UNASSIGNED_COLOUR, moveHereOf, nextSetterSheet, setterBadgeRadiusPx, setterColour, setterGroupListed, setterRowInputs, setterSheetsOf, setterToolsOf, setterViewOf, toggledControls, type SetterSheetRow } from "../setter-maps";
 import { fieldRows } from "../field";
 
 const row = (seq: number, courseId: number | null, index: number | null, kind = "setter"): SetterSheetRow => ({
@@ -91,6 +91,11 @@ describe("distributing controls between setter maps (K19b, course-layout.md §8)
     expect(moveHereOf(view, [32, 41, 31], 9)).toEqual({ controls: [32, 31] });
     // A control in no setter map goes too.
     expect(moveHereOf(view, [50], 4)).toEqual({ controls: [50] });
+    // A control two setter maps hold is sent to either of them: the move takes it out of the other.
+    const doubled = setterViewOf([sheet(4, 1, [31, 32]), sheet(9, 2, [31, 42])]);
+    expect(moveHereOf(doubled, [31], 4)).toEqual({ controls: [31] });
+    expect(moveHereOf(doubled, [31, 42], 9)).toEqual({ controls: [31] });
+    expect(moveHereOf(doubled, [32], 4)).toEqual({ blocked: "allHere" });
   });
 
   it("a click selects the control alone (again: nothing); Shift adds it to, or takes it out of, the selection", () => {
@@ -100,5 +105,19 @@ describe("distributing controls between setter maps (K19b, course-layout.md §8)
     expect(toggledControls(["31"], "31", false)).toEqual([]);
     expect(toggledControls(["31"], "32", true)).toEqual(["31", "32"]);
     expect(toggledControls(["31", "32"], "31", true)).toEqual(["32"]);
+  });
+
+  it("a click on nothing drops the selection; a Shift-click on nothing keeps it", () => {
+    expect(toggledControls(["31", "32"], null, false)).toEqual([]);
+    expect(toggledControls(["31", "32"], null, true)).toEqual(["31", "32"]);
+    expect(toggledControls([], null, true)).toEqual([]);
+  });
+
+  it("the setter number's disc is 8 px at working zooms, 2.2 mm of the map when zoomed out, and never under 5.5 px", () => {
+    expect(setterBadgeRadiusPx(10)).toBe(8);
+    expect(setterBadgeRadiusPx(4)).toBe(8);
+    expect(setterBadgeRadiusPx(3)).toBeCloseTo(6.6, 6);
+    expect(setterBadgeRadiusPx(1)).toBe(5.5);
+    expect(setterBadgeRadiusPx(0)).toBe(5.5);
   });
 });

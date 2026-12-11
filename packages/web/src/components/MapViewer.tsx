@@ -110,6 +110,7 @@ import { showSelectionRing } from "../lib/editor/state";
 import { escapeCancels } from "../lib/editor/mouse-drag";
 import { COARSE_HIT_TOLERANCE_PX, HANDLE_LIFT_PX, IDLE as SITE_TOUCH_IDLE, LONG_PRESS_MS, LOUPE_DIAMETER_PX, LOUPE_SCALE, liftedPoint, loupePlacement, placementLoupe, siteTouch, type SiteTouch, type SiteTouchEvent } from "../lib/editor/touch";
 import { nodePoints } from "../lib/editor/track-nodes";
+import { setterBadgeRadiusPx } from "../lib/editor/setter-maps";
 
 /** Persisted compass state: "1"/absent = rotation locked (north up). */
 const ROTATION_LOCK_STORAGE_KEY = "oxygen.map.rotationLock";
@@ -4078,7 +4079,7 @@ function toolShapeNode(
     case "badge": {
       const p = project(sh.x, sh.y);
       if (!p) return null;
-      const r = Math.max(5.5, Math.min(8, 2.2 * pxPerMm));
+      const r = setterBadgeRadiusPx(pxPerMm);
       const cx = p.x + r + 2, cy = p.y;
       return (
         <g key={key} data-testid={sh.testId} data-x={sh.x} data-y={sh.y} data-text={sh.text} {...data}>

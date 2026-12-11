@@ -1228,6 +1228,10 @@ test.describe("F10: setter maps (docs/course-layout.md §8)", () => {
     const generate = group.getByTestId("editor-layout-setter-generate");
     await expect(field).toHaveValue("2");
     await expect(generate).toHaveText("Generate");
+    // Distribute controls (K19b) is in place before there is a setter map: disabled, its title says why.
+    const distribute = page.getByTestId("editor-layout-setter-distribute");
+    await expect(distribute).toBeDisabled();
+    await expect(distribute).toHaveAttribute("title", "Generate setter maps first");
     await field.focus();
     await page.keyboard.press("ArrowUp");
     await expect(field).toHaveValue("3");
@@ -2944,6 +2948,15 @@ test.describe("K19b: distributing controls between setter maps (docs/course-layo
       await expect(section).toHaveCount(0);
       await expect(page.getByTestId("editor-maps-entry-swatch")).toHaveCount(0);
 
+      // On again; a visit to Course mode leaves the view.
+      await toggle(page).click();
+      await expect.poll(async () => (await rings(page)).length, { timeout: 30_000 }).toBe(placed);
+      await page.getByTestId("editor-mode-course").click();
+      await expect(page.getByTestId("editor-mode-course")).toHaveAttribute("aria-pressed", "true");
+      await page.getByTestId("editor-mode-layout").click();
+      await expect(toggle(page)).toHaveAttribute("aria-pressed", "false", { timeout: 30_000 });
+      await expect(page.getByTestId("editor-layout-setter-ring")).toHaveCount(0);
+
       // On again; another map picked in the list leaves the view.
       await toggle(page).click();
       await expect.poll(async () => (await rings(page)).length, { timeout: 30_000 }).toBe(placed);
@@ -3006,6 +3019,7 @@ test.describe("K19b: distributing controls between setter maps (docs/course-layo
 
       // The control in no setter map is picked by its ring and sent to the first map: its line goes.
       const at = await toPage(page, { x: Number(await ring.getAttribute("data-x")), y: Number(await ring.getAttribute("data-y")) });
+      expect(await coveredBy(page, at), "the control in no setter map is under a page object or the block").toBeFalsy();
       await page.mouse.click(at.x, at.y);
       await expect(page.getByTestId("editor-layout-distribute-rows")).toHaveAttribute("data-selected", String(out));
       const wrote = waitForTrpc(page, "layout.assignToSetters");
