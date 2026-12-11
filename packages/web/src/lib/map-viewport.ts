@@ -233,6 +233,22 @@ export function viewportRotationDeg(
 }
 
 /**
+ * The turn of a text of the UI layer, clockwise degrees about its anchor
+ * `at` (overlay px, y down). The overlay is turned with the map
+ * (`rotDeg`, as `viewportRotationDeg`), so a text set straight into it
+ * leans by the meridian tilt. Without `towards` the overlay's turn is
+ * undone and the text reads level on the screen; with it the text runs
+ * along the line from `at` to `towards` (the paper's top edge for the
+ * paper line: docs/course-layout.md §2 "The top bar in Layout mode").
+ */
+export function uiTextTurnDeg(at: Pt, towards: Pt | null, rotDeg: number): number {
+  if (towards && (towards.x !== at.x || towards.y !== at.y)) {
+    return (Math.atan2(towards.y - at.y, towards.x - at.x) * 180) / Math.PI;
+  }
+  return rotDeg === 0 ? 0 : -rotDeg;
+}
+
+/**
  * The GL view of a paper viewport for a canvas of `containerW × containerH`
  * CSS px at `dpr` device px per CSS px, rotated like the inner frame
  * (`rotationDeg` is counter-clockwise, so the CSS angle is negated). The

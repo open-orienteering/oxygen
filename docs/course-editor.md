@@ -847,7 +847,8 @@ returns to select from any tool; right-click exits an exclusive tool.
   reached the layer with no start, and only the length label showed).
 - **Leg length** (`editor-leg-length`): the first pending leg's length
   on the ground as a UI-layer label at its midpoint, "‹n› m" rounded to
-  the metre (paper mm × the map scale, `lib/editor/leg-length.ts`). It is
+  the metre (paper mm × the map scale, `lib/editor/leg-length.ts`),
+  level on the screen however the map is turned. It is
   the pending leg's one readout, beside the pointer: since P2 there is no
   status-bar number (`editor-pending-leg-length` is gone). While a control is
   dragged (any tool) the viewer labels both legs of every visit of it in

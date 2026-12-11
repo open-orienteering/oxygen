@@ -1517,6 +1517,51 @@ test.describe("K1: the Maps list", () => {
 
   const entries = (page: Page): Locator => page.getByTestId("editor-maps-entry");
   const paperLine = (page: Page): Locator => page.getByTestId("editor-tool-layer").getByTestId("editor-layout-paper-line");
+  /**
+   * Give the event's map a meridian tilt of `tiltDeg` as the page sees it: `course.mapMetadata` answers a paper-north
+   * part `tiltDeg` short of its north offset, and every sheet `courseMap.resolveSheet` answers has its window turned
+   * by `-tiltDeg` (resolve-layout.ts). Call it before the page opens the editor.
+   */
+  async function tiltedMap(page: Page, tiltDeg: number): Promise<void> {
+    type Json = null | boolean | number | string | Json[] | { [k: string]: Json };
+    const tilt = (v: Json): Json => {
+      if (Array.isArray(v)) return v.map(tilt);
+      if (v === null || typeof v !== "object") return v;
+      const o: { [k: string]: Json } = Object.fromEntries(Object.entries(v).map(([k, x]) => [k, tilt(x)]));
+      if ("cutRotationDeg" in o) {
+        const north = typeof o.northOffset === "number" ? o.northOffset : 7;
+        return { ...o, northOffset: north, cutRotationDeg: north - tiltDeg };
+      }
+      const w = o.window;
+      if (w !== null && typeof w === "object" && !Array.isArray(w) && typeof w.minX === "number") return { ...o, window: { ...w, rotationDeg: -tiltDeg } };
+      return o;
+    };
+    await page.route((url) => trpcProcedures(url.href).some((p) => p === "course.mapMetadata" || p === "courseMap.resolveSheet"), async (route) => {
+      const res = await route.fetch();
+      const body = (await res.json().catch(() => undefined)) as Json | undefined;
+      if (body === undefined) return route.fulfill({ response: res });
+      await route.fulfill({ response: res, json: tilt(body) });
+    });
+  }
+
+  /**
+   * The paper line against the paper's top edge on the screen, degrees: `lean` is the angle between the two, `edge`
+   * the top edge's own angle (0 = level), `view` the viewer's turn (the map's meridian tilt undone).
+   */
+  const paperLineLean = (page: Page): Promise<{ lean: number; edge: number; view: number }> => page.evaluate(() => {
+    const layer = document.querySelector('[data-testid="editor-tool-layer"]')!;
+    const text = layer.querySelector<SVGTextElement>('[data-testid="editor-layout-paper-line"]')!;
+    const paper = layer.querySelector<SVGPathElement>('[data-testid="editor-layout-paper"]')!;
+    const deg = (y: number, x: number) => (Math.atan2(y, x) * 180) / Math.PI;
+    const t = text.getScreenCTM()!;
+    // The paper's path starts at the page's top-left corner and goes to its top-right one.
+    const [a, b] = paper.getAttribute("d")!.match(/-?\d+(\.\d+)?,-?\d+(\.\d+)?/g)!.slice(0, 2).map((q) => {
+      const [x, y] = q.split(",").map(Number);
+      return new DOMPoint(x, y).matrixTransform(paper.getScreenCTM()!);
+    });
+    const edge = deg(b.y - a.y, b.x - a.x);
+    return { lean: deg(t.b, t.a) - edge, edge, view: Number(document.querySelector('[data-testid="map-viewer"]')!.getAttribute("data-rotation")) };
+  });
 
   /** `entry` is the one shown map: the list's current entry, the inspector's sheet and the top bar's name agree. */
   async function expectShown(page: Page, shown: Locator): Promise<void> {
@@ -1631,6 +1676,34 @@ test.describe("K1: the Maps list", () => {
       await expect(page.getByTestId("editor-map-name")).toHaveAttribute("data-kind", "map");
       await expect.poll(() => new URL(page.url()).searchParams.get("template")).toBeNull();
       await expect(paperLine(page)).not.toHaveText(/^Template /);
+    } finally {
+      await f.drop();
+    }
+  });
+
+  test("the paper line on a map with a meridian tilt: level with the paper's top edge, not leaning with the map", async ({ page }) => {
+    // The test map has no meridian tilt, so the answers that carry one are given a 3° tilt on their way to the page:
+    // the viewer turns by it (`course.mapMetadata`) and the page's window is turned back (`courseMap.resolveSheet`),
+    // which leaves the paper level on the screen, as on a real tilted map (docs/bugfixes/layout-paper-line-leans.md).
+    const TILT = 3;
+    await tiltedMap(page, TILT);
+    await openEditor(page);
+    const nameId = nameIdOf(page);
+    const f = await fixture();
+    try {
+      await page.goto(`/${nameId}/course-editor?course=${f.a.id}&mode=layout`);
+      await editorReady(page);
+      for (const seq of [undefined, f.setters[1].seq]) {
+        if (seq !== undefined) {
+          await entryOfSheet(page, seq).click();
+          await expectShown(page, entryOfSheet(page, seq));
+        }
+        await expect(paperLine(page)).toHaveText(/^A4 · (Portrait|Landscape) · 1:[\d\s]+$/);
+        await expect.poll(async () => Math.abs((await paperLineLean(page)).view)).toBeCloseTo(TILT, 6);
+        const at = await paperLineLean(page);
+        expect(Math.abs(at.edge)).toBeLessThan(0.2);
+        expect(Math.abs(at.lean)).toBeLessThan(0.2);
+      }
     } finally {
       await f.drop();
     }
