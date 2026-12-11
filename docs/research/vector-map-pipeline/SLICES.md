@@ -145,7 +145,7 @@ Field mode marks controls placed and collected, by a tap or by the GPS while pla
 
 | Id | Sub-slice | Status |
 |----|-----------|--------|
-| L1–L5 | Marks table, task picker, outbox, GPS marks, Controls page | review |
+| L1–L5 | Marks table, task picker, outbox, GPS marks, Controls page | done (PR 339) |
 | L-field | The forest test | manual |
 
 ## General — outside the map pipeline
