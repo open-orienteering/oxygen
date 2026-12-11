@@ -456,6 +456,12 @@ from; a club graphic another template draws must stay).
   map whose stored group cannot be read (`PRECONDITION_FAILED`) where it
   wrote an empty group over it, and takes a control that two setter maps
   hold out of both.
+- *Distribute controls* (K19b) in Layout mode's Maps list shows the
+  *All controls* map with every control in its setter map's colour and
+  sends the picked controls to a setter map in one step. It is a view
+  on screen only: nothing is stored for it and nothing prints
+  differently. A reader of an event with setter maps now sees the
+  button under the *Setter maps* heading.
 - The Courses page has *Load template…* again (K15a), in the copy-in
   model: one `layout.loadTemplate` onto the maps of all courses, the
   write Layout mode's *Use on all courses* sends. No migration, no new

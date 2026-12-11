@@ -1,5 +1,6 @@
 import { describe, expect, it } from "vitest";
-import { nextSetterSheet, setterGroupListed, setterRowInputs, setterSheetsOf, setterToolsOf, type SetterSheetRow } from "../setter-maps";
+import { defaultMapAppearance } from "@oxygen/shared";
+import { SETTER_COLOURS, UNASSIGNED_COLOUR, moveHereOf, nextSetterSheet, setterColour, setterGroupListed, setterRowInputs, setterSheetsOf, setterToolsOf, setterViewOf, toggledControls, type SetterSheetRow } from "../setter-maps";
 import { fieldRows } from "../field";
 
 const row = (seq: number, courseId: number | null, index: number | null, kind = "setter"): SetterSheetRow => ({
@@ -17,13 +18,13 @@ describe("setter maps in the editor (course-layout.md §8)", () => {
     const missing = (seq: number, index: number, unassigned: number[]): SetterSheetRow => ({ ...row(seq, null, index), setter: { index, controls: [], unassigned } });
     expect(setterToolsOf(undefined, true)).toBeNull();
     expect(setterToolsOf(undefined, false)).toBeNull();
-    expect(setterToolsOf([], true)).toEqual({ count: 0, generate: true, unassigned: [], adopt: false });
-    expect(setterToolsOf([row(4, null, 1), row(9, null, 2)], true)).toEqual({ count: 2, generate: true, unassigned: [], adopt: false });
-    expect(setterToolsOf([missing(9, 2, [87, 88]), missing(4, 1, [87, 88])], true)).toEqual({ count: 2, generate: true, unassigned: [87, 88], adopt: true });
-    // A reader: nothing to press, and nothing at all while no control is missing.
+    expect(setterToolsOf([], true)).toEqual({ count: 0, generate: true, unassigned: [], adopt: false, distribute: true });
+    expect(setterToolsOf([row(4, null, 1), row(9, null, 2)], true)).toEqual({ count: 2, generate: true, unassigned: [], adopt: false, distribute: true });
+    expect(setterToolsOf([missing(9, 2, [87, 88]), missing(4, 1, [87, 88])], true)).toEqual({ count: 2, generate: true, unassigned: [87, 88], adopt: true, distribute: true });
+    // A reader: nothing to press but Distribute controls (K19b), which shows the groups; nothing at all in an event without setter maps.
     expect(setterToolsOf([], false)).toBeNull();
-    expect(setterToolsOf([row(4, null, 1)], false)).toBeNull();
-    expect(setterToolsOf([missing(4, 1, [87])], false)).toEqual({ count: 1, generate: false, unassigned: [87], adopt: false });
+    expect(setterToolsOf([row(4, null, 1)], false)).toEqual({ count: 1, generate: false, unassigned: [], adopt: false, distribute: true });
+    expect(setterToolsOf([missing(4, 1, [87])], false)).toEqual({ count: 1, generate: false, unassigned: [87], adopt: false, distribute: true });
     // An old setter map of one course reports nothing and is not counted.
     expect(setterToolsOf([{ ...row(5, 3, 1), setter: { index: 1, controls: [], unassigned: [] } }], false)).toBeNull();
     expect(setterToolsOf([row(5, 3, 1)], true)?.count).toBe(0);
@@ -55,5 +56,49 @@ describe("setter maps in the editor (course-layout.md §8)", () => {
     // Through the course list's rule: distance and bearing from the fix, the checked set.
     const rows = fieldRows(inputs, { x: 0, y: 0 }, 10000, new Set([9001]));
     expect(rows.map((r) => [r.distanceM, r.bearingDeg, r.checked])).toEqual([[1, 0, false], [100, 90, true], [0, 0, false]]);
+  });
+});
+
+describe("distributing controls between setter maps (K19b, course-layout.md §8)", () => {
+  const sheet = (seq: number, index: number, controls: number[], unassigned: number[] = []): SetterSheetRow => ({ ...row(seq, null, index), name: `Setter ${index}`, setter: { index, controls, unassigned } });
+
+  it("a colour for each setter number, the ninth the first's again; none is the overprint purple, the unassigned grey or black", () => {
+    expect(new Set(SETTER_COLOURS).size).toBe(8);
+    expect(setterColour(1)).toBe(SETTER_COLOURS[0]);
+    expect(setterColour(8)).toBe(SETTER_COLOURS[7]);
+    expect(setterColour(9)).toBe(SETTER_COLOURS[0]);
+    expect(setterColour(0)).toBe(SETTER_COLOURS[0]);
+    for (const c of SETTER_COLOURS) expect([UNASSIGNED_COLOUR, defaultMapAppearance.purple.toLowerCase(), "#7c3aed", "#0f172a", "#000000"]).not.toContain(c);
+  });
+
+  it("the view: the event's setter maps in setter order with their colour, each control's map, the controls in none", () => {
+    const view = setterViewOf([sheet(9, 2, [41, 42], [50]), sheet(4, 1, [31, 32], [50]), { ...sheet(5, 1, [31, 99]), courseId: 3 }, row(6, null, null, "all_controls")]);
+    expect(view.sheets.map((s) => [s.seq, s.index, s.name, s.colour, s.controls])).toEqual([[4, 1, "Setter 1", SETTER_COLOURS[0], [31, 32]], [9, 2, "Setter 2", SETTER_COLOURS[1], [41, 42]]]);
+    expect([31, 32, 41, 42].map((id) => view.of.get(id)?.seq)).toEqual([4, 4, 9, 9]);
+    // In no setter map of the event; an old setter map of one course holds nothing for the view.
+    expect(view.of.has(50)).toBe(false);
+    expect(view.of.has(99)).toBe(false);
+    expect(view.unassigned).toEqual([50]);
+    // A control two maps hold: the first in setter order.
+    expect(setterViewOf([sheet(9, 2, [31]), sheet(4, 1, [31])]).of.get(31)?.seq).toBe(4);
+    expect(setterViewOf([])).toEqual({ sheets: [], of: new Map(), unassigned: [] });
+  });
+
+  it("Move here: the selected controls that are not in that map already; disabled with nothing selected, or with all of them there", () => {
+    const view = setterViewOf([sheet(4, 1, [31, 32]), sheet(9, 2, [41, 42])]);
+    expect(moveHereOf(view, [], 9)).toEqual({ blocked: "none" });
+    expect(moveHereOf(view, [41, 42], 9)).toEqual({ blocked: "allHere" });
+    expect(moveHereOf(view, [32, 41, 31], 9)).toEqual({ controls: [32, 31] });
+    // A control in no setter map goes too.
+    expect(moveHereOf(view, [50], 4)).toEqual({ controls: [50] });
+  });
+
+  it("a click selects the control alone (again: nothing); Shift adds it to, or takes it out of, the selection", () => {
+    expect(toggledControls([], "31", false)).toEqual(["31"]);
+    expect(toggledControls(["31", "32"], "41", false)).toEqual(["41"]);
+    expect(toggledControls(["31", "32"], "31", false)).toEqual(["31"]);
+    expect(toggledControls(["31"], "31", false)).toEqual([]);
+    expect(toggledControls(["31"], "32", true)).toEqual(["31", "32"]);
+    expect(toggledControls(["31", "32"], "31", true)).toEqual(["32"]);
   });
 });

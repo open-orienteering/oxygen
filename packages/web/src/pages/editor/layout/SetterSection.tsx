@@ -10,7 +10,8 @@
  *   as a sheet's create / delete — and a warning when controls of the event
  *   are in no setter map (added after generation, CRS-002) with **Add to
  *   nearest setter map** (`layout.adoptToSetters`; not an undo entry
- *   either);
+ *   either); and **Distribute controls** (K19b), which shows All controls
+ *   with every control in its setter map's colour (`DistributeSection`);
  * - `SetterControls`, under the shown setter map's entry: its controls in
  *   code order behind one disclosure, each with **Move to next setter**
  *   (`layout.moveToSetter`, the next sheet in setter order, the last's next
@@ -77,12 +78,18 @@ export function SetterHeader(p: {
   writes: EditorWrites;
   run: Run;
   onOpen: (t: LayoutTarget | null) => void;
+  /**
+   * *Distribute controls* (K19b, §8 "Distributing controls"): whether the view is on, why it cannot be turned on
+   * (no setter map yet, no All controls map), and the press, which shows All controls with the view on.
+   */
+  distribute?: { on: boolean; blocked: "noMaps" | "noAll" | null; onToggle: () => void };
 }) {
   const { t } = useTranslation("editor");
   const client = trpc.useUtils().client;
   const refresh = useRefresh();
   const codeOf = useCodeOf();
   const { tools } = p;
+  const d = tools.distribute ? p.distribute : undefined;
   const [groups, setGroups] = useState<number | null>(null);
   const count = groups ?? (tools.count || 2);
 
@@ -124,6 +131,14 @@ export function SetterHeader(p: {
             {tools.count > 0 ? t("layoutSetterRegenerate") : t("layoutSetterGenerate")}
           </button>
         </div>
+      )}
+      {d && (
+        // Always in place for who may edit: disabled, with why as its title, until there is something to distribute.
+        <button type="button" data-testid="editor-layout-setter-distribute" aria-pressed={d.on} disabled={p.disabled || (d.blocked !== null && !d.on)} onKeyDown={once} onClick={d.onToggle}
+          title={d.blocked === "noMaps" ? t("layoutSetterDistributeNoMaps") : d.blocked === "noAll" ? t("layoutSetterDistributeNoAll") : t("layoutSetterDistributeTitle")}
+          className={`block text-left text-[11px] cursor-pointer disabled:opacity-40 disabled:cursor-default ${d.on ? "px-1.5 py-0.5 -mx-1.5 rounded bg-purple-100 text-purple-800 font-medium" : "text-purple-700 hover:underline disabled:no-underline"}`}>
+          {t("layoutSetterDistribute")}
+        </button>
       )}
       {unassigned.length > 0 && (
         <div className="space-y-0.5" data-testid="editor-layout-setter-unassigned" data-count={unassigned.length}>

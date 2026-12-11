@@ -434,7 +434,12 @@ export interface MapLabel {
 
 /** A UI-layer shape a tool draws, paper mm (the viewer projects it). */
 export type ToolShape =
-  | { kind: "circle"; x: number; y: number; rMm: number; dashed?: boolean; color?: string; fill?: string; testId?: string; data?: Record<string, string> }
+  | { kind: "circle"; x: number; y: number; rMm: number; dashed?: boolean; color?: string; fill?: string; /** The stroke, screen px (1.5 when absent). */ widthPx?: number; testId?: string; data?: Record<string, string> }
+  /**
+   * A disc in `color` with a short white `text` in it (a setter map's number, K19b), to the right of the paper
+   * point: 8 px at working zooms, smaller when the page is zoomed far out so the discs do not cover the map.
+   */
+  | { kind: "badge"; x: number; y: number; text: string; color: string; testId?: string; data?: Record<string, string> }
   | { kind: "line"; points: readonly { x: number; y: number }[]; closed?: boolean; dashed?: boolean; color?: string; fill?: string; widthPx?: number;
       /** A white line this much wider under the line, so it reads on any map colour. */
       casingPx?: number; opacity?: number; testId?: string; data?: Record<string, string> }
@@ -4068,7 +4073,19 @@ function toolShapeNode(
       const p = project(sh.x, sh.y);
       if (!p) return null;
       return <circle key={key} cx={p.x} cy={p.y} r={Math.max(2, sh.rMm * pxPerMm)} fill={sh.fill ?? "none"} stroke={color}
-        strokeWidth={1.5} strokeDasharray={sh.dashed ? "4 3" : undefined} data-testid={sh.testId} data-x={sh.x} data-y={sh.y} {...data} />;
+        strokeWidth={sh.widthPx ?? 1.5} strokeDasharray={sh.dashed ? "4 3" : undefined} data-testid={sh.testId} data-x={sh.x} data-y={sh.y} {...data} />;
+    }
+    case "badge": {
+      const p = project(sh.x, sh.y);
+      if (!p) return null;
+      const r = Math.max(5.5, Math.min(8, 2.2 * pxPerMm));
+      const cx = p.x + r + 2, cy = p.y;
+      return (
+        <g key={key} data-testid={sh.testId} data-x={sh.x} data-y={sh.y} data-text={sh.text} {...data}>
+          <circle cx={cx} cy={cy} r={r} fill={sh.color} stroke="#ffffff" strokeWidth={r > 6 ? 1.5 : 1} />
+          <text x={cx} y={cy} fill="#ffffff" fontSize={r * 1.3} fontWeight={700} textAnchor="middle" dominantBaseline="central">{sh.text}</text>
+        </g>
+      );
     }
     case "line": {
       const pts = sh.points.map((q) => project(q.x, q.y)).filter((q): q is { x: number; y: number } => q !== null);

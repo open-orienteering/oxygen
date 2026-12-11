@@ -32,7 +32,7 @@ export function MapsList(p: {
    * has no entry) drawn by `header` under the group's heading, `controls` under the shown entry when that is one
    * of the group's (null: none).
    */
-  setter?: { tools: SetterTools | null; header: ReactNode; controls: ReactNode };
+  setter?: { tools: SetterTools | null; header: ReactNode; controls: ReactNode; /** The setter maps' colours by sheet while the distribute view is on (K19b), else null. */ swatches?: ReadonlyMap<number, string> | null };
 }) {
   const { t } = useTranslation("editor");
   const buttons = useRef(new Map<string, HTMLButtonElement>());
@@ -58,6 +58,8 @@ export function MapsList(p: {
 
   const entry = (e: MapsEntry, nested: boolean) => {
     const current = e.key === p.shownKey;
+    // The distribute view (K19b): a setter map's entry carries the colour its controls have on the map.
+    const swatch = e.sheet !== null ? p.setter?.swatches?.get(e.sheet) ?? null : null;
     // An old class row (K14) and an old setter map of one course (K11) are named as such: they print and can be deleted, not changed.
     const kind = mapsEntryTag(e);
     const tag = kind === "noMap" ? t("mapsNoMap") : kind === "oldClass" ? t("mapsOldClass") : kind === "oldSetter" ? t("mapsOldSetter") : kind === "noLayout" ? t("mapsNoLayout") : null;
@@ -77,6 +79,7 @@ export function MapsList(p: {
         onClick={() => p.onPick(e)}
         className={`w-full flex items-baseline gap-1.5 text-left rounded px-2 py-1 cursor-pointer focus:outline-none focus-visible:ring-2 focus-visible:ring-purple-400 ${nested ? "pl-5" : ""} ${current ? "bg-purple-100 text-purple-800 font-medium" : "text-slate-700 hover:bg-slate-50"}`}
       >
+        {swatch && <span aria-hidden="true" data-testid="editor-maps-entry-swatch" data-colour={swatch} className="shrink-0 self-center w-2.5 h-2.5 rounded-full" style={{ backgroundColor: swatch }} />}
         <span className="truncate min-w-0">{mapsEntryLabel(e, t)}</span>
         {tag && <span data-testid="editor-maps-entry-tag" className="shrink-0 text-[10px] font-normal text-slate-400">{tag}</span>}
       </button>

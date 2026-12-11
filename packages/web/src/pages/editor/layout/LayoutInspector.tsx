@@ -109,6 +109,10 @@ export function LayoutInspector(p: {
   moveShared: { count: number; busy: boolean; run: () => void } | null;
   /** The **Template** section (K9a, §9 "In Layout mode"), second in the panel; null where the map takes no template (no edit right). */
   template: ReactNode;
+  /** The distribute view's section (K19b, §8 "Distributing controls"), first in the panel while the view is on; else null. */
+  distribute?: ReactNode;
+  /** How many controls are picked in the distribute view (the Selection section says so). */
+  controls?: number;
   /** The template gallery while it is open (K9a): it takes the sections' place, so nothing floats over the page. */
   gallery: ReactNode;
   /** The template the page previews (its key), or null: the page then shows what a load would leave, not what is stored. */
@@ -174,6 +178,7 @@ export function LayoutInspector(p: {
   }
   return (
     <>
+      {p.distribute}
       {/* Paper: the map's own page (K7a). A change of paper or orientation puts the frame and the block on the new page's standard spots. */}
       <InspectorSection title={t("layoutPaper")} testId="editor-layout-sheet" aside={paperLine}
         info={<><p>{t("layoutPaperInfo")}</p>{overprintInfo}{ownSizes && <p data-testid="editor-layout-own-sizes-info">{t("layoutOwnSizesInfo")}</p>}{p.otherPaper > 0 && <p data-testid="editor-layout-other-paper-info">{t("layoutMoveSharedInfo")}</p>}</>}>
@@ -249,7 +254,8 @@ export function LayoutInspector(p: {
       <InspectorSection title={t("selection")} testId="editor-layout-selection-panel"
         info={<><p>{t("layoutFrameHint")}</p><p>{t("layoutDescription")}</p><p>{t("layoutNumberInfo")}</p></>}>
         <div className="px-2.5 pb-2 space-y-1.5" data-testid="editor-layout-selected" data-kind={p.selection?.kind ?? ""} data-object-id={o?.id ?? ""}
-          data-shared={p.selection?.kind === "shared" ? p.selection.id : ""}>
+          data-shared={p.selection?.kind === "shared" ? p.selection.id : ""} data-count={p.selection?.kind === "controls" ? p.selection.ids.length : ""}>
+          {p.selection?.kind === "controls" && <p className="text-[11px] font-medium text-slate-600">{t("layoutSelControls", { count: p.controls ?? p.selection.ids.length })}</p>}
           {p.selection?.kind === "frame" && <p className="text-[11px] font-medium text-slate-600">{t("layoutSelFrame")}</p>}
           {p.selection?.kind === "description" && <p className="text-[11px] font-medium text-slate-600">{t("layoutSelBlock")}</p>}
           {p.selection?.kind === "number" && p.number && (
