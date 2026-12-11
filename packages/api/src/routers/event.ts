@@ -11,7 +11,11 @@ import {
   effectiveCapabilities,
   isEventCompleted,
   coursesReleased,
+  eventDayKey,
+  eventDateString,
+  courseReleaseInstant,
 } from "../permissions.js";
+import { updateCompetitionMeta } from "../liveresults.js";
 import {
   EVENT_KINDS,
   SYSTEM_GROUP_IDS,
@@ -46,6 +50,15 @@ import type { Prisma } from "../generated/prisma/client.js";
 const DEFAULT_ZERO_TIME = 324000;
 
 const timeZoneSchema = z.string().min(1).refine(isValidTimeZone, { message: "Unknown time zone" });
+
+/** A calendar date, YYYY-MM-DD, that exists (2026-02-31 is refused). */
+export const eventDateSchema = z
+  .string()
+  .regex(/^\d{4}-\d{2}-\d{2}$/, { message: "Date must be YYYY-MM-DD" })
+  .refine((v) => !Number.isNaN(Date.parse(`${v}T00:00:00Z`)) && new Date(`${v}T00:00:00Z`).toISOString().slice(0, 10) === v, {
+    message: "Not a calendar date",
+  })
+  .refine((v) => v >= "1900-01-01" && v <= "2999-12-31", { message: "Date out of range" });
 
 /** True once the race has timing data: a finish, a punch, a read card. */
 async function timingDataPresent(
@@ -351,24 +364,35 @@ export const eventRouter = router({
       return { nameId: created.nameId, eventId: Number(created.id) };
     }),
 
-  /** ZeroTime and time zone, for the event settings card. */
+  /** Date, ZeroTime and time zone, for the event settings card. */
   getTimeSettings: viewProcedure.query(async ({ ctx }) => {
     const row = await ctx.db.event.findUniqueOrThrow({
       where: { id: ctx.event.id },
-      select: { zeroTime: true, timeZone: true },
+      select: { zeroTime: true, timeZone: true, date: true },
     });
     const timing = await timingDataPresent(ctx.db, ctx.event.id);
     const lease = await getActiveLease(ctx.db, ctx.event.id);
     return {
+      /** The event date, YYYY-MM-DD. */
+      date: eventDateString(row.date),
       zeroTime: row.zeroTime,
       timeZone: row.timeZone,
       /** ZeroTime can be moved only before any finish, punch or card exists, and not under a lease. */
       zeroTimeLocked: timing || lease !== null,
+      /** The date can be changed only when the event is not checked out to a venue. */
+      dateLocked: lease !== null,
     };
   }),
 
   /**
-   * Set the event's ZeroTime and time zone (RES-04, RES-06).
+   * Set the event's date, ZeroTime and time zone (RES-04, RES-06).
+   *
+   * The date shifts no stored times (they are time of day relative to
+   * ZeroTime), so it may be changed after the race too, but not while the
+   * event is checked out to a venue. The course embargo hangs on the date
+   * (midnight after it, in the event's zone): without course access, an
+   * earlier date is refused while the courses are still hidden, since it
+   * would release them sooner.
    *
    * Moving ZeroTime keeps every drawn start at its clock time: stored
    * (relative) start times and class first starts shift by old − new. It is
@@ -381,25 +405,46 @@ export const eventRouter = router({
       z.object({
         zeroTime: z.number().int().min(0).max(DAY_DS - 1),
         timeZone: timeZoneSchema,
+        /** The event date, YYYY-MM-DD. Absent: unchanged. */
+        date: eventDateSchema.optional(),
       }),
     )
     .mutation(async ({ ctx, input }) => {
       const eventId = ctx.event.id;
-      return ctx.db.$transaction(async (tx) => {
+      const result = await ctx.db.$transaction(async (tx) => {
         await lockEventLeaseAndSync(tx, eventId);
         const row = await tx.event.findUniqueOrThrow({
           where: { id: eventId },
-          select: { zeroTime: true, timeZone: true, date: true, isTestEvent: true },
+          select: {
+            zeroTime: true,
+            timeZone: true,
+            date: true,
+            isTestEvent: true,
+            liveresultsTavid: true,
+          },
         });
-        // A zone change must not release the courses early (the release is
-        // midnight after the event date at the venue): without course access,
-        // refuse a change that would flip the embargo open.
+        const newDate = input.date ? new Date(`${input.date}T00:00:00Z`) : row.date;
+        const dateChanged = eventDayKey(newDate) !== eventDayKey(row.date);
+        // Neither a zone nor a date change may release the courses early (the
+        // release is midnight after the event date at the venue): while they
+        // are hidden, a change that moves the release instant earlier (an
+        // earlier date, a zone further east, or both) needs course access,
+        // not only one that would open them at once.
         if (
-          input.timeZone !== row.timeZone &&
           !coursesReleased(row) &&
-          coursesReleased({ ...row, timeZone: input.timeZone })
+          courseReleaseInstant({ date: newDate, timeZone: input.timeZone }) < courseReleaseInstant(row)
         ) {
-          assertCourseAccess(ctx.capabilities, "That time zone would release the courses now");
+          assertCourseAccess(ctx.capabilities, "That date or time zone would release the courses sooner");
+        }
+        // The date belongs to the venue during a lease like the zero time
+        // (it is a results-closure field: the settings refresh skips it and
+        // nothing pushes it back), so it is refused on both nodes.
+        if (dateChanged && (await getActiveLease(tx, eventId))) {
+          throw new TRPCError({
+            code: "PRECONDITION_FAILED",
+            message:
+              "The date cannot be changed while the event is checked out to a venue. Check it in first.",
+          });
         }
         const oldZero = row.zeroTime;
         const newZero = input.zeroTime;
@@ -461,10 +506,24 @@ export const eventRouter = router({
         }
         await tx.event.update({
           where: { id: eventId },
-          data: { zeroTime: newZero, timeZone: input.timeZone },
+          data: { zeroTime: newZero, timeZone: input.timeZone, ...(dateChanged ? { date: newDate } : {}) },
         });
-        return { zeroTime: newZero, timeZone: input.timeZone };
+        return {
+          date: eventDateString(newDate),
+          zeroTime: newZero,
+          timeZone: input.timeZone,
+          dateChanged,
+          liveresultsTavid: row.liveresultsTavid,
+        };
       });
+      // LiveResults keeps its own copy of the date (`login.compDate`, written
+      // when the competition was made there): best effort, never blocks.
+      if (result.dateChanged && result.liveresultsTavid && result.liveresultsTavid > 0) {
+        void updateCompetitionMeta(result.liveresultsTavid, { compDate: result.date }).catch((err) =>
+          console.error("[LiveResults] compDate update failed:", err),
+        );
+      }
+      return { date: result.date, zeroTime: result.zeroTime, timeZone: result.timeZone };
     }),
 
   updateType: manageProcedure

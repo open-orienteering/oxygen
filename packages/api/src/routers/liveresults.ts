@@ -150,6 +150,7 @@ export const liveresultsRouter = router({
         liveresultsTavid: true,
         liveresultsConfig: true,
         name: true,
+        date: true,
         organizerName: true,
       },
     });
@@ -174,6 +175,7 @@ export const liveresultsRouter = router({
     try {
       await updateCompetitionMeta(tavid, {
         compName: existing?.name,
+        compDate: existing?.date.toISOString().slice(0, 10),
         organizer: existing?.organizerName ?? "",
         isPublic: cfg.isPublic,
         country: cfg.country,

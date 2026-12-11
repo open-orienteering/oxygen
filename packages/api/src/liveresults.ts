@@ -476,6 +476,8 @@ export async function updateCompetitionMeta(
   tavid: number,
   opts: {
     compName?: string;
+    /** YYYY-MM-DD. */
+    compDate?: string;
     organizer?: string;
     isPublic?: boolean;
     country?: string;
@@ -487,6 +489,10 @@ export async function updateCompetitionMeta(
     if (opts.compName !== undefined) {
       parts.push("compName = ?");
       vals.push(opts.compName.slice(0, 50));
+    }
+    if (opts.compDate !== undefined) {
+      parts.push("compDate = ?");
+      vals.push(opts.compDate);
     }
     if (opts.organizer !== undefined) {
       parts.push("organizer = ?");

@@ -1084,6 +1084,13 @@ starts away from it:
   clock time. Moving it is refused once a finish, punch or read card exists,
   and while the event is checked out to a venue (anywhere: check in first).
   The time zone alone can change at any time.
+- `event.setTimeSettings` also takes the event date (`date`, YYYY-MM-DD,
+  optional: absent leaves it). Stored times are time of day relative to
+  ZeroTime, so a new date shifts nothing and is allowed after the race; it is
+  refused while the event is checked out (on both nodes, like ZeroTime), and
+  the course embargo guard applies (docs/system/authentication.md, "Course
+  release"; it also moves the post-race view, `isEventCompleted`). A new date is copied to LiveResults' `login.compDate` (best
+  effort).
 
 **Event time zone.** `events.time_zone` (IANA, default `Europe/Stockholm`) is
 the zone of every "now" and every date: `race.serverTime`, has-started, the

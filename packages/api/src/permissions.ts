@@ -89,6 +89,24 @@ export function adminCoursesOpen(event: EventReleaseRef, nowMs: number = Date.no
   return Boolean(event.isTestEvent) || process.env.NODE_ROLE === "venue" || coursesReleased(event, nowMs);
 }
 
+/**
+ * The instant (epoch ms) the courses are released: midnight after the event
+ * date in the event's time zone. Found by bisection over the span every real
+ * zone offset (UTC−12 to UTC+14) falls in, to the millisecond.
+ */
+export function courseReleaseInstant(event: Pick<EventReleaseRef, "date" | "timeZone">): number {
+  const key = eventDayKey(event.date);
+  const nextUtcMidnight = Date.UTC(event.date.getUTCFullYear(), event.date.getUTCMonth(), event.date.getUTCDate() + 1);
+  let lo = nextUtcMidnight - 15 * 3_600_000; // still the event date everywhere
+  let hi = nextUtcMidnight + 13 * 3_600_000; // the next day everywhere
+  while (hi - lo > 1) {
+    const mid = Math.floor((lo + hi) / 2);
+    if (todayAtEvent(event, mid) > key) hi = mid;
+    else lo = mid;
+  }
+  return hi;
+}
+
 /** The first day courses are open (the day after the event date), YYYY-MM-DD. */
 export function courseReleaseDate(event: Pick<EventReleaseRef, "date">): string {
   const d = new Date(Date.UTC(event.date.getUTCFullYear(), event.date.getUTCMonth(), event.date.getUTCDate() + 1));

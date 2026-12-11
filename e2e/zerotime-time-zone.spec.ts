@@ -1,7 +1,7 @@
 /**
  * ZeroTime and time zone (fix package 8): strict time inputs (RES-13,
  * WEB-40), the draw away from ZeroTime (RES-04), the zero-time and time-zone
- * settings, and a station clock that ticks without the server (RES-06).
+ * settings, the event date, and a station clock that ticks without the server (RES-06).
  *
  * The browser runs in Europe/Stockholm and the API in UTC
  * (playwright.config.ts), as at a venue with the Docker images.
@@ -136,6 +136,35 @@ test("zero time and time zone are edited under Event Info", async ({ page, reque
   await expect(card.getByText("Time settings saved")).toBeVisible({ timeout: 10000 });
   expect((await trpcQuery(request, "event.getTimeSettings")).timeZone).toBe("Europe/Helsinki");
   await trpcMutate(request, "event.setTimeSettings", { zeroTime: 9 * H, timeZone: "Europe/Stockholm" });
+});
+
+test("the event date is edited under Event Info", async ({ page, request }) => {
+  const before = await trpcQuery(request, "event.getTimeSettings");
+  await page.goto("/itest/event");
+  const card = page.getByTestId("event-time-settings");
+  await expect(card).toBeVisible({ timeout: 10000 });
+  await expect(page.getByTestId("event-date")).toHaveValue(before.date);
+  await expect(page.getByTestId("event-time-save")).toBeDisabled();
+
+  await page.getByTestId("event-date").fill("2099-12-13");
+  await page.getByTestId("event-time-save").click();
+  await expect(card.getByText("Time settings saved")).toBeVisible({ timeout: 10000 });
+  expect((await trpcQuery(request, "event.getTimeSettings")).date).toBe("2099-12-13");
+  // The Event Info heading shows the new date without a reload, and after one.
+  await expect(page.getByText("2099-12-13", { exact: true }).first()).toBeVisible();
+  await page.reload();
+  await expect(page.getByTestId("event-date")).toHaveValue("2099-12-13");
+
+  // Moving it back releases the courses sooner, which the course embargo keeps
+  // for course-access holders. The E2E user (e2e-admin, an instance admin
+  // with no course grant on this event) is not one: refused, so reseed.
+  const back = await request.post(`${API_BASE}/trpc/event.setTimeSettings`, {
+    headers: COMP_HEADERS,
+    data: { zeroTime: before.zeroTime, timeZone: before.timeZone, date: before.date },
+  });
+  expect(back.status()).toBe(403);
+  expect(await back.text()).toContain("courses.view");
+  await reseed();
 });
 
 test("the start station clock keeps ticking without the server (RES-06)", async ({ page }) => {

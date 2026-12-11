@@ -5,7 +5,7 @@
  * first finisher, not an instance admin. A kiosk key counts as the
  * organiser's explicit grant.
  */
-import { describe, it, expect, beforeAll, afterAll } from "vitest";
+import { describe, it, expect, beforeAll, afterAll, afterEach } from "vitest";
 import { randomBytes } from "crypto";
 import { createTestEvent, disconnect, type TestEventContext } from "../helpers/test-db.js";
 import { makeCaller } from "../helpers/caller.js";
@@ -144,17 +144,96 @@ describe("course release", () => {
   });
 
   it("an admin without course access cannot release early by moving the time zone east", async () => {
-    // Race day in Stockholm; a +14 zone is already on the next day for most of it.
+    // Race day in Stockholm; a +14 zone releases ten hours sooner, whether or
+    // not it is already the next day there.
     await setEvent({ date: venueToday() });
-    const kiritimatiToday = dateInZone(Date.now(), "Pacific/Kiritimati");
-    const stockholmToday = dateInZone(Date.now(), "Europe/Stockholm");
     const input = { zeroTime: 324000, timeZone: "Pacific/Kiritimati" };
-    if (kiritimatiToday > stockholmToday) {
-      await expect(call(barAdmin).event.setTimeSettings(input)).rejects.toMatchObject({ code: "FORBIDDEN" });
-    }
-    // A zone change that does not release is fine.
+    await expect(call(barAdmin).event.setTimeSettings(input)).rejects.toMatchObject({ code: "FORBIDDEN" });
+    // One hour east is sooner too.
+    await expect(
+      call(barAdmin).event.setTimeSettings({ zeroTime: 324000, timeZone: "Europe/Helsinki" }),
+    ).rejects.toMatchObject({ code: "FORBIDDEN" });
+    // A zone with the same offset, or one further west, is fine.
     await call(barAdmin).event.setTimeSettings({ zeroTime: 324000, timeZone: "Europe/Oslo" });
-    await call(barAdmin).event.setTimeSettings({ zeroTime: 324000, timeZone: "Europe/Stockholm" });
+    await call(barAdmin).event.setTimeSettings({ zeroTime: 324000, timeZone: "Europe/London" });
+    await ctx.db.event.update({ where: { id: ctx.eventId }, data: { timeZone: "Europe/Stockholm" } });
+  });
+
+  describe("moving the event date", () => {
+    const day = (offset: number): Date => {
+      const t = venueToday();
+      return new Date(Date.UTC(t.getUTCFullYear(), t.getUTCMonth(), t.getUTCDate() + offset));
+    };
+    const ymd = (d: Date) => d.toISOString().slice(0, 10);
+    const base = { zeroTime: 324000, timeZone: "Europe/Stockholm" };
+    const storedDate = async () =>
+      ymd((await ctx.db.event.findUniqueOrThrow({ where: { id: ctx.eventId }, select: { date: true } })).date);
+    afterEach(async () => {
+      // Race day in Stockholm again, whatever a test left.
+      await ctx.db.event.update({ where: { id: ctx.eventId }, data: { timeZone: "Europe/Stockholm" } });
+      await setEvent({ date: venueToday() });
+    });
+
+    it("an admin without course access cannot move a hidden event's date to the past", async () => {
+      await setEvent({ date: day(7) });
+      await expect(call(barAdmin).event.setTimeSettings({ ...base, date: ymd(day(-1)) })).rejects.toMatchObject({
+        code: "FORBIDDEN",
+      });
+      expect(await storedDate()).toBe(ymd(day(7)));
+    });
+
+    it("an admin without course access cannot move a hidden event's date earlier, even into the future", async () => {
+      await setEvent({ date: day(14) });
+      await expect(call(barAdmin).event.setTimeSettings({ ...base, date: ymd(day(0)) })).rejects.toMatchObject({
+        code: "FORBIDDEN",
+      });
+      await expect(call(barAdmin).event.setTimeSettings({ ...base, date: ymd(day(7)) })).rejects.toMatchObject({
+        code: "FORBIDDEN",
+      });
+      expect(await storedDate()).toBe(ymd(day(14)));
+    });
+
+    it("an admin without course access may move a hidden event's date later", async () => {
+      await setEvent({ date: day(7) });
+      expect(await call(barAdmin).event.setTimeSettings({ ...base, date: ymd(day(8)) })).toMatchObject({
+        date: ymd(day(8)),
+      });
+      expect(await storedDate()).toBe(ymd(day(8)));
+    });
+
+    it("once the courses are released, an admin without course access may move the date either way", async () => {
+      await setEvent({ date: day(-3) });
+      await call(barAdmin).event.setTimeSettings({ ...base, date: ymd(day(-5)) });
+      expect(await storedDate()).toBe(ymd(day(-5)));
+      // Moving a released event into the future hides its courses again.
+      await call(barAdmin).event.setTimeSettings({ ...base, date: ymd(day(10)) });
+      await setEvent({ date: day(10) });
+      await expect(call(member).course.list()).rejects.toMatchObject({ code: "FORBIDDEN" });
+    });
+
+    it("a date and zone change together are judged as one release instant", async () => {
+      await setEvent({ date: day(1) });
+      // An earlier date is sooner in any zone.
+      await expect(
+        call(barAdmin).event.setTimeSettings({ zeroTime: 324000, timeZone: "Pacific/Kiritimati", date: ymd(day(0)) }),
+      ).rejects.toMatchObject({ code: "FORBIDDEN" });
+      // A day later but 13 hours east: still later (Stockholm D+1 → Kiritimati D+2).
+      await call(barAdmin).event.setTimeSettings({ zeroTime: 324000, timeZone: "Pacific/Kiritimati", date: ymd(day(2)) });
+      expect(await storedDate()).toBe(ymd(day(2)));
+      // From UTC−12 a day later at +14 is two hours sooner.
+      await ctx.db.event.update({ where: { id: ctx.eventId }, data: { timeZone: "Etc/GMT+12", date: day(5) } });
+      await expect(
+        call(barAdmin).event.setTimeSettings({ zeroTime: 324000, timeZone: "Pacific/Kiritimati", date: ymd(day(6)) }),
+      ).rejects.toMatchObject({ code: "FORBIDDEN" });
+    });
+
+    it("an organiser with course access may release the courses by moving the date back", async () => {
+      await setEvent({ date: day(7) });
+      await expect(call(member).course.list()).rejects.toMatchObject({ code: "FORBIDDEN" });
+      await call(organiser).event.setTimeSettings({ ...base, date: ymd(day(-1)) });
+      await setEvent({ date: day(-1) });
+      expect((await call(member).course.list()).map((c) => c.name)).toEqual(["Long"]);
+    });
   });
 
   it("an admin without course access cannot see or rotate the kiosk key", async () => {

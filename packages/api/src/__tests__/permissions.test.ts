@@ -6,6 +6,7 @@ import {
   adminCoursesOpen,
   courseReleaseDate,
   coursesReleased,
+  courseReleaseInstant,
   effectiveCapabilities,
   finishedCountMatters,
   isEventCompleted,
@@ -284,5 +285,38 @@ describe("finishedCountMatters", () => {
   it("is true for a current or future event whose grants leave a completion capability out", () => {
     expect(finishedCountMatters([["courses.view", "courses.edit"]], future)).toBe(true);
     expect(finishedCountMatters([], future)).toBe(true);
+  });
+});
+
+describe("courseReleaseInstant", () => {
+  const d = new Date("2026-12-13T00:00:00Z");
+  it("is midnight after the date in the event's zone", () => {
+    expect(new Date(courseReleaseInstant({ date: d, timeZone: "Europe/Stockholm" })).toISOString()).toBe(
+      "2026-12-13T23:00:00.000Z",
+    );
+    expect(new Date(courseReleaseInstant({ date: d, timeZone: "Pacific/Kiritimati" })).toISOString()).toBe(
+      "2026-12-13T10:00:00.000Z",
+    );
+    expect(new Date(courseReleaseInstant({ date: d, timeZone: "Etc/GMT+12" })).toISOString()).toBe(
+      "2026-12-14T12:00:00.000Z",
+    );
+    expect(new Date(courseReleaseInstant({ date: d, timeZone: "Asia/Kathmandu" })).toISOString()).toBe(
+      "2026-12-13T18:15:00.000Z",
+    );
+  });
+  it("uses summer time and the default zone", () => {
+    const s = new Date("2026-06-20T00:00:00Z");
+    expect(new Date(courseReleaseInstant({ date: s, timeZone: "Europe/Stockholm" })).toISOString()).toBe(
+      "2026-06-20T22:00:00.000Z",
+    );
+    expect(courseReleaseInstant({ date: s, timeZone: null })).toBe(
+      courseReleaseInstant({ date: s, timeZone: "Europe/Stockholm" }),
+    );
+  });
+  it("agrees with coursesReleased", () => {
+    const ev = { date: d, timeZone: "America/New_York" };
+    const at = courseReleaseInstant(ev);
+    expect(coursesReleased(ev, at - 1)).toBe(false);
+    expect(coursesReleased(ev, at)).toBe(true);
   });
 });
