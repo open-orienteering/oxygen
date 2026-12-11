@@ -4088,11 +4088,12 @@ function toolShapeNode(
       if (!p) return null;
       const r = setterBadgeRadiusPx(pxPerMm);
       const cx = p.x + r + 2, cy = p.y;
+      const level = uiTextTurnDeg({ x: cx, y: cy }, null, rotDeg);
       return (
         <g key={key} data-testid={sh.testId} data-x={sh.x} data-y={sh.y} data-text={sh.text} {...data}>
           <circle cx={cx} cy={cy} r={r} fill={sh.color} stroke="#ffffff" strokeWidth={r > 6 ? 1.5 : 1} />
           <text x={cx} y={cy} fill="#ffffff" fontSize={r * 1.3} fontWeight={700} textAnchor="middle" dominantBaseline="central"
-            transform={rotDeg !== 0 ? `rotate(${-rotDeg}, ${cx}, ${cy})` : undefined}>{sh.text}</text>
+            transform={level !== 0 ? `rotate(${level}, ${cx}, ${cy})` : undefined}>{sh.text}</text>
         </g>
       );
     }

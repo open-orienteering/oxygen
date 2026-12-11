@@ -1545,22 +1545,36 @@ test.describe("K1: the Maps list", () => {
   }
 
   /**
-   * The paper line against the paper's top edge on the screen, degrees: `lean` is the angle between the two, `edge`
-   * the top edge's own angle (0 = level), `view` the viewer's turn (the map's meridian tilt undone).
+   * The paper line against the paper's top edge on the screen: `lean` is the angle between the two in degrees, `edge`
+   * the top edge's own angle (0 = level), `view` the viewer's turn (the map's meridian tilt undone), and `along` /
+   * `above` where the text starts from the paper's top-left corner, in px along the edge and square to it (away
+   * from the paper). Null until both are drawn.
    */
-  const paperLineLean = (page: Page): Promise<{ lean: number; edge: number; view: number }> => page.evaluate(() => {
-    const layer = document.querySelector('[data-testid="editor-tool-layer"]')!;
-    const text = layer.querySelector<SVGTextElement>('[data-testid="editor-layout-paper-line"]')!;
-    const paper = layer.querySelector<SVGPathElement>('[data-testid="editor-layout-paper"]')!;
+  const paperLineOnScreen = (page: Page): Promise<{ lean: number; edge: number; view: number; along: number; above: number } | null> => page.evaluate(() => {
+    const layer = document.querySelector('[data-testid="editor-tool-layer"]');
+    const text = layer?.querySelector<SVGTextElement>('[data-testid="editor-layout-paper-line"]');
+    const paper = layer?.querySelector<SVGPathElement>('[data-testid="editor-layout-paper"]');
+    const tm = text?.getScreenCTM(), pm = paper?.getScreenCTM();
+    const corners = paper?.getAttribute("d")?.match(/-?\d+(\.\d+)?,-?\d+(\.\d+)?/g);
+    if (!text || !tm || !pm || !corners || corners.length < 2) return null;
     const deg = (y: number, x: number) => (Math.atan2(y, x) * 180) / Math.PI;
-    const t = text.getScreenCTM()!;
     // The paper's path starts at the page's top-left corner and goes to its top-right one.
-    const [a, b] = paper.getAttribute("d")!.match(/-?\d+(\.\d+)?,-?\d+(\.\d+)?/g)!.slice(0, 2).map((q) => {
+    const [a, b] = corners.slice(0, 2).map((q) => {
       const [x, y] = q.split(",").map(Number);
-      return new DOMPoint(x, y).matrixTransform(paper.getScreenCTM()!);
+      return new DOMPoint(x, y).matrixTransform(pm);
     });
-    const edge = deg(b.y - a.y, b.x - a.x);
-    return { lean: deg(t.b, t.a) - edge, edge, view: Number(document.querySelector('[data-testid="map-viewer"]')!.getAttribute("data-rotation")) };
+    const start = new DOMPoint(Number(text.getAttribute("x")), Number(text.getAttribute("y"))).matrixTransform(tm);
+    const len = Math.hypot(b.x - a.x, b.y - a.y), ux = (b.x - a.x) / len, uy = (b.y - a.y) / len;
+    const dx = start.x - a.x, dy = start.y - a.y;
+    return {
+      lean: deg(tm.b, tm.a) - deg(uy, ux), edge: deg(uy, ux), view: Number(document.querySelector('[data-testid="map-viewer"]')!.getAttribute("data-rotation")),
+      along: dx * ux + dy * uy, above: dx * uy - dy * ux,
+    };
+  });
+  /** The angle on the screen of the first setter number's digits, degrees (0 = level); null while none is drawn. */
+  const setterNumberOnScreen = (page: Page): Promise<number | null> => page.evaluate(() => {
+    const m = document.querySelector<SVGTextElement>('[data-testid="editor-layout-setter-number"] text')?.getScreenCTM();
+    return m ? (Math.atan2(m.b, m.a) * 180) / Math.PI : null;
   });
 
   /** `entry` is the one shown map: the list's current entry, the inspector's sheet and the top bar's name agree. */
@@ -1681,33 +1695,43 @@ test.describe("K1: the Maps list", () => {
     }
   });
 
-  test("the paper line on a map with a meridian tilt: level with the paper's top edge, not leaning with the map", async ({ page }) => {
-    // The test map has no meridian tilt, so the answers that carry one are given a 3° tilt on their way to the page:
-    // the viewer turns by it (`course.mapMetadata`) and the page's window is turned back (`courseMap.resolveSheet`),
-    // which leaves the paper level on the screen, as on a real tilted map (docs/bugfixes/layout-paper-line-leans.md).
-    const TILT = 3;
-    await tiltedMap(page, TILT);
-    await openEditor(page);
-    const nameId = nameIdOf(page);
-    const f = await fixture();
-    try {
-      await page.goto(`/${nameId}/course-editor?course=${f.a.id}&mode=layout`);
-      await editorReady(page);
-      for (const seq of [undefined, f.setters[1].seq]) {
-        if (seq !== undefined) {
-          await entryOfSheet(page, seq).click();
-          await expectShown(page, entryOfSheet(page, seq));
+  for (const TILT of [3, -3]) {
+    test(`the paper line on a map with a meridian tilt of ${TILT}°: on the paper's top edge from its top-left corner, not leaning with the map; a setter number reads level`, async ({ page }) => {
+      // The test map has no meridian tilt, so the answers that carry one are given one on their way to the page: the
+      // viewer turns by it (`course.mapMetadata`) and the page's window is turned back (`courseMap.resolveSheet`),
+      // which leaves the paper level on the screen, as on a real tilted map (docs/bugfixes/layout-paper-line-leans.md).
+      await tiltedMap(page, TILT);
+      await openEditor(page);
+      const nameId = nameIdOf(page);
+      const f = await fixture();
+      try {
+        await page.goto(`/${nameId}/course-editor?course=${f.a.id}&mode=layout`);
+        await editorReady(page);
+        for (const seq of [undefined, f.setters[1].seq]) {
+          if (seq !== undefined) {
+            await entryOfSheet(page, seq).click();
+            await expectShown(page, entryOfSheet(page, seq));
+          }
+          await expect(paperLine(page)).toHaveText(/^A4 · (Portrait|Landscape) · 1:[\d\s]+$/);
+          await expect(async () => {
+            const at = (await paperLineOnScreen(page))!;
+            // The mock reached the viewer and the sheet: the view is turned and the paper is level.
+            expect(Math.abs(at.view)).toBeCloseTo(Math.abs(TILT), 6);
+            expect(Math.abs(at.edge)).toBeLessThan(0.2);
+            // The line: along the edge, starting at the paper's top-left corner, 6 px above it.
+            expect(Math.abs(at.lean)).toBeLessThan(0.2);
+            expect(Math.abs(at.along)).toBeLessThan(1.5);
+            expect(Math.abs(at.above - 6)).toBeLessThan(1.5);
+          }).toPass({ timeout: 10_000 });
         }
-        await expect(paperLine(page)).toHaveText(/^A4 · (Portrait|Landscape) · 1:[\d\s]+$/);
-        await expect.poll(async () => Math.abs((await paperLineLean(page)).view)).toBeCloseTo(TILT, 6);
-        const at = await paperLineLean(page);
-        expect(Math.abs(at.edge)).toBeLessThan(0.2);
-        expect(Math.abs(at.lean)).toBeLessThan(0.2);
+        // The setter number on its disc (K19b) is a text of the same layer: its digits read level too.
+        await page.getByTestId("editor-layout-setter-distribute").click();
+        await expect.poll(async () => { const deg = await setterNumberOnScreen(page); return deg === null ? null : Math.abs(deg) < 0.2; }).toBe(true);
+      } finally {
+        await f.drop();
       }
-    } finally {
-      await f.drop();
-    }
-  });
+    });
+  }
 
   test("issue 4, one list of everything: every sheet exactly once, the course's other sheets nested, a course without a sheet and a sheet without a layout tagged", async ({ page }) => {
     await openEditor(page);

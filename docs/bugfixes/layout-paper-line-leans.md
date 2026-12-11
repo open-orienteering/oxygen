@@ -6,9 +6,12 @@ On a map whose meridians are not square to its paper (a meridian tilt, as
 most real orienteering maps have by a few degrees), the line that names
 the page in Layout mode ("A4 · Landscape · 1:7 500", above the paper's
 top-left corner) leaned by that tilt, while the paper under it stood
-level on the screen. Reported by the user on 2026-12-11 from a setter
-map. The setter number on its disc in the *Distribute controls* view and
-the leg-length label in Course mode leaned by the same angle.
+level on the screen. Reported by the user on 2026-12-11.
+
+Also found while fixing it, leaning by the same angle: the setter number
+on its disc in the *Distribute controls* view, the leg-length label in
+Course mode, and the label and the description beside an armed tool's
+ghost (`editor-ghost-label`, `editor-ghost-description`).
 
 ## Cause
 
@@ -24,7 +27,8 @@ SVG with no turn of its own. Its anchor was projected like every other
 point and was right; its baseline was the SVG's, so the text ran along
 the map's horizontal and not the screen's. Shapes made of points (the
 paper, the frame, a ring) cannot lean, and the punch-count badge already
-undid the turn, so only the editor's text shapes showed it.
+undid the turn. The editor's text shapes and the setter number's disc
+did not.
 
 The anchor had a second fault that the lean hid. It was "the paper's
 corner highest in the view", read in the viewer's paper millimetres, not
@@ -46,7 +50,20 @@ it.
 - The paper line (`sheetShapes`, `lib/editor/layout.ts`) is anchored at
   the page's own top-left corner and runs `along` towards its top-right
   one: it sits on the paper's top edge however the window is turned.
-- The leg-length label has no `along` and reads level on the screen.
+- The leg-length label and the ghost's label and description have no
+  `along` and read level on the screen.
+
+## Not changed
+
+- The measure tool's distance pills (`MapViewer.tsx`, `mleg-*`) are set
+  into the same turned SVG and still lean by the tilt. They are the
+  viewer's own, not an editor shape, and are left as they were.
+- The ghost's label is anchored on paper (0.75 radius up and right of
+  the ring's centre) and now runs level on the screen. With the map's
+  tilt alone the difference is under a pixel. With the view turned far
+  round by hand (two-finger rotation on a touch screen) the anchor is no
+  longer up and right of the ring on the screen, and the level text can
+  cross the ring (`course-editor.md` §6.1).
 
 ## Tests
 
@@ -57,9 +74,14 @@ it.
   the page's corner (0, 0) and `along` its top-right corner for windows
   turned 0°, 25° and −25°.
 - `e2e/course-editor-layout.spec.ts` "the paper line on a map with a
-  meridian tilt": the test map has no tilt, so the two answers that
+  meridian tilt of …": the test map has no tilt, so the two answers that
   carry one (`course.mapMetadata`, `courseMap.resolveSheet`) are given
-  3° on their way to the page; the paper's top edge and the line are
-  then measured on the screen (`getScreenCTM`) on a course's map and a
-  setter map. Seen failing before the fix with the line 3.0° off the
-  edge.
+  3°, and in a second run −3°, on their way to the page. The paper's top
+  edge and the line are then measured on the screen (`getScreenCTM`) on
+  a course's map and a setter map: the edge level, the line along it,
+  starting at the paper's top-left corner and 6 px above it. The digits
+  of a setter number in the *Distribute controls* view are level too.
+  Seen failing before the fix at both tilts.
+- Not covered in the browser: the leg-length label and the ghost's
+  texts on a tilted map (the unit test of `uiTextTurnDeg` is their
+  cover; they take the same path as the paper line without `along`).
