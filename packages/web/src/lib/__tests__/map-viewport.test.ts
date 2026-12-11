@@ -21,6 +21,7 @@ import {
   pxPerMapMm,
   refitted,
   revealView,
+  uiTextTurnDeg,
   viewportRotationDeg,
   zoomAt,
   type PaperViewport,
@@ -167,6 +168,40 @@ describe("rotation", () => {
     const sa = toContainer(vp, a, 640, 480, rot), sb = toContainer(vp, b, 640, 480, rot);
     expect(sb.x - sa.x).toBeCloseTo(0, 9);
     expect(sb.y).toBeLessThan(sa.y);
+  });
+});
+
+describe("text of the UI layer (docs/course-layout.md §2 \"The top bar in Layout mode\")", () => {
+  it("reads level on the screen: the overlay's own turn is undone", () => {
+    expect(uiTextTurnDeg({ x: 40, y: 40 }, null, 0)).toBe(0);
+    expect(uiTextTurnDeg({ x: 40, y: 40 }, null, -3)).toBe(3);
+    expect(uiTextTurnDeg({ x: 40, y: 40 }, null, 7.5)).toBe(-7.5);
+    // A point to run towards that is the anchor itself gives no direction.
+    expect(uiTextTurnDeg({ x: 40, y: 40 }, { x: 40, y: 40 }, -3)).toBe(3);
+  });
+
+  it("runs along a line when given one: clockwise degrees in the overlay (y down)", () => {
+    expect(uiTextTurnDeg({ x: 10, y: 10 }, { x: 110, y: 10 }, -3)).toBeCloseTo(0, 9);
+    const t = (5 * Math.PI) / 180;
+    expect(uiTextTurnDeg({ x: 10, y: 10 }, { x: 10 + 100 * Math.cos(t), y: 10 + 100 * Math.sin(t) }, -3)).toBeCloseTo(5, 9);
+    expect(uiTextTurnDeg({ x: 10, y: 10 }, { x: 10, y: 110 }, 0)).toBeCloseTo(90, 9);
+  });
+
+  it("an edge that is level on the screen carries level text, whatever the meridian tilt", () => {
+    for (const tilt of [3, -4]) {
+      const vp = paper(100_000, 100_000, 3);
+      const rot = viewportRotationDeg(10, 10 - tilt, 0);
+      const t = (tilt * Math.PI) / 180;
+      // Two points on a line square to the tilted meridian: a paper's top edge under a window turned with the meridians.
+      const a = { x: 100, y: 100 }, b = { x: 100 + 50 * Math.cos(t), y: 100 - 50 * Math.sin(t) };
+      const sa = toContainer(vp, a, 640, 480, rot), sb = toContainer(vp, b, 640, 480, rot);
+      expect(sb.y - sa.y).toBeCloseTo(0, 9);
+      const { width: w, height: h } = rotatedBoundingBox(640, 480, rot);
+      const ia = mmToInner(vp, { w, h, frame: null }, a.x, a.y), ib = mmToInner(vp, { w, h, frame: null }, b.x, b.y);
+      // The turn in the overlay plus the overlay's own turn: the text's angle on the screen.
+      expect(uiTextTurnDeg(ia, ib, rot) + rot).toBeCloseTo(0, 9);
+      expect(uiTextTurnDeg(ia, null, rot) + rot).toBeCloseTo(0, 9);
+    }
   });
 });
 

@@ -71,8 +71,7 @@ const SURROUND_MM = 5000;
  * The map outside the frame is not drawn at all (the renderer's clip), so
  * the paper between frame and edge is white, as printed. `line` (K1, §2):
  * what the page is — paper, orientation, scale — read just above the
- * paper's top-left corner (the top-most, then left-most, corner on screen
- * when the window is turned), at screen size.
+ * paper's top-left corner, along the paper's top edge, at screen size.
  */
 export function sheetShapes(g: SheetGeometry, frameSelected: boolean, line?: string): ToolShape[] {
   const W = g.paper.widthMm, H = g.paper.heightMm, S = SURROUND_MM;
@@ -94,11 +93,13 @@ export function sheetShapes(g: SheetGeometry, frameSelected: boolean, line?: str
   ];
 }
 
-/** The paper line's anchor: the paper's corner highest in the view (paper mm, y-up), the left one of two level ones. */
+/**
+ * The paper line: anchored at the page's own top-left corner and running towards its top-right one, so it sits on
+ * the paper's top edge however the window is turned against the view (the viewer's overlay turns with the map).
+ */
 function paperLine(g: SheetGeometry, text: string): ToolShape {
-  const at = rectInView({ x: 0, y: 0, width: g.paper.widthMm, height: g.paper.heightMm }, g)
-    .reduce((a, b) => (b.y > a.y + 1e-9 || (Math.abs(b.y - a.y) <= 1e-9 && b.x < a.x) ? b : a));
-  return { kind: "text", x: at.x, y: at.y, text, dyPx: -6, color: "#475569", testId: "editor-layout-paper-line" };
+  const at = toView({ x: 0, y: 0 }, g), along = toView({ x: g.paper.widthMm, y: 0 }, g);
+  return { kind: "text", x: at.x, y: at.y, along, text, dyPx: -6, color: "#475569", testId: "editor-layout-paper-line" };
 }
 
 /** The description block's rectangle on the page. */
