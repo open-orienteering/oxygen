@@ -191,6 +191,9 @@ model Event {
   /// When true, the course layer inserts automatic circle slits and leg
   /// gaps around compact knoll / rock point features (docs/course-layer.md §4.3).
   autoOverprintCuts Boolean @default(true) @map("auto_overprint_cuts")
+  /// The event's overprint sizes (slice K, K13; docs/course-layout.md §10): multipliers of the IOF dimensions,
+  /// `{ circle?, line?, number? }`; `{}` = follow IOF. A map with sizes of its own keeps those.
+  overprint Json @default("{}")
   createdAt DateTime @default(now()) @map("created_at") @db.Timestamptz(6)
   updatedAt DateTime @default(now()) @map("updated_at") @db.Timestamptz(6)
 
@@ -213,10 +216,12 @@ model Event {
   mapTemplates       MapTemplate[]
   courseMaps         CourseMap[]
   courseObjects      CourseObject[]
+  pageObjects        PageObject[]
   legRoutes          LegRoute[]
   mapPatch           MapPatch?
   mapColourSettings  MapColourSetting[]
   mapGpsTracks       MapGpsTrack[]
+  controlFieldMarks  ControlFieldMark[]
   coursePresence     CoursePresence[]
   graphics           Graphic[]
   tracks             Track[]
@@ -285,6 +290,7 @@ model User {
   eventPermissions     EventPermission[]     @relation("GrantSubject")
   grantsGiven          EventPermission[]     @relation("GrantActor")
   clubMapTemplates     ClubMapTemplate[]
+  clubPageTemplates    ClubPageTemplate[]
   clubGroupMemberships ClubUserGroupMember[]
   mapSources           MapSource[]
   mapUploads           MapUpload[]
@@ -483,6 +489,7 @@ model Control {
   controlUnits    ControlUnit[]
   legRoutesFrom   LegRoute[]      @relation("LegRouteFrom")
   legRoutesTo     LegRoute[]      @relation("LegRouteTo")
+  fieldMarks      ControlFieldMark[]
 
   @@unique([eventId, seq])
   @@index([eventId, removed])
@@ -613,6 +620,9 @@ model CourseMap {
   windowCenter Json?    @map("window_center")
   overrides    Json     @default("{}")
   objects      Json     @default("[]")
+  /// The map's own layout (slice K, docs/course-maps.md "Data model"): null on a legacy row, whose layout is the
+  /// template merged with `overrides` and `objects`; an object on a flat row, read alone. A check keeps JSON null out.
+  layout       Json?
   sortOrder    Int      @default(0) @map("sort_order")
   /// Map exchange part (phase 2 writes > 0).
   sectionIndex Int      @default(0) @map("section_index")
@@ -663,6 +673,30 @@ model CourseObject {
   @@unique([eventId, seq])
   @@index([eventId, z, seq])
   @@map("course_objects")
+  @@schema("oxygen")
+}
+
+/// A page object several maps draw (slice K, K5a; docs/course-maps.md "Shared page objects"): `object` is a
+/// layout object in page mm, `scope` the maps ({ courses: "all" | [uuid], allControls?, setter? }), `paper` the
+/// paper it was placed on ("A4-portrait"); a map draws it only in scope and on the same paper. No foreign key
+/// to courses or graphics (JSON). Checks: object and scope are JSON objects, paper is not empty.
+model PageObject {
+  id        String   @id @default(dbgenerated("uuidv7()")) @db.Uuid
+  eventId   BigInt   @map("event_id")
+  seq       Int      @default(0)
+  object    Json
+  scope     Json
+  paper     String
+  z         Int      @default(0)
+  version   BigInt   @default(0)
+  createdAt DateTime @default(now()) @map("created_at") @db.Timestamptz(6)
+  updatedAt DateTime @default(now()) @updatedAt @map("updated_at") @db.Timestamptz(6)
+
+  event Event @relation(fields: [eventId], references: [id], onDelete: Cascade)
+
+  @@unique([eventId, seq])
+  @@index([eventId, z, id])
+  @@map("page_objects")
   @@schema("oxygen")
 }
 
@@ -1242,6 +1276,25 @@ model ClubMapTemplate {
   @@schema("oxygen")
 }
 
+/// The club's page templates (slice K, K8a; docs/course-layout.md §9): page furniture copied into a map. `payload`
+/// is `pageTemplateSchema` (a paper, objects, optionally the description's spot, the frame and the margin; no
+/// scale, no sizes). The club's, not an event's; cloud-owned; no version token. `legacyId` names the old
+/// `club_map_templates` row a converted row came from (K16).
+model ClubPageTemplate {
+  id        String   @id @default(dbgenerated("uuidv7()")) @db.Uuid
+  name      String   @unique
+  payload   Json
+  legacyId  BigInt?  @unique @map("legacy_id")
+  createdBy String?  @map("created_by") @db.Uuid
+  createdAt DateTime @default(now()) @map("created_at") @db.Timestamptz(6)
+  updatedAt DateTime @default(now()) @updatedAt @map("updated_at") @db.Timestamptz(6)
+
+  creator User? @relation(fields: [createdBy], references: [id], onDelete: SetNull)
+
+  @@map("club_page_templates")
+  @@schema("oxygen")
+}
+
 model ClubClassPreset {
   id              String   @id @default(dbgenerated("uuidv7()")) @db.Uuid
   name            String   @unique
@@ -1456,6 +1509,37 @@ model MapGpsTrack {
 
   @@index([eventId, createdAt, id])
   @@map("map_gps_tracks")
+  @@schema("oxygen")
+}
+
+/// Field marks (docs/course-editor.md §9 "Field tasks"; slice L, row L1): a control put out in the
+/// forest or collected, one append-only row per tap or GPS mark. The current state per control and mark
+/// is the newest row by `marked_at` (`fieldMarkStates`, @oxygen/shared). Cloud-owned, not journaled, not in
+/// the checkout snapshot (the `fieldMark.` writes are forwarded from a venue box), in the per-event dump.
+model ControlFieldMark {
+  /// Minted by the device: the write's op id, so a replayed write inserts nothing.
+  id        String   @id @db.Uuid
+  eventId   BigInt   @map("event_id")
+  controlId String   @map("control_id") @db.Uuid
+  /// 'out' (put out in the forest) or 'collected'.
+  mark      String
+  /// True sets the mark, false clears it.
+  isSet     Boolean  @map("is_set")
+  /// When it happened on the device (a GPS mark: the fix's time), clamped by the server.
+  markedAt  DateTime @map("marked_at") @db.Timestamptz(6)
+  /// A user id, no FK (as `controls.checked_by`).
+  markedBy  String?  @map("marked_by") @db.Uuid
+  /// 'tap' or 'gps'.
+  via       String
+  /// A GPS mark's fix: { lat, lng, accuracyM, distanceM }.
+  fix       Json?
+  createdAt DateTime @default(now()) @map("created_at") @db.Timestamptz(6)
+
+  event   Event   @relation(fields: [eventId], references: [id], onDelete: Cascade)
+  control Control @relation(fields: [controlId], references: [id], onDelete: Cascade)
+
+  @@index([eventId, controlId, mark, markedAt])
+  @@map("control_field_marks")
   @@schema("oxygen")
 }
 

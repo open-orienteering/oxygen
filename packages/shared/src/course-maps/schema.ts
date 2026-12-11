@@ -253,28 +253,52 @@ export const mapTemplateSettingsSchema = z.object({
 });
 export type MapTemplateSettings = z.infer<typeof mapTemplateSettingsSchema>;
 
-export const courseMapSchema = z
-  .object({
-    paper: paperSizeSchema,
-    orientation: paperOrientationSchema,
-    paperWidthMm: z.number().finite().positive().max(2_000).optional(),
-    paperHeightMm: z.number().finite().positive().max(2_000).optional(),
-    printScale: z.number().int().positive().max(100_000),
-    ...mapTemplateSettingsSchema.shape,
-    objects: z.array(courseMapObjectSchema),
-  })
-  .superRefine((value, ctx) => {
-    if (
-      value.paper === "custom" &&
-      (value.paperWidthMm === undefined || value.paperHeightMm === undefined)
-    ) {
-      ctx.addIssue({
-        code: "custom",
-        message: "Custom paper requires paperWidthMm and paperHeightMm",
-      });
-    }
-  });
+/** The fields of a whole map document: the resolved one (`courseMapSchema`) and a map's own stored layout share them. */
+const courseMapFields = {
+  paper: paperSizeSchema,
+  orientation: paperOrientationSchema,
+  paperWidthMm: z.number().finite().positive().max(2_000).optional(),
+  paperHeightMm: z.number().finite().positive().max(2_000).optional(),
+  printScale: z.number().int().positive().max(100_000),
+  ...mapTemplateSettingsSchema.shape,
+  objects: z.array(courseMapObjectSchema),
+};
+
+/** A custom paper carries both of its sizes (the layout's rule, and a page template's: `template.ts`). */
+export function customPaperNeedsSize(value: { paper: PaperSize; paperWidthMm?: number; paperHeightMm?: number }, ctx: z.RefinementCtx): void {
+  if (value.paper === "custom" && (value.paperWidthMm === undefined || value.paperHeightMm === undefined)) {
+    ctx.addIssue({ code: "custom", message: "Custom paper requires paperWidthMm and paperHeightMm" });
+  }
+}
+
+export const courseMapSchema = z.object(courseMapFields).superRefine(customPaperNeedsSize);
 export type CourseMapDocument = z.infer<typeof courseMapSchema>;
+
+/**
+ * A map's own layout, `course_maps.layout` (slice K, K4a; docs/course-maps.md "Data model"; research
+ * 11-layout-model §4): a whole document, nothing inherited. Built from the fields, not `courseMapSchema.omit()`
+ * (zod refuses `.omit()` on a refined object).
+ *
+ * - `appearance` is optional: a layout carries it only as a legacy value (a template's own symbol sizes, copied
+ *   in when the row was made flat); without it the sizes are the defaults, and the event's from K13.
+ * - `objects` are the map's own, in page mm. Shared page objects (K5a) are not stored here.
+ * - Not in it: the window centre (`course_maps.window_center`), the name, the section, `props` (a setter map's
+ *   group and its Show names).
+ *
+ * Unknown keys are stripped on parse; keys are camelCase; there is no version tag.
+ */
+export const courseMapLayoutSchema = z
+  .object({ ...courseMapFields, appearance: mapAppearanceSchema.optional() })
+  .superRefine(customPaperNeedsSize);
+export type CourseMapLayout = z.infer<typeof courseMapLayoutSchema>;
+
+const { appearance: _legacySizes, ...courseMapLayoutInputFields } = courseMapFields;
+/**
+ * The layout a client saves (`courseMap.saveLayout`'s whole-layout form): the stored layout without
+ * `appearance`, which the server carries (sizes are not edited per map).
+ */
+export const courseMapLayoutInputSchema = z.object(courseMapLayoutInputFields).superRefine(customPaperNeedsSize);
+export type CourseMapLayoutInput = z.infer<typeof courseMapLayoutInputSchema>;
 
 export const courseMapOverridesSchema = z.object({
   printScale: z.number().int().positive().max(100_000).optional(),
@@ -286,15 +310,72 @@ export const courseMapOverridesSchema = z.object({
 export type CourseMapOverrides = z.infer<typeof courseMapOverridesSchema>;
 
 /**
+ * The moved numbers of an all-controls or setter map (K12, docs/course-layout.md §8 "Moved numbers"): by
+ * control, the number's centre relative to the control in map millimetres, y up. Keyed by `controls.id` in
+ * `course_maps.props.labelOffsets` and by the public control id (as text) on the wire. The bound only keeps
+ * nonsense out: nothing here holds a number inside the map frame (Layout mode's drag does, K12b).
+ */
+const labelOffsetMm = z.number().min(-10_000).max(10_000);
+export const labelOffsetsSchema = z.record(z.string(), z.object({ dx: labelOffsetMm, dy: labelOffsetMm }));
+export type LabelOffsets = z.infer<typeof labelOffsetsSchema>;
+/** The key as a props schema reads it: a record that does not parse is no record, so the rest of the props still reads. */
+const storedLabelOffsets = labelOffsetsSchema.optional().catch(undefined);
+
+/**
  * `course_maps.props` of a `kind = 'setter'` sheet (docs/course-layout.md
  * §8; 08 §4.6): its number among the scope's setter maps (1 …) and the
- * control sites of its group (`controls.id` uuids).
+ * control sites of its group (`controls.id` uuids); on a flat row also
+ * Show names; the map's moved numbers (K12).
  */
 export const setterSheetPropsSchema = z.object({
   setter: z.number().int().positive(),
   controlIds: z.array(z.string()),
+  /** Show names (docs/course-layout.md §8) on a flat row, which has no `overrides` to keep it in (K4a). A legacy row keeps it in `overrides.controlNames`. */
+  controlNames: z.boolean().optional(),
+  /** Moved numbers (K12): in this schema so `moveToSetter`, `assignToSetters` and `adoptToSetters`, which rewrite the props through it, keep them. */
+  labelOffsets: storedLabelOffsets,
 });
 export type SetterSheetProps = z.infer<typeof setterSheetPropsSchema>;
+
+/** `course_maps.props` of the `kind = 'all_controls'` sheet: its moved numbers (K12), nothing else. */
+export const allControlsSheetPropsSchema = z.object({ labelOffsets: storedLabelOffsets });
+export type AllControlsSheetProps = z.infer<typeof allControlsSheetPropsSchema>;
+
+/**
+ * The maps a shared page object is drawn on (`page_objects.scope`, K5a; docs/course-maps.md "Shared page
+ * objects"; research 11 §4): every course (`"all"`, courses added later included) or a list of them, the
+ * all-controls map by its flag, every setter map of the event by its flag. The Course-mode scope without
+ * classes: a class's map never draws a shared object. Course ids are uuids in the row and seqs on the wire.
+ */
+export function pageObjectScopeSchemaOf<S extends z.ZodType<string | number>>(id: S) {
+  return z.strictObject({
+    courses: z.union([z.literal("all"), z.array(id)]),
+    allControls: z.literal(true).optional(),
+    setter: z.literal(true).optional(),
+  });
+}
+export type PageObjectScope<Id = number> = { courses: "all" | Id[]; allControls?: true; setter?: true };
+
+/**
+ * The paper a shared page object is on (`page_objects.paper`: the one it was placed on, or moved to, K7c): size and orientation, a custom size in
+ * whole millimetres (`A4-portrait`, `custom210x297-portrait`). A map draws a shared object only when its own
+ * key is the same ("same paper only", user 2026-12-07). `templateAutoKey` is this key plus the scale.
+ */
+export function paperKeyOf(p: { paper: string; orientation: string; paperWidthMm?: number | null; paperHeightMm?: number | null }): string {
+  const paper = p.paper === "custom" ? `custom${Math.round(p.paperWidthMm ?? 0)}x${Math.round(p.paperHeightMm ?? 0)}` : p.paper;
+  return `${paper}-${p.orientation}`;
+}
+export const paperKeySchema = z.string().regex(/^(A3|A4|A5|custom\d+x\d+)-(portrait|landscape)$/);
+
+/** A shared page object on the wire (`pageObject.list`, `courseMap.resolveSheet`): `id` is the row's seq, `version` its token. */
+export interface SharedPageObject {
+  id: number;
+  object: CourseMapObject;
+  scope: PageObjectScope<number>;
+  paper: string;
+  z: number;
+  version: string;
+}
 
 /** Cell size of a setter sheet's description block (08 §4.6 "5 mm description cells"), as the row's `overrides.description`. */
 export const SETTER_DESCRIPTION_CELL_MM = 5;
@@ -302,8 +383,10 @@ export const SETTER_DESCRIPTION_CELL_MM = 5;
 /**
  * ISOM 2017-2 overprint defaults: purple is the sRGB equivalent of the
  * offset CMYK 35·85·0·0 ("PMS Purple", Appendix 1); circle Ø 5 mm, lines
- * 0.35 mm, control numbers 4.0 mm digit height (symbol 704) — all at the
- * base map scale, enlarged together with the map for larger print scales.
+ * 0.35 mm, control numbers 4.0 mm digit height (symbol 704) — the legacy
+ * sizes a stored template appearance is divided by to get its multipliers
+ * (`appearanceFromTemplate`). What is drawn is the symbol library's
+ * dimension for the print scale times those (docs/course-layout.md §10).
  */
 export const defaultMapAppearance: MapAppearance = {
   purple: "#a626ff",
@@ -311,6 +394,37 @@ export const defaultMapAppearance: MapAppearance = {
   lineWidthMm: 0.35,
   numberHeightMm: 4,
 };
+
+/**
+ * The event's overprint sizes, `events.overprint` (K13, docs/course-layout.md §10): multipliers of the IOF
+ * dimensions (the library's 7xx sizes, enlarged with the map). A missing key is 1, so `{}` is "follow IOF".
+ * `circle` scales the 701, 703 and 706 geometry, `line` every 7xx line width, `number` the 704 digit height
+ * (`CourseAppearance`). The upper bound holds every size an old template could store (`mapAppearanceSchema`).
+ */
+const overprintFactor = z.number().finite().positive().max(30);
+export const eventOverprintSchema = z.strictObject({
+  circle: overprintFactor.optional(),
+  line: overprintFactor.optional(),
+  number: overprintFactor.optional(),
+});
+export type EventOverprint = z.infer<typeof eventOverprintSchema>;
+
+/** As stored: a key equal to 1 says nothing and is dropped; keys in the order circle, line, number. */
+export function normaliseEventOverprint(value: EventOverprint): EventOverprint {
+  const out: EventOverprint = {};
+  for (const key of ["circle", "line", "number"] as const) {
+    const v = value[key];
+    if (v !== undefined && v !== 1) out[key] = v;
+  }
+  return out;
+}
+
+/** The column as read: `{}` for a missing value, null for one that does not parse (the caller logs and reads `{}`). */
+export function eventOverprintOf(stored: unknown): EventOverprint | null {
+  if (stored === undefined || stored === null) return {};
+  const parsed = eventOverprintSchema.safeParse(stored);
+  return parsed.success ? parsed.data : null;
+}
 
 /** ISOM 709 bounding line width (Feb 2024 revision), page mm. */
 export const OUT_OF_BOUNDS_BORDER_MM = 0.4;

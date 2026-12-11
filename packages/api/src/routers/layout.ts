@@ -1,8 +1,10 @@
 /**
- * Templates by key, sheets and class overrides (docs/course-layout.md §5–§6;
- * research 08 §4.4, §4.6, §6 `layout.autoSheets`). Layout data is
- * cloud-owned and not journaled (08 §4.8); the class override columns are
- * left out of `class.upserted` (`referenceJournal.ts`).
+ * Templates by key and sheets (docs/course-layout.md §5–§6; research 08
+ * §4.4, §4.6, §6 `layout.autoSheets`). Layout data is cloud-owned and not
+ * journaled (08 §4.8). Class print overrides are retired (slice K, K14):
+ * nothing sets one (the refusing procedure went with K17a), `classOverrides`
+ * still reads what is stored, and the override columns stay out of
+ * `class.upserted` (`referenceJournal.ts`) until they are dropped.
  */
 
 import { TRPCError } from "@trpc/server";
@@ -10,9 +12,12 @@ import { z } from "zod";
 import {
   autoSheets,
   ensureAllControlsSheet,
+  MAX_ASSIGNED_CONTROLS,
   MAX_SETTER_GROUPS,
   adoptToSetters,
+  assignToSetters,
   type AdoptedSetters,
+  type AssignedToSetters,
   moveToSetter,
   recalculateSheet,
   setterMaps,
@@ -21,6 +26,10 @@ import {
   type SetterMapsResult,
 } from "../course-maps/auto-sheets.js";
 import { coursesEditProcedure, coursesViewProcedure, router } from "../trpc.js";
+import { layoutTemplateProcedures } from "./layoutTemplates.js";
+
+/** A map's seq as the movers take it: a number the column can hold, so one beyond it is BAD_REQUEST and not a failed query. */
+const seqInput = z.number().int().positive().max(2_147_483_647);
 
 /** "All courses" on a large event creates many sheets in one transaction: more than Prisma's 5 s default. */
 const AUTO_SHEETS_TX = { timeout: 60_000, maxWait: 10_000 };
@@ -36,10 +45,13 @@ export interface ClassOverrideRow {
 }
 
 export const layoutRouter = router({
+  // `saveAsTemplate`, `loadTemplate` (K8b; docs/course-layout.md §9).
+  ...layoutTemplateProcedures,
   /**
-   * Ensure a course's first sheet on its key's auto template and its
-   * overriding classes' sheets (`autoSheets`); without `courseId`, every
-   * course of the event (Export ▾ "all courses"). `allControls: true` also
+   * Ensure a course's first map, made with its own layout (K7b;
+   * docs/course-layout.md §6 "A new map's layout"), and its part maps
+   * (`autoSheets`; no class sheets since K14); without `courseId`,
+   * every course of the event (Export ▾ "all courses"). `allControls: true` also
    * ensures the event's all-controls sheet (`ensureAllControlsSheet`);
    * alone (`{ allControls: true }`) it runs only that part. Idempotent.
    */
@@ -57,13 +69,12 @@ export const layoutRouter = router({
           });
       if (input.courseId !== undefined && courses.length === 0) throw new TRPCError({ code: "NOT_FOUND", message: "Course not found" });
       return ctx.db.$transaction(async (tx) => {
-        const out: AutoSheetsResult = { createdSheets: [], createdTemplates: [], courseSheets: [], classSheets: {}, allControlsSheet: null };
+        const out: AutoSheetsResult = { createdSheets: [], createdTemplates: [], courseSheets: [], allControlsSheet: null };
         for (const c of courses) {
           const r = await autoSheets(tx, ctx.event.id, c.id);
           out.createdSheets.push(...r.createdSheets);
           out.createdTemplates.push(...r.createdTemplates);
           out.courseSheets.push(...r.courseSheets);
-          Object.assign(out.classSheets, r.classSheets);
         }
         if (input.allControls) {
           const a = await ensureAllControlsSheet(tx, ctx.event.id);
@@ -77,42 +88,66 @@ export const layoutRouter = router({
 
   /**
    * Setter maps (docs/course-layout.md §8; 08 §4.6, §6 `layout.setterMaps`):
-   * the scope's — the event's, or with `courseId` that course's — setter
-   * sheets replaced by `groups` sheets of geographically grouped controls,
-   * each on the A4 auto template fitted to its group. Regenerating replaces
-   * them (edits on the old ones are lost).
+   * the event's setter sheets replaced by `groups` sheets of geographically
+   * grouped controls, each with its own A4 layout fitted to its group (K7b).
+   * Regenerating replaces them (edits on the old ones are lost).
+   *
+   * Setter maps are the event's only (slice K, K11), and the input is strict:
+   * a call that names `courseId`, as callers did until K11, is BAD_REQUEST. An
+   * input that dropped the unknown key would replace the event's setter maps
+   * for a caller that asked for one course's.
    */
   setterMaps: coursesEditProcedure
-    .input(z.object({ courseId: z.number().int().positive().optional(), groups: z.number().int().min(1).max(MAX_SETTER_GROUPS) }))
-    .mutation(async ({ ctx, input }): Promise<SetterMapsResult> => {
-      const course =
-        input.courseId === undefined
-          ? null
-          : await ctx.db.course.findFirst({ where: { eventId: ctx.event.id, seq: input.courseId, removed: false }, select: { id: true } });
-      if (input.courseId !== undefined && !course) throw new TRPCError({ code: "NOT_FOUND", message: "Course not found" });
-      return ctx.db.$transaction((tx) => setterMaps(tx, ctx.event.id, { courseUuid: course?.id ?? null, groups: input.groups }), AUTO_SHEETS_TX);
-    }),
+    .input(z.object({ groups: z.number().int().min(1).max(MAX_SETTER_GROUPS) }).strict())
+    .mutation(({ ctx, input }): Promise<SetterMapsResult> =>
+      ctx.db.$transaction((tx) => setterMaps(tx, ctx.event.id, { groups: input.groups }), AUTO_SHEETS_TX),
+    ),
 
   /**
-   * *Add to nearest setter map* (CRS-002, §8 "Controls added after generation"): each of the scope's controls that is
-   * in no setter map joins the map whose group centroid is nearest. Windows stay until *Recalculate*.
+   * *Add to nearest setter map* (CRS-002, §8 "Controls added after generation"): each of the event's controls that is
+   * in no setter map joins the map whose group centroid is nearest. Windows stay until *Recalculate*. No course and
+   * a strict input, as `setterMaps` (K11).
    */
   adoptToSetters: coursesEditProcedure
-    .input(z.object({ courseId: z.number().int().positive().optional() }))
-    .mutation(async ({ ctx, input }): Promise<AdoptedSetters> => {
-      const course =
-        input.courseId === undefined
-          ? null
-          : await ctx.db.course.findFirst({ where: { eventId: ctx.event.id, seq: input.courseId, removed: false }, select: { id: true } });
-      if (input.courseId !== undefined && !course) throw new TRPCError({ code: "NOT_FOUND", message: "Course not found" });
-      return ctx.db.$transaction((tx) => adoptToSetters(tx, ctx.event.id, { courseUuid: course?.id ?? null }), AUTO_SHEETS_TX);
-    }),
+    .input(z.object({}).strict())
+    .mutation(({ ctx }): Promise<AdoptedSetters> => ctx.db.$transaction((tx) => adoptToSetters(tx, ctx.event.id), AUTO_SHEETS_TX)),
 
-  /** *Move to next setter* (§8): the control (public id) leaves its setter map of `sheet`'s scope for `sheet`; windows stay. */
+  /**
+   * *Move here* (§8 "Assign to setter maps"; slice K, K19a): the controls named (public ids) leave the event's
+   * setter maps that hold them and join the map of their move; `sheet: null` is no setter map (what an undo
+   * needs for a control that was in none). One write for any number of controls and maps; windows stay. Strict,
+   * as `setterMaps`. A sheet named twice would make the order of the moves decide where a control ends, and a
+   * control named twice likewise: both are refused before anything is read.
+   */
+  assignToSetters: coursesEditProcedure
+    .input(
+      z
+        .object({
+          moves: z
+            .array(z.object({ sheet: seqInput.nullable(), controls: z.array(z.number().int().positive()).min(1).max(MAX_ASSIGNED_CONTROLS) }).strict())
+            .min(1)
+            // Every setter map there can be, and none.
+            .max(MAX_SETTER_GROUPS + 1),
+        })
+        .strict()
+        .superRefine((input, ctx) => {
+          const sheets = input.moves.map((m) => m.sheet);
+          if (new Set(sheets).size !== sheets.length) ctx.addIssue({ code: "custom", path: ["moves"], message: "A setter map is named once" });
+          const controls = input.moves.flatMap((m) => m.controls);
+          if (new Set(controls).size !== controls.length) ctx.addIssue({ code: "custom", path: ["moves"], message: "A control is named once" });
+        }),
+    )
+    .mutation(({ ctx, input }): Promise<AssignedToSetters> =>
+      // The generator's time: a mover waits for a Generate that holds the event's setter lock.
+      ctx.db.$transaction((tx) => assignToSetters(tx, ctx.event.id, input.moves), AUTO_SHEETS_TX),
+    ),
+
+  /** *Move to next setter* (§8): the control (public id) leaves the event's setter map that holds it for `sheet`; windows stay. */
   moveToSetter: coursesEditProcedure
-    .input(z.object({ controlId: z.number().int().positive(), sheet: z.number().int().positive() }))
+    .input(z.object({ controlId: z.number().int().positive(), sheet: seqInput }))
     .mutation(async ({ ctx, input }) =>
-      ctx.db.$transaction((tx) => moveToSetter(tx, ctx.event.id, { controlId: input.controlId, sheetSeq: input.sheet })),
+      // The generator's time: a mover waits for a Generate that holds the event's setter lock.
+      ctx.db.$transaction((tx) => moveToSetter(tx, ctx.event.id, { controlId: input.controlId, sheetSeq: input.sheet }), AUTO_SHEETS_TX),
     ),
 
   /** *Recalculate* (§6, §8): an all-controls or setter sheet refitted — scale, orientation, centred window, the block's position. */
@@ -122,7 +157,7 @@ export const layoutRouter = router({
       ctx.db.$transaction((tx) => recalculateSheet(tx, ctx.event.id, input.sheet)),
     ),
 
-  /** A course's classes with their print overrides and sheets (the Layout inspector, Class view). */
+  /** A course's classes with what is stored of their retired print overrides and their old class rows (Export ▾'s class list). */
   classOverrides: coursesViewProcedure
     .input(z.object({ courseId: z.number().int().positive() }))
     .query(async ({ ctx, input }): Promise<ClassOverrideRow[]> => {
@@ -144,37 +179,5 @@ export const layoutRouter = router({
         sheetTemplateSeq: r.sheetTemplate?.seq ?? null,
         sheets: r.sheets.map((s) => s.seq),
       }));
-    }),
-
-  /**
-   * Set or clear a class's print override (`print_scale`, `sheet_template_id`;
-   * null clears) and bring its course's class sheets in line (`autoSheets`).
-   */
-  setClassOverride: coursesEditProcedure
-    .input(
-      z.object({
-        classId: z.number().int().positive(),
-        printScale: z.number().int().min(500).max(100_000).nullable().optional(),
-        sheetTemplateId: z.number().int().positive().nullable().optional(),
-      }),
-    )
-    .mutation(async ({ ctx, input }): Promise<AutoSheetsResult | null> => {
-      const cls = await ctx.db.class.findFirst({ where: { eventId: ctx.event.id, seq: input.classId, removed: false } });
-      if (!cls) throw new TRPCError({ code: "NOT_FOUND", message: "Class not found" });
-      const template =
-        input.sheetTemplateId === undefined || input.sheetTemplateId === null
-          ? null
-          : await ctx.db.mapTemplate.findFirst({ where: { eventId: ctx.event.id, seq: input.sheetTemplateId }, select: { id: true } });
-      if (input.sheetTemplateId && !template) throw new TRPCError({ code: "NOT_FOUND", message: "Map template not found" });
-      return ctx.db.$transaction(async (tx) => {
-        await tx.class.update({
-          where: { id: cls.id },
-          data: {
-            ...(input.printScale !== undefined ? { printScale: input.printScale } : {}),
-            ...(input.sheetTemplateId !== undefined ? { sheetTemplateId: template?.id ?? null } : {}),
-          },
-        });
-        return cls.courseId ? autoSheets(tx, ctx.event.id, cls.courseId) : null;
-      }, AUTO_SHEETS_TX);
     }),
 });

@@ -6,7 +6,8 @@
  * `course.mapMetadata`, places every control on the map, and every course
  * reads its controls with the lengths the fixture stores. The showcase
  * course (`showcase-course.sql`) loads with its variants, objects and
- * sheet. A second load changes nothing.
+ * its map, which holds its own layout and draws the event's one shared
+ * page object (docs/course-layout.md §3, §6). A second load changes nothing.
  */
 
 import { describe, it, expect, beforeAll, afterAll } from "vitest";
@@ -148,6 +149,28 @@ describe("showcase fixture", () => {
     for (const c of await db.control.findMany({ where: { id: { in: ids } } })) expect(c.lat).not.toBeNull();
   });
 
+  it("loads the Showcase map with its own layout and the shared title, read by the API as any map is", async () => {
+    const caller = makeCaller(await demoEvent());
+    const maps = await caller.courseMap.list();
+    expect(maps).toHaveLength(1);
+    const [map] = maps;
+    // A map with its own layout; the one template row of the event is its anchor (docs/course-layout.md §5).
+    expect(map).toMatchObject({ kind: "course", name: "Showcase", templateId: 1, validation: { valid: true, issues: [] } });
+    expect(map!.layout).toMatchObject({ paper: "A4", orientation: "portrait", printScale: 10000 });
+    expect(await db.mapTemplate.count({ where: { eventId: DEMO_EVENT_ID } })).toBe(1);
+    const shared = await caller.pageObject.list();
+    expect(shared).toHaveLength(1);
+    expect(shared[0]).toMatchObject({ paper: "A4-portrait", scope: { courses: "all", allControls: true, setter: true }, object: { kind: "text", text: "{event}" } });
+    const resolved = await caller.courseMap.resolveSheet({ seq: map!.seq });
+    expect(resolved.sheet).toMatchObject({ seq: map!.seq, layout: { paper: "A4", orientation: "portrait", printScale: 10000 } });
+    expect(resolved.sharedObjects.map((o) => o.id)).toEqual([shared[0]!.id]);
+    // The page draws the shared title under the map's own course name and scale.
+    expect(resolved.page.objects.map((o) => (o.kind === "text" ? o.text : o.kind))).toEqual(["{event}", "{course}", "{scale}"]);
+    // The next shared object takes a free seq.
+    const seqs = await db.$queryRawUnsafe<{ next_seq: number }[]>(`SELECT next_seq FROM oxygen.event_seqs WHERE event_id = ${DEMO_EVENT_ID} AND table_name = 'page_objects'`);
+    expect(seqs[0]!.next_seq).toBe(2);
+  });
+
   it("loads a second time to the same state", async () => {
     const before = await db.mapFile.findFirstOrThrow({ where: { eventId: DEMO_EVENT_ID } });
     const run = await loadShowcase();
@@ -156,5 +179,9 @@ describe("showcase fixture", () => {
     expect(after.documentHash).toBe(before.documentHash);
     expect(await db.runner.count({ where: { eventId: DEMO_EVENT_ID } })).toBe(169);
     expect(await db.mapSource.count({ where: { fileHash: MAP_HASH } })).toBe(1);
+    // The event is deleted and made again by the load: one map and one shared page object, not two.
+    expect(await db.courseMap.count({ where: { eventId: DEMO_EVENT_ID } })).toBe(1);
+    expect(await db.pageObject.count({ where: { eventId: DEMO_EVENT_ID } })).toBe(1);
+    expect(await db.mapTemplate.count({ where: { eventId: DEMO_EVENT_ID } })).toBe(1);
   }, 120_000);
 });

@@ -143,6 +143,8 @@ const scenes = [
   "course-exchange",
   // Curved bends (F13): legs flattened at 5 µm along their Bézier bends, a curved 707, a crossing on a curve.
   "course-legs-curved",
+  // Moved numbers (K12): no course, two numbers at their stored offsets.
+  "course-moved-numbers",
   // Filter regions (D3): clip by colour, hide by symbol, the moved polygon, "show only" (invert).
   ...FILTER_SCENES,
 ] as const;

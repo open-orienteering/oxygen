@@ -3,6 +3,7 @@ import { mkdtempSync, rmSync, writeFileSync } from "node:fs";
 import { tmpdir } from "node:os";
 import { join } from "node:path";
 import { describe, expect, it, vi } from "vitest";
+import { type MapRowContext, type PrintMapRow, defaultMapAppearance, resolveSheet, sheetForMapRow, sheetInputForMapRow, storedLayoutOf } from "@oxygen/shared";
 import type { PrintSheet } from "@oxygen/shared/print";
 import {
   validateGraphicUpload,
@@ -317,5 +318,35 @@ describe("the graphics a print needs (docs/course-print.md §8.5)", () => {
     ];
     expect(sheetGraphicIds(sheets)).toEqual([4, 9, 12]);
     expect(sheetGraphicIds([sheet([])])).toEqual([]);
+  });
+
+  // K4b: the job's graphics come from the resolved sheet, so they follow the read rule (course-print.md §5).
+  it("a map with its own layout needs the graphics its layout draws, not those of its template or its earlier objects", () => {
+    const image = (id: string, graphicId: number) => ({ id, anchor: "page", kind: "image", graphicId, x: 10, y: 10, width: 20, height: 10 });
+    const control = { id: "A", seq: 1, codes: "31", name: "", status: "ok", kind: "control", xpos: 0, ypos: 0 };
+    const ctx: MapRowContext = { event: { name: "Test", date: new Date("2026-10-24T00:00:00Z") }, allControls: [control], mapInfo: { scale: 10000, meridianTiltDeg: 0 } };
+    const legacy: PrintMapRow = {
+      name: "All",
+      kind: "all_controls",
+      overrides: {},
+      objects: [image("earlier", 4)],
+      windowCenter: null,
+      template: {
+        paper: "A4",
+        orientation: "portrait",
+        paperWidthMm: null,
+        paperHeightMm: null,
+        printScale: 10000,
+        settings: { printMarginMm: 3, mapFrame: { x: 8, y: 8, width: 194, height: 281 }, description: { visible: true, x: 150, y: 12, cellSizeMm: 6 }, appearance: defaultMapAppearance },
+        objects: [image("template", 9)],
+      },
+      course: null,
+    };
+    expect(sheetGraphicIds([sheetForMapRow(legacy, ctx)])).toEqual([4, 9]);
+    const own = storedLayoutOf(resolveSheet(sheetInputForMapRow(legacy, ctx)).layout.document);
+    const flat: PrintMapRow = { ...legacy, layout: { ...own, objects: [image("own", 12)] } };
+    expect(sheetGraphicIds([sheetForMapRow(flat, ctx)])).toEqual([12]);
+    // Its layout carries what the merge drew until an object is removed.
+    expect(sheetGraphicIds([sheetForMapRow({ ...legacy, layout: own }, ctx)])).toEqual([4, 9]);
   });
 });

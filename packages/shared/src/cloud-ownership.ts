@@ -23,13 +23,23 @@ export const CLOUD_OWNED_MUTATION_PREFIXES: readonly string[] = [
   // Layout and print data (slice G answer 4, row G18; docs/map-storage.md
   // §7.2): the box prints from its checkout copy, edits go to the cloud.
   "courseMap.",
-  "mapTemplate.",
   "layout.",
   "graphics.",
   "courseObject.",
+  // The page objects several maps share (`page_objects`, row K5b; docs/map-storage.md §7.2 "Writes during a
+  // lease"): the table travels to the box, its writes go to the cloud. `share` and `unshare` write a sheet too.
+  "pageObject.",
+  // The club's page templates (`club_page_templates`, row K8a; docs/course-layout.md §9): a venue box has no
+  // club library, so no write lands in its own table. The forward is refused by the cloud (a box may not
+  // change the club's library). Not an event's rows: nothing on the box is refreshed after.
+  // (`club.` above does not cover it: the prefix ends in the dot. `clubMap.` stays local.)
+  "clubTemplate.",
   // The event's GPS tracks (docs/map-gps-tracks.md §1.3; row G24): not
   // journaled, not in the checkout snapshot.
   "mapTrack.",
+  // Field marks, a control put out or collected (docs/course-editor.md §9 "Field tasks"; slice L, row L1): not
+  // journaled, not in the checkout snapshot, so they can be made while the event is checked out to a box.
+  "fieldMark.",
 ];
 
 /** Exact cloud-owned mutation paths (event lifecycle is cloud admin, plus single event-row settings). */
@@ -47,6 +57,8 @@ export const CLOUD_OWNED_MUTATIONS: ReadonlySet<string> = new Set([
   "competition.updateType",
   "competition.setTestEvent",
   "course.setOverprintCuts",
+  // The event's overprint sizes (K13, docs/course-layout.md §10).
+  "course.setOverprint",
   // The map's contour interval lives on the map rows the cloud owns (docs/course-elevation.md §0.43).
   "course.setContourInterval",
 ]);

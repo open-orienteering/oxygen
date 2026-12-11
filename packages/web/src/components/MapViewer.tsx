@@ -23,6 +23,8 @@ import {
   type ViewportContext,
   centreOnGeo,
   centreShiftPx,
+  contentOrigin,
+  type AppliedFit,
   fitMm,
   geoToInner,
   geoToMm,
@@ -34,7 +36,9 @@ import {
   mmToInner,
   panBy,
   pxPerMapMm,
+  refitted,
   revealView,
+  uiTextTurnDeg,
   viewportRotationDeg,
   zoomAt,
 } from "../lib/map-viewport";
@@ -107,6 +111,7 @@ import { showSelectionRing } from "../lib/editor/state";
 import { escapeCancels } from "../lib/editor/mouse-drag";
 import { COARSE_HIT_TOLERANCE_PX, HANDLE_LIFT_PX, IDLE as SITE_TOUCH_IDLE, LONG_PRESS_MS, LOUPE_DIAMETER_PX, LOUPE_SCALE, liftedPoint, loupePlacement, placementLoupe, siteTouch, type SiteTouch, type SiteTouchEvent } from "../lib/editor/touch";
 import { nodePoints } from "../lib/editor/track-nodes";
+import { setterBadgeRadiusPx } from "../lib/editor/setter-maps";
 
 /** Persisted compass state: "1"/absent = rotation locked (north up). */
 const ROTATION_LOCK_STORAGE_KEY = "oxygen.map.rotationLock";
@@ -431,7 +436,12 @@ export interface MapLabel {
 
 /** A UI-layer shape a tool draws, paper mm (the viewer projects it). */
 export type ToolShape =
-  | { kind: "circle"; x: number; y: number; rMm: number; dashed?: boolean; color?: string; fill?: string; testId?: string; data?: Record<string, string> }
+  | { kind: "circle"; x: number; y: number; rMm: number; dashed?: boolean; color?: string; fill?: string; /** The stroke, screen px (1.5 when absent). */ widthPx?: number; testId?: string; data?: Record<string, string> }
+  /**
+   * A disc in `color` with a short white `text` in it (a setter map's number, K19b), to the right of the paper
+   * point: 8 px at working zooms, smaller when the page is zoomed far out so the discs do not cover the map.
+   */
+  | { kind: "badge"; x: number; y: number; text: string; color: string; testId?: string; data?: Record<string, string> }
   | { kind: "line"; points: readonly { x: number; y: number }[]; closed?: boolean; dashed?: boolean; color?: string; fill?: string; widthPx?: number;
       /** A white line this much wider under the line, so it reads on any map colour. */
       casingPx?: number; opacity?: number; testId?: string; data?: Record<string, string> }
@@ -448,7 +458,12 @@ export type ToolShape =
    * drawn that many screen px from `from` towards `x`, `y` (a rotate knob's fixed stem, J9).
    */
   | { kind: "grip"; x: number; y: number; from: { x: number; y: number }; lengthPx?: number; testId?: string; data?: Record<string, string> }
-  | { kind: "text"; x: number; y: number; text: string; dxPx?: number; dyPx?: number; color?: string; testId?: string };
+  /**
+   * A screen-size text at `x`, `y`, level on the screen whatever the map's turn. With `along` (paper mm) it runs
+   * along the line from its anchor towards that point instead. `dxPx`, `dyPx` shift it along and across its own
+   * baseline.
+   */
+  | { kind: "text"; x: number; y: number; along?: { x: number; y: number }; text: string; dxPx?: number; dyPx?: number; color?: string; testId?: string };
 
 /**
  * An editor tool's hooks into the viewer (docs/course-editor.md §6). The
@@ -514,6 +529,8 @@ interface Props {
   courseObjects?: import("@oxygen/shared").course.CourseObject[];
   /** The event's automatic cuts (`Event.autoOverprintCuts`); `false` = the GL course layer draws no automatic slits / gaps (course-layer.md §3.4). */
   autoCuts?: boolean;
+  /** The event's overprint sizes (`events.overprint`, K13; docs/course-layout.md §10); absent = the IOF sizes. */
+  overprint?: import("@oxygen/shared").EventOverprint;
   highlightControlId?: string;
   highlightCourseName?: string;
   onControlClick?: (controlId: string) => void;
@@ -597,6 +614,7 @@ export function MapViewer({
   courses: coursesProp = [],
   courseObjects,
   autoCuts = true,
+  overprint,
   highlightControlId,
   highlightCourseName,
   onControlClick,
@@ -794,7 +812,7 @@ export function MapViewer({
   const lastCursorRef = useRef<Pt | null>(null);
   /** The cursor in container px, for `dragCursor`. */
   const cursorInContainer = useCallback((clientX: number, clientY: number): Pt | null => {
-    const rect = containerRef.current?.getBoundingClientRect();
+    const rect = containerRef.current ? contentOrigin(containerRef.current) : null;
     return rect ? { x: clientX - rect.left, y: clientY - rect.top } : null;
   }, []);
   // Moves already sent via onMoveEnd but not yet reflected in the
@@ -1195,12 +1213,14 @@ export function MapViewer({
       provisional: editorProvisional,
       layout: editorLayout,
       autoCuts,
-      // Layout mode draws the sheet as it prints: setter marks on the all-controls sheet only (§10.3).
+      overprint,
+      // Layout mode draws the sheet as it prints: setter marks on a sheet that prints no course (§10.3; a group's
+      // request sets them itself, K2), none on a course's.
       setterMarks: editorLayout ? !highlightCourseName && courses.every((c) => !c.highlight) : editorSetterMarks,
     });
     return editorDraftFast ? { ...request, fastFilter: true } : request;
   }, [glCourse, editorHideCourse, controls, controlMm, editorOn, editorFade, editorSetterMarks, editorCourseIds, editorDraftFast, editorProvisional, editorLayout, pendingMoves, editorDragPos, showDescriptions,
-      courses, highlightCourseName, drawnObjects, editorLabelDragPos, pendingLabelMoves, autoCuts]);
+      courses, highlightCourseName, drawnObjects, editorLabelDragPos, pendingLabelMoves, autoCuts, overprint]);
   /** A dragged control's leg lengths (§6.1), from the positions the request draws. */
   const dragLegLabels = useMemo(() => {
     const st = courseRequest?.structure;
@@ -1368,9 +1388,26 @@ export function MapViewer({
     [containerSize, controlMm],
   );
 
+  /** The last `viewRequest.bounds` fit and the view it gave: a view still on it follows the canvas's size. */
+  const appliedFitRef = useRef<AppliedFit | null>(null);
+
   // Re-fit when container size changes (e.g. fullscreen toggle).
   useEffect(() => {
     if (!viewport || containerSize.w === 0 || containerSize.h === 0) return;
+    // A view the editor asked to fit to bounds stays that fit when the canvas changes size (a dock opens, the Maps
+    // list hides, fullscreen), as long as the user has not moved the view since and no press, drag or pinch is in
+    // flight (docs/course-layout.md §1 "Space"; a fit skipped for a gesture waits for the next size change). The
+    // bearing is left alone.
+    const gesture = isPanningRef.current || mouseDownPosRef.current !== null || toolDragRef.current !== null || editorDragRef.current !== null
+      || editorLabelDragRef.current !== null || legDownRef.current !== null || toolTouchRef.current !== null || toolPinchRef.current !== null;
+    if (editor && !gesture) {
+      const again = refitted(appliedFitRef.current, viewport, containerSize.w, containerSize.h);
+      if (again && appliedFitRef.current) {
+        appliedFitRef.current = { ...appliedFitRef.current, viewport: again };
+        setViewport(again);
+        return;
+      }
+    }
     // Course editing is spatial work: opening a selection menu or wrapping
     // the editor toolbar may resize the map by a few pixels, but must never
     // replace the user's current pan/zoom with an automatic fit.
@@ -1416,7 +1453,9 @@ export function MapViewer({
       if (next) setViewport(next);
     } else if (req.bounds) {
       setUserBearing(0);
-      setViewport(fitMm(req.bounds, containerSize.w, containerSize.h, 0.04));
+      const fitted = fitMm(req.bounds, containerSize.w, containerSize.h, 0.04);
+      appliedFitRef.current = { bounds: req.bounds, padding: 0.04, viewport: fitted };
+      setViewport(fitted);
     } else if (req.fit && req.fit.length > 0) {
       const ids = new Set(req.fit);
       fitToControlBounds(controls.filter((c) => ids.has(c.id)), 0.08);
@@ -1506,7 +1545,7 @@ export function MapViewer({
     (clientX: number, clientY: number): Pt | null => {
       const vp = viewportRef.current;
       if (!vp || !containerRef.current) return null;
-      const rect = containerRef.current.getBoundingClientRect();
+      const rect = contentOrigin(containerRef.current);
       const { ix, iy } = screenToInner(clientX - rect.left, clientY - rect.top);
       return innerToMm(vp, vctxRef.current, ix, iy);
     },
@@ -1569,7 +1608,7 @@ export function MapViewer({
     const onWheel = (e: WheelEvent) => {
       e.preventDefault();
       e.stopPropagation();
-      const rect = el.getBoundingClientRect();
+      const rect = contentOrigin(el);
       const sx = e.clientX - rect.left;
       const sy = e.clientY - rect.top;
       // Transform screen cursor to inner (rotated) coords
@@ -1995,7 +2034,7 @@ export function MapViewer({
         if (!pt) return;
         const placed = editorToolRef.current?.onPointerDrag?.(pt, { shift: false, alt: false });
         setToolDragPos(placed ?? null);
-        const rect = el.getBoundingClientRect();
+        const rect = contentOrigin(el);
         setTouchFinger({ x: t.clientX - rect.left, y: t.clientY - rect.top });
         return;
       }
@@ -2015,7 +2054,7 @@ export function MapViewer({
           const pt = raw && snap ? snap(raw) : raw;
           if (pt) setEditorDragPos({ id: drag.id, x: pt.x, y: pt.y });
           if (lifted) {
-            const rect = el.getBoundingClientRect();
+            const rect = contentOrigin(el);
             setTouchFinger({ x: t.clientX - rect.left, y: t.clientY - rect.top });
           }
         }
@@ -2084,7 +2123,7 @@ export function MapViewer({
             const current = pendingTouchGestureRef.current;
             if (!base || !current) return;
 
-            const rect = el.getBoundingClientRect();
+            const rect = contentOrigin(el);
             const toInner = (clientX: number, clientY: number) => {
               const sx = clientX - rect.left;
               const sy = clientY - rect.top;
@@ -3270,17 +3309,17 @@ export function MapViewer({
             )}
             {editor?.markers && editor.markers.length > 0 && viewport && (
               <g data-testid="editor-check-layer" className="pointer-events-none">
-                {editor.markers.map((sh, i) => toolShapeNode(sh, i, mapMmToScreen, symbolScale))}
+                {editor.markers.map((sh, i) => toolShapeNode(sh, i, mapMmToScreen, symbolScale, rotDeg))}
               </g>
             )}
             {editor?.hoverDot && viewport && <HoverDotMark store={editor.hoverDot} project={mapMmToScreen} />}
             {editor?.tool?.shapes && viewport && (
               <g data-testid="editor-tool-layer" className="pointer-events-none">
-                {editor.tool.shapes.map((sh, i) => toolShapeNode(sh, i, mapMmToScreen, symbolScale))}
+                {editor.tool.shapes.map((sh, i) => toolShapeNode(sh, i, mapMmToScreen, symbolScale, rotDeg))}
               </g>
             )}
             {dragLegLabels.length > 0 && viewport && (
-              <g className="pointer-events-none">{dragLegLabels.map((sh, i) => toolShapeNode(sh, i, mapMmToScreen, symbolScale))}</g>
+              <g className="pointer-events-none">{dragLegLabels.map((sh, i) => toolShapeNode(sh, i, mapMmToScreen, symbolScale, rotDeg))}</g>
             )}
           </g>
         </svg>
@@ -4033,6 +4072,7 @@ function toolShapeNode(
   key: number,
   project: (x: number, y: number) => { x: number; y: number } | null,
   pxPerMm: number,
+  rotDeg: number,
 ): ReactNode {
   const color = ("color" in sh && sh.color) || "#7c3aed";
   const data = "data" in sh && sh.data ? Object.fromEntries(Object.entries(sh.data).map(([k, v]) => [`data-${k}`, v])) : {};
@@ -4041,7 +4081,21 @@ function toolShapeNode(
       const p = project(sh.x, sh.y);
       if (!p) return null;
       return <circle key={key} cx={p.x} cy={p.y} r={Math.max(2, sh.rMm * pxPerMm)} fill={sh.fill ?? "none"} stroke={color}
-        strokeWidth={1.5} strokeDasharray={sh.dashed ? "4 3" : undefined} data-testid={sh.testId} data-x={sh.x} data-y={sh.y} {...data} />;
+        strokeWidth={sh.widthPx ?? 1.5} strokeDasharray={sh.dashed ? "4 3" : undefined} data-testid={sh.testId} data-x={sh.x} data-y={sh.y} {...data} />;
+    }
+    case "badge": {
+      const p = project(sh.x, sh.y);
+      if (!p) return null;
+      const r = setterBadgeRadiusPx(pxPerMm);
+      const cx = p.x + r + 2, cy = p.y;
+      const level = uiTextTurnDeg({ x: cx, y: cy }, null, rotDeg);
+      return (
+        <g key={key} data-testid={sh.testId} data-x={sh.x} data-y={sh.y} data-text={sh.text} {...data}>
+          <circle cx={cx} cy={cy} r={r} fill={sh.color} stroke="#ffffff" strokeWidth={r > 6 ? 1.5 : 1} />
+          <text x={cx} y={cy} fill="#ffffff" fontSize={r * 1.3} fontWeight={700} textAnchor="middle" dominantBaseline="central"
+            transform={level !== 0 ? `rotate(${level}, ${cx}, ${cy})` : undefined}>{sh.text}</text>
+        </g>
+      );
     }
     case "line": {
       const pts = sh.points.map((q) => project(q.x, q.y)).filter((q): q is { x: number; y: number } => q !== null);
@@ -4095,7 +4149,9 @@ function toolShapeNode(
     case "text": {
       const p = project(sh.x, sh.y);
       if (!p) return null;
+      const turn = uiTextTurnDeg(p, sh.along ? project(sh.along.x, sh.along.y) : null, rotDeg);
       return <text key={key} x={p.x + (sh.dxPx ?? 0)} y={p.y + (sh.dyPx ?? 0)} fill={color} fontSize={12} fontWeight={600}
+        transform={turn !== 0 ? `rotate(${turn}, ${p.x}, ${p.y})` : undefined}
         paintOrder="stroke" stroke="#ffffff" strokeWidth={3} data-testid={sh.testId}>{sh.text}</text>;
     }
   }

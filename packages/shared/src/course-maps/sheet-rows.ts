@@ -13,9 +13,32 @@ import { z } from "zod";
 import * as course from "../course/index.js";
 import { type StoredCourseObject, objectsInScope } from "../course/objects.js";
 import { rowKind } from "../course/sequence.js";
-import { type LayoutControlSource, type LayoutTemplateSource, centerOfControls, layoutControlsFromCourseControls, layoutCourseEnds, layoutCrossings } from "./resolve-layout.js";
+import {
+  type LayoutControlSource,
+  type LayoutTemplateSource,
+  centerOfControls,
+  layoutControlsFromCourseControls,
+  layoutCourseEnds,
+  layoutCrossings,
+  layoutTemplateSource,
+  resolveMapLayout,
+  storedLayoutOf,
+} from "./resolve-layout.js";
 import { type ResolveSheetInput, type SheetInput, allVariationNumbers, resolveSheet } from "./resolve-sheet.js";
-import { courseMapObjectSchema, courseMapOverridesSchema, setterSheetPropsSchema } from "./schema.js";
+import {
+  type CourseMapLayout,
+  type CourseMapObject,
+  type CourseMapOverrides,
+  type EventOverprint,
+  type PageObjectScope,
+  courseMapLayoutSchema,
+  courseMapObjectSchema,
+  courseMapOverridesSchema,
+  paperKeyOf,
+  type LabelOffsets,
+  allControlsSheetPropsSchema,
+  setterSheetPropsSchema,
+} from "./schema.js";
 
 const mapObjectsSchema = z.array(courseMapObjectSchema);
 
@@ -29,7 +52,19 @@ export interface PrintMapRow {
   props?: unknown;
   overrides: unknown;
   objects: unknown;
+  /**
+   * `course_maps.layout` (K4a): the map's own layout. Present = a flat row, read from it alone; NULL or absent = a
+   * legacy row, read as template + `overrides` + `objects` (`layoutSourceOfRow`).
+   */
+  layout?: unknown;
   windowCenter: unknown;
+  /**
+   * `course_maps.course_id` and `class_id` (uuids), as the row has them: what the scope of a shared page object
+   * is read against (`pageObjectInScope`, K5a). Absent (a hand-built row, a template's preview) = the row draws
+   * no shared object.
+   */
+  courseId?: string | null;
+  classId?: string | null;
   /** F8: the variant this page prints (`rowForVariant`; `{variant}`, course-print.md §4.6). */
   variantKey?: string;
   /** F8: a variant page's root structure (`rowForVariant`): the shared window centres on every alternative. */
@@ -55,7 +90,163 @@ export interface PrintMapRow {
   } | null;
 }
 
-/** A class's print override (docs/course-layout.md §6; 08 §4.4). */
+/** A flat row has a layout of its own (`course_maps.layout` is not NULL, K4a); a legacy row has none. */
+export function isFlatRow(row: { layout?: unknown }): boolean {
+  return row.layout !== null && row.layout !== undefined;
+}
+
+/** The ids that say whether a row is frozen: every reader of `course_maps` has them. */
+export interface FrozenRowIds {
+  kind: string;
+  courseId: string | number | null;
+  classId: string | number | null;
+}
+
+/**
+ * Which frozen kind a row is, or null (docs/course-layout.md §6 "Old class rows", §8 "Old setter maps of one
+ * course"):
+ *
+ * - `"class"`: an old class row (`class_id` set; slice K, K14). Class layouts are retired.
+ * - `"setter"`: an old setter map of one course (kind `setter` with a `course_id`; K11). Setter maps are the
+ *   event's only.
+ *
+ * Nothing makes either any more. The ones that exist are listed, printed as they are and may be deleted; no
+ * write changes one. A class row is named first when a row is both.
+ */
+export function frozenKindOf(row: FrozenRowIds): "class" | "setter" | null {
+  if (row.classId !== null && row.classId !== undefined) return "class";
+  if (row.kind === "setter" && row.courseId !== null && row.courseId !== undefined) return "setter";
+  return null;
+}
+
+/** A frozen row (`frozenKindOf`): an old class row or an old setter map of one course. */
+export function isFrozenMapRow(row: FrozenRowIds): boolean {
+  return frozenKindOf(row) !== null;
+}
+
+/**
+ * The read rule (docs/course-print.md §5; slice K, K4a): what one resolver
+ * (`resolveMapLayout`) reads of a row. A flat row gives its own layout as
+ * the whole template, with no overrides and the layout's objects; its
+ * `template`, `overrides` and `objects` are not read, and it needs no
+ * template. Show names of a flat setter map is `props.controlNames`. A
+ * legacy row gives its template, overrides and objects as before, and
+ * throws without a template. Stored JSON that does not parse throws.
+ */
+export function layoutSourceOfRow(row: Pick<PrintMapRow, "name" | "kind" | "props" | "overrides" | "objects" | "layout" | "template">): {
+  template: LayoutTemplateSource;
+  overrides: CourseMapOverrides;
+  objects: CourseMapObject[];
+} {
+  if (isFlatRow(row)) {
+    const layout = courseMapLayoutSchema.parse(row.layout);
+    const props = row.kind === "setter" ? setterSheetPropsSchema.safeParse(row.props) : null;
+    return {
+      template: layoutTemplateSource(layout),
+      overrides: props?.success && props.data.controlNames === true ? { controlNames: true } : {},
+      objects: layout.objects,
+    };
+  }
+  if (!row.template) throw new Error(`Map "${row.name}" has no template`);
+  return { template: row.template, overrides: courseMapOverridesSchema.parse(row.overrides), objects: mapObjectsSchema.parse(row.objects) };
+}
+
+/**
+ * A row's layout as a map's own (slice K, K8b; docs/course-layout.md §9 "Loading a template"): a flat row's
+ * stored layout; a legacy row's resolved document (its template with the row's overrides, the template's
+ * objects and then the row's own) as `storedLayoutOf` keeps it. Stored on the row it makes the row flat, and the
+ * row prints the sheet it printed before, except that a template's objects are then the map's own and so are
+ * drawn above the shared page objects, not below them. A legacy row without a template throws. A setter map's
+ * Show names is not in a layout: the caller carries `overrides.controlNames` to `props` (as `saveLayout` does).
+ */
+export function ownLayoutOfRow(row: Pick<PrintMapRow, "name" | "kind" | "props" | "overrides" | "objects" | "layout" | "template">): CourseMapLayout {
+  if (isFlatRow(row)) return courseMapLayoutSchema.parse(row.layout);
+  return storedLayoutOf(resolveMapLayout({ kind: row.kind, ...layoutSourceOfRow(row) }).document);
+}
+
+/** A `page_objects` row as the sheets read it (K5a; docs/course-maps.md "Shared page objects"): the scope's courses are uuids. */
+export interface StoredPageObject {
+  id: string;
+  seq: number;
+  object: CourseMapObject;
+  scope: PageObjectScope<string>;
+  /** `paperKeyOf` of the paper it is on: the one it was placed on, until `pageObject.moveToPaper` moves it (K7c). */
+  paper: string;
+  z: number;
+  version: bigint;
+}
+
+/**
+ * Whether a shared page object's scope names this map (docs/course-layout.md §3; research 11 §4). A course map
+ * (`kind = 'course'` with its course) by `courses`, the all-controls map by `allControls`, a setter map of the
+ * event by `setter`. Never a class's map (`class_id`), a setter map of one course (`course_id`), or a row whose
+ * ids are not given: those keep what they have.
+ */
+export function pageObjectInScope<Id extends string | number = string>(
+  scope: PageObjectScope<Id>,
+  // The ids as the caller names courses and classes: uuids in the print path, public ids in the editor (K6a).
+  row: { kind: string; courseId?: Id | null; classId?: string | number | null },
+): boolean {
+  if (row.classId) return false;
+  if (row.kind === "course") return row.courseId !== undefined && row.courseId !== null && (scope.courses === "all" || scope.courses.includes(row.courseId));
+  if (row.kind === "all_controls") return scope.allControls === true;
+  if (row.kind === "setter") return scope.setter === true && row.courseId === null;
+  return false;
+}
+
+/** A map as the left-behind rule reads it: what a scope names it by, and the paper it prints on (`paperKeyOf`); null for a map that cannot be read. */
+export interface MapOnPaper<Id extends string | number = string> {
+  kind: string;
+  courseId?: Id | null;
+  classId?: string | number | null;
+  paper: string | null;
+}
+
+/**
+ * The shared page objects left behind for `map` (slice K, K7c; research 11 §7 Q12; docs/course-layout.md §3
+ * "Shared page objects"): their scope names the map, they lie on another paper than the map prints on, and
+ * **no map of the event draws them**, that is, none of `maps` is in their scope on their paper. Such an object
+ * prints nowhere, so it can be moved to the map's paper without taking it off any page. One that another map
+ * still draws on the old paper is not left behind: moving it would take it off that map. `maps` are the event's
+ * maps (`map` may be among them, as it prints now); a class's map, a setter map of one course and a map without
+ * a paper never hold an object (`pageObjectInScope`). Kept in the order given.
+ */
+export function leftOnAnotherPaper<Id extends string | number, O extends { scope: PageObjectScope<Id>; paper: string }>(
+  objects: readonly O[],
+  map: MapOnPaper<Id>,
+  maps: readonly MapOnPaper<Id>[],
+): O[] {
+  if (map.paper === null) return [];
+  return objects.filter(
+    (o) => o.paper !== map.paper && pageObjectInScope(o.scope, map) && !maps.some((m) => m.paper === o.paper && pageObjectInScope(o.scope, m)),
+  );
+}
+
+/** The shared page objects a map with this paper draws: in scope, on the same paper, by `z` then `id`. */
+function sharedObjectsFor(row: Pick<PrintMapRow, "kind" | "courseId" | "classId">, paper: string, pageObjects: readonly StoredPageObject[] | undefined): StoredPageObject[] {
+  if (!pageObjects?.length) return [];
+  return pageObjects
+    .filter((o) => o.paper === paper && pageObjectInScope(o.scope, row))
+    .sort((a, b) => a.z - b.z || (a.id < b.id ? -1 : a.id > b.id ? 1 : 0));
+}
+
+/**
+ * The shared page objects a map draws (docs/course-print.md §5 "Shared page objects"), in draw order. The
+ * paper compared is the one the row prints on by the read rule: a flat row's own, a legacy row's template's
+ * (after `rowForClass`, the class's stored template where one is still honoured: a legacy course row, K14).
+ */
+export function sharedObjectsOfMapRow(
+  row: Pick<PrintMapRow, "name" | "kind" | "props" | "overrides" | "objects" | "layout" | "template" | "courseId" | "classId">,
+  ctx: Pick<MapRowContext, "pageObjects">,
+): StoredPageObject[] {
+  if (!ctx.pageObjects?.length) return [];
+  return sharedObjectsFor(row, paperKeyOf(layoutSourceOfRow(row).template), ctx.pageObjects);
+}
+
+/**
+ * A class's stored print override (docs/course-layout.md §6; 08 §4.4). Retired in K14: nothing sets one any more.
+ * A stored one is still honoured where `rowForClass` says, until the row it would apply to is flat.
+ */
 export interface ClassPrint {
   name: string;
   printScale: number | null;
@@ -65,15 +256,18 @@ export interface ClassPrint {
 
 /**
  * A sheet as one class prints it (docs/course-layout.md §6): the
- * description header names that class only. A class sheet
- * (`course_maps.class_id`) already carries the class's template and scale;
- * a course sheet printed for a class (the class has no sheets of its own)
- * takes them here — the template `sheet_template_id ?? the sheet's`, the
- * scale `print_scale ??` the template's. Both pipelines print the result.
+ * description header names that class only. Class overrides are retired
+ * (K14); what is stored is read like this. An old class row
+ * (`course_maps.class_id`, `classSheet`) is printed as it is. A legacy
+ * course row printed for a class with a stored override still takes it
+ * here — the template `sheet_template_id ?? the sheet's`, the scale
+ * `print_scale ??` the template's. A flat row (K4a) ignores the override
+ * and keeps its own layout: only the header is narrowed. Both pipelines
+ * print the result.
  */
 export function rowForClass<R extends PrintMapRow>(row: R, cls: ClassPrint, classSheet: boolean): R {
   const course = row.course ? { ...row.course, classes: [{ name: cls.name }] } : null;
-  if (classSheet) return { ...row, course };
+  if (classSheet || isFlatRow(row)) return { ...row, course };
   const overrides = { ...((row.overrides ?? {}) as Record<string, unknown>) };
   if (cls.printScale !== null) overrides.printScale = cls.printScale;
   else if (cls.sheetTemplate) delete overrides.printScale;
@@ -206,6 +400,16 @@ export interface MapRowContext {
   classesByCourse?: ReadonlyMap<string, string[]>;
   /** `Event.autoOverprintCuts`; `false` = no automatic cuts on the sheet (course-layer.md §3.4). Absent = on. */
   autoCuts?: boolean;
+  /** The event's shared page objects (`loadPageObjects`, K5a); the sheet takes those in scope and on its paper. Absent = none. */
+  pageObjects?: readonly StoredPageObject[];
+  /** `events.overprint` (K13, course-layout.md §10): the event's overprint sizes. Absent or `{}` = the IOF sizes. */
+  overprint?: EventOverprint;
+}
+
+/** `sharedObjects` of the `resolveSheet` input: the bodies, or no key when the map draws none. */
+function sharedInput(row: PrintMapRow, ctx: MapRowContext, source: ReturnType<typeof layoutSourceOfRow>): { sharedObjects?: CourseMapObject[] } {
+  const shared = sharedObjectsFor(row, paperKeyOf(source.template), ctx.pageObjects);
+  return shared.length ? { sharedObjects: shared.map((o) => o.object) } : {};
 }
 
 /**
@@ -217,8 +421,8 @@ export interface MapRowContext {
  * (course-layer.md §8.3).
  */
 export function sheetInputForMapRow(row: PrintMapRow, ctx: MapRowContext): ResolveSheetInput {
-  if (!row.template) throw new Error(`Map "${row.name}" has no template`);
-  if (row.kind === "setter") return setterSheetInput(row, ctx);
+  const source = layoutSourceOfRow(row);
+  if (row.kind === "setter") return setterSheetInput(row, ctx, source);
   const courseUuid = row.kind === "course" && row.course?.id !== undefined ? String(row.course.id) : null;
   const inScope = ctx.courseObjects ? objectsInScope(ctx.courseObjects, courseUuid, ctx.classesByCourse ?? new Map()) : [];
   const ends = row.course
@@ -234,9 +438,9 @@ export function sheetInputForMapRow(row: PrintMapRow, ctx: MapRowContext): Resol
   const shared = !stored && row.course && row.kind === "course" ? sharedWindowCentre(row.rootStructure ?? row.course.structure, ends, ctx.allControls) : null;
   return {
     kind: row.kind,
-    template: row.template,
-    overrides: courseMapOverridesSchema.parse(row.overrides),
-    objects: mapObjectsSchema.parse(row.objects),
+    ...source,
+    ...sharedInput(row, ctx, source),
+    ...movedInput(row),
     course: row.course
       ? {
           name: row.course.name,
@@ -265,7 +469,25 @@ export function sheetInputForMapRow(row: PrintMapRow, ctx: MapRowContext): Resol
     ...(row.course?.id !== undefined ? { courseId: String(row.course.id) } : {}),
     courseObjects: inScope.map(({ id: _uuid, scope: _scope, z: _z, version: _v, seq, ...body }) => ({ ...body, id: seq }) as course.CourseLayerObject),
     ...(ctx.autoCuts === false ? { autoCuts: false } : {}),
+    ...(ctx.overprint ? { overprint: ctx.overprint } : {}),
   };
+}
+
+/**
+ * The moved numbers of a row (K12, docs/course-layout.md §8 "Moved numbers"): `props.labelOffsets` of an
+ * all-controls or setter row by control uuid, `{}` for every other kind and for props that do not parse. A
+ * course's map has none: its numbers are the course's (course-layer.md §3.5).
+ */
+export function labelOffsetsOfRow(row: Pick<PrintMapRow, "kind" | "props">): LabelOffsets {
+  const schema = row.kind === "setter" ? setterSheetPropsSchema : row.kind === "all_controls" ? allControlsSheetPropsSchema : null;
+  const parsed = schema?.safeParse(row.props ?? {});
+  return (parsed?.success ? parsed.data.labelOffsets : undefined) ?? {};
+}
+
+/** `labelOffsets` of the `resolveSheet` input: the row's moved numbers, or no key when it has none. */
+function movedInput(row: PrintMapRow): { labelOffsets?: LabelOffsets } {
+  const labelOffsets = labelOffsetsOfRow(row);
+  return Object.keys(labelOffsets).length ? { labelOffsets } : {};
 }
 
 /** A setter sheet's group: the uuids of `props.controlIds`, empty when the props are not a setter's. */
@@ -281,14 +503,14 @@ export function setterControlIds(props: unknown): Set<string> {
  * code order — with no course (a course-scoped setter map draws no legs),
  * the `all`-scoped course objects, titled by the row's name.
  */
-function setterSheetInput(row: PrintMapRow, ctx: MapRowContext): ResolveSheetInput {
+function setterSheetInput(row: PrintMapRow, ctx: MapRowContext, source: ReturnType<typeof layoutSourceOfRow>): ResolveSheetInput {
   const group = setterControlIds(row.props);
   const inScope = ctx.courseObjects ? objectsInScope(ctx.courseObjects, null, ctx.classesByCourse ?? new Map()) : [];
   return {
     kind: "setter",
-    template: row.template!,
-    overrides: courseMapOverridesSchema.parse(row.overrides),
-    objects: mapObjectsSchema.parse(row.objects),
+    ...source,
+    ...sharedInput(row, ctx, source),
+    ...movedInput(row),
     course: null,
     allControls: ctx.allControls.filter((c) => group.has(c.id)),
     windowCenter: row.windowCenter && typeof row.windowCenter === "object" ? z.object({ x: z.number(), y: z.number() }).parse(row.windowCenter) : null,
@@ -299,6 +521,7 @@ function setterSheetInput(row: PrintMapRow, ctx: MapRowContext): ResolveSheetInp
     structure: null,
     courseObjects: inScope.map(({ id: _uuid, scope: _scope, z: _z, version: _v, seq, ...body }) => ({ ...body, id: seq }) as course.CourseLayerObject),
     ...(ctx.autoCuts === false ? { autoCuts: false } : {}),
+    ...(ctx.overprint ? { overprint: ctx.overprint } : {}),
   };
 }
 

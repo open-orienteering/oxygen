@@ -45,9 +45,13 @@ export function clearsNotice(notice: EditorNotice | null, wrote: readonly Writte
   }
 }
 
-/** The undo entries a skipped undo of `row` drops (D6): every entry, in either branch, that wrote the row. */
-export function writesRow(entry: { rows?: readonly NoticeRow[] }, row: NoticeRow): boolean {
-  return !!entry.rows?.some((r) => sameRow(r, row));
+/**
+ * The undo entries a skipped undo of `row` drops (D6): every entry, in either branch, that wrote the row. `rowNow`:
+ * the row an entry's row is now (`EditorWrites.rowNow`): an entry of a page object deleted and made again since
+ * names the old row, and goes with the new one.
+ */
+export function writesRow<R extends NoticeRow>(entry: { rows?: readonly R[] }, row: NoticeRow, rowNow: (r: R) => number = (r) => r.id): boolean {
+  return !!entry.rows?.some((r) => sameRow({ kind: r.kind, id: rowNow(r) }, row));
 }
 
 /** A course row of `course.list` as the created-control check reads it (ids are public seqs). */

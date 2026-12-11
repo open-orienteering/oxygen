@@ -60,6 +60,13 @@ export async function lockCourseObjectVersion(db: Db, objectUuid: string): Promi
   return rows[0]?.version ?? null;
 }
 
+/** Lock a shared page object row (`page_objects`, K5a) and return its token; null when the row is gone. */
+export async function lockPageObjectVersion(db: Db, objectUuid: string): Promise<bigint | null> {
+  const rows = await db.$queryRaw<{ version: bigint }[]>`
+    SELECT "version" FROM "oxygen"."page_objects" WHERE "id" = ${objectUuid}::uuid FOR UPDATE`;
+  return rows[0]?.version ?? null;
+}
+
 /** The row as the client saw it: the payload of the `*.upserted` entry at `baseVersion`, if this node has it. */
 export async function basePayload(
   db: Db,

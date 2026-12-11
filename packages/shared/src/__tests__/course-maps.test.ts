@@ -1,10 +1,23 @@
 import { describe, expect, it } from "vitest";
+import { z } from "zod";
 import {
+  courseMapLayoutInputSchema,
+  courseMapLayoutSchema,
   courseMapSchema,
+  pageObjectScopeSchemaOf,
+  paperKeyOf,
+  paperKeySchema,
+  setterSheetPropsSchema,
+  templateAutoKey,
   courseMapObjectPageBounds,
   courseMapObjectSchema,
   clipLine,
+  defaultMapAppearance,
   defaultMapFrame,
+  eventOverprintOf,
+  eventOverprintSchema,
+  legacySizesOf,
+  normaliseEventOverprint,
   expandMapText,
   getPaperDimensions,
   isWhiteoutObject,
@@ -486,5 +499,124 @@ describe("rotated map windows", () => {
     expect(pointInWindow({ x: 50, y: 50 }, window)).toBe(true);
     // …but no longer contains the unrotated corner.
     expect(pointInWindow({ x: 1, y: 1 }, window)).toBe(false);
+  });
+});
+
+describe("a map's own layout: `course_maps.layout` (K4a, docs/course-maps.md \"Data model\")", () => {
+  const { appearance, ...own } = document;
+
+  it("is a resolved document whose appearance is optional", () => {
+    expect(courseMapLayoutSchema.parse(document)).toEqual(document);
+    expect(courseMapLayoutSchema.parse(own)).toEqual(own);
+    expect(courseMapLayoutSchema.parse(own)).not.toHaveProperty("appearance");
+    // Every other field is required: a layout is whole, nothing is inherited.
+    for (const key of ["paper", "orientation", "printScale", "mapFrame", "description", "objects"] as const) {
+      const { [key]: _gone, ...rest } = own;
+      expect(courseMapLayoutSchema.safeParse(rest).success, key).toBe(false);
+    }
+    expect(courseMapLayoutSchema.safeParse({ ...own, description: { visible: true, x: 1, y: 2 } }).success).toBe(false);
+  });
+
+  it("needs both sizes of a custom paper, as a document does", () => {
+    expect(courseMapLayoutSchema.safeParse({ ...own, paper: "custom" }).success).toBe(false);
+    expect(courseMapLayoutSchema.safeParse({ ...own, paper: "custom", paperWidthMm: 300 }).success).toBe(false);
+    expect(courseMapLayoutSchema.parse({ ...own, paper: "custom", paperWidthMm: 300, paperHeightMm: 500 })).toMatchObject({ paperWidthMm: 300, paperHeightMm: 500 });
+    expect(courseMapLayoutInputSchema.safeParse({ ...own, paper: "custom" }).success).toBe(false);
+  });
+
+  it("strips what is not the layout's (the window centre, the name, the setter group) and normalises a legacy white-out", () => {
+    const parsed = courseMapLayoutSchema.parse({
+      ...own, windowCenter: { x: 1, y: 2 }, name: "A", controlNames: true,
+      objects: [{ id: "w", anchor: "page", kind: "whiteoutRect", x: 10, y: 10, width: 20, height: 10 }],
+    });
+    expect(Object.keys(parsed).sort()).toEqual(Object.keys(own).sort());
+    expect(parsed.objects[0]).toMatchObject({ kind: "rectangle", fillMode: "whiteout" });
+    expect(isWhiteoutObject(parsed.objects[0])).toBe(true);
+  });
+
+  it("the input form is the layout without appearance: sent sizes are dropped, the server carries them", () => {
+    expect(courseMapLayoutInputSchema.parse(document)).toEqual(own);
+    expect(courseMapLayoutInputSchema.parse(own)).toEqual(own);
+  });
+
+  it("a setter map's props may carry Show names (a flat row has no overrides to keep it in)", () => {
+    expect(setterSheetPropsSchema.parse({ setter: 1, controlIds: ["a"], controlNames: true })).toEqual({ setter: 1, controlIds: ["a"], controlNames: true });
+    expect(setterSheetPropsSchema.parse({ setter: 1, controlIds: ["a"] })).toEqual({ setter: 1, controlIds: ["a"] });
+  });
+});
+
+describe("shared page objects: scope and paper key (K5a, docs/course-maps.md \"Shared page objects\")", () => {
+  const uuid = "0193a1b2-c3d4-7e5f-8a9b-0c1d2e3f4a5b";
+  const stored = pageObjectScopeSchemaOf(z.string().uuid());
+
+  it("a scope names every course or a list of them, and All controls and the setter maps each by a flag", () => {
+    expect(stored.parse({ courses: "all" })).toEqual({ courses: "all" });
+    expect(stored.parse({ courses: [uuid], allControls: true, setter: true })).toEqual({ courses: [uuid], allControls: true, setter: true });
+    // An object on no map at all is a scope too (parked, as a course object's empty scope).
+    expect(stored.parse({ courses: [] })).toEqual({ courses: [] });
+    // On the wire the courses are seqs.
+    expect(pageObjectScopeSchemaOf(z.number().int().positive()).parse({ courses: [3, 4], setter: true })).toEqual({ courses: [3, 4], setter: true });
+  });
+
+  it("refuses classes, a false flag, a missing course list, another word than all, and unknown keys", () => {
+    for (const bad of [
+      { courses: [uuid], classes: [] },
+      { courses: "all", allControls: false },
+      { courses: "all", setter: false },
+      { allControls: true },
+      { courses: "every" },
+      { courses: ["not-a-uuid"] },
+      { courses: "all", all: true },
+      { all: true },
+    ]) {
+      expect(stored.safeParse(bad).success, JSON.stringify(bad)).toBe(false);
+    }
+  });
+
+  it("the paper key is the template key without its scale, a custom size in whole millimetres", () => {
+    expect(paperKeyOf({ paper: "A4", orientation: "portrait" })).toBe("A4-portrait");
+    expect(paperKeyOf({ paper: "A3", orientation: "landscape", paperWidthMm: null, paperHeightMm: null })).toBe("A3-landscape");
+    expect(paperKeyOf({ paper: "custom", orientation: "portrait", paperWidthMm: 210.4, paperHeightMm: 296.6 })).toBe("custom210x297-portrait");
+    for (const t of [
+      { paper: "A4", orientation: "portrait", printScale: 10000 },
+      { paper: "A5", orientation: "landscape", printScale: 7500 },
+      { paper: "custom", orientation: "landscape", printScale: 4000, paperWidthMm: 300, paperHeightMm: 420 },
+    ]) {
+      expect(templateAutoKey(t)).toBe(`${paperKeyOf(t)}-${t.printScale}`);
+      expect(paperKeySchema.safeParse(paperKeyOf(t)).success).toBe(true);
+    }
+    for (const bad of ["", "A4", "A4-portrait-10000", "A6-portrait", "custom-portrait", "custom210x297", "A4-sideways"]) {
+      expect(paperKeySchema.safeParse(bad).success, bad).toBe(false);
+    }
+  });
+});
+
+describe("the event's overprint sizes: `events.overprint` (K13, docs/course-layout.md §10)", () => {
+  it("multipliers of the IOF sizes: each optional, finite, above 0 and at most 30; no other key", () => {
+    expect(eventOverprintSchema.parse({})).toEqual({});
+    expect(eventOverprintSchema.parse({ circle: 1.2, line: 0.5, number: 30 })).toEqual({ circle: 1.2, line: 0.5, number: 30 });
+    for (const bad of [{ circle: 0 }, { line: -1 }, { number: 30.01 }, { circle: Number.POSITIVE_INFINITY }, { circle: "1" }, { purple: "#000000" }, { circle: 1, extra: 1 }, null, [], 1]) {
+      expect(eventOverprintSchema.safeParse(bad).success, JSON.stringify(bad)).toBe(false);
+    }
+  });
+
+  it("stored without the keys that say nothing: 1 is the default and is dropped", () => {
+    expect(normaliseEventOverprint({ circle: 1, line: 1.1, number: 1 })).toEqual({ line: 1.1 });
+    expect(normaliseEventOverprint({ circle: 1, line: 1, number: 1 })).toEqual({});
+    expect(Object.keys(normaliseEventOverprint({ number: 2, circle: 1.5 }))).toEqual(["circle", "number"]);
+  });
+
+  it("read from the column: what parses, an empty object for a missing value, null for one that does not parse", () => {
+    expect(eventOverprintOf({ circle: 1.2 })).toEqual({ circle: 1.2 });
+    expect(eventOverprintOf(undefined)).toEqual({});
+    expect(eventOverprintOf(null)).toEqual({});
+    expect(eventOverprintOf({ circle: -1 })).toBeNull();
+    expect(eventOverprintOf("x")).toBeNull();
+  });
+
+  it("a map's own sizes (`legacySizesOf`): the three sizes as multipliers when one differs from the default, the purple not counted", () => {
+    expect(legacySizesOf(defaultMapAppearance)).toBeUndefined();
+    expect(legacySizesOf({ ...defaultMapAppearance, purple: "#000000" })).toBeUndefined();
+    expect(legacySizesOf({ ...defaultMapAppearance, lineWidthMm: 0.7 })).toEqual({ circle: 1, line: 2, number: 1 });
   });
 });

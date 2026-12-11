@@ -138,17 +138,31 @@ tRPC, never journaled, and **cloud-owned even during a lease**:
   checkout snapshot: `mapTrack.` writes are forwarded, and a box's
   `mapTrack.list` answers empty during a lease (mapping is not a venue
   task; user 2026-11-14).
+- **Field marks** (`control_field_marks`, `docs/course-editor.md` §9
+  "Field tasks", slice L row L1): a control placed or collected in the
+  forest. Cloud-owned, not lease-guarded, not journaled and not in the
+  checkout snapshot: `fieldMark.` writes are forwarded, so a setter can
+  place on race morning and collect after the race while the event is
+  checked out (user 2026-12-11). A box's own `fieldMark.list` reads its
+  empty table, so Field mode on a box offers Check only (no Place or
+  Collect); the setters' phones work against the cloud.
 - **Layout and print data** (row G18, slice G answer 4): sheets
-  (`course_maps`), templates, course objects and the graphics they draw
+  (`course_maps`), templates, the page objects several maps share
+  (`page_objects`, slice K row K5b), course objects and the graphics they draw
   travel in the checkout snapshot (`docs/map-storage.md` §7.2), so the box
   prints from its copy with the uplink down (`docs/course-print.md`
   §8.7): **print reads local, writes go to the cloud**. `courseMap.`,
-  `mapTemplate.`, `layout.`, `graphics.` and `courseObject.` mutations are
-  forwarded; offline they answer the typed error, so nothing edited on a
+  `layout.`, `graphics.`, `courseObject.` and
+  `pageObject.` mutations are forwarded (an event's templates have no
+  write left: the `mapTemplate.` procedures went with slice K row K17a). The club's page template
+  library (`clubTemplate.`, slice K row K8a) is cloud-owned too but not a
+  box's to change: its writes are forwarded and the cloud refuses them,
+  it is not in the snapshot, and a box lists the built-in templates only
+  (`docs/course-layout.md` §9 "On a venue box"). For the forwarded ones: offline they answer the typed error, so nothing edited on a
   box is lost at checkin. The box follows the cloud's copy (row G19,
   `docs/map-storage.md` §7.2 "Following the cloud during a lease"): on
   the settings cadence it mirrors the event's map files and documents,
-  the patch, sheets, templates, course objects, graphics and the classes'
+  the patch, sheets, templates, shared page objects, course objects, graphics and the classes'
   print overrides, and it refreshes once more right after a layout or
   patch write it forwarded, so an editor on the box reads its own write.
   Offline it keeps what it has.
@@ -234,6 +248,7 @@ reached the cloud.
 | `kind`, `kindCustom` | `event.updateType` | cloud-owned, forwarded |
 | `isTestEvent` | `event.setTestEvent` (turning on is refused under a lease, and a test event cannot be checked out; turning off is an ordinary forwarded cloud-owned write) | cloud-owned, forwarded |
 | `autoOverprintCuts` | `course.setOverprintCuts` | cloud-owned, forwarded (a layout flag, row G18) |
+| `overprint` | `course.setOverprint` | cloud-owned, forwarded (the event's overprint sizes, slice K row K13; `course-layout.md` §10) |
 | everything else (name, organizer, fees, LiveResults, Eventor…) | forwarded writers | cloud-owned |
 
 - **Venue-owned** columns are written on the box. Their mutations are race
@@ -251,7 +266,7 @@ reached the cloud.
   lists the box as holder does not block it, and the checkin result says
   `settingsNotTaken` (the lease panel shows it).
 - **Cloud-owned** columns are forwarded. After a forwarded `event.updateType`,
-  `event.setTestEvent`, `course.setOverprintCuts`, `liveresults.*` or `eventor.*` write the box
+  `event.setTestEvent`, `course.setOverprintCuts`, `course.setOverprint`, `liveresults.*` or `eventor.*` write the box
   refreshes the event row at once (bounded like the map refresh), not only
   on the 5-minute cadence. Like every cloud-owned prefix, they are
   forwarded on any venue node whatever the event's lease state, so offline
@@ -674,6 +689,16 @@ Stations are clients, not replicas. When a station loses its node
   swapped on every event switch. Offline reads never mix events, and a
   readout computed locally is only queued against the event whose cache it
   was computed from. See `registration-and-readout.md` §2c.
+- **The blob names the build that wrote it** (a field `build` of the
+  stored blob). A restore under another build leaves out the answers of
+  the course editor's maps, layouts and page objects (`courseMap.`,
+  `pageObject.`, `layout.`, and the retired `mapTemplate.`), whose shape
+  follows the editor; every other answer and every paused mutation is
+  restored as before, so an update does not empty a station's cache. Two
+  pages outside the stations read `courseMap.list` offline and have none
+  after an update until the server is reached: Field mode's setter picker
+  and the Courses page's map column. See
+  [the bug note](../bugfixes/saved-layout-answers-of-an-older-build.md).
 - **The kiosk route drains its own outbox** and queues `card.read` (and, when
   the device may write results, `result.applied`) under the event in the URL.
   Queue writes are awaited: a failed IndexedDB write is never reported as

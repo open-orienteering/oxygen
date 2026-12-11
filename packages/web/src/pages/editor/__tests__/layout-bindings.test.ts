@@ -3,7 +3,8 @@ import type { CourseMapObject } from "@oxygen/shared";
 import type { ToolPointer } from "../../../components/MapViewer";
 import { sheetWindow, toView, upOf, type SheetGeometry } from "../../../lib/editor/layout";
 import { rotationAt } from "../../../lib/editor/transform-gestures";
-import { LAYOUT_KEYS, layoutBinding, type LayoutBindingContext, type LayoutGesture } from "../layout/bindings";
+import { LAYOUT_KEYS, SELECTED_CONTROL_COLOUR, distributeShapes, layoutBinding, type DistributeSite, type LayoutBindingContext, type LayoutGesture } from "../layout/bindings";
+import { UNASSIGNED_COLOUR } from "../../../lib/editor/setter-maps";
 import type { GestureRef } from "../tools/bindings";
 import type { PolygonState } from "../tools/polygon";
 
@@ -25,7 +26,7 @@ function ctx(over: Partial<Omit<LayoutBindingContext, "onPreview" | "onCommit" |
   const gesture: { current: LayoutGesture } = { current: null };
   const fns = { onPreview: vi.fn(), onCommit: vi.fn(), onSelect: vi.fn(), onPlace: vi.fn() };
   const c: LayoutBindingContext = {
-    geometry: g, editable: [box], locked: [logo], description: { visible: true, x: 140, y: 12, cellSizeMm: 6 }, block: { x: 140, y: 12, width: 48, height: 30 },
+    geometry: g, editable: [box], description: { visible: true, x: 140, y: 12, cellSizeMm: 6 }, block: { x: 140, y: 12, width: 48, height: 30 },
     centre: { x: 0, y: 0 }, selection: null, tool: { kind: "select" }, snapping: false, gesture,
     ...fns,
     ...over,
@@ -47,11 +48,32 @@ describe("Layout binding (docs/course-layout.md §2, §3; 08 §5.3 Layout column
     expect(b.onPointerDown!(at(120, 200))).toBe(false);
   });
 
+  it("a read-only page (an old class row, K14): the sheet is drawn, nothing is selected, pressed, dragged or placed", () => {
+    const c = ctx({ readOnly: true, selection: { kind: "object", id: "box" }, tool: { kind: "place", what: "text" } });
+    const b = layoutBinding(c);
+    expect(b.exclusive).toBe(true);
+    const ids = b.shapes!.flatMap((s) => ("testId" in s && s.testId ? [s.testId] : []));
+    expect(ids).toEqual(expect.arrayContaining(["editor-layout-paper", "editor-layout-frame", "editor-layout-description"]));
+    expect(ids).not.toContain("editor-layout-selection");
+    expect(b.cursor).toBeUndefined();
+    expect(b.onPointerDown?.(at(60, 60)) ?? false).toBe(false);
+    b.onClick?.(at(60, 60));
+    b.onDoubleClick?.(at(60, 60));
+    b.onPointerDrag?.(view(70, 70));
+    b.onPointerUp?.(view(70, 70));
+    expect(c.gesture.current).toBeNull();
+    for (const fn of [c.onSelect, c.onCommit, c.onPreview, c.onPlace]) expect(fn).not.toHaveBeenCalled();
+  });
+
   it("draws the sheet on the UI layer; page images are the map engine's (J6), not a UI shape", () => {
     const shapes = layoutBinding(ctx()).shapes!;
     const ids = shapes.flatMap((s) => ("testId" in s && s.testId ? [s.testId] : []));
     expect(ids).toEqual(expect.arrayContaining(["editor-layout-paper", "editor-layout-printable", "editor-layout-frame", "editor-layout-description"]));
     expect(ids).not.toContain("editor-layout-image");
+    // K1: the paper line is drawn when Layout gives one.
+    expect(ids).not.toContain("editor-layout-paper-line");
+    const line = layoutBinding({ ...ctx(), paperLine: "A4 · Portrait · 1:10 000" }).shapes!.find((s) => s.kind === "text" && s.testId === "editor-layout-paper-line");
+    expect(line).toMatchObject({ text: "A4 · Portrait · 1:10 000" });
   });
 
   it("click on an object selects it; a drag moves it by the page offset and commits once", () => {
@@ -94,14 +116,19 @@ describe("Layout binding (docs/course-layout.md §2, §3; 08 §5.3 Layout column
     expect(o.height).toBeCloseTo(30, 6);
   });
 
-  it("template objects are locked in sheet scope: not taken, a click selects the frame", () => {
-    const c = ctx();
+  it("nothing on the page is locked (K7a): an object that was a template's is taken as any other; a click on no object selects the frame, off it nothing", () => {
+    const c = ctx({ editable: [logo, box] });
     const b = layoutBinding(c);
-    expect(b.onPointerDown!(at(160, 260))).toBe(false);
-    b.onClick!(at(160, 260));
-    expect(c.onSelect).toHaveBeenCalledWith({ kind: "frame" });
-    b.onClick!(at(5, 5));
-    expect(c.onSelect).toHaveBeenLastCalledWith(null);
+    expect(b.onPointerDown!(at(160, 260))).toBe(true);
+    b.onPointerUp!(view(160, 260));
+    expect(c.onSelect).toHaveBeenCalledWith({ kind: "object", id: "logo" });
+    const empty = ctx();
+    const e = layoutBinding(empty);
+    expect(e.onPointerDown!(at(160, 260))).toBe(false);
+    e.onClick!(at(160, 260));
+    expect(empty.onSelect).toHaveBeenCalledWith({ kind: "frame" });
+    e.onClick!(at(5, 5));
+    expect(empty.onSelect).toHaveBeenLastCalledWith(null);
   });
 
   it("align map: the selected frame dragged moves the window centre by the drag (paper mm)", () => {
@@ -485,3 +512,362 @@ function toPageOf(p: { x: number; y: number }) {
   const o = toView({ x: 0, y: 0 }, g), one = toView({ x: 1, y: 1 }, g);
   return { x: (p.x - o.x) / (one.x - o.x), y: (p.y - o.y) / (one.y - o.y) };
 }
+
+describe("shared page objects on the page (K6a, docs/course-layout.md §3 \"In Layout mode\")", () => {
+  // Under the map's own box, partly: (40..70, 40..60) against the box at (50..80, 50..70).
+  const stamp: CourseMapObject = { id: "stamp", kind: "rectangle", anchor: "page", x: 40, y: 40, width: 30, height: 20, fillMode: "none" };
+  const shared = [{ id: 7, object: stamp }];
+
+  it("a press on a shared object selects it by its row and moves it: the change names the row, not the map's objects", () => {
+    const c = ctx({ shared });
+    const b = layoutBinding(c);
+    expect(b.onPointerDown!(at(40, 50))).toBe(true);
+    expect(c.onSelect).toHaveBeenCalledWith({ kind: "shared", id: 7 });
+    b.onPointerDrag!(view(45, 53));
+    const moved = (change: { shared: { id: number; object: { x: number; y: number } } }) => {
+      expect(Object.keys(change)).toEqual(["shared"]);
+      expect(change.shared.id).toBe(7);
+      expect(change.shared.object).toMatchObject({ id: "stamp", width: 30, height: 20 });
+      expect(change.shared.object.x).toBeCloseTo(45, 6);
+      expect(change.shared.object.y).toBeCloseTo(43, 6);
+    };
+    moved(c.onPreview.mock.calls[0][0]);
+    b.onPointerUp!(view(45, 53));
+    expect(c.onCommit).toHaveBeenCalledTimes(1);
+    moved(c.onCommit.mock.calls[0][0]);
+  });
+
+  it("the map's own object is above: where they overlap the press takes the own one", () => {
+    const c = ctx({ shared });
+    expect(layoutBinding(c).onPointerDown!(at(50, 55))).toBe(true);
+    expect(c.onSelect).toHaveBeenCalledWith({ kind: "object", id: "box" });
+  });
+
+  it("one id on both lists: each is selected and moved on its own", () => {
+    const twin = [{ id: 7, object: { ...stamp, id: "box" } as CourseMapObject }];
+    const own = ctx({ shared: twin, selection: { kind: "object", id: "box" } });
+    const b = layoutBinding(own);
+    b.onPointerDown!(at(80, 60));
+    b.onPointerDrag!(view(81, 60));
+    expect(own.onPreview.mock.calls[0][0]).toHaveProperty("objects");
+    expect(own.onPreview.mock.calls[0][0]).not.toHaveProperty("shared");
+    const row = ctx({ shared: twin, selection: { kind: "shared", id: 7 } });
+    const b2 = layoutBinding(row);
+    // The selection's handles are the shared object's: its top-left corner.
+    expect(b2.onPointerDown!(at(40, 40))).toBe(true);
+    b2.onPointerDrag!(view(38, 38));
+    const change = row.onPreview.mock.calls[0][0];
+    expect(change).not.toHaveProperty("objects");
+    expect(change.shared.id).toBe(7);
+    expect(change.shared.object.id).toBe("box");
+    for (const [k, v] of Object.entries({ x: 38, y: 38, width: 32, height: 22 })) expect(change.shared.object[k], k).toBeCloseTo(v, 6);
+  });
+
+  it("the selected shared object takes the knob, a crop edge and a path's vertices as an own one does", () => {
+    const turned = ctx({ shared, selection: { kind: "shared", id: 7 } });
+    const shapes = layoutBinding(turned).shapes!;
+    expect(shapes.some((s) => "testId" in s && s.testId === "editor-layout-rotate")).toBe(true);
+    const path: CourseMapObject = { id: "p", kind: "path", anchor: "page", closed: true, fillMode: "none", points: [{ x: 20, y: 100 }, { x: 40, y: 100 }, { x: 30, y: 120 }] };
+    const c = ctx({ shared: [{ id: 8, object: path }], selection: { kind: "shared", id: 8 } });
+    const b = layoutBinding(c);
+    expect(b.onPointerDown!(at(20, 100))).toBe(true);
+    b.onPointerDrag!(view(22, 103));
+    b.onPointerUp!(view(22, 103));
+    const committed = c.onCommit.mock.calls[0][0];
+    expect(committed.shared.id).toBe(8);
+    expect(committed.shared.object.points[0].x).toBeCloseTo(22, 6);
+    expect(committed.shared.object.points[0].y).toBeCloseTo(103, 6);
+    const pic: CourseMapObject = { id: "pic", kind: "image", anchor: "page", graphicId: 9, x: 100, y: 100, width: 40, height: 20 };
+    const crop = ctx({ shared: [{ id: 9, object: pic }], selection: { kind: "shared", id: 9 }, cropMode: "pic" });
+    const b3 = layoutBinding(crop);
+    // The right edge's middle.
+    expect(b3.onPointerDown!(at(140, 110))).toBe(true);
+    b3.onPointerDrag!(view(130, 110));
+    expect(crop.onPreview.mock.calls[0][0].shared.id).toBe(9);
+  });
+});
+
+describe("moved numbers (K12, docs/course-layout.md §8 \"Moved numbers\")", () => {
+  // Control 31 at paper (10, 20), its number's centre at (14, 23) as the canvas draws it, in a box of 5 × 4 mm.
+  const numbers = (id: string) => (id === "31" ? { site: { x: 10, y: 20 }, label: { x: 14, y: 23 }, size: { w: 5, h: 4 } } : null);
+  const on31: Partial<ToolPointer> = { target: { kind: "number", id: "31" } };
+  const press = (x: number, y: number, over: Partial<ToolPointer> = on31): ToolPointer => ({ pt: { x, y }, target: null, shift: false, mmPerPx: 0.1, ...over });
+
+  it("a press on a number selects it and arms the drag; the number goes with the pointer from where it was grabbed, one commit", () => {
+    const c = ctx({ numbers });
+    const b = layoutBinding(c);
+    // Grabbed a little off its centre.
+    expect(b.onPointerDown!(press(14.5, 22.5))).toBe(true);
+    expect(c.onSelect).toHaveBeenCalledWith({ kind: "number", id: "31" });
+    b.onPointerDrag!({ x: 19.5, y: 19.5 });
+    expect(c.onPreview).toHaveBeenLastCalledWith({ labelOffset: { id: "31", offset: { dx: 9, dy: 0 } } });
+    b.onPointerUp!({ x: 20.5, y: 18.5 });
+    expect(c.onPreview).toHaveBeenLastCalledWith(null);
+    expect(c.onCommit).toHaveBeenCalledTimes(1);
+    expect(c.onCommit).toHaveBeenCalledWith({ labelOffset: { id: "31", offset: { dx: 10, dy: -1 } } });
+  });
+
+  it("a click on a number selects it and writes nothing; with the grid on a drag is still free (no 1 mm steps)", () => {
+    const c = ctx({ numbers, snapping: true });
+    const b = layoutBinding(c);
+    expect(b.onPointerDown!(press(14, 23))).toBe(true);
+    b.onPointerUp!({ x: 14, y: 23 });
+    expect(c.onCommit).not.toHaveBeenCalled();
+    expect(b.onPointerDown!(press(14, 23))).toBe(true);
+    b.onPointerDrag!({ x: 14.33, y: 23.41 });
+    b.onPointerUp!({ x: 14.33, y: 23.41 });
+    expect(c.onCommit).toHaveBeenCalledWith({ labelOffset: { id: "31", offset: { dx: 4.33, dy: 3.41 } } });
+  });
+
+  it("Escape during the drag (the viewer ends it with no point): the preview is dropped and nothing is written", () => {
+    const c = ctx({ numbers });
+    const b = layoutBinding(c);
+    expect(b.onPointerDown!(press(14, 23))).toBe(true);
+    b.onPointerDrag!({ x: 20, y: 30 });
+    expect(c.onPreview).toHaveBeenLastCalledWith({ labelOffset: { id: "31", offset: { dx: 10, dy: 10 } } });
+    b.onPointerUp!(null);
+    expect(c.onPreview).toHaveBeenLastCalledWith(null);
+    expect(c.onCommit).not.toHaveBeenCalled();
+    // The next release is no late commit of the cancelled drag.
+    b.onPointerUp!({ x: 20, y: 30 });
+    expect(c.onCommit).not.toHaveBeenCalled();
+  });
+
+  it("the number's centre stays inside the map frame", () => {
+    const c = ctx({ numbers });
+    const b = layoutBinding(c);
+    b.onPointerDown!(press(14, 23));
+    // Far out to the right and up: the frame's right edge is paper x 95, its top paper y 138.5.
+    b.onPointerDrag!({ x: 500, y: 900 });
+    b.onPointerUp!({ x: 500, y: 900 });
+    expect(c.onCommit).toHaveBeenCalledWith({ labelOffset: { id: "31", offset: { dx: 85, dy: 118.5 } } });
+  });
+
+  it("what lies over it wins: the map's own object, a shared one and the block take the press before the number", () => {
+    const over = (o: Partial<LayoutBindingContext>, x: number, y: number) => {
+      const c = ctx({ numbers, ...o });
+      expect(layoutBinding(c).onPointerDown!({ ...at(x, y), ...on31 })).toBe(true);
+      return c.onSelect.mock.calls[0][0];
+    };
+    expect(over({}, 60, 60)).toEqual({ kind: "object", id: "box" });
+    expect(over({ editable: [], shared: [{ id: 4, object: box }] }, 60, 60)).toEqual({ kind: "shared", id: 4 });
+    expect(over({ editable: [] }, 150, 20)).toEqual({ kind: "description" });
+    // And the number is taken before the frame aligns the map.
+    expect(over({ editable: [], selection: { kind: "frame" } }, 100, 150)).toEqual({ kind: "number", id: "31" });
+  });
+
+  it("no numbers to move: a course's map (no lookup), a number the lookup does not know, a read-only page, an armed placement", () => {
+    const off = ctx({});
+    expect(layoutBinding(off).onPointerDown!(press(14, 23))).toBe(false);
+    expect(off.onSelect).not.toHaveBeenCalled();
+    const unknown = ctx({ numbers });
+    expect(layoutBinding(unknown).onPointerDown!(press(14, 23, { target: { kind: "number", id: "99" } }))).toBe(false);
+    // A circle is not a number: the control itself is never moved here.
+    expect(layoutBinding(unknown).onPointerDown!(press(10, 20, { target: { kind: "site", id: "31" } }))).toBe(false);
+    expect(layoutBinding(ctx({ numbers, readOnly: true })).onPointerDown).toBeUndefined();
+    expect(layoutBinding(ctx({ numbers, tool: { kind: "place", what: "text" } })).onPointerDown!(press(14, 23))).toBe(false);
+  });
+
+  it("the selected number is outlined on the UI layer, around it and never over its digits; a number that is no longer drawn is not", () => {
+    const handle = (c: LayoutBindingContext) => layoutBinding(c).shapes!.filter((s) => s.testId === "editor-layout-number");
+    expect(handle(ctx({ numbers, selection: { kind: "number", id: "31" } }))).toEqual([{
+      kind: "line", closed: true, dashed: true, color: "#2563eb", widthPx: 1.5, testId: "editor-layout-number", data: { id: "31" },
+      points: [{ x: 11.5, y: 21 }, { x: 16.5, y: 21 }, { x: 16.5, y: 25 }, { x: 11.5, y: 25 }],
+    }]);
+    expect(handle(ctx({ numbers, selection: { kind: "number", id: "99" } }))).toEqual([]);
+    expect(handle(ctx({ numbers }))).toEqual([]);
+    expect(handle(ctx({ selection: { kind: "number", id: "31" } }))).toEqual([]);
+  });
+});
+
+describe("the distribute view (K19b, docs/course-layout.md §8 \"Distributing controls\")", () => {
+  // 31 and 32 in setter map 1 (blue), 41 in map 2, 50 in none; paper mm as the canvas drew them.
+  const sites: DistributeSite[] = [
+    { id: "31", x: 10, y: 20, rMm: 4, badge: { x: 16, y: 23 }, setter: { index: 1, colour: "#2563eb" } },
+    { id: "32", x: 30, y: 20, rMm: 4, badge: { x: 36, y: 23 }, setter: { index: 1, colour: "#2563eb" } },
+    { id: "41", x: 50, y: 20, rMm: 4, badge: { x: 56, y: 23 }, setter: { index: 2, colour: "#ea580c" } },
+    { id: "50", x: 70, y: 20, rMm: 4, badge: { x: 74, y: 20 }, setter: null },
+  ];
+  const click = (id: string | null, kind: "site" | "number" = "site", shift = false): ToolPointer =>
+    ({ pt: { x: 0, y: 0 }, target: id === null ? null : { kind, id }, shift, mmPerPx: 0.1 });
+  const shapesOf = (b: ReturnType<typeof layoutBinding>, testId: string) => (b.shapes ?? []).filter((s) => "testId" in s && s.testId === testId);
+  /** A ring or a number disc as the assertions read it. */
+  const as_ = (s: unknown) => s as { data: { id: string; setter: string }; color: string; dashed?: boolean; text: string; x: number; y: number; rMm: number };
+
+  it("off: no ring is drawn, and a click on a control selects the frame or nothing as before", () => {
+    const c = ctx();
+    const b = layoutBinding(c);
+    expect(shapesOf(b, "editor-layout-setter-ring")).toEqual([]);
+    b.onClick!({ ...at(105, 148.5), target: { kind: "site", id: "31" } });
+    expect(c.onSelect).toHaveBeenCalledWith({ kind: "frame" });
+  });
+
+  it("draws a ring and a number disc per control in its setter map's colour; a control in none a dashed grey ring and a dash", () => {
+    const b = layoutBinding(ctx({ distribute: { sites, select: true } }));
+    expect(distributeShapes(sites, [])).toEqual(b.shapes!.filter((s) => "testId" in s && /setter-(ring|number)|control-selected/.test(s.testId ?? "")));
+    const rings = shapesOf(b, "editor-layout-setter-ring");
+    expect(rings.map((s) => [as_(s).data, as_(s).color, !!as_(s).dashed])).toEqual([
+      [{ id: "31", setter: "1" }, "#2563eb", false], [{ id: "32", setter: "1" }, "#2563eb", false],
+      [{ id: "41", setter: "2" }, "#ea580c", false], [{ id: "50", setter: "" }, UNASSIGNED_COLOUR, true],
+    ]);
+    expect(rings[0]).toMatchObject({ kind: "circle", x: 10, y: 20, rMm: 4, widthPx: 3 });
+    expect(shapesOf(b, "editor-layout-setter-number").map((s) => [as_(s).text, as_(s).x, as_(s).y, as_(s).color])).toEqual([
+      ["1", 16, 23, "#2563eb"], ["1", 36, 23, "#2563eb"], ["2", 56, 23, "#ea580c"], ["–", 74, 20, UNASSIGNED_COLOUR],
+    ]);
+    expect(shapesOf(b, "editor-layout-control-selected")).toEqual([]);
+  });
+
+  it("the picked controls wear a black ring outside their own", () => {
+    const b = layoutBinding(ctx({ distribute: { sites, select: true }, selection: { kind: "controls", ids: ["41", "31"] } }));
+    expect(shapesOf(b, "editor-layout-control-selected").map((s) => [as_(s).data.id, as_(s).rMm > 4, as_(s).color])).toEqual([
+      ["31", true, SELECTED_CONTROL_COLOUR], ["41", true, SELECTED_CONTROL_COLOUR],
+    ]);
+  });
+
+  it("a click picks the control alone, by its circle or its number; Shift adds one and takes one out; a click on nothing drops them and does not select the frame", () => {
+    const c = ctx({ distribute: { sites, select: true } });
+    layoutBinding(c).onClick!(click("31"));
+    expect(c.onSelect).toHaveBeenLastCalledWith({ kind: "controls", ids: ["31"] });
+    layoutBinding({ ...c, selection: { kind: "controls", ids: ["31"] } }).onClick!(click("41", "number", true));
+    expect(c.onSelect).toHaveBeenLastCalledWith({ kind: "controls", ids: ["31", "41"] });
+    layoutBinding({ ...c, selection: { kind: "controls", ids: ["31", "41"] } }).onClick!(click("31", "site", true));
+    expect(c.onSelect).toHaveBeenLastCalledWith({ kind: "controls", ids: ["41"] });
+    layoutBinding({ ...c, selection: { kind: "controls", ids: ["31", "41"] } }).onClick!(click("32"));
+    expect(c.onSelect).toHaveBeenLastCalledWith({ kind: "controls", ids: ["32"] });
+    // On nothing, inside the frame: no frame selection in this view.
+    layoutBinding({ ...c, selection: { kind: "controls", ids: ["31"] } }).onClick!({ ...at(105, 148.5) });
+    expect(c.onSelect).toHaveBeenLastCalledWith(null);
+    // A Shift-click on nothing keeps the picked controls (a miss does not lose a long pick).
+    layoutBinding({ ...c, selection: { kind: "controls", ids: ["31", "41"] } }).onClick!({ ...at(105, 148.5), shift: true });
+    expect(c.onSelect).toHaveBeenLastCalledWith({ kind: "controls", ids: ["31", "41"] });
+    // A site the view does not ring (not drawn as one of the event's controls) picks nothing.
+    layoutBinding(c).onClick!(click("999"));
+    expect(c.onSelect).toHaveBeenLastCalledWith(null);
+  });
+
+  it("a press on a control takes no gesture (a drag from it pans); a reader's click picks nothing", () => {
+    const c = ctx({ distribute: { sites, select: true } });
+    expect(layoutBinding(c).onPointerDown!(click("31"))).toBe(false);
+    expect(layoutBinding(c).onPointerDown!(click("31", "number"))).toBe(false);
+    expect(c.gesture.current).toBeNull();
+    const reader = ctx({ distribute: { sites, select: false } });
+    layoutBinding(reader).onClick!(click("31"));
+    expect(reader.onSelect).toHaveBeenLastCalledWith(null);
+    expect(shapesOf(layoutBinding(reader), "editor-layout-setter-ring")).toHaveLength(4);
+  });
+
+  it("no number is pressed while the view is on, even when the binding can move numbers: the press is left for the click, which picks the control", () => {
+    const numbers = () => ({ site: { x: 10, y: 20 }, label: { x: 14, y: 23 }, size: { w: 6, h: 4 } });
+    // The lookup alone: a press on a number takes the drag (K12b).
+    const moving = ctx({ numbers });
+    expect(layoutBinding(moving).onPointerDown!(click("31", "number"))).toBe(true);
+    expect(moving.gesture.current).toMatchObject({ kind: "number", id: "31" });
+    // With the view on the same press is not taken, and nothing is selected by it.
+    const c = ctx({ numbers, distribute: { sites, select: true } });
+    expect(layoutBinding(c).onPointerDown!(click("31", "number"))).toBe(false);
+    expect(c.gesture.current).toBeNull();
+    expect(c.onSelect).not.toHaveBeenCalled();
+    layoutBinding(c).onClick!(click("31", "number"));
+    expect(c.onSelect).toHaveBeenLastCalledWith({ kind: "controls", ids: ["31"] });
+  });
+
+  // ─── K19c: the lasso, one setter map emphasised ───
+  /** A Shift-press or a plain one at a paper point, on nothing unless a target is given. */
+  const press = (x: number, y: number, shift = true, target: ToolPointer["target"] = null): ToolPointer => ({ pt: { x, y }, target, shift, mmPerPx: 0.1 });
+
+  it("K19c: no align drag in the view, even with the frame selected (a press inside the frame is not taken)", () => {
+    const plain = ctx({ selection: { kind: "frame" } });
+    expect(layoutBinding(plain).onPointerDown!(at(105, 148.5))).toBe(true);
+    expect(plain.gesture.current).toMatchObject({ kind: "align" });
+    const c = ctx({ distribute: { sites, select: true }, selection: { kind: "frame" } });
+    expect(layoutBinding(c).onPointerDown!(at(105, 148.5))).toBe(false);
+    expect(c.gesture.current).toBeNull();
+  });
+
+  it("K19c lasso: a Shift-press on nothing is taken, the drag reports its outline, and the release adds the controls inside it to the picked ones; nothing is committed", () => {
+    const onLasso = vi.fn();
+    const c = ctx({ distribute: { sites, select: true, onLasso }, selection: { kind: "controls", ids: ["41"] } });
+    const b = layoutBinding(c);
+    expect(b.onPointerDown!(press(5, 15))).toBe(true);
+    expect(c.gesture.current).toMatchObject({ kind: "lasso" });
+    expect(onLasso).toHaveBeenLastCalledWith([{ x: 5, y: 15 }]);
+    // Round 31 (10, 20) and 32 (30, 20); 41 (50, 20) and 50 (70, 20) stay outside.
+    for (const q of [{ x: 35, y: 15 }, { x: 35, y: 25 }, { x: 5, y: 25 }]) b.onPointerDrag!(q);
+    expect(onLasso).toHaveBeenLastCalledWith([{ x: 5, y: 15 }, { x: 35, y: 15 }, { x: 35, y: 25 }, { x: 5, y: 25 }]);
+    b.onPointerUp!({ x: 5, y: 25 });
+    expect(onLasso).toHaveBeenLastCalledWith(null);
+    expect(c.onSelect).toHaveBeenCalledTimes(1);
+    expect(c.onSelect).toHaveBeenLastCalledWith({ kind: "controls", ids: ["41", "31", "32"] });
+    expect(c.onCommit).not.toHaveBeenCalled();
+    expect(c.gesture.current).toBeNull();
+  });
+
+  it("K19c lasso: not from a ringed control or its number (a Shift-click there), not without Shift, not for a reader, not with a tool armed; a page object under the press takes it", () => {
+    const onLasso = vi.fn();
+    const d = { sites, select: true, onLasso };
+    for (const p of [press(10, 20, true, { kind: "site", id: "31" }), press(16, 23, true, { kind: "number", id: "31" }), press(5, 15, false)]) {
+      const c = ctx({ distribute: d });
+      expect(layoutBinding(c).onPointerDown!(p)).toBe(false);
+      expect(c.gesture.current).toBeNull();
+    }
+    const reader = ctx({ distribute: { ...d, select: false } });
+    expect(layoutBinding(reader).onPointerDown!(press(5, 15))).toBe(false);
+    const armed = ctx({ distribute: d, tool: { kind: "place", what: "text" } });
+    expect(layoutBinding(armed).onPointerDown!(press(5, 15)) ?? false).toBe(false);
+    // The rectangle on the page (50..80, 50..70 page mm) is pressed as always.
+    const over = ctx({ distribute: d });
+    expect(layoutBinding(over).onPointerDown!(at(60, 60, { shift: true }))).toBe(true);
+    expect(over.gesture.current).toMatchObject({ kind: "move", id: "box" });
+    // A site the view does not ring is nothing: the lasso starts there.
+    const other = ctx({ distribute: d });
+    expect(layoutBinding(other).onPointerDown!(press(5, 15, true, { kind: "site", id: "999" }))).toBe(true);
+    expect(onLasso).toHaveBeenCalledTimes(1);
+  });
+
+  it("K19c lasso: fewer than three points, nothing inside, or a cancelled drag (Escape, the pointer leaving) picks nothing and keeps what was picked", () => {
+    const run = (points: Array<{ x: number; y: number }>, end: { x: number; y: number } | null) => {
+      const onLasso = vi.fn();
+      const c = ctx({ distribute: { sites, select: true, onLasso }, selection: { kind: "controls", ids: ["41"] } });
+      const b = layoutBinding(c);
+      b.onPointerDown!(press(points[0].x, points[0].y));
+      for (const q of points.slice(1)) b.onPointerDrag!(q);
+      b.onPointerUp!(end);
+      expect(onLasso).toHaveBeenLastCalledWith(null);
+      expect(c.gesture.current).toBeNull();
+      return c.onSelect;
+    };
+    // A Shift-click on nothing (one point) and a two-point drag.
+    expect(run([{ x: 5, y: 15 }], { x: 5, y: 15 })).not.toHaveBeenCalled();
+    expect(run([{ x: 5, y: 15 }, { x: 35, y: 25 }], { x: 35, y: 25 })).not.toHaveBeenCalled();
+    // An outline round no control.
+    expect(run([{ x: 5, y: 40 }, { x: 35, y: 40 }, { x: 35, y: 50 }, { x: 5, y: 50 }], { x: 5, y: 50 })).not.toHaveBeenCalled();
+    // Round 31 and 32, cancelled.
+    expect(run([{ x: 5, y: 15 }, { x: 35, y: 15 }, { x: 35, y: 25 }, { x: 5, y: 25 }], null)).not.toHaveBeenCalled();
+  });
+
+  it("K19c lasso: the outline in flight is a closed dashed line in the selection's colour", () => {
+    const lasso = [{ x: 5, y: 15 }, { x: 35, y: 15 }, { x: 35, y: 25 }];
+    const b = layoutBinding(ctx({ distribute: { sites, select: true, lasso } }));
+    expect(shapesOf(b, "editor-layout-lasso")).toEqual([expect.objectContaining({ kind: "line", points: lasso, closed: true, dashed: true, color: SELECTED_CONTROL_COLOUR })]);
+    expect(shapesOf(layoutBinding(ctx({ distribute: { sites, select: true } })), "editor-layout-lasso")).toEqual([]);
+    // One point is no outline yet.
+    expect(shapesOf(layoutBinding(ctx({ distribute: { sites, select: true, lasso: [lasso[0]] } })), "editor-layout-lasso")).toEqual([]);
+  });
+
+  it("K19c emphasis: the emphasised map's rings are filled and marked on, every other ring is an outline and marked off; discs and the picked ring are unchanged, and without emphasis no mark is set", () => {
+    const some: DistributeSite[] = sites.map((s) => ({ ...s, emphasis: s.setter?.index === 2 ? "on" : "off" }));
+    const b = layoutBinding(ctx({ distribute: { sites: some, select: true }, selection: { kind: "controls", ids: ["31"] } }));
+    const rings = shapesOf(b, "editor-layout-setter-ring").map((s) => s as unknown as { data: Record<string, string>; fill?: string; widthPx: number; color: string });
+    expect(rings.map((r) => [r.data.id, r.data.emphasis])).toEqual([["31", "off"], ["32", "off"], ["41", "on"], ["50", "off"]]);
+    expect(rings[2].fill).toBe("#ea580c73");
+    expect(rings[2].widthPx).toBe(3);
+    for (const r of [rings[0], rings[1], rings[3]]) { expect(r.fill).toBeUndefined(); expect(r.widthPx).toBe(1.5); }
+    // Colours stay the maps' own.
+    expect(rings.map((r) => r.color)).toEqual(["#2563eb", "#2563eb", "#ea580c", UNASSIGNED_COLOUR]);
+    expect(shapesOf(b, "editor-layout-setter-number")).toEqual(shapesOf(layoutBinding(ctx({ distribute: { sites, select: true } })), "editor-layout-setter-number"));
+    expect(shapesOf(b, "editor-layout-control-selected")).toHaveLength(1);
+    // No emphasis: the K19b ring, with no mark.
+    const plain = shapesOf(layoutBinding(ctx({ distribute: { sites, select: true } })), "editor-layout-setter-ring").map((s) => s as unknown as { data: Record<string, string>; fill?: string });
+    expect(plain.every((r) => !("emphasis" in r.data) && /2e$/.test(r.fill ?? ""))).toBe(true);
+  });
+});

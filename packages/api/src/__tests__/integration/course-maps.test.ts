@@ -1,4 +1,4 @@
-import { randomBytes, randomUUID } from "node:crypto";
+import { randomBytes } from "node:crypto";
 import { readFileSync } from "node:fs";
 import { resolve } from "node:path";
 import Fastify, { type FastifyInstance } from "fastify";
@@ -27,7 +27,6 @@ let courseSeq: number;
 let startControlId: string;
 let finishControlId: string;
 let mapBytes: Buffer;
-const clubTemplateName = `Course-map-${randomUUID()}`;
 const fixture = resolve(__dirname, "../../../../../e2e/test.ocd");
 
 const settings = {
@@ -36,6 +35,16 @@ const settings = {
   description: { visible: true, x: 150, y: 12, cellSizeMm: 6 },
   appearance: defaultMapAppearance,
 };
+
+/**
+ * An older map of the course: a row read from its template (`layout` NULL), as every row made before slice K's
+ * K7b. No procedure makes one any more, so the fixture writes it; `templateId` null leaves it without a template.
+ */
+async function olderMap(name: string, templateId: string | null) {
+  const course = await ctx.db.course.findFirstOrThrow({ where: { eventId: ctx.eventId, seq: courseSeq } });
+  const last = await ctx.db.courseMap.findFirst({ where: { eventId: ctx.eventId, courseId: course.id }, orderBy: { sortOrder: "desc" } });
+  return ctx.db.courseMap.create({ data: { eventId: ctx.eventId, name, kind: "course", courseId: course.id, templateId, sortOrder: (last?.sortOrder ?? -1) + 1 } });
+}
 
 beforeAll(async () => {
   ctx = await createTestEvent("course_maps");
@@ -109,9 +118,6 @@ beforeAll(async () => {
 
 afterAll(async () => {
   await server.close();
-  await ctx.db.clubMapTemplate.deleteMany({
-    where: { name: clubTemplateName },
-  });
   await ctx.cleanup();
   await disconnect();
 });
@@ -139,52 +145,27 @@ describe("map file info and metadata", () => {
 });
 
 describe("map templates and course maps", () => {
-  it("creates, duplicates and applies an event template idempotently", async () => {
-    const template = await caller.mapTemplate.create({
-      name: "A4 1:7500",
-      paper: "A4",
-      orientation: "portrait",
-      printScale: 7500,
-      settings,
-      objects: [
-        {
-          id: "title",
-          kind: "text",
-          anchor: "page",
-          x: 12,
-          y: 20,
-          text: "{course}",
-          fontSizeMm: 4,
-          color: "#000000",
-        },
-      ],
-    });
-    const duplicate = await caller.mapTemplate.duplicate({
-      id: template.seq,
-      name: "A4 copy",
-    });
-    expect(duplicate.settings).toEqual(settings);
+  /** The event's templates as stored, by seq. No procedure lists them (the event's template procedures went with K17a). */
+  const templates = () => ctx.db.mapTemplate.findMany({ where: { eventId: ctx.eventId }, orderBy: { seq: "asc" } });
 
-    await expect(
-      caller.mapTemplate.applyToCourses({
-        templateId: template.seq,
-        courseIds: [courseId],
-      }),
-    ).resolves.toEqual({ created: 1, updated: 0, sheets: [] });
-    const moved = await caller.mapTemplate.applyToCourses({
-      templateId: duplicate.seq,
-      courseIds: [courseId],
-    });
-    expect(moved).toMatchObject({ created: 0, updated: 1 });
+  it("a course's first map is made on a template's page with its own layout; the list answers rows, resolveSheet the print sheet", async () => {
+    // The event's templates are rows from before slice K: no procedure makes one, so the fixture writes them.
+    const title = { id: "title", kind: "text", anchor: "page", x: 12, y: 20, text: "{course}", fontSizeMm: 4, color: "#000000" };
+    const fields = { name: "A4 1:7500", paper: "A4" as const, orientation: "portrait" as const, printScale: 7500, settings, objects: [title] as never };
+    const template = await ctx.db.mapTemplate.create({ data: { eventId: ctx.eventId, ...fields, autoKey: "A4-portrait-7500" } });
+    await ctx.db.mapTemplate.create({ data: { eventId: ctx.eventId, ...fields, name: "A4 copy", autoKey: "A4-portrait-7500", isExtra: true } });
+    await caller.courseMap.create({ kind: "course", courseId, templateId: template.seq, overrides: {}, objects: [] });
+    const made = await ctx.db.courseMap.findFirstOrThrow({ where: { eventId: ctx.eventId } });
+    // The template's page, none of its objects; the template is only the row's anchor.
+    expect(made.layout).toEqual({ paper: "A4", orientation: "portrait", printScale: 7500, printMarginMm: 3, mapFrame: settings.mapFrame, description: settings.description, objects: [] });
+    expect([made.templateId, made.overrides, made.objects]).toEqual([template.id, {}, []]);
 
     const maps = await caller.courseMap.list();
-    // The moved sheet's new token is answered (the editor's own chain, docs/course-editor.md §3).
-    expect(moved.sheets).toEqual([{ seq: maps[0].seq, version: maps[0].version }]);
     expect(maps).toHaveLength(1);
     expect(maps[0]).toMatchObject({
       name: "Blue",
       courseId,
-      templateId: duplicate.seq,
+      templateId: template.seq,
     });
     expect(maps[0].validation.valid).toBe(true);
     // The list answers the sheet rows and their validation, not the overlay
@@ -208,7 +189,7 @@ describe("map templates and course maps", () => {
   });
 
   it("supports several maps per course and a single all-controls map", async () => {
-    const template = (await caller.mapTemplate.list())[0];
+    const template = (await templates())[0];
     const second = await caller.courseMap.create({
       name: "Blue part 2",
       courseId,
@@ -218,32 +199,21 @@ describe("map templates and course maps", () => {
       objects: [],
     });
     expect(second.sortOrder).toBe(1);
+    // A made map has its own layout: it is saved whole.
+    const label = { id: "map-label", kind: "text" as const, anchor: "page" as const, x: 10, y: 20, text: "{course}", fontSizeMm: 4, color: "#000000" };
     await caller.courseMap.saveLayout({
       id: second.seq,
       windowCenter: { x: 12, y: 34 },
-      printScale: 8000,
-      description: { visible: false, x: 10, y: 10, cellSizeMm: 5 },
-      objects: [
-        {
-          id: "map-label",
-          kind: "text",
-          anchor: "page",
-          x: 10,
-          y: 20,
-          text: "{course}",
-          fontSizeMm: 4,
-          color: "#000000",
-        },
-      ],
+      layout: { ...second.layout!, printScale: 8000, description: { visible: false, x: 10, y: 10, cellSizeMm: 5 }, objects: [label] },
     });
     const saved = await ctx.db.courseMap.findUniqueOrThrow({
       where: { id: second.id },
       include: { template: true },
     });
     expect(saved.windowCenter).toEqual({ x: 12, y: 34 });
-    expect(saved.overrides).toMatchObject({ printScale: 8000 });
-    expect(saved.objects).toHaveLength(1);
-    // saveLayout writes the sheet only; the template keeps its own objects.
+    expect(saved.layout).toMatchObject({ printScale: 8000, objects: [label] });
+    expect([saved.overrides, saved.objects]).toEqual([{}, []]);
+    // saveLayout writes the map only; its anchor keeps its own objects, and the map draws none of them.
     expect((saved.template?.objects as Array<{ id: string }>).map((o) => o.id)).toEqual(["title"]);
 
     const allControlsMap = await caller.courseMap.create({
@@ -276,7 +246,7 @@ describe("map templates and course maps", () => {
   });
 
   it("update: CONFLICT on a stale baseVersion, last writer wins without one (course-layout.md §2)", async () => {
-    const template = (await caller.mapTemplate.list())[0];
+    const template = (await templates())[0];
     const sheet = await caller.courseMap.create({ name: "Rename me", courseId: courseSeq, templateId: template.seq, kind: "course", overrides: {}, objects: [] });
     const renamed = await caller.courseMap.update({ id: sheet.seq, name: "Renamed", baseVersion: sheet.version });
     expect(renamed.name).toBe("Renamed");
@@ -291,16 +261,19 @@ describe("map templates and course maps", () => {
   });
 
   it("resolveSheet: a sheet as Layout mode reads it — page, window, text values, block, template / sheet split (course-layout.md §1)", async () => {
-    const template = (await caller.mapTemplate.list())[0];
-    const stored = await ctx.db.mapTemplate.findFirstOrThrow({ where: { eventId: ctx.eventId, seq: template.seq } });
-    const sheet = await caller.courseMap.create({ name: "Layout read", courseId: courseSeq, templateId: template.seq, kind: "course", overrides: {}, objects: [] });
+    const template = (await templates())[0];
+    const stored = template;
+    // An older map (a row read from its template), as rows made before K7b. Nothing writes its three columns any
+    // more (the fields form of saveLayout went with K17a), so the fixture writes them as that form did.
+    const sheet = await olderMap("Layout read", stored.id);
     const label = { id: "sheet-label", kind: "text" as const, anchor: "page" as const, x: 20, y: 30, text: "{course}", fontSizeMm: 4, color: "#000000" };
-    await caller.courseMap.saveLayout({
-      id: sheet.seq,
-      windowCenter: { x: 5, y: -7 },
-      printScale: 10000,
-      description: { visible: true, x: 140, y: 12, cellSizeMm: 6 },
-      objects: [label],
+    await ctx.db.courseMap.update({
+      where: { id: sheet.id },
+      data: {
+        windowCenter: { x: 5, y: -7 },
+        overrides: { printScale: 10000, description: { visible: true, x: 140, y: 12, cellSizeMm: 6 } },
+        objects: [label],
+      },
     });
     const r = await caller.courseMap.resolveSheet({ seq: sheet.seq });
     expect(r.scope).toBe("sheet");
@@ -329,41 +302,31 @@ describe("map templates and course maps", () => {
     // The course's other sheets count for "outside every sheet".
     expect(r.windows.length).toBeGreaterThan(1);
     expect(r.windows[0]).toEqual(r.window);
-    // saveLayout never writes the template (Layout mode's sheet scope).
-    await caller.courseMap.saveLayout({ id: sheet.seq, windowCenter: { x: 6, y: -7 }, printScale: 10000, description: { visible: true, x: 140, y: 12, cellSizeMm: 6 }, objects: [] });
+    // saveLayout never writes the template: the first save gives the older map its own layout, and the template
+    // row is as it was, version included.
+    const whole = { paper: "A4" as const, orientation: "portrait" as const, printScale: 10000, printMarginMm: 3, mapFrame: settings.mapFrame, description: { visible: true, x: 140, y: 12, cellSizeMm: 6 }, objects: [] };
+    await caller.courseMap.saveLayout({ id: sheet.seq, windowCenter: { x: 6, y: -7 }, layout: whole });
+    expect((await ctx.db.courseMap.findUniqueOrThrow({ where: { id: sheet.id } })).layout).toEqual(whole);
     const kept = await ctx.db.mapTemplate.findFirstOrThrow({ where: { eventId: ctx.eventId, seq: template.seq } });
-    expect(kept.objects).toEqual(stored.objects);
+    expect([kept.objects, kept.version]).toEqual([stored.objects, stored.version]);
     await caller.courseMap.delete({ id: sheet.seq });
     // A sheet without a template has nothing to lay out.
-    const bare = await caller.courseMap.create({ name: "No template", courseId: courseSeq, templateId: null, kind: "course", overrides: {}, objects: [] });
+    const bare = await olderMap("No template", null);
     await expect(caller.courseMap.resolveSheet({ seq: bare.seq })).rejects.toMatchObject({ code: "PRECONDITION_FAILED" });
+    // And no write takes an older map's template away: it could not be read without it. `update` has no such
+    // input any more (K17a), and its input is strict, so the old key is refused and not dropped.
+    const kept2 = await olderMap("Keeps its template", stored.id);
+    await expect(caller.courseMap.update({ id: kept2.seq, templateId: null } as never)).rejects.toMatchObject({ code: "BAD_REQUEST" });
+    expect((await ctx.db.courseMap.findUniqueOrThrow({ where: { id: kept2.id } })).templateId).toBe(stored.id);
+    await caller.courseMap.delete({ id: kept2.seq });
     await caller.courseMap.delete({ id: bare.seq });
   });
 
-  it("resolveSheet: a template previewed with a course, and NOT_FOUND for unknown rows", async () => {
-    const template = (await caller.mapTemplate.list())[0];
-    const r = await caller.courseMap.resolveSheet({ templateSeq: template.seq, courseSeq });
-    expect(r.scope).toBe("template");
-    expect(r.sheet).toBeNull();
-    expect(r.courseSeq).toBe(courseSeq);
-    expect(r.page.textValues).toMatchObject({ course: "Blue" });
-    expect(r.window.minX + r.window.width / 2).toBeCloseTo(0, 6);
-    const bare = await caller.courseMap.resolveSheet({ templateSeq: template.seq });
-    expect(bare.courseSeq).toBeNull();
-    expect(bare.controls).toEqual([]);
-    // Base map and print scale are both 1:7500: the window matches the frame
-    // in millimetres, centred on the map origin (was previewLayout's case).
-    expect(bare.window.width).toBeCloseTo(settings.mapFrame.width);
-    expect(bare.window.height).toBeCloseTo(settings.mapFrame.height);
-    expect(bare.window.minX + bare.window.width / 2).toBeCloseTo(0);
-    expect(bare.page.textValues).toMatchObject({ course: "", controls: "0", scale: `1:${template.printScale}`, date: "2026-01-01" });
+  it("resolveSheet: NOT_FOUND for a map that does not exist", async () => {
     await expect(caller.courseMap.resolveSheet({ seq: 900_001 })).rejects.toMatchObject({ code: "NOT_FOUND" });
-    await expect(caller.courseMap.resolveSheet({ templateSeq: 900_001 })).rejects.toMatchObject({ code: "NOT_FOUND" });
-    await expect(caller.courseMap.resolveSheet({ templateSeq: template.seq, courseSeq: 900_001 })).rejects.toMatchObject({ code: "NOT_FOUND" });
   });
 
   it("description instructions written by course.update reach Layout mode's block and the print rows, anchored by public id (E3b)", async () => {
-    const template = (await caller.mapTemplate.list())[0];
     const { version } = await caller.course.detail({ id: courseSeq });
     // After control 31 (its punch code; its seq differs), and a finish variant.
     await caller.course.update({
@@ -379,8 +342,7 @@ describe("map templates and course maps", () => {
         { kind: "control", code: "32" },
         { kind: "finish", symbolKey: "14.1", lengthM: 80 },
       ];
-      const r = await caller.courseMap.resolveSheet({ templateSeq: template.seq, courseSeq });
-      expect(r.block!.rows).toMatchObject(expected);
+      // Layout mode's block and the print read the same answer: a map's (`resolveSheet` takes a map only).
       const printed = (await caller.courseMap.list()).find((m) => m.courseId === courseSeq)!;
       expect((await caller.courseMap.resolveSheet({ seq: printed.seq })).block.rows).toMatchObject(expected);
     } finally {
@@ -388,46 +350,14 @@ describe("map templates and course maps", () => {
     }
   });
 
-  it("round-trips templates through the club library", async () => {
-    const template = (await caller.mapTemplate.list())[0];
-    const saved = await caller.mapTemplate.saveToClub({
-      templateId: template.seq,
-      name: clubTemplateName,
-    });
-    await expect(caller.mapTemplate.listClub()).resolves.toContainEqual({
-      id: saved.id,
-      name: clubTemplateName,
-      paper: template.paper,
-      orientation: template.orientation,
-      printScale: template.printScale,
-    });
-    const loaded = await caller.mapTemplate.loadFromClub({
-      clubTemplateId: saved.id,
-      name: "Loaded from club",
-    });
-    expect(Object.keys(loaded)).toEqual(["template"]);
-    expect(loaded.template).toMatchObject({
-      paper: template.paper,
-      printScale: template.printScale,
-      settings: template.settings,
-      objects: template.objects,
-    });
-  });
-
   it("refuses a map-anchored layout object on every write: F12 made them course objects (course-layer.md §3.6)", async () => {
-    const template = (await caller.mapTemplate.list())[0];
     // `anchor: "map"` is not in the schema any more: refused at the boundary (as from a client of an older image).
     const mapMark = { id: "map-mark", kind: "rectangle", anchor: "map", x: 10, y: 10, width: 5, height: 5, fillMode: "outOfBounds" } as never;
     const sheet = (await caller.courseMap.list()).find((m) => m.kind === "course")!;
-    await expect(caller.mapTemplate.update({ id: template.seq, objects: [mapMark] })).rejects.toMatchObject({ code: "BAD_REQUEST" });
-    await expect(caller.courseMap.saveLayout({
-      id: sheet.seq,
-      windowCenter: { x: 0, y: 0 },
-      printScale: 10000,
-      description: { visible: false, x: 10, y: 10, cellSizeMm: 5 },
-      objects: [mapMark],
-    })).rejects.toMatchObject({ code: "BAD_REQUEST" });
-    expect((await caller.mapTemplate.list())[0].objects.map((o) => o.anchor)).not.toContain("map");
+    const before = await ctx.db.courseMap.findFirstOrThrow({ where: { eventId: ctx.eventId, seq: sheet.seq } });
+    await expect(caller.courseMap.saveLayout({ id: sheet.seq, windowCenter: null, layout: { ...sheet.layout!, objects: [mapMark] } })).rejects.toMatchObject({ code: "BAD_REQUEST" });
+    await expect(caller.courseMap.create({ kind: "course", courseId, overrides: {}, objects: [mapMark] })).rejects.toMatchObject({ code: "BAD_REQUEST" });
+    expect(await ctx.db.courseMap.findFirstOrThrow({ where: { eventId: ctx.eventId, seq: sheet.seq } })).toEqual(before);
   });
 });
 
@@ -741,28 +671,15 @@ describe("graphics library", () => {
     const maps = await caller.courseMap.list();
     const map = maps.find((row) => row.kind === "course");
     if (!map) throw new Error("Expected a course map");
+    const logo = { id: "logo", kind: "image" as const, anchor: "page" as const, graphicId: eventGraphicId, x: 10, y: 10, width: 30, height: 30, knockout: true };
     await caller.courseMap.saveLayout({
       id: map.seq,
       windowCenter: { x: 0, y: 0 },
-      printScale: 7500,
-      description: { visible: false, x: 10, y: 10, cellSizeMm: 5 },
-      objects: [
-        {
-          id: "logo",
-          kind: "image",
-          anchor: "page",
-          graphicId: eventGraphicId,
-          x: 10,
-          y: 10,
-          width: 30,
-          height: 30,
-          knockout: true,
-        },
-      ],
+      layout: { ...map.layout!, printScale: 7500, description: { visible: false, x: 10, y: 10, cellSizeMm: 5 }, objects: [logo] },
     });
     // J15: the knockout flag is stored on the page object.
     const stored = await ctx.db.courseMap.findUniqueOrThrow({ where: { id: map.id } });
-    expect(stored.objects).toEqual([expect.objectContaining({ id: "logo", knockout: true })]);
+    expect((stored.layout as { objects: unknown[] }).objects).toEqual([expect.objectContaining({ id: "logo", knockout: true })]);
     const response = await server.inject({
       method: "GET",
       url: `/api/maps/${ctx.nameId}/maps.pdf?maps=${map.seq}`,

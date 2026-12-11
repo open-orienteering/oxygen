@@ -13,6 +13,7 @@ import { resolve } from "node:path";
 import { devices, expect, type Browser, type BrowserContext, type Locator, type Page, type TestInfo } from "@playwright/test";
 import { API_BASE as API } from "./api-base";
 import { trpcProcedures, waitForTrpc } from "./trpc";
+import { insertTemplate, dropTemplate } from "./legacy-map";
 
 type Pt = { x: number; y: number };
 
@@ -174,7 +175,8 @@ const CHROME = ["editor-inspector", "editor-tool-rail", "editor-layout-rail", "e
 /**
  * Click a page point on the map, failing fast when the editor's floating
  * chrome (the action bar of the current selection, the inspector…) covers
- * it — the click would land there, not on the canvas.
+ * it — the click would land there, not on the canvas. In Layout mode the
+ * rail and the inspector are docked beside the canvas (K3) and cover nothing.
  */
 export async function clickMap(page: Page, p: Pt): Promise<void> {
   const cover = await coveredBy(page, p);
@@ -866,9 +868,18 @@ export async function analysePdf(bytes: Buffer): Promise<PrintedPdf> {
 
 export type Frame = { x: number; y: number; width: number; height: number };
 
+/**
+ * A map's own page objects as stored: its layout's once it stores one (K7a: Layout mode's first write stores the
+ * whole layout on the map), the older row's own objects before that.
+ */
+export async function ownObjectsOf<T = Record<string, unknown>>(seq: number): Promise<T[]> {
+  const row = await trpcCall<{ objects: T[]; layout: { objects: T[] } | null }>("courseMap.get", { seq }, false);
+  return row.layout?.objects ?? row.objects;
+}
+
 /** An A4 portrait template at 1:10 000 with the given map frame (page mm). */
 export async function probeTemplate(name: string, frame: Frame = { x: 8, y: 8, width: 194, height: 281 }, printMarginMm = 3): Promise<{ seq: number }> {
-  return trpcCall<{ seq: number }>("mapTemplate.create", {
+  return insertTemplate({
     name: `${name} ${Date.now() % 100000}`, paper: "A4", orientation: "portrait", printScale: 10000, objects: [],
     settings: {
       printMarginMm, mapFrame: frame, description: { visible: false, x: 150, y: 12, cellSizeMm: 6 },
@@ -884,7 +895,7 @@ export async function allControlsSheet(): Promise<{ drop: () => Promise<void> }>
   return {
     drop: async () => {
       await cleanup("courseMap.delete", { id: sheet.seq });
-      await cleanup("mapTemplate.delete", { id: template.seq });
+      await dropTemplate(template.seq);
     },
   };
 }

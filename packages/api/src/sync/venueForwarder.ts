@@ -85,10 +85,11 @@ export function isMixedCloudBatch(method: string, url: string): boolean {
 export const MAP_REFRESH_PREFIXES: readonly string[] = [
   "mapPatch.",
   "courseMap.",
-  "mapTemplate.",
   "layout.",
   "graphics.",
   "courseObject.",
+  // K5b: shared page objects; `share` and `unshare` move an object between a sheet and the table.
+  "pageObject.",
 ];
 
 /** Whether a forwarded call wrote an out-of-bounds object: the holder searches its automatic routes again once it has landed. */
@@ -114,6 +115,7 @@ export const SETTINGS_REFRESH_PATHS: readonly string[] = [
   "competition.updateType",
   "competition.setTestEvent",
   "course.setOverprintCuts",
+  "course.setOverprint",
   "liveresults.",
   "eventor.",
 ];

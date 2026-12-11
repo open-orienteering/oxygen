@@ -32,9 +32,40 @@ describe("referencedGraphicIds", () => {
           [{ kind: "image", graphicId: 3 }],
         ],
         sheetObjects: [[{ kind: "image", graphicId: 12 }]],
+        sheetLayouts: [],
         courseObjectProps: [{ graphicId: 7 }, { border: "solid" }],
+        pageObjects: [],
       }),
     ).toEqual(["3", "7", "12"]);
+  });
+
+  it("collects the images of a sheet's own layout (`course_maps.layout.objects`, K4b), once when both forms draw one", () => {
+    expect(
+      referencedGraphicIds({
+        templateObjects: [[{ kind: "image", graphicId: 3 }]],
+        // A flat row's frozen `objects` still count (an older image prints them).
+        sheetObjects: [[{ kind: "image", graphicId: 12 }]],
+        sheetLayouts: [
+          null,
+          { paper: "A4", objects: [{ kind: "image", graphicId: 12 }, { kind: "image", graphicId: 40 }, { kind: "text", text: "graphicId", graphicId: 99 }] },
+          { paper: "A4", objects: [{ kind: "image", graphicId: 5 }] },
+        ],
+        courseObjectProps: [],
+        pageObjects: [],
+      }),
+    ).toEqual(["3", "5", "12", "40"]);
+  });
+
+  it("a layout that is not an object, or whose objects are not an array, contributes nothing", () => {
+    expect(
+      referencedGraphicIds({
+        templateObjects: [],
+        sheetObjects: [],
+        sheetLayouts: [null, undefined, "A4", 7, [{ kind: "image", graphicId: 1 }], { paper: "A4" }, { objects: { kind: "image", graphicId: 2 } }, { objects: "x" }, { kind: "image", graphicId: 3 }],
+        courseObjectProps: [],
+        pageObjects: [],
+      }),
+    ).toEqual([]);
   });
 
   it("ignores malformed JSON: non-arrays, non-objects, non-positive or non-integer ids", () => {
@@ -42,7 +73,35 @@ describe("referencedGraphicIds", () => {
       referencedGraphicIds({
         templateObjects: [null, { kind: "image", graphicId: 1 }, [null, "x", { kind: "image", graphicId: 0 }, { kind: "image", graphicId: 1.5 }, { kind: "image", graphicId: "4" }]],
         sheetObjects: [undefined],
+        sheetLayouts: [],
         courseObjectProps: [null, 5, { graphicId: -1 }],
+        pageObjects: [],
+      }),
+    ).toEqual([]);
+  });
+});
+
+describe("referencedGraphicIds: shared page objects (`page_objects.object`, K5b)", () => {
+  const none = { templateObjects: [], sheetObjects: [], sheetLayouts: [], courseObjectProps: [] };
+
+  it("counts a shared image's graphic, once when a sheet names the same one", () => {
+    expect(
+      referencedGraphicIds({
+        ...none,
+        sheetObjects: [[{ kind: "image", graphicId: 12 }]],
+        pageObjects: [
+          { id: "a", kind: "image", graphicId: 12 },
+          { id: "b", kind: "image", graphicId: 31 },
+        ],
+      }),
+    ).toEqual(["12", "31"]);
+  });
+
+  it("a row that is not an image, not an object, or names no usable id contributes nothing", () => {
+    expect(
+      referencedGraphicIds({
+        ...none,
+        pageObjects: [{ kind: "text", text: "graphicId", graphicId: 9 }, null, "x", 4, [{ kind: "image", graphicId: 5 }], { kind: "image", graphicId: 0 }, { kind: "image", graphicId: 2.5 }, { kind: "image", graphicId: "6" }, { kind: "image" }],
       }),
     ).toEqual([]);
   });

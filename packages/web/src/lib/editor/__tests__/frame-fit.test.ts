@@ -66,15 +66,15 @@ describe("defaultSheetFor (Layout mode's default sheet, shared with J23)", () =>
     row({ seq: 5, class: { seq: 9 } }),
     row({ seq: 6, courseId: 8 }),
   ];
-  it("view All: the all-controls sheet", () => expect(defaultSheetFor(rows, { view: "all", courseId: 7, classSeq: null })).toBe(1));
-  it("a course: its first own sheet with a template, by sortOrder then seq", () => expect(defaultSheetFor(rows, { view: "course", courseId: 7, classSeq: null })).toBe(3));
-  it("Class view: the class's sheet, else the course's", () => {
-    expect(defaultSheetFor(rows, { view: "class", courseId: 7, classSeq: 9 })).toBe(5);
-    expect(defaultSheetFor(rows, { view: "class", courseId: 7, classSeq: 10 })).toBe(3);
+  it("view All: the all-controls sheet", () => expect(defaultSheetFor(rows, { view: "all", courseId: 7 })).toBe(1));
+  it("a course: its first own sheet with a template, by sortOrder then seq", () => expect(defaultSheetFor(rows, { view: "course", courseId: 7 })).toBe(3));
+  it("an old class row is never the default (K14), even first in order or alone", () => {
+    expect(defaultSheetFor([...rows, row({ seq: 7, sortOrder: -5, class: { seq: 9 } })], { view: "course", courseId: 7 })).toBe(3);
+    expect(defaultSheetFor([row({ seq: 5, class: { seq: 9 } })], { view: "course", courseId: 7 })).toBeNull();
   });
   it("none: null", () => {
-    expect(defaultSheetFor(rows, { view: "course", courseId: 99, classSeq: null })).toBeNull();
-    expect(defaultSheetFor(rows, { view: "course", courseId: null, classSeq: null })).toBeNull();
-    expect(defaultSheetFor([], { view: "all", courseId: null, classSeq: null })).toBeNull();
+    expect(defaultSheetFor(rows, { view: "course", courseId: 99 })).toBeNull();
+    expect(defaultSheetFor(rows, { view: "course", courseId: null })).toBeNull();
+    expect(defaultSheetFor([], { view: "all", courseId: null })).toBeNull();
   });
 });

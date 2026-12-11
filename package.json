@@ -1,6 +1,6 @@
 {
   "name": "oxygen",
-  "version": "0.11.0",
+  "version": "0.12.0",
   "private": true,
   "description": "Oxygen - Lightweight orienteering management",
   "scripts": {
@@ -20,6 +20,7 @@
     "db:migrate:dev": "pnpm --filter @oxygen/api db:migrate:dev",
     "migrate:mysql-to-pg": "pnpm --filter @oxygen/api migrate:mysql-to-pg",
     "map:rematch": "pnpm --filter @oxygen/api map:rematch",
+    "layout:flatten": "pnpm --filter @oxygen/api layout:flatten",
     "event:restore": "pnpm --filter @oxygen/api event:restore",
     "docs:screenshots": "tsx docs/screenshots/capture.ts",
     "docs:showcase": "playwright test -c playwright.showcase.config.ts",

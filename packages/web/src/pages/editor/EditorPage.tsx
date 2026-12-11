@@ -46,7 +46,10 @@ import { nearestSite, objectCentre, shownObject, shownObjects, attachPatch, cent
 import { useOnlineStatus } from "../../hooks/useOnlineStatus";
 import { useCapabilities } from "../../context/CapabilitiesContext";
 import { paperFrameOf } from "../../lib/vector-map";
-import { bandCentreOffsetPx, fieldRows, fixToPaper, initialModeFor, type Detent } from "../../lib/editor/field";
+import { FIELD_TASK_KEY, bandCentreOffsetPx, fieldRows, fixToPaper, initialModeFor, nextForTask, taskCount, type Detent, type FieldTask } from "../../lib/editor/field";
+import { unlockFieldAudio } from "../../lib/editor/field-feedback";
+import { useAutoMark } from "./useAutoMark";
+import { useWakeLock } from "../../hooks/useWakeLock";
 import { BottomSheet } from "../../components/editor/BottomSheet";
 import { IOF_SYMBOLS } from "../../iof-symbols";
 import { iofSymbolName } from "../../iof-symbol-meta";
@@ -63,11 +66,11 @@ import { pickIndexForDocument } from "../../lib/editor/symbol-pick";
 import { groupOfSymbol, swatchUrl, symbolGroups, type SymbolGroup } from "../../lib/editor/symbol-groups";
 import { deleteVertex, vertexRule, type Vertex } from "../../lib/editor/geometry-edit";
 import { legLengthLabel, type LegClimbOf } from "../../lib/editor/leg-length";
-import { EditorConflict, EditorWrites, UndoSkipped, type EditorClient, type WrittenRow } from "../../lib/editor/write-client";
+import { EditorConflict, EditorWrites, UndoLost, UndoSkipped, type EditorClient, type WrittenRow } from "../../lib/editor/write-client";
 import { clearsNotice, createdControlElsewhere, writesRow, type EditorNotice } from "../../lib/editor/undo-guard";
 import { WriteGate, queuedEditAction, serialQueue } from "../../lib/editor/write-gate";
 import { instructionsOnCourse, type Instructions } from "../../lib/editor/instructions";
-import { areaTool, editorReducer, escapeHasWork, initialEditorState, type EditorTool } from "../../lib/editor/state";
+import { areaTool, editorReducer, escapeHasWork, initialEditorState, type EditorMode, type EditorTool } from "../../lib/editor/state";
 import {
   addAlternative, appendSite, canCreateGroup, createGroup, displayPath, insertSite, itemAtPath, moveToAlternative, moveVisit, removeAlternative, removeOneVisit, removeVisit,
   renameAlternative, setLegGaps, setLegProps, setLoop, setNumberHidden, setRole, DEFAULT_CORRIDOR, type GroupOrders, type KindOf, type LegPatch,
@@ -76,7 +79,7 @@ import { allVariationDraws, courseDrawOf, shownLegDraftOf, type HeldLegDraft } f
 import { alternativeEndAt, courseViewOrders, displaySequence, effectiveEnds, explicitStructure, insertIndexForLeg, kindOfSites, legForInsert, legIndexForInsert, legMeterInputs, routeMarks, variationBlocks, type SiteRow } from "../../lib/editor/sequence";
 import { insertBendAt, legPolyline, projectOnPolyline, setBendKind, type Bend } from "../../lib/editor/bends";
 import { courseActions } from "./ActionBar";
-import { TopBar } from "./TopBar";
+import { TopBar, type TopBarProps } from "./TopBar";
 import { ToolRail, type AreaChoice } from "./ToolRail";
 import { areaChoiceOfKey, isCorridorKey } from "./tools/rail";
 import { afterPlaced, afterUndo, armPlacement, endsChain, ghostInfo, isVisitTool, switchTool, type PlacementState, type PlacementTool } from "./tools/placement";
@@ -107,13 +110,16 @@ import { createHoverDotStore } from "../../lib/editor/hover-dot";
 import type { EditorCheck } from "../../lib/editor/checks";
 import { CourseSection, MultiSection, SelectionSection } from "./modes/CourseMode";
 import { AddMenu, FieldQueueNotice, FieldSection, FieldSelection, FieldTopBar, FixStatus, OverflowMenu, type AddChoice } from "./modes/FieldMode";
+import { useFieldSetters } from "./useFieldSetters";
+import { MARKS_POLL_MS } from "./useFieldOutbox";
 import { useFieldFix } from "./useFieldFix";
 import { useFieldOutbox } from "./useFieldOutbox";
 import type { ControlMoveEntry } from "../../lib/offline/control-outbox";
 import { useLayoutMode } from "./modes/LayoutMode";
+import { MapsList } from "./layout/MapsList";
+import { MAPS_LIST_ID, MAPS_LIST_KEY, mapsEntryLabel } from "../../lib/editor/maps-list";
 import { useMapMode } from "./modes/MapMode";
 import { checkInbound, editorSearchFor, fetchIfIdle, parseEditorUrl, type EditorUrlState } from "../../lib/editor/url";
-import { useClassView } from "./modes/ClassView";
 
 /** How often the leg routes are asked again while a course is open: the server writes the automatic ones after an edit. */
 const AUTO_ROUTE_POLL_MS = 8000;
@@ -148,6 +154,8 @@ export function EditorPage() {
   const { t } = useTranslation("editor");
   const { t: tc, i18n } = useTranslation("courses");
   const isMobile = useMediaQuery("(max-width: 639px)");
+  /** Under 900 px the docked Maps list and Layout mode's panel do not both fit beside a usable canvas (docs/course-layout.md §2, K3). */
+  const narrow = useMediaQuery("(max-width: 899px)");
   const utils = trpc.useUtils();
   const [searchParams, setSearchParams] = useSearchParams();
   const { nameId } = useParams<{ nameId: string }>();
@@ -322,10 +330,10 @@ export function EditorPage() {
   const pathKey = `${state.selectedCourseId}|${structureVersion}|${state.view}|${JSON.stringify(orders ?? null)}`;
   const pickedSeq = pickedRow && pickedRow.id === state.selectedControlId && pickedRow.key === pathKey ? pickedRow.seqIndex : null;
   /**
-   * The variant Class view and Layout mode draw a root as (F8; course-editor.md §12, course-print.md §4.6):
+   * The variant Layout mode draws a root as (F8; course-editor.md §12, course-print.md §4.6):
    * the remembered key while the structure has it, else the first — a root prints only as its variants.
    */
-  const sheetVariant = hasGroups && (state.mode === "layout" || state.view === "class")
+  const sheetVariant = hasGroups && state.mode === "layout"
     ? (state.variantKey && variantKeys.includes(state.variantKey) ? state.variantKey : variantKeys[0])
     : null;
   const rows = useMemo(() => (structure ? displaySequence(structure, sites, orders) : []), [structure, sites, orders]);
@@ -361,7 +369,22 @@ export function EditorPage() {
   const fix = fieldMode ? geo.position : null;
   const paperFix = useMemo(() => (fix ? fixToPaper(paperFrame, fix) : null), [fix, paperFrame]);
   const checkedIds = useMemo(() => new Set((controlList.data ?? []).filter((c) => c.checkedAt).map((c) => c.id)), [controlList.data]);
-  const fieldList = useMemo(() => fieldRows(rows, paperFix, mapScale, checkedIds), [rows, paperFix, mapScale, checkedIds]);
+  // Field tasks (§9 "Field tasks", slice L): the marks (put out, collected), what the setter is out doing, the list
+  // in scope (the picked setter map's, else the course's).
+  // On a venue box the marks table is empty (cloud-owned, not in the snapshot): Field mode offers Check only there.
+  const lease = trpc.lease.status.useQuery(undefined, { staleTime: 60_000, refetchOnWindowFocus: false });
+  const marksOn = !!nameId && lease.data?.nodeRole !== "venue";
+  const fieldMarks = trpc.fieldMark.list.useQuery(undefined, { enabled: marksOn, refetchInterval: fieldMode ? MARKS_POLL_MS : false });
+  const marksById = useMemo(() => new Map((fieldMarks.data?.controls ?? []).map((m) => [m.controlId, m])), [fieldMarks.data]);
+  const [storedTask, setFieldTask] = useLocalStorage<FieldTask>(FIELD_TASK_KEY, "check");
+  const fieldTask: FieldTask = marksOn ? storedTask : "check";
+  const [setterSeq, setSetterSeq] = useState<number | null>(null);
+  const fieldList = useMemo(() => fieldRows(rows, paperFix, mapScale, checkedIds, marksById), [rows, paperFix, mapScale, checkedIds, marksById]);
+  const fieldSetters = useFieldSetters({ setterSeq, fix: paperFix, mapScale, marks: marksById });
+  /** The list the toggles, the counts, the Next line and the GPS marks are about. */
+  const scopeRows = fieldSetters.rows ?? fieldList;
+  // A locked phone gets no GPS in a browser: the screen stays on while placing or collecting (row L3).
+  const screen = useWakeLock(fieldMode && fieldTask !== "check");
 
   // ─── Write plumbing ──────────────────────────────────────
   const invalidate = useCallback(() => {
@@ -378,11 +401,16 @@ export function EditorPage() {
 
   /** The rows each gesture's write produced tokens for, by the op `run` ran (`record` reads them for the entry). */
   const ranRows = useRef(new WeakMap<() => Promise<unknown>, WrittenRow[]>());
+  /** The undo entries of `rows` go, and with them those of the rows a share or an unshare tied to them (K6b, `EditorWrites.tiedRows`). */
+  const dropEntries = useCallback((rows: Pick<WrittenRow, "kind" | "id">[]) => {
+    const gone = rows.flatMap((r) => [r, ...writes.tiedRows(r.kind, r.id)]);
+    undoStack.remove((entry) => gone.some((g) => writesRow(entry, g, (r) => (r.kind === "pageObject" ? writes.rowNow("pageObject", r.id) : r.id))));
+    bumpHistory();
+  }, [undoStack, bumpHistory, writes]);
   /** An undo / redo refused under D6: its row's entries go, and the notice says who changed it and when. */
   const undoSkipped = useCallback((e: UndoSkipped) => {
     const row = { kind: e.kind, id: e.id };
-    undoStack.remove((entry) => writesRow(entry, row));
-    bumpHistory();
+    dropEntries([row]);
     const { courses: list, coords } = latestNames.current;
     const name = e.kind === "course" ? list.find((c) => c.id === e.id)?.name ?? null : e.kind === "control" ? coords.get(e.id)?.code ?? String(e.id) : null;
     setNotice({ kind: "undoSkipped", row, name, step: e.step });
@@ -390,7 +418,7 @@ export function EditorPage() {
     const by = e.kind === "course" ? client.course.lastChange.query({ courseId: e.id })
       : e.kind === "control" ? client.control.lastChange.query({ id: e.id }) : null;
     void by?.then((who) => setNotice((n) => (same(n) ? { ...(n as Extract<Notice, { kind: "undoSkipped" }>), by: who } : n)), () => undefined);
-  }, [undoStack, bumpHistory, client]);
+  }, [dropEntries, client]);
 
   /**
    * One write (or an undo / redo): pending count, the conflict notice or the error, then a reload. A success clears
@@ -405,7 +433,10 @@ export function EditorPage() {
       ranRows.current.set(op, rows);
       setNotice((n) => (clearsNotice(n, rows, move) ? null : n));
       return out;
-    } catch (e) {
+    } catch (thrown) {
+      // A failed undo or redo of a share or an unshare (K6b): the older steps of its rows go, then the cause as any other.
+      if (thrown instanceof UndoLost) dropEntries(thrown.rows);
+      const e = thrown instanceof UndoLost ? thrown.cause : thrown;
       if (e instanceof UndoSkipped) undoSkipped(e);
       else if (e instanceof EditorConflict) {
         if (e.decision.kind === "moved" && move) {
@@ -426,7 +457,7 @@ export function EditorPage() {
       setPendingOps((n) => n - 1);
       invalidate();
     }
-  }, [invalidate, client, writes, undoSkipped, gate]);
+  }, [invalidate, client, writes, undoSkipped, dropEntries, gate]);
 
   /**
    * Push an undo entry for a write that succeeded. `ranAs`: the op `run` ran for it, when not `redo` itself; the
@@ -442,7 +473,7 @@ export function EditorPage() {
 
   // Field mode's writes through the device's outbox (§9 "Offline", D9c): moves and check-offs queue while
   // offline and replay on reconnect. Their undo entries go through it too, so they alone undo while offline.
-  const outbox = useFieldOutbox({ competitionId: nameId ?? "", writes, online, onSettled: invalidate });
+  const outbox = useFieldOutbox({ competitionId: nameId ?? "", writes, online, onSettled: invalidate, marksOn, fieldMode });
   // No D6 rows: a queued entry's replay keeps the outbox's own conflict rules (§9 "Offline", docs/course-editor.md §3 Pending).
   const recordField = useCallback((undo: () => Promise<unknown>, redo: () => Promise<unknown>) => {
     const entry = { undo, redo };
@@ -469,20 +500,44 @@ export function EditorPage() {
   }, [outbox.entries, notice, client]);
 
   const layoutNotify = useCallback((why: Refusal | "clipboardWrongTypePage" | "clipboardGraphicsUnknown") => setErrorMsg(t(why)), [t]);
+  // The URL's hydration (below, "The URL"): its state is here because Layout picks a link's sheet only once the course is taken.
+  const [hydration, setHydration] = useState<"course" | "view" | "control" | "done">("course");
+  const pickCourse = useCallback((id: number) => dispatch({ type: "select-course", id }), []);
+  // A club template's edit session (K10b, docs/course-layout.md §9 "Editing a template on a map"): the page's
+  // while the editor is open, whatever mode is shown; the URL carries it with `mode=layout` only, and a phone
+  // has no Layout mode. *Done* ends it.
+  const [editTemplate, setEditTemplate] = useState<string | null>(() => (isMobile ? null : inbound.editTemplate));
+  const endTemplateEdit = useCallback(() => setEditTemplate(null), []);
   const layoutMode = useLayoutMode({
     enabled: state.mode === "layout",
     nameId: nameId ?? "",
     course: selectedCourse ? { id: selectedCourse.id, name: selectedCourse.name } : null,
-    view: state.view,
-    classSeq: state.classSeq,
+    // The Maps list has roots and plain courses (K1): a variant course counts as its root.
+    selectedCourseId: selectedCourse?.parentCourseId ?? state.selectedCourseId,
+    courses: courses.data,
+    courseReady: hydration !== "course" && (courses.data !== undefined || courses.isError),
+    onPickCourse: pickCourse,
     variantKey: sheetVariant,
     run,
     record,
+    forget: dropEntries,
     writes,
     client,
+    editTemplate,
+    onEditDone: endTemplateEdit,
     notify: layoutNotify,
     viewCentre: viewCentreMm,
   });
+  /** No course is drawn: view All controls; in Layout mode a map that prints none (All controls, a setter map: K2, `canvasViewOf`). */
+  const canvasAll = state.mode === "layout" ? layoutMode.canvasView === "all" : state.view === "all";
+  // Layout has no view (K1): entered from view All controls it opens the Maps list's All controls.
+  const pickAllControls = layoutMode.pickAllControls;
+  const setMode = useCallback((mode: EditorMode) => {
+    if (mode === "layout" && state.mode !== "layout" && state.view === "all") pickAllControls();
+    dispatch({ type: "mode", mode });
+  }, [state.mode, state.view, pickAllControls]);
+  /** The Maps list is shown (a preference; open by default; K1). */
+  const [mapsOpen, setMapsOpen] = useLocalStorage(MAPS_LIST_KEY, true);
   // Map mode (§13): the event's map corrections, course edits locked — its own props, rail, inspector and keys.
   /** Drops undo entries (a promote drops Map mode's patch entries, §13 "Promote"). */
   const forget = useCallback((drop: (entry: object) => boolean) => {
@@ -496,7 +551,7 @@ export function EditorPage() {
     const counts = new Map((variantList.data ?? []).map((v) => [v.variantKey, v.runnerCount]));
     return variantKeys.map((key) => ({ key, runnerCount: counts.get(key) ?? 0 }));
   }, [variantKeys, variantList.data]);
-  // The selected course's classes: Class view's picker (docs/course-layout.md §6).
+  // The selected course's classes: Export ▾ lists them (docs/course-layout.md §7; K14).
   const courseClasses = trpc.layout.classOverrides.useQuery(
     { courseId: selectedCourse?.id ?? 1 },
     { enabled: !!selectedCourse },
@@ -1134,6 +1189,43 @@ export function EditorPage() {
   }, [outbox, run, recordField]);
 
   /**
+   * A field mark (§9 "Field tasks", slice L; `courses.review`): put out or collected, set or cleared. One write, one
+   * undo entry (undo is the opposite mark), through the outbox: it waits offline and is replayed by its op id.
+   */
+  const setMark = useCallback((id: number, mark: "out" | "collected", on: boolean, opts: { via?: "tap" | "gps"; at?: string; fix?: { lat: number; lng: number; accuracyM: number; distanceM: number } | null } = {}) => {
+    void (async () => {
+      const at = opts.at ?? new Date().toISOString();
+      const redo = () => outbox.write({ kind: "mark", controlId: id, mark, on, at: new Date().toISOString(), via: "tap", fix: null });
+      const first = () => outbox.write({ kind: "mark", controlId: id, mark, on, at, via: opts.via ?? "tap", fix: opts.fix ?? null });
+      if ((await run(first)) === undefined) return;
+      recordField(() => outbox.write({ kind: "mark", controlId: id, mark, on: !on, at: new Date().toISOString(), via: "tap", fix: null }), redo);
+    })();
+  }, [outbox, run, recordField]);
+  /** The row's toggle: the task's state (a check-off, or a mark). */
+  const toggleForTask = useCallback((id: number, value: boolean) => {
+    if (fieldTask === "check") checkControl(id, value);
+    else setMark(id, fieldTask, value);
+  }, [fieldTask, checkControl, setMark]);
+  /** The task picker's tap: also lets the GPS mark's beep play later (iOS needs a tap). */
+  const pickFieldTask = useCallback((task: FieldTask) => {
+    if (task !== "check") unlockFieldAudio();
+    setFieldTask(task);
+  }, [setFieldTask]);
+  // The task may be Place or Collect from an earlier visit (kept per device), and iOS suspends the audio when the
+  // screen goes off: any tap while placing or collecting makes or resumes the context the beep needs.
+  useEffect(() => {
+    if (!fieldMode || fieldTask === "check") return;
+    document.addEventListener("pointerdown", unlockFieldAudio, { passive: true });
+    return () => document.removeEventListener("pointerdown", unlockFieldAudio);
+  }, [fieldMode, fieldTask]);
+  // GPS marks while placing or collecting (row L4): at once, buzz or beep; undo is the toggle or Undo.
+  const fieldNext = useMemo(() => (fieldMode ? nextForTask(scopeRows, fieldTask) : null), [fieldMode, scopeRows, fieldTask]);
+  const autoMark = useAutoMark({
+    active: fieldMode && canReview && !geo.paused, task: fieldTask, rows: scopeRows, fix, paperFix, mapScale,
+    onMark: (task, made) => setMark(made.id, task, true, { via: "gps", at: made.at, fix: made.fix }),
+  });
+
+  /**
    * The nudge pad (§9): each press is one move with undo, queued behind the previous so presses faster than
    * the refetch build on each other; `nudged` holds the newest position until `controlCoordinates` has it.
    */
@@ -1158,7 +1250,7 @@ export function EditorPage() {
 
   // ─── Course objects (§7) ─────────────────────────────────
   const objects = useMemo(() => objectList.data ?? [], [objectList.data]);
-  const highlighted = useMemo(() => new Set(state.view !== "all" && selectedCourse ? [selectedCourse.name] : []), [state.view, selectedCourse]);
+  const highlighted = useMemo(() => new Set(!canvasAll && selectedCourse ? [selectedCourse.name] : []), [canvasAll, selectedCourse]);
   // J10: an attached object is worked on where it is drawn (`shownObject`): its control's drawn position (the
   // layer's derivation; before it reports, the stored coordinates). Keyed by the positions' text, so a report that
   // changes nothing keeps every object as it was.
@@ -1192,7 +1284,7 @@ export function EditorPage() {
   // for this view, read while an image is selected in Course mode.
   const fitWanted = state.mode === "course" && selectedObject?.kind === "image";
   const fitSheets = trpc.courseMap.list.useQuery(undefined, { enabled: fitWanted });
-  const fitSeq = fitWanted ? defaultSheetFor(fitSheets.data ?? [], { view: state.view, courseId: selectedCourse?.id ?? null, classSeq: state.classSeq }) : null;
+  const fitSeq = fitWanted ? defaultSheetFor(fitSheets.data ?? [], { view: state.view, courseId: selectedCourse?.id ?? null }) : null;
   const fitSheet = trpc.courseMap.resolveSheet.useQuery({ seq: fitSeq ?? 1 }, { enabled: fitWanted && fitSeq !== null });
   const fitWindow = useMemo(() => (fitSeq !== null && fitSheet.data ? geometryOf(fitSheet.data, snapshotOf(fitSheet.data)).window : null), [fitSeq, fitSheet.data]);
   const selectedHidden = rawSelectedObject !== null && selectedObject === null;
@@ -1784,7 +1876,7 @@ export function EditorPage() {
     void createControl(snap(pt), insertIndexForLeg(rows, target.index));
   }, [selectedCourse, rows, createControl, snap, state.view]);
 
-  const courseView = state.view !== "all";
+  const courseView = !canvasAll;
   /** The one course the layer highlights — and the only one it splices the provisional visit into. */
   const highlightCourseName = courseView ? selectedCourse?.name : undefined;
 
@@ -1792,7 +1884,7 @@ export function EditorPage() {
   const toolBinding: EditorToolBinding | null = (() => {
     switch (tool.kind) {
       case "place":
-        // The layer draws the visit only under the highlighted course (Course / Class view).
+        // The layer draws the visit only under the highlighted course (Course view).
         return placeBinding({
           ghost, provisionalDrawn: !!highlightCourseName && provisionalDrawn(provisional),
           onHover, onPlace: place, onExit: exitTool, touch: { placeLabel: t("touchPlace"), doneLabel: t("touchDone") },
@@ -1980,7 +2072,8 @@ export function EditorPage() {
 
   // ─── Checks and KPIs (§8) ────────────────────────────────
   const courseChecks = useCourseChecks({
-    course: state.view !== "all" && selectedCourse ? { id: selectedCourse.id, name: selectedCourse.name } : null,
+    // Of the course that is drawn: none in view All, nor in Layout on a map that prints no course (All controls, a setter map).
+    course: !canvasAll && selectedCourse ? { id: selectedCourse.id, name: selectedCourse.name } : null,
     structure, sites, controls: controlList.data, document: mapDoc, mapScale, objects: objectsInView,
     derivation: courseInfo?.derivation, ringMm: courseInfo?.metrics?.circleRadiusMm ?? 2.5, orders,
   });
@@ -2312,10 +2405,12 @@ export function EditorPage() {
   /**
    * A course with variation groups as the view shows it (§12): `course.list` has the root's first
    * alternatives, so Course and Variant view draw the displayed path, All variations the spine and the
-   * tinted branches. Class view and Layout mode draw the sheet as it prints: one variant (`sheetVariant`, F8).
+   * tinted branches. Layout mode draws the sheet as it prints: one variant (`sheetVariant`, F8).
    */
   const courseOverride = useMemo(() => {
     if (!hasGroups || !selectedCourse || !explicit) return null;
+    // K2: a map that prints no course (All controls, a setter map) gets no course's draw.
+    if (state.mode === "layout" && canvasAll) return null;
     if (sheetVariant !== null) {
       const v = variants.find((x) => x.key === sheetVariant);
       return v ? [courseDrawOf(selectedCourse.name, displayPath(explicit, kindOf, v.orders).items)] : null;
@@ -2326,7 +2421,7 @@ export function EditorPage() {
     }
     if (state.view !== "course" && state.view !== "variant") return null;
     return [courseDrawOf(selectedCourse.name, displayPath(explicit, kindOf, orders).items)];
-  }, [hasGroups, selectedCourse, explicit, state.mode, state.view, kindOf, positionedIds, orders, sheetVariant, variants]);
+  }, [hasGroups, selectedCourse, explicit, state.mode, state.view, kindOf, positionedIds, orders, sheetVariant, variants, canvasAll]);
 
   // F21: the bends drawn under a leg draft — the override's own draw (a course with groups draws from the structure),
   // else `course.list`'s leg.
@@ -2354,12 +2449,6 @@ export function EditorPage() {
   const fieldOffline = fieldMode && !online;
   const fieldMoveEnd = handleMoveEnd;
 
-  // Class view is Course view drawn through the class's sheet (docs/course-layout.md §6).
-  const fitClassPage = useCallback((bounds: { minX: number; minY: number; maxX: number; maxY: number }) => {
-    setViewRequest((v) => ({ key: (v?.key ?? 0) + 1, bounds }));
-  }, []);
-  const classView = useClassView({ enabled: state.mode === "course" && state.view === "class", classSeq: state.classSeq, variantKey: sheetVariant, onFit: fitClassPage });
-  const classLayout = classView.layout;
   const courseControlIds = useMemo(() => new Set([...memberIds].map(String)), [memberIds]);
   const toolActive = state.tool.kind !== "select";
   const editor: MapViewerEditorProps = useMemo(() => ({
@@ -2375,8 +2464,8 @@ export function EditorPage() {
     suggestionsHeading: tc("editor.suggestedHeading"),
     courseControlIds,
     fadeNonCourse: courseView && !!selectedCourse,
-    // §10.3: the Course and All-controls views are setter views (702, every crossing point); Class view prints as the class's sheet.
-    setterMarks: state.mode === "course" && state.view !== "class",
+    // §10.3: the Course and All-controls views are setter views (702, every crossing point).
+    setterMarks: state.mode === "course",
     moveWarnings,
     moveEpoch,
     onMapClick: handleMapClick,
@@ -2402,10 +2491,9 @@ export function EditorPage() {
     hoverDot: profileDot,
     mapLabels: alternativeLabels,
     legClimb,
-    layout: classLayout,
     courseOverride,
     legDraft: shownLegDraft,
-  }), [alternativeLabels, legClimb, profileDot, shownLegDraft, classLayout, shownMarkers, isMobile, fix, sheetPx, fieldMoveEnd, state.selectedControlId, state.phantom, contextActions, contextInfo, srrBadge, radioOn, suggestions, tc, courseControlIds, toolActive,
+  }), [alternativeLabels, legClimb, profileDot, shownLegDraft, shownMarkers, isMobile, fix, sheetPx, fieldMoveEnd, state.selectedControlId, state.phantom, contextActions, contextInfo, srrBadge, radioOn, suggestions, tc, courseControlIds, toolActive,
     courseView, selectedCourse, moveWarnings, moveEpoch, handleMapClick, handleLabelMoveEnd, handleSelect,
     handleDismiss, handleLegClick, shownBinding, placementLoupe, snapIndex, snap, draftObjects, draftFast, viewRequest, provisional, courseOverride, state.view]);
 
@@ -2423,21 +2511,23 @@ export function EditorPage() {
   const onlineRef = useRef(online);
   useEffect(() => { onlineRef.current = online; }, [online]);
   const mayStep = useCallback((entry: object) => onlineRef.current || fieldEntries.current.has(entry), []);
+  // A template's preview is on the page (course-layout.md §9 "The preview"): nothing is written, an undo neither.
+  const undoHeld = state.mode === "layout" && layoutMode.previewing;
   const runUndo = useCallback(() => {
-    if (!undoable) return;
+    if (!undoable || undoHeld) return;
     setMoveEpoch((v) => v + 1);
     setFocus(null); // its index may name another vertex now
     setBendFocus(null);
     // Queued in the stack behind an undo / redo in flight (CRS-050): a held Ctrl+Z steps back one entry at a time.
     void run(async () => { try { await undoStack.undo(mayStep); } finally { bumpHistory(); } }, undefined, { gated: false });
-  }, [run, undoStack, bumpHistory, undoable, mayStep]);
+  }, [run, undoStack, bumpHistory, undoable, undoHeld, mayStep]);
   const runRedo = useCallback(() => {
-    if (!redoable) return;
+    if (!redoable || undoHeld) return;
     setMoveEpoch((v) => v + 1);
     setFocus(null);
     setBendFocus(null);
     void run(async () => { try { await undoStack.redo(mayStep); } finally { bumpHistory(); } }, undefined, { gated: false });
-  }, [run, undoStack, bumpHistory, redoable, mayStep]);
+  }, [run, undoStack, bumpHistory, redoable, undoHeld, mayStep]);
 
   /** Tab / Shift+Tab: the next / previous control of the course, centred (§6.5). */
   const stepSelection = useCallback((dir: 1 | -1) => {
@@ -2465,8 +2555,12 @@ export function EditorPage() {
     const onKey = (e: KeyboardEvent) => {
       if (descControlId !== null) return;
       const target = e.target as HTMLElement;
-      if (target.tagName === "INPUT" || target.tagName === "TEXTAREA" || target.tagName === "SELECT" || target.isContentEditable) return;
       const mod = e.ctrlKey || e.metaKey;
+      // A tick box holds no text, so undo and redo are the page's there too (a *Drawn with* box, then Ctrl+Z); its
+      // other keys stay the box's.
+      const box = target.tagName === "INPUT" && ["checkbox", "radio"].includes((target as HTMLInputElement).type);
+      const undoKey = mod && !e.altKey && ["z", "Z", "y", "Y"].includes(e.key);
+      if ((target.tagName === "INPUT" || target.tagName === "TEXTAREA" || target.tagName === "SELECT" || target.isContentEditable) && !(box && undoKey)) return;
       const plain = !mod && !e.altKey;
       const key = e.key.length === 1 ? e.key.toUpperCase() : e.key;
       if (state.mode === "layout" || state.mode === "map") {
@@ -2618,20 +2712,18 @@ export function EditorPage() {
 
   // ─── The URL (docs/course-editor.md §1 "URL"; F31) ─────────
   // Read once, then taken step by step as the data that checks each param loads: Layout's sheet or template
-  // at once (Layout checks it), the course with the course list, the view with the course's classes or
+  // at once (Layout checks it), the course with the course list, the view with the course's
   // structure, an inbound `control=` with the controls. What fails a check stays out of the state. Only then
   // is the URL written, always by `replace` (Back leaves the editor in one step), from the state alone.
-  const [hydration, setHydration] = useState<"course" | "view" | "control" | "done">("course");
+  // (`hydration` is declared above `useLayoutMode`.) A link's sheet brings its course once Layout has picked it
+  // (K1, course-layout.md §2 "What is shown"); an old `mode=layout&view=all` link opens *All controls*.
   const openLayout = layoutMode.open;
+  const openAllControls = layoutMode.pickAllControls;
   useEffect(() => {
-    if (inbound.mode === "layout" && inbound.layout) openLayout(inbound.layout);
-  }, [inbound, openLayout]);
-
-  // A sheet opened without a course selected brings its course (it prints only that course).
-  const sheetCourse = layoutMode.sheetCourse;
-  useEffect(() => {
-    if (state.mode === "layout" && sheetCourse !== null && state.selectedCourseId === null) dispatch({ type: "select-course", id: sheetCourse });
-  }, [state.mode, sheetCourse, state.selectedCourseId]);
+    if (inbound.mode !== "layout") return;
+    if (inbound.layout) openLayout(inbound.layout);
+    else if (inbound.layoutAllControls) openAllControls();
+  }, [inbound, openLayout, openAllControls]);
 
   useEffect(() => {
     if (hydration === "course") {
@@ -2646,13 +2738,10 @@ export function EditorPage() {
         if (inbound.view === "all") dispatch({ type: "view", view: "all" });
         return void setHydration("control");
       }
-      // Class view checks the class against the course's; a variant (and All variations) the course's structure.
-      const classKnown = inbound.view === "class" ? checkInbound(!!courseClasses.data?.some((c) => c.seq === inbound.classSeq), courseClasses) : false;
-      if (classKnown === null) return void fetchIfIdle(courseClasses);
+      // A variant (and All variations) is checked against the course's structure.
       const structureFound = !!detailStructure && (inbound.view === "all-variations" ? variantKeys.length > 0 : !wantsVariant || variantKeys.includes(inbound.variantKey!));
       const structureKnown = wantsVariant || inbound.view === "all-variations" ? checkInbound(structureFound, detail) : false;
       if (structureKnown === null) return void fetchIfIdle(detail);
-      if (classKnown) dispatch({ type: "class", seq: inbound.classSeq });
       if (structureKnown && inbound.view === "all-variations") dispatch({ type: "view", view: "all-variations" });
       if (structureKnown && wantsVariant) dispatch({ type: "variant", key: inbound.variantKey });
       setHydration("control");
@@ -2666,16 +2755,16 @@ export function EditorPage() {
       }
       setHydration("done");
     }
-  }, [hydration, inbound, courses, state.selectedCourseId, courseClasses, detailStructure, detail, variantKeys, controlCoords, layoutMode.settled]);
+  }, [hydration, inbound, courses, state.selectedCourseId, detailStructure, detail, variantKeys, controlCoords, layoutMode.settled]);
 
   const urlState: EditorUrlState = {
     course: state.selectedCourseId,
     mode: state.mode,
     view: state.view,
-    classSeq: state.classSeq,
-    // Variant view's key; in Class view and Layout the drawn variant (omitted when it is the first, F8).
+    // Variant view's key; in Layout the drawn variant (omitted when it is the first, F8).
     variantKey: state.view === "variant" ? state.variantKey : state.variantKey !== null && sheetVariant === state.variantKey ? state.variantKey : null,
     layout: state.mode === "layout" ? layoutMode.shown : null,
+    editTemplate,
   };
   const search = hydration === "done" ? editorSearchFor(urlState, searchParams, { phone: isMobile, firstVariant: variantKeys[0] ?? null }) : null;
   useEffect(() => {
@@ -2730,7 +2819,7 @@ export function EditorPage() {
   const cutsEnabled = cutsQuery.data?.enabled !== false;
 
   // ─── Chrome ──────────────────────────────────────────────
-  const canUndo = undoStack.canUndo && undoable, canRedo = undoStack.canRedo && redoable;
+  const canUndo = undoStack.canUndo && undoable && !undoHeld, canRedo = undoStack.canRedo && redoable && !undoHeld;
   // Materialised variants are edited through their root (course-layer.md §12): the picker lists roots and plain courses.
   const courseOptions = useMemo(() => (courses.data ?? []).filter((c) => c.parentCourseId == null).map((c) => ({ id: c.id, name: c.name })), [courses.data]);
   // The map-info dialog's values (§2, P6): the queries above and the loaded document's header.
@@ -2756,10 +2845,25 @@ export function EditorPage() {
     climbManual: !!selectedCourse?.climb && selectedCourse.climbSource !== "computed",
     line: selectedCourse ? lineClimbStatus(elevation) : null,
     scale: mapScale,
-    sheetKey: state.mode === "layout" ? layoutMode.sheetKey : state.mode === "course" && state.view === "class" ? classView.sheetKey : null,
+    sheetKey: state.mode === "layout" ? layoutMode.sheetKey : null,
     snapping: state.snapping,
     checks: courseChecks.checks.length,
   };
+  // Layout mode's top bar (K1, course-layout.md §2): the Maps toggle and the shown map's name; Variant ▾ only for a
+  // map that prints a course (a root is drawn as one variant, F8).
+  const shownMap = layoutMode.maps.shown;
+  const shownMapHasVariants = !!shownMap && shownMap.course !== null && shownMap.kind !== "setter" && shownMap.kind !== "other";
+  const layoutBar: TopBarProps["layout"] = state.mode !== "layout" ? null : {
+    listOpen: mapsOpen,
+    onToggleList: () => setMapsOpen((v) => !v),
+    listId: MAPS_LIST_ID,
+    ...(shownMap ? { kind: "map" as const, name: mapsEntryLabel(shownMap, t) }
+      // Nothing to name while the lists load.
+      : { kind: "none" as const, name: layoutMode.maps.ready ? t("mapsNone") : "" }),
+  };
+  const mapsList = state.mode === "layout" && !isMobile && mapsOpen
+    ? <MapsList groups={layoutMode.maps.groups} shownKey={shownMap?.key ?? null} onPick={layoutMode.maps.pick} setter={layoutMode.setterParts} />
+    : undefined;
   const toolbar = isMobile ? (
     <FieldTopBar
       backTo={`/${nameId ?? ""}/courses`}
@@ -2767,7 +2871,7 @@ export function EditorPage() {
       selectedCourseId={state.selectedCourseId}
       onSelectCourse={(id) => dispatch({ type: "select-course", id })}
       mode={state.mode}
-      onMode={(mode) => dispatch({ type: "mode", mode })}
+      onMode={setMode}
       overflow={(
         <OverflowMenu
           view={state.view} onView={(view) => dispatch({ type: "view", view })}
@@ -2786,17 +2890,15 @@ export function EditorPage() {
       onSelectCourse={(id) => dispatch({ type: "select-course", id })}
       view={state.view}
       onView={(view) => dispatch({ type: "view", view })}
-      classes={selectedCourse ? (courseClasses.data ?? []) : []}
-      classSeq={state.classSeq}
-      onClass={(seq) => dispatch({ type: "class", seq })}
-      variants={state.mode === "course" || state.mode === "layout" ? variantKeys : []}
+      variants={state.mode === "course" || (state.mode === "layout" && shownMapHasVariants) ? variantKeys : []}
       variantKey={state.view === "variant" ? state.variantKey : sheetVariant}
       onVariant={(key) => dispatch({ type: "variant", key })}
       allVariations={state.mode === "course"}
+      layout={layoutBar}
       exportState={{
         nameId: nameId ?? "",
         courseSeq: selectedCourse?.id ?? null,
-        classSeq: state.view === "class" ? state.classSeq : null,
+        classes: selectedCourse ? (courseClasses.data ?? []).map((c) => ({ seq: c.seq, name: c.name })) : [],
         sheetSeq: state.mode === "layout" ? layoutMode.sheetSeq : null,
         canEdit,
         variants: exportVariants,
@@ -2804,7 +2906,7 @@ export function EditorPage() {
       }}
       onExportError={setErrorMsg}
       mode={state.mode}
-      onMode={(mode) => dispatch({ type: "mode", mode })}
+      onMode={setMode}
       canUndo={canUndo}
       canRedo={canRedo}
       onUndo={runUndo}
@@ -2876,13 +2978,14 @@ export function EditorPage() {
     : null;
   const selectedFieldRow = selectedCoord
     ? fieldList.find((r) => r.id === selectedCoord.id)
-      ?? fieldRows([{ id: selectedCoord.id, code: selectedCoord.code, kind: kindOf(selectedCoord.id), pt: selectedFieldPt }], paperFix, mapScale, checkedIds)[0]
+      ?? scopeRows.find((r) => r.id === selectedCoord.id)
+      ?? fieldRows([{ id: selectedCoord.id, code: selectedCoord.code, kind: kindOf(selectedCoord.id), pt: selectedFieldPt }], paperFix, mapScale, checkedIds, marksById)[0]
     : null;
   const fieldSelection = fieldMode && selectedCoord && selectedFieldPt ? (
     <FieldSelection row={selectedFieldRow} pt={selectedFieldPt} mapScale={mapScale}
       onNudge={(to) => nudgeTo(selectedCoord.id, selectedFieldPt, to)}
-      onCheck={(checked) => checkControl(selectedCoord.id, checked)}
-      canCheck={canReview} canMove />
+      onToggle={(value) => toggleForTask(selectedCoord.id, value)} task={fieldTask}
+      canToggle={canReview} canMove />
   ) : null;
   const selectRow = (id: number) => {
     dispatch({ type: "select", id });
@@ -2891,13 +2994,16 @@ export function EditorPage() {
   };
   const fieldSection = (
     <>
-      <div className="px-2.5 py-1"><FixStatus accuracyM={fix?.accuracy ?? null} error={geo.error} watching={geo.watching} /></div>
-      <FieldSection rows={fieldList} selectedControlId={state.selectedControlId} onSelectRow={selectRow}
-        onCheck={checkControl} canCheck={canReview} hasCourse={!!(selectedCourse && structure)} fix={paperFix} mapScale={mapScale} />
+      <div className="px-2.5 py-1"><FixStatus accuracyM={fix?.accuracy ?? null} error={geo.error} watching={geo.watching} paused={geo.paused} screen={fieldTask === "check" ? null : screen} weak={autoMark.weak} /></div>
+      <FieldSection rows={fieldList} setters={fieldSetters} onPickSetter={setSetterSeq} task={fieldTask} onTask={marksOn ? pickFieldTask : null} next={fieldNext}
+        selectedControlId={state.selectedControlId} onSelectRow={selectRow}
+        onToggle={toggleForTask} canToggle={canReview} hasCourse={!!(selectedCourse && structure)} />
     </>
   );
-  const fieldKpi = fieldMode && selectedCourse
-    ? t("fieldKpiChecked", { checked: fieldList.filter((r) => r.kind === "control" && r.checked).length, count: fieldList.filter((r) => r.kind === "control").length })
+  // The peek line's count: the task's, over the list in scope (the picked setter map's, else the course's).
+  // While placing or collecting, the peek line names the next control too.
+  const fieldKpi = fieldMode && (selectedCourse || fieldSetters.rows)
+    ? [t(`fieldKpi_${fieldTask}`, taskCount(scopeRows, fieldTask)), fieldNext?.row ? fieldNext.row.code : null].filter(Boolean).join(" · ")
     : null;
 
   // ─── Shared by both layouts ──────────────────────────────
@@ -3067,7 +3173,6 @@ export function EditorPage() {
     </>
   );
 
-  // Class view without a sheet for the class's course (docs/course-layout.md §6): the course draws as in Course view.
   const externalNode = external ? (
     <div data-testid="editor-external-change" className="pointer-events-auto w-64 rounded-lg border border-amber-300 bg-amber-50 text-amber-900 text-xs p-2 shadow-sm flex items-start gap-1.5">
       <p className="flex-1">
@@ -3076,11 +3181,6 @@ export function EditorPage() {
           : t("externalChangeUnknown")}
       </p>
       <button type="button" data-testid="editor-external-dismiss" className="px-1.5 rounded border border-amber-300 cursor-pointer" onClick={() => setExternal(null)}>{t("dismiss")}</button>
-    </div>
-  ) : null;
-  const classNotice = state.mode === "course" && state.view === "class" && classView.missing ? (
-    <div data-testid="editor-class-no-sheet" className="pointer-events-auto w-64 rounded-lg border border-slate-200 bg-white/95 text-slate-600 text-xs p-2 shadow-sm">
-      {t("classNoSheet")}
     </div>
   ) : null;
   const noticeNode = notice ? (
@@ -3201,11 +3301,44 @@ export function EditorPage() {
     );
   };
 
-  const overlay = isMobile ? phoneOverlay() : (
+  // Layout mode on the desktop (K3, docs/course-layout.md §2 "The rail and the panel"): the rail and the panel are
+  // docked beside the canvas, so the in-map strip holds nothing but the hidden test mirror.
+  const docked = state.mode === "layout" && !isMobile;
+  const errorLine = errorMsg && <span data-testid="editor-error" className={`${docked ? "px-2.5 py-1 border-b border-slate-100" : "pointer-events-auto w-64 bg-white/95 rounded px-1.5"} text-[11px] text-red-600`}>{errorMsg}</span>;
+  // A narrow window: the open Maps list takes the panel's place (the Maps toggle brings the panel back); the notices,
+  // the error line and `I`'s graphics library, which are the panel's, then stand under the list. Never over the page.
+  const panelShown = docked && !(narrow && mapsOpen);
+  const notices = (queueNode || noticeNode || externalNode) && (
+    <div className="shrink-0 flex flex-col gap-2 p-2 border-b border-slate-100 [&>div]:!w-full">{queueNode}{noticeNode}{externalNode}</div>
+  );
+  const layoutPanel = panelShown ? (
+    <aside data-testid="editor-layout-panel" aria-label={t("layoutPanel")} className="w-64 shrink-0 min-h-0 flex flex-col border-l border-slate-200 bg-white">
+      {notices}
+      {/* The session's "series exhausted" line showed in every mode's strip before K3: the panel keeps it. */}
+      {showExhausted && <span data-testid="series-exhausted" className="px-2.5 py-1 border-b border-slate-100 text-[11px] text-amber-700">{tc("seriesExhausted")}</span>}
+      {errorLine}
+      <Inspector docked>{layoutMode.editSession}{layoutMode.graphics}{layoutMode.inspector}</Inspector>
+    </aside>
+  ) : undefined;
+  const leftDock = docked ? (
+    <div className="flex min-h-0 shrink-0">
+      {/* The list keeps its place in the tree whether or not something stands under it (no remount, its scroll and focus stay). */}
+      {mapsList && (
+        <div className="shrink-0 min-h-0 flex flex-col bg-white text-xs [&>nav]:flex-1">
+          {mapsList}
+          {!panelShown && (notices || errorLine || layoutMode.graphics) && (
+            <div data-testid="editor-layout-notices" className="w-56 shrink min-h-0 max-h-[60%] overflow-y-auto flex flex-col border-t border-r border-slate-200">{notices}{errorLine}{layoutMode.graphics}</div>
+          )}
+        </div>
+      )}
+      {layoutMode.rail}
+    </div>
+  ) : mapsList;
+  const overlay = isMobile ? phoneOverlay() : docked ? objectsDom : (
     <div className="flex gap-2 h-full min-h-0 items-stretch">
       {objectsDom}
       {/* Field mode has no tool rail: it plans nothing new from the desk (§9); the keys still arm the tools. */}
-      {state.mode === "layout" ? layoutMode.rail : state.mode === "map" ? mapMode.rail : !fieldMode && <ToolRail
+      {state.mode === "map" ? mapMode.rail : !fieldMode && <ToolRail
         tool={state.tool}
         onTool={(key) => {
           if (key === "V") exitTool();
@@ -3231,9 +3364,8 @@ export function EditorPage() {
         {queueNode && <div className="w-64">{queueNode}</div>}
         {noticeNode}
         {externalNode}
-        {classNotice}
         <Inspector>
-          {state.mode === "layout" ? layoutMode.inspector : state.mode === "map" ? mapMode.inspector : <>
+          {state.mode === "map" ? mapMode.inspector : <>
           {fieldMode ? (
             <InspectorSection title={t("fieldControls")} testId="editor-inspector-field" aside={selectedCourse?.name}>{fieldSection}</InspectorSection>
           ) : (
@@ -3253,7 +3385,7 @@ export function EditorPage() {
             </button>
           )}
           {showExhausted && <span data-testid="series-exhausted" className="pointer-events-auto w-fit text-[11px] text-amber-700 bg-white/95 rounded px-1.5">{tc("seriesExhausted")}</span>}
-          {errorMsg && <span data-testid="editor-error" className="pointer-events-auto w-64 text-[11px] text-red-600 bg-white/95 rounded px-1.5">{errorMsg}</span>}
+          {errorLine}
         </div>
       </div>
     </div>
@@ -3271,12 +3403,15 @@ export function EditorPage() {
         <MapPanel
           fillContainer
           fitToControls
-          filterMode={(state.mode === "layout" ? layoutMode.courseOnly : state.hideOthers || (state.view === "class" && !!classLayout)) && selectedCourse && courseView ? "course" : "all"}
+          filterMode={(state.mode === "layout" ? layoutMode.courseOnly : state.hideOthers) && selectedCourse && courseView ? "course" : "all"}
           defaultShowDescriptions={!isMobile}
           descriptionsAllControls
+          hideDescriptions={state.mode === "layout"}
           toolbar={toolbar}
           mapOverlay={overlay}
           bottomPanel={profilePanel}
+          leftPanel={leftDock}
+          rightPanel={layoutPanel}
           mapOverlayLayout={isMobile ? "fill" : "corner"}
           fullscreenOverlay={descControl ? (
             <ControlDescriptionEditor controlCode={descControl.code} initial={descControl.description} onSave={saveDescription} onCancel={closeDescription} />

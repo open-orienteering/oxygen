@@ -11,7 +11,10 @@
 # run the SQL, then run the map re-match, which imports the document and
 # pins it (docs/map-storage.md §6.9) — natively through `pnpm map:rematch`,
 # under USE_DOCKER=1 through the API image's own CLI, so the Cloud Shell demo
-# needs no Node on the host. It needs the v0.6.1 schema or later.
+# needs no Node on the host. It needs the schema that has the page_objects
+# table (the layout model of 2026, docs/migrations/2026-layout-model.md) or
+# later: the course fixture writes a shared page object. An older schema is
+# refused before anything is loaded.
 #
 # The fixture is idempotent: it cascade-deletes any existing event whose
 # name_id matches before re-inserting, and the map_sources row is
@@ -120,6 +123,23 @@ if [[ "$HAS_SCHEMA" != "1" ]]; then
   echo "ERROR: the 'oxygen' schema doesn't exist in the target database." >&2
   echo "       Run with APPLY_SCHEMA=1, or apply manually:" >&2
   echo "         DATABASE_URL='$DATABASE_URL' pnpm --filter @oxygen/api db:push" >&2
+  exit 2
+fi
+
+# The course fixture writes oxygen.page_objects (the Showcase map's shared
+# title). On a schema without it psql would stop in the course fixture, after
+# showcase.sql had replaced the event and before the re-match: refuse first.
+TABLE_SQL="SELECT to_regclass('oxygen.page_objects') IS NOT NULL"
+if [[ "$USE_DOCKER" == "1" ]]; then
+  HAS_TABLE=$(docker compose exec -T postgres psql -U "$PG_USER" -d "$PG_DATABASE" -tAc "$TABLE_SQL" 2>/dev/null | tr -d '[:space:]')
+else
+  HAS_TABLE=$(PGPASSWORD="$PG_PASSWORD" psql -h "$PG_HOST" -p "$PG_PORT" -U "$PG_USER" -d "$PG_DATABASE" -tAc "$TABLE_SQL" 2>/dev/null | tr -d '[:space:]' || true)
+fi
+if [[ "$HAS_TABLE" != "t" ]]; then
+  echo "ERROR: the target database has no oxygen.page_objects table." >&2
+  echo "       This demo fixture needs a newer Oxygen than the one the database was migrated by:" >&2
+  echo "       use an image or checkout that carries the same commit as this fixture, and migrate first." >&2
+  echo "       Nothing was loaded." >&2
   exit 2
 fi
 

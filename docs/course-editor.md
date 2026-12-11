@@ -49,10 +49,11 @@ link restores them (`lib/editor/url.ts`: `parseEditorUrl`,
 |---|---|---|
 | `course` | the selected course's seq | no course |
 | `mode` | `layout` \| `field` \| `map` (§13); on a phone also `course` | Course mode (a phone: Field, §10) |
-| `view` | `all` \| `class` \| `variant` \| `all-variations` | Course view |
-| `class` | Class view's class (seq), with `view=class` | — |
-| `variant` | Variant view's key, with `view=variant`; in Class view and Layout the variant drawn when it is not the first (F8) | the first variant |
-| `sheet` / `template` | Layout's shown sheet or template (seq), with `mode=layout` | — |
+| `view` | `all` \| `variant` \| `all-variations`; never written with `mode=layout` (K1: Layout has no view) | Course view |
+| `class` | never written. It was Class view's class with `view=class` (gone with K14, `course-layout.md` §6): an old link opens Course view of its course, and `view` and `class` leave the URL | — |
+| `variant` | Variant view's key, with `view=variant`; in Layout the variant drawn when it is not the first (F8) | the first variant |
+| `sheet` | Layout's shown map (its sheet's seq; absent while the shown Maps-list entry has no sheet), with `mode=layout`. `template` was Layout's open template until K7a: it is read as an invalid param now and never written (`course-layout.md` §4) | — |
+| `editTemplate` | a club page template's uuid, with `mode=layout`: Layout's edit session of that template (K10b, `course-layout.md` §9 "Editing a template on a map"). Written after `sheet` while the session lasts; never on a phone | no session |
 | `control` | inbound only: the Controls page's pencil (`?control=<id>`, the control's id) | — |
 
 - **Written by `replace`, never `push`** (answer 1): every change of
@@ -67,20 +68,19 @@ link restores them (`lib/editor/url.ts`: `parseEditorUrl`,
   write.
 - **Read once, checked against the data.** The editor reads the URL when
   it mounts and takes each param as the data that checks it loads: the
-  course against `course.list`; Class view's class against the course's
-  classes (`layout.classOverrides`); a variant and *All variations*
+  course against `course.list`; a variant and *All variations*
   against the course's structure (a course without variations has
-  neither); `control` against the control list; Layout's sheet and
-  template against `courseMap.list` / `mapTemplate.list` (`useLayoutMode`
-  drops an unknown target to its default). The URL is written only once
+  neither); `control` against the control list; Layout's sheet
+  against `courseMap.list` (`useLayoutMode`
+  drops an unknown one: the selected course's entry is shown). The URL is written only once
   every param is taken or dropped (`hydration` in `EditorPage`). The query
   cache is persisted (offline-first) and fresh for 5 s, so a value found
   in it is taken, but a miss counts only after a fetch since the page
   mounted (or a failed one): a link to a sheet or course made since the
   last answer is not dropped (`checkInbound`, `fetchIfIdle`); a miss while
   a fetch is in flight waits for it. Layout applies the same check to every
-  sheet or template it opens, so a create-then-open awaits its list's
-  refetch first (*New extra template*, `KeySections.tsx`). Until the
+  sheet it opens, so a create-then-open awaits its list's
+  refetch first (*Add a second layout*). Until the
   URL has been taken, a late answer (a class or variant after a cache
   miss) may still set the view over a click made in that moment.
 - **Normalised on landing**, as the reducer has it: `mode=layout` with
@@ -88,14 +88,25 @@ link restores them (`lib/editor/url.ts`: `parseEditorUrl`,
   (`mode=layout&variant=<key>`); a Layout link with a sheet and a variant
   but no `course` loses the variant (the view is taken before the sheet
   brings its course — `layoutEditorHref` always sends the course).
-- **Layout's `sheet=` / `template=`** is the target Layout shows — its
-  default when none was opened — written as soon as it is known, before
-  its resolve lands.
+  Layout has no view (K1, `course-layout.md` §2): `mode=layout` with
+  `view=all` and no `sheet` opens the Maps list's *All controls* and the
+  `view` leaves the URL; `view=class&class=<seq>` is dropped (a class's
+  sheet is a list entry, opened by its `sheet=`). A `sheet=` whose course
+  is not `course=` wins: the sheet is shown and `course=` becomes its
+  course.
+- **Layout's `sheet=`** is what Layout shows — the sheet
+  of the shown Maps-list entry (the selected course's when none was
+  picked; no param while that entry has no sheet) —
+  written as soon as it is known, before its resolve lands.
 - **An invalid param falls back to its default and leaves the URL**: a
   value of the wrong shape (`mode=bogus`, `course=abc`), a course,
-  class, variant, sheet or template that is not the event's (a deleted
-  course selects none), a `class` without `view=class`, `view=class`
-  without a class, a `sheet` outside Layout. Nothing reports it.
+  variant or sheet that is not the event's (a deleted
+  course selects none), a `sheet` or an `editTemplate` outside Layout,
+  an `editTemplate` that is not a uuid, and the two params of
+  retired views wherever they stand: `class` (K14) and `template` (K7a).
+  An `editTemplate` that names no template of the club is kept: the
+  session's section says the template is gone.
+  Nothing reports it.
 - **Mode.** The URL's `mode` wins on every device; with no `mode` a phone
   opens Field (§10), the desktop Course (`initialModeFor`). `mode=field`
   is always written, so a link from a phone opens Field on a desktop too.
@@ -117,15 +128,24 @@ the view, course edits locked — is `course-layout.md`; Field mode is D9's
 corrections, course edits locked, desktop only — is §13 (G6). The **view** picker
 offers *Course* (the selected course full-strength, other controls faded)
 and *All controls* (every site with its code, no legs; the inspector keeps
-the selected course). *Class* (`editor-view-class`, a picker of the
-selected course's classes) is the course as that class prints it —
-`course-layout.md` §6 "Class view". A variant view is F7's; there is no setter view (slice F split): a setter map is a sheet and a Field-mode pick (§9, `course-layout.md` §8).
+the selected course). There is no *Class* view since K14: every class
+prints its course's map, and Export ▾ lists the course's classes
+(`course-layout.md` §6, §7). Layout mode has no view picker (K1):
+its Maps list chooses the map, and the top bar shows that map's name in
+place of the course picker and the view group (`course-layout.md` §2).
+A variant view is F7's; there is no setter view (slice F split): a setter map is a sheet and a Field-mode pick (§9, `course-layout.md` §8).
 
 ## 2. Anatomy
 
 The editor renders inside one `MapPanel` (unchanged), whose fullscreen
 subtree holds everything: the panel's toolbar row carries the top bar,
 its in-map strip (`mapOverlay`) the tool rail and the inspector,
+a column docked at the map's left (`leftPanel`, K1: Layout mode's Maps
+list, and since K3 its tool rail beside it; the map takes the remaining
+width) and one at its right (`rightPanel`, K3: Layout mode's panel with
+the inspector) sit beside the map — in Layout mode on the desktop
+nothing of the editor is in the strip, `course-layout.md` §2 "The rail
+and the panel" —,
 and the description editor is its `fullscreenOverlay`. So fullscreen (the
 panel's own button and Keyboard Lock on Escape) keeps the whole editor.
 The lock is taken once per fullscreen session, keyed on the editor being
@@ -136,13 +156,14 @@ exit bubble on every pointer move
 
 | Part | `data-testid` | What it holds |
 |---|---|---|
-| Top bar (`TopBar.tsx`) | `editor-top-bar` | course picker (`editor-course-picker`; roots and plain courses — a materialised variant is edited through its root, §12), view (`editor-view-course` / `-all` / `-class`, and for a course with variations `editor-view-variant` (Variant ▾) and `editor-view-all-variations`, §12), mode (`editor-mode-course` / `-layout` / `-field` / `-map`, §13; icons alone when the row is short, "Top bar" below), undo / redo (`editor-undo` / `-redo`), hide other controls (`editor-hide-others`; in Map mode its slot is `editor-hide-overprint`, §13), auto cuts (`editor-toggle-cuts`), the placement loupe toggle (`editor-placement-loupe`, a magnifier, lit — `aria-pressed` — when on; §10 "Loupe", F27), Export ▾ (`editor-export`, icon + label, `course-layout.md` §7), the map info (`editor-map-info`, below), the course-info button and the save indicator (below), who else has a course open (§11), help popover; MapPanel adds descriptions, fullscreen and the viewer its zoom on the same row |
-| Tool rail (`ToolRail.tsx`; Layout mode: `layout/LayoutRail.tsx`, `editor-layout-rail`, `course-layout.md` §3; Map mode: `V` and `N` and its own `editor-snapping`, §13) | `editor-tool-rail` | `editor-tool-<key>` for `V`, `S`, `K`, `M`, `X` (map exchange, §6.9), `C` (crossing point, §6.8), `A` (menu `editor-area-menu`, `editor-area-<kind>`, and `editor-area-corridor` — §6.7), `T`, `G`; the snapping toggle `editor-snapping` (§6) |
+| Top bar (`TopBar.tsx`) | `editor-top-bar` | course picker (`editor-course-picker`; roots and plain courses — a materialised variant is edited through its root, §12), view (`editor-view-course` / `-all` / `-class`, and for a course with variations `editor-view-variant` (Variant ▾) and `editor-view-all-variations`, §12) — in Layout mode instead of these two (K1): the Maps toggle (`editor-maps-toggle`), the shown map's name (`editor-map-name`, with `editor-layout-template-back` while a template is open) and Variant ▾ alone when the map's course has variations, `course-layout.md` §2 —, mode (`editor-mode-course` / `-layout` / `-field` / `-map`, §13; icons alone when the row is short, "Top bar" below), undo / redo (`editor-undo` / `-redo`), hide other controls (`editor-hide-others`; in Map mode its slot is `editor-hide-overprint`, §13), auto cuts (`editor-toggle-cuts`), the placement loupe toggle (`editor-placement-loupe`, a magnifier, lit — `aria-pressed` — when on; §10 "Loupe", F27), Export ▾ (`editor-export`, icon + label, `course-layout.md` §7), the map info (`editor-map-info`, below), the course-info button and the save indicator (below), who else has a course open (§11), help popover; MapPanel adds descriptions, fullscreen and the viewer its zoom on the same row |
+| Tool rail (`ToolRail.tsx`; Layout mode: `layout/LayoutRail.tsx`, `editor-layout-rail`, docked between the Maps list and the canvas since K3, `course-layout.md` §2 "The rail and the panel", §3; Map mode: `V` and `N` and its own `editor-snapping`, §13) | `editor-tool-rail` | `editor-tool-<key>` for `V`, `S`, `K`, `M`, `X` (map exchange, §6.9), `C` (crossing point, §6.8), `A` (menu `editor-area-menu`, `editor-area-<kind>`, and `editor-area-corridor` — §6.7), `T`, `G`; the snapping toggle `editor-snapping` (§6) |
+| Maps list (`layout/MapsList.tsx`, model `lib/editor/maps-list.ts`; `MapPanel`'s `leftPanel`; K1) | `editor-maps-list` | Layout mode on the desktop: the docked list of the event's maps (`editor-maps-group-<id>`, `editor-maps-entry`, the disclosure `editor-maps-info`), the only chooser of what Layout shows; hidden by the top bar's Maps toggle — `course-layout.md` §2 |
 | Action bar (`ActionBar.tsx`) | `editor-action-bar` | the selection's or phantom's entries, horizontal, centred under the selection, hidden during a drag; ids `editor-action-<id>` as the legacy popover's. Always inside the viewer, 8 px from its edges (`lib/editor/action-bar-place.ts`): near a side it is shifted sideways, and when it does not fit below the selection it goes above it (`data-placement="below" \| "above"`). It is never wider than the viewer less 16 px. The *Also in* line is one line cut with an ellipsis, with the whole list in its `title` (the inspector lists the courses too) (`docs/bugfixes/action-bar-off-viewer.md`). The viewer positions it (`actionLayout: "bar"`); on a phone the same list is the bottom sheet's peek row (`actionLayout: "host"`, §10) |
-| Inspector (`Inspector.tsx`, `modes/CourseMode.tsx`, `modes/ObjectSection.tsx`) | `editor-inspector` | Collapsible sections: course (create, sequence — a variation group as a nested block `editor-variation`, §12 —, visit order, description sheet — `editor-description-instructions`, §4 —, clone), selection (a site: code, kind, position, description summary, "also in", hidden number, notes — §6.6; several controls: `editor-multi` with the bulk actions — §6.5; a course object: `editor-object` — §7; a leg: `editor-leg` — §6.7, `modes/LegSection.tsx`), inventory (`editor-inventory-panel`, collapsed), checks (`editor-checks`, §8) |
+| Inspector (`Inspector.tsx`, `modes/CourseMode.tsx`, `modes/ObjectSection.tsx`) | `editor-inspector` | Collapsible sections: course (create, sequence — a variation group as a nested block `editor-variation`, §12 —, visit order, description sheet — `editor-description-instructions`, §4 —, clone), selection (a site: code, kind, position, description summary, "also in", hidden number, notes — §6.6; several controls: `editor-multi` with the bulk actions — §6.5; a course object: `editor-object` — §7; a leg: `editor-leg` — §6.7, `modes/LegSection.tsx`), inventory (`editor-inventory-panel`, collapsed), checks (`editor-checks`, §8). In Layout mode on the desktop it is docked (`data-docked="true"`) in the panel at the canvas's right (`editor-layout-panel`, `MapPanel`'s `rightPanel`, K3) with Layout's own sections; a section may carry an info button (`<section id>-info`, `InspectorSection` `info`) — `course-layout.md` §2 "The rail and the panel", "Inspector" |
 | Map info (`MapInfoDialog.tsx`, model `lib/editor/map-info.ts`; P6) | `editor-map-info` → `editor-map-info-dialog` | a map icon button (`IconMap`, `components/map-icons.tsx`) in the top bar right after Export ▾ (`aria-haspopup="dialog"`, `aria-expanded`); a click opens a modal (`role="dialog"`, `aria-modal="true"`, centred over a dimmed backdrop; the close button `editor-map-info-close`, a backdrop click or Escape closes it). Its header shows the map's file name (`editor-map-info-name`, `data-name`) or, without a map, `editor-map-info-none`. Its rows, each only when it has a value: the scale `editor-map-info-scale` (`data-scale`, `1:10 000`), the north lines `editor-map-info-north` (the `NorthLinesBadge` sentence, `north-lines-badge` with `data-north-lines`; *No magnetic north lines found* when the file has none), the file `editor-map-info-file` (size and upload time, `data-bytes`, `data-uploaded`); then the document section `editor-map-info-document` (`data-source`, `data-objects`, `data-symbols`, `data-colours`; read from the loaded document's header, absent while it loads or the import runs) with `editor-map-info-source` (OCAD and its version, or OpenOrienteering Mapper), `-content` (objects · symbols · colours), `-symbol-library` (the matched symbol library and version; not `-library`, which is the action below), `-crs` (EPSG code and name) and `-importer`. Its actions: *Review symbols* (`editor-map-info-review`, a link to `/<event>/map-review/<documentHash>`, only once the document exists — `map-symbols.md` §8.7), *Replace map* (`editor-map-info-replace`; *Upload map* without a map; the hidden `accept=".ocd"` input), *From club library* (`editor-map-info-library`, only when the club library lists a map; opens `club-map-picker`, `system/club-library.md`). An upload's progress, error and the stale-north-lines notice (`map-upload-notice`) show in the dialog's footer |
 | Elevation profile (`ProfilePanel.tsx`; `MapPanel`'s `bottomPanel`) | `editor-profile` | desktop and tablet: a 144 px panel under the map, opened from the course-info popover (`editor-stats-profile-toggle`); the map gives it its height and the tool rail scrolls when the window is too short for both — `course-elevation.md` §5 |
-| Course info (`EditorStatus.tsx` `StatsButton`, model `lib/editor/status.ts`) | `editor-stats` → `editor-stats-popover` | an icon button in the top bar (`aria-haspopup="dialog"`, `aria-expanded`) with the check count as its amber badge (`editor-stats-badge`, `data-count`, absent at zero, §8); a click opens the popover (`role="dialog"`; a second click, an outside click or Escape closes it — Escape closes only the popover, the editor's Escape cascade of §3 is not stepped, so an armed tool stays armed). Its rows, each only when it has a value, in this order: `editor-stats-controls` (`data-count`), `editor-stats-length` (`data-m`), `editor-stats-climb` (`data-m`, `data-source`; typed or computed, with the computed climb's notes `editor-stats-elevation-*` under the rows — `course-elevation.md` §4.4), the shown sheet's key in Layout mode and Class view (`editor-stats-sheet`, `data-key`, `course-layout.md` §6), `editor-stats-snapping` when on, `editor-stats-checks` (`data-count`, amber). No map scale since P6: it is the map-info dialog's (`courseInfoRows`). With no course and no sheet the popover says *No course* |
+| Course info (`EditorStatus.tsx` `StatsButton`, model `lib/editor/status.ts`) | `editor-stats` → `editor-stats-popover` | an icon button in the top bar (`aria-haspopup="dialog"`, `aria-expanded`) with the check count as its amber badge (`editor-stats-badge`, `data-count`, absent at zero, §8); a click opens the popover (`role="dialog"`; a second click, an outside click or Escape closes it — Escape closes only the popover, the editor's Escape cascade of §3 is not stepped, so an armed tool stays armed). Its rows, each only when it has a value, in this order: `editor-stats-controls` (`data-count`), `editor-stats-length` (`data-m`), `editor-stats-climb` (`data-m`, `data-source`; typed or computed, with the computed climb's notes `editor-stats-elevation-*` under the rows — `course-elevation.md` §4.4), the shown sheet's key in Layout mode (`editor-stats-sheet`, `data-key`, `course-layout.md` §6), `editor-stats-snapping` when on, `editor-stats-checks` (`data-count`, amber). No map scale since P6: it is the map-info dialog's (`courseInfoRows`). With no course and no sheet the popover says *No course* |
 | Save indicator (`EditorStatus.tsx` `SaveIndicator`) | `editor-save-state` | in the top bar after the course-info button: a dot and the save state's words (`data-state` = `saved` / `saving` / `error` / `conflict` / `queued` — Field mode's writes waiting in the outbox, §9 "Offline", D9c —, `role="status"`, `aria-live="polite"`, the words also its `title`). `saved` / `saving` are the dot alone (green / grey pulsing; the words `sr-only`), so P2 adds a dot (≤ 16 px) and an icon button (≤ 32 px) to the top bar's row (how the row makes room on a laptop screen: "Top bar" below, F29); `error` / `conflict` show their words (`editor-save-state-text`, red) at every width — a failed or conflicting save never hides behind a popover or a tooltip; `queued` shows its words too, amber |
 | Conflict notice | `editor-conflict` | §3 |
 | Map mode (§13) | `editor-mode-map`, `editor-hide-overprint`, `editor-inspector-map-object`, `editor-map-object` (`-none`, `-symbol`, `-swatch`, `-hide`, `-restore`), `editor-corrections` (`-count`, `-none`, `-apply`), `editor-correction-row` (`-locate`, `-revert`), `editor-map-none`, `editor-map-disabled`, `editor-map-readonly`, `editor-tool-N`, `editor-map-node`, `editor-map-node-grip`, `editor-map-nodes-hint`, `editor-map-nodes-none` (`data-reason`), `editor-snapping` (Map mode's own, "Nodes") | the inspector's *Map object* and *Corrections* sections in place of the course's; the rail's `V`, `N` and snapping toggle |
@@ -165,7 +186,11 @@ literal Tailwind `@max-[…px]/toolbar:` strings):
 | < 1220 px (tier 2) | in addition the mode switch shows its icons alone: `IconModeCourse` (a start triangle, a leg and a control circle), `IconModeLayout` (a sheet with its map frame and title bar), `IconModeField` (a control flag), `IconModeMap` (a folded map sheet with a pencil, §13), `components/map-icons.tsx` |
 | narrower still | `flex-wrap` on the top bar, the last resort |
 
-The view group (Course · All controls · Class ▾ · Variant ▾ · All
+Layout mode's row (K1: the Maps toggle and a name capped at 16 rem
+replace the picker and the view group; the *Maps* word does not
+collapse) is tested on one line in each band. (The template view's row, with *Back to …*, went with that view in K7a.)
+
+The view group (Course · All controls · Variant ▾ · All
 variations) stays text at every width. A hidden word is `display: none`;
 every control keeps its test id and its accessible name: the toolbar
 buttons through `aria-label` (as on a phone), the mode buttons through
@@ -175,7 +200,9 @@ through `aria-label` (its `<label>` word may be hidden), Export ▾ through
 top bar (§10) and `ToolbarButton`'s own `sm` rule still hides every label.
 
 The thresholds are measured (`e2e/editor-top-bar.spec.ts`, the E2E seed's
-widest row: *Bana 1* with its Class ▾): the full row's content was 1346 px
+widest row: *Bana 1*, then with its Class ▾; K14 removed that chooser, at
+most 7 rem wide, and the thresholds were not lowered for it, so a row now
+collapses a little earlier than it must): the full row's content was 1346 px
 in English and 1374 px in Swedish before G6; Map mode's entry (§13) adds
 41 px with its word (measured, English; 32 px as an icon), so about 1387 px
 and 1420 px. A course with variations adds Variant ▾ and All variations
@@ -269,6 +296,10 @@ change switches it off with the course.
 
 **One gesture, one write, one undo entry.** `UndoStack(50)` of inverse
 pairs; an entry whose undo / redo fails is dropped and the error shown.
+The undo and redo keys are the page's unless the focus is in a field that
+holds text (an input, a text area, a select, editable text), where they
+are the field's; a tick box or a radio button holds none, so the page's
+undo works from it (K6b: a *Drawn with* box, then Ctrl+Z).
 Undo and redo run one at a time in the order they were pressed (CRS-050):
 a held or double Ctrl+Z queues the second step behind the first, which
 picks its entry only once the first has settled, so the redo branch keeps
@@ -295,8 +326,8 @@ different rows do not wait for each other.
 `course.setControlLabelOffset`, `course.create` / `clone` and
 `control.delete` take no token and seed the ones they return
 (`setControlLabelOffset` advances the course's token, so it queues as a
-course write). Layout mode's sheet and template writes (`course-layout.md`
-§2) go through the same book and queue (`EditorWrites.writeRow`), one per
+course write). Layout mode's sheet writes (`course-layout.md`
+§2; a template is not written from the web since K7a) go through the same book and queue (`EditorWrites.writeRow`), one per
 row in flight (CRS-053). Map mode's
 `mapPatch.applyChange` / `setEnabled` / `attachUnresolved` (§13,
 `applyPatchChange`, `setPatchEnabled`, `attachUnresolvedPatch`) take none
@@ -334,8 +365,24 @@ was written by nobody else since. A write that sends no token
 links from the book's token as it is sent. Procedures that write other
 rows and answer their tokens are linked the same way (`adoptOwn`): a
 `control.update` kind change answers the courses it re-mirrored
-(`courses`), `mapTemplate.applyToCourses` the course sheets it moved
-(`sheets`), `layout.moveToSetter` / `adoptToSetters` their sheets.
+(`courses`), `layout.moveToSetter` / `adoptToSetters` /
+`assignToSetters` (K19b's *Move here*) their sheets.
+`layout.loadTemplate` onto a map (course-layout.md §9 "In Layout
+mode") sends the named map's token and answers every map it wrote: the
+named map links from the token sent, each other part from the book's,
+which Layout mode seeds from a `courseMap.list` read inside the
+write's queue just before the send. Onto all courses (K9b) it sends
+no token, and the tokens it answers are heard and linked from nothing
+(`noteOwn` without a base): each written map starts a chain of its
+own. Linking from the book's token there would take a change another
+setter made since this client's last read for this client's own, so an
+older undo step of a written map never passes as this client's;
+Layout mode drops those steps when the load answers, since the load
+has no undo. The one map whose page becomes the load's at the reply,
+the shown one, is checked instead: the load is sent only while that
+map is where this client's own writes left it (`stillMine`, after a
+`courseMap.list` read inside the write's queue), else it is a refresh. `layout.saveAsTemplate` writes no row of the event and
+notes nothing.
 
 **Write gate** (`WriteGate`, `lib/editor/write-gate.ts`): ordinary writes
 (every `run`) go side by side; an undo or redo step runs alone, once
@@ -427,8 +474,8 @@ One gesture is still one undo entry; offline, undo / redo run only those
 entries, and an undo back to where a waiting move started drops it.
 
 **One event per editor** (MC-17, CRS-015): the editor's writes through
-`EditorWrites` (Course, Field and Map mode, Layout's sheet and template
-saves, renames and recalculations), its direct mutations in the page
+`EditorWrites` (Course, Field and Map mode, Layout's sheet
+saves, renames, second layouts and recalculations), its direct mutations in the page
 and the outbox drain go through a client pinned to the event the editor
 was opened on (`trpcClientForEvent`: unbatched, 60 s per request, a
 timeout a network failure), never the page URL's event at send time,
@@ -527,7 +574,9 @@ server takes as typed.
 
 Free-order courses show codes instead of numbers and no legs or leg
 metres, as before. The description sheet is MapPanel's (on by default on
-desktop, all controls until a course is selected).
+desktop, all controls until a course is selected; not drawn in Layout
+mode, where its switch is not in the top bar either, K3,
+`course-layout.md` §2 "The rail and the panel").
 
 **Description instructions** (E3b; `courses.description_instructions`,
 `system/control-descriptions-and-editor-geometry.md` "Course-level
@@ -687,7 +736,13 @@ first (`onPointerDown` → `true` takes the gesture: drag, up), and an
 *exclusive* tool also keeps the viewer's own targets off, so a drag pans
 and a click without movement goes to the tool's `onClick` (unless the
 tool takes the pointer-down itself, as the area tool does, §6.4). A
-`ToolPointer` carries `shift`, `alt` (mouse only; touch never) and the
+`ToolPointer` carries `shift`, `alt` (mouse only; touch never), the
+shared hit test's `target` under the pointer (§5; Layout mode's binding
+reads a `number` target for its number drag on All controls and a
+setter map, K12b, `course-layout.md` §8 "Moved numbers", and a `site`
+or `number` target for a click that picks a control in the distribute
+view, K19b, §8 "Distributing controls"; there a Shift-press on any
+other target, or on none, is taken as a lasso, K19c) and the
 zoom's mm per px; `onPointerDrag` gets the keys held now (`{ shift, alt
 }`), so Shift and Alt act live during a drag; Alt held at the area
 tool's press places a corner (§6.4, F18). `onPointerDrag` returns the
@@ -758,7 +813,11 @@ returns to select from any tool; right-click exits an exclusive tool.
   2026-11-23: the number stood twice, once inside the circle). Where
   the UI layer still draws the label (no course, a reuse, `S`, `M`, a
   crossing point) it stands outside the ring at any zoom: anchored
-  0.75 radius up and right of the centre on paper, plus 6 px. The
+  0.75 radius up and right of the centre on paper, plus 6 px. The label
+  and the description read level on the screen
+  (`docs/bugfixes/layout-paper-line-leans.md`); known limit: with the
+  view turned far round by hand the anchor is no longer up and right of
+  the ring on the screen, and the level text can cross the ring. The
   pending leg's length label carries its climb when heights are read
   (`course-elevation.md` §5). A second, thinner
   UI-layer circle on top of it was the "blue thin circle" of feedback
@@ -792,7 +851,8 @@ returns to select from any tool; right-click exits an exclusive tool.
   reached the layer with no start, and only the length label showed).
 - **Leg length** (`editor-leg-length`): the first pending leg's length
   on the ground as a UI-layer label at its midpoint, "‹n› m" rounded to
-  the metre (paper mm × the map scale, `lib/editor/leg-length.ts`). It is
+  the metre (paper mm × the map scale, `lib/editor/leg-length.ts`),
+  level on the screen however the map is turned. It is
   the pending leg's one readout, beside the pointer: since P2 there is no
   status-bar number (`editor-pending-leg-length` is gone). While a control is
   dragged (any tool) the viewer labels both legs of every visit of it in
@@ -1072,7 +1132,7 @@ undo entry.
 The editor side of `LegProps` (08 §4.3, §5.2 inspector "leg: style,
 gaps, corridor, crossing"; the layer's rules are `course-layer.md` §10).
 A **selected leg** is the leg-click phantom on the selected course
-(§4: `phantom.insertAt` set) in Course mode, in Course or Class view, on
+(§4: `phantom.insertAt` set) in Course mode, in Course view, on
 an ordered course: there is no second selection model, so Escape, a
 course switch and arming a tool drop it as they drop the phantom; Layout
 mode drops the phantom, and Field mode keeps it but shows no selected
@@ -1402,9 +1462,10 @@ rules `course-layer.md` §10.3). Both are sites that are never items.
   crossing point server-side (`course-layer.md` §6.3); undo restores the
   site and writes each course's structure back.
 - **Setter marks**: the Course and All-controls views draw every
-  crossing point and the map-issue points (702); Class view draws only
-  the crossings its legs run through, as the class's print. Layout mode
-  draws them as the sheet prints: setter marks on the all-controls sheet.
+  crossing point and the map-issue points (702). Layout mode
+  draws them as the sheet prints: setter marks on the all-controls sheet
+  and on a setter map (the group's; K2, `course-layout.md` §1 "What the
+  canvas draws").
 - **The on-map description sheet** derives the 13.3 / 13.4 rows from the
   course's legs (`sheetCrossings`), as print does (§4 "Derived
   instruction rows" in `system/control-descriptions-and-editor-geometry.md`).
@@ -1525,8 +1586,8 @@ any other, with `source = 'layout'` that the wire does not carry.
   2026-12-05; `editor-object-fit-frame`, below the image's style fields)
   sets the image's box to the print window of the sheet Layout mode opens
   by default for the view (the user's choice, 2026-12-05) (`defaultSheetFor`, `course-layout.md` §2: view
-  All the all-controls sheet; Class view the class's first sheet, else
-  its course's; otherwise the course's first own sheet) and its rotation
+  All the all-controls sheet; otherwise the course's first own sheet,
+  never an old class row) and its rotation
   to minus the window's (the meridian tilt), so a whole-sheet overlay
   covers the frame exactly and stands upright on the page however far the
   map is turned (`lib/editor/frame-fit.ts`, the inverse use of
@@ -1758,6 +1819,13 @@ keeps the memory copy (this tab still pastes). The keys work with `V`, in
 Course mode, for a setter who may edit, on `keydown` only (no context-menu
 item yet); a held key does not repeat. Copy and cut leave a text selection on the page to the browser. A stored entry a paste could not read (a course entry without valid points, props or scope, a page entry that does not parse) is empty.
 
+- In Layout mode a **shared page object** (`course-layout.md` §3 "In
+  Layout mode", K6a) copies, pastes and duplicates as an own object of
+  the shown map; cut also deletes it on every map that draws it.
+- *Drawn with* is one component for both modes (`pages/editor/ScopeEditor.tsx`,
+  K6b): a course object's boxes name courses and classes (above), a
+  page object's the maps that draw it (`course-layout.md` §3 "Drawn
+  with").
 - **`Ctrl+D`**: a copy of the selected object **as shown** (an attached
   object at its drawn place, a drag's geometry or props draft included, else the props last sent), 3 mm right and
   3 mm down on paper (`duplicateBody`), the same scope; an attached object
@@ -1953,25 +2021,30 @@ the selection and the undo history (`editorReducer`'s `mode`).
   selected: "Pick a course to list its controls."
 - **A setter map** (F10; 08 §5.5 "the selected course or setter map";
   `course-layout.md` §8): above the list, when the event has setter
-  maps, the picker `editor-field-setter-picker` (*None*, then every setter
-  sheet — the event's first, then by course and setter number,
-  `allSetterSheets`). Picked, the list (`editor-field-list`,
+  maps, the picker `editor-field-setter-picker` (*None*, then the event's
+  setter sheets by setter number, `setterSheetsOf`; since K11 an old
+  setter map of one course is not offered, where until then a course's
+  were listed after the event's: the row's own choice, decision log,
+  "K11: …"). Picked, the list (`editor-field-list`,
   `data-setter` = the sheet's seq) is that setter's controls in the
   sheet's code order (`courseMap.list` `setter.controls`,
   `setterRowInputs` in `lib/editor/setter-maps.ts`; start and finish as
   such, every other kind a checkable control row), with the same
-  distance, bearing, tap and check-off, and a line
-  `editor-field-setter-kpi` "Setter n · k/m checked"; a course need not be
-  selected. *None* is the course's list. The pick is the list's
-  (`FieldSection`, phone and desktop alike): the top bar's course picker
-  and the peek line's KPI stay the course's, and the canvas keeps the
-  course's highlight (Pending: a setter's controls highlighted on the
+  distance, bearing, tap and toggle, and a line
+  `editor-field-setter-kpi` "Setter n · k/m checked" (the task's count,
+  "Field tasks" below); a course need not be selected. *None* is the
+  course's list. The pick is page state since slice L (`EditorPage`
+  `setterSeq`, read by `pages/editor/useFieldSetters.ts`), because the
+  GPS marks and the Next line work on the list in scope: the picked setter
+  map's, else the course's. The top bar's course picker stays the
+  course's; the peek line's count is the list in scope's (since slice L;
+  before it was the course's); the canvas keeps the course's highlight (Pending: a setter's controls highlighted on the
   map needs the layer request, F7's files). Decided on the user's
   standing instruction (2026-11-07), for review.
-  When controls of the setter map's scope are in no setter map (added
+  When controls of the event are in no setter map (added
   after generation, CRS-002), a read-only warning line
   `editor-field-setter-unassigned` (`data-count`) names them under the
-  picker; adding them is Layout mode's (`course-layout.md` §8).
+  picker; adding them is Layout mode's, in its Maps list (`course-layout.md` §8).
 - **The selection** adds above the site fields of §6.6 (notes there
   unchanged): distance and bearing (`editor-field-selection-distance`),
   the check-off toggle and the nudge pad.
@@ -1984,6 +2057,102 @@ the selection and the undo history (`editorReducer`'s `mode`).
   is the opposite check. The toggle reads `control.list`'s `checkedAt`, so
   it survives a reload. Disabled without `courses.review`. The peek row's
   KPIs count "n/m checked" over the course's controls.
+- **Field tasks** (slice L; the user's ask of 2026-12-11; decision log,
+  `decisions/slice-l.md`). Besides checking sites, the setter puts the
+  controls out in the forest before the race and collects them after it.
+  - **The task** `editor-field-task` (`data-task`): a segmented control
+    **Check · Place · Collect** (`editor-field-task-<check|out|collected>`)
+    at the head of the list's section, beside the setter-map picker. It is
+    kept per browser (`localStorage` `oxygen.editor.fieldTask`, like the
+    placement loupe), not editor state, no undo. **On a venue box** the
+    picker is not shown and the task is Check (`lease.status` `nodeRole`
+    `venue`): the marks table is the cloud's and the box's is empty, so a
+    mark made there would vanish at the next poll; the setters' phones
+    work against the cloud. The row's one toggle
+    (`editor-field-check`, `data-task`), the selection's
+    (`editor-field-selection-check`), the setter line and the counts
+    follow it: *Check* is the check-off above; *Place* is the control's
+    **placed** mark (code and spec: `out`, since "placed" already means
+    "has a map position" here); *Collect* its **collected** mark. The
+    other states show as small signs on the row (`editor-field-row-marks`:
+    ✓ checked, ⚑ placed, ⤓ collected, the words in the title); every row
+    carries `data-checked`, `data-out`, `data-collected`. The course's
+    list (no setter picked) has its own count line `editor-field-list-kpi`
+    ("7/12 placed"); the peek line's count `editor-field-kpi` is the
+    task's over the list in scope, followed while placing or collecting by
+    the next control's code.
+  - **Next** `editor-field-next` (Place, Collect): the first line of the
+    list names the nearest control of the list not done for the task
+    ("Next 34 · 120 m · 245°"; without a fix the first in list order;
+    "All placed" / "All collected" when none is left). A tap selects and
+    centres it. `nextForTask` in `lib/editor/field.ts`.
+  - **The marks** (`fieldMark.*`, `control_field_marks`): one append-only
+    row per write (`id` minted by the device, the op id; `mark` `out` /
+    `collected`; `is_set`; `marked_at` the device's time, clamped by the
+    server to [now − 24 h, now + 1 min]; `marked_by`; `via` `tap` / `gps`;
+    a GPS mark's `fix` { lat, lng, accuracyM, distanceM }). The state per
+    control (`fieldMarkStates`, `@oxygen/shared`): placed is the newest
+    `out` row's value, collected the newest `collected` row's, and a
+    placing newer than the collect shows the control placed and not
+    collected (undoing that placing shows the collect again). The two are
+    otherwise independent: a collect needs no recorded placing (decision
+    log). `fieldMark.list` (`courses.view`) answers the controls with a
+    mark set, by public id; `fieldMark.set { id, controlId, mark, on, at,
+    via, fix? }` (`courses.review`, as a check-off) inserts, a replayed `id`
+    inserting nothing (`ON CONFLICT DO NOTHING`; the same id for another
+    control or mark is `CONFLICT`), and answers the control's state. No
+    token and no conflict, like a check-off. **Cloud-owned and not
+    lease-guarded** (`cloud-ownership.ts` `fieldMark.`), not journaled, not
+    in the checkout snapshot: placing on race morning and collecting after
+    the race happen while the event is usually checked out to a venue box
+    (the user's pick, 2026-12-11). A check-off still is a race write,
+    refused during a lease. In the per-event backup after `controls`. A
+    tap is one write and one undo entry (undo writes the opposite), through
+    the outbox below; the mark list is fetched every 10 s while in Field
+    mode (another setter's marks).
+  - **GPS marks** (`lib/editor/auto-mark.ts` `autoStep`, the page's
+    `useAutoMark`): with Place or Collect picked, `courses.review`, the
+    GPS not paused and the page visible, a control the setter has stood at
+    is marked at once, `via: "gps"`, with a vibration where the browser has
+    one (not iOS Safari) and a short tone (Web Audio, which iOS lets run
+    only after a tap: made by the tap that picks the task and made or
+    resumed by any tap in Field mode while placing or collecting, so a
+    reload or a screen that was off needs one tap) — the user's pick,
+    2026-12-11; undo is the toggle
+    or Undo. The rules, first guesses for the forest test (row L-field):
+    a fix counts only with accuracy ±20 m or better and at most 10 s old
+    (else the fix line says "GPS too weak to mark (±n m)",
+    `data-auto="weak"`); the control is within R = clamp(accuracy, 10 m,
+    20 m) in unrounded ground metres, at a reported speed of at most
+    2.5 m/s; three such fixes in a row spanning at least 5 s; a fix between
+    R and R + 10 m keeps the count, farther starts over. Only the list in
+    scope, controls only (start and finish by hand); two controls within R
+    mark nothing; a control already done is never touched and GPS never
+    un-marks. A control un-marked while the setter stands at it (an undone
+    GPS mark) is not marked again until a fix good enough to count has
+    been more than 30 m from it. A fix too old to count says "Waiting for
+    a fresh GPS fix to mark" instead of the accuracy line.
+  - **The GPS while placing or collecting** (row L3). Field mode's watch is
+    *resilient* (`lib/geo-watch.ts`): a timeout or a lost position starts
+    it again after 2 s instead of ending it (a denial still ends it; the
+    viewer's locate button keeps the plain watch); while the page is hidden
+    the browser delivers nothing, so the fix line says "GPS paused while
+    the screen was off" (`data-state="paused"`) until a fix taken after the
+    page came back arrives, and the watch is started afresh when it is
+    shown. The fix carries the device's `timestamp` and `speed`. With Place
+    or Collect picked the page holds a **screen wake lock**
+    (`lib/wake-lock.ts`, `useWakeLock`; "· screen kept on", `data-screen`),
+    asked for again when the page is shown (the browser drops it when
+    hidden or on low battery). A web page gets no GPS in the background;
+    a native wrapper with background location is a later step
+    (`decisions/slice-l.md`).
+  - **Controls page** (row L5): a column *Placed* (`control-field-state`,
+    `data-state` `out` / `collected` / empty; collected wins) and the
+    filter `placed:yes` (placed, not collected: still in the forest),
+    `placed:collected`, `placed:no`. The unit column that was called
+    *Checked* (the SI unit's programming time, `control_units.checked_at`)
+    is called *Programmed*, so the two meanings of "checked" no longer
+    meet; its filter key stays `checked:`.
 - **Nudge pad** (08 §5.5 "Precision"; `editor-nudge-pad`): arrows
   `editor-nudge-<up|down|left|right>-<mm|m>` move the selected site by
   0.1 mm on paper, or — the unit button `editor-nudge-unit` — by 1 m on the
@@ -1999,8 +2168,8 @@ the selection and the undo history (`editorReducer`'s `mode`).
   phone's `+` (§10) is the field's way to create.
 - **Offline** (row D9c; 08 §5.5 "Offline", §12 "Field-mode conflicts";
   decision log, D9 and D9c). Field mode's moves — a long-press drag, a
-  nudge, the pad's numeric fields — and its check-offs, with their undo /
-  redo, go through the device's **outbox** (`lib/offline/control-outbox.ts`,
+  nudge, the pad's numeric fields — its check-offs and its field marks
+  (slice L), with their undo / redo, go through the device's **outbox** (`lib/offline/control-outbox.ts`,
   the page's `useFieldOutbox`). The map keeps drawing from the cached
   document (B4, `map-storage.md` §7.1).
   - **When a write queues.** Offline (`navigator.onLine` false), while
@@ -2016,6 +2185,25 @@ the selection and the undo history (`editorReducer`'s `mode`).
     timing journal's `events` outbox and `events.push` are not used
     (decision log, D9c: they carry last-writer-wins upserts without the
     version token).
+  - **Field marks** (row L2b): one entry per control and mark (`kind:
+    "mark"`), coalesced like a check-off (toggled back before it is sent:
+    dropped); the entry keeps the op id the server keys its row by, so a
+    write that landed before its answer was lost inserts nothing on
+    replay (a direct send whose answer was lost is queued under the id it
+    was sent with), and a value merged into an entry in flight goes out
+    after it under a new op id. An entry that was sent with no answer
+    (`tried`: the lost answer, or a drain attempt that got none) may have
+    landed, so a toggle back is not a drop: the newer value goes out under
+    a new op id. A refusal of an online tap puts back that control's row
+    only, over whatever the cache holds by then. Shown at once over `fieldMark.list` (`overlayMarks`;
+    online too, before the answer). A refusal is *failed* (Retry /
+    Discard); marks never conflict. No Dexie version change (the table's
+    index is unchanged). An entry of a kind this release does not know (a
+    newer release wrote it) is left pending, untouched, and not counted
+    (no notice, no retry for it). The other way round, a tab still on a
+    release before slice L would send a mark entry as a check-off, be
+    refused and keep it *failed* (Discard drops it): accepted, since the
+    service worker moves open tabs to the new release (decision log).
   - **One move and one check entry per control.** A second move of a
     control merges into its entry: the first `from` and token are kept,
     the newest position taken. A move back to where the entry started,
@@ -2403,17 +2591,18 @@ carries `labels` — site id → number — exactly when
 and `courseLayerRequest` turns it into `viewOptions.labels`); `withCourseOverride`
 replaces the overlay of the course's name (its `labels` too) and adds the branches
 highlighted. The description sheet and the multi-course leg labels leave
-the tinted branches out. **Class view and Layout mode draw a root as one
+the tinted branches out. **Layout mode draws a root as one
 variant** (F8), as it prints: `sheetVariant` — the remembered key while
 the structure has it, else the first — is passed to
-`courseMap.resolveSheet { seq | classSeq, variantKey }` (block,
+`courseMap.resolveSheet { seq, variantKey }` (block,
 `{variant}`, the shared window; `course-layout.md` §1) and drawn as the
 variant's path (`courseOverride`, also on Layout mode's viewer props).
 There Variant ▾ (`editor-view-variant`, showing the drawn key) changes
 only the key — the view and mode are kept (the `variant` action sets
-`variantKey` alone in Class view or Layout mode); *All variations* is
-Course mode's and hidden in Layout mode. Variant view entered in Course
-mode stays Variant view in Layout mode. Export ▾'s variant entries
+`variantKey` alone in Layout mode); *All variations* is
+Course mode's and hidden in Layout mode. Layout mode has no view (K1,
+`course-layout.md` §2): entering it from Variant view leaves the view
+at Course and keeps the variant key, so the same variant is drawn. Export ▾'s variant entries
 follow the shown key (`course-layout.md` §7). Decided on the user's
 standing instruction (2026-11-07), for review: the first key by default
 (the canvas always shows something that prints).
@@ -3503,10 +3692,10 @@ whose poll ran meanwhile simply does not conflict (decision log, D10).
 | unit (shared) | `packages/shared/src/render/__tests__/hit-test.test.ts` | §5: topmost first, stroke reach = half width + tolerance, even-odd fills, closed-stroke interior on request, glyph discs, text glyph boxes, object filter, distance |
 | unit (web) | `packages/web/src/map-gl/__tests__/worker-course.test.ts`, `engine.test.ts` | the course reply's hit index (local ids, refs `site` / `leg` / `number`, a site found at its centre; null on clear) and its way to the host |
 | unit (web) | `packages/web/src/lib/editor/__tests__/hit.test.ts` | §5 (D12) |
-| unit (web) | `lib/editor/__tests__/url.test.ts` | §1 "URL" (F31): every writable state round-trips through `editorSearchFor` → `parseEditorUrl`; defaults omitted (no course, Course mode, Course view; Class view's and Layout's first variant); the fixed order; a phone writes `mode=course`, `mode=field` is always written; `control` read and never written; foreign params kept; every invalid case dropped and named (non-integer, zero, negative, leading-zero and over-long ids, an unknown mode or view, `class` without Class view and the reverse, Variant view without its key, a key where nothing draws one, `sheet` / `template` outside Layout, both at once); the cleaned URL after a bad inbound; `checkInbound` takes a cached hit, waits on a miss while a fetch is in flight, rejects one only after a fetch since mount or an error, and `fetchIfIdle` fetches once. `field.test.ts` "initial mode": the URL's mode wins on both devices, `layout` on a phone is Field |
+| unit (web) | `lib/editor/__tests__/url.test.ts` | §1 "URL" (F31): every writable state round-trips through `editorSearchFor` → `parseEditorUrl`; defaults omitted (no course, Course mode, Course view; Layout's first variant); the fixed order; a phone writes `mode=course`, `mode=field` is always written; `control` read and never written; foreign params kept; every invalid case dropped and named (non-integer, zero, negative, leading-zero and over-long ids, an unknown mode or view, an old Class view link (`view=class`, `class`, its variant: all dropped, K14), Variant view without its key, a key where nothing draws one, `sheet` outside Layout, `template` anywhere (K7a: an old template link opens Layout's default, and `mode=layout&view=all&template=` the all-controls map)); the cleaned URL after a bad inbound; `checkInbound` takes a cached hit, waits on a miss while a fetch is in flight, rejects one only after a fetch since mount or an error, and `fetchIfIdle` fetches once. `field.test.ts` "initial mode": the URL's mode wins on both devices, `layout` on a phone is Field |
 | unit (web) | `lib/editor/__tests__/conflict.test.ts`, `write-client.test.ts` | §3: rebase vs moved vs refresh, unknown base, structure never merged; tokens sent and advanced, one re-send, `EditorConflict`, code re-keying, delete seeding |
 | unit (web) | `lib/editor/__tests__/write-client.test.ts` (own chain, `since`, `guarded`, field rule and bridges, `writeRow`, patch order), `write-gate.test.ts`, `undo-guard.test.ts`, `lib/__tests__/undo-stack.test.ts` (serialised steps, the gate as lock), `lib/__tests__/map-document-cache.test.ts` (older patch delivery), `lib/__tests__/control-outbox.test.ts` (`active`) | §3 "Undo after another editor's change" (D6), "Write gate", "A notice stays until it is answered", "One event per editor" (package 24) |
-| integration | `packages/api/src/__tests__/integration/course-structure.test.ts` (`control.update` answers re-mirrored courses), `integration/course-maps.test.ts` (`applyToCourses` answers sheets) | §3 own tokens of other procedures |
+| integration | `packages/api/src/__tests__/integration/course-structure.test.ts` (`control.update` answers re-mirrored courses) | §3 own tokens of other procedures |
 | E2E | `e2e/course-presence.spec.ts` "an undo after another context changed the course is skipped" (D6, CRS-065), "two structure edits inside one round trip both land" (CRS-018) | §3 |
 | unit (web) | `lib/editor/__tests__/structure-edit.test.ts`, `sequence.test.ts`, `state.test.ts` | §4: sequence positions, insert / append / remove / move / role, legs dropped on a new predecessor; display sequence, explicit structure, leg → insert position; §3 Escape cascade, hide-others, modes |
 | unit (web) | `pages/editor/__tests__/action-bar.test.ts` | §4, §6.7, §6.8 (F16, F14) |
@@ -3524,7 +3713,7 @@ whose poll ran meanwhile simply does not conflict (decision log, D10).
 | E2E | `e2e/course-editor-legs.spec.ts` "F3: legs — styles, bends, corridors" (`chromium`), "F3 on a phone" (`mobile`) | §6.7, §5, §10 "Loupe", §3 (F22, F25, F14, F3, F19, F16, F21, F24, F30) |
 | E2E | `e2e/course-editor-legs.spec.ts` "F23: bend drags on a tablet" (`chromium`, `hasTouch` + `isMobile` at 1024 × 768; skipped on `mobile`) | §6.7 "Tablet", §10 |
 | E2E | `e2e/course-editor-placing.spec.ts` "F27: the placement loupe toggle" (`chromium`) | §10 "Loupe" (F27, F24) |
-| E2E | `e2e/editor-top-bar.spec.ts` "F29: the top bar fits one row at 1840 × 1090 and collapses by the row's width" (`chromium`) | §2 "Top bar" (F29, F28) |
+| E2E | `e2e/editor-top-bar.spec.ts` "F29: the top bar fits one row at 1840 × 1090 and collapses by the row's width" (`chromium`) | §2 "Top bar" (F29, F28); Layout's row (K1: the Maps toggle and the map's name) on one line in each band |
 | E2E | `e2e/course-editor.spec.ts` "Course editor (new, GL canvas)" (`chromium`) | §1 (F4, F5) |
 | E2E | `e2e/course-editor.spec.ts` "Course mode (§4)" (`chromium`) | delete cascade: a control on two courses is deleted from the action bar — the site goes, both structures lose it (the open one's rows, the other through `course.list`), `Ctrl+Z` restores the site and both visits; *Remove from course* drops one visit and keeps the site; inline code edit in the sequence (`editor-seq-code` → 997: the row's `data-control-id` and the site follow, `Ctrl+Z` back; a duplicate code → `editor-error` "already exists"); free order (`editor-order-mode`): the hint, no reorder arrows, the layer draws no legs and labels the circles with their codes, a number drag still writes `course.setControlLabelOffset`; a number drag (the shared hit-test's `number` target): the `course-label` moves, persists over a reload, *Reset label* puts the automatic place back, undo the dragged one; clone (`editor-clone-*`, "A (copy)" prefilled, same rows) and no `editor-toggle-first-start` / `-last-finish` even with a legacy-flag course in the event |
 | E2E | `e2e/course-editor.spec.ts` "Course mode descriptions (§4)" (`chromium`) | the description editor: Escape closes only the dialog (the control stays selected), column C which-of-similar with written titles (`desc-opt-label-0.1N`), a boulder and dimensions with the live preview (`desc-dim-input` → `desc-preview`), saved, reloaded, the summary; *Clear* + save stores none, `Ctrl+Z` writes the saved description back (the control's own description written back after); a control placed on the map is described from the base map (no suggestion offered, a pressed option in `desc-editor`), after a move it stays selected with its action bar and at most one suggestion; the description sheet: "All controls" with every control until a course is picked, then course E's card (event name, course name, the finish row's measured metres, the thick rules); description instructions (E3b): the collapsed block's summary, the finish variant 14.1 (one `course.update`; the sheet's finish row changes, `course.list` has it), a special row with 60 m (a wide row with "60 m"), anchored after a control by its punch code — `courseMap.resolveSheet`'s block has the special after that control and the 14.1 finish —, `Ctrl+Z` puts it after the start again, all persisted over a reload |
@@ -3555,7 +3744,7 @@ whose poll ran meanwhile simply does not conflict (decision log, D10).
 | unit | `lib/editor/__tests__/clipboard.test.ts`, `lib/editor/__tests__/write-client.test.ts` (`createObjects`) | §7 "Duplicate, copy, cut, paste" |
 | unit / E2E | `lib/editor/__tests__/style-fields.test.ts`, `clipboard.test.ts`; `e2e/course-editor-tools.spec.ts` (the J7 test) | J15 "Cut out graphics below": on writes `knockout: true`, off removes the key; duplicate, copy, both pastes and storage keep it; in the browser the checkbox writes and clears `props.knockout` |
 | unit / E2E | `style-fields.test.ts` (J22's `stylePatch`; J21's checkbox is E2E only); `e2e/course-editor-tools.spec.ts` "J21: a filter region keeps clear of cut-outs", "J22: a white-out keeps clear of cut-outs" | J21: the filter region's checkbox writes and removes `exceptCutouts`; the path under a transparent knockout hatch shows inside it and is cut beside it; moved, the hole follows. J22: the white-out's checkbox writes and removes the key; the map shows through the hatch's hole |
-| unit / E2E | `lib/editor/__tests__/frame-fit.test.ts`; `e2e/course-editor-tools.spec.ts` "J23: fit an image to the map frame" | J23: the box is the window and the turned box the frame through `pageToMap` (untilted, −6.37°, +12°; a turn under 0.05° is none); crop, flips and the rest kept, a 0 rotation's key removed; fitted already writes nothing; `defaultSheetFor` (view All, a course, Class view, none). In the browser (view All, the test map untilted, so the tilted case is unit-only): one write, the frame's ratio (when the test made the sheet), a second click writes nothing, Ctrl+Z restores the box; the box's position is held by the unit test only |
+| unit / E2E | `lib/editor/__tests__/frame-fit.test.ts`; `e2e/course-editor-tools.spec.ts` "J23: fit an image to the map frame" | J23: the box is the window and the turned box the frame through `pageToMap` (untilted, −6.37°, +12°; a turn under 0.05° is none); crop, flips and the rest kept, a 0 rotation's key removed; fitted already writes nothing; `defaultSheetFor` (view All, a course, never an old class row, none). In the browser (view All, the test map untilted, so the tilted case is unit-only): one write, the frame's ratio (when the test made the sheet), a second click writes nothing, Ctrl+Z restores the box; the box's position is held by the unit test only |
 | unit | `lib/editor/__tests__/state.test.ts` (J16), `pages/editor/__tests__/bindings.test.ts` "object multi-selection (J16…)", `lib/editor/__tests__/write-client.test.ts` (`updateObjects`, `deleteObjects`), `lib/editor/__tests__/style-fields.test.ts` (`propsDiff`, J18) | §7 "Multi-selection" (J18) |
 | unit | `lib/editor/__tests__/multi-scope.test.ts` | §7 "Multi-selection", scope |
 | E2E | `e2e/course-editor-tools.spec.ts` "J16: object multi-selection" (`chromium`; scope boxes included) | §7 "Multi-selection" |
@@ -3614,11 +3803,19 @@ whose poll ran meanwhile simply does not conflict (decision log, D10).
 | unit (web) | `pages/editor/__tests__/map-tracks-edit.test.ts`, `map-tracks-tool.test.ts`, `map-tracks-average.test.ts`; the G27 cases of `map-tracks-model.test.ts`, `map-tracks-decimate.test.ts`, `map-tracks-convert.test.ts` | §13 "Split tool" (G32), "GPS tracks: editing" (`map-gps-tracks.md` §5.2, §7) |
 | unit (web) | `lib/editor/__tests__/snap.test.ts` (G28 cases), `pages/editor/__tests__/map-tracks-snap.test.ts`; the G28 cases of `map-tracks-convert.test.ts`, `map-shape-ops.test.ts` | §13 "GPS tracks: junctions", §6.7, §7 |
 | E2E | `e2e/map-gps-tracks.spec.ts` (`chromium`) | §13 "GPS tracks" (G26, G28, G27, G30, G31) |
-| E2E | `e2e/editor-url.spec.ts` (`chromium`) | §1 "URL" (F31) |
+| E2E | `e2e/editor-url.spec.ts` (`chromium`) | §1 "URL" (F31; K1: Layout has no view — no `view=` there, a `sheet=` of another course wins, `mode=layout&view=all` opens *All controls*) |
 | E2E | `e2e/editor-space.spec.ts` (`chromium`) | §2 "The editor fills the window" (F28) |
 | unit (web) | `lib/__tests__/course-overlay-ids.test.ts` | §6.1 (P5) |
 | E2E | `e2e/course-editor-placing.spec.ts` "P5: the pending leg from a just-placed start" (`chromium`) | §6.1 (P5) |
 | E2E | `e2e/field-mode.spec.ts` (`mobile` project: Pixel 7, `vector`) | §9 (incl. "Offline", D9c; F10), §10 (incl. "Loupe", F27) |
+| unit (shared) | `packages/shared/src/__tests__/field-marks.test.ts` | §9 "Field tasks" (row L1): the newest row wins, a tie to the later row, a placing newer than the collect hides it, the two marks otherwise independent, unset controls left out |
+| integration | `packages/api/src/__tests__/integration/field-marks.test.ts` | §9 "Field tasks" (L1): set / list by public id and code, a replayed id writes nothing, the same id elsewhere is `CONFLICT`, `at` clamped, `fix` kept, a removed control left out, the event's delete cascades, access (`courses.view` / `courses.review`), allowed under a venue lease while `control.check` is refused, not in the checkout snapshot, no journal row |
+| integration | `backup-restore-roundtrip.test.ts` | `control_field_marks` in the per-event backup |
+| unit (web) | `lib/editor/__tests__/field.test.ts` (tasks), `auto-mark.test.ts` | §9 "Field tasks", "GPS marks" (L2a, L4): `markedFor`, `taskCount`, `nextForTask`; the accuracy, age, radius, speed, three-fixes-over-5 s, hysteresis, two-candidates, start / finish, done and re-arm rules |
+| unit (web) | `lib/__tests__/geo-watch.test.ts`, `wake-lock.test.ts` | §9 "The GPS while placing or collecting" (L3): restart after a timeout or a lost position, a denial ends it, paused while hidden, older fixes ignored; the wake lock asked again when shown, released when off |
+| unit (web) | `lib/__tests__/control-outbox.test.ts` (marks) | §9 "Offline", field marks (L2b): queued per control and mark, the newest kept with its op id, the overlay, the drain's `setFieldMark`, an unknown kind left pending |
+| E2E | `e2e/field-mode.spec.ts` "Field tasks: Place and Collect" (`chromium`, desktop) | §9 "Field tasks" (L2a–L4): the task picker, a tap marks and undo un-marks, the KPI and Next; a faked GPS standing at a control marks it once, undo leaves it un-marked; a setter map's list counts its controls ("Setter 1 · k/n placed") and a refused tap is taken back; offline marks wait and are sent |
+| unit (web), E2E | `lib/structured-search/__tests__/new-anchors.test.ts` "placed"; `e2e/controls.spec.ts` "shows what is placed…" | §9 "Controls page" (L5): the column, the `placed:` filter, *Programmed* |
 | unit (web) | `lib/editor/__tests__/setter-maps.test.ts` "a setter's Field rows" | §9 (F10): the sheet's order, start / finish as such, other kinds as controls, unknown ids left out, distance / bearing / checked through `fieldRows` |
 | unit, integration, E2E | `course-layout.md` "Tests" | Layout mode |
 | unit (web) | `pages/editor/__tests__/placement.test.ts` "X: the map exchange tool", `rail.test.ts` "railKeyOf", `lib/editor/__tests__/sequence.test.ts` "part headings" | §6.9 |
@@ -3630,6 +3827,26 @@ whose poll ran meanwhile simply does not conflict (decision log, D10).
 
 ## Pending in this chapter
 
+- **Field tasks, slice L** (§9 "Field tasks"): the GPS rule's numbers
+  are first guesses until the forest test (row L-field); the map draws no
+  per-state marker for placed or collected controls (the list and the
+  Controls page show them); the check-off still lives on `controls`
+  (`control.check`, a race write) and not in the marks table; GPS in the
+  background needs a native app (a web page gets none while the screen
+  is off). None of these is planned yet.
+
+- **A fitted view follows the canvas in every mode** (K3,
+  `course-layout.md` §1 "A fitted page follows the canvas"): a view
+  still on a `viewRequest.bounds` fit (Layout's page,
+  Map mode's `F`) is fitted again when the canvas changes size, also
+  after a mode switch. A panned or zoomed view is never replaced.
+  Recorded here as the viewer's rule; nothing is pending on it.
+
+- **Docked panels outside Layout mode** (K3): Layout mode's rail and
+  inspector are docked beside the canvas (`course-layout.md` §2); in
+  Course, Field and Map mode they still float in the in-map strip, over
+  the map. Not planned in slice K.
+
 - **Fit to the map frame on a course with several sheets** (J23): the
   action fits the view's default sheet (`defaultSheetFor`); a sheet picker
   beside the button, or the sheet last opened in Layout mode, is not built.
@@ -3639,15 +3856,19 @@ whose poll ran meanwhile simply does not conflict (decision log, D10).
   `control.check`) links from the book's token, so a change elsewhere the
   client's poll has not seen yet is bridged as its own, and a course row
   of such a write is guarded by the pre-check only; tokens on those
-  procedures are the follow-up. Two ordinary gestures running at once
+  procedures are the follow-up. The other parts a template load writes
+  (`layout.loadTemplate`, which takes the named map's token only) are
+  the same edge, narrowed to the round trip between the list read
+  before the send and the server's lock; on a venue box that read is
+  the box's mirror, so the edge is as wide as the mirror is behind
+  (course-layout.md §9 and its Pending). Two ordinary gestures running at once
   collect each other's rows (only ever rows this client wrote too). An
   entry of several rows is checked all at once, but a refusal by the
   server after the first row was written leaves the rows before it
   written. The created-control check reads the last polled course list.
   Map mode's patch ops have no D6 rule (per-op last-writer-wins, §13), nor
   do Field mode's queued entries (a move elsewhere on replay is still
-  Keep mine / Keep theirs). Layout's class overrides (`setClassOverride`)
-  answer no sheet tokens: a class sheet's undo after one is skipped.
+  Keep mine / Keep theirs).
   The redo of a bulk delete deletes again and cascades out of courses
   another editor added the control to since (the created-control check
   covers only the undo of a creation). The Field-mode outbox drain does
@@ -3678,7 +3899,7 @@ whose poll ran meanwhile simply does not conflict (decision log, D10).
   client's writes).
 - **Still on the page's event** (§3 "One event per editor"): reads (the
   query cache is not keyed per event, MC-04), and the Layout key,
-  setter, class-override, club-template and sheet-creation sections, the
+  setter (the Maps list's group since K11), class-override, club-template and sheet-creation sections, the
   export menu, leg routes, climb refresh, overprint cuts and the contour
   interval, which write through the URL-bound client: one sent as the
   page changes event can reach the new event (the page key makes it
@@ -3741,8 +3962,8 @@ whose poll ran meanwhile simply does not conflict (decision log, D10).
   setter's group highlighted goes through the layer request (F7's files).
 - **Variations, beyond F7** (§12): Variant ▾ and All variations are the
   desktop top bar's — the phone's overflow menu offers neither (its block
-  switches the alternative shown); without Variant ▾ there, Class view
-  and Layout mode of a root draw its first variant. Rows move between alternatives by a drop on
+  switches the alternative shown); without Variant ▾ there,
+  Layout mode of a root draws its first variant. Rows move between alternatives by a drop on
   a tab (to the end); a drop at a position inside another alternative is
   ↑ / ↓ after it. A course ending `… group, finish` takes an armed `K`
   with nothing selected and no activated alternative into the group (its
@@ -3921,7 +4142,7 @@ whose poll ran meanwhile simply does not conflict (decision log, D10).
   placing tool armed keeps the chain's insertion point, so the page still
   computes a provisional visit the layer does not draw (no highlighted
   course). P4 draws the ghost circle there (`provisionalDrawn` is gated on
-  Course / Class view at the binding); re-arming the chain on a view
+  Course view at the binding); re-arming the chain on a view
   switch would make the visit itself correct (pre-existing since D5a).
   When the viewer has fallen back to no course layer (`CourseStackError`,
   the banner says so) the page still reports the visit drawn, so the

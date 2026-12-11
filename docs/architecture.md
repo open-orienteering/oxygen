@@ -24,7 +24,7 @@ Oxygen is a modern web application for managing orienteering competitions. It co
 |  |  event        runner  draw     testLab         |  |
 |  |  cardReadout  course  class    eventor         |  |
 |  |  liveresults  club    race     control         |  |
-|  |  onlineInput  tracks  events  mapTemplate      |  |
+|  |  onlineInput  tracks  events  layout           |  |
 |  |  courseMap                                      |  |
 |  +------------------------+-----------------------+  |
 |                           | Prisma ORM               |
@@ -41,6 +41,7 @@ Oxygen is a modern web application for managing orienteering competitions. It co
 |    map_documents, map_previews, club_maps,           |
 |    club_map_versions, map_import_jobs, map_uploads,  |
 |    map_templates, course_maps, club_map_templates,   |
+|    club_page_templates, page_objects,                |
 |    tracks, routes, users                             |
 |                                                      |
 |  global directories (schema `oxygen`):               |

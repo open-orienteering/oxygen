@@ -9,7 +9,7 @@
  * "Dynamic bucket").
  */
 
-import { course } from "@oxygen/shared";
+import { course, type EventOverprint } from "@oxygen/shared";
 import type { CourseLayerRequest, PageLayerRequest } from "../map-gl/worker";
 
 type Pt = { x: number; y: number };
@@ -94,6 +94,12 @@ export interface CourseRequestInput {
    */
   autoCuts?: boolean;
   /**
+   * The event's overprint sizes (`course.getOverprint`, K13; docs/course-layout.md §10): multipliers of the IOF
+   * dimensions, the layer's `appearance` in every view but Layout mode's sheet, whose `layout.appearance` is the
+   * server's answer for that map (its own sizes, or these). Absent or `{}` = the IOF sizes, and no key.
+   */
+  overprint?: EventOverprint;
+  /**
    * Setter marks (course-layer.md §10.3): the editor's Course and All-controls views draw the
    * map-issue points (702) and every crossing point; every other view only the crossings its legs run through.
    */
@@ -112,8 +118,33 @@ export interface LayoutRequest {
   appearance: course.CourseAppearance;
   /** The sheet's part of a course split by map exchanges (`course_maps.section_index`, course-layer.md §11). */
   section?: number;
-  /** The sheet's `overrides.controlNames` (setter sheets only, docs/course-layout.md §8). */
+  /** A setter sheet's Show names (docs/course-layout.md §8). */
   controlNames?: boolean;
+  /**
+   * The moved numbers of a sheet that prints no course (K12, docs/course-layout.md §8 "Moved numbers"): by control
+   * id, the number's centre relative to the control in map mm. Read only with `sites` `"all"` or a group; the
+   * entries of the drawn sites go on the view options, as `resolveSheet` builds the printed sheet.
+   */
+  labelOffsets?: Readonly<Record<string, { dx: number; dy: number }>>;
+  /**
+   * What the sheet prints of the event's controls (K2, docs/course-layout.md §1): a sheet that prints no course
+   * draws its own group, whatever course the editor has selected — `"all"` (the all-controls sheet) or the group's
+   * control ids (a setter sheet; `resolveSheet`'s `sheet.setter.controls`) — by kind, labelled by code, with no
+   * structure, as `resolveSheet` builds it. `"course"`: a sheet of a course draws that course only (no other
+   * course's start or finish). Absent (no sheet): the view's own rule.
+   */
+  sites?: "all" | "course" | readonly string[];
+}
+
+/**
+ * The membership test of a sheet's group (`LayoutRequest.sites` as a list); null when the sheet has none (every
+ * control, or the course's).
+ */
+export function layoutSiteFilter(layout: LayoutRequest | null | undefined): ((id: string) => boolean) | null {
+  const sites = layout?.sites;
+  if (sites === undefined || typeof sites === "string") return null;
+  const set = new Set(sites);
+  return (id) => set.has(id);
 }
 
 /**
@@ -230,15 +261,19 @@ export function sheetExchanges(
 export function courseLayerRequest(input: CourseRequestInput): CourseLayerRequest {
   const sites: course.CourseSite[] = [];
   const codeOf = new Map<string, string>();
+  // K2: a sheet that prints no course is drawn from its own group — the top-bar course's filters (`visible`,
+  // `exclude`), its structure, its numbers and its scoped course objects have no say.
+  const group = input.layout?.sites === "all" || typeof input.layout?.sites === "object";
+  const inGroup = layoutSiteFilter(input.layout);
   for (const c of input.controls) {
     codeOf.set(c.id, c.code);
-    if (c.visible === false || input.exclude?.has(c.id)) continue;
+    if (group ? inGroup !== null && !inGroup(c.id) : c.visible === false || input.exclude?.has(c.id)) continue;
     const p = input.positions.get(c.id);
     if (!p || (p.x === 0 && p.y === 0)) continue;
     const kind = c.exchange && c.type === "Control" ? "map_exchange" : KIND[c.type];
     sites.push({ id: c.id, code: c.code, ...(c.name ? { name: c.name } : {}), kind, x: p.x, y: p.y, ...(c.circleGaps?.length ? { circleGaps: c.circleGaps } : {}) });
   }
-  const highlighted = input.courses.filter((c) => c.highlight || c.name === input.highlightCourseName);
+  const highlighted = group ? [] : input.courses.filter((c) => c.highlight || c.name === input.highlightCourseName);
   const pv = highlighted.length === 1 ? input.provisional ?? null : null;
   if (pv && provisionalDrawn(pv)) sites.push({ id: PROVISIONAL_SITE_ID, code: pv.code ?? "", kind: pv.role, x: pv.pt.x, y: pv.pt.y });
   const drawn = new Set(sites.map((s) => s.id));
@@ -276,26 +311,35 @@ export function courseLayerRequest(input: CourseRequestInput): CourseLayerReques
   }
 
   const onCourse = new Set(structures.flatMap((s) => s.items.map((i) => i.siteId)).filter((id) => drawn.has(id)));
-  const allControls = sites.some((s) => !onCourse.has(s.id) && !isMark(s));
+  // A group prints with `allControls` (resolveSheet); a course's sheet never does (another course's start or finish is not on it).
+  const allControls = group || (input.layout?.sites !== "course" && sites.some((s) => !onCourse.has(s.id) && !isMark(s)));
   // F15: the All-variations spine's numbers (no other draw carries labels).
   const labelled = highlighted.filter((c) => c.labels);
   const pvLabel = pv && provisionalDrawn(pv) && pv.label ? { [PROVISIONAL_SITE_ID]: pv.label } : null;
   const labels = labelled.length > 0 || pvLabel ? Object.assign({}, ...labelled.map((c) => c.labels), pvLabel ?? {}) as Record<string, string> : undefined;
   const sequence = input.sequenceLabels && !!single && (single.orderMode ?? "ordered") === "ordered";
+  // A course's sheet prints the course's own sites (and the marks its legs may run through), nothing else.
+  const drawnSites = input.layout?.sites === "course" ? sites.filter((s) => onCourse.has(s.id) || isMark(s)) : sites;
+  // K12: a sheet that prints no course draws its own moved numbers, those of the sites it draws.
+  const record = group ? input.layout?.labelOffsets : undefined;
+  const kept = record ? drawnSites.flatMap((s) => (record[s.id] ? [[s.id, record[s.id]] as const] : [])) : [];
+  const moved = kept.length ? Object.fromEntries(kept) : null;
   return {
     structure: structures.length === 0 ? null : structures,
-    sites,
+    sites: drawnSites,
     // The layer reads the body and the id; scope, z, token and resolved courses stay with the list.
-    objects: (input.courseObjects ?? []).map(({ scope: _s, z: _z, version: _v, inCourses: _c, ...o }) => o as course.CourseLayerObject),
-    appearance: input.layout?.appearance ?? {},
+    objects: (input.courseObjects ?? []).filter((o) => !group || o.inCourses === null).map(({ scope: _s, z: _z, version: _v, inCourses: _c, ...o }) => o as course.CourseLayerObject),
+    appearance: input.layout?.appearance ?? { ...input.overprint },
     viewOptions: {
       labelMode: sequence ? "sequence" : "code",
       ...(allControls ? { allControls: true } : {}),
-      ...(input.setterMarks ? { setterMarks: true } : {}),
+      // A course's sheet never has setter marks, also when its course is not among the drawn ones.
+      ...((input.setterMarks && input.layout?.sites !== "course") || group ? { setterMarks: true } : {}),
       // §12.7: a tinted course is the editor's All-variations view, never print.
       ...(highlighted.some((c) => c.tint) ? { allVariations: true } : {}),
       ...(labels ? { labels } : {}),
       ...(input.layout?.controlNames ? { controlNames: true } : {}),
+      ...(moved ? { labelOffsets: moved } : {}),
       ...(input.autoCuts === false ? { autoCuts: false } : {}),
       ...(input.layout
         ? {

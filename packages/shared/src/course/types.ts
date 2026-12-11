@@ -147,6 +147,14 @@ export interface CourseViewOptions {
    */
   controlNames?: boolean;
   /**
+   * Manual number positions by site id for a view without a single course
+   * (K12, course-layer.md §3.5): the number's centre relative to the site,
+   * map mm, y up. An all-controls or setter sheet's own
+   * (`course_maps.props.labelOffsets`, docs/course-layout.md §8). Never read
+   * with exactly one structure, whose offsets are its own.
+   */
+  labelOffsets?: Readonly<Record<string, { dx: number; dy: number }>>;
+  /**
    * The event's automatic cuts (`Event.autoOverprintCuts`, course-layer.md
    * §3.4). `false`: no automatic circle slits or leg gaps whatever
    * `cutFeatures` holds; stored `circleGaps` / leg `gaps` still apply.

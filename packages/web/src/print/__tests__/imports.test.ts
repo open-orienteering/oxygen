@@ -35,7 +35,7 @@ describe("the print module's imports", () => {
 
 describe("mapsPdfTarget", () => {
   it("is [nameId, query] for every map entry of Export ▾ and null for the offline action, descriptions, IOF XML and Purple Pen", () => {
-    const entries = exportEntries({ nameId: "ev 1", courseSeq: 3, classSeq: 4, sheetSeq: 5, canEdit: true, variants: [{ key: "AB", runnerCount: 2 }], variantKey: "AB" });
+    const entries = exportEntries({ nameId: "ev 1", courseSeq: 3, classes: [{ seq: 4, name: "H21" }], sheetSeq: 5, canEdit: true, variants: [{ key: "AB", runnerCount: 2 }], variantKey: "AB" });
     const targets = Object.fromEntries(entries.map((e) => [e.id, mapsPdfTarget(e.url)]));
     expect(targets).toEqual({
       sheet: ["ev 1", "?maps=5"],

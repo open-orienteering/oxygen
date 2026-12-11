@@ -3,7 +3,9 @@
  * §7.2, slice G answer 4).
  *
  * The box prints from its own copy, so the `graphics` rows the event's
- * templates, sheets and course objects draw travel with the checkout:
+ * templates, sheets (their `objects` and their own `layout`, K4b), shared
+ * page objects (`page_objects`, K5b) and course objects draw travel with
+ * the checkout:
  * every graphic of the event, and the club graphics (`event_id` NULL) one
  * of those rows references. JSON references them by number (`graphicId`),
  * so each row keeps the cloud's `id`. The snapshot carries the rows
@@ -61,24 +63,41 @@ function positiveInt(v: unknown): number | null {
 
 /**
  * Sorted, distinct graphic ids the layout rows reference: `graphicId` of
- * image objects in templates' and sheets' `objects`, and `props.graphicId`
- * of course objects. Malformed JSON contributes nothing.
+ * image objects in templates' and sheets' `objects` and in a sheet's own
+ * layout (`course_maps.layout.objects`, K4b), of a shared page object
+ * (`page_objects.object`, K5b), and `props.graphicId` of course objects. A union over every column that can name a graphic,
+ * whatever the row's form: a flat row's template and frozen `objects`
+ * still count, since an older image prints them (docs/map-storage.md
+ * §7.2 "Graphics"). Malformed JSON contributes nothing.
  */
 export function referencedGraphicIds(rows: {
   templateObjects: readonly unknown[];
   sheetObjects: readonly unknown[];
+  /** The rows' `layout` values: NULL on a legacy row, an object with `objects` on a flat one. */
+  sheetLayouts: readonly unknown[];
   courseObjectProps: readonly unknown[];
+  /** The `object` of every `page_objects` row (K5b), as stored. */
+  pageObjects: readonly unknown[];
 }): string[] {
   const ids = new Set<number>();
-  for (const objects of [...rows.templateObjects, ...rows.sheetObjects]) {
-    if (!Array.isArray(objects)) continue;
+  /** The images of one stored `objects` array. */
+  const collect = (objects: unknown) => {
+    if (!Array.isArray(objects)) return;
     for (const o of objects) {
-      if (!o || typeof o !== "object") continue;
+      if (!o || typeof o !== "object" || Array.isArray(o)) continue;
       const rec = o as Record<string, unknown>;
       const id = rec.kind === "image" ? positiveInt(rec.graphicId) : null;
       if (id !== null) ids.add(id);
     }
+  };
+  for (const objects of [...rows.templateObjects, ...rows.sheetObjects]) collect(objects);
+  for (const layout of rows.sheetLayouts) {
+    if (!layout || typeof layout !== "object" || Array.isArray(layout)) continue;
+    collect((layout as Record<string, unknown>).objects);
   }
+  // One layout object per row, read as stored: a parked object, one on a paper no map has and one whose scope
+  // does not parse all count (extra bytes on the box, never a missing image).
+  collect(rows.pageObjects);
   for (const props of rows.courseObjectProps) {
     if (!props || typeof props !== "object") continue;
     const id = positiveInt((props as Record<string, unknown>).graphicId);
@@ -131,15 +150,18 @@ export async function fetchGraphic(g: Pick<SnapshotGraphic, "id" | "sizeBytes" |
 
 /** The graphic ids the event's layout rows reference, read from the database (the `exportBlob` gate). */
 async function eventGraphicReferences(db: Db, eventId: bigint): Promise<string[]> {
-  const [templates, sheets, objects] = await Promise.all([
+  const [templates, sheets, objects, pageObjects] = await Promise.all([
     db.mapTemplate.findMany({ where: { eventId }, select: { objects: true } }),
-    db.courseMap.findMany({ where: { eventId }, select: { objects: true } }),
+    db.courseMap.findMany({ where: { eventId }, select: { objects: true, layout: true } }),
     db.courseObject.findMany({ where: { eventId }, select: { props: true } }),
+    db.pageObject.findMany({ where: { eventId }, select: { object: true } }),
   ]);
   return referencedGraphicIds({
     templateObjects: templates.map((t) => t.objects as unknown),
     sheetObjects: sheets.map((s) => s.objects as unknown),
+    sheetLayouts: sheets.map((s) => s.layout as unknown),
     courseObjectProps: objects.map((o) => o.props as unknown),
+    pageObjects: pageObjects.map((o) => o.object as unknown),
   });
 }
 

@@ -13,6 +13,7 @@ import { reseed } from "./helpers/reseed";
 import { analysePdf, arm, canvasInCircle, cleanup, clickMap, clickTab, controlRows, coveredBy, drag, editorReady, emptyPoint, ensureCoursesAndMap, labelOf, legMidpoint, legPieces, nameIdOf, openEditor, place, placeOneShot, probeTemplate, regularCodes, select, selectCompetition, selectedCode, selectedPosition, siteCuts, site, sitePoint, sites, toolShapes, toPage, toPaper, trpcCall, viewCentre, viewSettled, newCourse, mapScale, statsRow, sheetBoxes, type Site } from "./helpers/editor";
 import { waitForTrpc } from "./helpers/trpc";
 import { type Pt, desktopOnly, courseIdByName, act, appendClear, dropSelection, dragNumber, dragTarget, selectLeg, twoControlCourse } from "./helpers/course-editor-spec";
+import { dropTemplate } from "./helpers/legacy-map";
 
 test.beforeAll(async () => {
   await reseed();
@@ -630,17 +631,21 @@ test.describe("Course mode descriptions (§4)", () => {
     await block.getByTestId("editor-special-after").selectOption(a);
     await saved;
     await expect.poll(async () => (await stored())?.specials, { timeout: 15000 }).toEqual([{ afterControlId: Number(a), kind: "13.1", lengthM: 60 }]);
+    // Read through a map of the course: the block's rows are a map's (`courseMap.resolveSheet` takes a map only).
     const template = await probeTemplate("E3b sheet");
+    let probe: number | null = null;
     try {
       type Row = { kind: string; code: string; symbolKey?: string; lengthM?: number };
-      const r = await trpcCall<{ block: { rows: Row[] } }>("courseMap.resolveSheet", { templateSeq: template.seq, courseSeq }, false);
+      probe = (await trpcCall<{ seq: number }>("courseMap.create", { kind: "course", courseId: courseSeq, templateId: template.seq, overrides: {}, objects: [] })).seq;
+      const r = await trpcCall<{ block: { rows: Row[] } }>("courseMap.resolveSheet", { seq: probe }, false);
       const rows = r.block.rows;
       const at = rows.findIndex((row) => row.kind === "control" && row.code === a);
       expect(at).toBeGreaterThan(0);
       expect(rows[at + 1]).toMatchObject({ kind: "special", symbolKey: "13.1", lengthM: 60 });
       expect(rows.at(-1)).toMatchObject({ kind: "finish", symbolKey: "14.1" });
     } finally {
-      await cleanup("mapTemplate.delete", { id: template.seq });
+      if (probe !== null) await cleanup("courseMap.delete", { id: probe });
+      await dropTemplate(template.seq);
     }
 
     // Ctrl+Z: one entry back — the special is after the start again; the variant stays.

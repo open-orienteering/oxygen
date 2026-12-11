@@ -198,6 +198,9 @@ export const BACKUP_TABLES = [
   "course_objects",
   "leg_routes",
   "course_maps",
+  // Shared page objects (K5a): after the graphics they draw. The restore
+  // rewrites a shared image's `graphicId` (K5b, restore.ts).
+  "page_objects",
   "card_readouts",
   "cards",
   "runners",
@@ -213,6 +216,8 @@ export const BACKUP_TABLES = [
   "map_files",
   "map_patches",
   "map_gps_tracks",
+  // Field marks (slice L): after `controls`, which they reference.
+  "control_field_marks",
   "map_colour_settings",
   "tracks",
   "routes",

@@ -10,6 +10,7 @@ import { useCurrentUser } from "../context/CurrentUserContext";
 import { LibraryControlsTab } from "./LibraryControlsTab";
 import { LibraryGroupsTab } from "./LibraryGroupsTab";
 import { LibraryClassesTab } from "./LibraryClassesTab";
+import { LibraryTemplatesTab } from "./LibraryTemplatesTab";
 import { UsersAdminPanel } from "../components/UsersAdminPanel";
 import { MaintenancePanel } from "../components/MaintenancePanel";
 import { EventorKeysPanel } from "../components/EventorKeysPanel";
@@ -19,13 +20,14 @@ import { ClubMapImportState } from "../components/ClubMapImportState";
 import { ClubMapInterval } from "../components/ClubMapInterval";
 import { isClubMapImportPending } from "../lib/club-map-import";
 
-const CLUB_TABS = ["maps", "controls", "classes", "groups"] as const;
+const CLUB_TABS = ["maps", "templates", "controls", "classes", "groups"] as const;
 const ADMIN_TABS = ["users", "eventor", "terrain", "maintenance"] as const;
 
 type SettingsTab = (typeof CLUB_TABS)[number] | (typeof ADMIN_TABS)[number];
 
 const TAB_LABEL_KEYS = {
   maps: "tabMaps",
+  templates: "tabTemplates",
   controls: "tabControls",
   classes: "tabClasses",
   groups: "tabGroups",
@@ -209,6 +211,8 @@ export function SettingsPage() {
           <LibraryClassesTab />
         ) : tab === "controls" ? (
           <LibraryControlsTab />
+        ) : tab === "templates" ? (
+          <LibraryTemplatesTab />
         ) : (
           <>
             <p className="text-sm text-slate-600 mb-4">{t("mapsHelp")}</p>

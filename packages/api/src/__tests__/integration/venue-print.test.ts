@@ -20,7 +20,7 @@ import { resolve } from "node:path";
 import Fastify, { type FastifyInstance } from "fastify";
 import sharp from "sharp";
 import { afterAll, beforeAll, describe, expect, it } from "vitest";
-import { defaultMapAppearance } from "@oxygen/shared";
+import { defaultMapAppearance, storedLayoutOf } from "@oxygen/shared";
 import type { PrintJob } from "@oxygen/shared/print";
 import { registerCourseMapRoutes } from "../../course-maps/routes.js";
 import { renderCoursePagesInWorker } from "../../course-maps/print-worker-host.js";
@@ -33,6 +33,7 @@ import { exportEventSnapshot, importEventSnapshot, type EventSnapshot } from "..
 import { fetchSnapshotBlobs } from "../../sync/snapshotMaps.js";
 import { exportPeerBlobSlice, fetchSnapshotGraphics } from "../../sync/snapshotGraphics.js";
 import { EXPORT_BLOB_MAX_BYTES } from "../../sync/snapshotMaps.js";
+import { makeCaller } from "../helpers/caller.js";
 import { createTestEvent, disconnect, type TestEventContext } from "../helpers/test-db.js";
 
 const fixture = resolve(__dirname, "../../../../../e2e/test.ocd");
@@ -42,6 +43,12 @@ const suffix = randomBytes(4).toString("hex");
 let vec: TestEventContext;
 let server: FastifyInstance;
 let clubId: number;
+/** A club graphic that only the all-controls sheet's own layout draws (K4b). */
+let layoutClubId: number;
+/** A club graphic that only a shared page object draws (K5b). */
+let sharedClubId: number;
+/** A shared page object's token past 2^53: rounded as a JSON number, exact in `versions`. */
+const BIG_TOKEN = 2n ** 60n + 505n;
 
 /** Everything the box prints, as the routes answer it. */
 interface Prints {
@@ -91,6 +98,8 @@ beforeAll(async () => {
   const pngId = await graphic(vec.eventId, "logo.png", "image/png", PNG);
   const svgId = await graphic(vec.eventId, "logo.svg", "image/svg+xml", SVG);
   clubId = await graphic(null, `club-${suffix}.png`, "image/png", PNG);
+  const PNG2 = await sharp({ create: { width: 6, height: 3, channels: 4, background: "#0000a0" } }).png().toBuffer();
+  layoutClubId = await graphic(null, `club-layout-${suffix}.png`, "image/png", PNG2);
 
   const mk = (codes: string, xpos: number, ypos: number, extra: Record<string, unknown> = {}) => db.control.create({ data: { eventId: vec.eventId, codes, xpos, ypos, ...extra } });
   const c31 = await mk("31", -80, 0, { description: { d: "2.004" } });
@@ -112,9 +121,39 @@ beforeAll(async () => {
   const blue = await db.course.create({
     data: { eventId: vec.eventId, name: "Blå", lengthM: 2300, climbM: 45, courseControls: { create: [{ position: 1, controlId: c31.id }, { position: 2, controlId: c32.id }] } },
   });
-  await db.courseMap.create({ data: { eventId: vec.eventId, name: "Blå A4", kind: "course", courseId: blue.id, templateId: template.id, windowCenter: { x: -70, y: 5 } } });
+  const blueMap = await db.courseMap.create({
+    data: {
+      eventId: vec.eventId,
+      name: "Blå A4",
+      kind: "course",
+      courseId: blue.id,
+      templateId: template.id,
+      windowCenter: { x: -70, y: 5 },
+      objects: [{ id: "frame", anchor: "page", kind: "rectangle", x: 40, y: 250, width: 30, height: 12, fillMode: "none" }],
+    },
+  });
   await db.courseMap.create({ data: { eventId: vec.eventId, name: "Alla", kind: "all_controls", templateId: template.id, windowCenter: { x: -70, y: 5 }, sortOrder: 1 } });
   await db.class.create({ data: { eventId: vec.eventId, name: "H21", courseId: blue.id, sheetTemplateId: template.id } });
+  // The all-controls sheet as a flat row (K4a; nothing in the product writes one before K7): its resolved document
+  // as its own layout, plus an image of a club graphic that no template, no `objects` and no course object draws.
+  const alla = (await makeCaller(vec.event).courseMap.list()).find((m) => m.kind === "all_controls")!;
+  const layout = storedLayoutOf(alla.resolved!.document);
+  layout.objects = [...layout.objects, { id: "layout-club", anchor: "page", kind: "image", graphicId: layoutClubId, x: 90, y: 260, width: 12, height: 6 }];
+  await db.courseMap.update({ where: { id: alla.id }, data: { layout: JSON.parse(JSON.stringify(layout)) } });
+  // Shared page objects (K5b), drawn by the course's map and by the all-controls map: one moved out of the course
+  // map by `share`, a text filled per map, and an image of a club graphic nothing else draws.
+  const PNG3 = await sharp({ create: { width: 8, height: 4, channels: 4, background: "#a000a0" } }).png().toBuffer();
+  sharedClubId = await graphic(null, `club-shared-${suffix}.png`, "image/png", PNG3);
+  const caller = makeCaller(vec.event);
+  const everywhere = { courses: "all" as const, allControls: true as const };
+  await caller.pageObject.share({ map: blueMap.seq, objectId: "frame", scope: everywhere });
+  await caller.pageObject.create({ map: blueMap.seq, object: { id: "shared-text", anchor: "page", kind: "text", x: 100, y: 284, text: "{course}", fontSizeMm: 4, color: "#000000" }, scope: everywhere });
+  const image = await caller.pageObject.create({
+    map: blueMap.seq,
+    object: { id: "shared-club", anchor: "page", kind: "image", graphicId: sharedClubId, x: 110, y: 260, width: 16, height: 8 },
+    scope: everywhere,
+  });
+  await db.pageObject.updateMany({ where: { eventId: vec.eventId, seq: image.id }, data: { version: BIG_TOKEN } });
   // An image course object drawing the event's SVG: its graphic travels too.
   await writeCourseObject(db, vec.eventId, {
     body: { kind: "image", geometry: [{ x: -90, y: -5 }, { x: -78, y: 1 }], props: { graphicId: svgId } },
@@ -128,26 +167,48 @@ beforeAll(async () => {
 
 afterAll(async () => {
   await server?.close();
-  await vec?.db.graphic.deleteMany({ where: { id: BigInt(clubId) } });
+  await vec?.db.graphic.deleteMany({ where: { id: { in: [BigInt(clubId), BigInt(layoutClubId), BigInt(sharedClubId)] } } });
   await vec?.db.event.deleteMany({ where: { nameId: vec.nameId } });
   await disconnect();
 });
 
 describe("printing on a venue box from its checkout copy (course-print.md §8.7)", () => {
   it("answers maps.pdf, print-job, print.png and the description sheets with the cloud's exact bytes", async () => {
+    // The event's own overprint sizes travel with the event row (K13, course-layout.md §10): the box prints them.
+    await vec.db.event.update({ where: { id: vec.eventId }, data: { overprint: { circle: 1.2, number: 0.9 } } });
     const cloud = await printAll(vec.nameId);
+    for (const sheet of cloud.job.sheets) expect(sheet.course.appearance).toMatchObject({ circle: 1.2, line: 1, number: 0.9 });
     expect(cloud.job.graphics.map((g) => g.id)).toContain(clubId);
-    expect(cloud.job.graphics).toHaveLength(3);
+    // The flat all-controls sheet's own image too (the read rule, course-print.md §5).
+    expect(cloud.job.graphics.map((g) => g.id)).toContain(layoutClubId);
+    // And the shared page object's (K5b), on both sheets below their own objects.
+    expect(cloud.job.graphics.map((g) => g.id)).toContain(sharedClubId);
+    expect(cloud.job.graphics).toHaveLength(5);
+    for (const sheet of cloud.job.sheets) expect(sheet.objects.map((o) => o.id)).toEqual(expect.arrayContaining(["frame", "shared-text", "shared-club"]));
+    const pageObjectsOf = async (eventId: bigint) =>
+      (await vec.db.pageObject.findMany({ where: { eventId }, orderBy: { seq: "asc" } })).map(({ eventId: _eventId, ...row }) => row);
+    const cloudPageObjects = await pageObjectsOf(vec.eventId);
+    expect(cloudPageObjects).toHaveLength(3);
+    const allaOf = (eventId: bigint) => vec.db.courseMap.findFirstOrThrow({ where: { eventId, kind: "all_controls" } });
+    const cloudAlla = await allaOf(vec.eventId);
     expect(Object.keys(cloud.job.document.patch?.patch.ops ?? {})).toEqual(["hide:3"]);
 
     // The checkout: the snapshot as HTTP delivers it, the graphics' bytes from the cloud's rows.
     const snapshot = JSON.parse(JSON.stringify(await exportEventSnapshot(vec.db, vec.event))) as EventSnapshot;
-    expect(snapshot.graphics?.map((g) => g.club)).toEqual([false, false, true]);
+    // A club graphic drawn only by a sheet's `layout.objects` travels (map-storage.md §7.2 "Graphics", K4b).
+    expect(snapshot.graphics?.map((g) => g.club)).toEqual([false, false, true, true, true]);
+    expect(snapshot.graphics?.map((g) => g.id)).toContain(String(layoutClubId));
+    // The shared page objects travel verbatim, their tokens exactly beside them ("Layout rows", "Tokens"; K5b),
+    // and so does the club graphic only one of them draws.
+    expect(snapshot.tables.pageObject).toHaveLength(3);
+    const big = cloudPageObjects.find((o) => o.version === BIG_TOKEN)!;
+    expect(snapshot.versions?.pageObject?.[big.id]).toBe(BIG_TOKEN.toString());
+    expect(snapshot.graphics?.map((g) => g.id)).toContain(String(sharedClubId));
     const cloudBytes = new Map(
       (await vec.db.graphic.findMany({ where: { id: { in: snapshot.graphics!.map((g) => BigInt(g.id)) } } })).map((g) => [g.id.toString(), Buffer.from(g.data)]),
     );
-    // The box never held the club graphic.
-    await vec.db.graphic.delete({ where: { id: BigInt(clubId) } });
+    // The box never held the club graphics.
+    await vec.db.graphic.deleteMany({ where: { id: { in: [BigInt(clubId), BigInt(layoutClubId), BigInt(sharedClubId)] } } });
     const blobs = await fetchSnapshotBlobs(vec.db, snapshot.maps!, async () => {
       throw new Error("the box holds the map blobs already");
     });
@@ -158,6 +219,13 @@ describe("printing on a venue box from its checkout copy (course-print.md §8.7)
     expect([...graphicBlobs.bytes.keys()].sort()).toEqual([...cloudBytes.keys()].sort());
     const box = await importEventSnapshot(vec.db, snapshot, blobs, graphicBlobs);
     expect(box.id).not.toBe(vec.eventId); // the box's own event row
+    // The flat row arrives as it was; the legacy row's layout is SQL NULL, not a JSON null ("Layout rows").
+    expect((await allaOf(box.id)).layout).toEqual(cloudAlla.layout);
+    const nulls = await vec.db.$queryRaw<{ n: bigint }[]>`SELECT count(*) AS n FROM "oxygen"."course_maps" WHERE "event_id" = ${box.id} AND "kind" = 'course' AND "layout" IS NULL`;
+    expect(Number(nulls[0].n)).toBe(1);
+    // The box's shared page objects are the cloud's rows: ids, seqs, bodies, scopes, papers, times, exact tokens.
+    expect(await pageObjectsOf(box.id)).toEqual(cloudPageObjects);
+    expect((await makeCaller({ ...vec.event, id: box.id }).graphics.list()).map((g) => g.id)).toContain(sharedClubId);
 
     const venue = await printAll(vec.nameId);
     expect(venue.job).toEqual(cloud.job);

@@ -56,6 +56,11 @@ export interface MapPanelPublicProps {
    * editor, where descriptions matter before a course is picked.
    */
   descriptionsAllControls?: boolean;
+  /**
+   * No on-map description sheet and no switch for it (the course editor's Layout mode, K3: the page's own block
+   * is the description there). The switch's state is kept for when this is lifted.
+   */
+  hideDescriptions?: boolean;
   /** Show only controls belonging to the highlighted course (when a course is highlighted) */
   filterMode?: "all" | "course" | "single-control";
   /** Show completion status overlay on controls */
@@ -84,6 +89,17 @@ export interface MapPanelPublicProps {
    * docs/course-elevation.md §5): the map gives it its height. Stabilize via `useMemo`.
    */
   bottomPanel?: React.ReactNode;
+  /**
+   * A column docked at the map's left, inside the fullscreen subtree (the course editor's Maps list in Layout mode,
+   * docs/course-layout.md §2, K1): it brings its own width and the map takes the rest. Only with `fillContainer`
+   * or in fullscreen. Showing or hiding it does not remount the map.
+   */
+  leftPanel?: React.ReactNode;
+  /**
+   * A column docked at the map's right, as `leftPanel` at its left (the course editor's panel in Layout mode,
+   * docs/course-layout.md §2, K3). It follows the map box in the row, so the map keeps its place in the tree.
+   */
+  rightPanel?: React.ReactNode;
   /** Per-control punch status for mispunch visualization (keyed by control code string e.g. "67") */
   punchStatusByCode?: Record<string, "ok" | "missing" | "extra">;
   /** Focus/zoom to controls with these codes (e.g. mispunched controls) */
@@ -127,6 +143,7 @@ function MapPanelImpl({
   fitToControls = false,
   defaultShowDescriptions = false,
   descriptionsAllControls = false,
+  hideDescriptions = false,
   filterMode: externalFilterMode,
   showCompletion = false,
   onCompletionToggle,
@@ -136,6 +153,8 @@ function MapPanelImpl({
   mapOverlayLayout = "corner",
   fullscreenOverlay,
   bottomPanel,
+  leftPanel,
+  rightPanel,
   punchStatusByCode,
   focusControlCodes,
   hideToolbar = false,
@@ -200,6 +219,14 @@ function MapPanelImpl({
   // refetches this same query. Until it answers, cuts are on.
   const overprintCuts = trpc.course.getOverprintCuts.useQuery(undefined, {
     staleTime: Number.POSITIVE_INFINITY,
+    enabled: !!mapMetadata.data?.documentHash,
+  });
+  // The event's overprint sizes (K13, course-layout.md §10): every panel's course layer draws them, as print
+  // does. The event's setting invalidates this query in its own browser; another device reads it again when
+  // the panel is mounted, the window gets the focus or the network is back, once the answer is a minute old.
+  // Until it answers, the IOF sizes.
+  const overprint = trpc.course.getOverprint.useQuery(undefined, {
+    staleTime: 60_000,
     enabled: !!mapMetadata.data?.documentHash,
   });
   const controlCoords = trpc.course.controlCoordinates.useQuery(undefined, {
@@ -512,7 +539,7 @@ function MapPanelImpl({
             onClick={() => setShowOnlyRelevant((v) => !v)}
           />
         )}
-        {(highlightedCourseNamesList.length > 0 || descriptionsAllControls) && (
+        {!hideDescriptions && (highlightedCourseNamesList.length > 0 || descriptionsAllControls) && (
           <ToolbarButton
             testId="map-toggle-descriptions"
             icon={<IconDescriptions />}
@@ -673,8 +700,11 @@ function MapPanelImpl({
           own flex sizing intact and gives absolutely positioned overlays
           (e.g. the editor's course selector) a containing block that
           follows the map into fullscreen. */}
+      <div className={isFullscreen || fillContainer ? "flex min-h-0 flex-1 basis-0" : ""}>
+      {/* Always the row's first child, shown or not, so the map keeps its place in the tree (no remount). */}
+      {isFullscreen || fillContainer ? leftPanel ?? null : null}
       <div
-        className={`relative ${isFullscreen || fillContainer ? "flex flex-col min-h-0" : ""}`}
+        className={`relative ${isFullscreen || fillContainer ? "flex flex-col min-h-0 min-w-0" : ""}`}
         style={{ flex: isFullscreen || fillContainer ? "1 1 0" : undefined }}
       >
         <MapViewer
@@ -689,6 +719,7 @@ function MapPanelImpl({
           courses={courseOverlays}
           courseObjects={courseObjectsInView}
           autoCuts={overprintCuts.data?.enabled !== false}
+          overprint={overprint.data?.overprint}
           highlightControlId={highlightControlId ? String(highlightControlId) : undefined}
           highlightCourseName={highlightCourseName}
           onControlClick={handleControlClick}
@@ -700,7 +731,7 @@ function MapPanelImpl({
           }}
           initialFitControls={fitToControls}
           focusControlIds={focusControlIds}
-          showDescriptions={showDescriptions}
+          showDescriptions={showDescriptions && !hideDescriptions}
           descriptionsAllControls={descriptionsAllControls}
           allControlsTitle={descriptionsAllControls ? t("allControls") : undefined}
           eventName={eventName}
@@ -722,6 +753,8 @@ function MapPanelImpl({
             {mapOverlay}
           </div>
         )}
+      </div>
+      {isFullscreen || fillContainer ? rightPanel ?? null : null}
       </div>
 
       {bottomPanel}

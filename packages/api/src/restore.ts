@@ -264,8 +264,9 @@ $fn$;
  * one from the target's sequence, and `pg_temp.oxygen_remap_graphic` /
  * `oxygen_remap_graphics_in`
  * rewrites a `graphicId` in layout JSON (template and sheet `objects`,
- * course object `props`) through it. An id the dump does not carry (a
- * club graphic) is kept as it is.
+ * a sheet's own `layout.objects`, a shared page object's `object` (K5b),
+ * course object `props`) through it. An
+ * id the dump does not carry (a club graphic) is kept as it is.
  */
 const GRAPHICS_FUNCTIONS = String.raw`
 CREATE TEMP TABLE restore_graphic_ids (old_id text PRIMARY KEY, new_id bigint NOT NULL) ON COMMIT DROP;
@@ -299,6 +300,12 @@ BEGIN
     SELECT o->>'graphicId' FROM oxygen.course_maps t, jsonb_array_elements(CASE WHEN jsonb_typeof(t.objects) = 'array' THEN t.objects ELSE '[]' END) o
      WHERE t.event_id = current_setting('oxygen.restore_event')::bigint AND o ? 'graphicId'
     UNION ALL
+    SELECT o->>'graphicId' FROM oxygen.course_maps t, jsonb_array_elements(CASE WHEN jsonb_typeof(t.layout -> 'objects') = 'array' THEN t.layout -> 'objects' ELSE '[]' END) o
+     WHERE t.event_id = current_setting('oxygen.restore_event')::bigint AND o ? 'graphicId'
+    UNION ALL
+    SELECT object->>'graphicId' FROM oxygen.page_objects
+     WHERE event_id = current_setting('oxygen.restore_event')::bigint AND jsonb_typeof(object) = 'object' AND object ? 'graphicId'
+    UNION ALL
     SELECT props->>'graphicId' FROM oxygen.course_objects
      WHERE event_id = current_setting('oxygen.restore_event')::bigint AND jsonb_typeof(props) = 'object' AND props ? 'graphicId'
   ) r
@@ -310,19 +317,42 @@ BEGIN
 END $$;
 `;
 
-/** The layout columns that draw graphics by number, per section. */
-const GRAPHIC_REFERENCES: Readonly<Partial<Record<BackupTable, { column: string; array: boolean }>>> = {
-  map_templates: { column: "objects", array: true },
-  course_maps: { column: "objects", array: true },
-  course_objects: { column: "props", array: false },
+/**
+ * The layout columns that draw graphics by number, per section, and where
+ * in the column the objects are: the column is an array of objects, one
+ * object, or a sheet's own layout (`course_maps.layout`, K4b) whose
+ * `objects` is the array. A sheet names graphics in both of its columns
+ * whatever its form: a flat row keeps its frozen `objects`. A shared page
+ * object (`page_objects`, K5b) is one layout object per row.
+ */
+type GraphicReference = { column: string; shape: "array" | "object" | "layout" };
+const GRAPHIC_REFERENCES: Readonly<Partial<Record<BackupTable, readonly GraphicReference[]>>> = {
+  map_templates: [{ column: "objects", shape: "array" }],
+  course_maps: [
+    { column: "objects", shape: "array" },
+    { column: "layout", shape: "layout" },
+  ],
+  page_objects: [{ column: "object", shape: "object" }],
+  course_objects: [{ column: "props", shape: "object" }],
 };
 
-function remapGraphics(t: BackupTable, header: readonly string[]): string | null {
-  const ref = GRAPHIC_REFERENCES[t];
-  if (!ref || !header.includes(ref.column)) return null;
-  const c = quoteIdent(ref.column);
-  const fn = ref.array ? "pg_temp.oxygen_remap_graphics_in" : "pg_temp.oxygen_remap_graphic";
-  return `UPDATE restore_${t} SET ${c} = ${fn}(${c}::jsonb)::text WHERE ${c} IS NOT NULL;`;
+/** One statement per referenced column the section's header has (an older dump lacks `layout`). */
+function remapGraphics(t: BackupTable, header: readonly string[]): string[] {
+  return (GRAPHIC_REFERENCES[t] ?? [])
+    .filter((ref) => header.includes(ref.column))
+    .map((ref) => {
+      const c = quoteIdent(ref.column);
+      if (ref.shape === "layout") {
+        // jsonb_set answers NULL for a NULL value, so a layout without an
+        // objects array (JSON null, anything malformed) is left as dumped.
+        return (
+          `UPDATE restore_${t} SET ${c} = jsonb_set(${c}::jsonb, '{objects}', pg_temp.oxygen_remap_graphics_in(${c}::jsonb -> 'objects'))::text ` +
+          `WHERE ${c} IS NOT NULL AND jsonb_typeof(${c}::jsonb -> 'objects') = 'array';`
+        );
+      }
+      const fn = ref.shape === "array" ? "pg_temp.oxygen_remap_graphics_in" : "pg_temp.oxygen_remap_graphic";
+      return `UPDATE restore_${t} SET ${c} = ${fn}(${c}::jsonb)::text WHERE ${c} IS NOT NULL;`;
+    });
 }
 
 function quoteIdent(name: string): string {
@@ -386,8 +416,7 @@ END $$;`,
         `UPDATE restore_graphics s SET id = m.new_id::text FROM restore_graphic_ids m WHERE m.old_id = s.id;`,
       );
     }
-    const remap = remapGraphics(t, csvHeader(csv)!);
-    if (remap) parts.push(remap);
+    parts.push(...remapGraphics(t, csvHeader(csv)!));
     parts.push(insertSection(t));
   }
   parts.push(UNMAPPED_GRAPHICS_WARNING, `COMMIT;`, `\\echo ${RESTORED_EVENT_ID_PREFIX}:new_event_id`, ``);

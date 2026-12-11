@@ -1,7 +1,7 @@
 import { describe, expect, it } from "vitest";
 import { mapGeo } from "@oxygen/shared";
 import {
-  bearingDeg, detentHeights, distanceM, fieldRows, fixToPaper, initialModeFor, bandCentreOffsetPx, metreStepMm, nearestDetent, nudge,
+  bearingDeg, detentHeights, distanceM, fieldRows, markedFor, nextForTask, taskCount, fixToPaper, initialModeFor, bandCentreOffsetPx, metreStepMm, nearestDetent, nudge,
   NUDGE_FINE_MM, type DetentHeights,
 } from "../field";
 
@@ -55,6 +55,44 @@ describe("distance and bearing from the fix (§9)", () => {
       [32, null, null, false],
     ]);
     expect(fieldRows(rows, null, 10000, new Set()).every((r) => r.distanceM === null && r.bearingDeg === null)).toBe(true);
+  });
+
+  it("carries the field marks; the task picks what the row's toggle shows and what the count counts (§9 \"Field tasks\")", () => {
+    const rows = [
+      { id: 1, code: "S1", kind: "start" as const, pt: null },
+      { id: 31, code: "31", kind: "control" as const, pt: null },
+      { id: 32, code: "32", kind: "control" as const, pt: null },
+      { id: 33, code: "33", kind: "control" as const, pt: null },
+    ];
+    const marks = new Map([[31, { out: { at: "x" }, collected: null }], [32, { out: { at: "x" }, collected: { at: "y" } }], [1, { out: { at: "x" }, collected: null }]]);
+    const r = fieldRows(rows, null, 10000, new Set([33]), marks);
+    expect(r.map((x) => [x.id, x.checked, x.out, x.collected])).toEqual([[1, false, true, false], [31, false, true, false], [32, false, true, true], [33, true, false, false]]);
+    expect(markedFor(r[2], "check")).toBe(false);
+    expect(markedFor(r[2], "out")).toBe(true);
+    expect(markedFor(r[2], "collected")).toBe(true);
+    // The start is not counted, as for check-offs.
+    expect(taskCount(r, "out")).toEqual({ done: 2, count: 3 });
+    expect(taskCount(r, "collected")).toEqual({ done: 1, count: 3 });
+    expect(taskCount(r, "check")).toEqual({ done: 1, count: 3 });
+    expect(fieldRows(rows, null, 10000, new Set())[1]).toMatchObject({ out: false, collected: false });
+  });
+
+  it("Next: the nearest control not done for the task; the first in list order without a fix; all done (row L4)", () => {
+    const rows = [
+      { id: 1, code: "S1", kind: "start" as const, pt: { x: 0, y: 0 } },
+      { id: 31, code: "31", kind: "control" as const, pt: { x: 0, y: 30 } },
+      { id: 32, code: "32", kind: "control" as const, pt: { x: 0, y: 5 } },
+      { id: 33, code: "33", kind: "control" as const, pt: { x: 0, y: 1 } },
+    ];
+    const marks = new Map([[33, { out: { at: "x" }, collected: null }]]);
+    const withFix = fieldRows(rows, { x: 0, y: 0 }, 10000, new Set(), marks);
+    expect(nextForTask(withFix, "check")).toBeNull();
+    expect(nextForTask(withFix, "out")?.row?.id).toBe(32);
+    expect(nextForTask(withFix, "collected")?.row?.id).toBe(33);
+    expect(nextForTask(fieldRows(rows, null, 10000, new Set(), marks), "out")?.row?.id).toBe(31);
+    const all = new Map([31, 32, 33].map((id) => [id, { out: { at: "x" }, collected: null }]));
+    expect(nextForTask(fieldRows(rows, null, 10000, new Set(), all), "out")).toEqual({ row: null, allDone: true });
+    expect(nextForTask(fieldRows(rows.slice(0, 1), null, 10000, new Set()), "out")).toBeNull();
   });
 });
 

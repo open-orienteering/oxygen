@@ -55,3 +55,23 @@ export function waitForTrpc(
 ): Promise<Response> {
   return page.waitForResponse((resp) => isTrpcSuccess(resp, procedure), options);
 }
+
+/**
+ * A venue box without its cloud, for one procedure: the box's forwarder answers a cloud-owned write with its
+ * typed refusal (`venueForwarder.ts`). A stand-in for the box, since the suite runs one server on one database.
+ * The call may travel in a batch: every call of that request gets the answer. Returns the route's pattern, for
+ * `page.unroute`.
+ */
+export async function refuseAsOfflineBox(page: Page, procedure: string): Promise<RegExp> {
+  const pattern = new RegExp(`/trpc/[^?]*${procedure.replace(".", "\\.")}(?![A-Za-z])`);
+  await page.route(pattern, async (route) => {
+    const error = {
+      message: "This action requires connectivity to the cloud (cloud-owned data is not editable at an offline venue).",
+      code: -32603,
+      data: { code: "PRECONDITION_FAILED", httpStatus: 412, path: procedure, reason: "CLOUD_UNREACHABLE" },
+    };
+    const calls = trpcProcedures(route.request().url()).length;
+    await route.fulfill({ status: 412, contentType: "application/json", body: JSON.stringify(route.request().url().includes("batch=1") ? Array.from({ length: calls }, () => ({ error })) : { error }) });
+  });
+  return pattern;
+}

@@ -8,6 +8,8 @@ Notes whose code no longer exists (mostly the raster tile pipeline, deleted in s
 
 | Note | Added |
 | --- | --- |
+| [The line above the paper leaned with the map in Layout mode](layout-paper-line-leans.md) | 2026-12-11 |
+| [Layout mode crashed on the browser's saved answers of an older build](saved-layout-answers-of-an-older-build.md) | 2026-12-10 |
 | [Course purples under the map on a table with misplaced purples](course-purples-under-map.md) | 2026-11-14 |
 | [Course circles and legs drawn under area fills on `vector` events](lower-purple-under-areas.md) | 2026-10-31 |
 | [Corpus parity counted a tone on the ink threshold as a missing shape](parity-ink-threshold.md) | 2026-10-24 |
@@ -29,6 +31,8 @@ Notes whose code no longer exists (mostly the raster tile pipeline, deleted in s
 
 | Note | Added |
 | --- | --- |
+| [The map read the pointer one pixel off](map-pointer-border-offset.md) | 2026-12-09 |
+| [A course's sheet on screen drew other courses' starts and finishes](layout-sheet-other-starts.md) | 2026-12-08 |
 | [Hide other controls left hidden controls clickable](editor-hidden-controls-hit.md) | 2026-12-05 |
 | [The course editor added a control twice, and Remove from course took both](course-editor-repeated-control.md) | 2026-12-05 |
 | [A short leg across a lake got the straight line as its route](route-window-too-small.md) | 2026-11-29 |
@@ -49,6 +53,7 @@ Notes whose code no longer exists (mostly the raster tile pipeline, deleted in s
 
 | Note | Added |
 | --- | --- |
+| [A shared page object read while it was being shared: drawn twice, or not at all](shared-page-object-half-moved-read.md) | 2026-12-09 |
 | [A map exchange's part sheet printed the whole course](part-sheet-whole-course.md) | 2026-12-08 |
 | [Course and print correctness: description sheets per variant, setter maps missing new controls, hiding graphics, unplaced control numbers, class course change, `.ppen` XML](course-print-correctness.md) (follow-ups: [course-print-followups.md](course-print-followups.md)) | 2026-11-27 |
 | [Course elevation before PR #254 merges: lease guard for background jobs, one route worker per refresh, clears that journal, contour interval confirmed per map, Eventor course switch](course-elevation-review.md) (follow-ups: [course-elevation-followups.md](course-elevation-followups.md)) | 2026-11-27 |
@@ -148,6 +153,9 @@ Notes whose code no longer exists (mostly the raster tile pipeline, deleted in s
 
 | Note | Added |
 | --- | --- |
+| [`print/client.test.ts`: a PDF's size follows the second it is written (dates in a deflated object stream)](print-client-test-size-by-the-second.md) | 2026-12-09 |
+| [`events-push.test.ts`: a refused registration answered `CARD_TAKEN` (random cards from overlapping ranges)](events-push-test-card-collision.md) | 2026-12-09 |
+| [`course-editor-tools.spec.ts`: the gap test read the finish's leg where it ran back over the gap](e2e-gap-test-finish-leg-over-gap.md) | 2026-12-09 |
 | [webserial.spec readout tests held by the readout guard (SI6 card, no finish)](webserial-spec-held-by-readout-guard.md) | 2026-11-25 |
 | [`map-multicourse.spec.ts` left its imported courses behind](e2e-map-multicourse-leaves-courses.md) | 2026-11-14 |
 | [E2E flakes in `course-editor-legs.spec.ts`: presence chips moved the map, an apex on another leg](course-editor-legs-flakes.md) | 2026-11-13 |

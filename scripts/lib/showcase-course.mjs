@@ -9,10 +9,16 @@
  * database where it was edited and writes every row it needs, so a
  * tweak in the editor reaches the fixture with one command:
  *
- *   - the controls that are not the race's (seq not in showcase.sql);
- *   - the course named `Showcase` and its variants (the forks' child courses);
- *   - their `course_controls` and `course_maps` (sheets);
- *   - the event's `course_objects` (the race has none).
+ *   - every control and course of the event, the race's included (written
+ *     over showcase.sql's rows), the course named `Showcase` and its
+ *     variants (the forks' child courses) among them;
+ *   - their `course_controls` and `course_maps` (each map with its own
+ *     layout, docs/course-layout.md §6), and the `map_templates` rows those
+ *     maps name as their anchor (§5: nothing is read from one, but a map
+ *     must name a row that exists until the old columns are dropped);
+ *   - the event's `course_objects` (the race has none);
+ *   - the event's `page_objects`: what is shared between its maps
+ *     (docs/course-layout.md §3 "Shared page objects").
  *
  * Each row is one `INSERT … SELECT * FROM json_populate_record(…)` line, so
  * the file follows the schema without a column list. `load-showcase.sh`
@@ -54,8 +60,8 @@ export function rowInsert(table, row) {
  * client), as the file's text: every control and course (an upsert over
  * the race's rows in showcase.sql, so a code, a position or a start set
  * in the editor wins), every course's `course_controls` (replacing
- * showcase.sql's), the course objects and the sheets, and the event's seq
- * counters raised past every row. `raceSeqs` (showcase.sql's control
+ * showcase.sql's), the course objects, the maps and their anchors, the shared page objects,
+ * and the event's seq counters raised past every row. `raceSeqs` (showcase.sql's control
  * seqs) only label the counts.
  */
 export async function exportShowcaseCourse(client, raceSeqs, nameId = DEMO_EVENT_NAME_ID) {
@@ -78,8 +84,11 @@ export async function exportShowcaseCourse(client, raceSeqs, nameId = DEMO_EVENT
   );
   const objects = await q(`SELECT to_jsonb(o) AS row FROM oxygen.course_objects o WHERE o.event_id = $1 ORDER BY o.seq`, [id]);
   const sheets = await q(`SELECT to_jsonb(m) AS row FROM oxygen.course_maps m WHERE m.course_id = ANY($1::uuid[]) ORDER BY m.seq`, [courseIds]);
-  // A sheet's template is the instance's, not the event's: it is not in the fixture.
-  for (const s of sheets) s.template_id = null;
+  // A map holds its own layout, and names an anchor (`template_id`, docs/course-layout.md §5): nothing is read
+  // from that row, but the editor opens no map without one. Only the anchors the maps name are written.
+  const anchorIds = [...new Set(sheets.map((s) => s.template_id).filter(Boolean))];
+  const anchors = await q(`SELECT to_jsonb(t) AS row FROM oxygen.map_templates t WHERE t.id = ANY($1::uuid[]) ORDER BY t.seq`, [anchorIds]);
+  const pageObjects = await q(`SELECT to_jsonb(p) AS row FROM oxygen.page_objects p WHERE p.event_id = $1 ORDER BY p.seq`, [id]);
   const race = controls.filter((c) => raceSeqs.has(Number(c.seq))).length;
 
   return [
@@ -104,11 +113,17 @@ export async function exportShowcaseCourse(client, raceSeqs, nameId = DEMO_EVENT
     `-- ─── course_objects (${objects.length}) ───`,
     ...objects.map((r) => rowInsert("course_objects", r)),
     "",
-    `-- ─── course_maps (${sheets.length}, the courses' sheets) ───`,
+    `-- ─── map_templates (${anchors.length}, the maps' anchors: nothing is read from them) ───`,
+    ...anchors.map((r) => rowInsert("map_templates", r)),
+    "",
+    `-- ─── course_maps (${sheets.length}, the courses' maps, each with its own layout) ───`,
     ...sheets.map((r) => rowInsert("course_maps", r)),
     "",
+    `-- ─── page_objects (${pageObjects.length}, shared between the event's maps) ───`,
+    ...pageObjects.map((r) => rowInsert("page_objects", r)),
+    "",
     "-- ─── the seq counters, past every row above ───",
-    ...["controls", "courses", "course_objects", "course_maps"].map(
+    ...["controls", "courses", "course_objects", "map_templates", "course_maps", "page_objects"].map(
       (t) =>
         `INSERT INTO event_seqs (event_id, table_name, next_seq) SELECT ${id}, '${t}', COALESCE(max(seq), 0) + 1 FROM ${t} WHERE event_id = ${id} ` +
         `ON CONFLICT (event_id, table_name) DO UPDATE SET next_seq = GREATEST(event_seqs.next_seq, EXCLUDED.next_seq);`,
@@ -126,7 +141,7 @@ export function raceControlSeqs(showcaseSql) {
 
 /** The rows of a showcase-course file, by table, parsed back from its JSON. */
 export function readCourseSql(sql) {
-  const out = { controls: [], courses: [], course_controls: [], course_objects: [], course_maps: [] };
+  const out = { controls: [], courses: [], course_controls: [], course_objects: [], map_templates: [], course_maps: [], page_objects: [] };
   const re = /^INSERT INTO (\w+) SELECT \* FROM json_populate_record\(NULL::oxygen\.\w+, E'(.*?)'\)(?: ON CONFLICT \(id\) DO UPDATE SET \([\w, ]+\) = ROW\([\w., ]+\))?;$/;
   for (const line of sql.split("\n")) {
     const m = re.exec(line);

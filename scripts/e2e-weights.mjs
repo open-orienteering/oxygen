@@ -23,7 +23,8 @@ export const WEIGHTS = {
   "course-editor-tools.spec.ts": 111, // the tool chain, the filter symbol picker
   "course-editor-legs.spec.ts": 102, // F3 legs, F13 Bézier bends, F23 tablet bend drags
   "course-editor-status.spec.ts": 77, // two-context conflicts, P2 save state, P6 map info, F5 exchange
-  "course-editor-layout.spec.ts": 76, // Layout mode, templates, setter maps, description sheets, white-outs
+  "course-editor-layout.spec.ts": 84, // Layout mode, templates, setter maps, description sheets, white-outs
+  "course-editor-shared.spec.ts": 175, // K6a, K6b: shared page objects and Drawn with in Layout mode; not yet measured in CI
   "course-editor-placing.spec.ts": 65, // P1/P4/P5 placing, F4 crossings, F27 placement loupe
   "course-editor-elevation.spec.ts": 60, // climb along the line, leg numbers, basis, retry; not yet measured in CI
   "course-editor-profile.spec.ts": 35, // the elevation profile panel; not yet measured in CI
@@ -36,6 +37,7 @@ export const WEIGHTS = {
   "map-gl-doc.spec.ts": 39,
   "map-gl-golden.spec.ts": 34,
   "course-editor-phone.spec.ts": { mobile: 31 }, // the editor's phone subset (touch, F3/F7 on a phone)
+  "overprint-sizes.spec.ts": 20, // K13: three flows on the event page and Layout mode; not yet measured in CI
   "editor-url.spec.ts": 30, // F31: five flows, two reloads each; not yet measured in CI
   "courses.spec.ts": 23,
   "course-import-safety.spec.ts": 12, // package 17: dialog modes, consequence list, refusals

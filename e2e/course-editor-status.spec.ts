@@ -13,6 +13,7 @@ import { reseed } from "./helpers/reseed";
 import { analysePdf, arm, cleanup, clickMap, controlRows, desktopContext, drag, editorReady, emptyPoint, freezeExternalPoll, nameIdOf, openEditor, pageToPaperOf, place, probeTemplate, regularCodes, select, selectCompetition, selectedCode, site, sitePoint, toPage, trpcCall, newCourse, statsRow, type Frame } from "./helpers/editor";
 import { isTrpcResponse, waitForTrpc } from "./helpers/trpc";
 import { type Pt, desktopOnly, act, appendClear, dropSelection, dragTarget } from "./helpers/course-editor-spec";
+import { dropTemplate, readTemplate } from "./helpers/legacy-map";
 
 test.beforeAll(async () => {
   await reseed();
@@ -189,25 +190,24 @@ test.describe("conflicts (two contexts)", () => {
       expect(kept).toEqual(theirs);
       await page.getByTestId("editor-conflict-dismiss").click();
 
-      // The template: both open its scope; B turns it landscape, then A (its token from before) writes the paper
-      // size — refused too, the whole snapshot is never merged (course-layout.md §2).
-      await page.getByTestId("editor-layout-edit-template").click();
-      await expect(page.getByTestId("editor-layout-scope")).toHaveAttribute("data-scope", "template");
-      await b.page.getByTestId("editor-layout-edit-template").click();
-      await expect(b.page.getByTestId("editor-layout-scope")).toHaveAttribute("data-scope", "template");
-      const bTemplate = waitForTrpc(b.page, "mapTemplate.update");
+      // The map's paper (K7a: on the map, one token): B turns it landscape, then A (its token from before) writes
+      // the paper size — refused too, the whole layout is never merged (course-layout.md §2).
+      await expect(notice).toHaveCount(0);
+      const bPaper = waitForTrpc(b.page, "courseMap.saveLayout");
       await b.page.getByTestId("editor-layout-orientation").selectOption("landscape");
-      await bTemplate;
+      await bPaper;
       await expect(page.getByTestId("editor-layout-orientation")).toHaveValue("portrait");
       await page.getByTestId("editor-layout-paper-size").selectOption("A3");
       await expect(notice).toHaveAttribute("data-kind", "refresh", { timeout: 15000 });
-      const stored = (await trpcCall<{ seq: number; orientation: string; paper: string }[]>("mapTemplate.list", undefined, false)).find((t) => t.seq === template.seq)!;
+      const stored = (await trpcCall<{ layout: { orientation: string; paper: string } | null }>("courseMap.get", { seq: sheet.seq }, false)).layout;
       expect(stored).toMatchObject({ orientation: "landscape", paper: "A4" });
       await expect(page.getByTestId("editor-layout-orientation")).toHaveValue("landscape", { timeout: 15000 });
+      // The template the older map was made on is not written by any of it.
+      expect(await readTemplate(template.seq)).toMatchObject({ orientation: "portrait", paper: "A4" });
     } finally {
       await b.close();
       await cleanup("courseMap.delete", { id: sheet.seq });
-      await cleanup("mapTemplate.delete", { id: template.seq });
+      await dropTemplate(template.seq);
     }
   });
 });
@@ -541,7 +541,8 @@ test.describe("F5: map exchange (docs/course-editor.md §6.9)", () => {
     // Layout mode lists the parts; part 2's sheet deleted → the check in Course mode.
     await page.getByTestId("editor-mode-layout").click();
     await expect(page.getByTestId("editor-layout-scope")).toHaveAttribute("data-sheet", String(own[0].seq), { timeout: 30_000 });
-    await page.getByTestId("editor-layout-sheet-picker").selectOption(String(own[1].seq));
+    // K1: part 2 is an entry of the Maps list, indented under its course.
+    await page.locator(`[data-testid="editor-maps-entry"][data-kind="sheet"][data-sheet="${own[1].seq}"]`).click();
     await expect(page.getByTestId("editor-layout-scope")).toHaveAttribute("data-section", "1", { timeout: 30_000 });
     page.once("dialog", (d) => void d.accept());
     const deleted = waitForTrpc(page, "courseMap.delete");

@@ -33,6 +33,8 @@ import { StructuredSearchBar } from "../components/structured-search/StructuredS
 import { useStructuredSearch } from "../hooks/useStructuredSearch";
 import {
   createControlAnchors,
+  controlFieldState,
+  type ControlFieldState,
   buildControlOrdinals,
   focusedCourse,
   courseControlPositions,
@@ -83,9 +85,15 @@ export function ControlsPage() {
     [courses.data],
   );
 
+  // Field marks (docs/course-editor.md §9 "Field tasks", slice L): placed in the forest, collected.
+  const fieldMarks = trpc.fieldMark.list.useQuery();
+  const marksById = useMemo(
+    () => new Map((fieldMarks.data?.controls ?? []).map((m) => [m.controlId, m])),
+    [fieldMarks.data],
+  );
   const anchors = useMemo(
-    () => createControlAnchors((key) => t(key as never), ordinalsById, courses.data),
-    [t, ordinalsById, courses.data],
+    () => createControlAnchors((key) => t(key as never), ordinalsById, courses.data, marksById),
+    [t, ordinalsById, courses.data, marksById],
   );
   const { tokens, setTokens, filterItems } = useStructuredSearch<ControlInfo>(
     anchors,
@@ -165,6 +173,7 @@ export function ControlsPage() {
       (a.config?.radioType ?? "normal").localeCompare(b.config?.radioType ?? "normal"),
     checked: (a: Ctrl, b: Ctrl) =>
       (a.config?.checkedAt ?? "").localeCompare(b.config?.checkedAt ?? ""),
+    placed: (a: Ctrl, b: Ctrl) => FIELD_ORDER[controlFieldState(marksById.get(a.id)) ?? "none"] - FIELD_ORDER[controlFieldState(marksById.get(b.id)) ?? "none"],
     // Battery: missing voltage sorts last in ascending order (large
     // sentinel) and first in descending — matches the table's "—" UX.
     battery: (a: Ctrl, b: Ctrl) => {
@@ -176,7 +185,7 @@ export function ControlsPage() {
     // UnitTypeSummary cell renders), case-insensitive locale sort.
     type: (a: Ctrl, b: Ctrl) =>
       unitTypeSortKey(a.units ?? []).localeCompare(unitTypeSortKey(b.units ?? [])),
-  }), []);
+  }), [marksById]);
 
   const filteredControls = useMemo(
     () => filterItems(controls.data ?? []),
@@ -391,6 +400,7 @@ export function ControlsPage() {
                   <SortHeader label={t("status")} active={sort.key === "status"} direction={sort.dir} onClick={() => toggle("status")} className="w-28" />
                   <SortHeader label={t("radio")} active={sort.key === "radio"} direction={sort.dir} onClick={() => toggle("radio")} className="w-28" />
                   <SortHeader label={t("runners")} active={sort.key === "runners"} direction={sort.dir} onClick={() => toggle("runners")} className="w-24" />
+                  <SortHeader label={t("fieldState")} active={sort.key === "placed"} direction={sort.dir} onClick={() => toggle("placed")} className="w-24" />
                   <SortHeader label={t("checked")} active={sort.key === "checked"} direction={sort.dir} onClick={() => toggle("checked")} className="hidden lg:table-cell w-32" />
                   <SortHeader label={t("battery")} active={sort.key === "battery"} direction={sort.dir} onClick={() => toggle("battery")} className="hidden lg:table-cell w-24" />
                   <SortHeader label={t("type")} active={sort.key === "type"} direction={sort.dir} onClick={() => toggle("type")} className="hidden xl:table-cell w-32" />
@@ -408,6 +418,7 @@ export function ControlsPage() {
                     onToggleSelect={(e) => toggleSelect(ctrl.id, e)}
                     onDelete={() => handleDelete(ctrl.id)}
                     coursePositions={positionsById ? (positionsById.get(ctrl.id) ?? []) : undefined}
+                    fieldState={controlFieldState(marksById.get(ctrl.id))}
                   />
                 ))}
               </tbody>
@@ -468,8 +479,11 @@ function ControlRow({
   onToggleSelect,
   onDelete,
   coursePositions,
+  fieldState = null,
 }: {
   ctrl: ControlInfo;
+  /** Placed in the forest or collected (slice L). */
+  fieldState?: ControlFieldState;
   expanded: boolean;
   selected: boolean;
   onToggleExpand: () => void;
@@ -535,6 +549,9 @@ function ControlRow({
         <td className="px-4 py-2.5 text-slate-600 tabular-nums">
           {ctrl.runnerCount > 0 ? ctrl.runnerCount : <span className="text-slate-300">—</span>}
         </td>
+        <td className="px-4 py-2.5" data-testid="control-field-state" data-state={fieldState ?? ""}>
+          <FieldStateBadge state={fieldState} />
+        </td>
         <td className="px-4 py-2.5 hidden lg:table-cell">
           <CheckedIndicator checkedAt={config?.checkedAt ?? null} />
         </td>
@@ -570,7 +587,7 @@ function ControlRow({
       </tr>
       {expanded && (
         <tr key={`detail-${ctrl.id}`}>
-          <td colSpan={coursePositions ? 11 : 10} className="p-0">
+          <td colSpan={coursePositions ? 12 : 11} className="p-0">
             <ControlInlineDetail controlId={ctrl.id} />
           </td>
         </tr>
@@ -610,6 +627,17 @@ function RadioTypeBadge({ type }: { type: RadioType }) {
     return <span className="px-2 py-0.5 rounded-full text-xs font-medium bg-amber-100 text-amber-800">{t("internalRadio")}</span>;
   }
   return <span className="px-2 py-0.5 rounded-full text-xs font-medium bg-green-100 text-green-800">{t("publicRadio")}</span>;
+}
+
+const FIELD_ORDER: Record<"out" | "collected" | "none", number> = { out: 0, collected: 1, none: 2 };
+
+/** Placed in the forest / collected (§9 "Field tasks", slice L); a dash for neither. */
+function FieldStateBadge({ state }: { state: ControlFieldState }) {
+  const { t } = useTranslation("controls");
+  if (!state) return <span className="text-slate-300">—</span>;
+  return state === "out"
+    ? <span className="text-xs font-medium text-orange-700">{t("fieldStateOut")}</span>
+    : <span className="text-xs font-medium text-slate-500">{t("fieldStateCollected")}</span>;
 }
 
 function CheckedIndicator({ checkedAt }: { checkedAt: string | null }) {

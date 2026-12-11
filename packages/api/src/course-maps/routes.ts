@@ -1,18 +1,20 @@
-import type { FastifyInstance } from "fastify";
-import { allVariationsRow, allVariationsSuffix, rowForClass, rowForVariant, sheetForMapRow } from "@oxygen/shared";
+import type { FastifyInstance, FastifyReply, FastifyRequest } from "fastify";
+import { allVariationsRow, allVariationsSuffix, isFlatRow, rowForClass, rowForVariant, sheetForMapRow } from "@oxygen/shared";
 import { prisma } from "../db.js";
 import type { Prisma } from "../generated/prisma/client.js";
-import { assertRestAccess } from "../restGuard.js";
+import { assertClubRestAccess, assertRestAccess } from "../restGuard.js";
 import { renderGate } from "../map-render-limits.js";
 import { type PinnedPrintSource, pinnedPrintSource } from "./pdf-page.js";
 import { PRINT_JOB_VERSION, type PrintGraphic, type PrintJob, type PrintJobGraphicMime, type PrintSheet } from "@oxygen/shared/print";
 import { printGate, rasteriseSvgInWorker, renderCoursePagesInWorker, resetPrintWorkers } from "./print-worker-host.js";
 import { GRAPHIC_MAX_INPUT_PIXELS, GRAPHIC_THUMB_PX, graphicPixelSize, parseRasterBox, parseRasterWindow, sheetGraphicIds, thumbBox, untrustedImageHeaders } from "./graphics.js";
-import { classesByCourse, loadCourseObjects } from "../course-objects.js";
+import { classesByCourse, readCourseObjects, withOutlines } from "../course-objects.js";
+import { inOneSnapshot, loadPageObjects } from "../page-objects.js";
 import { publicControlId } from "../control-id.js";
 import { setterUnassigned } from "./auto-sheets.js";
+import { readEventOverprint } from "./overprint.js";
 
-type Db = ReturnType<typeof prisma>;
+type Db = ReturnType<typeof prisma> | Prisma.TransactionClient;
 
 type MapRow = Prisma.CourseMapGetPayload<{ include: typeof mapRowInclude }>;
 
@@ -207,10 +209,9 @@ export async function selectPrintPages(db: Db, eventId: bigint, query: PrintQuer
   if (!copies) return pages;
 
   // copies=runners: a runner runs her own variant (`runner.course_id`, F6b), else her class's course.
-  const [groups, classes] = await Promise.all([
-    db.runner.groupBy({ by: ["courseId", "classId"], where: { eventId, removed: false }, _count: { _all: true } }),
-    db.class.findMany({ where: { eventId, removed: false }, select: { id: true, courseId: true } }),
-  ]);
+  // One after another: inside a print job's snapshot the client is a transaction, which has one connection.
+  const groups = await db.runner.groupBy({ by: ["courseId", "classId"], where: { eventId, removed: false }, _count: { _all: true } });
+  const classes = await db.class.findMany({ where: { eventId, removed: false }, select: { id: true, courseId: true } });
   const classCourse = new Map(classes.map((c) => [c.id, c.courseId]));
   const runnersOf = (courseId: string | null, classId: string | undefined) =>
     groups
@@ -272,7 +273,7 @@ async function findMapRows(
   if (setter && rows.length === 0) throw new Error("No setter maps found: generate them in Layout mode (Setter maps)");
   if (setter) {
     // A control added after the groups were made is in none of them and would print on no setter map (CRS-002).
-    const missing = (await setterUnassigned(db, eventId)).flatMap((u) => u.sites.map((s) => publicControlId(s))).filter((id, i, all) => all.indexOf(id) === i);
+    const missing = (await setterUnassigned(db, eventId)).map((s) => publicControlId(s));
     if (missing.length > 0) {
       throw new Error(`${missing.length} control${missing.length === 1 ? " is" : "s are"} in no setter map: ${missing.join(", ")}. Add them in Layout mode (Setter maps).`);
     }
@@ -282,9 +283,15 @@ async function findMapRows(
 
 /**
  * `?classes=` (docs/course-layout.md §7): per class, in the order asked,
- * its class sheets, else its course's own sheets as the class prints them
- * (`rowForClass`: the class's template and scale, the header naming the
- * class). A class on a root then prints per variant (`selectPrintPages`).
+ * its old class rows of the course it runs, as they are (K14: class
+ * layouts are retired and nothing makes one any more), else its course's
+ * own sheets as the class prints them (`rowForClass`: the header naming
+ * the class; a stored override applied to a legacy row only). A row a
+ * class kept from a course it no longer runs is not the class's print: it
+ * is listed under that course and printed by `maps=`. Nor is an old row
+ * that cannot print (a legacy row whose template was deleted): the class
+ * prints its course's sheets. A class on a root then prints per variant
+ * (`selectPrintPages`).
  */
 async function findClassRows(db: Db, eventId: bigint, classSeqs: number[]): Promise<SelectedRow[]> {
   const classes = await db.class.findMany({
@@ -298,19 +305,20 @@ async function findClassRows(db: Db, eventId: bigint, classSeqs: number[]): Prom
     const cls = bySeq.get(seq)!;
     if (!cls.courseId) continue;
     const own = await db.courseMap.findMany({
-      where: { eventId, classId: cls.id },
+      where: { eventId, classId: cls.id, courseId: cls.courseId },
       include: mapRowInclude,
       orderBy: [{ sortOrder: "asc" }, { seq: "asc" }],
     });
-    const rows = own.length
-      ? own
+    const printable = own.filter((row) => isFlatRow(row) || row.template !== null);
+    const rows = printable.length
+      ? printable
       : await db.courseMap.findMany({
           where: { eventId, courseId: cls.courseId, classId: null, kind: "course" },
           include: mapRowInclude,
           orderBy: [{ sortOrder: "asc" }, { seq: "asc" }],
         });
     const print = { name: cls.name, printScale: cls.printScale, sheetTemplate: cls.sheetTemplate };
-    out.push(...rows.map((row) => ({ ...rowForClass(row, print, own.length > 0), printClassId: cls.id })));
+    out.push(...rows.map((row) => ({ ...rowForClass(row, print, printable.length > 0), printClassId: cls.id })));
   }
   if (out.length > MAX_COMPOSED_PAGES) throw new Error(`A single export is limited to ${MAX_COMPOSED_PAGES} map pages`);
   if (out.length === 0) throw new Error("No requested maps found");
@@ -358,31 +366,38 @@ export interface BuiltPrintJob {
  */
 export async function buildPrintJob(
   db: Db,
-  event: { id: bigint; nameId: string; name: string; date: Date; organizerName: string | null; autoOverprintCuts: boolean },
+  event: { id: bigint; nameId: string; name: string; date: Date; organizerName: string | null; autoOverprintCuts: boolean; /** `events.overprint` as stored (K13); absent = the IOF sizes. */ overprint?: unknown },
   query: PrintQuery,
   options: { graphicBytes?: boolean } = {},
 ): Promise<BuiltPrintJob> {
-  const pages = await selectPrintPages(db, event.id, query);
-  const rows = pages.map((p) => p.row);
-  const allControls = await db.control.findMany({
-    where: { eventId: event.id, removed: false },
-    select: {
-      id: true,
-      seq: true,
-      codes: true,
-      name: true,
-      status: true,
-      kind: true,
-      xpos: true,
-      ypos: true,
-      description: true,
-    },
+  const overprint = readEventOverprint(event.overprint, event.id);
+  // The sheets and what they draw in one snapshot: a share or an unshare that commits while the job is built
+  // leaves its object on the page once (course-print.md §5 "Shared page objects").
+  const { pages, allControls, storedObjects, byCourse, pageObjects } = await inOneSnapshot(db, async (tx) => {
+    const pages = await selectPrintPages(tx, event.id, query);
+    const allControls = await tx.control.findMany({
+      where: { eventId: event.id, removed: false },
+      select: {
+        id: true,
+        seq: true,
+        codes: true,
+        name: true,
+        status: true,
+        kind: true,
+        xpos: true,
+        ypos: true,
+        description: true,
+      },
+    });
+    return { pages, allControls, storedObjects: await readCourseObjects(tx, event.id), byCourse: await classesByCourse(tx, event.id), pageObjects: await loadPageObjects(tx, event.id) };
   });
+  // Outside the snapshot: it may trace a graphic and store the outline (a write, and a wait for the print worker).
+  const courseObjects = await withOutlines(db, event.id, storedObjects);
+  const rows = pages.map((p) => p.row);
   // Every event prints through the composer (docs/course-print.md §8.1).
   // No pin is a 400 "No base map uploaded"; a document whose colour stack
   // is not aligned (`CourseStackError`) surfaces when the job is composed.
   const source = await pinnedPrintSource(db, event.id);
-  const [courseObjects, byCourse] = await Promise.all([loadCourseObjects(db, event.id), classesByCourse(db, event.id)]);
   const sheets: PrintSheet[] = pages.map(({ row, copies }) => ({
     ...sheetForMapRow(row, {
       event: { name: event.name, date: event.date },
@@ -391,6 +406,10 @@ export async function buildPrintJob(
       courseObjects,
       classesByCourse: byCourse,
       autoCuts: event.autoOverprintCuts,
+      // The event's overprint sizes (K13, course-layout.md §10); a map with sizes of its own keeps those.
+      overprint,
+      // The shared page objects in scope of each map and on its paper (K5a, course-print.md §5).
+      pageObjects,
     }),
     ...(copies !== 1 ? { copies } : {}),
   }));
@@ -512,8 +531,8 @@ export function registerCourseMapRoutes(
     // The kiosk key too (J2, user 2026-11-18 Q2: kiosk and viewer draw images).
     const event = await assertRestAccess(req, reply, { nameId, cap: "courses.view", allowKiosk: true });
     if (!event) return;
-    const id = Number(req.params.id);
-    if (!Number.isInteger(id) || id <= 0) {
+    const id = graphicIdOf(req.params.id);
+    if (id === null) {
       return reply.code(400).send({ error: "Invalid graphic id" });
     }
     const db = prisma();
@@ -547,8 +566,8 @@ export function registerCourseMapRoutes(
     const { nameId } = req.params;
     const event = await assertRestAccess(req, reply, { nameId, cap: "courses.view", allowKiosk: true });
     if (!event) return;
-    const id = Number(req.params.id);
-    if (!Number.isInteger(id) || id <= 0) {
+    const id = graphicIdOf(req.params.id);
+    if (id === null) {
       return reply.code(400).send({ error: "Invalid graphic id" });
     }
     const graphic = await prisma().graphic.findFirst({
@@ -591,41 +610,70 @@ export function registerCourseMapRoutes(
     const { nameId } = req.params;
     const event = await assertRestAccess(req, reply, { nameId, cap: "courses.view", allowKiosk: true });
     if (!event) return;
-    const id = Number(req.params.id);
-    if (!Number.isInteger(id) || id <= 0) {
+    const id = graphicIdOf(req.params.id);
+    if (id === null) {
       return reply.code(400).send({ error: "Invalid graphic id" });
     }
-    const graphic = await prisma().graphic.findFirst({
-      where: { id: BigInt(id), OR: [{ eventId: event.id }, { eventId: null }] },
-      select: { mime: true, data: true, widthPx: true, heightPx: true },
-    });
-    if (!graphic) {
-      return reply.code(404).send({ error: "Graphic not found" });
-    }
-    const size =
-      graphic.widthPx && graphic.heightPx
-        ? { widthPx: graphic.widthPx, heightPx: graphic.heightPx }
-        : graphicPixelSize(graphic.data, graphic.mime);
-    if (!size) return reply.code(400).send({ error: "The graphic could not be read" });
-    const [w, h] = thumbBox(size.widthPx, size.heightPx, GRAPHIC_THUMB_PX);
-    let png: Uint8Array;
-    try {
-      if (graphic.mime === "image/svg+xml") {
-        png = await printGate(() => rasteriseSvgInWorker(new Uint8Array(graphic.data), w, h));
-      } else {
-        const sharp = (await import("sharp")).default;
-        png = await printGate(() =>
-          sharp(Buffer.from(graphic.data), { limitInputPixels: GRAPHIC_MAX_INPUT_PIXELS }).resize({ width: w, height: h, fit: "fill" }).png().toBuffer(),
-        );
-      }
-    } catch (error) {
-      req.log.error(error);
-      return reply.code(400).send({ error: error instanceof Error ? error.message : "Could not make the thumbnail" });
-    }
-    untrustedImageHeaders(reply);
-    return reply
-      .header("Content-Type", "image/png")
-      .header("Cache-Control", "private, max-age=31536000, immutable")
-      .send(Buffer.from(png));
+    return sendGraphicThumb(req, reply, { id: BigInt(id), OR: [{ eventId: event.id }, { eventId: null }] });
   });
+
+  // A club graphic's thumbnail with no event named (K10a, docs/course-layout.md §9 "The club's page"): the
+  // club's Map templates page draws its cards with it. Any signed-in user, as the club's other assets; never
+  // an event's graphic, and only this small copy: the bytes stay behind an event's `courses.view`.
+  server.get<{
+    Params: { id: string };
+  }>("/api/club/graphics/:id/thumb.png", async (req, reply) => {
+    if (!(await assertClubRestAccess(req, reply))) return reply;
+    const id = graphicIdOf(req.params.id);
+    if (id === null) {
+      return reply.code(400).send({ error: "Invalid graphic id" });
+    }
+    return sendGraphicThumb(req, reply, { id: BigInt(id), eventId: null });
+  });
+}
+
+/**
+ * A graphic's id from a URL: decimal digits naming a positive number the database can hold, or null. `Number()`
+ * alone reads `1e30`, `0x10` and ` 12`, and an id past the column's range is the database's error, not a 404.
+ */
+function graphicIdOf(raw: string): number | null {
+  if (!/^\d{1,15}$/.test(raw)) return null;
+  const id = Number(raw);
+  return id > 0 ? id : null;
+}
+
+/** The thumbnail of the one graphic `where` names: at most `GRAPHIC_THUMB_PX`, immutable, or 404. */
+async function sendGraphicThumb(req: FastifyRequest, reply: FastifyReply, where: Prisma.GraphicWhereInput) {
+  const graphic = await prisma().graphic.findFirst({
+    where,
+    select: { mime: true, data: true, widthPx: true, heightPx: true },
+  });
+  if (!graphic) {
+    return reply.code(404).send({ error: "Graphic not found" });
+  }
+  const size =
+    graphic.widthPx && graphic.heightPx
+      ? { widthPx: graphic.widthPx, heightPx: graphic.heightPx }
+      : graphicPixelSize(graphic.data, graphic.mime);
+  if (!size) return reply.code(400).send({ error: "The graphic could not be read" });
+  const [w, h] = thumbBox(size.widthPx, size.heightPx, GRAPHIC_THUMB_PX);
+  let png: Uint8Array;
+  try {
+    if (graphic.mime === "image/svg+xml") {
+      png = await printGate(() => rasteriseSvgInWorker(new Uint8Array(graphic.data), w, h));
+    } else {
+      const sharp = (await import("sharp")).default;
+      png = await printGate(() =>
+        sharp(Buffer.from(graphic.data), { limitInputPixels: GRAPHIC_MAX_INPUT_PIXELS }).resize({ width: w, height: h, fit: "fill" }).png().toBuffer(),
+      );
+    }
+  } catch (error) {
+    req.log.error(error);
+    return reply.code(400).send({ error: error instanceof Error ? error.message : "Could not make the thumbnail" });
+  }
+  untrustedImageHeaders(reply);
+  return reply
+    .header("Content-Type", "image/png")
+    .header("Cache-Control", "private, max-age=31536000, immutable")
+    .send(Buffer.from(png));
 }

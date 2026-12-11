@@ -1,22 +1,29 @@
 /**
- * Layout mode's model (docs/course-layout.md §2): the sheet or template
- * being edited as one snapshot — what one gesture changes and one write
- * stores — and everything drawn from it: the page geometry, the page
- * request the GL layer draws (the composer's input), the editable and
- * locked objects of the scope.
+ * Layout mode's model (docs/course-layout.md §2): the map being edited as
+ * one snapshot (what one gesture changes and one write stores) and
+ * everything drawn from it: the page geometry, the page request the GL
+ * layer draws (the composer's input), the objects of the page.
+ *
+ * The snapshot is the map's own layout, whole (K7a): paper, orientation,
+ * scale, margin, frame, block and objects. Nothing of it is a template's:
+ * an older map (a row made on a template, not written since) is read as
+ * the layout it resolves to, and its first save stores that layout on the
+ * map (`courseMap.saveLayout`'s whole-layout form).
  */
 
 import {
-  course,
   courseMapObjectPageBounds as courseMapObjectPageBoundsOf,
   getPaperDimensions,
   isWhiteoutObject,
+  layoutOnPaper,
+  paperKeyOf,
+  type CourseMapLayoutInput,
   type CourseMapObject,
-  type DescriptionBlockSettings,
+  type LabelOffsets,
   type MapFillMode,
   type MapRect,
-  type MapTemplateSettings,
   type PathVertex,
+  type SharedPageObject,
 } from "@oxygen/shared";
 import type { LayoutRequest } from "../../../lib/course-layer-request";
 import { sheetWindow, windowCentre, type SheetGeometry } from "../../../lib/editor/layout";
@@ -40,127 +47,168 @@ export const HEADER_SIZE_MM = 6;
 
 export type EditorSheet = inferRouterOutputs<AppRouter>["courseMap"]["resolveSheet"];
 
-/** What a Layout gesture edits; sheet scope stores it with `courseMap.saveLayout`, template scope with `mapTemplate.update`. */
+/** A moved number's centre relative to its control, map mm, y up (K12, docs/course-layout.md §8 "Moved numbers"). */
+export type LabelOffset = LabelOffsets[string];
+
+/** What a Layout gesture edits and `courseMap.saveLayout` stores: the map's layout, its window centre, a setter map's Show names, the moved numbers. */
 export interface LayoutSnapshot {
-  /** The window centre, paper mm (sheet scope: stored; template scope: the preview's, never stored). */
+  /** The window centre, paper mm. */
   centre: Pt;
-  printScale: number;
-  description: DescriptionBlockSettings;
-  sheetObjects: CourseMapObject[];
-  templateObjects: CourseMapObject[];
-  /** The template's name (template scope writes it with the rest, one undo entry; E-pages). */
-  templateName: string;
-  /** Template scope's page settings (sheet scope: the template's, read-only). */
-  paper: string;
-  orientation: string;
-  paperWidthMm: number | null;
-  paperHeightMm: number | null;
-  settings: MapTemplateSettings;
-  /** Sheet scope: `overrides.controlNames`, a setter sheet's "Show names" (docs/course-layout.md §8); template scope: false. */
+  /** The map's whole layout as it is saved: everything but the symbol sizes, which the server keeps. */
+  layout: CourseMapLayoutInput;
+  /** A setter map's "Show names" (docs/course-layout.md §8); false on every other map. */
   controlNames: boolean;
+  /**
+   * The moved numbers of All controls or a setter map by control id, as the read answers them (every stored entry,
+   * also of a control the map does not draw now): a save sends the whole record, so it is never `{}` by default
+   * on such a map. `{}` on every other map, where the server ignores it.
+   */
+  labelOffsets: Readonly<Record<string, LabelOffset>>;
+  /**
+   * Null: the map stores this layout. A number: an older map not written since it was made on a template; that
+   * many of `layout.objects`, from the bottom, were the template's. They are drawn under the shared page objects,
+   * as the map prints, until the first write, which stores the layout and draws every object of the map above them.
+   */
+  older: number | null;
 }
 
 /** A sheet that may show control names (docs/course-layout.md §8): a setter sheet only. */
-export function namesSheet(s: Pick<EditorSheet, "scope" | "sheet">): boolean {
-  return s.scope === "sheet" && s.sheet?.kind === "setter";
+export function namesSheet(s: Pick<EditorSheet, "sheet">): boolean {
+  return s.sheet?.kind === "setter";
 }
 
-/** The snapshot of what the server holds. */
+/**
+ * A sheet whose numbers can be moved (K12): All controls and an event's setter map. Not a course's map (its
+ * numbers are the course's), not an old setter map of one course or an old class row (frozen, §6).
+ */
+export function numbersSheet(s: Pick<EditorSheet, "sheet">): boolean {
+  const sh = s.sheet;
+  return !!sh && (sh.kind === "all_controls" || sh.kind === "setter") && sh.courseSeq === null && sh.classSeq === null;
+}
+
+/** The snapshot with one number moved (`offset`) or back to automatic placement (null); the same record: the snapshot. */
+export function withLabelOffset(snap: LayoutSnapshot, id: string, offset: LabelOffset | null): LayoutSnapshot {
+  const had = snap.labelOffsets[id];
+  if (offset === null) {
+    if (!had) return snap;
+    const { [id]: _gone, ...rest } = snap.labelOffsets;
+    return { ...snap, labelOffsets: rest };
+  }
+  if (had && had.dx === offset.dx && had.dy === offset.dy) return snap;
+  return { ...snap, labelOffsets: { ...snap.labelOffsets, [id]: { dx: offset.dx, dy: offset.dy } } };
+}
+
+/** The snapshot of what the server holds: the map's resolved document without its symbol sizes, whatever form the row has. */
 export function snapshotOf(s: EditorSheet): LayoutSnapshot {
-  const t = s.template;
-  return {
-    centre: windowCentre(s.window),
-    printScale: s.scope === "sheet" ? s.sheet?.overrides.printScale ?? t.printScale : t.printScale,
-    description: s.scope === "sheet" ? s.document.description : t.settings.description,
-    sheetObjects: s.sheet?.objects ?? [],
-    templateObjects: t.objects,
-    templateName: t.name,
-    paper: t.paper,
-    orientation: t.orientation,
-    paperWidthMm: t.paperWidthMm,
-    paperHeightMm: t.paperHeightMm,
-    settings: t.settings,
-    controlNames: namesSheet(s) && s.sheet?.overrides.controlNames === true,
-  };
+  const { appearance: _sizes, ...layout } = s.document;
+  const older = s.sheet && s.sheet.layout === null ? Math.min(layout.objects.length, Math.max(0, s.sheet.under ?? 0)) : null;
+  return { centre: windowCentre(s.window), layout, controlNames: namesSheet(s) && s.sheet?.controlNames === true, labelOffsets: numbersSheet(s) ? s.sheet?.labelOffsets ?? {} : {}, older };
 }
 
-/** Template scope's write (`mapTemplate.update` without the id and token): the whole template as the snapshot holds it. */
-export function templateWriteOf(s: LayoutSnapshot) {
-  return {
-    name: s.templateName,
-    paper: s.paper as "A4",
-    orientation: s.orientation as "portrait",
-    ...(s.paper === "custom" ? { paperWidthMm: s.paperWidthMm, paperHeightMm: s.paperHeightMm } : {}),
-    printScale: s.printScale,
-    settings: { ...s.settings, description: s.description },
-    objects: s.templateObjects,
-  };
+/** The snapshot as it is once written: the map stores it. */
+export function written(snap: LayoutSnapshot): LayoutSnapshot {
+  return snap.older === null ? snap : { ...snap, older: null };
 }
 
-/** A course's next sheet name: "<course> 2", "<course> 3", … — the first free number after its sheets (E-pages). */
-export function nextSheetName(base: string, taken: readonly string[]): string {
-  const names = new Set(taken);
-  for (let i = Math.max(2, taken.length + 1); ; i += 1) if (!names.has(`${base} ${i}`)) return `${base} ${i}`;
+/** The snapshot with its objects replaced. */
+export function withObjects(snap: LayoutSnapshot, objects: CourseMapObject[]): LayoutSnapshot {
+  return { ...snap, layout: { ...snap.layout, objects } };
+}
+
+/** A paper as the Paper section's fields give it. */
+export type PaperChoice = Pick<CourseMapLayoutInput, "paper" | "orientation" | "paperWidthMm" | "paperHeightMm">;
+
+/**
+ * The snapshot on another paper or orientation (docs/course-layout.md §2 "Paper"): the frame and the block go
+ * to the new page's standard spots (`layoutOnPaper`), the objects stay where they are. The same page: the snapshot.
+ */
+export function withPaper(snap: LayoutSnapshot, paper: PaperChoice): LayoutSnapshot {
+  const layout = layoutOnPaper(snap.layout, paper);
+  return layout === snap.layout ? snap : { ...snap, layout };
+}
+
+/** The snapshot with another margin: the frame keeps its distance to the margin (at least 10 mm a side). */
+export function withMargin(snap: LayoutSnapshot, marginMm: number): LayoutSnapshot {
+  const d = marginMm - snap.layout.printMarginMm, f = snap.layout.mapFrame;
+  if (d === 0) return snap;
+  return { ...snap, layout: { ...snap.layout, printMarginMm: marginMm, mapFrame: { x: f.x + d, y: f.y + d, width: Math.max(10, f.width - 2 * d), height: Math.max(10, f.height - 2 * d) } } };
+}
+
+/**
+ * How many shared page objects name this map and are not drawn on it because they are on another paper
+ * (research 11 §7 Q12): `inScope` are the event's shared objects whose scope names the map.
+ */
+export function onOtherPaper(inScope: readonly Pick<SharedPageObject, "paper">[], layout: PaperChoice): number {
+  const paper = paperKeyOf(layout);
+  return inScope.filter((o) => o.paper !== paper).length;
 }
 
 /** The status bar's sheet key (docs/course-layout.md §5): `1:10000 A4 portrait`. */
-export function sheetKeyOf(snap: Pick<LayoutSnapshot, "printScale" | "paper" | "orientation" | "paperWidthMm" | "paperHeightMm">): string {
-  const paper = snap.paper === "custom" ? `${Math.round(snap.paperWidthMm ?? 0)}×${Math.round(snap.paperHeightMm ?? 0)}` : snap.paper;
-  return `1:${snap.printScale} ${paper} ${snap.orientation}`;
+export function sheetKeyOf(layout: Pick<CourseMapLayoutInput, "printScale" | "paper" | "orientation" | "paperWidthMm" | "paperHeightMm">): string {
+  const paper = layout.paper === "custom" ? `${Math.round(layout.paperWidthMm ?? 0)}×${Math.round(layout.paperHeightMm ?? 0)}` : layout.paper;
+  return `1:${layout.printScale} ${paper} ${layout.orientation}`;
 }
 
-/** The frame: the sheet's override, else the template's. */
-export function frameOf(s: EditorSheet, snap: LayoutSnapshot): MapRect {
-  return (s.scope === "sheet" ? s.sheet?.overrides.mapFrame : undefined) ?? snap.settings.mapFrame;
-}
-
-export function geometryOf(s: EditorSheet, snap: LayoutSnapshot): SheetGeometry {
-  const paper = getPaperDimensions(
-    snap.paper as "A4",
-    snap.orientation as "portrait",
-    snap.paper === "custom" ? { width: snap.paperWidthMm ?? 210, height: snap.paperHeightMm ?? 297 } : undefined,
-  );
-  const m = snap.settings.printMarginMm;
-  const frame = frameOf(s, snap);
+export function geometryOf(s: Pick<EditorSheet, "mapScale" | "window">, snap: LayoutSnapshot): SheetGeometry {
+  const l = snap.layout;
+  const paper = getPaperDimensions(l.paper, l.orientation, l.paper === "custom" ? { width: l.paperWidthMm ?? 210, height: l.paperHeightMm ?? 297 } : undefined);
+  const m = l.printMarginMm;
   return {
     paper: { widthMm: paper.width, heightMm: paper.height },
     printable: { x: m, y: m, width: Math.max(0.001, paper.width - 2 * m), height: Math.max(0.001, paper.height - 2 * m) },
-    frame,
-    window: sheetWindow(frame, snap.centre, s.mapScale, snap.printScale, s.window.rotationDeg ?? 0),
+    frame: l.mapFrame,
+    window: sheetWindow(l.mapFrame, snap.centre, s.mapScale, l.printScale, s.window.rotationDeg ?? 0),
   };
 }
 
-/** The objects a gesture may change (the scope's own) and the ones drawn but locked (the template's, in sheet scope). */
-export function scopeObjects(s: EditorSheet, snap: LayoutSnapshot): { editable: CourseMapObject[]; locked: CourseMapObject[] } {
-  return s.scope === "sheet" ? { editable: snap.sheetObjects, locked: snap.templateObjects } : { editable: snap.templateObjects, locked: [] };
-}
-
-/** The snapshot with the scope's editable objects replaced. */
-export function withEditable(s: EditorSheet, snap: LayoutSnapshot, objects: CourseMapObject[]): LayoutSnapshot {
-  return s.scope === "sheet" ? { ...snap, sheetObjects: objects } : { ...snap, templateObjects: objects };
+/**
+ * The page's objects in the order they are drawn, as the map prints (course-print.md §5): the shared page
+ * objects under the map's own; on an older map not written yet, its template's objects under those.
+ */
+export function drawnObjects(snap: LayoutSnapshot, shared: readonly CourseMapObject[]): CourseMapObject[] {
+  const under = snap.older ?? 0;
+  return [...snap.layout.objects.slice(0, under), ...shared, ...snap.layout.objects.slice(under)];
 }
 
 /**
  * The sheet as the course layer and the page part draw it (the composer's
- * input, `resolveSheet`): layout objects of both scopes, the scale's text
- * value and overprint, the block where the snapshot puts it, and a course
- * sheet's part (`section_index`, course-layer.md §11).
+ * input, `resolveSheet`): the page's objects (`drawnObjects`; `shared` is
+ * the read's unless Layout mode gives what it shows, K6a), the scale's
+ * text value and overprint, the block where the snapshot puts it, and a
+ * course sheet's part (`section_index`, course-layer.md §11).
  */
-export function layoutRequestOf(s: EditorSheet, snap: LayoutSnapshot, g: SheetGeometry): LayoutRequest {
-  const d = snap.description;
+export function layoutRequestOf(s: EditorSheet, snap: LayoutSnapshot, g: SheetGeometry, shared: readonly CourseMapObject[] = s.sharedObjects.map((o) => o.object)): LayoutRequest {
+  const d = snap.layout.description;
+  const sites = sheetSitesOf(s);
   return {
     page: {
       paper: { heightMm: g.paper.heightMm },
       frame: g.frame,
       window: g.window,
-      objects: [...snap.templateObjects, ...snap.sheetObjects],
-      textValues: { ...s.page.textValues, scale: `1:${snap.printScale}` },
+      objects: drawnObjects(snap, shared),
+      textValues: { ...s.page.textValues, scale: `1:${snap.layout.printScale}` },
       description: d.visible ? { x: d.x, y: d.y, cellSizeMm: d.cellSizeMm, rows: s.block.rows, header: s.block.header, title: s.block.title } : null,
     },
-    appearance: course.appearanceFromTemplate(snap.settings.appearance),
+    // The server's answer for this map (K13, course-layout.md §10): its own sizes, else the event's. The sizes
+    // are not edited in Layout mode.
+    appearance: s.appearance,
     ...(namesSheet(s) && snap.controlNames ? { controlNames: true } : {}),
+    ...(numbersSheet(s) && Object.keys(snap.labelOffsets).length ? { labelOffsets: snap.labelOffsets } : {}),
     ...(s.sheet?.kind === "course" && s.sheet.sectionIndex !== undefined ? { section: s.sheet.sectionIndex } : {}),
+    ...(sites !== undefined ? { sites } : {}),
   };
+}
+
+/**
+ * What the sheet prints of the event's controls (K2, `LayoutRequest.sites`): every placed control on the all-controls
+ * sheet, the group on a setter sheet (the ids `resolveSheet` answers beside the block, so the two cannot disagree; a
+ * sheet without a readable group draws none, as it prints), the course on a course's sheet.
+ */
+export function sheetSitesOf(s: Pick<EditorSheet, "sheet">): LayoutRequest["sites"] {
+  if (!s.sheet) return undefined;
+  if (s.sheet.kind === "all_controls") return "all";
+  if (s.sheet.kind === "setter") return (s.sheet.setter?.controls ?? []).map(String);
+  return "course";
 }
 
 /**

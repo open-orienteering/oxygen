@@ -1219,8 +1219,10 @@ describe("events.push: status and time validation (RES-24)", () => {
   });
 
   it("a refused runner.registered (unknown status, out-of-day start) creates no runner", async () => {
-    for (const extra of [{ status: 999 }, { startTime: 999_999_999 }]) {
-      const cardNo = 98000 + Math.floor(Math.random() * 900);
+    // Fixed cards outside 95000–98999, where the refused cases above register a runner each on a random card: a card
+    // one of them holds is refused as CARD_TAKEN before the payload is read (docs/bugfixes/events-push-test-card-collision.md).
+    for (const [i, extra] of [{ status: 999 }, { startTime: 999_999_999 }].entries()) {
+      const cardNo = 99400 + i;
       const e = wire(ctx.event, "runner.registered", { name: "Refused", classId: classSeq, cardNo, ...extra });
       const res = await makeCaller(ctx.event).events.push({ events: [e] });
       expect(res.failed).toEqual([{ id: e.id, error: "INVALID_PAYLOAD" }]);

@@ -109,6 +109,53 @@ describe("buildCoreRestoreScript", () => {
     expect(s.indexOf("oxygen_restore_section('graphics'")).toBeLessThan(s.indexOf("oxygen_restore_section('map_templates'"));
   });
 
+  it("rewrites the graphics a sheet's own layout draws, beside its frozen objects (K4b)", () => {
+    const d = checked({ ...BASIC, graphics: "id,event_id,name\n7,42,logo", course_maps: "id,event_id,objects,layout\n" });
+    const s = buildCoreRestoreScript(d, { replace: false });
+    expect(s).toContain('UPDATE restore_course_maps SET "objects" = pg_temp.oxygen_remap_graphics_in("objects"::jsonb)::text WHERE "objects" IS NOT NULL;');
+    // jsonb_set with a NULL value answers NULL: a layout without an
+    // objects array (JSON null, a malformed value) must be left as dumped.
+    expect(s).toContain(
+      `UPDATE restore_course_maps SET "layout" = jsonb_set("layout"::jsonb, '{objects}', pg_temp.oxygen_remap_graphics_in("layout"::jsonb -> 'objects'))::text ` +
+        `WHERE "layout" IS NOT NULL AND jsonb_typeof("layout"::jsonb -> 'objects') = 'array';`,
+    );
+    const objectsAt = s.indexOf('UPDATE restore_course_maps SET "objects"');
+    const layoutAt = s.indexOf('UPDATE restore_course_maps SET "layout"');
+    const insertAt = s.indexOf("oxygen_restore_section('course_maps'");
+    expect(objectsAt).toBeLessThan(layoutAt);
+    expect(layoutAt).toBeLessThan(insertAt);
+  });
+
+  it("a dump from before the layout column has no statement for it", () => {
+    const d = checked({ ...BASIC, graphics: "id,event_id,name\n7,42,logo", course_maps: "id,event_id,objects\n" });
+    const s = buildCoreRestoreScript(d, { replace: false });
+    expect(s).toContain('UPDATE restore_course_maps SET "objects" = ');
+    expect(s).not.toContain('UPDATE restore_course_maps SET "layout"');
+  });
+
+  it("rewrites the graphic a shared page object draws (`page_objects.object`, K5b), between the section's load and its insert", () => {
+    const d = checked({ ...BASIC, graphics: "id,event_id,name\n7,42,logo", page_objects: "id,event_id,seq,object,scope,paper\n" });
+    const s = buildCoreRestoreScript(d, { replace: false });
+    const statement = 'UPDATE restore_page_objects SET "object" = pg_temp.oxygen_remap_graphic("object"::jsonb)::text WHERE "object" IS NOT NULL;';
+    expect(s).toContain(statement);
+    const loadAt = s.indexOf("restore_page_objects");
+    const insertAt = s.indexOf("oxygen_restore_section('page_objects'");
+    expect(loadAt).toBeGreaterThan(-1);
+    expect(loadAt).toBeLessThan(s.indexOf(statement));
+    expect(s.indexOf(statement)).toBeLessThan(insertAt);
+  });
+
+  it("a dump from before the table has no statement for it, and the warning still reads the table", () => {
+    const s = buildCoreRestoreScript(dump, { replace: false });
+    expect(s).not.toContain("restore_page_objects");
+    expect(s).toContain("SELECT object->>'graphicId' FROM oxygen.page_objects");
+  });
+
+  it("warns about a missing graphic a sheet's own layout draws", () => {
+    const s = buildCoreRestoreScript(dump, { replace: false });
+    expect(s).toContain("jsonb_array_elements(CASE WHEN jsonb_typeof(t.layout -> 'objects') = 'array' THEN t.layout -> 'objects' ELSE '[]' END) o");
+  });
+
   it("leaves global serial ids to the target's sequences, the journal in its old order", () => {
     const s = buildCoreRestoreScript(dump, { replace: false });
     expect(s).toContain("oxygen_restore_section('journal', 'restore_journal', :new_event_id, ");

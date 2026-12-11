@@ -1,6 +1,6 @@
 /**
- * The course editor: the README hero, layout mode with the printed page, and
- * map mode.
+ * The course editor: the README hero, layout mode with the printed page and
+ * its template gallery, and map mode.
  */
 import { execFileSync } from "node:child_process";
 import { mkdirSync } from "node:fs";
@@ -80,6 +80,40 @@ test("layout mode and the printed page", async ({ page }) => {
   await mapDrawn(page);
   await page.waitForTimeout(1500);
   await shot(page, "course-editor-layout");
+
+  // The template gallery (docs/course-layout.md §9 "Load template"): its cards, and one picked, so the page shows
+  // what loading it would draw. Picking a card writes nothing; the gallery is closed again before the export.
+  // A private event's map may have no Load template (it may not be edited) or no card for its paper: the gallery
+  // shot is then skipped and the printed page is still taken. On the demo both are there, and their absence fails.
+  const opener = page.getByTestId("editor-layout-load-template");
+  const gallery = page.getByTestId("editor-layout-templates");
+  let cards = 0;
+  if (await opener.count()) {
+    await opener.click();
+    await expect(gallery).toBeVisible({ timeout: 30_000 });
+    const here = gallery.getByTestId("editor-layout-templates-here");
+    await expect(here).toBeVisible({ timeout: 30_000 });
+    cards = await here.getByTestId("editor-layout-template-card").count();
+    if (cards > 0) {
+      await here.getByTestId("editor-layout-template-card").first().click();
+      await expect(page.getByTestId("editor-layout-template-apply")).toBeVisible({ timeout: 30_000 });
+      // The cards for other papers too, when there are any: the gallery is the whole library.
+      const other = page.getByTestId("editor-layout-templates-other");
+      if (await other.count()) {
+        await other.click();
+        await expect(page.getByTestId("editor-layout-templates-other-list")).toBeVisible();
+      }
+      await mapDrawn(page);
+      await page.waitForTimeout(1500);
+      await shot(page, "course-editor-templates");
+    }
+    await page.getByTestId("editor-layout-templates-close").click();
+    await expect(gallery).toBeHidden();
+  }
+  if (cards === 0) {
+    if (!PRIVATE) throw new Error("the demo's Showcase map has no Load template, or no template card for its paper");
+    console.warn("  no Load template or no card for this map's paper: course-editor-templates skipped");
+  }
 
   // The printed result: Export ▾ This sheet, its page as a PNG (pdftoppm, from poppler).
   await page.getByTestId("editor-export").click();

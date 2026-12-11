@@ -271,6 +271,8 @@ export interface CourseMetrics {
   startRadiusMm: number;
   lineWidthMm: number;
   digitHeightMm: number;
+  /** The 704 em, the unit of the placer's number box (`labelBoxSize`; course-layout.md §8 "Moved numbers"). */
+  numberEmMm: number;
 }
 
 export interface LoadSummary {
@@ -1184,7 +1186,7 @@ function courseReply(state: State | undefined, msg: CourseRequest): { reply: Cou
     hit: { stream: sym.stream, refs: layer.objects.map((o) => o.ref) },
     metrics: {
       circleRadiusMm: um(set.circleRadiusUm), finishRadiusMm: um(set.finishRadiusUm), startRadiusMm: um(set.startRadiusUm),
-      lineWidthMm: um(set.lineWidthUm), digitHeightMm: um(set.digitHeightUm),
+      lineWidthMm: um(set.lineWidthUm), digitHeightMm: um(set.digitHeightUm), numberEmMm: um(set.numberEmUm),
     },
     ...(grown ? { atlas: grown } : {}),
   };

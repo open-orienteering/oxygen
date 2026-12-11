@@ -51,16 +51,16 @@ function matchBool(actual: boolean, value: string): boolean {
   return false;
 }
 
-/** A course's print overview on the Courses page (E-pages): its sheets' template names and print status. */
+/** A course's print overview on the Courses page (E-pages): its maps' layouts as the page names them (`layoutLabel`) and print status. */
 export type CoursePrintStatus = "ready" | "issues" | "noMap";
 export interface CourseOverviewFields {
-  templateNames?: string[];
+  layouts?: string[];
   printStatus?: CoursePrintStatus;
 }
 
 export function createCourseAnchors<T extends CourseSummary & CourseOverviewFields = CourseSummary>(
   getLabel: (key: string) => string,
-  templateNames: readonly string[] = [],
+  layouts: readonly string[] = [],
 ): AnchorDef<T>[] {
   return [
     {
@@ -132,14 +132,14 @@ export function createCourseAnchors<T extends CourseSummary & CourseOverviewFiel
       match: (item, _op, value) => matchBool(item.lastAsFinish, value),
     },
     {
-      key: "template",
-      label: getLabel("template"),
+      key: "layout",
+      label: getLabel("layout"),
       type: "enum",
       operators: ["eq"],
       defaultOperator: "eq",
       color: "purple",
-      suggest: () => templateNames.map((name) => ({ key: name, label: name })),
-      match: (item, _op, value) => (item.templateNames ?? []).some((name) => name.toLowerCase() === value.toLowerCase()),
+      suggest: () => layouts.map((name) => ({ key: name, label: name })),
+      match: (item, _op, value) => (item.layouts ?? []).some((name) => name.toLowerCase() === value.toLowerCase()),
     },
     {
       key: "status",

@@ -213,6 +213,10 @@ without calling the cloud: the cloud would treat it as itself.
 creates, imports or deletes events (`event.create`, `eventor.importEvent`,
 `event.delete` answer `FORBIDDEN` "Do this on the cloud": no ownerless events,
 and the checked-out event cannot be removed from under its own lease),
+it never changes the club's page template library (`clubTemplate.create`,
+`update`, `duplicate`, `remove` answer `FORBIDDEN` "Do this on the cloud",
+[course-layout.md](../course-layout.md) §9 "On a venue box": the library is no
+event's, so no lease could bound the write),
 `event.list` shows it only the events whose lease it holds, and a forward that
 names no node, or names the cloud's own `NODE_ID`, is anonymous. The node id is
 not proof of identity: with one instance-wide `SYNC_SHARED_SECRET`, a box that
@@ -226,7 +230,8 @@ back as `CLOUD_AUTH`.
 forward with the right secret and a node id is `ctx.nodeForward`, which
 `authedProcedure` admits whether or not that node holds any lease, so it can call
 what only needs a signed-in user: `classPreset`, `controlSeries`, the club map
-rename and Eventor browsing. Event capabilities are never granted without the
+rename, Eventor browsing, `clubTemplate.list` and `clubTemplate.graphics`
+(the library's writes refuse it, above). Event capabilities are never granted without the
 lease. This is by design for the node-owned cloud data; narrowing it needs
 per-procedure review
 ([proxy-auth-followups](../bugfixes/proxy-auth-followups.md)).
@@ -394,7 +399,7 @@ The key covers everything the kiosk renders after a readout, including the
 course map, also before the [course release](#course-release) (the key is the
 organiser's explicit grant; anyone with the link sees the courses): the read-only course/map procedures (`course.list`,
 `mapMetadata`, `mapFileInfo`, `controlCoordinates`,
-`controlCompletionStatus`, `getOverprintCuts`, `class.list`) sit on
+`controlCompletionStatus`, `getOverprintCuts`, `getOverprint`, `class.list`) sit on
 `kioskOr*` procedures, and the map document fetch sends `x-kiosk-key`
 itself (`lib/map-document-cache.ts`). The graphic routes
 (`/api/maps/:nameId/graphics/:id`, `…/print.png`, `…/thumb.png`) accept it
@@ -424,6 +429,7 @@ them; for anyone else a refused lookup leaves manual entry.
 | `/api/export/course-data` | `courses.view` |
 | `/api/map-sources/:hash` | `event.manage` and `courses.view` on an event whose map is that source (`?event=` / `x-event-id`), **instance admin** if it was copied from the club library; or the uploader of a club map version with that source, or an instance admin. Never the kiosk key. See [map-storage.md](../map-storage.md) §4.4 |
 | `/api/maps/:nameId/graphics/:id[/print.png\|/thumb.png]` | `courses.view`, or the event's kiosk key (J2). All three answer `Content-Security-Policy: default-src 'none'; style-src 'unsafe-inline'; sandbox` and `X-Content-Type-Options: nosniff`; the raw route also `Content-Disposition: attachment` for an SVG (CRS-003) |
+| `/api/club/graphics/:id/thumb.png` | any signed-in user (`assertClubRestAccess`), no event and never a kiosk key: a club graphic at most 256 px for the club's Map templates page (K10a, [course-layout.md](../course-layout.md) §9 "The club's page"); an event's graphic is 404. The same headers as the event's thumbnail |
 | `/health`, `/ready`, `/api/version`, `/api/club-logo/*` | open |
 
 Every API response carries `X-Content-Type-Options: nosniff` (a global

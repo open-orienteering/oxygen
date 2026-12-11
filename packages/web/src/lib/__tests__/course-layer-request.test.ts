@@ -1,7 +1,7 @@
 import { describe, it, expect } from "vitest";
 import type { course } from "@oxygen/shared";
 import { withLegDraft } from "../editor/variation-view";
-import { courseLayerRequest, courseObjectsForView, overlayTypeOf, provisionalDrawn, sheetCrossings, sheetExchanges, PROVISIONAL_SITE_ID, type CourseRequestInput, type ProvisionalVisit, type RequestControl } from "../course-layer-request";
+import { courseLayerRequest, courseObjectsForView, layoutSiteFilter, overlayTypeOf, provisionalDrawn, sheetCrossings, sheetExchanges, PROVISIONAL_SITE_ID, type CourseRequestInput, type ProvisionalVisit, type RequestControl } from "../course-layer-request";
 
 const ctl = (id: string, type: RequestControl["type"] = "Control", visible?: boolean): RequestControl => ({ id, code: `c${id}`, type, ...(visible === undefined ? {} : { visible }) });
 const CONTROLS = [ctl("S", "Start"), ctl("1"), ctl("2"), ctl("3"), ctl("F", "Finish")];
@@ -50,6 +50,15 @@ describe("courseLayerRequest (docs/course-layer.md §5)", () => {
     const r = courseLayerRequest(base({ courses: [{ name: "A", controls: ["S", "1", "F"] }] }));
     expect(r.structure).toBeNull();
     expect(r.viewOptions).toEqual({ labelMode: "code", allControls: true });
+  });
+
+  it("the event's overprint sizes are the layer's appearance; no value adds nothing; Layout mode's sheet says its own (K13, course-layout.md §10)", () => {
+    expect(courseLayerRequest(base()).appearance).toEqual({});
+    expect(courseLayerRequest(base({ overprint: {} })).appearance).toEqual({});
+    expect(courseLayerRequest(base({ overprint: { circle: 1.2, number: 0.9 } })).appearance).toEqual({ circle: 1.2, number: 0.9 });
+    // The sheet's sizes are the server's answer for that map (its own, or the event's): the request takes them as they are.
+    const page = { paper: { heightMm: 297 }, frame: { x: 8, y: 8, width: 194, height: 281 }, window: { minX: 0, minY: 0, width: 100, height: 100 }, objects: [], textValues: {}, description: null };
+    expect(courseLayerRequest(base({ overprint: { circle: 2 }, layout: { page, appearance: { circle: 1.5, line: 1, number: 1 } } })).appearance).toEqual({ circle: 1.5, line: 1, number: 1 });
   });
 
   it("the event's auto cuts off go on the view options; on or absent adds no key (course-layer.md §3.4)", () => {
@@ -257,6 +266,108 @@ describe("Layout mode's sheet (docs/course-layout.md §1)", () => {
     expect(Math.max(...xs)).toBeCloseTo(126, 6);
     // The course layer takes the course objects only; the sheet's layout objects are the page part's (F12).
     expect(r.objects.map((o) => o.id)).toEqual([7]);
+  });
+
+  describe("a sheet that prints no course is drawn from its own group (K2)", () => {
+    const marks = [...CONTROLS, ctl("P", "Crossing"), ctl("M", "MapIssue"), ctl("N", "MapIssue")];
+    const pos = new Map([...POS, ["P", { x: 50, y: 25 }], ["M", { x: 70, y: 70 }], ["N", { x: 80, y: 80 }]]);
+
+    it("a setter sheet's group with a course highlighted: its sites only, by code, no structure, as resolveSheet builds it", () => {
+      const r = courseLayerRequest(base({ layout: { ...layout, sites: ["1", "3"] } }));
+      expect(r.structure).toBeNull();
+      expect(r.sites.map((s) => s.id)).toEqual(["1", "3"]);
+      expect(r.viewOptions.labelMode).toBe("code");
+      expect(r.viewOptions.allControls).toBe(true);
+      expect(r.viewOptions.setterMarks).toBe(true);
+      expect(r.viewOptions.labels).toBeUndefined();
+    });
+
+    it("every kind in the group is a site with its kind; a mark outside the group is not", () => {
+      const r = courseLayerRequest(base({ controls: marks, positions: pos, layout: { ...layout, sites: ["S", "1", "P", "M"] } }));
+      expect(r.sites.map((s) => [s.id, s.kind])).toEqual([["S", "start"], ["1", "control"], ["P", "crossing_point"], ["M", "map_issue"]]);
+    });
+
+    it("the top-bar course's filters have no say: a hidden or excluded member is a site, an unplaced one is not", () => {
+      const controls = [...CONTROLS.map((c) => (c.id === "3" ? { ...c, visible: false } : c)), ctl("8")];
+      const r = courseLayerRequest(base({ controls, exclude: new Set(["1"]), layout: { ...layout, sites: ["1", "3", "8"] } }));
+      expect(r.sites.map((s) => s.id)).toEqual(["1", "3"]);
+    });
+
+    it("the all-controls sheet: every positioned control, no structure with a course highlighted, allControls even when only marks are placed", () => {
+      const r = courseLayerRequest(base({ controls: marks.map((c) => (c.id === "2" ? { ...c, visible: false } : c)), positions: pos, layout: { ...layout, sites: "all" } }));
+      expect(r.structure).toBeNull();
+      expect(r.sites.map((s) => s.id)).toEqual(["S", "1", "2", "3", "F", "P", "M", "N"]);
+      expect(r.viewOptions).toMatchObject({ labelMode: "code", allControls: true, setterMarks: true });
+      const onlyMarks = courseLayerRequest(base({ controls: [ctl("M", "MapIssue")], positions: pos, layout: { ...layout, sites: "all" } }));
+      expect(onlyMarks.viewOptions.allControls).toBe(true);
+    });
+
+    it("Show names: the flag is set and the names ride on the group's sites only", () => {
+      const named = CONTROLS.map((c) => ({ ...c, name: `n${c.id}` }));
+      const r = courseLayerRequest(base({ controls: named, layout: { ...layout, sites: ["1"], controlNames: true } }));
+      expect(r.viewOptions.controlNames).toBe(true);
+      expect(r.sites).toMatchObject([{ id: "1", name: "n1" }]);
+    });
+
+    it("moved numbers (K12, course-layout.md §8): the sheet's record rides on the view options for the sites it draws; a course's sheet and no record add no key", () => {
+      const labelOffsets = { "1": { dx: -4, dy: 2 }, "3": { dx: 0, dy: 6 }, "99": { dx: 1, dy: 1 } };
+      const all = courseLayerRequest(base({ layout: { ...layout, sites: "all", labelOffsets } }));
+      expect(all.structure).toBeNull();
+      expect(all.viewOptions.labelOffsets).toEqual({ "1": labelOffsets["1"], "3": labelOffsets["3"] });
+      const group = courseLayerRequest(base({ layout: { ...layout, sites: ["1"], labelOffsets } }));
+      expect(group.viewOptions.labelOffsets).toEqual({ "1": labelOffsets["1"] });
+      expect("labelOffsets" in courseLayerRequest(base({ layout: { ...layout, sites: ["2"], labelOffsets } })).viewOptions).toBe(false);
+      expect("labelOffsets" in courseLayerRequest(base({ layout: { ...layout, sites: "all", labelOffsets: {} } })).viewOptions).toBe(false);
+      expect("labelOffsets" in courseLayerRequest(base({ layout: { ...layout, sites: "all" } })).viewOptions).toBe(false);
+      // A course's sheet: its numbers are the course's.
+      expect("labelOffsets" in courseLayerRequest(base({ layout: { ...layout, sites: "course", labelOffsets } })).viewOptions).toBe(false);
+    });
+
+    it("only all-scoped course objects; the provisional visit and the course's label offsets are ignored", () => {
+      const obj = (id: number, inCourses: number[] | null) => ({ id, kind: "oob_area", geometry: [{ x: 0, y: 0 }, { x: 5, y: 0 }, { x: 5, y: 5 }], props: {}, scope: { all: true }, z: 0, version: "1", inCourses }) as course.CourseObject;
+      const r = courseLayerRequest(base({
+        layout: { ...layout, sites: ["1", "3"] },
+        courseObjects: [obj(7, null), obj(8, [1])],
+        provisional: { role: "control", insertAt: 1, pt: { x: 5, y: 5 } },
+        courses: [{ name: "A", controls: ["S", "1", "2", "F"], highlight: true, labelOffsets: { 1: { dx: 1, dy: 2 } } }],
+      }));
+      expect(r.objects.map((o) => o.id)).toEqual([7]);
+      expect(r.sites.map((s) => s.id)).toEqual(["1", "3"]);
+      expect(r.structure).toBeNull();
+    });
+
+    it("an empty group draws no sites", () => {
+      const r = courseLayerRequest(base({ layout: { ...layout, sites: [] } }));
+      expect(r.sites).toEqual([]);
+      expect(r.structure).toBeNull();
+    });
+
+    it("layoutSiteFilter: a predicate for a list, null for every control, a course's sheet, the template view and no sheet", () => {
+      expect(layoutSiteFilter({ ...layout, sites: ["1"] })!("1")).toBe(true);
+      expect(layoutSiteFilter({ ...layout, sites: ["1"] })!("2")).toBe(false);
+      expect(layoutSiteFilter({ ...layout, sites: "all" })).toBeNull();
+      expect(layoutSiteFilter({ ...layout, sites: "course" })).toBeNull();
+      expect(layoutSiteFilter(layout)).toBeNull();
+      expect(layoutSiteFilter(null)).toBeNull();
+    });
+  });
+
+  it("a course's sheet draws that course only (K2): another course's start, finish or control is not a site and allControls stays off", () => {
+    const controls = [...CONTROLS, ctl("S2", "Start"), ctl("P", "Crossing")];
+    const positions = new Map([...POS, ["S2", { x: 90, y: 90 }], ["P", { x: 50, y: 25 }]]);
+    const r = courseLayerRequest(base({ controls, positions, layout: { ...layout, sites: "course" } }));
+    expect(r.sites.map((s) => s.id)).toEqual(["S", "1", "2", "F", "P"]);
+    expect(r.viewOptions.allControls).toBeUndefined();
+    expect(structures(r)[0].items.map((i) => i.siteId)).toEqual(["S", "1", "2", "F"]);
+    expect(r.viewOptions.labelMode).toBe("sequence");
+    // Its course not among the drawn ones (an entry whose course the list lacks): nothing, no setter marks either.
+    const none = courseLayerRequest(base({ controls: [...controls, ctl("M", "MapIssue")], positions: new Map([...positions, ["M", { x: 70, y: 70 }]]), courses: [], setterMarks: true, layout: { ...layout, sites: "course" } }));
+    expect(none.structure).toBeNull();
+    expect(none.sites.map((s) => s.id)).toEqual(["P", "M"]);
+    expect(none.viewOptions.setterMarks).toBeUndefined();
+    expect(none.viewOptions.allControls).toBeUndefined();
+    // The template view (no `sites`) keeps the view's own rule.
+    expect(courseLayerRequest(base({ controls, positions, layout })).viewOptions.allControls).toBe(true);
   });
 
   it("without a sheet: Course mode's request, no page", () => {

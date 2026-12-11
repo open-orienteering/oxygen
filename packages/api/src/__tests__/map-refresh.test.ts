@@ -18,7 +18,9 @@ import {
 } from "../sync/mapRefresh.js";
 import { holdsGraphic } from "../sync/snapshotGraphics.js";
 import { forwardsObjectWrite, refreshesMapRows, refreshesSettings, requestEventName } from "../sync/venueForwarder.js";
-import { applyTokens } from "../sync/snapshotMaps.js";
+import { applyTokens, withDbNulls } from "../sync/snapshotMaps.js";
+import { NULLABLE_JSON_SHEET_FIELDS } from "../sync/lease.js";
+import { Prisma } from "../generated/prisma/client.js";
 
 const TOKEN = 2n ** 60n + 7n;
 const at = new Date("2026-11-14T10:00:00.123Z");
@@ -56,6 +58,36 @@ describe("planMirror", () => {
   const exact = (rows: Record<string, unknown>[]) =>
     applyTokens(rows, Object.fromEntries(rows.map((r) => [String(r.id), String(TOKEN)])));
 
+  describe("a shared page object (`page_objects`, K5b)", () => {
+    const shared = (over: Record<string, unknown> = {}) => ({
+      id: "0190a000-0000-7000-8000-0000000000aa",
+      eventId: 12n,
+      seq: 4,
+      object: { id: "logo", anchor: "page", kind: "image", graphicId: 7, x: 10, y: 10, width: 20, height: 10 },
+      scope: { courses: "all", allControls: true },
+      paper: "A4-portrait",
+      z: 1,
+      version: TOKEN,
+      createdAt: at,
+      updatedAt: at,
+      ...over,
+    });
+
+    it("is left alone when unchanged, whatever the key order of its object and scope", () => {
+      const reordered = { height: 10, width: 20, y: 10, x: 10, graphicId: 7, kind: "image", anchor: "page", id: "logo" };
+      const cloud = exact([json(shared({ eventId: 99n, object: reordered, scope: { allControls: true, courses: "all" }, updatedAt: new Date("2030-01-01T00:00:00Z") }))]);
+      expect(planMirror([shared()], cloud)).toEqual({ deletes: [], creates: [], updates: [] });
+    });
+
+    it("is updated when z, the scope or the object moved under the same token, created when new, deleted when gone", () => {
+      for (const over of [{ z: 2 }, { scope: { courses: [] } }, { object: { ...shared().object, x: 11 } }, { paper: "A3-portrait" }]) {
+        expect(planMirror([shared()], exact([json(shared(over))])).updates, JSON.stringify(over)).toHaveLength(1);
+      }
+      const other = shared({ id: "0190a000-0000-7000-8000-0000000000bb", seq: 5 });
+      expect(planMirror([shared()], exact([json(other)]))).toMatchObject({ deletes: [shared().id], creates: [{ id: other.id }], updates: [] });
+    });
+  });
+
   it("leaves an unchanged row alone, whatever its updated_at and event id", () => {
     const cloud = exact([json(sheet({ eventId: 99n, updatedAt: new Date("2030-01-01T00:00:00Z") }))]);
     expect(planMirror([sheet()], cloud)).toEqual({ deletes: [], creates: [], updates: [] });
@@ -86,6 +118,42 @@ describe("planMirror", () => {
   it("compares only the cloud row's columns (a column an older cloud lacks)", () => {
     const { overrides: _o, ...older } = json(sheet());
     expect(planMirror([sheet()], exact([older])).updates).toEqual([]);
+  });
+
+  describe("a sheet's own layout (`course_maps.layout`, K4b; map-storage.md §7.2)", () => {
+    const layout = { paper: "A4", printScale: 7500, objects: [{ id: "i", kind: "image", graphicId: 4 }] };
+
+    it("a sheet made flat on the cloud is an update; back to a legacy row too", () => {
+      expect(planMirror([sheet({ layout: null })], exact([json(sheet({ layout }))])).updates).toHaveLength(1);
+      expect(planMirror([sheet({ layout })], exact([json(sheet({ layout: null }))])).updates).toHaveLength(1);
+    });
+
+    it("a layout changed under the same token is an update: an object moved, an image swapped", () => {
+      const moved = { ...layout, objects: [{ id: "i", kind: "image", graphicId: 4, x: 20 }] };
+      const swapped = { ...layout, objects: [{ id: "i", kind: "image", graphicId: 5 }] };
+      for (const cloud of [moved, swapped]) {
+        const plan = planMirror([sheet({ layout })], exact([json(sheet({ layout: cloud }))]));
+        expect(plan).toMatchObject({ deletes: [], creates: [] });
+        expect(plan.updates).toHaveLength(1);
+      }
+    });
+
+    it("an equal layout is no update, whatever the order of its keys", () => {
+      const reordered = { objects: [{ graphicId: 4, kind: "image", id: "i" }], printScale: 7500, paper: "A4" };
+      expect(planMirror([sheet({ layout })], exact([json(sheet({ layout: reordered }))]))).toEqual({ deletes: [], creates: [], updates: [] });
+      expect(planMirror([sheet({ layout: null })], exact([json(sheet({ layout: null }))])).updates).toEqual([]);
+    });
+
+    it("a cloud row without the column (an exporter before K4a) is not compared on it", () => {
+      expect(planMirror([sheet({ layout })], exact([json(sheet())])).updates).toEqual([]);
+    });
+
+    it("a null layout is written as SQL NULL, an object and an absent key as they are", () => {
+      expect(NULLABLE_JSON_SHEET_FIELDS).toContain("layout");
+      expect(withDbNulls({ id: "m", layout: null, windowCenter: null }, NULLABLE_JSON_SHEET_FIELDS)).toEqual({ id: "m", layout: Prisma.DbNull, windowCenter: Prisma.DbNull });
+      expect(withDbNulls({ id: "m", layout }, NULLABLE_JSON_SHEET_FIELDS)).toEqual({ id: "m", layout });
+      expect(withDbNulls({ id: "m" }, NULLABLE_JSON_SHEET_FIELDS)).toEqual({ id: "m" });
+    });
   });
 });
 
@@ -134,10 +202,13 @@ describe("helpers", () => {
       classes: 0,
       sheets: { ...zero, skipped: 3 },
       objects: zero,
+      pageObjects: zero,
       fetchedBytes: 0,
     };
     expect(refreshWrites(none)).toBe(0);
     expect(refreshWrites({ ...none, patch: "deleted", classes: 2, objects: { created: 1, updated: 1, deleted: 1 } })).toBe(6);
+    // Shared page objects count too (K5b).
+    expect(refreshWrites({ ...none, pageObjects: { created: 2, updated: 1, deleted: 1 } })).toBe(4);
   });
 
   it("holdsGraphic: same bytes and owner; an event graphic only with the local event named", () => {
@@ -162,21 +233,23 @@ describe("helpers", () => {
   });
 
   it("refreshesMapRows: layout and patch writes refresh, others do not", () => {
-    for (const p of ["mapPatch.save", "courseMap.update", "mapTemplate.create", "layout.autoSheets", "graphics.upload", "courseObject.reorder"]) {
+    for (const p of ["mapPatch.save", "courseMap.update", "layout.autoSheets", "layout.loadTemplate", "layout.saveAsTemplate", "layout.assignToSetters", "graphics.upload", "courseObject.reorder", "pageObject.unshare", "pageObject.update", "courseMap.useEventSizes", "pageObject.moveToPaper", "pageObject.moveBack"]) {
       expect(refreshesMapRows([p])).toBe(true);
     }
     expect(refreshesMapRows(["club.update", "eventor.sync"])).toBe(false);
+    // The club's page templates (K8a) are no row of an event: nothing on the box changes with them.
+    expect(refreshesMapRows(["clubTemplate.create", "clubTemplate.update", "clubTemplate.remove"])).toBe(false);
     expect(refreshesMapRows(["club.update", "courseMap.update"])).toBe(true);
   });
 
   it("forwardsObjectWrite: an out-of-bounds object write makes the holder search its routes again, a patch write does not (D8)", () => {
     expect(forwardsObjectWrite(["courseObject.create"])).toBe(true);
     expect(forwardsObjectWrite(["club.update", "courseObject.delete"])).toBe(true);
-    for (const p of ["mapPatch.save", "courseMap.update", "layout.autoSheets", "graphics.upload"]) expect(forwardsObjectWrite([p])).toBe(false);
+    for (const p of ["mapPatch.save", "courseMap.update", "layout.autoSheets", "graphics.upload", "pageObject.update"]) expect(forwardsObjectWrite([p])).toBe(false);
   });
 
   it("refreshesSettings: forwarded writes of the event row's cloud-owned columns refresh it (MC-08)", () => {
-    for (const p of ["event.updateType", "course.setOverprintCuts", "liveresults.setConfig", "eventor.setEventEnv"]) {
+    for (const p of ["event.updateType", "course.setOverprintCuts", "course.setOverprint", "liveresults.setConfig", "eventor.setEventEnv"]) {
       expect(refreshesSettings([p])).toBe(true);
     }
     expect(refreshesSettings(["event.updateTypeX", "courseMap.update", "club.update"])).toBe(false);

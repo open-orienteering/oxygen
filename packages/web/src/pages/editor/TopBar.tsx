@@ -1,6 +1,8 @@
 /**
  * The editor's top bar (docs/course-editor.md §2; 08 §5.2): course picker,
- * view picker (Course · All controls · Class, docs/course-layout.md §6),
+ * view picker (Course · All controls · Class, docs/course-layout.md §6) — in
+ * Layout mode instead of those two the Maps toggle, the shown map's name and
+ * Variant ▾ alone (K1, docs/course-layout.md §2) —,
  * mode switch (Course · Layout · Field · Map), undo / redo, hide other controls (Map mode: hide the overprint),
  * auto cuts, the placement loupe toggle (F27, §10 "Loupe"), Export ▾ (docs/course-layout.md §7), the map info (a map icon and
  * its dialog, docs/course-editor.md §2; P6 moved it here from MapPanel's
@@ -17,7 +19,7 @@
 import { useTranslation } from "react-i18next";
 import { EditorHelp } from "../../components/EditorHelp";
 import { ToolbarButton } from "../../components/ToolbarButton";
-import { IconEyeOff, IconLoupe, IconModeCourse, IconModeField, IconModeLayout, IconModeMap, IconRedo, IconScissors, IconUndo } from "../../components/map-icons";
+import { IconEyeOff, IconLoupe, IconMapsList, IconModeCourse, IconModeField, IconModeLayout, IconModeMap, IconRedo, IconScissors, IconUndo } from "../../components/map-icons";
 import { TOP_BAR_TIER1_HIDE, TOP_BAR_TIER2_HIDE, TOP_BAR_TIER2_SHOW } from "../../components/top-bar-collapse";
 import type { ReactNode } from "react";
 import type { EditorMode, EditorView } from "../../lib/editor/state";
@@ -34,17 +36,25 @@ export interface TopBarProps {
   onSelectCourse: (id: number | null) => void;
   view: EditorView;
   onView: (view: EditorView) => void;
-  /** The selected course's classes (Class view's picker). */
-  classes: { seq: number; name: string }[];
-  classSeq: number | null;
-  onClass: (seq: number | null) => void;
   /** The selected course's variant keys (docs/course-editor.md §12): Variant ▾ and All variations; empty without groups. */
   variants?: string[];
-  /** The key Variant ▾ shows: Variant view's, or the variant Class view / Layout mode draw (F8). */
+  /** The key Variant ▾ shows: Variant view's, or the variant Layout mode draws (F8). */
   variantKey?: string | null;
   onVariant?: (key: string | null) => void;
   /** All variations is Course mode's (screen only, §12); Layout mode draws one variant as it prints (F8). */
   allVariations?: boolean;
+  /**
+   * Layout mode (K1, docs/course-layout.md §2): the Maps list's toggle and the shown map's name, in place of the
+   * course picker and the view group. `name` is the map's, or *No map selected*.
+   */
+  layout?: {
+    listOpen: boolean;
+    onToggleList: () => void;
+    /** The list's DOM id (`aria-controls`). */
+    listId: string;
+    name: string;
+    kind: "map" | "none";
+  } | null;
   exportState: ExportState;
   onExportError: (message: string) => void;
   mode: EditorMode;
@@ -94,6 +104,36 @@ export function TopBar(p: TopBarProps) {
     `px-2 py-1 text-xs cursor-pointer disabled:cursor-default disabled:opacity-40 ${active ? "bg-purple-100 text-purple-700 font-medium" : "text-slate-600 hover:bg-slate-50"}`;
   return (
     <div className="flex items-center gap-1 sm:gap-2 min-w-0 flex-wrap" data-testid="editor-top-bar">
+      {p.mode === "layout" && p.layout ? (
+        <>
+          <button type="button" data-testid="editor-maps-toggle" aria-expanded={p.layout.listOpen} aria-controls={p.layout.listId}
+            title={p.layout.listOpen ? t("mapsHide") : t("mapsShow")} onClick={p.layout.onToggleList}
+            className={`inline-flex items-center gap-1 rounded-md border border-slate-200 px-2 py-1 text-xs cursor-pointer ${p.layout.listOpen ? "bg-purple-100 text-purple-700 font-medium" : "text-slate-600 hover:bg-slate-50"}`}>
+            <span className="shrink-0 [&>svg]:w-4 [&>svg]:h-4"><IconMapsList /></span>
+            <span>{t("maps")}</span>
+          </button>
+          <span data-testid="editor-map-name" data-kind={p.layout.kind} title={p.layout.name}
+            className={`max-w-[16rem] truncate text-xs ${p.layout.kind === "none" ? "text-slate-400" : "font-medium text-slate-800"}`}>
+            {p.layout.name}
+          </span>
+          {(p.variants?.length ?? 0) > 0 && (
+            <select
+              data-testid="editor-view-variant"
+              aria-label={t("viewVariant")}
+              title={t("viewVariantHint")}
+              value={p.variantKey ?? ""}
+              onChange={(e) => p.onVariant?.(e.target.value === "" ? null : e.target.value)}
+              className="max-w-[6rem] text-xs border border-slate-200 rounded-md px-1 py-1 cursor-pointer bg-white text-slate-600"
+            >
+              <option value="">{t("viewVariant")}</option>
+              {p.variants!.map((k) => (
+                <option key={k} value={k}>{k}</option>
+              ))}
+            </select>
+          )}
+        </>
+      ) : (
+      <>
       <label className="flex items-center gap-1 text-xs text-slate-500">
         <span data-toolbar-label="" className={`hidden sm:inline ${TOP_BAR_TIER1_HIDE}`}>{t("course")}</span>
         <select
@@ -112,20 +152,6 @@ export function TopBar(p: TopBarProps) {
       <div className="flex rounded-md border border-slate-200 overflow-hidden" role="group" aria-label={t("view")}>
         <button type="button" data-testid="editor-view-course" aria-pressed={p.view === "course"} className={segment(p.view === "course")} onClick={() => p.onView("course")}>{t("viewCourse")}</button>
         <button type="button" data-testid="editor-view-all" aria-pressed={p.view === "all"} className={segment(p.view === "all")} onClick={() => p.onView("all")}>{t("viewAll")}</button>
-        {p.classes.length > 0 && (
-          <select
-            data-testid="editor-view-class"
-            aria-label={t("viewClass")}
-            value={p.view === "class" && p.classSeq !== null ? p.classSeq : ""}
-            onChange={(e) => p.onClass(e.target.value === "" ? null : Number(e.target.value))}
-            className={`max-w-[7rem] text-xs border-0 border-l border-slate-200 px-1 py-1 cursor-pointer ${p.view === "class" ? "bg-purple-100 text-purple-700 font-medium" : "bg-white text-slate-600"}`}
-          >
-            <option value="">{t("viewClass")}</option>
-            {p.classes.map((c) => (
-              <option key={c.seq} value={c.seq}>{c.name}</option>
-            ))}
-          </select>
-        )}
         {(p.variants?.length ?? 0) > 0 && (
           <>
             <select
@@ -146,6 +172,8 @@ export function TopBar(p: TopBarProps) {
           </>
         )}
       </div>
+      </>
+      )}
       <div className="flex rounded-md border border-slate-200 overflow-hidden" role="group" aria-label={t("mode")}>
         {MODES.map((m) => (
           <button

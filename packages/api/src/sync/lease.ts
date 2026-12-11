@@ -282,8 +282,9 @@ export async function releaseLease(
  * event's map rows travel separately as `maps` (docs/map-storage.md §7.2),
  * the map patch with them (docs/map-patches.md §3.4: its FK needs the
  * documents, and its token must not cross the JSON body as a number).
- * Course objects, templates and sheets are cloud-owned (their writes are
- * forwarded from a venue) but travel here: the kiosk map at the venue draws
+ * Course objects, templates, sheets and shared page objects (`page_objects`,
+ * K5b) are cloud-owned (their writes are forwarded from a venue) but travel
+ * here: the kiosk map at the venue draws
  * the objects (docs/course-layer.md §8) and the box prints from its copy
  * (slice G answer 4; docs/map-storage.md §7.2). Their tokens also travel
  * exactly, in `versions`.
@@ -298,6 +299,8 @@ const SNAPSHOT_TABLES = [
   "classCoursePool",
   // After courses, classes and templates, which it references.
   "courseMap",
+  // The page objects several maps share (K5b; docs/map-storage.md §7.2): no FK but the event's.
+  "pageObject",
   // Not in the results closure, but the venue's map draws them (08 §4.8).
   "courseObject",
   // The setters' leg routes (docs/course-elevation.md §7): not journaled, so they travel here. After the controls.
@@ -313,11 +316,11 @@ const SNAPSHOT_TABLES = [
 type SnapshotTable = (typeof SNAPSHOT_TABLES)[number];
 
 /** The cloud-owned layout tables whose tokens travel exactly in `versions`. */
-export const TOKEN_TABLES = ["courseObject", "courseMap", "mapTemplate"] as const;
+export const TOKEN_TABLES = ["courseObject", "courseMap", "mapTemplate", "pageObject"] as const;
 export type TokenTable = (typeof TOKEN_TABLES)[number];
 
 /** `course_maps` columns typed `Json?` (schema.prisma). */
-export const NULLABLE_JSON_SHEET_FIELDS = ["windowCenter"] as const;
+export const NULLABLE_JSON_SHEET_FIELDS = ["windowCenter", "layout"] as const;
 /** `course_objects` columns typed `Json?` (J10's `attach`). */
 export const NULLABLE_JSON_OBJECT_FIELDS = ["attach"] as const;
 /** `runners` / `classes` column typed `Json?` (the Eventor sync snapshot). */

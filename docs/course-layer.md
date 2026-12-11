@@ -27,6 +27,11 @@ the new canvas is `course-editor.md`'s.
   dimension (stored ÷ legacy default, `appearanceFromTemplate`), so
   default templates print spec sizes. Legacy's 5 mm / 0.35 mm / 4 mm on
   every map is the third sanctioned difference for `course-print.md`.
+  Since K13 the multipliers are the event's (`events.overprint`,
+  `course-layout.md` §10): one value for every map, on paper and on
+  every canvas; a template's stored sizes are read only where an older
+  template still differs from the default, and the default was checked
+  against ISOM 2017-2 and ISSprOM 2019-2 (the table there).
 - **Control numbers.** Default `numberStyle: "spec"` — the library entry
   as it is (704 upper purple without a halo on both libraries — ISOM by user decision 2026-10-24, see `map-symbols.md` §3; the leader line follows the number, so it is upper purple on ISOM too). `"knockout"` is the opt-in legacy look:
   upper purple with a 0.15 mm upper-white outline (ISSprOM 704.b) on both
@@ -185,8 +190,8 @@ automatic cuts; an empty list means automatic (decision log 2026-11-01,
 | `leg` | `{ gaps?, style?, bends?, corridor?, crossing? }` — the stored `LegProps.gaps` (fractions along the leg, bends and crossing point included), `style` (`line` \| `marked_route` \| `none`, default `line`) and `bends` (paper mm), §10.1; `corridor` (`{ widthM, edge, whiteMm, whiteOpacity }`), §10.2; `crossing` (`{ controlId, section? }`, the site id of a `crossing_point` the leg runs through), §10.3 | `LegProps` of the structure's item (§6.4: written by the importers and the backfill, by the editor from D5). The v1 interim input of slice C (`path`, `pieces`, item `circleGaps`, `extras`, read from an imported `ocd` course's GeoJSON) is **retired** by D1: nothing is read from the GeoJSON |
 | `sites` | `{ id, code, name?, kind, x, y, circleGaps? }[]`, `name` the site's free text, read only with `viewOptions.controlNames` (§3.5); `kind` one of `control`, `start`, `finish`, `crossing_point`, `map_issue`, `map_exchange` (§6.3) | `controls` rows; `code` the display code (first punch code, else name / seq); `name` = `controls.name` when not empty; `circleGaps` = `controls.circle_gaps`, compass degrees |
 | `objects` | `CourseLayerObject[]`: the course objects (§8) — since F12 a sheet's layout objects are all page-anchored and the page layer's (§3.6) | the event's course objects in scope (§8.3) |
-| `appearance` | `{ circle?, line?, number?, numberStyle? }`, multipliers (1 = the spec) | `appearanceFromTemplate(template.appearance)`; the template's `purple` is not read (the purple is the stack's row) |
-| `viewOptions` | `{ allControls?, labelMode?, labels?, controlNames?, autoCuts?, window?, textValues?, setterMarks?, section?, allVariations? }` — `allVariations` (§12.7): the tinted structures draw on tint rows, screen only; `labels` (F15, §12.7): explicit text per control site, read before the sequence number and the code; `controlNames` (§3.5): each control's name after its label | the view: all-controls, label mode (and, for All variations, the explicit labels), the event's **Auto cuts** toggle (`Event.autoOverprintCuts`; `false` = no automatic cuts, §3.4; absent = on), the frame polygon for white-out-outside, `{course}` placeholder values; `setterMarks` (§10.3): the map-issue points and every crossing point are drawn — the editor's Course and All-controls views and the all-controls sheet set it, a course sheet never does; `section` (§11): one part of a course split by map exchanges — a part sheet in print, Layout mode and Class view set it from `course_maps.section_index`, Course mode never does |
+| `appearance` | `{ circle?, line?, number?, numberStyle? }`, multipliers (1 = the spec) | a sheet: `sheetOverprintSizes` (`course-layout.md` §10, K13): the map's own sizes when an older template's differ from the default (`appearanceFromTemplate`'s multipliers), else the event's `events.overprint`; a canvas without a sheet: the event's value. A template's `purple` is not read (the purple is the stack's row) |
+| `viewOptions` | `{ allControls?, labelMode?, labels?, controlNames?, labelOffsets?, autoCuts?, window?, textValues?, setterMarks?, section?, allVariations? }` — `labelOffsets` (§3.5, K12): manual number positions by site id for a view without a single course (the all-controls and setter sheets), never read with exactly one structure; `allVariations` (§12.7): the tinted structures draw on tint rows, screen only; `labels` (F15, §12.7): explicit text per control site, read before the sequence number and the code; `controlNames` (§3.5): each control's name after its label | the view: all-controls, label mode (and, for All variations, the explicit labels), the event's **Auto cuts** toggle (`Event.autoOverprintCuts`; `false` = no automatic cuts, §3.4; absent = on), the frame polygon for white-out-outside, `{course}` placeholder values; `setterMarks` (§10.3): the map-issue points and every crossing point are drawn — the editor's Course and All-controls views and the all-controls sheet set it, a course sheet never does; `section` (§11): one part of a course split by map exchanges — a part sheet in print and Layout mode set it from `course_maps.section_index`, Course mode never does |
 | `document` | `{ colours, libraryId, documentFactor, mapScale }` — the aligned stack, the library, the document factor (§3.1) and the base map's scale denominator (corridor widths, §10.2) | `courseDocumentContext(header)` (`context.ts`): the viewer's worker and the print pipeline (`pageInputFor`, `@oxygen/shared/print` `course-pages.ts`, G13) build it from the pinned document's header; `mapScale` is `header.mapScale` |
 | `cutFeatures` | `{ x, y, r? }[]` (`r` the drawn symbol's radius) | `cutFeaturesOfDocument(doc)` of the pinned document (every event since E1, §4.2) |
 | `regions` | `{ rings: MapPoint[][], mode: "clip" \| "hide", symbols: "all" \| number[] \| { colours }, invert? }[]` — filter regions over the map, `rings` outer first; symbol indices are the document's, colours its own stack's | explicit regions, then every `filter_region` course object in `objects` (§8.3); the layer returns them as `CourseLayer.regions` (µm paths, colours on the completed stack) and `courseRenderInput` passes them to `symbolise` with the document's object count as `regionObjectLimit` — the rule is `map-rendering.md` §4.11 |
@@ -429,8 +434,17 @@ user review). The flag reaches every consumer of the layer:
   `docs/bugfixes/course-drag-redraw.md`; ~40 ms instead of ~350 ms on 25
   controls with smooth bends). A segment with a NaN coordinate is kept
   for the tests to judge, as before.
-- **Manual positions**: `labelOffsets[siteId]` (one course only) is the
-  number's centre relative to the site; emitted as is, no leader.
+- **Manual positions**: `labelOffsets[siteId]` is the number's centre
+  relative to the site (map mm, y up); emitted as is, no leader, and an
+  obstacle for the numbers the placer still places. With exactly one
+  structure the offsets are the structure's (a course's own, kept per
+  `course_controls` row, §6); with none or several they are
+  `viewOptions.labelOffsets` (K12: an all-controls or setter sheet's own,
+  `course_maps.props.labelOffsets`, `course-layout.md` §8 "Moved
+  numbers"), which a view of exactly one structure never reads, so a
+  course's numbers have one source. An offset for a site that carries no
+  number (a start, a finish, a mark, a number an attached image hides)
+  does nothing.
 - **Leaders** where the placer reports a contested slot (705-derived
   line, §3.1).
 - **Collisions**: a number is never dropped; when no ring has a
@@ -797,11 +811,11 @@ buckets. The React SVG keeps the UI layer only (`map-rendering.md` §5.4
 | `structure` | the highlighted courses (`highlight` or `highlightCourseName`) in order, one `CourseStructure` each, `id` = the course name, `items` = its control ids (start and finish as `MapPanel` completes them), `orderMode` the course's; `null` when none is highlighted. A course with variation groups in the editor (`course-editor.md` §12) is drawn as the editor shows it (`MapViewerEditorProps.courseOverride`): its overlay's controls, legs and hidden numbers replaced by the displayed path's, and in All variations the tinted branches added highlighted, each with its `tint` (§12.7) |
 | `labelOffsets` | the single highlighted course's, with a drag or a pending label move winning — only with the description sheet or the editor |
 | `leg`, `numberHidden`, `circleGaps` | from the stored structure (§6.4), not from the GeoJSON: each item's `leg` whole — `style`, `bends`, `gaps`, `corridor`, `crossing` (§10) — from `course.list`'s `legs` (keyed `"<from>><to>"`, public control ids; `layerPropsOfStored` maps `crossing.controlId` to the site's public id as a string, the viewer's site id, drops a crossing naming an unknown control and omits an empty leg; a pair visited twice keeps its last visit's leg) — or, for the selected leg while a bend or grip is dragged, the editor's **leg draft** (its live bends, merged after the course override, `withLegDraft`; held after the release until the list carries them; F21, `course-editor.md` §6.7), `numberHidden` from its `hiddenNumbers`, each site's `circleGaps` from `course.controlCoordinates`. A course with no stored structure has none (the automatic cuts); 707 / 708 / 709 / 711 are course objects (`objects` below) |
-| `viewOptions` | `labelMode: "sequence"` for one ordered course with the sheet or the editor, else `"code"` (several highlighted courses show codes; All variations adds `labels` — numbers — when the variants number alike, F15, §12.7); `allVariations` when a highlighted course has a `tint` (§12.7); `labels` merged from the highlighted courses that carry one (the All-variations spine, F15); `allControls` when a drawn site other than a crossing or map-issue point is on no highlighted course; `autoCuts: false` when the event's toggle is off (`course.getOverprintCuts`, read by `MapPanel`; no key when on, §3.4); `setterMarks` (§10.3) in the editor's Course and All-controls views (not Class view: the class's print has none) and, in Layout mode, on the all-controls sheet (no course highlighted); `controlNames` (§3.5) only in Layout mode, from a setter sheet's own `overrides.controlNames` (`LayoutRequest.controlNames`) |
+| `viewOptions` | `labelMode: "sequence"` for one ordered course with the sheet or the editor, else `"code"` (several highlighted courses show codes; All variations adds `labels` — numbers — when the variants number alike, F15, §12.7); `allVariations` when a highlighted course has a `tint` (§12.7); `labels` merged from the highlighted courses that carry one (the All-variations spine, F15); `allControls` when a drawn site other than a crossing or map-issue point is on no highlighted course; `autoCuts: false` when the event's toggle is off (`course.getOverprintCuts`, read by `MapPanel`; no key when on, §3.4); `setterMarks` (§10.3) in the editor's Course and All-controls views and, in Layout mode, on a sheet that prints no course (the all-controls sheet and a setter map: K2, the `layout` row), never on a course's sheet; `controlNames` (§3.5) only in Layout mode, from a setter sheet's own `overrides.controlNames` (`LayoutRequest.controlNames`) |
 | `objects` | the event's course objects in scope of the highlighted courses (`courseObjectsForView`, §8.2; `all`-scoped only when none is highlighted), without scope, `z` or token — `MapPanel` fetches `courseObject.list` and hands them to the viewer; no sheet's layout objects reach the viewer |
 | provisional visit | the editor's armed `S` / `K` / `M` (`course-editor.md` §6.1), with exactly one highlighted course: a site `provisional` (`PROVISIONAL_SITE_ID`, the tool's kind, the cursor, the next code) — or a reused site by its id, which adds no site (`provisionalDrawn` is false; the editor then draws its own ghost circle, `course-editor.md` §6.1) — spliced into the course's items (`spliceProvisional`): a control before the `insertAt`-th control visit (repeats counted), else before the finish, else last; a start replaces the course's start, a finish its finish (else they lead / end). The leg the visit splits takes no stored leg — no gaps, style, bends or corridor (they are keyed by the drawn neighbours) |
-| `appearance` | `{}` — the spec sizes × the document factor (decision "Sizes") |
-| `layout` (Layout mode, D7) | the sheet as `composePage` passes it (`course-layout.md` §1): the course objects (the sheet's layout objects are the page part's since F12, §3.6), `appearanceFromTemplate(template.appearance)` instead of `{}`, `window` (the frame grown by `RING_BLEED_UM`, `course.mapLayerWindow`) and `textValues`; and `page`, which the worker turns into the page part (`map-rendering.md` §5.2). So the course changes size on a mode switch when the template's multipliers are not 1 — the preview is the print |
+| `appearance` | the event's overprint sizes (`course.getOverprint`, read by `MapPanel`; K13, `course-layout.md` §10): `{}` at the default — the spec sizes × the document factor (decision "Sizes") — else the keys that differ |
+| `layout` (Layout mode, D7) | the sheet as `composePage` passes it (`course-layout.md` §1): the course objects (the sheet's layout objects are the page part's since F12, §3.6), the sheet's `appearance` as `courseMap.resolveSheet` answers it (K13: the map's own sizes, else the event's; `course-layout.md` §10) instead of the panel's, `window` (the frame grown by `RING_BLEED_UM`, `course.mapLayerWindow`) and `textValues`; and `page`, which the worker turns into the page part (`map-rendering.md` §5.2). So the course changes size on a mode switch only on a map that keeps sizes of its own (an older template's) — the preview is the print. `layout.sites` (K2; `course-layout.md` §1 "What the canvas draws") says what the sheet prints of the controls: `"all"` or a list of control ids — a sheet that prints no course (all-controls, setter) — makes the request the group's whatever is highlighted: the listed (or all) positioned controls as sites regardless of `visible` and `exclude`, `structure: null`, `labelMode: "code"`, `allControls` and `setterMarks` set, no `labels`, no provisional visit, only course objects with `inCourses === null`; `"course"` — a course's sheet in Layout mode (Class view passed none, until K14 retired it) — keeps the sites the highlighted course visits (and the marks) and never sets `allControls` or `setterMarks`; absent (the template view), the rows above apply. `layout.labelOffsets` (K12b; `course-layout.md` §8 "Moved numbers") is the shown map's moved numbers by site id, read only with `sites: "all"` or a list: the entries of the sites the request draws become `viewOptions.labelOffsets` (§3.5), no key when none is drawn, so the canvas places a moved number as `resolveSheet` does for the print; with `"course"` or no `sites` it is ignored (a course's numbers are the row above). `layoutSiteFilter(layout)` is the list's membership test (Layout mode draws no on-map description sheet since K3, so nothing else reads the group) |
 | `cutFeatures` | added by the worker: `cutFeaturesOfDocument(doc)` once per document load |
 
 **Reply.** The derivation (sites with number positions and leaders, legs
@@ -1534,6 +1548,10 @@ image only; it is the cut's footprint (§3.6, map-rendering.md §4.11).
 
 ### 8.2 Scope
 
+(A page object shared between maps has a scope of its own, without
+classes: `page_objects.scope`, [`course-maps.md`](course-maps.md)
+"Shared page objects".)
+
 An object is drawn with a course when its scope is `{ all: true }`, or
 names the course, or names a class that runs it — the class's own
 course or a course of its forking pool (`classes.course_id`,
@@ -2151,7 +2169,7 @@ three slice-F site kinds are drawn at once.
   §4.2 "renders only in setter views"): the editor's Course and
   All-controls views, Layout mode on the all-controls sheet, and the
   all-controls and setter sheets in print (`resolveSheet`; F10, a setter
-  sheet its group's, `course-layout.md` §8). A course sheet, a class sheet and Class view never set it.
+  sheet its group's, `course-layout.md` §8). A course sheet and an old class row (`course-layout.md` §6) never set it.
 - **Description rows**: a leg through a crossing point derives a 13.3
   row (13.4 with `section`) after the control the leg leaves
   (`system/control-descriptions-and-editor-geometry.md` "Course-level
@@ -2524,6 +2542,10 @@ label.
 | unit | `derive.test.ts` "an unplaced control takes its number" | §3.5 (CRS-024) |
 | unit | `layer.test.ts` "controlNames (§3.5)" | §3.5 names: the 704 objects' text, a non-ASCII name symbolised warning-free |
 | unit | `derive.test.ts` "controlNames (§3.5)" | §3.5 names: after a code, a sequence number (a repeated visit) and an explicit label; empty or equal names add nothing; a hidden number stays hidden; start unlabelled; off by default; the longer box clears the circle |
+| unit | `derive.test.ts` "viewOptions.labelOffsets (§3.5, K12)" | §3.5 manual positions without a single course: site + offset with no leader, an obstacle for the placed numbers, read with none or several structures and never with exactly one, nothing for a site without a number (a start, a finish, both marks, an unknown id), the whole text with names |
+| unit | `__tests__/resolve-sheet.test.ts` "labelOffsets (K12…)", `__tests__/sheet-rows.test.ts` "moved numbers of an all-controls or setter map" | §2 `viewOptions.labelOffsets` on sheets: the all-controls and setter kinds carry the entries of their drawn sites in site order, no key without one, a course sheet never; the props schemas and `labelOffsetsOfRow` |
+| unit (web) | `lib/__tests__/course-layer-request.test.ts` "moved numbers (K12…)", `pages/editor/__tests__/layout-model.test.ts` "moved numbers" | §5 `layout.labelOffsets`: the drawn sites' entries only, on a group request only, no key when empty; Layout mode sets it on All controls and an event's setter map only |
+| unit | `scenes.test.ts` "course-moved-numbers (K12)…" + the scene's stream snapshot and golden (`map-rendering.md` §6.3) | §3.5: the scene |
 | unit | `__tests__/resolve-sheet.test.ts` "controlNames" | §3.5 names on sheets: a setter sheet passes the override and the names, the all-controls and course sheets ignore it |
 | unit (web) | `lib/__tests__/course-layer-request.test.ts` "controlNames", `pages/editor/__tests__/layout-model.test.ts` "controlNames" | §5: names on the sites; only a setter sheet in Layout mode sets the option |
 | integration | `packages/api/src/__tests__/integration/setter-maps.test.ts` "Show names" | §3.5 / `course-layout.md` §8: `saveLayout` stores and drops `overrides.controlNames` on a setter sheet only, Recalculate and Generate keep it, the print path labels with names |
@@ -2691,10 +2713,11 @@ label.
   detection (a renamed course or a changed code is new); clearing the own
   course of a runner on a removed non-variant course (counted in the
   preview, not cleared); `docs/bugfixes/course-import-followups.md`.
-- **Viewer sheet objects and appearance**: the viewer draws the course
-  objects in scope (§8.3) but no sheet's layout objects and the spec
-  appearance; a sheet's objects and template appearance on the map are
-  D7's (Layout mode).
+- **Viewer sheet objects**: the viewer draws the course objects in
+  scope (§8.3) but no sheet's layout objects; a sheet's objects on the
+  map are D7's (Layout mode). The sizes are the event's on every canvas
+  since K13 (`course-layout.md` §10); a map that keeps sizes of its own
+  shows them in Layout mode only.
 - **Structure, beyond D1** (§6): the layer reads `numberHidden`, the
   site's `circle_gaps` and `LegProps.gaps` since D1, `style` and `bends`
   since F1 (§10.1), bends with handles (curves) since F13 (§10.1),
@@ -2716,7 +2739,7 @@ label.
   (`course-editor.md` §12) and its picker lists roots only; a variant is
   still an ordinary course in every other course list, a deep link opens
   it in the editor, and a save is refused (`COURSE_IS_VARIANT`).
-  Per-variant pages, the all-variations print and Class view / Layout
+  Per-variant pages, the all-variations print and Layout
   mode per variant landed with F8 (`course-print.md` §4.6), and the
   all-variations numbers (equal forks) with F15 (§12.7); the
   IOF family export landed with F9 (runners' variants and the dealing
@@ -2796,9 +2819,10 @@ label.
 - **Upper white at import**: insert the row in stage-7 alignment
   (`colour-align.ts`) at the next importer bump, so `courseColourStack`
   never has to remap.
-- **Custom purple**: a template's `appearance.purple` other than the IOF
-  purple is not applied on the vector path (the purple is the stack's
-  CMYK); appearance work in slice D decides whether it stays.
+- **Custom purple**: closed by slice K (Q9, K13): the purple is fixed at
+  the IOF value. A template's `appearance.purple` is not applied (the
+  purple is the stack's CMYK) and no field sets it since K13; the stored
+  key stays until the legacy columns are dropped (K-drop).
 - **Checks, beyond D6** (§9): exact Bézier and hole
   geometry for obstacles; the
   server's `CONTROL_OUTSIDE_SHEET` / `NUMBER_*` / `VARIATION_*`; a re-describing move

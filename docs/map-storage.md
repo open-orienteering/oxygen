@@ -1591,12 +1591,42 @@ A sheet's JSON-null `window_center` is written as SQL NULL, and so is
 a course object's JSON-null `attach` (J10, `NULLABLE_JSON_OBJECT_FIELDS`
 in `sync/lease.ts`; the G19 refresh's mirror the same).
 
+A sheet's own layout (`course_maps.layout`, `docs/course-maps.md` "A
+map's own layout"; rows K4a, K4b) is one more column of the row and
+travels verbatim: a flat row arrives flat, with its anchor `template_id`
+and its frozen `overrides` and `objects`, and the box prints it by the
+same read rule as the cloud (`docs/course-print.md` §5). A legacy row's
+JSON-null `layout` is written as SQL NULL like `window_center`
+(`NULLABLE_JSON_SHEET_FIELDS`): `course_maps_layout_check` refuses a
+JSON `null`, so the insert would fail, and "no layout" has one spelling
+on the box as on the cloud (`layout IS NULL`).
+
+The page objects several maps share (`page_objects`,
+`docs/course-maps.md` "Shared page objects"; rows K5a, K5b) travel
+verbatim after the sheets: uuid, `seq`, `object`, `scope`, `paper`, `z`,
+times. The table has no foreign key but the event's, and the course
+UUIDs in a scope are the cloud's, which the box's courses keep. The box
+draws them by the same rule as the cloud (`docs/course-print.md` §5
+"Shared page objects"). The snapshot is read in one repeatable-read
+transaction, so an object that `pageObject.share` or `unshare` moves
+while it is read is in exactly one of the two tables: in the map's own
+objects or in `page_objects`, never both and never neither.
+
+**The event's overprint sizes** (`events.overprint`, slice K row K13;
+`docs/course-layout.md` §10) are a column of the event row, not a map
+row: they travel with the event at checkout and with the settings
+refresh, as every cloud-owned event column does
+(`docs/system/offline-architecture.md` "The event row during a
+lease"), and the box's print reads them from its own event row. A box
+whose image predates the column drops the key on import (`knownFields`)
+and prints the IOF sizes.
+
 **Tokens** (`docs/course-layout.md` §2, `course-layer.md` §8.5). The
 rows' `version` is an HLC above 2^53, and the snapshot crosses HTTP as
 JSON, where a BigInt becomes a rounded number (`bigint-json.ts`); a box
 editor would then send a rounded `baseVersion` to the cloud and get
 `CONFLICT`. The exact tokens travel beside the rows as decimal strings,
-`versions: { courseObject, courseMap, mapTemplate: { [id]: "…" } }`, and
+`versions: { courseObject, courseMap, mapTemplate, pageObject: { [id]: "…" } }`, and
 the importer writes them over the rounded ones. The rows keep their
 `version` field, so an importer that predates `versions` still accepts
 them (rounded, as before); a row the map lacks keeps what it carries.
@@ -1604,8 +1634,17 @@ them (rounded, as before); a row the map lacks keeps what it carries.
 **Graphics.** The snapshot's optional `graphics` part carries every
 `graphics` row of the event and every club graphic (`event_id` NULL) that
 one of the event's layout rows references — an image object's `graphicId`
-in a template's or sheet's `objects`, or a course object's
-`props.graphicId`. A club graphic nothing references stays behind. Each
+in a template's or sheet's `objects`, in a sheet's own `layout.objects`
+(K4b) or in a shared page object (`page_objects.object`, K5b), or a
+course object's `props.graphicId`. The columns are read as a
+union whatever the row's form: a flat sheet's frozen `objects` and its
+anchor template still count, so a club graphic only they name travels
+too (it costs bytes, never a missing image; they stay on the row until
+the legacy columns are dropped). A `layout` that is not an object, or
+whose `objects` is not an array, names nothing. Every `page_objects`
+row counts, read as stored: a parked object, one on a paper no map has
+and one whose scope does not parse included. A club graphic nothing
+references stays behind. Each
 entry is `{ id, club, name, mime, sizeBytes, sha256, createdAt,
 updatedAt }`, without bytes; `id` is the cloud's (decimal), since the JSON
 references graphics by number, and `sha256` is computed by the exporter
@@ -1704,11 +1743,17 @@ lease, and the event is not checked out. A re-checkout replaces the
 (cascade) and leaves the blobs and held club graphics alone.
 
 **Writes during a lease.** Layout and print data stay cloud-owned:
-`courseMap.`, `mapTemplate.`, `layout.`, `graphics.` and `courseObject.`
-mutations on a box are forwarded to the cloud, and offline answer the
+`courseMap.`, `layout.`, `graphics.`, `courseObject.`,
+`pageObject.` (K5b) and `clubTemplate.` (K8a: the club's page templates,
+which are no event's; the cloud refuses a box's forward of one,
+`course-layout.md` §9 "On a venue box") mutations on a box are forwarded to the cloud, and offline answer the
 typed 412 (`docs/system/offline-architecture.md` "Non-critical data"), so
-nothing edited on a box is lost at checkin. Their reads (`courseMap.list`,
-`resolveSheet`, `courseObject.list`, the print routes) answer from the
+nothing edited on a box is lost at checkin. (`mapTemplate.` was among
+the prefixes until K17a removed the router: a box now hands such a call
+to its own router, which answers an unknown procedure, and does not ask
+the cloud. The rows of `map_templates` are still carried and mirrored.)
+Their reads (`courseMap.list`,
+`resolveSheet`, `courseObject.list`, `pageObject.list`, the print routes) answer from the
 box's copy, which follows the cloud's (row G19, "Following the cloud
 during a lease" below): within the refresh interval, and at once for a
 write the box forwarded itself.
@@ -1719,8 +1764,8 @@ out; the result still counts them as `skipped` for older nodes);
 `map_previews` (a cache; §4.5 renders on a miss); `map_heightfields`
 (a cache; the box derives its own on the first request, §4.7);
 `club_maps` / `club_map_versions`; `map_import_jobs`, uploads; the club
-template library (`club_map_templates`; `mapTemplate.listClub` is empty on
-a box) and club graphics no layout row references; the event's GPS tracks
+template library (`club_map_templates`: a box holds none of its rows) and the club's page templates (`club_page_templates`, K8a; a box's
+`clubTemplate.list` answers the built-ins, `course-layout.md` §9) and club graphics no layout row references; the event's GPS tracks
 (`map_gps_tracks`, `docs/map-gps-tracks.md` §1.3: a box holds none, its
 `mapTrack.list` is empty during a lease, and `mapTrack.` writes are
 forwarded).
@@ -1744,8 +1789,8 @@ cloud-owned map rows equal to what a fresh checkout would hold:
   5 min, `docs/system/offline-architecture.md` "The lease"), right after the
   settings refresh, for every event whose active lease this node holds;
   and once right after the box's forwarder gets a 2xx from the cloud for
-  a forwarded `courseMap.`, `mapTemplate.`, `layout.`, `graphics.`,
-  `courseObject.` or `mapPatch.` mutation (the event named by
+  a forwarded `courseMap.`, `layout.`, `graphics.`,
+  `courseObject.`, `pageObject.` or `mapPatch.` mutation (the event named by
   `x-event-id` or the web's `x-competition-id`), before it replies (bounded:
   after 10 s the reply goes out and the refresh finishes behind it). So a
   box editor's refetch reads its own write with the cloud's token, and
@@ -1753,14 +1798,15 @@ cloud-owned map rows equal to what a fresh checkout would hold:
   run one at a time on a node (a second waits for the first, and runs
   only if the lease is still held then). The cloud reads the export in
   one repeatable-read transaction, so a sheet never arrives without the
-  template it names.
+  template it names, and an object that a share or unshare moves is in
+  exactly one of `course_maps` and `page_objects` (K5b).
 - **What travels.** A peer query, `peerProcedure` (shared secret),
   event-scoped by `x-event-id`:
 
   ```
   lease.exportMapRows → {
     maps,            // the snapshot's `maps` part without `decisions`
-    tables: { mapTemplate, courseMap, courseObject },   // rows verbatim
+    tables: { mapTemplate, courseMap, courseObject, pageObject },   // rows verbatim
     versions,        // exact tokens of those rows, as in the snapshot
     graphics,        // the snapshot's `graphics` part
     classOverrides: [{ id, printScale, sheetTemplateId }]
@@ -1772,8 +1818,9 @@ cloud-owned map rows equal to what a fresh checkout would hold:
   through `lease.exportBlob` as at checkout. `classOverrides` are the two
   cloud-owned layout columns of every class of the event
   (`docs/course-layout.md` §6, `referenceJournal.ts`
-  `CLASS_LAYOUT_FIELDS`: stripped from `class.upserted`, written by
-  `layout.setClassOverride` on the cloud).
+  `CLASS_LAYOUT_FIELDS`: stripped from `class.upserted`; written on
+  the cloud until K14 retired the overrides, read-only since; the
+  procedure that wrote them went with K17a).
 - **Fetch, then one transaction.** The box fetches every map blob it does
   not hold and every graphic it does not hold under that id with the same
   owner (event or club) and SHA-256, each checked for size and hash,
@@ -1795,7 +1842,8 @@ cloud-owned map rows equal to what a fresh checkout would hold:
   event's graphics the export lacks deleted; a club graphic never
   deleted; the id sequence moved past the largest id. (5) Templates,
   (6) the classes' `print_scale` / `sheet_template_id`, (7) sheets,
-  (8) course objects, each mirrored by id: rows the cloud lacks deleted,
+  (8) course objects and (9) shared page objects (`page_objects`, K5b),
+  each mirrored by id: rows the cloud lacks deleted,
   new rows created, changed rows updated in place (never delete and
   reinsert: a template delete would null the classes' and sheets'
   references). `UNIQUE (event_id, name)` and the one-auto-template-per-key
@@ -1807,8 +1855,14 @@ cloud-owned map rows equal to what a fresh checkout would hold:
   template the export lacks becomes NULL, as at checkout. A sheet whose
   `course_id` or `class_id` is not on the box (the box owns courses and
   classes during the lease) is skipped and counted, and the next refresh
-  tries again. (9) The `event_seqs` counters of `map_templates`,
-  `course_maps` and `course_objects` are raised past the largest `seq` of
+  tries again. The shared page objects are written in the same
+  transaction as the sheets, so an object that a share or an unshare
+  moved on the cloud changes tables on the box in one step: the sheet
+  updated and the row created, or the row deleted and the sheet
+  updated. The `page_objects` mirror is not conditional on the sheets:
+  for a sheet the box skips (its course or class is not there yet) only
+  the row changes, and the sheet arrives whole when it is created. (10) The `event_seqs` counters of `map_templates`,
+  `course_maps`, `course_objects` and `page_objects` are raised past the largest `seq` of
   the export's rows (skipped sheets included) and the box's, so a row the
   box itself creates later does not collide; a counter already past it is
   not written.
@@ -1842,9 +1896,17 @@ cloud-owned map rows equal to what a fresh checkout would hold:
   procedure: the refresh logs and the box keeps its copy, as before G19.
   A cloud that predates a part of it is as at checkout (an exporter
   without `graphics` carries none — the box then keeps its graphics).
+  A cloud that predates `course_maps.layout` sends sheet rows without
+  the key: only the cloud row's columns are compared, so the box's
+  `layout` is neither compared nor written.
+  A cloud that predates `page_objects` sends no `tables.pageObject`:
+  the box's rows are then neither compared nor written, an exception
+  to the exact mirror as for an exporter without `graphics` (an absent
+  key says the cloud does not know the table, not that the event has no
+  shared objects).
 
 `lease.checkout` returns, next to `imported` (which now counts
-`mapTemplate` and `courseMap` too),
+`mapTemplate`, `courseMap` and `pageObject` too),
 `maps: { files, sources, documents, fetchedBytes, skipped, decisions, patches }`
 and `graphics: { rows, fetchedBytes }`.
 
@@ -1854,6 +1916,21 @@ exporter sends no `maps` (the box gets no map, as before), and none of
 box gets no sheets, templates or graphics, and its classes no print
 template); an old importer ignores all of them. An old importer still
 fails on a class with a print template, as it did before G18.
+The same holds for one column (K4b): sheet rows from an exporter that
+predates `course_maps.layout` lack the key and check out as legacy rows
+(`layout` NULL); an importer that predates it but has `knownFields`
+(v0.10.0 on) drops the key, with its one warning, and prints the row
+from its frozen legacy columns, which is what that version prints on
+the cloud too. An importer older than that (v0.9.0) fails the checkout
+on the unknown key, as it does on any column added since.
+And for one table (K5b): an exporter that predates `page_objects` sends
+no `tables.pageObject` and no `versions.pageObject`, and the box checks
+out with no shared page objects and no error. An importer that predates
+the table loops over its own list of tables and ignores both keys
+(read from that importer's code, not run against an old image): it
+prints without the shared objects, which includes an object that was
+shared out of a map's own `objects` on the cloud. A box must run an
+image with the table before it is checked out again to print them.
 
 **Coexistence (09 §10).** The document travels from slice A on whatever
 the event's map pipeline: it was pinned on upload for `legacy` events too
@@ -1884,7 +1961,10 @@ and `map_heightfields` are omitted (caches; §4.5, §4.7). The `map_files` secti
 only the pins; the blob sections carry the file.
 
 The event's `course_objects` rows (`docs/course-layer.md` §8.5) are a
-plain event-scoped section after `class_course_pools`. Its
+plain event-scoped section after `class_course_pools`, and its shared
+page objects (`page_objects`, `docs/course-maps.md` "Shared page
+objects"; K5a) one after `course_maps`, a shared image's `graphicId`
+rewritten at restore like a sheet's (K5b, `docs/ops/backup-restore.md`). Its
 `map_patches` row (`docs/map-patches.md` §3.5) is one directly after
 `map_files`, restored with `event_id` rewritten like the other plain
 sections; the `map_documents` and `map_sources` sections also carry the
@@ -2169,15 +2249,15 @@ review). Each lands with its own section here and its own tests.
 | E2E | `e2e/map-documents.spec.ts` | UI upload on `itest` → `documentHash` → route 200/304/206, own import job admits the uploader through a non-pinning event, anonymous 401 → thumbnail and symbol swatch 200 / 401 anonymous, library swatch by the header's library and version → source route streams `test.ocd` back (200, `no-store`, attachment), anonymous 401 → dev page `?url=` loads it natively → `latestForEvent` done with report; chunked route (chunks out of order) → `applyUploadedMap` → `mapMetadata`; the same source → `clubMap.addFromSource` → `mapImport.status` done |
 | E2E | `e2e/map-review.spec.ts` | §8.7 |
 | Unit (api) | `packages/api/src/__tests__/snapshot-maps.test.ts` | `pinnedHashes` (dedup, each document's own source), `partitionMapFiles` (sourceless rows skipped, local identity dropped), `exportBlobInput` bounds (table, hash, start, 4 MiB; a graphic by decimal id, not by hash, not a map table by id), `verifyBlob` size and hash, `fetchBlob` slice order, peer hash / size mismatch, short slice; `tokenMapOf` / `applyTokens` (exact decimal tokens through a JSON round trip that rounds the rows', a row the map lacks, no map; a malformed or out-of-int8 token refused with the typed error), `withDbNulls` |
-| Unit (api) | `packages/api/src/__tests__/snapshot-graphics.test.ts` | `referencedGraphicIds` (templates' and sheets' image objects, course objects' `props.graphicId`, sorted and distinct; malformed JSON ignored), `verifyGraphic` size and hash, `fetchGraphic` one slice, peer size mismatch, short slice |
+| Unit (api) | `packages/api/src/__tests__/snapshot-graphics.test.ts` | `referencedGraphicIds` (templates' and sheets' image objects, course objects' `props.graphicId`, sorted and distinct; malformed JSON ignored; K4b: the images in a sheet's own `layout.objects`, once each beside the frozen `objects`, a non-image there ignored, a `layout` that is null, an array, a string, without `objects` or with `objects` not an array contributes nothing), `verifyGraphic` size and hash, `fetchGraphic` one slice, peer size mismatch, short slice K5b: a shared page object's image counted, once beside a sheet naming the same graphic; a row that is not an image or not an object names nothing. |
 | Unit (api) | `packages/api/src/__tests__/backup.test.ts` | dump table order (blobs before `map_files`, decisions present, no previews / tiles / `rendered_maps`), one `\copy` per table, blob filters by the event's pins, decisions unfiltered, `splitBackupSections` |
-| Integration (api) | `packages/api/src/__tests__/integration/lease.test.ts` | checkout carries file + source + document (bytes, header, pin, view overrides, venue-local NULLs, a sourceless row skipped, counts); document route on the venue 401 anonymous / 200 with the kiosk key; tampered bytes fail the checkout, release the peer lease and store nothing; exporter without `maps`; `exportBlob` refuses other events' blobs and a start past the end; re-checkout fetches nothing and keeps the blob rows; `lease.exportBlob` through the router (no / wrong secret 401, 4 MiB bound); club decisions merged (newer cloud row wins over a stale venue copy, venue-only row kept, `decided_by` NULL); G18: the lifecycle's checkout through a JSON round trip carries the template, the sheet (`window_center` NULL), the course object and the class's print template verbatim with tokens above 2^53 exact; the event's graphic and the club graphic a course object draws byte-exact under the cloud's ids, an unreferenced club graphic left behind, a later box upload takes a larger id; an exporter without templates, sheets, `versions` or `graphics` checks out with the class's print template NULL; tampered graphic bytes fail the checkout and release the peer lease; `exportBlob` for graphics refuses another event's graphic, an unreferenced club graphic and an unknown id, slices a club graphic, a start past the end 400; re-checkout fetches the event's graphic again and not the held club graphic; a local graphic in a travelling id's place is replaced; forwarding on a venue box against a stub cloud: `courseMap.` / `layout.` / `courseObject.` writes reach the cloud with body, `x-event-id` and the user header, a race-critical write runs locally, offline the typed 412 `CLOUD_UNREACHABLE`, a mixed batch 412 `MIXED_BATCH` with nothing run |
-| Integration (api) | `packages/api/src/__tests__/integration/venue-print.test.ts` | `course-print.md` §8.7 (G18, G14) |
-| Unit (api) | `packages/api/src/__tests__/known-fields.test.ts` | `knownFields`: keys the model lacks dropped (the E5 columns of a v0.6.0 exporter's map file / event / course among them), join tables, a warning once per model and name, an unknown model returned as is, the input not mutated |
+| Integration (api) | `packages/api/src/__tests__/integration/lease.test.ts` | checkout carries file + source + document (bytes, header, pin, view overrides, venue-local NULLs, a sourceless row skipped, counts); document route on the venue 401 anonymous / 200 with the kiosk key; tampered bytes fail the checkout, release the peer lease and store nothing; exporter without `maps`; `exportBlob` refuses other events' blobs and a start past the end; re-checkout fetches nothing and keeps the blob rows; `lease.exportBlob` through the router (no / wrong secret 401, 4 MiB bound); club decisions merged (newer cloud row wins over a stale venue copy, venue-only row kept, `decided_by` NULL); G18: the lifecycle's checkout through a JSON round trip carries the template, the sheet (`window_center` NULL), the course object and the class's print template verbatim with tokens above 2^53 exact; the event's graphic and the club graphic a course object draws byte-exact under the cloud's ids, an unreferenced club graphic left behind, a later box upload takes a larger id; an exporter without templates, sheets, `versions` or `graphics` checks out with the class's print template NULL; an exporter whose sheet rows lack `layout` (before K4a) checks out legacy rows (K4b); tampered graphic bytes fail the checkout and release the peer lease; `exportBlob` for graphics refuses another event's graphic, an unreferenced club graphic and an unknown id, slices a club graphic, a start past the end 400; re-checkout fetches the event's graphic again and not the held club graphic; a local graphic in a travelling id's place is replaced; forwarding on a venue box against a stub cloud: `courseMap.` / `layout.` / `courseObject.` writes reach the cloud with body, `x-event-id` and the user header, a race-critical write runs locally, offline the typed 412 `CLOUD_UNREACHABLE`, a mixed batch 412 `MIXED_BATCH` with nothing run K5b: a shared page object travels verbatim with its exact token and a later row on the box takes a seq past it; an exporter without `tables.pageObject` checks out with none; `exportBlob` answers a club graphic only a shared page object draws, and no longer once the row is gone; `pageObject.` writes are forwarded with body and event, offline the typed 412, `MIXED_BATCH` with a local call. |
+| Integration (api) | `packages/api/src/__tests__/integration/venue-print.test.ts` | `course-print.md` §8.7 (G18, G14); K4b: the all-controls map is a flat row whose `layout.objects` draws a club graphic nothing else names: it is in the cloud's job and in the snapshot's graphics, deleted on the box before the import and back after it, the box's `layout` equals the cloud's, the course sheet's stays SQL NULL, and the box's job, PNGs, `maps.pdf` and description sheets equal the cloud's K5b: three shared page objects (one moved out of the course's map by `pageObject.share`, a text, an image of a club graphic nothing else draws, one token above 2^53) are in the snapshot's `tables.pageObject` and `versions.pageObject`, the club graphic in its `graphics`; the box's rows equal the cloud's, its `graphics.list` has the graphic and every print is byte-equal. |
+| Unit (api) | `packages/api/src/__tests__/known-fields.test.ts` | `knownFields`: keys the model lacks dropped (the E5 columns of a v0.6.0 exporter's map file / event / course among them), join tables, a warning once per model and name, an unknown model returned as is, the input not mutated; a sheet's `layout` kept whole (K4b) K5b: a `pageObject` row keeps its columns and drops an unknown one. |
 | Integration (api) | `packages/api/src/__tests__/integration/lease.test.ts` (D10, MC-32) | another event's graphic in a travelling id's place: the checkout is refused with `GRAPHIC_ID_CLASH`, the other event's bytes are intact, the peer lease is free and no local event was created; `replaceClashingGraphics: true` replaces it as G18 says; a re-checkout over the event's own copy is no clash; the import itself refuses without the flag; the lease-time refresh skips the clashing graphic with a warning and applies the rest; the club-library case unchanged |
-| Unit (api) | `packages/api/src/__tests__/map-refresh.test.ts` | G19: `canonicalJson` (sorted keys, dates and BigInts as over HTTP, a JSON round trip equal), `planMirror` (an unchanged row whatever its `updated_at`, content changed under the same token, an exact token change a rounded one cannot see, creates and sorted deletes, only the cloud row's columns compared), `sameMapFiles` (local identity and venue NULL ignored, multiset, a moved pin), `knownTemplateOf`, `refreshWrites`, `holdsGraphic` (owner and bytes; an event graphic only with the local event named), `refreshesMapRows`, `requestEventName` (`x-event-id`, else the web's `x-competition-id`) |
-| Integration (api) | `packages/api/src/__tests__/integration/lease.test.ts` (G19 describe) | an unchanged cloud writes and fetches nothing (`updated_at`, `map_files` ids kept); not the holder → no peer call; `lease.exportMapRows` 401 without the secret, its parts; on the cloud a sheet edited (token above 2^53 exact), a template renamed, an object reordered without a token, a class print scale changed, a sheet created drawing a club graphic nothing drew, an event graphic uploaded, a sheet for a course only the cloud has → after one refresh the box equals the cloud, the stray sheet skipped, the `course_maps` counter past the cloud's seq and the skipped sheet's, the race-critical digest unchanged, a second refresh writes and fetches nothing; rows and the event graphic deleted on the cloud deleted on the box, the club graphic kept; a key change promoting a lower-seq extra and a name swap between two templates applied in one refresh, a template deleted on the cloud deleted on the box with its sheet's `template_id` NULL; a graphic renamed on the cloud updated in place, new bytes under the same id fetched; a course object and a `map_files` row the box wrote itself deleted at the next refresh, a box-local object's seq past the cloud's; two concurrent refreshes settle in turn; offline and tampered bytes write nothing; a map re-imported on the cloud → new source and document byte-exact, the pin, the document route 200 with the kiosk key, the dormant patch deleted, pin back → patch verbatim with nothing fetched; `refreshAllSettingsOnce` runs both refreshes and a cloud without `exportMapRows` still refreshes the settings; a forwarded `courseMap.` write naming the event by the web's `x-competition-id` is on the box with the cloud's token when its reply arrives; a slow refresh holds the reply only for the bound |
-| Unit (api) | `packages/api/src/__tests__/venueForwarder.test.ts` | G18 prefixes: each of `courseMap.` / `mapTemplate.` / `layout.` / `graphics.` / `courseObject.` forwards its mutation and serves its query locally; `course.` and `class.` stay local; `isMixedCloudBatch`; the refusal body's `reason` |
+| Unit (api) | `packages/api/src/__tests__/map-refresh.test.ts` | G19: `canonicalJson` (sorted keys, dates and BigInts as over HTTP, a JSON round trip equal), `planMirror` (an unchanged row whatever its `updated_at`, content changed under the same token, an exact token change a rounded one cannot see, creates and sorted deletes, only the cloud row's columns compared), `sameMapFiles` (local identity and venue NULL ignored, multiset, a moved pin), `knownTemplateOf`, `refreshWrites`, `holdsGraphic` (owner and bytes; an event graphic only with the local event named), `refreshesMapRows`, `requestEventName` (`x-event-id`, else the web's `x-competition-id`); K4b: a sheet's `layout` appearing, changing under the same token or going null is an update, an equal layout with other key order under the same token is none, a cloud row without the key is not compared, `withDbNulls` over `NULLABLE_JSON_SHEET_FIELDS` writes a null `layout` as `Prisma.DbNull` and leaves an object or an absent key K5b: `refreshWrites` counts `pageObjects`; `planMirror` on a shared page object (unchanged whatever its key order; `z`, scope, object or paper moved under the same token is an update); `refreshesMapRows` for `pageObject.` paths, `forwardsObjectWrite` not. |
+| Integration (api) | `packages/api/src/__tests__/integration/lease.test.ts` (G19 describe) | an unchanged cloud writes and fetches nothing (`updated_at`, `map_files` ids kept); not the holder → no peer call; `lease.exportMapRows` 401 without the secret, its parts; on the cloud a sheet edited (token above 2^53 exact), a template renamed, an object reordered without a token, a class print scale changed, a sheet created drawing a club graphic nothing drew, an event graphic uploaded, a sheet for a course only the cloud has → after one refresh the box equals the cloud, the stray sheet skipped, the `course_maps` counter past the cloud's seq and the skipped sheet's, the race-critical digest unchanged, a second refresh writes and fetches nothing; rows and the event graphic deleted on the cloud deleted on the box, the club graphic kept; a key change promoting a lower-seq extra and a name swap between two templates applied in one refresh, a template deleted on the cloud deleted on the box with its sheet's `template_id` NULL; a graphic renamed on the cloud updated in place, new bytes under the same id fetched; a course object and a `map_files` row the box wrote itself deleted at the next refresh, a box-local object's seq past the cloud's; two concurrent refreshes settle in turn; offline and tampered bytes write nothing; a map re-imported on the cloud → new source and document byte-exact, the pin, the document route 200 with the kiosk key, the dormant patch deleted, pin back → patch verbatim with nothing fetched; `refreshAllSettingsOnce` runs both refreshes and a cloud without `exportMapRows` still refreshes the settings; a forwarded `courseMap.` write naming the event by the web's `x-competition-id` is on the box with the cloud's token when its reply arrives; a slow refresh holds the reply only for the bound; K4b: a sheet made flat on the cloud (its `layout` with an image of a club graphic nothing else draws, token above 2^53) reaches the box as one sheet update and one graphic written, layout and token exact, `exportBlob` then serves that graphic, a second refresh writes nothing; made legacy again the box's `layout` is SQL NULL and the gate refuses the graphic again K5b: a share on the cloud reaches the box as one move (sheet updated, row created, tokens exact, the `page_objects` counter past the cloud's seq), a second refresh writes and fetches nothing, a `z` change alone is an update, an unshare is the reverse, a row the box wrote is deleted, a cloud without `tables.pageObject` leaves the box's rows; a forwarded share is on the box in both tables when its reply arrives. |
+| Unit (api) | `packages/api/src/__tests__/venueForwarder.test.ts` | G18 prefixes: each of `courseMap.` / `layout.` / `graphics.` / `courseObject.` forwards its mutation and serves its query locally (`mapTemplate.`, a prefix until K17a, is no cloud-owned write: `retired-layout-names.test.ts`); `course.` and `class.` stay local; `isMixedCloudBatch`; the refusal body's `reason` K5b: `pageObject.share` is forwarded and `pageObject.list` is local; a batch with `course.presence` is mixed. |
 | Unit (web) | `packages/web/src/lib/__tests__/trpc-links.test.ts` | G18: `isCloudOwnedOp`; `cloudOwnedApart` sends cloud-owned mutations through their own link and queries / local mutations through the other; `ensureSheetsBestEffort` skips on `CLOUD_UNREACHABLE` only |
 | Integration (api) | `packages/api/src/__tests__/integration/backup.test.ts` | dump completes with exactly the event's source and document as `\x` hex before `map_files`, no previews; event and blobs deleted → `restore-map-blobs.sql` restores byte-exact into another event (`uploaded_by` of a missing user NULL, grace restarted), second run a no-op, tampered bytes refused with nothing written, blobs alone without an event id; every `map_files` column restored; decisions in the dump, restore brings back a lost row and keeps the newer of two; `restore-legacy-map-files.sql` (E5): refuses a v0.6.1 section and a row whose `file_data` does not match its `source_hash`, makes a pre-vector row's bytes a source and pins it (idempotent), `map:rematch` then imports it; a v0.6.0-shaped row keeps its document when held for that source, else none |
 | Unit (api) | `packages/api/src/__tests__/event-document.test.ts` | §4.6 |

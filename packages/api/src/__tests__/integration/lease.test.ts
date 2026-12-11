@@ -80,7 +80,7 @@ import {
 } from "../../routers/events.js";
 import { nodeId } from "../../sync/nodeIdentity.js";
 import { grantSystemGroup } from "../../permissions.js";
-import { SYSTEM_GROUP_IDS } from "@oxygen/shared";
+import { SYSTEM_GROUP_IDS, courseMapLayoutSchema } from "@oxygen/shared";
 import type { EventRef } from "../../db.js";
 import { importAndStoreOcad } from "../../map-store/documents.js";
 import { exportBlobSlice } from "../../sync/snapshotMaps.js";
@@ -104,6 +104,7 @@ const PATCH_VERSION = 2n ** 60n + 12_345n;
 const TEMPLATE_VERSION = 2n ** 60n + 101n;
 const SHEET_VERSION = 2n ** 60n + 202n;
 const OBJECT_VERSION = 2n ** 60n + 303n;
+const PAGE_OBJECT_VERSION = 2n ** 60n + 505n;
 const EVENT_SVG = Buffer.from(`<svg xmlns="http://www.w3.org/2000/svg" viewBox="0 0 2 1"><rect width="2" height="1"/><!--${mapSuffix}--></svg>`);
 const CLUB_PNG = Buffer.concat([Buffer.from([0x89, 0x50, 0x4e, 0x47]), randomBytes(64)]);
 let eventGraphicId: bigint; // B's event graphic, drawn by the template
@@ -112,6 +113,7 @@ let unreferencedClubGraphicId: bigint;
 let templateBId: string;
 let sheetBId: string;
 let objectBId: string;
+let pageObjectBId: string; // a shared page object (K5b), a text: it names no graphic
 const PATCH_OPS = { "hide:3": { op: "hide", sourceIndex: 3 } };
 
 let ctx: TestEventContext; // node A (this process's node id: "cloud")
@@ -294,6 +296,19 @@ beforeAll(async () => {
   sheetBId = (
     await dbB.courseMap.create({
       data: { eventId: eventB.id, name: "Blå karta", courseId: courseB.id, templateId: templateB.id, version: SHEET_VERSION },
+      select: { id: true },
+    })
+  ).id;
+  pageObjectBId = (
+    await dbB.pageObject.create({
+      data: {
+        eventId: eventB.id,
+        object: { id: "shared-title", anchor: "page", kind: "text", x: 12, y: 284, text: "{course}", fontSizeMm: 5, color: "#000000" },
+        scope: { courses: "all", allControls: true },
+        paper: "A4-portrait",
+        z: 2,
+        version: PAGE_OBJECT_VERSION,
+      },
       select: { id: true },
     })
   ).id;
@@ -548,12 +563,38 @@ describe("checkout maps: failure and interop", () => {
     }
   });
 
+  it("checks out from an exporter whose sheet rows have no layout column (before K4a): the sheets are legacy rows", async () => {
+    _setLeasePeerFactory(() => ({
+      ...leasePeerToB(),
+      exportSnapshot: async () => {
+        const snap = await exportEventSnapshot(dbB, eventB);
+        expect(snap.tables.courseMap.length).toBeGreaterThan(0);
+        expect(snap.tables.courseMap.every((m) => "layout" in m)).toBe(true);
+        return { ...snap, tables: { ...snap.tables, courseMap: snap.tables.courseMap.map(({ layout: _layout, ...m }) => m) } };
+      },
+    }));
+    try {
+      await caller.lease.checkout({ nameId: CHECKOUT_NAME });
+      const local = await ctx.db.event.findUniqueOrThrow({ where: { nameId: CHECKOUT_NAME }, select: { id: true } });
+      const sheets = await ctx.db.$queryRaw<{ n: bigint; legacy: bigint }[]>`
+        SELECT count(*) AS n, count(*) FILTER (WHERE "layout" IS NULL) AS legacy FROM "oxygen"."course_maps" WHERE "event_id" = ${local.id}`;
+      expect(Number(sheets[0].n)).toBe(await dbB.courseMap.count({ where: { eventId: eventB.id } }));
+      expect(Number(sheets[0].legacy)).toBe(Number(sheets[0].n));
+    } finally {
+      _setLeasePeerFactory(() => leasePeerToB());
+      await undoCheckout();
+      // The lifecycle below fetches the blobs afresh and counts the bytes.
+      await ctx.db.mapDocument.deleteMany({ where: { hash: documentHash } });
+      await ctx.db.mapSource.deleteMany({ where: { fileHash: sourceHash } });
+    }
+  });
+
   it("checks out from an exporter without templates, sheets, tokens or graphics: the class's print template is NULL", async () => {
     _setLeasePeerFactory(() => ({
       ...leasePeerToB(),
       exportSnapshot: async () => {
         const snap = await exportEventSnapshot(dbB, eventB);
-        const { mapTemplate: _t, courseMap: _m, ...tables } = snap.tables;
+        const { mapTemplate: _t, courseMap: _m, pageObject: _p, ...tables } = snap.tables;
         return { ...snap, tables: tables as typeof snap.tables, versions: undefined, graphics: undefined };
       },
     }));
@@ -567,6 +608,8 @@ describe("checkout maps: failure and interop", () => {
       expect(await ctx.db.graphic.count({ where: { eventId: local.id } })).toBe(0);
       // The course object travels as before G18, its token from the row.
       expect(await ctx.db.courseObject.count({ where: { eventId: local.id } })).toBe(1);
+      // An exporter that predates `page_objects` (K5b): no shared objects, no error.
+      expect(await ctx.db.pageObject.count({ where: { eventId: local.id } })).toBe(0);
     } finally {
       _setLeasePeerFactory(() => leasePeerToB());
       await undoCheckout();
@@ -622,6 +665,26 @@ describe("checkout maps: failure and interop", () => {
     const club = await exportPeerBlobSlice(dbB, eventB.id, { ...g(clubGraphicId, 4), length: 8 });
     expect(Buffer.from(club.base64, "base64").equals(CLUB_PNG.subarray(4, 12))).toBe(true);
     await expect(exportGraphicSlice(dbB, eventB.id, g(eventGraphicId, EVENT_SVG.length))).rejects.toMatchObject({ code: "BAD_REQUEST" });
+  });
+
+  it("exportBlob answers a club graphic that only a shared page object draws, and no longer once the row is gone (K5b)", async () => {
+    const g = { table: "graphics" as const, id: unreferencedClubGraphicId.toString(), start: 0, length: 1024 };
+    await expect(exportGraphicSlice(dbB, eventB.id, g)).rejects.toMatchObject({ code: "NOT_FOUND" });
+    // A parked object on a paper no map has: every row counts, whatever its scope or paper.
+    const row = await dbB.pageObject.create({
+      data: {
+        eventId: eventB.id,
+        object: { id: "shared-logo", anchor: "page", kind: "image", x: 10, y: 10, width: 20, height: 10, graphicId: Number(unreferencedClubGraphicId) },
+        scope: { courses: [] },
+        paper: "A3-landscape",
+      },
+    });
+    try {
+      expect((await exportGraphicSlice(dbB, eventB.id, g)).sizeBytes).toBeGreaterThan(0);
+    } finally {
+      await dbB.pageObject.delete({ where: { id: row.id } });
+    }
+    await expect(exportGraphicSlice(dbB, eventB.id, g)).rejects.toMatchObject({ code: "NOT_FOUND" });
   });
 
   it("exportBlob answers only for blobs the event pins", async () => {
@@ -751,6 +814,15 @@ describe("checkout → write → checkin lifecycle", () => {
     expect(objectA.props).toEqual({ graphicId: Number(clubGraphicId) });
     const cls = await ctx.db.class.findFirstOrThrow({ where: { eventId: local.id, name: "D21" } });
     expect(cls).toMatchObject({ sheetTemplateId: templateBId, printScale: 7500 });
+    // The shared page objects too (K5b): the row as the cloud has it, its token exact.
+    const pageObjectA = await ctx.db.pageObject.findUniqueOrThrow({ where: { id: pageObjectBId } });
+    expect(strip(pageObjectA)).toEqual(strip(await dbB.pageObject.findUniqueOrThrow({ where: { id: pageObjectBId } })));
+    expect(pageObjectA).toMatchObject({ eventId: local.id, paper: "A4-portrait", z: 2, version: PAGE_OBJECT_VERSION });
+    // A row made on the box next takes a seq past the cloud's (the seq trigger raises the counter on the import's
+    // explicit-seq inserts, and the snapshot's counters travel too).
+    const next = await ctx.db.pageObject.create({ data: { eventId: local.id, object: { id: "x" }, scope: { courses: [] }, paper: "A4-portrait" } });
+    expect(next.seq).toBeGreaterThan(pageObjectA.seq);
+    await ctx.db.pageObject.delete({ where: { id: next.id } });
   });
 
   it("carries the event's graphic and the club graphic it draws, byte-exact under the cloud's ids; an unused club graphic stays behind (G18)", async () => {
@@ -844,9 +916,10 @@ describe("checkout → write → checkin lifecycle", () => {
 
     // A cloud-side operator edits the organizer name (cloud-owned) AND the
     // zero time (closure — the venue owns it during the lease).
+    // The event's overprint sizes are cloud-owned too (K13, course-layout.md §10).
     await dbB.event.update({
       where: { id: eventB.id },
-      data: { organizerName: "Grattis!", zeroTime: 999999 },
+      data: { organizerName: "Grattis!", zeroTime: 999999, overprint: { circle: 1.3 } },
     });
 
     const refreshed = await refreshCloudOwnedSettings(
@@ -858,16 +931,17 @@ describe("checkout → write → checkin lifecycle", () => {
 
     const after = await ctx.db.event.findUniqueOrThrow({
       where: { id: localEvent.id },
-      select: { organizerName: true, zeroTime: true },
+      select: { organizerName: true, zeroTime: true, overprint: true },
     });
     expect(after.organizerName).toBe("Grattis!");
+    expect(after.overprint).toEqual({ circle: 1.3 });
     // The closure field did NOT follow.
     expect(after.zeroTime).toBe(localEvent.zeroTime);
 
-    // Restore B's zero time so later assertions stay valid.
+    // Restore B's zero time and sizes so later assertions stay valid.
     await dbB.event.update({
       where: { id: eventB.id },
-      data: { zeroTime: eventB.zeroTime },
+      data: { zeroTime: eventB.zeroTime, overprint: {} },
     });
   });
 
@@ -1662,7 +1736,7 @@ describe("a box follows the cloud's map rows during a lease (G19)", () => {
       db.controlUnit.findMany({ where: { eventId } }),
       db.journalEntry.findMany({ where: { eventId } }),
       db.journalSyncState.findMany({ where: { eventId } }),
-      db.eventSeq.findMany({ where: { eventId, tableName: { notIn: ["map_templates", "course_maps", "course_objects"] } } }),
+      db.eventSeq.findMany({ where: { eventId, tableName: { notIn: ["map_templates", "course_maps", "course_objects", "page_objects"] } } }),
       db.event.findMany({ where: { id: eventId }, select: { zeroTime: true, date: true, finishReceiptMessage: true } }),
     ]);
     return parts.map((rows) => rows.map(canonicalJson).sort().join("\n")).join("\n--\n");
@@ -1718,8 +1792,10 @@ describe("a box follows the cloud's map rows during a lease (G19)", () => {
     const rows = await makeCaller(box, { syncSecret: "test-sync-secret" }).lease.exportMapRows();
     expect(rows.maps.files).toHaveLength(1);
     expect(rows.maps.decisions).toBeUndefined();
-    expect(rows.tables.courseMap.map((r) => r.id)).toEqual([sheetBId]);
+    expect(rows.tables.courseMap?.map((r) => r.id)).toEqual([sheetBId]);
     expect(rows.versions.courseMap).toEqual({ [sheetBId]: SHEET_VERSION.toString() });
+    expect(rows.tables.pageObject?.map((r) => r.id)).toEqual([pageObjectBId]);
+    expect(rows.versions.pageObject).toEqual({ [pageObjectBId]: PAGE_OBJECT_VERSION.toString() });
     expect(rows.classOverrides).toEqual([expect.objectContaining({ printScale: 7500, sheetTemplateId: templateBId })]);
     expect(rows.graphics?.map((g) => g.id)).toEqual([eventGraphicId, clubGraphicId].sort((a, b) => Number(a - b)).map(String));
   });
@@ -1806,6 +1882,138 @@ describe("a box follows the cloud's map rows during a lease (G19)", () => {
     expect(await ctx.db.courseMap.findUnique({ where: { id: extra.id } })).toBeNull();
     expect(await ctx.db.graphic.findUnique({ where: { id: newGraphic.id } })).toBeNull();
     expect(await ctx.db.graphic.findUnique({ where: { id: unreferencedClubGraphicId } })).not.toBeNull();
+  });
+
+  it("a sheet made flat on the cloud reaches the box with its layout, exact token and the club graphic only that layout draws; back to a legacy row is SQL NULL (K4b)", async () => {
+    const before = await sheetOnB();
+    const FLAT_VERSION = SHEET_VERSION + 7n; // rounds like SHEET_VERSION over JSON
+    const LAYOUT_PNG = Buffer.concat([Buffer.from([0x89, 0x50, 0x4e, 0x47]), randomBytes(48)]);
+    const g = await dbB.graphic.create({ data: { eventId: null, name: `layout-${mapSuffix}.png`, mime: "image/png", data: LAYOUT_PNG, sizeBytes: LAYOUT_PNG.length }, select: { id: true } });
+    cleanup.push(async () => {
+      await dbB.courseMap.update({ where: { id: sheetBId }, data: { layout: Prisma.DbNull } });
+      for (const db of [ctx.db, dbB] as const) await db.graphic.deleteMany({ where: { id: g.id } });
+    });
+    const slice = { table: "graphics" as const, id: g.id.toString(), start: 0, length: 1024 };
+    // Nothing draws it yet: the blob gate does not answer for it.
+    await expect(exportGraphicSlice(dbB, eventB.id, slice)).rejects.toMatchObject({ code: "NOT_FOUND" });
+    const layout = courseMapLayoutSchema.parse({
+      paper: "A4",
+      orientation: "portrait",
+      printScale: 7500,
+      printMarginMm: 3,
+      mapFrame: { x: 8, y: 8, width: 194, height: 281 },
+      description: { visible: true, x: 150, y: 12, cellSizeMm: 6 },
+      objects: [{ id: "layout-image", anchor: "page", kind: "image", graphicId: Number(g.id), x: 10, y: 250, width: 12, height: 6 }],
+    });
+    await dbB.courseMap.update({ where: { id: sheetBId }, data: { layout, version: FLAT_VERSION } });
+
+    const res = await refresh();
+    expect(res).toMatchObject({ sheets: { updated: 1 }, graphics: { written: 1 }, fetchedBytes: LAYOUT_PNG.length });
+    expect(await sheetOnBox()).toMatchObject({ layout: (await sheetOnB()).layout, version: FLAT_VERSION });
+    const onBox = await ctx.db.graphic.findUniqueOrThrow({ where: { id: g.id } });
+    expect(onBox.eventId).toBeNull();
+    expect(Buffer.from(onBox.data).equals(LAYOUT_PNG)).toBe(true);
+    expect(Buffer.from((await exportGraphicSlice(dbB, eventB.id, slice)).base64, "base64").equals(LAYOUT_PNG)).toBe(true);
+    // The same layout again: nothing written, nothing fetched.
+    const again = await refresh();
+    expect(refreshWrites(again!)).toBe(0);
+    expect(again!.fetchedBytes).toBe(0);
+
+    // Back to a legacy row on the cloud: SQL NULL on the box (the column's check refuses a JSON null), and the gate closes.
+    await dbB.courseMap.update({ where: { id: sheetBId }, data: { layout: Prisma.DbNull, version: FLAT_VERSION + 1n } });
+    expect(await refresh()).toMatchObject({ sheets: { updated: 1 } });
+    const nulls = await ctx.db.$queryRaw<{ n: bigint }[]>`SELECT count(*) AS n FROM "oxygen"."course_maps" WHERE "id" = ${sheetBId}::uuid AND "layout" IS NULL`;
+    expect(Number(nulls[0].n)).toBe(1);
+    expect((await sheetOnBox()).version).toBe(FLAT_VERSION + 1n);
+    await expect(exportGraphicSlice(dbB, eventB.id, slice)).rejects.toMatchObject({ code: "NOT_FOUND" });
+    await dbB.courseMap.update({ where: { id: sheetBId }, data: { version: before.version } });
+    await refresh();
+    expect((await sheetOnBox()).version).toBe(before.version);
+  });
+
+  it("a share on the cloud reaches the box as one move, an unshare as the reverse; the mirror is exact; a cloud without the table leaves the box's rows alone (K5b)", async () => {
+    const before = await sheetOnB();
+    const SHARED_PNG = Buffer.concat([Buffer.from([0x89, 0x50, 0x4e, 0x47]), randomBytes(40)]);
+    const g = await dbB.graphic.create({ data: { eventId: null, name: `shared-${mapSuffix}.png`, mime: "image/png", data: SHARED_PNG, sizeBytes: SHARED_PNG.length }, select: { id: true } });
+    const own = { id: "own-logo", anchor: "page", kind: "image", graphicId: Number(g.id), x: 10, y: 250, width: 12, height: 6 };
+    const MOVE_VERSION = SHEET_VERSION + 20n; // each rounds like SHEET_VERSION over JSON
+    const ROW_VERSION = PAGE_OBJECT_VERSION + 20n;
+    let rowId: string | null = null;
+    cleanup.push(async () => {
+      await dbB.courseMap.update({ where: { id: sheetBId }, data: { objects: before.objects as object, version: before.version } });
+      if (rowId) await dbB.pageObject.deleteMany({ where: { id: rowId } });
+      for (const db of [ctx.db, dbB] as const) await db.graphic.deleteMany({ where: { id: g.id } });
+    });
+    const slice = { table: "graphics" as const, id: g.id.toString(), start: 0, length: 1024 };
+    const strip = <T extends { eventId: bigint }>({ eventId: _e, ...rest }: T) => rest;
+    const boxRows = () => ctx.db.pageObject.findMany({ where: { eventId: box.id }, orderBy: { seq: "asc" } });
+    const cloudRows = () => dbB.pageObject.findMany({ where: { eventId: eventB.id }, orderBy: { seq: "asc" } });
+
+    // The object is the sheet's own first, and on the box with its graphic.
+    await dbB.courseMap.update({ where: { id: sheetBId }, data: { objects: [own], version: MOVE_VERSION } });
+    expect(await refresh()).toMatchObject({ sheets: { updated: 1 }, pageObjects: { created: 0, updated: 0, deleted: 0 }, graphics: { written: 1 }, fetchedBytes: SHARED_PNG.length });
+
+    // A share on the cloud: out of the sheet and into the table in one transaction, both tokens new.
+    const row = await dbB.$transaction(async (tx) => {
+      await tx.courseMap.update({ where: { id: sheetBId }, data: { objects: [], version: MOVE_VERSION + 1n } });
+      return tx.pageObject.create({ data: { eventId: eventB.id, object: own, scope: { courses: "all" }, paper: "A4-portrait", z: 3, version: ROW_VERSION } });
+    });
+    rowId = row.id;
+    const moved = await refresh();
+    expect(moved).toMatchObject({ sheets: { updated: 1 }, pageObjects: { created: 1, updated: 0, deleted: 0 }, graphics: { written: 0 }, fetchedBytes: 0 });
+    expect((await sheetOnBox()).objects).toEqual([]);
+    expect((await sheetOnBox()).version).toBe(MOVE_VERSION + 1n);
+    expect((await boxRows()).map(strip)).toEqual((await cloudRows()).map(strip));
+    expect((await ctx.db.pageObject.findUniqueOrThrow({ where: { id: row.id } })).version).toBe(ROW_VERSION);
+    // The table's counter on the box is past the cloud's seq (the seq trigger on the mirror's explicit-seq insert
+    // already raises it; the mirror's own raise is what covers a table with skipped rows).
+    const counter = await ctx.db.eventSeq.findUniqueOrThrow({ where: { eventId_tableName: { eventId: box.id, tableName: "page_objects" } } });
+    expect(counter.nextSeq).toBeGreaterThan(row.seq);
+    // Still drawn by the event: the blob gate answers for the club graphic.
+    expect((await exportGraphicSlice(dbB, eventB.id, slice)).sizeBytes).toBe(SHARED_PNG.length);
+    // The same rows again: nothing written, nothing fetched.
+    const again = await refresh();
+    expect(refreshWrites(again!)).toBe(0);
+    expect(again!.fetchedBytes).toBe(0);
+
+    // `z` moved without a new token is a change all the same.
+    await dbB.pageObject.update({ where: { id: row.id }, data: { z: 9, version: ROW_VERSION } });
+    expect(await refresh()).toMatchObject({ pageObjects: { created: 0, updated: 1, deleted: 0 }, sheets: { updated: 0 } });
+    expect((await ctx.db.pageObject.findUniqueOrThrow({ where: { id: row.id } })).z).toBe(9);
+
+    // A row the box wrote itself is not the cloud's: the next refresh deletes it.
+    const stray = await ctx.db.pageObject.create({ data: { eventId: box.id, object: { id: "stray", anchor: "page", kind: "rectangle", x: 1, y: 1, width: 2, height: 2 }, scope: { courses: [] }, paper: "A4-portrait" } });
+    // Unless the cloud predates the table: no key, so the box's rows are neither compared nor written.
+    const older: LeasePeer = {
+      ...jsonLeasePeerToB(),
+      exportMapRows: async () => {
+        const rows = await exportMapRows(dbB, eventB.id);
+        const { pageObject: _rows, ...tables } = rows.tables;
+        const { pageObject: _tokens, ...versions } = rows.versions;
+        return JSON.parse(JSON.stringify({ ...rows, tables, versions }));
+      },
+    };
+    const fromOlder = await refresh(older);
+    expect(fromOlder!.pageObjects).toEqual({ created: 0, updated: 0, deleted: 0 });
+    expect((await boxRows()).map((r) => r.id)).toContain(stray.id);
+    expect(await refresh()).toMatchObject({ pageObjects: { created: 0, updated: 0, deleted: 1 } });
+    expect(await ctx.db.pageObject.findUnique({ where: { id: stray.id } })).toBeNull();
+
+    // An unshare on the cloud: the row gone, the body the sheet's own again.
+    await dbB.$transaction(async (tx) => {
+      await tx.pageObject.delete({ where: { id: row.id } });
+      await tx.courseMap.update({ where: { id: sheetBId }, data: { objects: [own], version: MOVE_VERSION + 2n } });
+    });
+    expect(await refresh()).toMatchObject({ sheets: { updated: 1 }, pageObjects: { created: 0, updated: 0, deleted: 1 }, graphics: { written: 0, deleted: 0 } });
+    expect((await sheetOnBox()).objects).toEqual([own]);
+    expect((await boxRows()).map((r) => r.id)).toEqual([pageObjectBId]);
+    expect(await ctx.db.graphic.findUnique({ where: { id: g.id } })).not.toBeNull();
+
+    // Nothing draws the club graphic once the sheet lets go of it: the gate closes.
+    await dbB.courseMap.update({ where: { id: sheetBId }, data: { objects: before.objects as object, version: before.version } });
+    await refresh();
+    expect((await sheetOnBox()).version).toBe(before.version);
+    await expect(exportGraphicSlice(dbB, eventB.id, slice)).rejects.toMatchObject({ code: "NOT_FOUND" });
   });
 
   it("templates: a key change that promotes an extra and a name swap apply in any seq order; a delete nulls the box's references", async () => {
@@ -2034,6 +2242,60 @@ describe("a box follows the cloud's map rows during a lease (G19)", () => {
       await venue.close();
       await cloud.close();
     }
+  });
+
+  it("a forwarded share is on the box in both tables, with the cloud's tokens, when its reply arrives (K5b)", async () => {
+    const before = await sheetOnB();
+    const MAP_TOKEN = before.version + 31n;
+    const ROW_TOKEN = PAGE_OBJECT_VERSION + 31n;
+    const body = { id: "forwarded-share", anchor: "page", kind: "text", x: 12, y: 270, text: "{event}", fontSizeMm: 4, color: "#000000" };
+    let rowId: string | null = null;
+    // A stub cloud that moves the object on B as `pageObject.share` does: one transaction, both tokens new.
+    const cloud = Fastify({ logger: false });
+    cloud.post("/trpc/*", async () => {
+      const row = await dbB.$transaction(async (tx) => {
+        await tx.courseMap.update({ where: { id: sheetBId }, data: { objects: [], version: MAP_TOKEN } });
+        return tx.pageObject.create({ data: { eventId: eventB.id, object: body, scope: { courses: "all" }, paper: "A4-portrait", z: 7, version: ROW_TOKEN } });
+      });
+      rowId = row.id;
+      return { result: { data: { object: { id: row.seq, version: ROW_TOKEN.toString() }, map: { id: before.seq, version: MAP_TOKEN.toString() } } } };
+    });
+    const address = await cloud.listen({ port: 0, host: "127.0.0.1" });
+    const previous = { role: process.env.NODE_ROLE, peer: process.env.SYNC_PEER_URL };
+    process.env.NODE_ROLE = "venue";
+    process.env.SYNC_PEER_URL = address;
+    const venue = Fastify({ logger: false });
+    const local: string[] = [];
+    _setLeasePeerFactory(() => jsonLeasePeerToB());
+    try {
+      await dbB.courseMap.update({ where: { id: sheetBId }, data: { objects: [body] } });
+      await refresh();
+      expect((await sheetOnBox()).objects).toEqual([body]);
+      registerVenueForwarder(venue, { allowDefaultNodeId: true });
+      venue.post("/trpc/*", async (req) => {
+        local.push(req.url);
+        return { result: { data: "local" } };
+      });
+      await venue.ready();
+      const headers = { "content-type": "application/json", "x-competition-id": CHECKOUT_NAME };
+      const reply = await venue.inject({ method: "POST", url: "/trpc/pageObject.share", headers, payload: { map: before.seq, objectId: body.id, scope: { courses: "all" } } });
+      expect(reply.statusCode).toBe(200);
+      // Nothing ran on the box; both tables are the cloud's when the reply is read.
+      expect(local).toEqual([]);
+      expect(await sheetOnBox()).toMatchObject({ objects: [], version: MAP_TOKEN });
+      expect(await ctx.db.pageObject.findUniqueOrThrow({ where: { id: rowId! } })).toMatchObject({ eventId: box.id, object: body, z: 7, version: ROW_TOKEN });
+    } finally {
+      _setLeasePeerFactory(() => leasePeerToB());
+      if (previous.role === undefined) delete process.env.NODE_ROLE;
+      else process.env.NODE_ROLE = previous.role;
+      process.env.SYNC_PEER_URL = previous.peer ?? PEER_URL;
+      await venue.close();
+      await cloud.close();
+      if (rowId) await dbB.pageObject.deleteMany({ where: { id: rowId } });
+      await dbB.courseMap.update({ where: { id: sheetBId }, data: { objects: before.objects as object, version: before.version } });
+      await refresh();
+    }
+    expect((await ctx.db.pageObject.findMany({ where: { eventId: box.id } })).map((r) => r.id)).toEqual([pageObjectBId]);
   });
 
   it("a slow refresh after a forwarded write holds the reply only for the bound", async () => {
@@ -2321,14 +2583,16 @@ describe("a peer of another version (SYNC-17)", () => {
       });
       const refreshed = await refreshCloudOwnedSettings(ctx.db, local, {
         ...leasePeerToB(),
-        exportSettings: async () => ({
-          ...((await dbB.event.findUniqueOrThrow({ where: { id: eventB.id } })) as unknown as Record<string, unknown>),
-          organizerName: "Skew ok",
-          settingFromTheFuture: true,
-        }),
+        exportSettings: async () => {
+          // An older cloud's row has no `overprint` (K13): the box's own value, the default, stays.
+          const { overprint: _older, ...row } = (await dbB.event.findUniqueOrThrow({ where: { id: eventB.id } })) as unknown as Record<string, unknown>;
+          return { ...row, organizerName: "Skew ok", settingFromTheFuture: true };
+        },
       });
       expect(refreshed).toBe(true);
-      expect((await ctx.db.event.findUniqueOrThrow({ where: { id: local.id }, select: { organizerName: true } })).organizerName).toBe("Skew ok");
+      const after = await ctx.db.event.findUniqueOrThrow({ where: { id: local.id }, select: { organizerName: true, overprint: true } });
+      expect(after.organizerName).toBe("Skew ok");
+      expect(after.overprint).toEqual({});
     } finally {
       warn.mockRestore();
       await undoCheckout();
@@ -2426,6 +2690,142 @@ describe("layout writes on a venue box are forwarded to the cloud (G18)", () => 
     }
   });
 
+  it("forwards every pageObject write, serves pageObject.list from the box (K5b)", async () => {
+    const seen: Array<{ url: string; body: unknown; event: unknown }> = [];
+    const cloud = Fastify({ logger: false });
+    cloud.post("/trpc/*", async (req) => {
+      seen.push({ url: req.url, body: req.body, event: req.headers["x-event-id"] });
+      return { result: { data: "cloud" } };
+    });
+    const address = await cloud.listen({ port: 0, host: "127.0.0.1" });
+    const { box, local } = await venueBox(address);
+    try {
+      const headers = { "content-type": "application/json", "x-event-id": CHECKOUT_NAME };
+      const share = { map: 1, objectId: "own", scope: { courses: "all" } };
+      for (const [name, payload] of [["create", { map: 1 }], ["update", { id: 2, z: 3 }], ["remove", { id: 2 }], ["share", share], ["unshare", { id: 2, map: 1 }]] as const) {
+        const res = await box.inject({ method: "POST", url: `/trpc/pageObject.${name}`, headers, payload });
+        expect(res.json(), name).toEqual({ result: { data: "cloud" } });
+      }
+      expect(seen.map((s) => s.url)).toEqual(["create", "update", "remove", "share", "unshare"].map((n) => `/trpc/pageObject.${n}`));
+      expect(seen[3]).toEqual({ url: "/trpc/pageObject.share", body: share, event: CHECKOUT_NAME });
+      // The read is the box's own: it reaches the box's router (this stub has no GET route), never the cloud.
+      const list = await box.inject({ method: "GET", url: "/trpc/pageObject.list", headers });
+      expect(list.statusCode).toBe(404);
+      expect(seen).toHaveLength(5);
+      expect(local).toEqual([]);
+    } finally {
+      await box.close();
+      await cloud.close();
+    }
+  });
+
+  it("forwards layout.loadTemplate and layout.saveAsTemplate with their body and the event; offline the typed 412 (K8b)", async () => {
+    const seen: Array<{ url: string; body: unknown; event: unknown }> = [];
+    const cloud = Fastify({ logger: false });
+    cloud.post("/trpc/*", async (req) => {
+      seen.push({ url: req.url, body: req.body, event: req.headers["x-event-id"] });
+      return { result: { data: "cloud" } };
+    });
+    const address = await cloud.listen({ port: 0, host: "127.0.0.1" });
+    const { box, local } = await venueBox(address);
+    const headers = { "content-type": "application/json", "x-event-id": CHECKOUT_NAME };
+    const load = { template: { source: "builtin", id: "a4-portrait" }, target: { courses: "all" }, mode: "replace" };
+    const save = { map: 1, name: "From the box" };
+    try {
+      for (const [name, payload] of [["loadTemplate", load], ["saveAsTemplate", save]] as const) {
+        const res = await box.inject({ method: "POST", url: `/trpc/layout.${name}`, headers, payload });
+        expect(res.json(), name).toEqual({ result: { data: "cloud" } });
+      }
+      // The cloud runs both, with the library that is the cloud's: nothing of them runs on the box.
+      expect(seen).toEqual([
+        { url: "/trpc/layout.loadTemplate", body: load, event: CHECKOUT_NAME },
+        { url: "/trpc/layout.saveAsTemplate", body: save, event: CHECKOUT_NAME },
+      ]);
+      expect(local).toEqual([]);
+    } finally {
+      await box.close();
+      await cloud.close();
+    }
+    const probe = Fastify({ logger: false });
+    const dead = await probe.listen({ port: 0, host: "127.0.0.1" });
+    await probe.close();
+    const offlineBox = await venueBox(dead);
+    try {
+      for (const [name, payload] of [["loadTemplate", load], ["saveAsTemplate", save]] as const) {
+        const offline = await offlineBox.box.inject({ method: "POST", url: `/trpc/layout.${name}`, headers, payload });
+        expect(offline.statusCode, name).toBe(412);
+        expect(offline.json(), name).toMatchObject({ error: { data: { code: "PRECONDITION_FAILED", reason: "CLOUD_UNREACHABLE", path: `layout.${name}` } } });
+      }
+      expect(offlineBox.local).toEqual([]);
+    } finally {
+      await offlineBox.box.close();
+    }
+  });
+
+  it("forwards every clubTemplate write with its body and without an event, serves clubTemplate.list from the box; offline the typed 412 (K8a)", async () => {
+    const seen: Array<{ url: string; body: unknown; event: unknown }> = [];
+    const cloud = Fastify({ logger: false });
+    cloud.post("/trpc/*", async (req) => {
+      seen.push({ url: req.url, body: req.body, event: req.headers["x-event-id"] });
+      return { result: { data: "cloud" } };
+    });
+    const address = await cloud.listen({ port: 0, host: "127.0.0.1" });
+    const { box, local } = await venueBox(address);
+    const headers = { "content-type": "application/json" };
+    const create = { name: "Club page", template: { paper: "A4", orientation: "portrait", objects: [] } };
+    try {
+      for (const [name, payload] of [["create", create], ["update", { id: "0193a1b2-c3d4-7e5f-8a9b-0c1d2e3f4a5b", name: "x" }], ["duplicate", { from: { source: "builtin", id: "a4-portrait" }, name: "y" }], ["remove", { ref: { source: "legacy", id: "3" } }]] as const) {
+        const res = await box.inject({ method: "POST", url: `/trpc/clubTemplate.${name}`, headers, payload });
+        expect(res.json(), name).toEqual({ result: { data: "cloud" } });
+      }
+      expect(seen.map((s) => s.url)).toEqual(["create", "update", "duplicate", "remove"].map((n) => `/trpc/clubTemplate.${n}`));
+      expect(seen[0]).toEqual({ url: "/trpc/clubTemplate.create", body: create, event: undefined });
+      // The list is the box's own read (this stub has no GET route): the box's table and the built-ins, never the cloud.
+      const list = await box.inject({ method: "GET", url: "/trpc/clubTemplate.list", headers });
+      expect(list.statusCode).toBe(404);
+      expect(seen).toHaveLength(4);
+      expect(local).toEqual([]);
+    } finally {
+      await box.close();
+      await cloud.close();
+    }
+    // Without the cloud: refused, typed, nothing run on the box; with a local call in the batch, both refused.
+    const probe = Fastify({ logger: false });
+    const dead = await probe.listen({ port: 0, host: "127.0.0.1" });
+    await probe.close();
+    const offlineBox = await venueBox(dead);
+    try {
+      const offline = await offlineBox.box.inject({ method: "POST", url: "/trpc/clubTemplate.create", headers, payload: create });
+      expect(offline.statusCode).toBe(412);
+      expect(offline.json()).toMatchObject({ error: { data: { code: "PRECONDITION_FAILED", reason: "CLOUD_UNREACHABLE", path: "clubTemplate.create" } } });
+      const mixed = await offlineBox.box.inject({ method: "POST", url: "/trpc/course.presence,clubTemplate.remove?batch=1", headers, payload: { 0: {}, 1: {} } });
+      expect(mixed.statusCode).toBe(412);
+      expect((mixed.json() as Array<{ error: { data: { reason: string } } }>).map((e) => e.error.data.reason)).toEqual(["MIXED_BATCH", "MIXED_BATCH"]);
+      expect(offlineBox.local).toEqual([]);
+    } finally {
+      await offlineBox.box.close();
+    }
+  });
+
+  it("a pageObject write offline is the typed 412 and writes nothing; one batched with a local call is refused (K5b)", async () => {
+    const probe = Fastify({ logger: false });
+    const dead = await probe.listen({ port: 0, host: "127.0.0.1" });
+    await probe.close();
+    const { box, local } = await venueBox(dead);
+    try {
+      const headers = { "content-type": "application/json", "x-event-id": CHECKOUT_NAME };
+      const offline = await box.inject({ method: "POST", url: "/trpc/pageObject.share", headers, payload: {} });
+      expect(offline.statusCode).toBe(412);
+      expect(offline.json()).toMatchObject({ error: { data: { code: "PRECONDITION_FAILED", reason: "CLOUD_UNREACHABLE", path: "pageObject.share" } } });
+      const mixed = await box.inject({ method: "POST", url: "/trpc/course.presence,pageObject.unshare?batch=1", headers, payload: { 0: {}, 1: {} } });
+      expect(mixed.statusCode).toBe(412);
+      expect((mixed.json() as Array<{ error: { data: { reason: string } } }>).map((e) => e.error.data.reason)).toEqual(["MIXED_BATCH", "MIXED_BATCH"]);
+      expect(local).toEqual([]);
+    } finally {
+      await box.close();
+    }
+  });
+
   it("answers the typed 412 offline, and refuses a batch that mixes cloud-owned and local calls without running either", async () => {
     // A port nothing listens on: the cloud is unreachable.
     const probe = Fastify({ logger: false });
@@ -2434,13 +2834,18 @@ describe("layout writes on a venue box are forwarded to the cloud (G18)", () => 
     const { box, local } = await venueBox(dead);
     try {
       const headers = { "content-type": "application/json", "x-event-id": CHECKOUT_NAME };
-      const offline = await box.inject({ method: "POST", url: "/trpc/mapTemplate.update", headers, payload: {} });
+      const offline = await box.inject({ method: "POST", url: "/trpc/courseMap.update", headers, payload: {} });
       expect(offline.statusCode).toBe(412);
-      expect(offline.json()).toMatchObject({ error: { data: { code: "PRECONDITION_FAILED", reason: "CLOUD_UNREACHABLE", path: "mapTemplate.update" } } });
+      expect(offline.json()).toMatchObject({ error: { data: { code: "PRECONDITION_FAILED", reason: "CLOUD_UNREACHABLE", path: "courseMap.update" } } });
       const mixed = await box.inject({ method: "POST", url: "/trpc/course.presence,graphics.delete?batch=1", headers, payload: { 0: {}, 1: {} } });
       expect(mixed.statusCode).toBe(412);
       expect((mixed.json() as Array<{ error: { data: { reason: string } } }>).map((e) => e.error.data.reason)).toEqual(["MIXED_BATCH", "MIXED_BATCH"]);
       expect(local).toEqual([]);
+      // A path that left the API (K17a) is no cloud-owned write: the box does not ask the cloud for it and hands
+      // it to its own router (here the harness's stand-in), which has no such procedure.
+      const gone = await box.inject({ method: "POST", url: "/trpc/mapTemplate.update", headers, payload: {} });
+      expect(gone.statusCode).toBe(200);
+      expect(local).toEqual(["/trpc/mapTemplate.update"]);
     } finally {
       await box.close();
     }

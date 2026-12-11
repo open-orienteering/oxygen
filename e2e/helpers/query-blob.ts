@@ -82,3 +82,80 @@ export function agePersistedQueryCache(page: Page, ageMs: number): Promise<numbe
     }
   }, ageMs);
 }
+
+/**
+ * Make the event's persisted blob look as a build from before `field` saved it
+ * (`docs/bugfixes/saved-layout-answers-of-an-older-build.md`): the blob loses
+ * the build it was stamped with, and every saved answer of `path` loses
+ * `field`. Returns how many answers were rewritten.
+ *
+ * Call it from a page of the same origin that does NOT run the app (the
+ * app's open tab writes its own cache back over the rewrite).
+ */
+export function savedByAnOlderBuild(page: Page, nameId: string, path: string, field: string): Promise<number> {
+  return page.evaluate(
+    async ({ nameId, path, field }) => {
+      const db = await new Promise<IDBDatabase>((res, rej) => {
+        const r = indexedDB.open("keyval-store");
+        r.onsuccess = () => res(r.result);
+        r.onerror = () => rej(r.error);
+      });
+      try {
+        const key = `oxygen-query-cache:${nameId}`;
+        type Blob = { build?: string; clientState: { queries: Array<{ queryKey: unknown[]; state: { data?: unknown } }> } };
+        const blob = await new Promise<Blob | undefined>((res) => {
+          const q = db.transaction("keyval").objectStore("keyval").get(key);
+          q.onsuccess = () => res(q.result as Blob | undefined);
+          q.onerror = () => res(undefined);
+        });
+        if (!blob) return 0;
+        let rewritten = 0;
+        for (const q of blob.clientState.queries) {
+          const data = q.state.data;
+          if (!Array.isArray(q.queryKey[0]) || (q.queryKey[0] as string[]).join(".") !== path) continue;
+          if (!data || typeof data !== "object" || !(field in data)) continue;
+          delete (data as Record<string, unknown>)[field];
+          rewritten++;
+        }
+        delete blob.build;
+        await new Promise<void>((res, rej) => {
+          const q = db.transaction("keyval", "readwrite").objectStore("keyval").put(blob, key);
+          q.onsuccess = () => res();
+          q.onerror = () => rej(q.error);
+        });
+        return rewritten;
+      } finally {
+        db.close();
+      }
+    },
+    { nameId, path, field },
+  );
+}
+
+/** The build the event's persisted blob is stamped with, and whether each saved answer of `path` has `field`. */
+export function savedAnswers(page: Page, nameId: string, path: string, field: string): Promise<{ build: string | null; has: boolean[] }> {
+  return page.evaluate(
+    async ({ nameId, path, field }) => {
+      const db = await new Promise<IDBDatabase>((res, rej) => {
+        const r = indexedDB.open("keyval-store");
+        r.onsuccess = () => res(r.result);
+        r.onerror = () => rej(r.error);
+      });
+      try {
+        type Blob = { build?: string; clientState: { queries: Array<{ queryKey: unknown[]; state: { data?: unknown } }> } };
+        const blob = await new Promise<Blob | undefined>((res) => {
+          const q = db.transaction("keyval").objectStore("keyval").get(`oxygen-query-cache:${nameId}`);
+          q.onsuccess = () => res(q.result as Blob | undefined);
+          q.onerror = () => res(undefined);
+        });
+        const has = (blob?.clientState.queries ?? [])
+          .filter((q) => Array.isArray(q.queryKey[0]) && (q.queryKey[0] as string[]).join(".") === path)
+          .map((q) => !!q.state.data && typeof q.state.data === "object" && field in q.state.data);
+        return { build: typeof blob?.build === "string" ? blob.build : null, has };
+      } finally {
+        db.close();
+      }
+    },
+    { nameId, path, field },
+  );
+}

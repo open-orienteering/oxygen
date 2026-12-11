@@ -32,6 +32,53 @@ export function ownerOfPersisted(client: PersistedClient | undefined): string | 
   return typeof q?.state.data === "string" ? q.state.data : null;
 }
 
+/**
+ * A persisted blob as this app stores it: TanStack's, plus the build of the web app that wrote it
+ * (`docs/bugfixes/saved-layout-answers-of-an-older-build.md`). The build is a field of the stored blob, not a query
+ * inside it: a build from before this field restores and re-saves every query it finds, so a marker query would be
+ * carried into blobs that build writes; it makes a new blob object at every save, so it cannot carry a field.
+ */
+export type StoredClient = PersistedClient & { build?: string };
+
+/** The build that wrote a stored blob; null for a blob a build from before the field wrote. */
+export function buildOfPersisted(client: StoredClient | undefined): string | null {
+  return typeof client?.build === "string" ? client.build : null;
+}
+
+/** The blob as it is stored: stamped with the build that writes it. */
+export function stampedWith(client: PersistedClient, build: string): StoredClient {
+  return { ...client, build };
+}
+
+/**
+ * Answers that are read only by the build that saved them: the course editor's maps, layouts and page objects.
+ * Their shape changes with the editor (slice K added `sharedObjects` to `courseMap.resolveSheet`), a page renders a
+ * saved answer before the fresh one arrives, and a page that throws on it never fetches the fresh one, so the saved
+ * one came back at every reload. No station reads these: what a station needs offline is kept across builds.
+ * (`mapTemplate.` has no procedure any more; blobs from before slice K still hold its answers.)
+ */
+const SAME_BUILD_ONLY = ["courseMap.", "pageObject.", "layout.", "mapTemplate."];
+
+export function isSameBuildOnly(key: readonly unknown[]): boolean {
+  const path = queryPath(key);
+  return SAME_BUILD_ONLY.some((prefix) => path.startsWith(prefix));
+}
+
+/**
+ * What a restore hands to this build: the blob as it is when this build wrote it, else the blob without the answers
+ * only their own build reads. Mutations (paused offline writes) are always kept.
+ */
+export function readableBy(client: StoredClient | undefined, build: string): StoredClient | undefined {
+  if (!client || buildOfPersisted(client) === build) return client;
+  return {
+    ...client,
+    clientState: {
+      ...client.clientState,
+      queries: client.clientState.queries.filter((q) => !isSameBuildOnly(q.queryKey)),
+    },
+  };
+}
+
 /** Queries that belong to the user or the app, not to an event: kept across switches, never in an event's blob. */
 function isUserKey(key: readonly unknown[]): boolean {
   const path = Array.isArray(key[0]) ? (key[0] as string[]).join(".") : "";
@@ -44,13 +91,21 @@ function isUserKey(key: readonly unknown[]): boolean {
  */
 const PER_CARD_PATHS = new Set(["runner.findByCard", "cardReadout.readout", "race.finishReceipt"]);
 
+/**
+ * The club's page templates (K9a, docs/course-layout.md §9): the list answers every template whole, for the gallery
+ * that is open. It is the club's, not an event's, so it stays out of every event's blob: read when a gallery opens.
+ * The same for the club's graphics as the club's page reads them for its cards (K10a, `clubTemplate.graphics`).
+ */
+const CLUB_LIBRARY_PATHS = new Set(["clubTemplate.list", "clubTemplate.graphics"]);
+
 function queryPath(key: readonly unknown[]): string {
   return Array.isArray(key[0]) ? (key[0] as string[]).join(".") : "";
 }
 
 /** A query that goes into the persisted per-event blob. */
 export function isPersistableQuery(q: { queryKey: readonly unknown[]; state: { status: string } }): boolean {
-  return q.state.status === "success" && !PER_CARD_PATHS.has(queryPath(q.queryKey));
+  const path = queryPath(q.queryKey);
+  return q.state.status === "success" && !PER_CARD_PATHS.has(path) && !CLUB_LIBRARY_PATHS.has(path);
 }
 
 const isMarker = (key: readonly unknown[]) => JSON.stringify(key) === JSON.stringify(CACHE_OWNER_KEY);

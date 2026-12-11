@@ -32,6 +32,13 @@ describe("BACKUP_TABLES", () => {
     expect(BACKUP_TABLES[0]).toBe("events");
   });
 
+  it("carries the shared page objects after the graphics they draw and right after the maps (K5a)", () => {
+    const i = (t: string) => BACKUP_TABLES.indexOf(t as (typeof BACKUP_TABLES)[number]);
+    expect(i("page_objects")).toBe(i("course_maps") + 1);
+    expect(i("graphics")).toBeLessThan(i("page_objects"));
+    expect(buildBackupScript(42n)).toContain("\\copy (SELECT * FROM oxygen.page_objects WHERE event_id = 42) TO STDOUT");
+  });
+
   it("puts the map patch directly after map_files (its document is restored before it)", () => {
     const i = (t: string) => BACKUP_TABLES.indexOf(t as (typeof BACKUP_TABLES)[number]);
     expect(i("map_patches")).toBe(i("map_files") + 1);

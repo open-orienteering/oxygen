@@ -170,6 +170,14 @@ export async function graphicOutline(data: Uint8Array, mime: string, widthPx: nu
   return render.traceOutline(new Uint8Array(alpha.buffer, alpha.byteOffset, alpha.byteLength), info.width, info.height);
 }
 
+/**
+ * The bytes' version for content-keyed URLs (`thumb.png?v=`): an id's bytes can be replaced (a checkout's
+ * import, an id reused after deletes), so a cached thumbnail is keyed by this.
+ */
+export function graphicVersion(row: { sizeBytes: number; updatedAt: Date }): string {
+  return `${row.sizeBytes}-${row.updatedAt.getTime()}`;
+}
+
 /** A thumbnail's pixel box: `w × h` fitted inside `max × max`, aspect kept, never enlarged, at least 1 px. */
 export function thumbBox(w: number, h: number, max = GRAPHIC_THUMB_PX): [number, number] {
   const k = Math.min(1, max / Math.max(w, h));

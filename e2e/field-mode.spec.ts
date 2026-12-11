@@ -9,6 +9,7 @@
 import { devices, expect, test, type BrowserContext, type Page, type Route } from "@playwright/test";
 import { reseed } from "./helpers/reseed";
 import { canvasInCircle, cleanup, editorReady, ensureFixtureFromDesktop, nextFrames, site, sites, toPage, toPaper, trpcCall } from "./helpers/editor";
+import { insertOldSetterRow } from "./helpers/old-setter-row";
 import { touchDrag, touchEnd, touchMove, touchStart, touchTap } from "./helpers/touch";
 
 type Pt = { x: number; y: number };
@@ -635,16 +636,25 @@ test.describe("Field mode on a desktop (docs/course-editor.md §9)", () => {
   });
 
   // F10 (docs/course-editor.md §9; 08 §5.5 "the selected course or setter map").
-  test("the setter-map picker lists the setter maps; picked, the list is the setter's controls in code order", async ({ page }) => {
-    type Listed = { seq: number; name: string; kind: string; setter: { index: number; controls: number[] } | null };
+  test("the setter-map picker lists the event's setter maps, not an old one of a course (K11); picked, the list is the setter's controls in code order", async ({ page }) => {
+    type Listed = { seq: number; name: string; kind: string; courseId: number | null; setter: { index: number; controls: number[] } | null };
     await trpcCall("layout.setterMaps", { groups: 2 });
     try {
       const setters = (await trpcCall<Listed[]>("courseMap.list", undefined, false)).filter((s) => s.kind === "setter").sort((a, b) => a.setter!.index - b.setter!.index);
       expect(setters).toHaveLength(2);
       await openEditor(page);
+      // An old setter map of one course (written: nothing makes one): listed by the API, not offered here.
+      const [course] = await trpcCall<{ id: number }[]>("course.list", undefined, false);
+      const old = await insertOldSetterRow(nameId, setters[0].seq, course.id);
+      expect((await trpcCall<Listed[]>("courseMap.list", undefined, false)).filter((s) => s.kind === "setter")).toHaveLength(3);
+      await page.reload();
+      await editorReady(page);
       await page.getByTestId("editor-mode-field").click();
       const picker = page.getByTestId("editor-field-setter-picker");
+      // None and the event's two.
       await expect(picker.locator("option")).toHaveCount(3, { timeout: 15000 });
+      expect(await picker.locator("option").evaluateAll((els) => els.map((e) => (e as HTMLOptionElement).value))).toEqual(["", String(setters[0].seq), String(setters[1].seq)]);
+      expect(old.seq).not.toBe(setters[0].seq);
       await picker.selectOption(String(setters[0].seq));
       const list = page.getByTestId("editor-field-list");
       await expect(list).toHaveAttribute("data-setter", String(setters[0].seq));
@@ -670,6 +680,205 @@ test.describe("Field mode on a desktop (docs/course-editor.md §9)", () => {
       await expect(page.locator('[data-testid="editor-field-list"]:not([data-setter=""])')).toHaveCount(0);
     } finally {
       for (const s of (await trpcCall<Listed[]>("courseMap.list", undefined, false)).filter((m) => m.kind === "setter")) await trpcCall("courseMap.delete", { id: s.seq });
+    }
+  });
+});
+
+// Field tasks (docs/course-editor.md §9 "Field tasks"; slice L): putting controls out and collecting them, by
+// tap and by GPS, online and offline.
+test.describe("Field tasks: Place and Collect (docs/course-editor.md §9 \"Field tasks\")", () => {
+  // eslint-disable-next-line @typescript-eslint/no-unused-vars -- the browser type is the project's
+  const { defaultBrowserType: _, ...desktop } = devices["Desktop Chrome"];
+  test.use(desktop);
+
+  type MarkState = { controlId: number; out: unknown; collected: unknown };
+  const marksOf = async () => (await trpcCall<{ controls: MarkState[] }>("fieldMark.list", undefined, false)).controls;
+  /** Clears every mark the event has (the next test starts from none). */
+  async function clearMarks() {
+    for (const m of await marksOf()) {
+      for (const mark of ["out", "collected"] as const) {
+        if (m[mark]) await cleanup("fieldMark.set", { id: crypto.randomUUID(), controlId: m.controlId, mark, on: false, at: new Date().toISOString(), via: "tap" });
+      }
+    }
+  }
+
+  /** A fake GPS: a fix every second, at a fresh time, from where `window.__fakeFix` puts it (Playwright's does not repeat). */
+  async function fakeGps(page: Page) {
+    await page.addInitScript(() => {
+      type Fix = { lat: number; lng: number; accuracy: number } | null;
+      const watchers = new Map<number, PositionCallback>();
+      let next = 1;
+      let fix: Fix = null;
+      const emit = () => {
+        if (!fix) return;
+        const pos = { coords: { latitude: fix.lat, longitude: fix.lng, accuracy: fix.accuracy, speed: 0, altitude: null, altitudeAccuracy: null, heading: null }, timestamp: Date.now() } as unknown as GeolocationPosition;
+        for (const ok of watchers.values()) ok(pos);
+      };
+      setInterval(emit, 1000);
+      Object.defineProperty(navigator, "geolocation", {
+        configurable: true,
+        value: {
+          watchPosition: (ok: PositionCallback) => { const id = next++; watchers.set(id, ok); setTimeout(emit, 50); return id; },
+          clearWatch: (id: number) => { watchers.delete(id); },
+          getCurrentPosition: (ok: PositionCallback) => { if (fix) setTimeout(emit, 0); watchers.set(-1, (p) => { watchers.delete(-1); ok(p); }); },
+        },
+      });
+      (window as unknown as { __fakeFix: (f: Fix) => void }).__fakeFix = (f) => { fix = f; emit(); };
+    });
+  }
+
+  /** The WGS 84 of a control: select its row (the view centres on it) and read the viewer's centre. */
+  async function latLngOf(page: Page, id: number): Promise<{ lat: number; lng: number }> {
+    const s = (await sites(page)).find((x) => Number(x.id) === id)!;
+    await page.locator(`[data-testid="editor-field-row"][data-control-id="${id}"] button`).first().click();
+    const viewer = page.getByTestId("map-viewer");
+    await expect.poll(async () => Math.hypot(Number(await viewer.getAttribute("data-centre-x")) / 1000 - s.mm.x, Number(await viewer.getAttribute("data-centre-y")) / 1000 - s.mm.y), { timeout: 15000 }).toBeLessThan(0.05);
+    return { lat: Number(await viewer.getAttribute("data-center-lat")), lng: Number(await viewer.getAttribute("data-center-lng")) };
+  }
+
+  test("Place and Collect by tap: the toggle, the count and the Next line follow the task; one undo; kept over a reload", async ({ page }) => {
+    await clearMarks();
+    try {
+      await openEditor(page);
+      await page.getByTestId("editor-mode-field").click();
+      await pickCourse(page);
+      await expect(page.getByTestId("editor-field-task")).toHaveAttribute("data-task", "check");
+      await page.getByTestId("editor-field-task-out").click();
+      await expect(page.getByTestId("editor-field-task")).toHaveAttribute("data-task", "out");
+      const row = page.locator('[data-testid="editor-field-row"][data-kind="control"]').first();
+      const id = Number(await row.getAttribute("data-control-id"));
+      const count = await page.locator('[data-testid="editor-field-row"][data-kind="control"]').count();
+      // Nothing out yet: Next names the first control (no fix: list order).
+      await expect(page.getByTestId("editor-field-next")).toHaveAttribute("data-control-id", String(id));
+      await row.getByTestId("editor-field-check").click();
+      await expect(row).toHaveAttribute("data-out", "true", { timeout: 15000 });
+      await expect(row).toHaveAttribute("data-checked", "false");
+      await expect(page.getByTestId("editor-field-next")).not.toHaveAttribute("data-control-id", String(id));
+      await expect(page.getByTestId("editor-field-list-kpi")).toHaveText(`1/${count} placed`);
+      await expect.poll(async () => (await marksOf()).find((m) => m.controlId === id)?.out ?? null, { timeout: 15000 }).not.toBeNull();
+      // One undo entry: back to not out, on the server too.
+      await page.keyboard.press("Control+z");
+      await expect(row).toHaveAttribute("data-out", "false", { timeout: 15000 });
+      await expect.poll(async () => (await marksOf()).find((m) => m.controlId === id)?.out ?? null, { timeout: 15000 }).toBeNull();
+      await row.getByTestId("editor-field-check").click();
+      await expect(row).toHaveAttribute("data-out", "true", { timeout: 15000 });
+      // Collect: the toggle is the collected state; the put-out shows as a sign.
+      await page.getByTestId("editor-field-task-collected").click();
+      await expect(row.getByTestId("editor-field-check")).toHaveAttribute("aria-pressed", "false");
+      await expect(row.getByTestId("editor-field-row-marks")).toBeVisible();
+      await row.getByTestId("editor-field-check").click();
+      await expect(row).toHaveAttribute("data-collected", "true", { timeout: 15000 });
+      // The task (this browser's) and the marks (the server's) survive a reload.
+      await page.reload();
+      await editorReady(page);
+      await page.getByTestId("editor-mode-field").click();
+      await pickCourse(page);
+      await expect(page.getByTestId("editor-field-task")).toHaveAttribute("data-task", "collected");
+      const again = page.locator(`[data-testid="editor-field-row"][data-control-id="${id}"]`).first();
+      await expect(again).toHaveAttribute("data-out", "true", { timeout: 15000 });
+      await expect(again).toHaveAttribute("data-collected", "true");
+    } finally {
+      await clearMarks();
+      await page.evaluate(() => localStorage.removeItem("oxygen.editor.fieldTask")).catch(() => undefined);
+    }
+  });
+
+  test("Place by GPS: standing at a control marks it out at once; undone, it is not marked again while standing there", async ({ page }) => {
+    await clearMarks();
+    await fakeGps(page);
+    try {
+      await openEditor(page);
+      await page.getByTestId("editor-mode-field").click();
+      await pickCourse(page);
+      const row = page.locator('[data-testid="editor-field-row"][data-kind="control"]').nth(1);
+      const id = Number(await row.getAttribute("data-control-id"));
+      const at = await latLngOf(page, id);
+      await page.getByTestId("editor-field-task-out").click();
+      await page.evaluate((f) => (window as unknown as { __fakeFix: (x: unknown) => void }).__fakeFix(f), { ...at, accuracy: 4 });
+      await expect(page.getByTestId("editor-field-fix")).toHaveAttribute("data-state", "fix", { timeout: 15000 });
+      await expect(row).toHaveAttribute("data-distance-m", "0", { timeout: 15000 });
+      // Three fixes over five seconds at the control.
+      await expect(row).toHaveAttribute("data-out", "true", { timeout: 20000 });
+      const stored = await marksOf();
+      expect(stored.find((m) => m.controlId === id)?.out).toMatchObject({ via: "gps" });
+      // Undone while standing there: it stays not out.
+      await row.getByTestId("editor-field-check").click();
+      await expect(row).toHaveAttribute("data-out", "false", { timeout: 15000 });
+      await page.waitForTimeout(7000);
+      await expect(row).toHaveAttribute("data-out", "false");
+      // A weak fix is said so, and marks nothing.
+      await page.evaluate((f) => (window as unknown as { __fakeFix: (x: unknown) => void }).__fakeFix(f), { ...at, accuracy: 40 });
+      await expect(page.getByTestId("editor-field-fix")).toHaveAttribute("data-auto", "weak", { timeout: 15000 });
+    } finally {
+      await clearMarks();
+      await page.evaluate(() => localStorage.removeItem("oxygen.editor.fieldTask")).catch(() => undefined);
+    }
+  });
+
+  test("a setter map's list: Place counts its controls; a refused tap is taken back", async ({ page }) => {
+    type Listed = { seq: number; kind: string; setter: { index: number; controls: number[] } | null };
+    await clearMarks();
+    await trpcCall("layout.setterMaps", { groups: 2 });
+    try {
+      const [first] = (await trpcCall<Listed[]>("courseMap.list", undefined, false)).filter((s) => s.kind === "setter").sort((a, b) => a.setter!.index - b.setter!.index);
+      await openEditor(page);
+      await page.getByTestId("editor-mode-field").click();
+      await page.getByTestId("editor-field-task-out").click();
+      await page.getByTestId("editor-field-setter-picker").selectOption(String(first.seq));
+      // The setter's sites (start and finish among them); the count is of its controls.
+      await expect(page.getByTestId("editor-field-list").getByTestId("editor-field-row")).toHaveCount(first.setter!.controls.length, { timeout: 15000 });
+      const rows = page.getByTestId("editor-field-list").locator('[data-testid="editor-field-row"][data-kind="control"]');
+      const n = await rows.count();
+      const kpi = page.getByTestId("editor-field-setter-kpi");
+      await expect(kpi).toHaveText(`Setter 1 · 0/${n} placed`);
+      await expect(kpi).toHaveAttribute("data-task", "out");
+      await rows.first().getByTestId("editor-field-check").click();
+      await expect(kpi).toHaveText(`Setter 1 · 1/${n} placed`, { timeout: 15000 });
+      // The server refuses the next tap: shown at once, then taken back (only that control).
+      const refuse = (route: Route) => {
+        if (route.request().method() !== "POST" || !procedures(route.request().url()).includes("fieldMark.set")) return route.continue();
+        const error = { error: { message: "Missing capability courses.review", code: -32003, data: { code: "FORBIDDEN", httpStatus: 403, path: "fieldMark.set" } } };
+        const batch = new URL(route.request().url()).searchParams.has("batch");
+        return route.fulfill({ status: 403, contentType: "application/json", body: JSON.stringify(batch ? [error] : error) });
+      };
+      await page.route("**/trpc/**", refuse);
+      const second = rows.nth(1);
+      await second.getByTestId("editor-field-check").click();
+      await expect(second).toHaveAttribute("data-out", "false", { timeout: 15000 });
+      await expect(rows.first()).toHaveAttribute("data-out", "true");
+      await expect(kpi).toHaveText(`Setter 1 · 1/${n} placed`);
+      await page.unroute("**/trpc/**", refuse);
+    } finally {
+      await clearMarks();
+      for (const s of (await trpcCall<Listed[]>("courseMap.list", undefined, false)).filter((m) => m.kind === "setter")) await trpcCall("courseMap.delete", { id: s.seq });
+      await page.evaluate(() => localStorage.removeItem("oxygen.editor.fieldTask")).catch(() => undefined);
+    }
+  });
+
+  test("offline: a mark is kept, shown at once and sent on reconnect", async ({ page, context }) => {
+    await clearMarks();
+    try {
+      await openEditor(page);
+      await page.getByTestId("editor-mode-field").click();
+      await pickCourse(page);
+      await page.getByTestId("editor-field-task-out").click();
+      const row = page.locator('[data-testid="editor-field-row"][data-kind="control"]').first();
+      const id = Number(await row.getAttribute("data-control-id"));
+      await context.setOffline(true);
+      const notice = page.getByTestId("editor-field-offline");
+      await expect(notice).toBeVisible();
+      await row.getByTestId("editor-field-check").click();
+      await expect(row).toHaveAttribute("data-out", "true");
+      await expect(notice).toHaveAttribute("data-pending", "1");
+      expect((await marksOf()).find((m) => m.controlId === id)).toBeUndefined();
+      await context.setOffline(false);
+      await expect(notice).toHaveCount(0, { timeout: 30000 });
+      await expect.poll(async () => (await marksOf()).find((m) => m.controlId === id)?.out ?? null, { timeout: 15000 }).not.toBeNull();
+      await expect(row).toHaveAttribute("data-out", "true");
+    } finally {
+      await context.setOffline(false);
+      await clearMarks();
+      await page.evaluate(() => localStorage.removeItem("oxygen.editor.fieldTask")).catch(() => undefined);
     }
   });
 });

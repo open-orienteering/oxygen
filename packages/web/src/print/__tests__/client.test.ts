@@ -236,16 +236,23 @@ describe("printMapsPdf offline (§8.6 \"Offline\", G17)", () => {
   });
 
   it("the device's stored job prints the same bytes as the online export (deterministic aside)", async () => {
-    const caches = new MemoryCaches();
-    await storeFixture(caches);
-    const online = deps();
-    const a = await printMapsPdf("ev", "?courses=3", online.d);
-    resetPrintClient();
-    const warn = vi.spyOn(console, "warn").mockImplementation(() => {});
-    const b = await printMapsPdf("ev", "?courses=3", deps({ caches, network: false }).d);
-    warn.mockRestore();
-    // Same size: only CreationDate and /ID differ between two compositions (§3.2).
-    expect(b.blob.size).toBe(a.blob.size);
+    // One clock for both compositions: the PDF's dates sit in a deflated object stream, so two compositions
+    // in different seconds can differ in size by a byte or three (docs/bugfixes/print-client-test-size-by-the-second.md).
+    vi.useFakeTimers({ toFake: ["Date"], now: new Date("2026-11-14T10:00:00.000Z") });
+    try {
+      const caches = new MemoryCaches();
+      await storeFixture(caches);
+      const online = deps();
+      const a = await printMapsPdf("ev", "?courses=3", online.d);
+      resetPrintClient();
+      const warn = vi.spyOn(console, "warn").mockImplementation(() => {});
+      const b = await printMapsPdf("ev", "?courses=3", deps({ caches, network: false }).d);
+      warn.mockRestore();
+      // Same size: only CreationDate and /ID differ between two compositions (§3.2), and the date is held still.
+      expect(b.blob.size).toBe(a.blob.size);
+    } finally {
+      vi.useRealTimers();
+    }
   });
 
   it("a query that was not stored, a stored job above the limit, and a device that cannot compose are typed errors", async () => {

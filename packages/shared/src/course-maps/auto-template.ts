@@ -7,7 +7,7 @@
  */
 
 import { defaultMapFrame, getPaperDimensions, type PaperDimensions } from "./geometry.js";
-import { defaultMapAppearance, type MapAppearance, type MapTemplateSettings, type PaperOrientation, type PaperSize } from "./schema.js";
+import { defaultMapAppearance, paperKeyOf, type CourseMapLayout, type MapAppearance, type MapTemplateSettings, type PaperOrientation, type PaperSize } from "./schema.js";
 
 export interface TemplateKeyFields {
   paper: PaperSize | string;
@@ -23,11 +23,7 @@ export interface TemplateKeyFields {
  * two custom sizes never share a key.
  */
 export function templateAutoKey(t: TemplateKeyFields): string {
-  const paper =
-    t.paper === "custom"
-      ? `custom${Math.round(t.paperWidthMm ?? 0)}x${Math.round(t.paperHeightMm ?? 0)}`
-      : t.paper;
-  return `${paper}-${t.orientation}-${Math.round(t.printScale)}`;
+  return `${paperKeyOf(t)}-${Math.round(t.printScale)}`;
 }
 
 /** An auto template's name: the key in words, `A4 portrait 1:10000`. */
@@ -68,6 +64,11 @@ export function pickAutoTemplate(candidates: readonly AutoCandidate[]): string |
   return best?.id ?? null;
 }
 
+/** The control description's standard spot on a page: top right inside the margin (the room is the block's width at 6 mm cells). */
+export function standardDescriptionSpot(paper: PaperDimensions, marginMm: number): { x: number; y: number } {
+  return { x: Math.max(marginMm, paper.width - marginMm - 48), y: marginMm + 4 };
+}
+
 /** A new template's settings: the frame inside the margin, the block top right (as the Map templates page creates one). */
 export function defaultTemplateSettings(
   paper: PaperDimensions,
@@ -77,7 +78,7 @@ export function defaultTemplateSettings(
   return {
     printMarginMm: marginMm,
     mapFrame: defaultMapFrame(paper, marginMm),
-    description: { visible: true, x: Math.max(marginMm, paper.width - marginMm - 48), y: marginMm + 4, cellSizeMm: 6 },
+    description: { visible: true, ...standardDescriptionSpot(paper, marginMm), cellSizeMm: 6 },
     appearance,
   };
 }
@@ -148,4 +149,27 @@ export function fitScale(
   }
   const last = STANDARD_PRINT_SCALES[STANDARD_PRINT_SCALES.length - 1];
   return { orientation: fitOrientation(extentMm, mapScale / last, paper, preferred, marginMm, custom), printScale: last };
+}
+
+/**
+ * *Recalculate* on a map with its own layout (slice K, K4a;
+ * docs/course-layout.md §6, §8): the scale and orientation `fitScale`
+ * picks for `extentMm` on the layout's own paper and margin (its
+ * orientation first); the description block back on the page's standard
+ * spot (`defaultTemplateSettings`), shown or hidden and sized as it was;
+ * the frame kept, or the standard frame inside the margin when the page
+ * turns. Symbol sizes and objects stay as they are. No template is read or
+ * made: the map is its own layout. The caller clears the window centre.
+ */
+export function recalculatedLayout(layout: CourseMapLayout, extentMm: { width: number; height: number }, mapScale: number): CourseMapLayout {
+  const custom = layout.paper === "custom" ? { width: layout.paperWidthMm ?? 0, height: layout.paperHeightMm ?? 0 } : undefined;
+  const fit = fitScale(extentMm, mapScale, layout.paper, layout.orientation, layout.printMarginMm, custom);
+  const standard = defaultTemplateSettings(getPaperDimensions(layout.paper, fit.orientation, custom), layout.printMarginMm);
+  return {
+    ...layout,
+    orientation: fit.orientation,
+    printScale: fit.printScale,
+    mapFrame: fit.orientation === layout.orientation ? layout.mapFrame : standard.mapFrame,
+    description: { ...layout.description, x: standard.description.x, y: standard.description.y },
+  };
 }

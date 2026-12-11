@@ -15,9 +15,9 @@ import { useStructuredSearch } from "../hooks/useStructuredSearch";
 import { createCourseAnchors, type CourseOverviewFields } from "../lib/structured-search/anchors/course-anchors";
 import { useCapabilities } from "../context/CapabilitiesContext";
 import { layoutEditorHref } from "../lib/editor/layout-href";
-import { parsePick } from "../lib/template-picker";
-import { PrintStatusPill, TemplateBadge, TemplatePicker } from "../components/CourseMapsOverview";
+import { LayoutCell, PrintStatusPill } from "../components/CourseMapsOverview";
 import { useCourseMapsOverview } from "../hooks/useCourseMapsOverview";
+import { useCoursesTemplateLoad } from "../hooks/useCoursesTemplateLoad";
 import { downloadSameOriginFile } from "../lib/download-api";
 import { DescriptionSheetsDialog } from "./editor/DescriptionSheetsDialog";
 import {
@@ -206,11 +206,10 @@ export function CoursesPage() {
 
   const utils = trpc.useUtils();
   const canEdit = useCapabilities().has("courses.edit");
-  // The print overview (E-pages): template, status, Edit layout, the course's PDF.
+  // The print overview (E-pages): the maps' layout, status, Edit layout, the course's PDF.
   const overview = useCourseMapsOverview(nameId ?? "", canEdit);
-  const templateNames = useMemo(() => overview.templates.map((x) => x.name), [overview.templates]);
 
-  const anchors = useMemo(() => createCourseAnchors<CourseRow>((key) => t(key as never), templateNames), [t, templateNames]);
+  const anchors = useMemo(() => createCourseAnchors<CourseRow>((key) => t(key as never), overview.layouts), [t, overview.layouts]);
   const { tokens, setTokens, filterItems } = useStructuredSearch<CourseRow>(
     anchors,
     ["name"],
@@ -224,7 +223,7 @@ export function CoursesPage() {
     () =>
       (courses.data ?? [])
         .filter((c) => c.parentCourseId === null)
-        .map((c) => ({ ...c, templateNames: info(c.id).templateNames, printStatus: info(c.id).printStatus })),
+        .map((c) => ({ ...c, layouts: info(c.id).layouts, printStatus: info(c.id).printStatus })),
     [courses.data, info],
   );
   const variantsOf = useMemo(() => {
@@ -245,7 +244,7 @@ export function CoursesPage() {
   });
 
   const [bulkValue, setBulkValue] = useState<string>("");
-  const [bulkField, setBulkField] = useState<"numberOfMaps" | "orderMode" | "template">(
+  const [bulkField, setBulkField] = useState<"numberOfMaps" | "orderMode">(
     "numberOfMaps",
   );
 
@@ -282,6 +281,11 @@ export function CoursesPage() {
   }, [expandedId, items, variantsOf]);
 
   const selection = useTableSelection(items);
+  // *Load template…* (K15a, K15b; docs/course-layout.md §9 "On the Courses page"): a block in the page, nothing
+  // floats. The ticked courses are the selection among the live root rows, those a search hides included (as a
+  // bulk change sends them), by id ascending.
+  const tickedIds = useMemo(() => rows.filter((c) => selection.isSelected(c.id)).map((c) => c.id).sort((x, y) => x - y), [rows, selection]);
+  const templateLoad = useCoursesTemplateLoad({ nameId: nameId ?? "", canEdit, onError: overview.fail, ticked: tickedIds, onTickedLoaded: selection.clearSelection });
 
   const bulkUpdateMutation = trpc.course.bulkUpdate.useMutation({
     onSuccess: () => {
@@ -300,17 +304,6 @@ export function CoursesPage() {
 
   const handleApplyBulk = () => {
     if (bulkValue === "" || selection.count === 0) return;
-    if (bulkField === "template") {
-      const pick = parsePick(bulkValue);
-      if (!pick) return;
-      void overview.apply(pick, Array.from(selection.selected)).then((done) => {
-        if (done) {
-          selection.clearSelection();
-          setBulkValue("");
-        }
-      });
-      return;
-    }
     const fieldLabel =
       bulkField === "orderMode" ? t("orderMode") : t("maps");
     const displayValue =
@@ -363,6 +356,7 @@ export function CoursesPage() {
           <CourseExportMenu nameId={nameId} onAllMaps={() => void overview.exportAll()} onAllControls={() => void overview.exportAllControls()}
             onOffline={() => void overview.storeOffline()} offlineProgress={overview.offlineProgress} />
         )}
+        {templateLoad.opener}
         <button
           onClick={() => setShowCreateForm(true)}
           className="px-4 py-2 bg-blue-600 text-white text-sm font-medium rounded-lg hover:bg-blue-700 transition-colors cursor-pointer flex items-center gap-1.5 whitespace-nowrap"
@@ -381,6 +375,8 @@ export function CoursesPage() {
       </div>
 
       {overview.messages}
+      {templateLoad.result}
+      {templateLoad.block}
 
       {/* Create form */}
       {showCreateForm && (
@@ -442,7 +438,7 @@ export function CoursesPage() {
                   <SortHeader label={t("controls")} active={sort.key === "controls"} direction={sort.dir} onClick={() => toggle("controls")} className="w-24" />
                   <SortHeader label={t("length")} active={sort.key === "length"} direction={sort.dir} onClick={() => toggle("length")} className="w-24" />
                   <SortHeader label={t("maps")} active={sort.key === "maps"} direction={sort.dir} onClick={() => toggle("maps")} className="hidden md:table-cell w-20" />
-                  <th className="px-4 py-2.5 text-left font-medium text-slate-500">{t("template")}</th>
+                  <th className="px-4 py-2.5 text-left font-medium text-slate-500">{t("layout")}</th>
                   <th className="px-4 py-2.5 text-left font-medium text-slate-500 w-24">{t("printStatus")}</th>
                   <th className="px-4 py-2.5 text-left font-medium text-slate-500 hidden lg:table-cell w-32">{t("options")}</th>
                   <th className="px-4 py-2.5 text-right font-medium text-slate-500 w-24">{t("actions")}</th>
@@ -499,23 +495,7 @@ export function CoursesPage() {
                         {c.numberOfMaps}
                       </td>
                       <td className="px-4 py-2.5 whitespace-nowrap" onClick={(e) => e.stopPropagation()}>
-                        {canEdit ? (
-                          <TemplatePicker
-                            testId={`course-template-${c.id}`}
-                            ariaLabel={t("selectTemplateForCourse", { course: c.name })}
-                            placeholder={t("selectTemplate")}
-                            value={info(c.id).template ? String(info(c.id).template!.seq) : ""}
-                            templates={overview.templates}
-                            club={overview.club}
-                            disabled={overview.busy}
-                            onPick={(pick) => { if (pick) void overview.apply(pick, [c.id]); }}
-                          />
-                        ) : (
-                          <span data-testid={`course-template-${c.id}`} className="text-slate-600">
-                            {info(c.id).template?.name ?? <span className="text-slate-300">{t("noTemplate")}</span>}
-                          </span>
-                        )}
-                        <TemplateBadge template={info(c.id).template} testId={`course-template-badge-${c.id}`} />
+                        <LayoutCell info={info(c.id)} testId={`course-layout-${c.id}`} none={t("noLayout")} />
                       </td>
                       <td className="px-4 py-2.5">
                         <PrintStatusPill info={info(c.id)} testId={`course-print-status-${c.id}`} />
@@ -657,7 +637,7 @@ export function CoursesPage() {
         <select
           value={bulkField}
           onChange={(e) => {
-            setBulkField(e.target.value as "numberOfMaps" | "orderMode" | "template");
+            setBulkField(e.target.value as "numberOfMaps" | "orderMode");
             setBulkValue("");
           }}
           className="px-3 py-1.5 border border-slate-200 rounded-lg text-sm bg-white focus:outline-none focus:ring-2 focus:ring-blue-500 cursor-pointer"
@@ -665,19 +645,8 @@ export function CoursesPage() {
         >
           <option value="numberOfMaps">{t("maps")}</option>
           <option value="orderMode">{t("orderMode")}</option>
-          {canEdit && <option value="template">{t("template")}</option>}
         </select>
-        {bulkField === "template" ? (
-          <TemplatePicker
-            testId="bulk-value-input"
-            placeholder={t("selectTemplate")}
-            value={bulkValue}
-            templates={overview.templates}
-            club={overview.club}
-            disabled={overview.busy}
-            onPick={(_pick, value) => setBulkValue(value)}
-          />
-        ) : bulkField === "orderMode" ? (
+        {bulkField === "orderMode" ? (
           <select
             value={bulkValue}
             onChange={(e) => setBulkValue(e.target.value)}
@@ -707,7 +676,6 @@ export function CoursesPage() {
           {bulkUpdateMutation.isPending ? t("applying") : t("apply")}
         </button>
       </BulkActionBar>
-      {overview.dialog}
     </>
   );
 }

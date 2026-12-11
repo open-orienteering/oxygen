@@ -165,10 +165,47 @@ describe("resolveSheet", () => {
     expect("controlNames" in course.sheet.course.viewOptions).toBe(false);
   });
 
+  it("labelOffsets (K12, course-layout.md §8): the all-controls and setter sheets carry the entries of their drawn sites in site order; a course sheet never does", () => {
+    const allControls = [
+      { id: "a", codes: "41", name: "", xpos: 1, ypos: 2 },
+      { id: "b", codes: "42", name: "", xpos: 3, ypos: 4 },
+    ];
+    const labelOffsets = { b: { dx: 2, dy: -3 }, a: { dx: -1, dy: 1 }, gone: { dx: 9, dy: 9 } };
+    for (const kind of ["all_controls", "setter"] as const) {
+      const view = resolveSheet(base({ kind, course: null, allControls, labelOffsets })).sheet.course.viewOptions;
+      expect(JSON.stringify(view.labelOffsets)).toBe('{"a":{"dx":-1,"dy":1},"b":{"dx":2,"dy":-3}}');
+      expect("labelOffsets" in resolveSheet(base({ kind, course: null, allControls, labelOffsets: { gone: { dx: 9, dy: 9 } } })).sheet.course.viewOptions).toBe(false);
+      expect("labelOffsets" in resolveSheet(base({ kind, course: null, allControls })).sheet.course.viewOptions).toBe(false);
+    }
+    expect("labelOffsets" in resolveSheet(base({ labelOffsets: { [controls[0].id]: { dx: 1, dy: 1 } } })).sheet.course.viewOptions).toBe(false);
+  });
+
   it("the event's auto cuts off reach the sheet's view options (course-layer.md §3.4); on or absent adds no key", () => {
     expect(resolveSheet(base({ autoCuts: false })).sheet.course.viewOptions.autoCuts).toBe(false);
     expect("autoCuts" in resolveSheet(base({ autoCuts: true })).sheet.course.viewOptions).toBe(false);
     expect("autoCuts" in resolveSheet(base()).sheet.course.viewOptions).toBe(false);
+  });
+
+  it("overprint sizes (K13, course-layout.md §10): the event's unless the map has sizes of its own; the default is 1, 1, 1 in that order", () => {
+    const plain = { ...template, settings: { ...template.settings, appearance: defaultMapAppearance } };
+    const sizes = (over: Partial<ResolveSheetInput>) => resolveSheet(base(over)).sheet.course.appearance;
+    // No value, an empty one: the IOF sizes, written out (the print job's bytes at the default do not move).
+    expect(JSON.stringify(sizes({ template: plain }))).toBe('{"circle":1,"line":1,"number":1}');
+    expect(JSON.stringify(sizes({ template: plain, overprint: {} }))).toBe('{"circle":1,"line":1,"number":1}');
+    // The event's value, a missing key 1.
+    expect(sizes({ template: plain, overprint: { circle: 1.2 } })).toEqual({ circle: 1.2, line: 1, number: 1 });
+    expect(sizes({ template: plain, overprint: { line: 0.8, number: 1.5 } })).toEqual({ circle: 1, line: 0.8, number: 1.5 });
+    // A map with sizes of its own keeps them whole: no field is taken from the event.
+    const own = sizes({ overprint: { circle: 2, line: 2, number: 2 } });
+    expect(own.circle).toBeCloseTo(1.2, 9);
+    expect(own.line).toBe(1);
+    expect(own.number).toBe(1);
+    // Another purple alone is not a size: the event's value applies.
+    const purple = { ...template, settings: { ...template.settings, appearance: { ...defaultMapAppearance, purple: "#ff00ff" } } };
+    expect(sizes({ template: purple, overprint: { circle: 1.2 } })).toEqual({ circle: 1.2, line: 1, number: 1 });
+    // The same on the all-controls kind.
+    expect(resolveSheet(base({ kind: "all_controls", course: null, allControls: controls.map((c) => ({ ...c, kind: "control" })), template: plain, overprint: { number: 1.3 } })).sheet.course.appearance)
+      .toEqual({ circle: 1, line: 1, number: 1.3 });
   });
 
   it("free order: ordered flag carried, no legs", () => {
@@ -234,3 +271,24 @@ describe("resolveSheet", () => {
     });
   });
 });
+
+describe("shared page objects on the sheet (K5a, course-print.md §5)", () => {
+  const rect = (id: string) => ({ id, anchor: "page" as const, kind: "rectangle" as const, x: 10, y: 10, width: 20, height: 10, fillMode: "none" as const });
+  const ids = (input: ResolveSheetInput) => resolveSheet(input).sheet.objects.map((o) => o.id);
+
+  it("are drawn between the template's objects and the map's own, and are not part of the map's document", () => {
+    const input = base({ objects: [rect("own")], sharedObjects: [rect("s1"), rect("s2")] });
+    expect(ids(input)).toEqual(["t", "s1", "s2", "own"]);
+    expect(resolveSheet(input).layout.document.objects.map((o) => o.id)).toEqual(["t", "own"]);
+    // Without own objects they come last; without a template's, first.
+    expect(ids(base({ sharedObjects: [rect("s1")] }))).toEqual(["t", "s1"]);
+    expect(ids(base({ template: { ...template, objects: [] }, objects: [rect("own")], sharedObjects: [rect("s1")] }))).toEqual(["s1", "own"]);
+  });
+
+  it("none, or an empty list, leaves the sheet as it was", () => {
+    const plain = resolveSheet(base({ objects: [rect("own")] }));
+    expect(resolveSheet(base({ objects: [rect("own")], sharedObjects: [] })).sheet).toEqual(plain.sheet);
+    expect(plain.sheet.objects).toBe(plain.layout.document.objects);
+  });
+});
+

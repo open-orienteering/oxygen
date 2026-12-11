@@ -126,13 +126,13 @@ export async function openTab(page: Page, name: string) {
   }
 }
 
-/** The Courses page's template pickers, one per course row. */
-export const pickers = (page: Page) => page.locator("select[data-testid^='course-template-']");
+/** The Courses page's layout cells, one per course row. */
+export const layoutCells = (page: Page) => page.locator("[data-testid^='course-layout-']");
 
 /** The course ids of the Courses page's rows, in table order. */
 export async function courseIds(page: Page): Promise<number[]> {
-  await expect(pickers(page).first()).toBeVisible();
-  return pickers(page).evaluateAll((els) => els.map((e) => Number(e.getAttribute("data-testid")!.replace("course-template-", ""))));
+  await expect(layoutCells(page).first()).toBeVisible();
+  return layoutCells(page).evaluateAll((els) => els.map((e) => Number(e.getAttribute("data-testid")!.replace("course-layout-", ""))));
 }
 
 export async function download(page: Page, click: () => Promise<void>): Promise<Download> {

@@ -23,14 +23,16 @@ import { registrationTrendsRouter } from "./registrationTrends.js";
 import { usersRouter } from "./users.js";
 import { permissionRouter } from "./permission.js";
 import { clubMapRouter } from "./clubMap.js";
+import { clubTemplateRouter } from "./clubTemplate.js";
 import { controlSeriesRouter } from "./controlSeries.js";
 import { classPresetRouter } from "./classPreset.js";
-import { mapTemplateRouter } from "./mapTemplate.js";
 import { courseMapRouter } from "./courseMap.js";
 import { courseObjectRouter } from "./courseObject.js";
+import { pageObjectRouter } from "./pageObject.js";
 import { legRouteRouter } from "./legRoute.js";
 import { mapPatchRouter } from "./mapPatch.js";
 import { mapTrackRouter } from "./mapTrack.js";
+import { fieldMarkRouter } from "./fieldMark.js";
 import { layoutRouter } from "./layout.js";
 import { graphicsRouter } from "./graphics.js";
 import { demSettingsRouter } from "./demSettings.js";
@@ -64,16 +66,18 @@ export const appRouter = router({
   users: usersRouter,
   permission: permissionRouter,
   clubMap: clubMapRouter,
+  clubTemplate: clubTemplateRouter,
   mapImport: mapImportRouter,
   mapStorage: mapStorageRouter,
   controlSeries: controlSeriesRouter,
   classPreset: classPresetRouter,
-  mapTemplate: mapTemplateRouter,
   courseMap: courseMapRouter,
   courseObject: courseObjectRouter,
+  pageObject: pageObjectRouter,
   legRoute: legRouteRouter,
   mapPatch: mapPatchRouter,
   mapTrack: mapTrackRouter,
+  fieldMark: fieldMarkRouter,
   layout: layoutRouter,
   graphics: graphicsRouter,
   demSettings: demSettingsRouter,

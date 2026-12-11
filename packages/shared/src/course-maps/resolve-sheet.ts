@@ -15,7 +15,8 @@
 import * as course from "../course/index.js";
 import type { PageInput } from "../print/page.js";
 import { getPaperDimensions } from "./geometry.js";
-import { type LayoutControlSource, type ResolveMapLayoutInput, type ResolvedMapLayout, resolveMapLayout } from "./resolve-layout.js";
+import { type LayoutControlSource, type ResolveMapLayoutInput, type ResolvedMapLayout, resolveMapLayout, sheetOverprintSizes } from "./resolve-layout.js";
+import type { CourseMapObject, EventOverprint } from "./schema.js";
 
 export type SheetInput = Omit<PageInput, "map" | "geo">;
 
@@ -31,6 +32,17 @@ export interface ResolveSheetInput extends ResolveMapLayoutInput {
   /** Stable id carried into the structure (the course's uuid or seq); default `course`. */
   courseId?: string;
   /**
+   * The shared page objects this map draws (`page_objects` in scope and on its paper, K5a;
+   * `sharedObjectsOfMapRow`), in draw order. They are drawn below the map's own objects (`objects`) and above
+   * the template's, and are on the sheet only: the layout's `document` stays the map's own.
+   */
+  sharedObjects?: readonly CourseMapObject[];
+  /**
+   * `events.overprint` (K13, course-layout.md §10): the event's overprint sizes as multipliers of the IOF
+   * dimensions. A map with sizes of its own (`legacySizesOf`) keeps those; absent or `{}` = the IOF sizes.
+   */
+  overprint?: EventOverprint;
+  /**
    * `Event.autoOverprintCuts` (course-layer.md §3.4): `false` puts
    * `autoCuts: false` on the sheet's view options, so the composer draws no
    * automatic slits or gaps; stored gaps still apply. Absent = on.
@@ -45,6 +57,12 @@ export interface ResolveSheetInput extends ResolveMapLayoutInput {
    * the block lists each once (by number when the variants number alike).
    */
   allVariations?: boolean;
+  /**
+   * The map's moved numbers by site id (K12, docs/course-layout.md §8 "Moved numbers"; `labelOffsetsOfRow`):
+   * read on the all-controls and setter kinds only, where the entries of the sites the sheet draws go to
+   * `viewOptions.labelOffsets`. A course sheet's offsets are its structure's.
+   */
+  labelOffsets?: Readonly<Record<string, { dx: number; dy: number }>>;
 }
 
 export interface ResolvedSheet {
@@ -217,6 +235,17 @@ function circleGapsOf(controls: readonly { id: string; circleGaps?: unknown }[])
 }
 
 /**
+ * The sheet's page objects in draw order (docs/course-print.md §5): the document's (the template's, then the
+ * map's own `own` last ones) with the shared ones between the two. Without shared objects it is the document's
+ * list itself.
+ */
+export function sheetObjects(document: CourseMapObject[], own: number, shared: readonly CourseMapObject[] | undefined): CourseMapObject[] {
+  if (!shared?.length) return document;
+  const split = Math.max(0, document.length - own);
+  return [...document.slice(0, split), ...shared, ...document.slice(split)];
+}
+
+/**
  * `resolveMapLayout` → the page input without the map document
  * (docs/course-print.md §5). Base-map scale and meridian tilt arrive in
  * `input.mapScale` / `input.meridianTiltDeg` from `getBaseMapInfo`.
@@ -255,6 +284,9 @@ export function resolveSheet(input: ResolveSheetInput): ResolvedSheet {
     }
   }
   const title = input.course?.name ?? input.mapName ?? "";
+  // K12: the moved numbers of the sites drawn, in site order (the stream does not depend on the record's key order).
+  const kept = input.kind === "all_controls" || input.kind === "setter" ? sites.flatMap((s) => (input.labelOffsets?.[s.id] ? [[s.id, input.labelOffsets[s.id]] as const] : [])) : [];
+  const moved = kept.length ? Object.fromEntries(kept.map(([id, o]) => [id, { dx: o.dx, dy: o.dy }])) : null;
   const sheet: SheetInput = {
     paper: { widthMm: paper.width, heightMm: paper.height },
     frame: document.mapFrame,
@@ -262,7 +294,7 @@ export function resolveSheet(input: ResolveSheetInput): ResolvedSheet {
     course: {
       structure,
       sites,
-      appearance: course.appearanceFromTemplate(document.appearance),
+      appearance: sheetOverprintSizes(document.appearance, input.overprint),
       viewOptions: {
         allControls: input.kind === "all_controls" || input.kind === "setter",
         // §10.3: the all-controls and setter sheets (F10) are setter views (702, their crossing points); a course sheet never is.
@@ -271,13 +303,14 @@ export function resolveSheet(input: ResolveSheetInput): ResolvedSheet {
         ...(labels ? { labels } : {}),
         // §3.5: a setter sheet's "Show names" (overrides.controlNames).
         ...(layout.controlNames ? { controlNames: true } : {}),
+        ...(moved ? { labelOffsets: moved } : {}),
         ...(input.autoCuts === false ? { autoCuts: false } : {}),
         // §11: a part sheet draws its part; numbers and the block stay the whole course's.
         ...(layout.section !== undefined ? { section: layout.section } : {}),
       },
       ...(input.courseObjects?.length ? { objects: input.courseObjects } : {}),
     },
-    objects: document.objects,
+    objects: sheetObjects(document.objects, input.objects?.length ?? 0, input.sharedObjects),
     textValues: layout.textValues,
     description: document.description.visible
       ? {

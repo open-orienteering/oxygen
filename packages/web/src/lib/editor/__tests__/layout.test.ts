@@ -56,6 +56,22 @@ describe("page view maths (docs/course-layout.md §1)", () => {
     expect(selected.kind === "line" && selected.dashed).toBeFalsy();
   });
 
+  it("the paper line (K1): a screen-size text at the paper's own top-left corner, only when given, running along the paper's top edge", () => {
+    expect(sheetShapes(geometry(), false).some((s) => s.kind === "text")).toBe(false);
+    const line = sheetShapes(geometry(), false, "A4 · Portrait · 1:10 000").find((s) => s.kind === "text")!;
+    expect(line).toMatchObject({ kind: "text", text: "A4 · Portrait · 1:10 000", testId: "editor-layout-paper-line", dyPx: -6 });
+    // Whichever way the window is turned: the page's corner (0, 0), and the text runs towards the page's top-right
+    // corner, so the line sits on the paper's top edge and never leans against it.
+    for (const rot of [0, 25, -25]) {
+      const g = geometry(rot);
+      const turned = sheetShapes(g, false, "x").find((s) => s.kind === "text")!;
+      if (turned.kind !== "text") throw new Error("not a text");
+      const corner = toView({ x: 0, y: 0 }, g), right = toView({ x: 210, y: 0 }, g);
+      expect([turned.x, turned.y]).toEqual([corner.x, corner.y]);
+      expect(turned.along).toEqual(right);
+    }
+  });
+
   it("the page's bounds in paper mm: the fit of F", () => {
     const b = pageBounds(geometry());
     expect(b.maxX - b.minX).toBeCloseTo(210 / 1.5, 9);

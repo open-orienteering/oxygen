@@ -382,5 +382,16 @@
   "coursesHiddenLength": "Längd",
   "coursesHiddenControls": "Kontroller",
   "coursesHiddenMap": "Bankartan är dold till dagen efter tävlingen.",
-  "kioskKeyNeedsCourses": "Kiosklänken visar alla banor och kartor. Fram till dagen efter tävlingen kan bara den som har en banroll i tävlingen se eller skapa den."
+  "kioskKeyNeedsCourses": "Kiosklänken visar alla banor och kartor. Fram till dagen efter tävlingen kan bara den som har en banroll i tävlingen se eller skapa den.",
+  "mapPrint": "Kartutskrift",
+  "overprintSizes": "Banpåtryckets mått",
+  "overprintIof": "IOF-standard",
+  "overprint_circle": "Ring",
+  "overprint_line": "Linje",
+  "overprint_number": "Siffra",
+  "overprintSave": "Spara",
+  "overprintReset": "Tillbaka till IOF",
+  "overprintInvalid": "Varje värde är en procentsats mellan {{min}} och {{max}}.",
+  "overprintInfoLabel": "Om banpåtryckets mått",
+  "overprintInfo": "Storleken på banpåtrycket på tävlingens alla kartor: start, kontrollringar och mål, linjebredden och kontrollsiffrorna. 100 % är IOF:s mått för kartans skala (ISOM, eller ISSprOM på en sprintkarta), som förstoras med kartan (150 % i 1:10 000 för en skogskarta). MTBO- och skidorienteringskartor får samma mått, inte måtten i sina egna kartnormer. Ändra ett värde bara om skrivaren eller terrängen kräver det. En karta som fortfarande har egna mått från en äldre mall ändras inte här; Layoutläget säger det på den kartan."
 }

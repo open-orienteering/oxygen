@@ -4,8 +4,9 @@
  * course"):
  *
  *   DATABASE_URL=… node scripts/showcase-course.mjs export [--event demo_competition]
- *       Read the course named "Showcase", its variants, sheets, the
- *       event's course objects and the controls that are not the race's
+ *       Read the event's controls and courses (the course named
+ *       "Showcase" and its variants among them), the courses' maps with
+ *       their layouts, the event's course objects and shared page objects
  *       from a loaded demo event, and write fixtures/showcase/showcase-course.sql.
  */
 
