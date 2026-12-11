@@ -119,6 +119,13 @@ describe("assignControls — controls sent to setter maps (course-layout.md §8 
     expect(home.moved).toEqual([{ control: "a", from: 1, to: 2 }]);
   });
 
+  it("a move to a sheet that is not among the groups is left out whole: nothing leaves its map for a map that is gone", () => {
+    const r = assignControls(groups(), [{ sheet: 9, controls: ["a", "d"] }, { sheet: 3, controls: ["b"] }]);
+    expect(of(r)).toEqual({ 1: ["a", "c"], 2: ["d", "e"], 3: ["b"] });
+    expect(r.moved).toEqual([{ control: "b", from: 1, to: 3 }]);
+    expect(changed(r)).toEqual([1, 3]);
+  });
+
   it("a map can be emptied", () => {
     const r = assignControls(groups(), [{ sheet: 1, controls: ["d", "e"] }]);
     expect(of(r)[2]).toEqual([]);

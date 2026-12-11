@@ -28,6 +28,9 @@ import {
 import { coursesEditProcedure, coursesViewProcedure, router } from "../trpc.js";
 import { layoutTemplateProcedures } from "./layoutTemplates.js";
 
+/** A map's seq as the movers take it: a number the column can hold, so one beyond it is BAD_REQUEST and not a failed query. */
+const seqInput = z.number().int().positive().max(2_147_483_647);
+
 /** "All courses" on a large event creates many sheets in one transaction: more than Prisma's 5 s default. */
 const AUTO_SHEETS_TX = { timeout: 60_000, maxWait: 10_000 };
 
@@ -121,7 +124,7 @@ export const layoutRouter = router({
       z
         .object({
           moves: z
-            .array(z.object({ sheet: z.number().int().positive().nullable(), controls: z.array(z.number().int().positive()).min(1).max(MAX_ASSIGNED_CONTROLS) }).strict())
+            .array(z.object({ sheet: seqInput.nullable(), controls: z.array(z.number().int().positive()).min(1).max(MAX_ASSIGNED_CONTROLS) }).strict())
             .min(1)
             // Every setter map there can be, and none.
             .max(MAX_SETTER_GROUPS + 1),
@@ -141,7 +144,7 @@ export const layoutRouter = router({
 
   /** *Move to next setter* (§8): the control (public id) leaves the event's setter map that holds it for `sheet`; windows stay. */
   moveToSetter: coursesEditProcedure
-    .input(z.object({ controlId: z.number().int().positive(), sheet: z.number().int().positive() }))
+    .input(z.object({ controlId: z.number().int().positive(), sheet: seqInput }))
     .mutation(async ({ ctx, input }) =>
       // The generator's time: a mover waits for a Generate that holds the event's setter lock.
       ctx.db.$transaction((tx) => moveToSetter(tx, ctx.event.id, { controlId: input.controlId, sheetSeq: input.sheet }), AUTO_SHEETS_TX),

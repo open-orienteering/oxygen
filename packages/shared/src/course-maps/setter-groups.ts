@@ -141,7 +141,9 @@ export interface AssignedControls<Sheet, Control> {
  * order. Target null takes it out of every group. A control already on its target and on no other group changes
  * nothing; one held by two groups (which no writer makes) is left on its target alone. A group may be emptied.
  *
- * The caller has checked the calls: every target is one of `groups`, and a control is named once.
+ * A move whose sheet is not one of `groups` is left out whole: nothing of it is moved or answered (the server
+ * refuses such a call before it gets here; a screen that plans a move from a list it read earlier must not take
+ * the controls out of their maps for a map that is gone). The caller has checked that a control is named once.
  */
 export function assignControls<Sheet, Control>(
   groups: ReadonlyArray<SetterGroupOf<Sheet, Control>>,
@@ -150,7 +152,8 @@ export function assignControls<Sheet, Control>(
   const out = groups.map((g) => ({ sheet: g.sheet, controls: [...g.controls], changed: false }));
   const moved: Array<MovedControl<Sheet, Control>> = [];
   for (const move of moves) {
-    const target = move.sheet === null ? null : out.find((g) => g.sheet === move.sheet) ?? null;
+    const target = move.sheet === null ? null : out.find((g) => g.sheet === move.sheet);
+    if (target === undefined) continue;
     for (const control of move.controls) {
       const others = out.filter((g) => g !== target && g.controls.includes(control));
       const there = target?.controls.includes(control) ?? false;

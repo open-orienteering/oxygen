@@ -633,7 +633,7 @@ export interface SetterMove {
 export interface AssignedToSetters {
   /** The rows written, by seq, each with its new version. A row whose group did not change is not written and not here. */
   sheets: Array<{ seq: number; version: string }>;
-  /** Each control that changed map, in the order named: where it was (the first map by seq that held it, `null` = none) and where it is. */
+  /** Each control that changed map, in the order named: where it was (the first map by seq, other than the one it joins, that held it; `null` = none) and where it is. */
   moved: Array<{ controlId: number; from: number | null; to: number | null }>;
   /** The ids named that are no control of the event (unknown, or removed), in the order named. */
   skipped: number[];
@@ -642,8 +642,8 @@ export interface AssignedToSetters {
 /** What a mover reads under the event's setter lock: the event's controls by public id and its setter rows by seq. */
 interface SetterState {
   control: (publicId: number) => { id: string; seq: number; codes: string } | undefined;
-  /** The event's setter rows by seq with their group as stored; `props` null = the stored value does not read. */
-  rows: Array<{ id: string; seq: number; name: string; version: bigint; props: SetterSheetProps | null }>;
+  /** The event's setter rows by seq with their group as read; `props` null = the stored value does not read. `stored`: the value as it is in the row. */
+  rows: Array<{ id: string; seq: number; name: string; version: bigint; props: SetterSheetProps | null; stored: object }>;
 }
 
 /**
@@ -671,6 +671,7 @@ async function lockedSetterState(db: Db, eventId: bigint, sheetSeqs: readonly nu
     name: r.name,
     version: r.version,
     props: setterSheetPropsSchema.safeParse(r.props).data ?? null,
+    stored: typeof r.props === "object" && r.props !== null && !Array.isArray(r.props) ? r.props : {},
   }));
   for (const seq of sheetSeqs) {
     const target = rows.find((r) => r.seq === seq);
@@ -684,7 +685,8 @@ async function lockedSetterState(db: Db, eventId: bigint, sheetSeqs: readonly nu
  * The write of the movers, under the lock `lockedSetterState` took: `assignControls` over the groups that
  * read (a row whose stored group does not read holds nothing and is never written), then one update per row
  * whose group changed, in seq order, each with a new version. Only `props.controlIds` and `version` are
- * written: the window, the layout, Show names and the map's moved numbers stay.
+ * written: the window, the layout, Show names and the map's moved numbers stay, and so does every other key of
+ * the stored `props` (the group is put into the value as stored, not into what the schema read of it).
  */
 async function writeAssignments(db: Db, state: SetterState, moves: readonly SetterMove[]): Promise<AssignedToSetters> {
   const skipped: number[] = [];
@@ -707,7 +709,7 @@ async function writeAssignments(db: Db, state: SetterState, moves: readonly Sett
   for (const [i, group] of result.groups.entries()) {
     if (!group.changed) continue;
     const version = nextObjectVersion();
-    await db.courseMap.update({ where: { id: readable[i].id }, data: { props: json({ ...readable[i].props, controlIds: group.controls }), version } });
+    await db.courseMap.update({ where: { id: readable[i].id }, data: { props: json({ ...readable[i].stored, controlIds: group.controls }), version } });
     sheets.push({ seq: group.sheet, version: version.toString() });
   }
   return { sheets, moved: result.moved.map((m) => ({ controlId: publicOf.get(m.control)!, from: m.from, to: m.to })), skipped };
@@ -751,9 +753,10 @@ export async function moveToSetter(
   if (!from) throw new TRPCError({ code: "BAD_REQUEST", message: "The control is in none of these setter maps" });
   const to = state.rows.find((r) => r.seq === opts.sheetSeq)!;
   const written = await writeAssignments(db, state, [{ sheet: to.seq, controls: [opts.controlId] }]);
-  // Nothing moved: the sheet it is in. Else the sheets it left, then the one it joined.
+  // Nothing moved: the sheet it is in. Else the sheets it left, then the one it joined; `from` is the sheet it
+  // left (the first, when two others held it), as `assignToSetters` answers it.
   if (written.sheets.length === 0) return { from: from.seq, to: to.seq, sheets: [{ seq: to.seq, version: to.version.toString() }] };
-  return { from: from.seq, to: to.seq, sheets: [...written.sheets.filter((s) => s.seq !== to.seq), ...written.sheets.filter((s) => s.seq === to.seq)] };
+  return { from: written.moved[0]?.from ?? from.seq, to: to.seq, sheets: [...written.sheets.filter((s) => s.seq !== to.seq), ...written.sheets.filter((s) => s.seq === to.seq)] };
 }
 
 /**
