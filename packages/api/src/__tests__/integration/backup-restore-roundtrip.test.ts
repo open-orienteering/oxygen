@@ -129,6 +129,8 @@ beforeAll(async () => {
   const course = await one(`INSERT INTO oxygen.courses (event_id, name, finish_control_id) VALUES ($1, 'A', $2::uuid) RETURNING id`, e, finish.id);
   const variant = await one(`INSERT INTO oxygen.courses (event_id, name, parent_course_id, variant_key) VALUES ($1, 'A1', $2::uuid, 'AB') RETURNING id`, e, course.id);
   await one(`INSERT INTO oxygen.course_controls (course_id, position, control_id) VALUES ($1::uuid, 0, $2::uuid) RETURNING course_id AS id`, course.id, control.id);
+  // A field mark (slice L): it references the control.
+  await one(`INSERT INTO oxygen.control_field_marks (id, event_id, control_id, mark, is_set, marked_at, via, fix) VALUES (gen_random_uuid(), $1, $2::uuid, 'out', true, now(), 'gps', '{"lat":59,"lng":18,"accuracyM":5,"distanceM":3}'::jsonb) RETURNING id`, e, control.id);
   const logo = await one(`INSERT INTO oxygen.graphics (event_id, name, mime, data, size_bytes) VALUES ($1, 'logo', 'image/png', '\\x89504e47'::bytea, 4) RETURNING id::text AS id`, e);
   const drawn = JSON.stringify([{ kind: "image", graphicId: Number(logo.id), x: 1 }, { kind: "text", text: "graphicId" }]);
   const template = await one(`INSERT INTO oxygen.map_templates (event_id, name, print_scale, objects) VALUES ($1, 'A4', 10000, $2::jsonb) RETURNING id`, e, drawn);
@@ -267,7 +269,7 @@ describe("runRestore", () => {
     expect(restAfter).toEqual(restBefore);
     expect((after.events[0] as { is_test_event: boolean }).is_test_event).toBe(true);
     expect((after.events[0] as { overprint: unknown }).overprint).toEqual({ circle: 1.2 });
-    for (const t of ["runners", "cards", "card_readouts", "punches", "control_units", "map_templates", "classes", "course_maps", "page_objects", "course_objects", "journal", "graphics", "tracks", "routes", "card_readout_backups", "map_files", "map_patches", "map_gps_tracks", "map_colour_settings", "map_document_colour_settings", "event_seqs"]) {
+    for (const t of ["runners", "cards", "card_readouts", "punches", "control_units", "map_templates", "classes", "course_maps", "page_objects", "course_objects", "journal", "graphics", "tracks", "routes", "card_readout_backups", "map_files", "map_patches", "map_gps_tracks", "control_field_marks", "map_colour_settings", "map_document_colour_settings", "event_seqs"]) {
       expect(after[t].length, t).toBeGreaterThan(0);
     }
   });

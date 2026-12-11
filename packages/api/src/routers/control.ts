@@ -153,7 +153,7 @@ async function measureNtpDrift(): Promise<{
  * Falls back to per-event seq for legacy / non-coded controls (start /
  * finish punches stored without a numeric code).
  */
-async function getControlByCode(
+export async function getControlByCode(
   db: PrismaClient,
   eventId: bigint,
   code: number,

@@ -465,6 +465,8 @@ export const coursesEditProcedure = eventProcedure.use(
 export const coursesEditRaceProcedure = raceProcedure.use(
   requireCapability("courses.edit"),
 );
+/** Field marks (`fieldMark.set`, slice L): a controller's write that a venue lease does not refuse (cloud-owned). */
+export const coursesReviewProcedure = eventProcedure.use(requireCapability("courses.review"));
 /** Controller writes: `control.check` (SLICES.md slice D, decision 4). */
 export const coursesReviewRaceProcedure = raceProcedure.use(
   requireCapability("courses.review"),

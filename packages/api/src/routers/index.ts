@@ -32,6 +32,7 @@ import { pageObjectRouter } from "./pageObject.js";
 import { legRouteRouter } from "./legRoute.js";
 import { mapPatchRouter } from "./mapPatch.js";
 import { mapTrackRouter } from "./mapTrack.js";
+import { fieldMarkRouter } from "./fieldMark.js";
 import { layoutRouter } from "./layout.js";
 import { graphicsRouter } from "./graphics.js";
 import { demSettingsRouter } from "./demSettings.js";
@@ -76,6 +77,7 @@ export const appRouter = router({
   legRoute: legRouteRouter,
   mapPatch: mapPatchRouter,
   mapTrack: mapTrackRouter,
+  fieldMark: fieldMarkRouter,
   layout: layoutRouter,
   graphics: graphicsRouter,
   demSettings: demSettingsRouter,

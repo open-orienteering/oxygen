@@ -37,6 +37,9 @@ export const CLOUD_OWNED_MUTATION_PREFIXES: readonly string[] = [
   // The event's GPS tracks (docs/map-gps-tracks.md §1.3; row G24): not
   // journaled, not in the checkout snapshot.
   "mapTrack.",
+  // Field marks, a control put out or collected (docs/course-editor.md §9 "Field tasks"; slice L, row L1): not
+  // journaled, not in the checkout snapshot, so they can be made while the event is checked out to a box.
+  "fieldMark.",
 ];
 
 /** Exact cloud-owned mutation paths (event lifecycle is cloud admin, plus single event-row settings). */
