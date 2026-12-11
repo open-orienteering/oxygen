@@ -135,6 +135,9 @@ export function FieldSection({ rows, setters, onPickSetter, task, onTask, next =
         </label>
       )}
       {kpi && <span data-testid="editor-field-setter-kpi" data-task={task} className="ml-auto shrink-0 text-emerald-700">{kpi}</span>}
+      {!kpi && hasCourse && rows.length > 0 && (
+        <span data-testid="editor-field-list-kpi" data-task={task} className="ml-auto shrink-0 text-emerald-700">{t(`fieldKpi_${task}`, taskCount(rows, task))}</span>
+      )}
     </div>
   );
   const missing = picked?.setter?.unassigned ?? [];

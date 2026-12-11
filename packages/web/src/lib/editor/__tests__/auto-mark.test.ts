@@ -90,6 +90,13 @@ describe("autoStep", () => {
     expect(walk([100, 100, 100, 100], { state: away.state, t0: 5_000_000 }).marks).toEqual([31]);
   });
 
+  it("an undo before the next fix is still an un-mark: not marked again", () => {
+    const first = walk([100, 100, 100, 100]);
+    expect(first.state.done.has(31)).toBe(true);
+    // The very next fix already sees it not done (undone at once).
+    expect(walk([100, 100, 100, 100, 100], { state: first.state, t0: 2_000_000 }).marks).toEqual([]);
+  });
+
   it("moves on to the next control", () => {
     expect(walk([100, 100, 100, 100, 150, 200, 200, 200, 200], { rowsAt: (i) => rows(i >= 4 ? { 31: { done: true } } : {}) }).marks).toEqual([31, 32]);
   });

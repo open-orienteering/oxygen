@@ -104,7 +104,8 @@ export function autoStep(prev: AutoState, fix: AutoFix, rows: readonly AutoRow[]
   const count = same ? prev.count + 1 : 1;
   const since = same ? prev.since : fix.timestamp;
   if (count >= AUTO_MARK.dwellFixes && fix.timestamp - since >= AUTO_MARK.dwellMs) {
-    return { state: { ...base, candidate: null, count: 0, since: 0 }, mark: { id: r.id, distanceM: Math.round(dist.get(r.id)!) }, weak: false };
+    // Counted as done from now: an undo before the next fix is still seen as an un-mark (and not marked again).
+    return { state: { ...base, candidate: null, count: 0, since: 0, done: new Set([...doneNow, r.id]) }, mark: { id: r.id, distanceM: Math.round(dist.get(r.id)!) }, weak: false };
   }
   return { state: { ...base, candidate: r.id, count, since }, mark: null, weak: false };
 }

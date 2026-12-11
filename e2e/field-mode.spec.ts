@@ -683,3 +683,162 @@ test.describe("Field mode on a desktop (docs/course-editor.md §9)", () => {
     }
   });
 });
+
+// Field tasks (docs/course-editor.md §9 "Field tasks"; slice L): putting controls out and collecting them, by
+// tap and by GPS, online and offline.
+test.describe("Field tasks: Place and Collect (docs/course-editor.md §9 \"Field tasks\")", () => {
+  // eslint-disable-next-line @typescript-eslint/no-unused-vars -- the browser type is the project's
+  const { defaultBrowserType: _, ...desktop } = devices["Desktop Chrome"];
+  test.use(desktop);
+
+  type MarkState = { controlId: number; out: unknown; collected: unknown };
+  const marksOf = async () => (await trpcCall<{ controls: MarkState[] }>("fieldMark.list", undefined, false)).controls;
+  /** Clears every mark the event has (the next test starts from none). */
+  async function clearMarks() {
+    for (const m of await marksOf()) {
+      for (const mark of ["out", "collected"] as const) {
+        if (m[mark]) await cleanup("fieldMark.set", { id: crypto.randomUUID(), controlId: m.controlId, mark, on: false, at: new Date().toISOString(), via: "tap" });
+      }
+    }
+  }
+
+  /** A fake GPS: a fix every second, at a fresh time, from where `window.__fakeFix` puts it (Playwright's does not repeat). */
+  async function fakeGps(page: Page) {
+    await page.addInitScript(() => {
+      type Fix = { lat: number; lng: number; accuracy: number } | null;
+      const watchers = new Map<number, PositionCallback>();
+      let next = 1;
+      let fix: Fix = null;
+      const emit = () => {
+        if (!fix) return;
+        const pos = { coords: { latitude: fix.lat, longitude: fix.lng, accuracy: fix.accuracy, speed: 0, altitude: null, altitudeAccuracy: null, heading: null }, timestamp: Date.now() } as unknown as GeolocationPosition;
+        for (const ok of watchers.values()) ok(pos);
+      };
+      setInterval(emit, 1000);
+      Object.defineProperty(navigator, "geolocation", {
+        configurable: true,
+        value: {
+          watchPosition: (ok: PositionCallback) => { const id = next++; watchers.set(id, ok); setTimeout(emit, 50); return id; },
+          clearWatch: (id: number) => { watchers.delete(id); },
+          getCurrentPosition: (ok: PositionCallback) => { if (fix) setTimeout(emit, 0); watchers.set(-1, (p) => { watchers.delete(-1); ok(p); }); },
+        },
+      });
+      (window as unknown as { __fakeFix: (f: Fix) => void }).__fakeFix = (f) => { fix = f; emit(); };
+    });
+  }
+
+  /** The WGS 84 of a control: select its row (the view centres on it) and read the viewer's centre. */
+  async function latLngOf(page: Page, id: number): Promise<{ lat: number; lng: number }> {
+    const s = (await sites(page)).find((x) => Number(x.id) === id)!;
+    await page.locator(`[data-testid="editor-field-row"][data-control-id="${id}"] button`).first().click();
+    const viewer = page.getByTestId("map-viewer");
+    await expect.poll(async () => Math.hypot(Number(await viewer.getAttribute("data-centre-x")) / 1000 - s.mm.x, Number(await viewer.getAttribute("data-centre-y")) / 1000 - s.mm.y), { timeout: 15000 }).toBeLessThan(0.05);
+    return { lat: Number(await viewer.getAttribute("data-center-lat")), lng: Number(await viewer.getAttribute("data-center-lng")) };
+  }
+
+  test("Place and Collect by tap: the toggle, the count and the Next line follow the task; one undo; kept over a reload", async ({ page }) => {
+    await clearMarks();
+    try {
+      await openEditor(page);
+      await page.getByTestId("editor-mode-field").click();
+      await pickCourse(page);
+      await expect(page.getByTestId("editor-field-task")).toHaveAttribute("data-task", "check");
+      await page.getByTestId("editor-field-task-out").click();
+      await expect(page.getByTestId("editor-field-task")).toHaveAttribute("data-task", "out");
+      const row = page.locator('[data-testid="editor-field-row"][data-kind="control"]').first();
+      const id = Number(await row.getAttribute("data-control-id"));
+      const count = await page.locator('[data-testid="editor-field-row"][data-kind="control"]').count();
+      // Nothing out yet: Next names the first control (no fix: list order).
+      await expect(page.getByTestId("editor-field-next")).toHaveAttribute("data-control-id", String(id));
+      await row.getByTestId("editor-field-check").click();
+      await expect(row).toHaveAttribute("data-out", "true", { timeout: 15000 });
+      await expect(row).toHaveAttribute("data-checked", "false");
+      await expect(page.getByTestId("editor-field-next")).not.toHaveAttribute("data-control-id", String(id));
+      await expect(page.getByTestId("editor-field-list-kpi")).toHaveText(`1/${count} placed`);
+      await expect.poll(async () => (await marksOf()).find((m) => m.controlId === id)?.out ?? null, { timeout: 15000 }).not.toBeNull();
+      // One undo entry: back to not out, on the server too.
+      await page.keyboard.press("Control+z");
+      await expect(row).toHaveAttribute("data-out", "false", { timeout: 15000 });
+      await expect.poll(async () => (await marksOf()).find((m) => m.controlId === id)?.out ?? null, { timeout: 15000 }).toBeNull();
+      await row.getByTestId("editor-field-check").click();
+      await expect(row).toHaveAttribute("data-out", "true", { timeout: 15000 });
+      // Collect: the toggle is the collected state; the put-out shows as a sign.
+      await page.getByTestId("editor-field-task-collected").click();
+      await expect(row.getByTestId("editor-field-check")).toHaveAttribute("aria-pressed", "false");
+      await expect(row.getByTestId("editor-field-row-marks")).toBeVisible();
+      await row.getByTestId("editor-field-check").click();
+      await expect(row).toHaveAttribute("data-collected", "true", { timeout: 15000 });
+      // The task (this browser's) and the marks (the server's) survive a reload.
+      await page.reload();
+      await editorReady(page);
+      await page.getByTestId("editor-mode-field").click();
+      await pickCourse(page);
+      await expect(page.getByTestId("editor-field-task")).toHaveAttribute("data-task", "collected");
+      const again = page.locator(`[data-testid="editor-field-row"][data-control-id="${id}"]`).first();
+      await expect(again).toHaveAttribute("data-out", "true", { timeout: 15000 });
+      await expect(again).toHaveAttribute("data-collected", "true");
+    } finally {
+      await clearMarks();
+      await page.evaluate(() => localStorage.removeItem("oxygen.editor.fieldTask")).catch(() => undefined);
+    }
+  });
+
+  test("Place by GPS: standing at a control marks it out at once; undone, it is not marked again while standing there", async ({ page }) => {
+    await clearMarks();
+    await fakeGps(page);
+    try {
+      await openEditor(page);
+      await page.getByTestId("editor-mode-field").click();
+      await pickCourse(page);
+      const row = page.locator('[data-testid="editor-field-row"][data-kind="control"]').nth(1);
+      const id = Number(await row.getAttribute("data-control-id"));
+      const at = await latLngOf(page, id);
+      await page.getByTestId("editor-field-task-out").click();
+      await page.evaluate((f) => (window as unknown as { __fakeFix: (x: unknown) => void }).__fakeFix(f), { ...at, accuracy: 4 });
+      await expect(page.getByTestId("editor-field-fix")).toHaveAttribute("data-state", "fix", { timeout: 15000 });
+      await expect(row).toHaveAttribute("data-distance-m", "0", { timeout: 15000 });
+      // Three fixes over five seconds at the control.
+      await expect(row).toHaveAttribute("data-out", "true", { timeout: 20000 });
+      const stored = await marksOf();
+      expect(stored.find((m) => m.controlId === id)?.out).toMatchObject({ via: "gps" });
+      // Undone while standing there: it stays not out.
+      await row.getByTestId("editor-field-check").click();
+      await expect(row).toHaveAttribute("data-out", "false", { timeout: 15000 });
+      await page.waitForTimeout(7000);
+      await expect(row).toHaveAttribute("data-out", "false");
+      // A weak fix is said so, and marks nothing.
+      await page.evaluate((f) => (window as unknown as { __fakeFix: (x: unknown) => void }).__fakeFix(f), { ...at, accuracy: 40 });
+      await expect(page.getByTestId("editor-field-fix")).toHaveAttribute("data-auto", "weak", { timeout: 15000 });
+    } finally {
+      await clearMarks();
+      await page.evaluate(() => localStorage.removeItem("oxygen.editor.fieldTask")).catch(() => undefined);
+    }
+  });
+
+  test("offline: a mark is kept, shown at once and sent on reconnect", async ({ page, context }) => {
+    await clearMarks();
+    try {
+      await openEditor(page);
+      await page.getByTestId("editor-mode-field").click();
+      await pickCourse(page);
+      await page.getByTestId("editor-field-task-out").click();
+      const row = page.locator('[data-testid="editor-field-row"][data-kind="control"]').first();
+      const id = Number(await row.getAttribute("data-control-id"));
+      await context.setOffline(true);
+      const notice = page.getByTestId("editor-field-offline");
+      await expect(notice).toBeVisible();
+      await row.getByTestId("editor-field-check").click();
+      await expect(row).toHaveAttribute("data-out", "true");
+      await expect(notice).toHaveAttribute("data-pending", "1");
+      expect((await marksOf()).find((m) => m.controlId === id)).toBeUndefined();
+      await context.setOffline(false);
+      await expect(notice).toHaveCount(0, { timeout: 30000 });
+      await expect.poll(async () => (await marksOf()).find((m) => m.controlId === id)?.out ?? null, { timeout: 15000 }).not.toBeNull();
+      await expect(row).toHaveAttribute("data-out", "true");
+    } finally {
+      await context.setOffline(false);
+      await clearMarks();
+      await page.evaluate(() => localStorage.removeItem("oxygen.editor.fieldTask")).catch(() => undefined);
+    }
+  });
+});
