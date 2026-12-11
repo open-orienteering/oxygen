@@ -135,8 +135,8 @@ One list of maps as the only picker, one layout per map, templates as club page 
 
 | Id | Sub-slice | Status |
 |----|-----------|--------|
-| K-gate | The user's check on the club's instance | manual |
-| K18 | Nothing reads the legacy columns (own release) | blocked: K-gate |
+| K-gate | The user's check on the club's instance | done 2026-12-11 (the user's laptop trial; released in v0.12.0, flatten run on production) |
+| K18 | Nothing reads the legacy columns (own release) | ready (production preflight 2026-12-11: `legacy: 0`, `to_convert: 0`) |
 | K-drop | The drop release | blocked: K18 |
 
 ## Slice L — Field tasks: placed and collected controls (user 2026-12-11)
