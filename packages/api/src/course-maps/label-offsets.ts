@@ -17,8 +17,8 @@ export interface OffsetControl {
 }
 
 /** The event's controls (not removed) by public id as text; when two share one, the control with a code, then the first by seq. */
-function byPublicId(controls: readonly OffsetControl[]): Map<string, OffsetControl> {
-  const out = new Map<string, OffsetControl>();
+export function byPublicId<C extends OffsetControl>(controls: readonly C[]): Map<string, C> {
+  const out = new Map<string, C>();
   const coded = (c: OffsetControl) => (firstCode(c.codes) ? 0 : 1);
   for (const c of [...controls].sort((a, b) => coded(a) - coded(b) || a.seq - b.seq)) {
     const key = String(publicControlId(c));

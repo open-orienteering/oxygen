@@ -554,8 +554,11 @@ Event-scoped tRPC routers:
   (`course-layout.md` §5–§6); `setterMaps { groups }` and `adoptToSetters {}`
   (the event's only, strict inputs: a call naming `courseId` is
   `BAD_REQUEST`, K11),
-  `moveToSetter { controlId, sheet }`, `recalculateSheet { sheet }`
-  (F10, `course-layout.md` §6, §8; the last two refuse an old setter map
+  `moveToSetter { controlId, sheet }`, `assignToSetters { moves:
+  [{ sheet, controls }] }` (K19a: any number of controls to any of the
+  event's setter maps, or to none with `sheet: null`, in one write;
+  strict), `recalculateSheet { sheet }`
+  (F10, `course-layout.md` §6, §8; the last three refuse an old setter map
   of one course, as every `courseMap` write does)
 - `courseMap` — list with validation (each row with its `class`, a
   setter sheet's `setter { index, controls }`, the

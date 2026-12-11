@@ -108,3 +108,74 @@ export function nearestGroupIndex(site: { x: number; y: number }, groups: Readon
   }
   return best < 0 ? 0 : best;
 }
+
+/** One setter map's group, as `assignControls` reads and answers it: `sheet` names the map, `controls` its members in stored order. */
+export interface SetterGroupOf<Sheet, Control> {
+  sheet: Sheet;
+  controls: readonly Control[];
+}
+
+/** Controls sent to one setter map; `sheet: null` is "in no setter map". */
+export interface SetterAssignment<Sheet, Control> {
+  sheet: Sheet | null;
+  controls: readonly Control[];
+}
+
+/** One control that changed maps: where it was (the first map that held it and is not its target; null for none) and where it went. */
+export interface MovedControl<Sheet, Control> {
+  control: Control;
+  from: Sheet | null;
+  to: Sheet | null;
+}
+
+export interface AssignedControls<Sheet, Control> {
+  /** Every group given, in the order given; `changed` when its members are not what they were. */
+  groups: Array<{ sheet: Sheet; controls: Control[]; changed: boolean }>;
+  /** The controls that changed maps, in the order named. A control already on its target, and only there, is not one. */
+  moved: Array<MovedControl<Sheet, Control>>;
+}
+
+/**
+ * Controls sent to setter maps (docs/course-layout.md §8 "Assign to setter maps"; K19a): each named control leaves
+ * every group that holds it and is appended to its target's, in the order named; the other members keep their
+ * order. Target null takes it out of every group. A control already on its target and on no other group changes
+ * nothing; one held by two groups (which no writer makes) is left on its target alone. A group may be emptied.
+ *
+ * The caller has checked the calls: every target is one of `groups`, and a control is named once.
+ */
+export function assignControls<Sheet, Control>(
+  groups: ReadonlyArray<SetterGroupOf<Sheet, Control>>,
+  moves: ReadonlyArray<SetterAssignment<Sheet, Control>>,
+): AssignedControls<Sheet, Control> {
+  const out = groups.map((g) => ({ sheet: g.sheet, controls: [...g.controls], changed: false }));
+  const moved: Array<MovedControl<Sheet, Control>> = [];
+  for (const move of moves) {
+    const target = move.sheet === null ? null : out.find((g) => g.sheet === move.sheet) ?? null;
+    for (const control of move.controls) {
+      const others = out.filter((g) => g !== target && g.controls.includes(control));
+      const there = target?.controls.includes(control) ?? false;
+      if (others.length === 0 && (there || target === null)) continue;
+      for (const g of others) {
+        g.controls = g.controls.filter((c) => c !== control);
+        g.changed = true;
+      }
+      if (target && !there) {
+        target.controls.push(control);
+        target.changed = true;
+      }
+      moved.push({ control, from: others[0]?.sheet ?? null, to: target?.sheet ?? null });
+    }
+  }
+  return { groups: out, moved };
+}
+
+/** The calls that take `moved` back: each control to the map it came from (null for none), grouped by that map in first-seen order. */
+export function inverseAssignments<Sheet, Control>(moved: ReadonlyArray<MovedControl<Sheet, Control>>): Array<{ sheet: Sheet | null; controls: Control[] }> {
+  const out: Array<{ sheet: Sheet | null; controls: Control[] }> = [];
+  for (const m of moved) {
+    const to = out.find((o) => o.sheet === m.from);
+    if (to) to.controls.push(m.control);
+    else out.push({ sheet: m.from, controls: [m.control] });
+  }
+  return out;
+}

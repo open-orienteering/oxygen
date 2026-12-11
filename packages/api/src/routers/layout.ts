@@ -12,9 +12,12 @@ import { z } from "zod";
 import {
   autoSheets,
   ensureAllControlsSheet,
+  MAX_ASSIGNED_CONTROLS,
   MAX_SETTER_GROUPS,
   adoptToSetters,
+  assignToSetters,
   type AdoptedSetters,
+  type AssignedToSetters,
   moveToSetter,
   recalculateSheet,
   setterMaps,
@@ -105,6 +108,36 @@ export const layoutRouter = router({
   adoptToSetters: coursesEditProcedure
     .input(z.object({}).strict())
     .mutation(({ ctx }): Promise<AdoptedSetters> => ctx.db.$transaction((tx) => adoptToSetters(tx, ctx.event.id), AUTO_SHEETS_TX)),
+
+  /**
+   * *Move here* (§8 "Assign to setter maps"; slice K, K19a): the controls named (public ids) leave the event's
+   * setter maps that hold them and join the map of their move; `sheet: null` is no setter map (what an undo
+   * needs for a control that was in none). One write for any number of controls and maps; windows stay. Strict,
+   * as `setterMaps`. A sheet named twice would make the order of the moves decide where a control ends, and a
+   * control named twice likewise: both are refused before anything is read.
+   */
+  assignToSetters: coursesEditProcedure
+    .input(
+      z
+        .object({
+          moves: z
+            .array(z.object({ sheet: z.number().int().positive().nullable(), controls: z.array(z.number().int().positive()).min(1).max(MAX_ASSIGNED_CONTROLS) }).strict())
+            .min(1)
+            // Every setter map there can be, and none.
+            .max(MAX_SETTER_GROUPS + 1),
+        })
+        .strict()
+        .superRefine((input, ctx) => {
+          const sheets = input.moves.map((m) => m.sheet);
+          if (new Set(sheets).size !== sheets.length) ctx.addIssue({ code: "custom", path: ["moves"], message: "A setter map is named once" });
+          const controls = input.moves.flatMap((m) => m.controls);
+          if (new Set(controls).size !== controls.length) ctx.addIssue({ code: "custom", path: ["moves"], message: "A control is named once" });
+        }),
+    )
+    .mutation(({ ctx, input }): Promise<AssignedToSetters> =>
+      // The generator's time: a mover waits for a Generate that holds the event's setter lock.
+      ctx.db.$transaction((tx) => assignToSetters(tx, ctx.event.id, input.moves), AUTO_SHEETS_TX),
+    ),
 
   /** *Move to next setter* (§8): the control (public id) leaves the event's setter map that holds it for `sheet`; windows stay. */
   moveToSetter: coursesEditProcedure

@@ -450,6 +450,12 @@ from; a club graphic another template draws must stay).
   prints where it is placed automatically, and *Move to next setter* or
   *Add to nearest setter map* on that image drops the stored places of
   the maps it rewrites.
+- Controls can be sent to setter maps in one call (K19a,
+  `layout.assignToSetters`; no migration, no new column, the print
+  job's version stays 11). `layout.moveToSetter` now refuses a setter
+  map whose stored group cannot be read (`PRECONDITION_FAILED`) where it
+  wrote an empty group over it, and takes a control that two setter maps
+  hold out of both.
 - The Courses page has *Load template…* again (K15a), in the copy-in
   model: one `layout.loadTemplate` onto the maps of all courses, the
   write Layout mode's *Use on all courses* sends. No migration, no new
