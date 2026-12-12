@@ -26,6 +26,7 @@ Finished rows live in one file per slice under [slices/](slices/) (moved there o
 | `review` | PR open against `main` |
 | `done <date>` | Merged; decision-log row written |
 | `manual` | Needs the user (corpus, staging, the club's instance) |
+| `blocked: user (<what>)` | Parked: planned, not started until the user says so |
 
 A row is `done` only when all of: spec section written or updated,
 "Pending in this chapter" trimmed, tests per AGENTS.md §4 matrix, a
@@ -147,6 +148,20 @@ Field mode marks controls placed and collected, by a tap or by the GPS while pla
 |----|-----------|--------|
 | L1–L5 | Marks table, task picker, outbox, GPS marks, Controls page | done (PR 339) |
 | L-field | The forest test | manual |
+
+## Slice M — Printable PDFs: file size and printer load (user 2026-12-12)
+
+A `maps.pdf` a club printer can take: images capped by their resolution on paper (Draft 300 / High 600 / Original) and encoded by content, a filter-mask clip path written once instead of hundreds of times, an option that flattens pages with transparency, and the size shown before the export. Planned only; parked until the user says go (after the race on 2026-12-13). Evidence, direction and open questions: `course-print.md` Pending "Printable PDFs". Rows, areas and order: [slices/slice-m.md](slices/slice-m.md).
+
+| Id | Sub-slice | Status |
+|----|-----------|--------|
+| M1 | A filter-mask region shared by consecutive masks is written once | blocked: user (after Lusseloppet 2026-12-13) |
+| M2 | Export quality and the resolution cap | blocked: user (after Lusseloppet 2026-12-13) |
+| M3 | Encoding by content (JPEG for photographic images, no `/SMask` when opaque) | blocked: user, M2 |
+| M4 | Flatten transparency | blocked: user, M3 |
+| M5 | The setting and the size on screen | blocked: user, M4 |
+| M6 | An opaque backdrop drawn first in Normal | deferred (user 2026-12-12) |
+| M-gate | The club printer prints a Lusseloppet-like sheet at High without stalling | manual |
 
 ## General — outside the map pipeline
 
