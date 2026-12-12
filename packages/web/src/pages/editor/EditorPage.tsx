@@ -38,6 +38,7 @@ import { clockTime, courseChangedElsewhere } from "../../lib/editor/presence";
 import { PresenceChips } from "./PresenceChips";
 import { useMediaQuery } from "../../hooks/useMediaQuery";
 import { useLocalStorage } from "../../hooks/useLocalStorage";
+import { onAppBack } from "../../lib/native-bridge";
 import { PLACEMENT_LOUPE_KEY } from "../../lib/editor/touch";
 import { transformVertices } from "../../lib/editor/transform-gestures";
 import { courseEntry, duplicateBody, pasteAt, pasteOnSite, pasteScope, readClipboard, refusal, writeClipboard, type Refusal } from "../../lib/editor/clipboard";
@@ -46,7 +47,7 @@ import { nearestSite, objectCentre, shownObject, shownObjects, attachPatch, cent
 import { useOnlineStatus } from "../../hooks/useOnlineStatus";
 import { useCapabilities } from "../../context/CapabilitiesContext";
 import { paperFrameOf } from "../../lib/vector-map";
-import { FIELD_TASK_KEY, bandCentreOffsetPx, fieldRows, fixToPaper, initialModeFor, nextForTask, taskCount, type Detent, type FieldTask } from "../../lib/editor/field";
+import { FIELD_SETTER_ONLY_KEY, FIELD_TASK_KEY, bandCentreOffsetPx, fieldRows, fixToPaper, initialModeFor, nextForTask, taskCount, type Detent, type FieldTask } from "../../lib/editor/field";
 import { unlockFieldAudio } from "../../lib/editor/field-feedback";
 import { useAutoMark } from "./useAutoMark";
 import { useWakeLock } from "../../hooks/useWakeLock";
@@ -70,7 +71,7 @@ import { EditorConflict, EditorWrites, UndoLost, UndoSkipped, type EditorClient,
 import { clearsNotice, createdControlElsewhere, writesRow, type EditorNotice } from "../../lib/editor/undo-guard";
 import { WriteGate, queuedEditAction, serialQueue } from "../../lib/editor/write-gate";
 import { instructionsOnCourse, type Instructions } from "../../lib/editor/instructions";
-import { areaTool, editorReducer, escapeHasWork, initialEditorState, type EditorMode, type EditorTool } from "../../lib/editor/state";
+import { areaTool, editorReducer, escapeHasWork, hasDismissable, initialEditorState, type EditorMode, type EditorTool } from "../../lib/editor/state";
 import {
   addAlternative, appendSite, canCreateGroup, createGroup, displayPath, insertSite, itemAtPath, moveToAlternative, moveVisit, removeAlternative, removeOneVisit, removeVisit,
   renameAlternative, setLegGaps, setLegProps, setLoop, setNumberHidden, setRole, DEFAULT_CORRIDOR, type GroupOrders, type KindOf, type LegPatch,
@@ -385,6 +386,17 @@ export function EditorPage() {
   const fieldSetters = useFieldSetters({ setterSeq, fix: paperFix, mapScale, marks: marksById });
   /** The list the toggles, the counts, the Next line and the GPS marks are about. */
   const scopeRows = fieldSetters.rows ?? fieldList;
+  // With a setter map picked, the map draws only its controls unless the setter asks for all (the user's ask,
+  // 2026-12-12; §9 "Setter map on the map"). Kept per browser.
+  const [setterOnly, setSetterOnly] = useLocalStorage<boolean>(FIELD_SETTER_ONLY_KEY, true);
+  // The selected control and controls in no setter map (CRS-002: one just placed, say) stay drawn too.
+  const setterOnlyIds = useMemo(() => {
+    const setter = fieldMode && setterOnly ? fieldSetters.picked?.setter : null;
+    if (!setter) return null;
+    const ids = new Set([...setter.controls, ...setter.unassigned]);
+    if (state.selectedControlId !== null) ids.add(state.selectedControlId);
+    return ids;
+  }, [fieldMode, setterOnly, fieldSetters.picked, state.selectedControlId]);
   // A locked phone gets no GPS in a browser: the screen stays on while placing or collecting (row L3). The app's
   // GPS goes on with the screen off, so the app needs no lock.
   const screen = useWakeLock(fieldMode && fieldTask !== "check" && !geo.native);
@@ -1882,7 +1894,9 @@ export function EditorPage() {
 
   const courseView = !canvasAll;
   /** The one course the layer highlights — and the only one it splices the provisional visit into. */
-  const highlightCourseName = courseView ? selectedCourse?.name : undefined;
+  // With a setter map picked and only its controls drawn (§9 "Setter map on the map"), the map is the setter
+  // sheet's view: codes, no course line (the user's pick, 2026-12-12).
+  const highlightCourseName = courseView && !setterOnlyIds ? selectedCourse?.name : undefined;
 
   const tool = state.tool;
   const toolBinding: EditorToolBinding | null = (() => {
@@ -2482,7 +2496,7 @@ export function EditorPage() {
     fix,
     bottomInsetPx: isMobile ? sheetPx : 0,
     fullBleed: isMobile,
-    ...(selectedCourse && courseView && state.view !== "all-variations" ? { onLegClick: handleLegClick } : {}),
+    ...(selectedCourse && courseView && state.view !== "all-variations" && !setterOnlyIds ? { onLegClick: handleLegClick } : {}),
     tool: shownBinding,
     placementLoupe,
     snap: snapIndex ? snap : null,
@@ -2555,6 +2569,31 @@ export function EditorPage() {
 
   const layoutKey = layoutMode.onKey;
   const mapKey = mapMode.onKey;
+  /**
+   * The Oxygen app's Back (docs/system/android-app.md "Back"; §9 "The selection"): Escape's step in Course and
+   * Field mode — the description dialog, crop mode, a drag in flight, a tool (through `exitTool`, so the chain and
+   * hover go too), then a phantom, an object or a control (`dismiss`, which never drops the course). True when it
+   * took something away; false lets the app go back.
+   */
+  const appBack = useRef<() => boolean>(() => false);
+  appBack.current = () => {
+    if (state.mode !== "course" && state.mode !== "field") return false;
+    if (descControlId !== null) { closeDescription(); return true; }
+    if (cropMode) { setCropModeId(null); return true; }
+    if (!hasDismissable(state)) return false;
+    setAreaOpen(false);
+    if (gesture.current?.kind === "bend" || gesture.current?.kind === "bend-grip") {
+      gesture.current = null;
+      redraw();
+    }
+    setLegDraft((d) => (d?.phase === "live" ? null : d));
+    setRadioSwapOffer(null);
+    if (state.tool.kind !== "select") exitTool();
+    else dispatch({ type: "dismiss" });
+    return true;
+  };
+  useEffect(() => onAppBack(() => appBack.current()), []);
+
   useEffect(() => {
     const onKey = (e: KeyboardEvent) => {
       if (descControlId !== null) return;
@@ -2989,7 +3028,7 @@ export function EditorPage() {
     <FieldSelection row={selectedFieldRow} pt={selectedFieldPt} mapScale={mapScale}
       onNudge={(to) => nudgeTo(selectedCoord.id, selectedFieldPt, to)}
       onToggle={(value) => toggleForTask(selectedCoord.id, value)} task={fieldTask}
-      canToggle={canReview} canMove />
+      canToggle={canReview} canMove onClose={() => dispatch({ type: "select", id: null })} />
   ) : null;
   const selectRow = (id: number) => {
     dispatch({ type: "select", id });
@@ -3000,6 +3039,7 @@ export function EditorPage() {
     <>
       <div className="px-2.5 py-1"><FixStatus accuracyM={fix?.accuracy ?? null} error={geo.error} watching={geo.watching} paused={geo.paused} screen={fieldTask === "check" ? null : geo.native ? (geo.watching ? "app" : null) : screen} weak={autoMark.weak} /></div>
       <FieldSection rows={fieldList} setters={fieldSetters} onPickSetter={setSetterSeq} task={fieldTask} onTask={marksOn ? pickFieldTask : null} next={fieldNext}
+        setterOnly={setterOnly} onSetterOnly={setSetterOnly}
         selectedControlId={state.selectedControlId} onSelectRow={selectRow}
         onToggle={toggleForTask} canToggle={canReview} hasCourse={!!(selectedCourse && structure)} />
     </>
@@ -3408,6 +3448,7 @@ export function EditorPage() {
           fillContainer
           fitToControls
           filterMode={(state.mode === "layout" ? layoutMode.courseOnly : state.hideOthers) && selectedCourse && courseView ? "course" : "all"}
+          onlyControlIds={setterOnlyIds}
           defaultShowDescriptions={!isMobile}
           descriptionsAllControls
           hideDescriptions={state.mode === "layout"}

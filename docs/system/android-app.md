@@ -86,6 +86,16 @@ of another version is dropped (`lib/native-bridge.ts`).
 - **Navigation:** pages of other sites open outside the app, except the
   sign-in pages. Plain http is allowed for venue boxes.
 
+## Back
+
+The phone's Back button asks the page first. The app leaves the page's
+fullscreen if one is open; otherwise it calls `window.oxygenBack()`
+(`evaluateJavascript`), which runs the page's handlers newest first
+(`onAppBack` in `lib/native-bridge.ts`). When one uses the press (the
+course editor clears a selection, a phantom or a tool, like Escape) the
+app does nothing more; otherwise it goes back in the WebView's history,
+and from the first page back to the instance picker.
+
 ## Open points
 
 - Whether the WebView keeps running JavaScript with the screen off on real

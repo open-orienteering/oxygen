@@ -74,7 +74,9 @@ export type EditorAction =
   | { type: "toggle-object"; id: number }
   | { type: "set-object-multi"; ids: number[] }
   | { type: "toggle-snapping" }
-  | { type: "toggle-aspect-lock" };
+  | { type: "toggle-aspect-lock" }
+  /** The app's Back (docs/system/android-app.md "Back"): one Escape step only while `hasDismissable` — never the course. */
+  | { type: "dismiss" };
 
 const SELECT: EditorTool = { kind: "select" };
 
@@ -87,6 +89,8 @@ export const areaTool = (kind: AreaKind): EditorTool => ({ kind: "area", poly: {
 
 export function editorReducer(state: EditorState, action: EditorAction): EditorState {
   switch (action.type) {
+    case "dismiss":
+      return hasDismissable(state) ? editorReducer(state, { type: "escape" }) : state;
     case "mode":
       // Course and Field (§9) keep the selection. Layout mode locks course edits (08 §5.4): the course stays
       // selected, a tool, a phantom and the selections of Course mode are dropped. Map mode (§13) locks them the same way.
@@ -179,6 +183,15 @@ function withObjectMulti(state: EditorState, ids: number[]): EditorState {
   const none = { multi: [], selectedControlId: null, phantom: null };
   if (ids.length <= 1) return { ...state, ...none, objectMulti: [], selectedObjectId: ids[0] ?? null };
   return { ...state, ...none, objectMulti: ids, selectedObjectId: null };
+}
+
+/**
+ * Something that Escape (or the app's Back, docs/system/android-app.md "Back") takes away before it would drop the
+ * course: a tool, a multi-selection, an object, a phantom, a selected control.
+ */
+export function hasDismissable(state: EditorState): boolean {
+  return state.tool.kind !== "select" || state.multi.length > 0 || state.objectMulti.length > 0 || state.selectedObjectId !== null
+    || state.phantom !== null || state.selectedControlId !== null;
 }
 
 function legacy(state: EditorState, action: CourseEditorAction): EditorState {

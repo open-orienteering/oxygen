@@ -47,3 +47,22 @@ describe("channelOver", () => {
     expect(handler).toBeNull();
   });
 });
+
+describe("onAppBack / runAppBack (the app's Back asks the page first)", () => {
+  it("the newest handler that uses the press stops it; none: false; unregistered handlers are gone", async () => {
+    const { onAppBack, runAppBack } = await import("../native-bridge");
+    const calls: string[] = [];
+    const offA = onAppBack(() => { calls.push("a"); return true; });
+    const offB = onAppBack(() => { calls.push("b"); return false; });
+    expect(runAppBack()).toBe(true);
+    expect(calls).toEqual(["b", "a"]);
+    offA();
+    calls.length = 0;
+    expect(runAppBack()).toBe(false);
+    expect(calls).toEqual(["b"]);
+    offB();
+    const offC = onAppBack(() => { throw new Error("broken"); });
+    expect(runAppBack()).toBe(false);
+    offC();
+  });
+});
