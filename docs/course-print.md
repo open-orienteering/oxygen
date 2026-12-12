@@ -761,7 +761,8 @@ UI), no base map and no template.
   the map page's (§6.2): rows and header from `resolveMapLayout` — the
   function every sheet resolves through (§5) — on a stand-in A4
   template, so start, controls, special rows, the finish and its
-  measured length (with a base map; else the instructions' length only)
+  measured length (with a base map; else the instructions' length only;
+  never measured on a free-order course, which has no last control)
   are the sheet's by construction. The header names the class
   (`classes=`, as a class prints its map, `course-layout.md` §6) or every
   class of the course (`courses=`). A class without a course is skipped.

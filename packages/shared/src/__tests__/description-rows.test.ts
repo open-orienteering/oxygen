@@ -167,6 +167,28 @@ describe("buildDescriptionSheet", () => {
     expect(none.rows.at(-1)?.lengthM).toBeUndefined();
   });
 
+  it("free order prints no measured finish length (no last control), but keeps an explicit one", () => {
+    const base = {
+      eventName: "E",
+      classNames: [],
+      courseName: "D",
+      lengthM: 1000,
+      climbM: 0,
+      controls: [{ id: 31, code: "31" }, { id: 32, code: "32" }],
+      orderMode: "free_order" as const,
+    };
+    const measured = buildDescriptionSheet({ ...base, finishLengthM: 852 });
+    expect(measured.rows.at(-1)).toMatchObject({ kind: "finish" });
+    expect(measured.rows.at(-1)?.lengthM).toBeUndefined();
+
+    const explicit = buildDescriptionSheet({
+      ...base,
+      finishLengthM: 852,
+      instructions: { finish: { kind: "14.1", lengthM: 150 } },
+    });
+    expect(explicit.rows.at(-1)).toMatchObject({ symbolKey: "14.1", lengthM: 150 });
+  });
+
   it("draws thick rules under start, after every third control, around specials and above finish", () => {
     const sheet = buildDescriptionSheet({
       eventName: "E",

@@ -108,7 +108,8 @@ export interface BuildDescriptionSheetInput {
   /**
    * Measured last-control → finish distance in metres (from the map
    * geometry). Used for the finish row when the course instructions do
-   * not carry an explicit `finish.lengthM`.
+   * not carry an explicit `finish.lengthM`. Ignored on a free-order
+   * course, which has no last control.
    */
   finishLengthM?: number | null;
   /**
@@ -267,7 +268,11 @@ export function buildDescriptionSheet(
   });
 
   const finish = input.instructions?.finish ?? { kind: "14.3" };
+  // Free order has no last control: the measured distance runs from
+  // whichever control happens to be listed last, so it means nothing.
+  // A length the setter typed (`finish.lengthM`) still prints.
   const measured =
+    !freeOrder &&
     input.finishLengthM != null &&
     Number.isFinite(input.finishLengthM) &&
     input.finishLengthM > 0
