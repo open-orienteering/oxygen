@@ -36,7 +36,7 @@
     "pnpm": ">=10"
   },
   "devDependencies": {
-    "@playwright/test": "^1.65.1",
+    "@playwright/test": "^1.65.2",
     "@prisma/adapter-pg": "^7.10.1",
     "@types/pngjs": "^6.0.5",
     "@types/semver": "^7.8.0",
@@ -46,7 +46,7 @@
     "yaml": "^2.9.1"
   },
   "dependencies": {
-    "i18next": "^27.2.10",
+    "i18next": "^27.2.11",
     "qrcode.react": "^4.2.0",
     "react-i18next": "^18.0.3",
     "svg-control-descriptions": "^2.1.0"
