@@ -2143,9 +2143,26 @@ the selection and the undo history (`editorReducer`'s `mode`).
     or Collect picked the page holds a **screen wake lock**
     (`lib/wake-lock.ts`, `useWakeLock`; "· screen kept on", `data-screen`),
     asked for again when the page is shown (the browser drops it when
-    hidden or on low battery). A web page gets no GPS in the background;
-    a native wrapper with background location is a later step
-    (`decisions/slice-l.md`).
+    hidden or on low battery). A web page gets no GPS in the background.
+  - **In the Oxygen app** (the Android wrapper,
+    [system/android-app.md](system/android-app.md); the user's pick of
+    2026-12-12: the app's GPS only while placing or collecting). When the
+    page finds the app's bridge (`lib/native-bridge.ts`,
+    `window.oxygenNative`), Place and Collect take the fixes from the app's
+    foreground GPS service (`lib/native-geo-watch.ts`), which goes on with
+    the screen off; Check keeps the page's own watch. The app's watch never
+    pauses when the page is hidden and needs no secure origin; it passes on
+    **every fix in order**: the app numbers its fixes, a fix that skips a
+    number is held back while the missing ones are asked for
+    (`gps.drain`; no answer in 3 s: the held ones go on without them), and
+    the page asks for anything newer when it is shown again. Auto-marking
+    (`useAutoMark`, `lib/editor/auto-batch.ts`) runs on every fix since its last step (`takeFixes`),
+    not only the newest rendered one; the app's fixes are judged at their
+    own time (no age rule) and a mark carries the time of the fix that
+    made it. No screen wake lock is held in the app; the fix line says
+    "· GPS on with the screen off" (`data-screen="app"`). The buzz and beep
+    are the app's (`signal.mark`), since the page's vibration and audio do
+    not run with the screen off.
   - **Controls page** (row L5): a column *Placed* (`control-field-state`,
     `data-state` `out` / `collected` / empty; collected wins) and the
     filter `placed:yes` (placed, not collected: still in the forest),
@@ -3813,6 +3830,9 @@ whose poll ran meanwhile simply does not conflict (decision log, D10).
 | integration | `backup-restore-roundtrip.test.ts` | `control_field_marks` in the per-event backup |
 | unit (web) | `lib/editor/__tests__/field.test.ts` (tasks), `auto-mark.test.ts` | §9 "Field tasks", "GPS marks" (L2a, L4): `markedFor`, `taskCount`, `nextForTask`; the accuracy, age, radius, speed, three-fixes-over-5 s, hysteresis, two-candidates, start / finish, done and re-arm rules |
 | unit (web) | `lib/__tests__/geo-watch.test.ts`, `wake-lock.test.ts` | §9 "The GPS while placing or collecting" (L3): restart after a timeout or a lost position, a denial ends it, paused while hidden, older fixes ignored; the wake lock asked again when shown, released when off |
+| unit (web) | `lib/__tests__/native-bridge.test.ts`, `native-geo-watch.test.ts`, `geo-watch.test.ts` "hands every fix to onFix" | §9 "In the Oxygen app": the protocol's messages and version, every fix in order, a gap held and drained (a second gap once more), no answer goes on, another drain's answer not taken, a restarted count, no pause while hidden, a drain when shown, a denial ends it, the app stopping ends it and clears the fix |
+| unit (web) | `lib/editor/__tests__/auto-batch.test.ts` | §9 "In the Oxygen app": the app's fixes judged at their own time, the page's at now and skipped while hidden, a control marked earlier in the batch done for the later fixes, the mark dated by its fix |
+| E2E | `e2e/field-mode.spec.ts` "in the Oxygen app: placing takes the app's GPS…" (fake bridge) | §9 "In the Oxygen app": Check stays on the page's GPS, Place starts the app's, a hidden page marks a control from the app's fixes with a gap filled by a drain, at the fix's own time, the app's buzz, Check stops the app's GPS |
 | unit (web) | `lib/__tests__/control-outbox.test.ts` (marks) | §9 "Offline", field marks (L2b): queued per control and mark, the newest kept with its op id, the overlay, the drain's `setFieldMark`, an unknown kind left pending |
 | E2E | `e2e/field-mode.spec.ts` "Field tasks: Place and Collect" (`chromium`, desktop) | §9 "Field tasks" (L2a–L4): the task picker, a tap marks and undo un-marks, the KPI and Next; a faked GPS standing at a control marks it once, undo leaves it un-marked; a setter map's list counts its controls ("Setter 1 · k/n placed") and a refused tap is taken back; offline marks wait and are sent |
 | unit (web), E2E | `lib/structured-search/__tests__/new-anchors.test.ts` "placed"; `e2e/controls.spec.ts` "shows what is placed…" | §9 "Controls page" (L5): the column, the `placed:` filter, *Programmed* |
@@ -3831,9 +3851,9 @@ whose poll ran meanwhile simply does not conflict (decision log, D10).
   are first guesses until the forest test (row L-field); the map draws no
   per-state marker for placed or collected controls (the list and the
   Controls page show them); the check-off still lives on `controls`
-  (`control.check`, a race write) and not in the marks table; GPS in the
-  background needs a native app (a web page gets none while the screen
-  is off). None of these is planned yet.
+  (`control.check`, a race write) and not in the marks table. None of these is planned yet. GPS in
+  the background runs in the Oxygen app (§9 "In the Oxygen app"); the
+  app's own open points are in [system/android-app.md](system/android-app.md).
 
 - **A fitted view follows the canvas in every mode** (K3,
   `course-layout.md` §1 "A fitted page follows the canvas"): a view

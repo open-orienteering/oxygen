@@ -1,0 +1,49 @@
+/**
+ * The Oxygen app's bridge (docs/system/android-app.md; `lib/native-bridge.ts`): messages are JSON with the
+ * protocol version; anything else is dropped.
+ */
+import { describe, expect, it } from "vitest";
+import { NATIVE_PROTOCOL, channelOver, parseFromApp, type InjectedObject } from "../native-bridge";
+
+const fix = { seq: 3, lat: 59.3, lng: 18.1, accuracy: 6, timestamp: 1_000, speed: 0.4 };
+
+describe("parseFromApp", () => {
+  it("reads a fix, a drain answer, an error and a state", () => {
+    expect(parseFromApp(JSON.stringify({ v: NATIVE_PROTOCOL, type: "gps.fix", fix }))).toEqual({ type: "gps.fix", fix });
+    expect(parseFromApp(JSON.stringify({ v: 1, type: "gps.fixes", after: 2, fixes: [fix, { bad: true }] }))).toEqual({ type: "gps.fixes", after: 2, fixes: [fix] });
+    expect(parseFromApp(JSON.stringify({ v: 1, type: "gps.error", error: "denied" }))).toEqual({ type: "gps.error", error: "denied" });
+    expect(parseFromApp(JSON.stringify({ v: 1, type: "gps.state", running: false }))).toEqual({ type: "gps.state", running: false });
+  });
+  it("a missing speed is null", () => {
+    expect(parseFromApp({ v: 1, type: "gps.fix", fix: { ...fix, speed: undefined } })).toEqual({ type: "gps.fix", fix: { ...fix, speed: null } });
+  });
+  it("drops another version, bad JSON, unknown types and bad fixes", () => {
+    expect(parseFromApp(JSON.stringify({ v: 2, type: "gps.fix", fix }))).toBeNull();
+    expect(parseFromApp("{nope")).toBeNull();
+    expect(parseFromApp(JSON.stringify({ v: 1, type: "gps.other" }))).toBeNull();
+    expect(parseFromApp(JSON.stringify({ v: 1, type: "gps.fix", fix: { ...fix, lat: "x" } }))).toBeNull();
+    expect(parseFromApp(JSON.stringify({ v: 1, type: "gps.error", error: "boom" }))).toBeNull();
+  });
+});
+
+describe("channelOver", () => {
+  it("posts JSON with the version and passes on parsed messages until unsubscribed", () => {
+    const posted: string[] = [];
+    let handler: ((e: { data: unknown }) => void) | null = null;
+    const obj: InjectedObject = {
+      postMessage: (d) => posted.push(d),
+      addEventListener: (_t, f) => { handler = f; },
+      removeEventListener: (_t, f) => { if (handler === f) handler = null; },
+    };
+    const ch = channelOver(obj);
+    ch.post({ type: "gps.drain", after: 4 });
+    expect(JSON.parse(posted[0])).toEqual({ v: 1, type: "gps.drain", after: 4 });
+    const got: unknown[] = [];
+    const off = ch.subscribe((m) => got.push(m));
+    handler!({ data: JSON.stringify({ v: 1, type: "gps.fix", fix }) });
+    handler!({ data: "junk" });
+    expect(got).toEqual([{ type: "gps.fix", fix }]);
+    off();
+    expect(handler).toBeNull();
+  });
+});

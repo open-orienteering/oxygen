@@ -1,0 +1,107 @@
+/**
+ * The Oxygen Android app's bridge (docs/system/android-app.md). The app is a WebView around any Oxygen instance;
+ * it injects `window.oxygenNative` (Android's `WebViewCompat.addWebMessageListener`, allowed only for the instance
+ * the user picked) so Field mode can run the GPS in a native foreground service that keeps going with the screen
+ * off. Messages are JSON strings in both directions, each with the protocol version `v`.
+ *
+ * In a browser there is no `window.oxygenNative` and nothing here does anything.
+ */
+
+export const NATIVE_PROTOCOL = 1;
+
+/** A fix from the app's GPS service; `seq` counts up by one per fix since the service started. */
+export interface NativeFix {
+  seq: number;
+  lat: number;
+  lng: number;
+  accuracy: number;
+  /** When the device took the fix (ms since the epoch). */
+  timestamp: number;
+  speed: number | null;
+}
+
+/** Page → app. */
+export type ToApp =
+  | { type: "gps.start" }
+  | { type: "gps.stop" }
+  /** Send again every buffered fix with `seq` greater than `after`. */
+  | { type: "gps.drain"; after: number }
+  /** A GPS mark was made: buzz and beep (the page's own vibration and audio do not run with the screen off). */
+  | { type: "signal.mark" };
+
+/** App → page. */
+export type FromApp =
+  | { type: "gps.fix"; fix: NativeFix }
+  /** The answer to `gps.drain`: the buffered fixes after `after`, oldest first (may be empty). */
+  | { type: "gps.fixes"; after: number; fixes: NativeFix[] }
+  /** `denied`: no location permission (the watch ends); `unavailable`: no fix for now (it goes on). */
+  | { type: "gps.error"; error: "denied" | "unavailable" }
+  /** The service stopped on its own (the notification's Stop, or the system). */
+  | { type: "gps.state"; running: boolean };
+
+export interface NativeChannel {
+  post(msg: ToApp): void;
+  /** Every well-formed message of this protocol version; returns the unsubscribe. */
+  subscribe(fn: (msg: FromApp) => void): () => void;
+}
+
+/** What Android injects: a `postMessage(string)` and message events whose `data` is the app's string. */
+export interface InjectedObject {
+  postMessage(data: string): void;
+  addEventListener(type: "message", fn: (e: { data: unknown }) => void): void;
+  removeEventListener(type: "message", fn: (e: { data: unknown }) => void): void;
+}
+
+const num = (v: unknown): v is number => typeof v === "number" && Number.isFinite(v);
+
+function parseFix(v: unknown): NativeFix | null {
+  if (!v || typeof v !== "object") return null;
+  const f = v as Record<string, unknown>;
+  if (!num(f.seq) || !num(f.lat) || !num(f.lng) || !num(f.accuracy) || !num(f.timestamp)) return null;
+  return { seq: f.seq, lat: f.lat, lng: f.lng, accuracy: f.accuracy, timestamp: f.timestamp, speed: num(f.speed) ? f.speed : null };
+}
+
+/** One message from the app, or null when it is not one this page understands (another version, bad JSON). */
+export function parseFromApp(data: unknown): FromApp | null {
+  let m: unknown;
+  try { m = typeof data === "string" ? JSON.parse(data) : data; } catch { return null; }
+  if (!m || typeof m !== "object") return null;
+  const o = m as Record<string, unknown>;
+  if (o.v !== NATIVE_PROTOCOL) return null;
+  switch (o.type) {
+    case "gps.fix": { const fix = parseFix(o.fix); return fix ? { type: "gps.fix", fix } : null; }
+    case "gps.fixes": {
+      if (!num(o.after) || !Array.isArray(o.fixes)) return null;
+      const fixes = o.fixes.map(parseFix).filter((f): f is NativeFix => f !== null);
+      return { type: "gps.fixes", after: o.after, fixes };
+    }
+    case "gps.error": return o.error === "denied" || o.error === "unavailable" ? { type: "gps.error", error: o.error } : null;
+    case "gps.state": return typeof o.running === "boolean" ? { type: "gps.state", running: o.running } : null;
+    default: return null;
+  }
+}
+
+/** The channel over an injected object. */
+export function channelOver(obj: InjectedObject): NativeChannel {
+  return {
+    post: (msg) => obj.postMessage(JSON.stringify({ v: NATIVE_PROTOCOL, ...msg })),
+    subscribe(fn) {
+      const h = (e: { data: unknown }) => { const m = parseFromApp(e.data); if (m) fn(m); };
+      obj.addEventListener("message", h);
+      return () => obj.removeEventListener("message", h);
+    },
+  };
+}
+
+/** The app's channel when this page runs inside the Oxygen app, else null. */
+export function nativeChannel(): NativeChannel | null {
+  if (typeof window === "undefined") return null;
+  const obj = (window as unknown as { oxygenNative?: InjectedObject }).oxygenNative;
+  if (!obj || typeof obj.postMessage !== "function" || typeof obj.addEventListener !== "function") return null;
+  return channelOver(obj);
+}
+
+/** Inside the Oxygen app (the bridge is there). */
+export function inNativeApp(): boolean {
+  return nativeChannel() !== null;
+}

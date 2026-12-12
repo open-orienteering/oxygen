@@ -35,8 +35,9 @@ export function FixStatus({ accuracyM, error, watching, paused = false, screen =
   watching: boolean;
   /** The page was hidden (screen off): no fix since it came back (row L3). */
   paused?: boolean;
-  /** The screen wake lock while placing or collecting (row L3); null when not asked for. */
-  screen?: WakeLockState | null;
+  /** The screen wake lock while placing or collecting (row L3); null when not asked for; `app`: the Oxygen app's
+   *  GPS, which goes on with the screen off (docs/system/android-app.md). */
+  screen?: WakeLockState | "app" | null;
   /** Placing or collecting: the fix is too poor for a GPS mark (row L4). */
   weak?: boolean;
 }) {
@@ -52,7 +53,7 @@ export function FixStatus({ accuracyM, error, watching, paused = false, screen =
   const state = paused ? "paused" : accuracyM !== null && error !== "denied" ? "fix" : error === "denied" ? "denied" : error ? "unavailable" : watching ? "waiting" : "off";
   return (
     <span data-testid="editor-field-fix" data-state={state} data-screen={screen ?? ""} data-auto={weak ? "weak" : ""} className={weak ? "text-amber-700" : "text-slate-500"}>
-      {text}{screen === "on" && <> · {t("fieldScreenOn")}</>}
+      {text}{screen === "on" && <> · {t("fieldScreenOn")}</>}{screen === "app" && <> · {t("fieldAppGps")}</>}
     </span>
   );
 }
