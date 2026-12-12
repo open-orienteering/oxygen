@@ -212,3 +212,4 @@ Every release follows the shared steps in [runbook.md](runbook.md). Each vector-
 | [v0.11.0.md](v0.11.0.md) | Mapterhorn height data (PR #295), control names on setter maps (PR #297), map-exchange part sheets (PR #301), editor fixes | v0.11.0 |
 | [v0.12.0.md](v0.12.0.md) | Every map has its own layout (slice K, PRs #299–#338, with the `layout-flatten` step), placed and collected controls in Field mode (PR #339), event date (PR #333) | v0.12.0 |
 | [v0.13.0.md](v0.13.0.md) | Field mode GPS from the Oxygen Android app (PR #344), Field mode selection and setter-map fixes (PR #345), dependency patch (PR #343) | v0.13.0 |
+| [v0.13.1.md](v0.13.1.md) | Field mode names the control at hand, My location survives screen-off, the Android app's GPS notification and stop rules (PR #348) | v0.13.1 |
