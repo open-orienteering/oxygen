@@ -2115,7 +2115,8 @@ the selection and the undo history (`editorReducer`'s `mode`).
     it large, its code (`editor-field-here-code`) and distance
     (`editor-field-here-distance`, "4 m"), and whether it is done for the
     task ("Placed ✓" in green, `data-done="true"`; else amber "Hold still…"
-    while placing or collecting, "Not checked" while checking), also when it
+    while placing or collecting, "GPS too weak to mark" when the fix is too
+    poor for a GPS mark, "Not checked" while checking), also when it
     was marked already. "At" is the nearest control of the list in scope
     within the GPS mark's radius `R = clamp(accuracy, 10, 20)` m, kept until
     the fix is more than `R + 10` m from it (`hereFor` in

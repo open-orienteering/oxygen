@@ -515,6 +515,7 @@
   "fieldHereTodo_check": "Not checked",
   "fieldHereTodo_out": "Hold still…",
   "fieldHereTodo_collected": "Hold still…",
+  "fieldHereWeak": "GPS too weak to mark",
   "fieldNoteHere": "At {{code}} · {{m}} m · {{state}}",
   "fieldFixPaused": "GPS paused while the screen was off",
   "fieldAutoWeak": "GPS too weak to mark (±{{m}} m)",

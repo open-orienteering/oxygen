@@ -64,7 +64,7 @@ const ROW = "min-h-11 w-full flex items-center gap-2 px-2.5 text-left";
  * The control the setter stands at (§9 "At a control", `hereFor`): its code large, the distance, and whether it is
  * done for the task, even when it was marked already; gone again when the setter walks out of its circle.
  */
-export function FieldHere({ row, task }: { row: FieldRow; task: FieldTask }) {
+export function FieldHere({ row, task, weak = false }: { row: FieldRow; task: FieldTask; /** The fix is too poor for a GPS mark. */ weak?: boolean }) {
   const { t } = useTranslation("editor");
   const done = markedFor(row, task);
   return (
@@ -72,7 +72,7 @@ export function FieldHere({ row, task }: { row: FieldRow; task: FieldTask }) {
       className={`px-3 py-1.5 rounded-lg flex items-center gap-3 tabular-nums ${done ? "bg-emerald-50 text-emerald-800 border border-emerald-200" : "bg-amber-50 text-amber-900 border border-amber-200"}`}>
       <span className="text-2xl font-bold leading-none" data-testid="editor-field-here-code">{row.code}</span>
       <span className="text-lg font-semibold" data-testid="editor-field-here-distance">{t("fieldHereM", { m: row.distanceM ?? 0 })}</span>
-      <span className="ml-auto text-sm font-medium text-right">{t(done ? `fieldHereDone_${task}` : `fieldHereTodo_${task}`)}</span>
+      <span className="ml-auto text-sm font-medium text-right">{t(done ? `fieldHereDone_${task}` : weak && task !== "check" ? "fieldHereWeak" : `fieldHereTodo_${task}`)}</span>
     </div>
   );
 }

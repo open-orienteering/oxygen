@@ -87,7 +87,10 @@ of another version is dropped (`lib/native-bridge.ts`).
   (the first test's `gps` channel was low importance, which Samsung keeps
   out of the status bar and the lock screen; it is deleted). Its text is the
   page's `gps.note` followed by the time the app got it ("Next 54 · 38 m ·
-  120° · 13:02:05"): a time that stops moving says the page has stopped. With
+  120° · 13:02:05"), and below it the GPS's own line, the time of its last
+  fix and its accuracy ("GPS 13:02:07 · ±4 m", refreshed at most every
+  5 s): the GPS time moving while the page's time stands still says the page
+  has stopped. With
   notifications turned off, starting the GPS says so in a toast.
 - **WebView:** never paused (`onPause` / `pauseTimers` not called while the
   service runs) and its renderer kept at important priority, so posted

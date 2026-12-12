@@ -3066,7 +3066,7 @@ export function EditorPage() {
     <>
       <div className="px-2.5 py-1"><FixStatus accuracyM={fix?.accuracy ?? null} error={geo.error} watching={geo.watching} paused={geo.paused} screen={fieldTask === "check" ? null : geo.native ? (geo.watching ? "app" : null) : screen} weak={autoMark.weak} /></div>
       {/* On a phone the sheet's top part (always shown) names it instead. */}
-      {!isMobile && fieldHere && <div className="px-2.5 py-1"><FieldHere row={fieldHere} task={fieldTask} /></div>}
+      {!isMobile && fieldHere && <div className="px-2.5 py-1"><FieldHere row={fieldHere} task={fieldTask} weak={autoMark.weak} /></div>}
       <FieldSection rows={fieldList} setters={fieldSetters} onPickSetter={setSetterSeq} task={fieldTask} onTask={marksOn ? pickFieldTask : null} next={fieldNext} hideNextOf={fieldHere?.id ?? null}
         setterOnly={setterOnly} onSetterOnly={setSetterOnly}
         selectedControlId={state.selectedControlId} onSelectRow={selectRow}
@@ -3338,7 +3338,7 @@ export function EditorPage() {
           <StatusBar status={status} save={save} />
           {fieldKpi && <span data-testid="editor-field-kpi" className="shrink-0 text-emerald-700">{fieldKpi}</span>}
         </div>
-        {fieldHere && <FieldHere row={fieldHere} task={fieldTask} />}
+        {fieldHere && <FieldHere row={fieldHere} task={fieldTask} weak={autoMark.weak} />}
         {selectionName && !fieldHere && <div data-testid="editor-sheet-selection" className="truncate text-slate-700 font-medium">{selectionName}</div>}
         {!toolActive && (contextActions.length > 0 || suggestions.length > 0) && actions}
       </div>

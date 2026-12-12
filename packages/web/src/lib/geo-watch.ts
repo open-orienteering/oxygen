@@ -2,8 +2,8 @@
  * The GPS watch behind `useGeolocationWatch`, without React (docs/course-editor.md §9 "Field tasks", row L3), so
  * its rules are unit-tested with a fake `navigator.geolocation` and document.
  *
- * - **Plain** (the viewer's locate button): any error ends the watch, as it always did.
- * - **Resilient** (Field mode): a timeout or a lost position does not end the watch: it starts again after
+ * - **Plain**: any error ends the watch, as it always did.
+ * - **Resilient** (Field mode, the viewer's My location button): a timeout or a lost position does not end the watch: it starts again after
  *   `WATCH_RESTART_MS`. While the page is hidden (screen locked, another app) the browser delivers nothing: the
  *   watch reports `paused` from then until a fix taken after that moment arrives, and is started afresh when the
  *   page is shown again. A denial ends it.

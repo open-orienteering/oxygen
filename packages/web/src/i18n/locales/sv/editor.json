@@ -515,6 +515,7 @@
   "fieldHereTodo_check": "Inte kollad",
   "fieldHereTodo_out": "Stå still…",
   "fieldHereTodo_collected": "Stå still…",
+  "fieldHereWeak": "För svag GPS för att markera",
   "fieldNoteHere": "Vid {{code}} · {{m}} m · {{state}}",
   "fieldFixPaused": "GPS pausad medan skärmen var av",
   "fieldAutoWeak": "För svag GPS för att markera (±{{m}} m)",
