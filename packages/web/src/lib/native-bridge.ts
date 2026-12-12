@@ -27,7 +27,10 @@ export type ToApp =
   /** Send again every buffered fix with `seq` greater than `after`. */
   | { type: "gps.drain"; after: number }
   /** A GPS mark was made: buzz and beep (the page's own vibration and audio do not run with the screen off). */
-  | { type: "signal.mark" };
+  | { type: "signal.mark" }
+  /** One line for the app's GPS notification (the control at hand or the next one, its distance); the app adds the
+   *  time it came, so a stale time on the lock screen says the page stopped (app 0.1.3; older apps ignore it). */
+  | { type: "gps.note"; text: string };
 
 /** App → page. */
 export type FromApp =

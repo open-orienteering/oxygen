@@ -115,6 +115,8 @@ import { setterBadgeRadiusPx } from "../lib/editor/setter-maps";
 
 /** Persisted compass state: "1"/absent = rotation locked (north up). */
 const ROTATION_LOCK_STORAGE_KEY = "oxygen.map.rotationLock";
+/** The GPS button's mode, kept for the tab (sessionStorage): on again after a reload. */
+const LOCATE_SESSION_KEY = "oxygen.map.locate";
 
 /** A GPS track's stroke, in 2D (SVG) and on the terrain (§5.4 "3D mode" "Tracks on the terrain"). */
 const GPS_ROUTE_WIDTH_PX = 4.5;
@@ -709,7 +711,19 @@ export function MapViewer({
   const [locateMode, setLocateMode] = useState<LocateMode>("off");
   const locateModeRef = useRef<LocateMode>("off");
   locateModeRef.current = locateMode;
-  const geo = useGeolocationWatch();
+  // Resilient (lib/geo-watch.ts): a timeout or the screen going off does not end it; it starts afresh when the page is
+  // shown again, so the position comes back on its own after the screen was off.
+  const geo = useGeolocationWatch({ resilient: true });
+  // Kept for the tab (docs/map-viewer.md "My location"): a reload, or the Oxygen app bringing the page back,
+  // keeps the GPS on.
+  useEffect(() => {
+    let saved: string | null = null;
+    try { saved = sessionStorage.getItem(LOCATE_SESSION_KEY); } catch { /* no storage */ }
+    if (saved === "located" || saved === "following") { setLocateMode(saved); geo.start(); }
+  }, []); // eslint-disable-line react-hooks/exhaustive-deps -- once, on mount
+  useEffect(() => {
+    try { sessionStorage.setItem(LOCATE_SESSION_KEY, locateMode); } catch { /* no storage */ }
+  }, [locateMode]);
   const [locateErrorFlash, setLocateErrorFlash] = useState<string | null>(null);
   const breakLocateFollow = useCallback(() => {
     setLocateMode((mode) => nextLocateMode(mode, "userGesture"));
@@ -726,10 +740,12 @@ export function MapViewer({
     );
   }, [locateMode, geo.position]);
 
-  // Surface geolocation errors and drop back to off.
+  // Surface geolocation errors. Only an end (denied, no GPS here) drops back to off; a timeout or a lost position
+  // is waited out (the watch starts again by itself).
   useEffect(() => {
     if (!geo.error) return;
-    setLocateMode("off");
+    if (geo.error !== "timeout" && geo.error !== "unavailable") setLocateMode("off");
+    else if (document.visibilityState === "hidden") return; // the screen is off: nobody to tell
     const key =
       geo.error === "denied"
         ? "locateErrorDenied"

@@ -38,7 +38,7 @@ import { clockTime, courseChangedElsewhere } from "../../lib/editor/presence";
 import { PresenceChips } from "./PresenceChips";
 import { useMediaQuery } from "../../hooks/useMediaQuery";
 import { useLocalStorage } from "../../hooks/useLocalStorage";
-import { onAppBack } from "../../lib/native-bridge";
+import { nativeChannel, onAppBack } from "../../lib/native-bridge";
 import { PLACEMENT_LOUPE_KEY } from "../../lib/editor/touch";
 import { transformVertices } from "../../lib/editor/transform-gestures";
 import { courseEntry, duplicateBody, pasteAt, pasteOnSite, pasteScope, readClipboard, refusal, writeClipboard, type Refusal } from "../../lib/editor/clipboard";
@@ -47,7 +47,7 @@ import { nearestSite, objectCentre, shownObject, shownObjects, attachPatch, cent
 import { useOnlineStatus } from "../../hooks/useOnlineStatus";
 import { useCapabilities } from "../../context/CapabilitiesContext";
 import { paperFrameOf } from "../../lib/vector-map";
-import { FIELD_SETTER_ONLY_KEY, FIELD_TASK_KEY, bandCentreOffsetPx, fieldRows, fixToPaper, initialModeFor, nextForTask, taskCount, type Detent, type FieldTask } from "../../lib/editor/field";
+import { FIELD_SETTER_ONLY_KEY, FIELD_TASK_KEY, bandCentreOffsetPx, fieldRows, fixToPaper, hereFor, initialModeFor, markedFor, nextForTask, taskCount, type Detent, type FieldRow, type FieldTask } from "../../lib/editor/field";
 import { unlockFieldAudio } from "../../lib/editor/field-feedback";
 import { useAutoMark } from "./useAutoMark";
 import { useWakeLock } from "../../hooks/useWakeLock";
@@ -110,7 +110,7 @@ import { ProfileMini, ProfilePanel } from "./ProfilePanel";
 import { createHoverDotStore } from "../../lib/editor/hover-dot";
 import type { EditorCheck } from "../../lib/editor/checks";
 import { CourseSection, MultiSection, SelectionSection } from "./modes/CourseMode";
-import { AddMenu, FieldQueueNotice, FieldSection, FieldSelection, FieldTopBar, FixStatus, OverflowMenu, type AddChoice } from "./modes/FieldMode";
+import { AddMenu, FieldHere, FieldQueueNotice, FieldSection, FieldSelection, FieldTopBar, FixStatus, OverflowMenu, type AddChoice } from "./modes/FieldMode";
 import { useFieldSetters } from "./useFieldSetters";
 import { MARKS_POLL_MS } from "./useFieldOutbox";
 import { useFieldFix } from "./useFieldFix";
@@ -1235,6 +1235,33 @@ export function EditorPage() {
   }, [fieldMode, fieldTask]);
   // GPS marks while placing or collecting (row L4): at once, buzz or beep; undo is the toggle or Undo.
   const fieldNext = useMemo(() => (fieldMode ? nextForTask(scopeRows, fieldTask) : null), [fieldMode, scopeRows, fieldTask]);
+  // The control the setter stands at (§9 "At a control"): named large on the card, marked or not, until they walk
+  // out of its circle. The last answer is kept for the hysteresis.
+  const hereId = useRef<number | null>(null);
+  const fieldHere = useMemo<FieldRow | null>(() => {
+    const r = fieldMode ? hereFor(scopeRows, fix?.accuracy ?? null, hereId.current) : null;
+    hereId.current = r?.id ?? null;
+    return r;
+  }, [fieldMode, scopeRows, fix]);
+  // In the Oxygen app the GPS notification carries the same line (docs/system/android-app.md "Notification"), with
+  // the time the app got it: a time that stops moving on the lock screen says the page stopped.
+  const fieldNote = !fieldMode || fieldTask === "check" || !geo.native || !geo.watching ? null
+    : fieldHere ? t("fieldNoteHere", { code: fieldHere.code, m: fieldHere.distanceM ?? 0, state: t(markedFor(fieldHere, fieldTask) ? `fieldHereDone_${fieldTask}` : `fieldHereTodo_${fieldTask}`) })
+      : fieldNext?.row ? (fieldNext.row.distanceM !== null ? t("fieldNext", { code: fieldNext.row.code, m: fieldNext.row.distanceM, deg: fieldNext.row.bearingDeg }) : t("fieldNextNoFix", { code: fieldNext.row.code }))
+        : fieldNext?.allDone ? t(fieldTask === "out" ? "fieldAllDone_out" : "fieldAllDone_collected") : null;
+  const noteSent = useRef<{ text: string; at: number }>({ text: "", at: 0 });
+  useEffect(() => {
+    if (!fieldNote) return;
+    const now = Date.now();
+    const sent = noteSent.current;
+    // A change of control or state at once; else (the metres counting) at most every 3 s, and the same line again
+    // every 5 s so the app's time on it keeps moving while the page runs.
+    const onlyMetres = (a: string) => a.replace(/\d+ m\b/, "").replace(/\d+°/, "");
+    const changed = onlyMetres(fieldNote) !== onlyMetres(sent.text);
+    if (!changed && now - sent.at < (fieldNote === sent.text ? 5000 : 3000)) return;
+    noteSent.current = { text: fieldNote, at: now };
+    nativeChannel()?.post({ type: "gps.note", text: fieldNote });
+  }, [fieldNote, fix]);
   const autoMark = useAutoMark({
     active: fieldMode && canReview && !geo.paused, task: fieldTask, rows: scopeRows, fix, takeFixes: geo.takeFixes,
     toPaper: (f) => fixToPaper(paperFrame, f), mapScale,
@@ -3038,7 +3065,9 @@ export function EditorPage() {
   const fieldSection = (
     <>
       <div className="px-2.5 py-1"><FixStatus accuracyM={fix?.accuracy ?? null} error={geo.error} watching={geo.watching} paused={geo.paused} screen={fieldTask === "check" ? null : geo.native ? (geo.watching ? "app" : null) : screen} weak={autoMark.weak} /></div>
-      <FieldSection rows={fieldList} setters={fieldSetters} onPickSetter={setSetterSeq} task={fieldTask} onTask={marksOn ? pickFieldTask : null} next={fieldNext}
+      {/* On a phone the sheet's top part (always shown) names it instead. */}
+      {!isMobile && fieldHere && <div className="px-2.5 py-1"><FieldHere row={fieldHere} task={fieldTask} /></div>}
+      <FieldSection rows={fieldList} setters={fieldSetters} onPickSetter={setSetterSeq} task={fieldTask} onTask={marksOn ? pickFieldTask : null} next={fieldNext} hideNextOf={fieldHere?.id ?? null}
         setterOnly={setterOnly} onSetterOnly={setSetterOnly}
         selectedControlId={state.selectedControlId} onSelectRow={selectRow}
         onToggle={toggleForTask} canToggle={canReview} hasCourse={!!(selectedCourse && structure)} />
@@ -3309,7 +3338,8 @@ export function EditorPage() {
           <StatusBar status={status} save={save} />
           {fieldKpi && <span data-testid="editor-field-kpi" className="shrink-0 text-emerald-700">{fieldKpi}</span>}
         </div>
-        {selectionName && <div data-testid="editor-sheet-selection" className="truncate text-slate-700 font-medium">{selectionName}</div>}
+        {fieldHere && <FieldHere row={fieldHere} task={fieldTask} />}
+        {selectionName && !fieldHere && <div data-testid="editor-sheet-selection" className="truncate text-slate-700 font-medium">{selectionName}</div>}
         {!toolActive && (contextActions.length > 0 || suggestions.length > 0) && actions}
       </div>
     );

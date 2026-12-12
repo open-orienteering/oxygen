@@ -48,8 +48,13 @@ toolbar (below measure, above fullscreen):
 | Following | Solid blue | `watchPosition` active; blue accuracy circle + dot; viewport recenters on each fix |
 | Located (not following) | Blue tint | Marker stays; auto-center stopped after the user pans/zooms; tap again to re-follow |
 
-Tapping while following turns GPS off. Permission / unavailable errors flash a
-short toast and return to off. Requires a secure context (HTTPS or localhost).
+Tapping while following turns GPS off. A denial, or no GPS here, flashes a
+short toast and returns to off. The watch is *resilient* (`lib/geo-watch.ts`):
+a timeout or a lost position flashes the toast but keeps the mode on, and the
+watch starts again by itself, also when the page is shown again after the
+screen was off, so the position comes back without a tap. The mode is kept for
+the tab (`sessionStorage` `oxygen.map.locate`): after a reload the GPS is on
+again. Requires a secure context (HTTPS or localhost).
 
 Helpers: `useGeolocationWatch`, `nextLocateMode` / `accuracyRadiusPx` in
 `packages/web/src/lib/locate-mode.ts`. E2E coverage lives in

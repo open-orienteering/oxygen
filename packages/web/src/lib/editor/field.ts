@@ -8,6 +8,7 @@
 import type { mapGeo } from "@oxygen/shared";
 import type { GeolocationFix } from "../../hooks/useGeolocationWatch";
 import { geoToMm } from "../map-viewport";
+import { AUTO_MARK } from "./auto-mark";
 import type { EditorMode } from "./state";
 
 type Pt = { x: number; y: number };
@@ -148,4 +149,20 @@ export function nextForTask(rows: readonly FieldRow[], task: FieldTask): { row: 
   if (todo.length === 0) return rows.some((r) => r.kind === "control") ? { row: null, allDone: true } : null;
   const near = todo.filter((r) => r.distanceM !== null).sort((a, b) => a.distanceM! - b.distanceM!)[0];
   return { row: near ?? todo[0], allDone: false };
+}
+
+/**
+ * The control the setter stands at (§9 "At a control"): the nearest control of the list within the GPS-mark
+ * radius `R = clamp(accuracy, minRadiusM, maxRadiusM)`, marked or not, so the card can name it and its distance.
+ * It stays until the fix is more than `R + hysteresisM` from it (the GPS mark's numbers, `AUTO_MARK`), so a
+ * wobbling fix does not flicker. `prevId` is the last answer's id. Null without a fix.
+ */
+export function hereFor(rows: readonly FieldRow[], accuracyM: number | null, prevId: number | null): FieldRow | null {
+  if (accuracyM === null) return null;
+  const r = Math.min(AUTO_MARK.maxRadiusM, Math.max(AUTO_MARK.minRadiusM, accuracyM));
+  const controls = rows.filter((c) => c.kind === "control" && c.distanceM !== null);
+  const prev = prevId === null ? undefined : controls.find((c) => c.id === prevId);
+  const near = controls.filter((c) => c.distanceM! <= r).sort((a, b) => a.distanceM! - b.distanceM!)[0];
+  if (prev && prev.distanceM! <= r + AUTO_MARK.hysteresisM && (!near || near.id === prev.id || near.distanceM! >= prev.distanceM!)) return prev;
+  return near ?? null;
 }

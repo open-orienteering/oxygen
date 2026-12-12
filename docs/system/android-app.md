@@ -37,6 +37,7 @@ of another version is dropped (`lib/native-bridge.ts`).
 | page → app | `gps.stop` | Stop it. |
 | page → app | `gps.drain {after}` | Send again every buffered fix with `seq` greater than `after`. |
 | page → app | `signal.mark` | A GPS mark was made: buzz and beep. |
+| page → app | `gps.note {text}` | One line for the GPS notification (app 0.1.3; older apps ignore it). |
 | app → page | `gps.fix {fix}` | A fix: `seq` (one up per fix since the service started), `lat`, `lng`, `accuracy` (m), `timestamp` (ms), `speed` (m/s or null). |
 | app → page | `gps.fixes {after, fixes}` | The answer to `gps.drain`, oldest first, possibly empty. |
 | app → page | `gps.error {error}` | `denied` (no permission; the page's watch ends) or `unavailable` (no fix for now). |
@@ -64,6 +65,10 @@ of another version is dropped (`lib/native-bridge.ts`).
   counts a control marked earlier in the batch as done, and dates a mark
   with its fix's time.
 - `signalFieldMark` posts `signal.mark` instead of vibrating and beeping.
+- While the app's GPS runs, the editor posts `gps.note` with the card's
+  line: "At 54 · 4 m · Placed ✓" at a control, else "Next 54 · 38 m ·
+  120°" or "All placed". A change of control or state goes at once; the
+  metres counting, at most every 3 s; the same line again every 5 s.
 - No screen wake lock in the app; the fix line reads "GPS on with the
   screen off" (`data-screen="app"`).
 
@@ -76,13 +81,26 @@ of another version is dropped (`lib/native-bridge.ts`).
   not ask for background location. It holds a partial wake lock, keeps the
   recent fixes in a ring buffer for `gps.drain`, and has Stop on its
   notification.
+- **Notification:** on the channel `gps_on` at default importance with no
+  sound or vibration, public on the lock screen, with the Oxygen compass as
+  its status-bar icon, so it shows that the GPS runs with the screen off
+  (the first test's `gps` channel was low importance, which Samsung keeps
+  out of the status bar and the lock screen; it is deleted). Its text is the
+  page's `gps.note` followed by the time the app got it ("Next 54 · 38 m ·
+  120° · 13:02:05"): a time that stops moving says the page has stopped. With
+  notifications turned off, starting the GPS says so in a toast.
 - **WebView:** never paused (`onPause` / `pauseTimers` not called while the
   service runs) and its renderer kept at important priority, so posted
   fixes are handled with the screen off. DOM storage on, so the service
   worker, the offline cache and the outbox work as in a browser (each
   instance keeps its own storage).
-- **Buzz and beep:** vibration with alarm usage and a short tone on the
-  notification stream, which Android allows with the screen off.
+- **Buzz and beep:** vibration with alarm usage and a double beep at full
+  volume on the alarm stream, which Android plays with the screen off and
+  with the phone on vibrate or silent (the notification stream, used in the
+  first test, is muted then).
+- **Icon:** the Oxygen mark (`packages/web/public/favicon.svg`) as an
+  adaptive icon: the flag's white and orange as the background layer, the
+  compass rose as the foreground, both vector drawables.
 - **Navigation:** pages of other sites open outside the app, except the
   sign-in pages. Plain http is allowed for venue boxes.
 
