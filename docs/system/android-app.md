@@ -38,6 +38,7 @@ of another version is dropped (`lib/native-bridge.ts`).
 | page → app | `gps.drain {after}` | Send again every buffered fix with `seq` greater than `after`. |
 | page → app | `signal.mark` | A GPS mark was made: buzz and beep. |
 | page → app | `gps.note {text}` | One line for the GPS notification (app 0.1.3; older apps ignore it). |
+| page → app | `gps.alive` | The page still takes the fixes: sent from the fixes it handles, at most every 30 s of fix time (app 0.1.4). |
 | app → page | `gps.fix {fix}` | A fix: `seq` (one up per fix since the service started), `lat`, `lng`, `accuracy` (m), `timestamp` (ms), `speed` (m/s or null). |
 | app → page | `gps.fixes {after, fixes}` | The answer to `gps.drain`, oldest first, possibly empty. |
 | app → page | `gps.error {error}` | `denied` (no permission; the page's watch ends) or `unavailable` (no fix for now). |
@@ -106,6 +107,27 @@ of another version is dropped (`lib/native-bridge.ts`).
   compass rose as the foreground, both vector drawables.
 - **Navigation:** pages of other sites open outside the app, except the
   sign-in pages. Plain http is allowed for venue boxes.
+
+## Stopping
+
+The first field test's GPS ran 12 h in the background (2026-12-12): the page
+kept Place picked, the app was left with Home, and nothing stopped it. The
+GPS service now stops:
+
+- when the page asks (`gps.stop`: Check picked, Field mode left, the editor
+  closed) or the notification's Stop is pressed;
+- when the app is swiped away from the recent apps (`onTaskRemoved`) or
+  closed with Back;
+- 10 minutes after the app went out of sight **with the screen on** (another
+  app, Home): the notification says "Stops at 14:20 unless you come back";
+  coming back cancels it. A screen going off is not leaving (checked 2 s
+  after `onStop`, `PowerManager.isInteractive`);
+- 10 minutes after the last `gps.alive` / `gps.note` from a page that has
+  sent one (a page that stopped taking fixes). A page without heartbeats
+  (before PR 348) is never stopped this way.
+
+The page then gets `gps.state {running: false}`; picking Place or Collect
+again starts it.
 
 ## Back
 

@@ -30,7 +30,10 @@ export type ToApp =
   | { type: "signal.mark" }
   /** One line for the app's GPS notification (the control at hand or the next one, its distance); the app adds the
    *  time it came, so a stale time on the lock screen says the page stopped (app 0.1.3; older apps ignore it). */
-  | { type: "gps.note"; text: string };
+  | { type: "gps.note"; text: string }
+  /** The page still takes the fixes (at most every 30 s, from the fixes it handles): the app stops its GPS after a
+   *  long silence from a page that has sent one (app 0.1.4; older apps ignore it). */
+  | { type: "gps.alive" };
 
 /** App → page. */
 export type FromApp =
