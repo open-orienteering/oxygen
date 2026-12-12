@@ -682,6 +682,60 @@ test.describe("Field mode on a desktop (docs/course-editor.md §9)", () => {
       for (const s of (await trpcCall<Listed[]>("courseMap.list", undefined, false)).filter((m) => m.kind === "setter")) await trpcCall("courseMap.delete", { id: s.seq });
     }
   });
+
+  test("a setter map picked: the map draws only its controls by default, All controls shows the rest again (§9 \"Setter map on the map\")", async ({ page }) => {
+    type Listed = { seq: number; kind: string; setter: { index: number; controls: number[] } | null };
+    await trpcCall("layout.setterMaps", { groups: 2 });
+    try {
+      const setters = (await trpcCall<Listed[]>("courseMap.list", undefined, false)).filter((s) => s.kind === "setter").sort((a, b) => a.setter!.index - b.setter!.index);
+      await openEditor(page);
+      await page.getByTestId("editor-mode-field").click();
+      const drawnControls = async () => (await sites(page)).filter((x) => x.type === "Control").map((x) => Number(x.id)).sort((a, b) => a - b);
+      await expect.poll(async () => (await drawnControls()).length, { timeout: 15000 }).toBeGreaterThan(0);
+      const all = await drawnControls();
+      await page.getByTestId("editor-field-setter-picker").selectOption(String(setters[0].seq));
+      const only = page.getByTestId("editor-field-setter-only");
+      await expect(only).toHaveAttribute("aria-pressed", "true");
+      const mine = new Set(setters[0].setter!.controls);
+      await expect.poll(async () => (await drawnControls()).every((id) => mine.has(id)), { timeout: 15000 }).toBe(true);
+      expect((await drawnControls()).length).toBeLessThan(all.length);
+      // All controls: the rest come back; the choice is kept over a reload.
+      await only.click();
+      await expect(only).toHaveAttribute("aria-pressed", "false");
+      await expect.poll(drawnControls, { timeout: 15000 }).toEqual(all);
+      await page.reload();
+      await editorReady(page);
+      await page.getByTestId("editor-mode-field").click();
+      await page.getByTestId("editor-field-setter-picker").selectOption(String(setters[0].seq));
+      await expect(page.getByTestId("editor-field-setter-only")).toHaveAttribute("aria-pressed", "false");
+      await expect.poll(drawnControls, { timeout: 15000 }).toEqual(all);
+      // None picked: every control, whatever the choice.
+      await page.getByTestId("editor-field-setter-picker").selectOption("");
+      await expect(page.getByTestId("editor-field-setter-only")).toHaveCount(0);
+    } finally {
+      await page.evaluate(() => localStorage.removeItem("oxygen.editor.fieldSetterOnly")).catch(() => undefined);
+      for (const s of (await trpcCall<Listed[]>("courseMap.list", undefined, false)).filter((m) => m.kind === "setter")) await trpcCall("courseMap.delete", { id: s.seq });
+    }
+  });
+
+  test("a selected control: ✕ clears it; the app's Back clears it first, then lets the app go back", async ({ page }) => {
+    await openEditor(page);
+    await page.getByTestId("editor-mode-field").click();
+    await pickCourse(page);
+    const row = page.locator('[data-testid="editor-field-row"][data-kind="control"]').first();
+    await row.locator("button").first().click();
+    await expect(page.getByTestId("editor-field-selection")).toBeVisible({ timeout: 15000 });
+    await page.getByTestId("editor-field-selection-close").click();
+    await expect(page.getByTestId("editor-field-selection")).toHaveCount(0);
+    // The app calls window.oxygenBack() on its Back button: true while there is a selection to clear.
+    await row.locator("button").first().click();
+    await expect(page.getByTestId("editor-field-selection")).toBeVisible();
+    expect(await page.evaluate(() => (window as unknown as { oxygenBack: () => boolean }).oxygenBack())).toBe(true);
+    await expect(page.getByTestId("editor-field-selection")).toHaveCount(0);
+    expect(await page.evaluate(() => (window as unknown as { oxygenBack: () => boolean }).oxygenBack())).toBe(false);
+    // The course stays picked.
+    await expect(page.getByTestId("editor-field-row").first()).toBeAttached();
+  });
 });
 
 // Field tasks (docs/course-editor.md §9 "Field tasks"; slice L): putting controls out and collecting them, by

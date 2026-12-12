@@ -38,6 +38,7 @@ import { clockTime, courseChangedElsewhere } from "../../lib/editor/presence";
 import { PresenceChips } from "./PresenceChips";
 import { useMediaQuery } from "../../hooks/useMediaQuery";
 import { useLocalStorage } from "../../hooks/useLocalStorage";
+import { onAppBack } from "../../lib/native-bridge";
 import { PLACEMENT_LOUPE_KEY } from "../../lib/editor/touch";
 import { transformVertices } from "../../lib/editor/transform-gestures";
 import { courseEntry, duplicateBody, pasteAt, pasteOnSite, pasteScope, readClipboard, refusal, writeClipboard, type Refusal } from "../../lib/editor/clipboard";
@@ -46,7 +47,7 @@ import { nearestSite, objectCentre, shownObject, shownObjects, attachPatch, cent
 import { useOnlineStatus } from "../../hooks/useOnlineStatus";
 import { useCapabilities } from "../../context/CapabilitiesContext";
 import { paperFrameOf } from "../../lib/vector-map";
-import { FIELD_TASK_KEY, bandCentreOffsetPx, fieldRows, fixToPaper, initialModeFor, nextForTask, taskCount, type Detent, type FieldTask } from "../../lib/editor/field";
+import { FIELD_SETTER_ONLY_KEY, FIELD_TASK_KEY, bandCentreOffsetPx, fieldRows, fixToPaper, initialModeFor, nextForTask, taskCount, type Detent, type FieldTask } from "../../lib/editor/field";
 import { unlockFieldAudio } from "../../lib/editor/field-feedback";
 import { useAutoMark } from "./useAutoMark";
 import { useWakeLock } from "../../hooks/useWakeLock";
@@ -70,7 +71,7 @@ import { EditorConflict, EditorWrites, UndoLost, UndoSkipped, type EditorClient,
 import { clearsNotice, createdControlElsewhere, writesRow, type EditorNotice } from "../../lib/editor/undo-guard";
 import { WriteGate, queuedEditAction, serialQueue } from "../../lib/editor/write-gate";
 import { instructionsOnCourse, type Instructions } from "../../lib/editor/instructions";
-import { areaTool, editorReducer, escapeHasWork, initialEditorState, type EditorMode, type EditorTool } from "../../lib/editor/state";
+import { areaTool, editorReducer, escapeHasWork, hasDismissable, initialEditorState, type EditorMode, type EditorTool } from "../../lib/editor/state";
 import {
   addAlternative, appendSite, canCreateGroup, createGroup, displayPath, insertSite, itemAtPath, moveToAlternative, moveVisit, removeAlternative, removeOneVisit, removeVisit,
   renameAlternative, setLegGaps, setLegProps, setLoop, setNumberHidden, setRole, DEFAULT_CORRIDOR, type GroupOrders, type KindOf, type LegPatch,
@@ -163,6 +164,15 @@ export function EditorPage() {
   const [inbound] = useState(() => parseEditorUrl(searchParams));
   // A phone opens in Field mode (§9, §10); the URL's `mode` wins, but Layout is not a phone mode.
   const [state, dispatch] = useReducer(editorReducer, isMobile, (phone: boolean) => ({ ...initialEditorState, mode: initialModeFor({ phone, url: inbound.mode }) }));
+  // The Oxygen app's Back (docs/system/android-app.md "Back"): takes away a selection (a control, an object, a
+  // phantom, a tool) like Escape before the app leaves the editor; with nothing to take away the app goes back.
+  const backState = useRef(state);
+  backState.current = state;
+  useEffect(() => onAppBack(() => {
+    if (!hasDismissable(backState.current)) return false;
+    dispatch({ type: "escape" });
+    return true;
+  }), []);
   const fieldMode = state.mode === "field";
   const online = useOnlineStatus();
   const caps = useCapabilities();
@@ -385,6 +395,13 @@ export function EditorPage() {
   const fieldSetters = useFieldSetters({ setterSeq, fix: paperFix, mapScale, marks: marksById });
   /** The list the toggles, the counts, the Next line and the GPS marks are about. */
   const scopeRows = fieldSetters.rows ?? fieldList;
+  // With a setter map picked, the map draws only its controls unless the setter asks for all (the user's ask,
+  // 2026-12-12; §9 "Setter map on the map"). Kept per browser.
+  const [setterOnly, setSetterOnly] = useLocalStorage<boolean>(FIELD_SETTER_ONLY_KEY, true);
+  const setterOnlyIds = useMemo(
+    () => (fieldMode && setterOnly && fieldSetters.picked?.setter ? new Set(fieldSetters.picked.setter.controls) : null),
+    [fieldMode, setterOnly, fieldSetters.picked],
+  );
   // A locked phone gets no GPS in a browser: the screen stays on while placing or collecting (row L3). The app's
   // GPS goes on with the screen off, so the app needs no lock.
   const screen = useWakeLock(fieldMode && fieldTask !== "check" && !geo.native);
@@ -2989,7 +3006,7 @@ export function EditorPage() {
     <FieldSelection row={selectedFieldRow} pt={selectedFieldPt} mapScale={mapScale}
       onNudge={(to) => nudgeTo(selectedCoord.id, selectedFieldPt, to)}
       onToggle={(value) => toggleForTask(selectedCoord.id, value)} task={fieldTask}
-      canToggle={canReview} canMove />
+      canToggle={canReview} canMove onClose={() => dispatch({ type: "select", id: null })} />
   ) : null;
   const selectRow = (id: number) => {
     dispatch({ type: "select", id });
@@ -3000,6 +3017,7 @@ export function EditorPage() {
     <>
       <div className="px-2.5 py-1"><FixStatus accuracyM={fix?.accuracy ?? null} error={geo.error} watching={geo.watching} paused={geo.paused} screen={fieldTask === "check" ? null : geo.native ? (geo.watching ? "app" : null) : screen} weak={autoMark.weak} /></div>
       <FieldSection rows={fieldList} setters={fieldSetters} onPickSetter={setSetterSeq} task={fieldTask} onTask={marksOn ? pickFieldTask : null} next={fieldNext}
+        setterOnly={setterOnly} onSetterOnly={setSetterOnly}
         selectedControlId={state.selectedControlId} onSelectRow={selectRow}
         onToggle={toggleForTask} canToggle={canReview} hasCourse={!!(selectedCourse && structure)} />
     </>
@@ -3408,6 +3426,7 @@ export function EditorPage() {
           fillContainer
           fitToControls
           filterMode={(state.mode === "layout" ? layoutMode.courseOnly : state.hideOthers) && selectedCourse && courseView ? "course" : "all"}
+          onlyControlIds={setterOnlyIds}
           defaultShowDescriptions={!isMobile}
           descriptionsAllControls
           hideDescriptions={state.mode === "layout"}

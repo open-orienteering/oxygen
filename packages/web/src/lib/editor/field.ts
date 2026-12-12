@@ -70,6 +70,8 @@ export type FieldTask = "check" | "out" | "collected";
 export const FIELD_TASKS: readonly FieldTask[] = ["check", "out", "collected"];
 /** Kept per browser, like the placement loupe: not editor state, no undo. */
 export const FIELD_TASK_KEY = "oxygen.editor.fieldTask";
+/** With a setter map picked, the map draws only its controls (true, the default) or all (§9 "Setter map on the map"). */
+export const FIELD_SETTER_ONLY_KEY = "oxygen.editor.fieldSetterOnly";
 
 /** The row's state for the task: what its one toggle shows. */
 export const markedFor = (r: Pick<FieldRow, "checked" | "out" | "collected">, task: FieldTask): boolean =>

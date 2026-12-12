@@ -181,6 +181,15 @@ function withObjectMulti(state: EditorState, ids: number[]): EditorState {
   return { ...state, ...none, objectMulti: ids, selectedObjectId: null };
 }
 
+/**
+ * Something that Escape (or the app's Back, docs/system/android-app.md "Back") takes away before it would drop the
+ * course: a tool, a multi-selection, an object, a phantom, a selected control.
+ */
+export function hasDismissable(state: EditorState): boolean {
+  return state.tool.kind !== "select" || state.multi.length > 0 || state.objectMulti.length > 0 || state.selectedObjectId !== null
+    || state.phantom !== null || state.selectedControlId !== null;
+}
+
 function legacy(state: EditorState, action: CourseEditorAction): EditorState {
   const next = courseEditorReducer(state, action);
   if (next === state) return state;

@@ -69,10 +69,13 @@ const ROW = "min-h-11 w-full flex items-center gap-2 px-2.5 text-left";
  * "Setter n · k/m …" line; *None* is the course's list. The pick is this list's; the course stays selected.
  * While placing or collecting, the first line names the nearest control not done yet ("Next").
  */
-export function FieldSection({ rows, setters, onPickSetter, task, onTask, next = null, selectedControlId, onSelectRow, onToggle, canToggle, hasCourse }: {
+export function FieldSection({ rows, setters, onPickSetter, setterOnly = true, onSetterOnly, task, onTask, next = null, selectedControlId, onSelectRow, onToggle, canToggle, hasCourse }: {
   rows: FieldRow[];
   setters: FieldSetters;
   onPickSetter: (seq: number | null) => void;
+  /** With a setter map picked: the map draws only its controls (§9 "Setter map on the map"). */
+  setterOnly?: boolean;
+  onSetterOnly?: (on: boolean) => void;
   task: FieldTask;
   /** Null: Check only (a venue box has no marks), no picker. */
   onTask: ((task: FieldTask) => void) | null;
@@ -110,6 +113,13 @@ export function FieldSection({ rows, setters, onPickSetter, task, onTask, next =
             {list.map((s) => <option key={s.seq} value={s.seq}>{s.name}</option>)}
           </select>
         </label>
+      )}
+      {picked?.setter && onSetterOnly && (
+        <button type="button" data-testid="editor-field-setter-only" aria-pressed={setterOnly} title={t("fieldSetterOnlyTitle")}
+          onClick={() => onSetterOnly(!setterOnly)}
+          className={`min-h-9 px-2 rounded-md border text-xs cursor-pointer ${setterOnly ? "border-purple-300 bg-purple-100 text-purple-700" : "border-slate-200 text-slate-600"}`}>
+          {setterOnly ? t("fieldSetterOnly") : t("fieldSetterAll")}
+        </button>
       )}
       {kpi && <span data-testid="editor-field-setter-kpi" data-task={task} className="ml-auto shrink-0 text-emerald-700">{kpi}</span>}
       {!kpi && hasCourse && rows.length > 0 && (
@@ -212,7 +222,7 @@ function CheckToggle({ checked, disabled, onChange, testId, label, task }: { che
 }
 
 /** The selected control in Field mode: distance / bearing from the fix, the task's toggle, the nudge pad (§9). */
-export function FieldSelection({ row, pt, mapScale, onNudge, onToggle, canToggle, canMove, task = "check" }: {
+export function FieldSelection({ row, pt, mapScale, onNudge, onToggle, canToggle, canMove, task = "check", onClose }: {
   row: FieldRow | null;
   pt: Pt | null;
   mapScale: number | null;
@@ -221,10 +231,17 @@ export function FieldSelection({ row, pt, mapScale, onNudge, onToggle, canToggle
   canToggle: boolean;
   canMove: boolean;
   task?: FieldTask;
+  /** Clears the selection (✕; Escape and the app's Back do the same). */
+  onClose?: () => void;
 }) {
   const { t } = useTranslation("editor");
+  const close = onClose && (
+    <button type="button" data-testid="editor-field-selection-close" aria-label={t("fieldSelectionClose")} title={t("fieldSelectionClose")}
+      onClick={onClose} className="min-h-9 min-w-9 rounded-md text-slate-500 hover:bg-slate-100 flex items-center justify-center cursor-pointer">✕</button>
+  );
   return (
     <div data-testid="editor-field-selection" className="px-2.5 py-1.5 flex flex-col gap-1.5">
+      {!row && close && <div className="flex justify-end">{close}</div>}
       {row && (
         <div className="flex items-center gap-2">
           <span data-testid="editor-field-selection-distance" data-distance-m={row.distanceM ?? ""} data-bearing-deg={row.bearingDeg ?? ""} className="flex-1 text-slate-600 tabular-nums">
@@ -234,6 +251,7 @@ export function FieldSelection({ row, pt, mapScale, onNudge, onToggle, canToggle
             <CheckToggle checked={markedFor(row, task)} disabled={!onToggle || !canToggle} onChange={(v) => onToggle?.(v)} testId="editor-field-selection-check"
               label={task === "check" ? t("fieldCheck") : t(`fieldMark_${task}`)} task={task} />
           )}
+          {close}
         </div>
       )}
       {pt && <NudgePad pt={pt} mapScale={mapScale} onNudge={onNudge} disabled={!canMove} />}

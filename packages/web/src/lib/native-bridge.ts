@@ -105,3 +105,30 @@ export function nativeChannel(): NativeChannel | null {
 export function inNativeApp(): boolean {
   return nativeChannel() !== null;
 }
+
+// ─── Back (the app's Back button) ──────────────────────────────────
+
+/** Handlers for the app's Back, newest first; each returns true when it used the press. */
+const backHandlers: (() => boolean)[] = [];
+
+/**
+ * The app's Back button asks the page first (`window.oxygenBack()`, called by the app; docs/system/android-app.md
+ * "Back"): the newest handler that uses the press (returns true) stops it; when none does, the app goes back in the
+ * WebView's history. In a browser nothing calls it. Returns the unregister.
+ */
+export function onAppBack(handler: () => boolean): () => void {
+  backHandlers.unshift(handler);
+  if (typeof window !== "undefined") (window as unknown as { oxygenBack?: () => boolean }).oxygenBack = runAppBack;
+  return () => {
+    const i = backHandlers.indexOf(handler);
+    if (i >= 0) backHandlers.splice(i, 1);
+  };
+}
+
+/** What `window.oxygenBack` runs: true when a handler used the press. */
+export function runAppBack(): boolean {
+  for (const h of [...backHandlers]) {
+    try { if (h()) return true; } catch { /* a broken handler does not keep Back from working */ }
+  }
+  return false;
+}

@@ -63,6 +63,11 @@ export interface MapPanelPublicProps {
   hideDescriptions?: boolean;
   /** Show only controls belonging to the highlighted course (when a course is highlighted) */
   filterMode?: "all" | "course" | "single-control";
+  /**
+   * Draw only these controls (by id); wins over `filterMode`. Crossing and map-issue points keep their own rule.
+   * The course editor's Field mode with a setter map picked (docs/course-editor.md §9 "Setter map on the map").
+   */
+  onlyControlIds?: ReadonlySet<number> | null;
   /** Show completion status overlay on controls */
   showCompletion?: boolean;
   /** Callback when completion toggle changes. Stabilize via `useCallback`. */
@@ -145,6 +150,7 @@ function MapPanelImpl({
   descriptionsAllControls = false,
   hideDescriptions = false,
   filterMode: externalFilterMode,
+  onlyControlIds = null,
   showCompletion = false,
   onCompletionToggle,
   completionCourseId,
@@ -345,7 +351,9 @@ function MapPanelImpl({
       let visible = true;
       // Crossing and map-issue points are never items: the course layer decides when they draw (course-layer.md §10.3).
       const mark = c.kind === "crossing_point" || c.kind === "map_issue";
-      if (showOnlyRelevant && !mark) {
+      if (onlyControlIds && !mark) {
+        visible = onlyControlIds.has(c.id);
+      } else if (showOnlyRelevant && !mark) {
         if (filterMode === "course" && courseControlIds.size > 0) {
           visible = courseControlIds.has(id) || c.status === 4 || c.status === 5;
           // Extra punch controls are not in the course but should still be visible
@@ -384,7 +392,7 @@ function MapPanelImpl({
         circleGaps: c.circleGaps,
       };
     });
-  }, [controlCoords.data, effectiveControlIds, filterMode, showOnlyRelevant, courseControlIds, showCompletion, completionStatus.data, punchStatusByCode]);
+  }, [controlCoords.data, effectiveControlIds, filterMode, showOnlyRelevant, courseControlIds, showCompletion, completionStatus.data, punchStatusByCode, onlyControlIds]);
 
   // Build course overlays: each course's own start and finish around its
   // controls, whatever its control count (docs/course-editor.md §6.1, P5).

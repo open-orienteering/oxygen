@@ -1,5 +1,5 @@
 import { describe, it, expect } from "vitest";
-import { areaTool, editorReducer, escapeHasWork, initialEditorState, showSelectionRing } from "../state";
+import { areaTool, editorReducer, escapeHasWork, hasDismissable, initialEditorState, showSelectionRing } from "../state";
 
 describe("showSelectionRing (docs/course-editor.md §6.1)", () => {
   it("draws the ring in V and when no tool is passed, never while an exclusive tool is armed", () => {
@@ -39,6 +39,19 @@ describe("editorReducer (docs/course-editor.md §3)", () => {
     s = editorReducer(s, { type: "escape" });
     expect(s.selectedCourseId).toBeNull();
     expect(escapeHasWork(s)).toBe(false);
+  });
+
+  it("hasDismissable (the app's Back): a phantom, a control, an object or a tool, never the course alone", () => {
+    let s = editorReducer(initialEditorState, { type: "select-course", id: 1 });
+    expect(hasDismissable(s)).toBe(false);
+    s = editorReducer(s, { type: "select", id: 31 });
+    expect(hasDismissable(s)).toBe(true);
+    s = editorReducer(s, { type: "map-click", x: 1, y: 2 });
+    expect(hasDismissable(s)).toBe(true);
+    while (hasDismissable(s)) s = editorReducer(s, { type: "escape" });
+    expect(s.selectedCourseId).toBe(1);
+    expect(hasDismissable(s)).toBe(false);
+    expect(hasDismissable(editorReducer(s, { type: "select-object", id: 5 }))).toBe(true);
   });
 
   it("hide-others needs a course and goes with a course change", () => {
