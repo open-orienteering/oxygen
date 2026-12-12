@@ -17,7 +17,7 @@ export interface GeolocationWatchOptions {
 }
 
 /** At most this many fixes wait for `takeFixes` (a consumer that stops taking them does not grow the list). */
-const MAX_WAITING = 2_000;
+const MAX_WAITING = 300;
 
 /**
  * Starts / stops the GPS watch with cleanup on unmount. Position updates are forwarded as React state; callers
@@ -42,6 +42,8 @@ export function useGeolocationWatch(opts: GeolocationWatchOptions = {}) {
       : createGeoWatch(browserGeoWatchDeps(), resilient, onChange, onFix);
     watch.current = w;
     waiting.current = [];
+    // The other watch's fix is not this one's (a swap between the page's GPS and the app's).
+    setState((s) => ({ ...s, position: null }));
     return () => { w.dispose(); if (watch.current === w) watch.current = null; };
   }, [resilient, native]);
   const start = useCallback(() => watch.current?.start(), []);

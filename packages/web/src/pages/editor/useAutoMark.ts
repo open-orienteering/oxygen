@@ -11,18 +11,15 @@
  */
 
 import { useEffect, useRef, useState } from "react";
-import { AUTO_START, autoStep, type AutoState } from "../../lib/editor/auto-mark";
-import { markedFor, type FieldRow, type FieldTask } from "../../lib/editor/field";
+import { AUTO_START, type AutoState } from "../../lib/editor/auto-mark";
+import { autoBatch, type BatchMark } from "../../lib/editor/auto-batch";
+import type { FieldRow, FieldTask } from "../../lib/editor/field";
 import { signalFieldMark } from "../../lib/editor/field-feedback";
 import type { GeolocationFix } from "../../hooks/useGeolocationWatch";
 
 type Pt = { x: number; y: number };
 
-export interface AutoMarkMade {
-  id: number;
-  at: string;
-  fix: { lat: number; lng: number; accuracyM: number; distanceM: number };
-}
+export type AutoMarkMade = BatchMark;
 
 export function useAutoMark({ active, task, rows, fix, takeFixes, toPaper, mapScale, onMark }: {
   /** Field mode, Place or Collect, allowed to write, GPS not paused. */
@@ -53,37 +50,17 @@ export function useAutoMark({ active, task, rows, fix, takeFixes, toPaper, mapSc
   useEffect(() => { state.current = AUTO_START; }, [task, active]);
 
   useEffect(() => {
+    // Taken also when not marking, so an old batch is never judged later.
     const fixes = takeRef.current();
     if (!active || task === "check" || !fix || !mapScale) return;
     const hidden = typeof document !== "undefined" && document.visibilityState === "hidden";
-    // Marked in this batch: the rows only show them after the write's refetch.
-    const madeNow = new Set<number>();
-    let weakNow: boolean | null = null;
-    for (const f of fixes) {
-      if (hidden && !f.native) continue;
-      const pt = toPaperRef.current(f);
-      if (!pt) continue;
-      const at = f.timestamp ?? Date.now();
-      const step = autoStep(
-        state.current,
-        { pt, accuracyM: f.accuracy, timestamp: at, speed: f.speed ?? null },
-        rowsRef.current.map((r) => ({ id: r.id, kind: r.kind, pt: r.pt, done: madeNow.has(r.id) || markedFor(r, task) })),
-        mapScale,
-        f.native ? at : Date.now(),
-      );
-      state.current = step.state;
-      weakNow = step.weak;
-      if (step.mark) {
-        madeNow.add(step.mark.id);
-        signalFieldMark();
-        onMarkRef.current(task, {
-          id: step.mark.id,
-          at: new Date(at).toISOString(),
-          fix: { lat: f.lat, lng: f.lng, accuracyM: Math.round(f.accuracy * 10) / 10, distanceM: step.mark.distanceM },
-        });
-      }
+    const r = autoBatch(state.current, fixes, rowsRef.current, task, mapScale, { hidden, now: Date.now(), toPaper: toPaperRef.current });
+    state.current = r.state;
+    if (r.weak !== null) setWeak({ key: `${task}|${active}`, on: r.weak });
+    for (const m of r.marks) {
+      signalFieldMark();
+      onMarkRef.current(task, m);
     }
-    if (weakNow !== null) setWeak({ key: `${task}|${active}`, on: weakNow });
   }, [active, task, fix, mapScale]);
 
   return { weak: active && task !== "check" && weak.key === key && weak.on };

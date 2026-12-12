@@ -2998,7 +2998,7 @@ export function EditorPage() {
   };
   const fieldSection = (
     <>
-      <div className="px-2.5 py-1"><FixStatus accuracyM={fix?.accuracy ?? null} error={geo.error} watching={geo.watching} paused={geo.paused} screen={fieldTask === "check" ? null : geo.native ? "app" : screen} weak={autoMark.weak} /></div>
+      <div className="px-2.5 py-1"><FixStatus accuracyM={fix?.accuracy ?? null} error={geo.error} watching={geo.watching} paused={geo.paused} screen={fieldTask === "check" ? null : geo.native ? (geo.watching ? "app" : null) : screen} weak={autoMark.weak} /></div>
       <FieldSection rows={fieldList} setters={fieldSetters} onPickSetter={setSetterSeq} task={fieldTask} onTask={marksOn ? pickFieldTask : null} next={fieldNext}
         selectedControlId={state.selectedControlId} onSelectRow={selectRow}
         onToggle={toggleForTask} canToggle={canReview} hasCourse={!!(selectedCourse && structure)} />

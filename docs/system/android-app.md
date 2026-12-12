@@ -48,13 +48,21 @@ of another version is dropped (`lib/native-bridge.ts`).
   while the page is hidden, needs no secure origin (a venue box on plain
   http works), and passes on every fix in order: a fix that skips a `seq`
   is held while the missing ones are drained (3 s without an answer: the
-  held fixes go on without them); when the page is shown again it drains
-  anything newer than its last fix.
+  held fixes go on without them; a gap still open after the answer is
+  asked for once more); when the page is shown again it drains anything
+  newer than its last fix (live fixes wait for that answer, at most 3 s).
+  A lower `seq` with a newer `timestamp` means the service started over,
+  and the count starts over with it. An answer whose `after` is not the
+  pending drain's is treated as plain fixes.
+- When the app stops its GPS by itself (`gps.state`), the watch ends and
+  the fix line shows no fix; picking Place or Collect again starts it.
 - `useGeolocationWatch({ resilient, native })` picks it inside the app and
   hands every fix to `takeFixes`; `useFieldFix` asks for it while placing
   or collecting.
-- `useAutoMark` steps through every fix since its last step, judges the
-  app's fixes at their own time and dates a mark with its fix's time.
+- `useAutoMark` steps through every fix since its last step
+  (`lib/editor/auto-batch.ts`), judges the app's fixes at their own time,
+  counts a control marked earlier in the batch as done, and dates a mark
+  with its fix's time.
 - `signalFieldMark` posts `signal.mark` instead of vibrating and beeping.
 - No screen wake lock in the app; the fix line reads "GPS on with the
   screen off" (`data-screen="app"`).
@@ -83,7 +91,8 @@ of another version is dropped (`lib/native-bridge.ts`).
 - Whether the WebView keeps running JavaScript with the screen off on real
   phones (vendor battery savers) is unproven until the forest test; the
   drain fills gaps but marks then come late.
-- After the page reloads, fixes taken before the reload are not replayed.
+- After the page reloads, fixes taken before the reload are not replayed,
+  nor fixes lost before the first one the page received.
 - Sign-in behind Google IAP needs a policy-compliant way before Play.
 - Play Store: signing, the foreground-service declaration, a disclosure
   before the location prompt, the then-current target SDK.

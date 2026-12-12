@@ -131,3 +131,55 @@ describe("createNativeGeoWatch", () => {
     expect(posted.filter((m) => m.type === "gps.stop")).toHaveLength(0);
   });
 });
+
+describe("createNativeGeoWatch: restarts and second gaps", () => {
+  it("a second gap inside the held fixes is drained once more, then given up", () => {
+    const w = make();
+    w.start();
+    send({ type: "gps.fix", fix: f(1) });
+    send({ type: "gps.fix", fix: f(5) });
+    send({ type: "gps.fix", fix: f(8) });
+    expect(posted.at(-1)).toEqual({ type: "gps.drain", after: 1 });
+    // A partial answer: 2–4 come, 6–7 do not.
+    send({ type: "gps.fixes", after: 1, fixes: [f(2), f(3), f(4)] });
+    expect(seqs()).toEqual([1, 2, 3, 4, 5]);
+    expect(posted.at(-1)).toEqual({ type: "gps.drain", after: 5 });
+    send({ type: "gps.fixes", after: 5, fixes: [f(6), f(7)] });
+    expect(seqs()).toEqual([1, 2, 3, 4, 5, 6, 7, 8]);
+  });
+
+  it("an answer to another drain is not taken as this one's", () => {
+    const w = make();
+    w.start();
+    send({ type: "gps.fix", fix: f(1) });
+    send({ type: "gps.fix", fix: f(3) });
+    send({ type: "gps.fixes", after: 9, fixes: [] });
+    expect(seqs()).toEqual([1]);
+    send({ type: "gps.fixes", after: 1, fixes: [f(2)] });
+    expect(seqs()).toEqual([1, 2, 3]);
+  });
+
+  it("a lower number with a newer time is the app's GPS started over: counted from there", () => {
+    const w = make();
+    w.start();
+    send({ type: "gps.fix", fix: f(4) });
+    send({ type: "gps.fix", fix: { ...f(1), timestamp: 50_000 } });
+    send({ type: "gps.fix", fix: { ...f(2), timestamp: 51_000 } });
+    expect(seen.map((x) => x.timestamp)).toEqual([4_000, 50_000, 51_000]);
+  });
+
+  it("the app stopping its GPS clears the fix and the pending drain", () => {
+    const w = make();
+    w.start();
+    send({ type: "gps.fix", fix: f(1) });
+    send({ type: "gps.fix", fix: f(3) });
+    send({ type: "gps.state", running: false });
+    expect(state).toMatchObject({ watching: false, position: null });
+    runTimers();
+    expect(seqs()).toEqual([1]);
+    // Started again: counts afresh.
+    w.start();
+    send({ type: "gps.fix", fix: f(1) });
+    expect(seqs()).toEqual([1, 1]);
+  });
+});

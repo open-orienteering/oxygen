@@ -848,6 +848,7 @@ test.describe("Field tasks: Place and Collect (docs/course-editor.md §9 \"Field
       const at = await latLngOf(page, id);
       // Checking stays on the page's GPS; placing starts the app's.
       expect((await posted()).some((m) => m.type === "gps.start")).toBe(false);
+      await expect(page.getByTestId("editor-field-fix")).not.toHaveAttribute("data-screen", "app");
       await page.getByTestId("editor-field-task-out").click();
       await expect.poll(async () => (await posted()).some((m) => m.type === "gps.start"), { timeout: 15000 }).toBe(true);
       await expect(page.getByTestId("editor-field-fix")).toHaveAttribute("data-screen", "app");

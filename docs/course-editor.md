@@ -2156,7 +2156,7 @@ the selection and the undo history (`editorReducer`'s `mode`).
     number is held back while the missing ones are asked for
     (`gps.drain`; no answer in 3 s: the held ones go on without them), and
     the page asks for anything newer when it is shown again. Auto-marking
-    (`useAutoMark`) runs on every fix since its last step (`takeFixes`),
+    (`useAutoMark`, `lib/editor/auto-batch.ts`) runs on every fix since its last step (`takeFixes`),
     not only the newest rendered one; the app's fixes are judged at their
     own time (no age rule) and a mark carries the time of the fix that
     made it. No screen wake lock is held in the app; the fix line says
@@ -3830,7 +3830,8 @@ whose poll ran meanwhile simply does not conflict (decision log, D10).
 | integration | `backup-restore-roundtrip.test.ts` | `control_field_marks` in the per-event backup |
 | unit (web) | `lib/editor/__tests__/field.test.ts` (tasks), `auto-mark.test.ts` | §9 "Field tasks", "GPS marks" (L2a, L4): `markedFor`, `taskCount`, `nextForTask`; the accuracy, age, radius, speed, three-fixes-over-5 s, hysteresis, two-candidates, start / finish, done and re-arm rules |
 | unit (web) | `lib/__tests__/geo-watch.test.ts`, `wake-lock.test.ts` | §9 "The GPS while placing or collecting" (L3): restart after a timeout or a lost position, a denial ends it, paused while hidden, older fixes ignored; the wake lock asked again when shown, released when off |
-| unit (web) | `lib/__tests__/native-bridge.test.ts`, `native-geo-watch.test.ts`, `geo-watch.test.ts` "hands every fix to onFix" | §9 "In the Oxygen app": the protocol's messages and version, every fix in order, a gap held and drained, no answer goes on, no pause while hidden, a drain when shown, a denial ends it, the app stopping ends it |
+| unit (web) | `lib/__tests__/native-bridge.test.ts`, `native-geo-watch.test.ts`, `geo-watch.test.ts` "hands every fix to onFix" | §9 "In the Oxygen app": the protocol's messages and version, every fix in order, a gap held and drained (a second gap once more), no answer goes on, another drain's answer not taken, a restarted count, no pause while hidden, a drain when shown, a denial ends it, the app stopping ends it and clears the fix |
+| unit (web) | `lib/editor/__tests__/auto-batch.test.ts` | §9 "In the Oxygen app": the app's fixes judged at their own time, the page's at now and skipped while hidden, a control marked earlier in the batch done for the later fixes, the mark dated by its fix |
 | E2E | `e2e/field-mode.spec.ts` "in the Oxygen app: placing takes the app's GPS…" (fake bridge) | §9 "In the Oxygen app": Check stays on the page's GPS, Place starts the app's, a hidden page marks a control from the app's fixes with a gap filled by a drain, at the fix's own time, the app's buzz, Check stops the app's GPS |
 | unit (web) | `lib/__tests__/control-outbox.test.ts` (marks) | §9 "Offline", field marks (L2b): queued per control and mark, the newest kept with its op id, the overlay, the drain's `setFieldMark`, an unknown kind left pending |
 | E2E | `e2e/field-mode.spec.ts` "Field tasks: Place and Collect" (`chromium`, desktop) | §9 "Field tasks" (L2a–L4): the task picker, a tap marks and undo un-marks, the KPI and Next; a faked GPS standing at a control marks it once, undo leaves it un-marked; a setter map's list counts its controls ("Setter 1 · k/n placed") and a refused tap is taken back; offline marks wait and are sent |
