@@ -317,6 +317,18 @@ test.describe.serial("mobile layout", () => {
       5,
     );
     await expect(viewer.getByTestId("my-location-marker")).toBeVisible();
+
+    // Kept for the tab: after a reload the GPS is on again, with its marker (docs/system/mobile-layout.md).
+    await page.reload();
+    const again = page.getByTestId("map-viewer").first();
+    await expect(again.getByTestId("locate-button")).toHaveAttribute("aria-pressed", "true", { timeout: 60_000 });
+    await expect(again.getByTestId("my-location-marker")).toBeVisible({ timeout: 10_000 });
+    // Off is kept too (restored as located after the pan: a tap follows, the next turns it off).
+    await again.getByTestId("locate-button").click();
+    await again.getByTestId("locate-button").click();
+    await expect(again.getByTestId("locate-button")).toHaveAttribute("aria-pressed", "false");
+    await page.reload();
+    await expect(page.getByTestId("map-viewer").first().getByTestId("locate-button")).toHaveAttribute("aria-pressed", "false", { timeout: 60_000 });
   });
 });
 

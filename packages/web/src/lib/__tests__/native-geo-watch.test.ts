@@ -55,6 +55,16 @@ describe("createNativeGeoWatch", () => {
     expect(sub).toBeNull();
   });
 
+  it("tells the app it still takes fixes: on the first, then every 30 s of fix time (gps.alive)", () => {
+    const w = make();
+    w.start();
+    send({ type: "gps.fix", fix: { ...f(1), timestamp: 0 } });
+    send({ type: "gps.fix", fix: { ...f(2), timestamp: 29_000 } });
+    send({ type: "gps.fix", fix: { ...f(3), timestamp: 30_000 } });
+    expect(posted.filter((m) => m.type === "gps.alive")).toHaveLength(2);
+    w.stop();
+  });
+
   it("does not pause while the page is hidden", () => {
     const w = make();
     w.start();

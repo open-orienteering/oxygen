@@ -60,6 +60,23 @@ export function FixStatus({ accuracyM, error, watching, paused = false, screen =
 
 const ROW = "min-h-11 w-full flex items-center gap-2 px-2.5 text-left";
 
+/**
+ * The control the setter stands at (§9 "At a control", `hereFor`): its code large, the distance, and whether it is
+ * done for the task, even when it was marked already; gone again when the setter walks out of its circle.
+ */
+export function FieldHere({ row, task, weak = false }: { row: FieldRow; task: FieldTask; /** The fix is too poor for a GPS mark. */ weak?: boolean }) {
+  const { t } = useTranslation("editor");
+  const done = markedFor(row, task);
+  return (
+    <div data-testid="editor-field-here" data-control-id={row.id} data-done={done ? "true" : "false"}
+      className={`px-3 py-1.5 rounded-lg flex items-center gap-3 tabular-nums ${done ? "bg-emerald-50 text-emerald-800 border border-emerald-200" : "bg-amber-50 text-amber-900 border border-amber-200"}`}>
+      <span className="text-2xl font-bold leading-none" data-testid="editor-field-here-code">{row.code}</span>
+      <span className="text-lg font-semibold" data-testid="editor-field-here-distance">{t("fieldHereM", { m: row.distanceM ?? 0 })}</span>
+      <span className="ml-auto text-sm font-medium text-right">{t(done ? `fieldHereDone_${task}` : weak && task !== "check" ? "fieldHereWeak" : `fieldHereTodo_${task}`)}</span>
+    </div>
+  );
+}
+
 
 /**
  * The control list (§9): course order, distance and bearing from the fix, one toggle per control row. Above it
@@ -69,7 +86,7 @@ const ROW = "min-h-11 w-full flex items-center gap-2 px-2.5 text-left";
  * "Setter n · k/m …" line; *None* is the course's list. The pick is this list's; the course stays selected.
  * While placing or collecting, the first line names the nearest control not done yet ("Next").
  */
-export function FieldSection({ rows, setters, onPickSetter, setterOnly = true, onSetterOnly, task, onTask, next = null, selectedControlId, onSelectRow, onToggle, canToggle, hasCourse }: {
+export function FieldSection({ rows, setters, onPickSetter, setterOnly = true, onSetterOnly, task, onTask, next = null, hideNextOf = null, selectedControlId, onSelectRow, onToggle, canToggle, hasCourse }: {
   rows: FieldRow[];
   setters: FieldSetters;
   onPickSetter: (seq: number | null) => void;
@@ -81,6 +98,8 @@ export function FieldSection({ rows, setters, onPickSetter, setterOnly = true, o
   onTask: ((task: FieldTask) => void) | null;
   /** Place / Collect: the nearest row not done (L4); null otherwise or when all are done. */
   next?: { row: FieldRow; allDone: false } | { row: null; allDone: true } | null;
+  /** The control the setter stands at (`hereFor`, named large in the sheet's top part): no Next line for it too. */
+  hideNextOf?: number | null;
   selectedControlId: number | null;
   onSelectRow: (id: number) => void;
   onToggle: ((id: number, value: boolean) => void) | null;
@@ -136,7 +155,7 @@ export function FieldSection({ rows, setters, onPickSetter, setterOnly = true, o
   const nextLine = next && (
     next.row ? (
       <button type="button" data-testid="editor-field-next" data-control-id={next.row.id} data-distance-m={next.row.distanceM ?? ""}
-        onClick={() => onSelectRow(next.row.id)} className="mx-2.5 my-1 min-h-9 px-2 rounded-md bg-purple-50 text-purple-800 text-left text-sm tabular-nums cursor-pointer">
+        onClick={() => onSelectRow(next.row.id)} className="mx-2.5 my-1 min-h-10 px-2 rounded-md bg-purple-50 text-purple-800 text-left text-base font-medium tabular-nums cursor-pointer">
         {next.row.distanceM !== null ? t("fieldNext", { code: next.row.code, m: next.row.distanceM, deg: next.row.bearingDeg }) : t("fieldNextNoFix", { code: next.row.code })}
       </button>
     ) : (
@@ -148,7 +167,7 @@ export function FieldSection({ rows, setters, onPickSetter, setterOnly = true, o
     <>
     {picker}
     {warning}
-    {nextLine}
+    {!(hideNextOf !== null && next?.row?.id === hideNextOf) && nextLine}
     <FieldList rows={setterRows ?? rows} task={task} selectedControlId={selectedControlId} onSelectRow={onSelectRow} onToggle={onToggle} canToggle={canToggle} setter={picked?.seq ?? null} />
     </>
   );

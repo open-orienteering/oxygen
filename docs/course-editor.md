@@ -2110,6 +2110,20 @@ the selection and the undo history (`editorReducer`'s `mode`).
     ("Next 34 · 120 m · 245°"; without a fix the first in list order;
     "All placed" / "All collected" when none is left). A tap selects and
     centres it. `nextForTask` in `lib/editor/field.ts`.
+  - **At a control** `editor-field-here` (every task; the user's ask after
+    the first field test, 2026-12-12): standing at a control, the card names
+    it large, its code (`editor-field-here-code`) and distance
+    (`editor-field-here-distance`, "4 m"), and whether it is done for the
+    task ("Placed ✓" in green, `data-done="true"`; else amber "Hold still…"
+    while placing or collecting, "GPS too weak to mark" when the fix is too
+    poor for a GPS mark, "Not checked" while checking), also when it
+    was marked already. "At" is the nearest control of the list in scope
+    within the GPS mark's radius `R = clamp(accuracy, 10, 20)` m, kept until
+    the fix is more than `R + 10` m from it (`hereFor` in
+    `lib/editor/field.ts`, `AUTO_MARK`'s numbers); walking out lets go of it.
+    On a phone it stands in the sheet's top part, seen at every detent (it
+    takes the selection name's place); on a desktop above the list. The
+    Next line is left out while it names the same control.
   - **The marks** (`fieldMark.*`, `control_field_marks`): one append-only
     row per write (`id` minted by the device, the op id; `mark` `out` /
     `collected`; `is_set`; `marked_at` the device's time, clamped by the
@@ -2159,7 +2173,8 @@ the selection and the undo history (`editorReducer`'s `mode`).
   - **The GPS while placing or collecting** (row L3). Field mode's watch is
     *resilient* (`lib/geo-watch.ts`): a timeout or a lost position starts
     it again after 2 s instead of ending it (a denial still ends it; the
-    viewer's locate button keeps the plain watch); while the page is hidden
+    viewer's locate button is resilient too, docs/system/mobile-layout.md
+    "GPS My location"); while the page is hidden
     the browser delivers nothing, so the fix line says "GPS paused while
     the screen was off" (`data-state="paused"`) until a fix taken after the
     page came back arrives, and the watch is started afresh when it is
@@ -3858,9 +3873,10 @@ whose poll ran meanwhile simply does not conflict (decision log, D10).
 | unit (web) | `lib/editor/__tests__/auto-batch.test.ts` | §9 "In the Oxygen app": the app's fixes judged at their own time, the page's at now and skipped while hidden, a control marked earlier in the batch done for the later fixes, the mark dated by its fix |
 | unit (web) | `lib/editor/__tests__/state.test.ts` "hasDismissable" (and `dismiss` twice keeps the course), `lib/__tests__/native-bridge.test.ts` "onAppBack / runAppBack" | §9 "The selection": what the app's Back takes away, the newest handler first |
 | E2E | `e2e/field-mode.spec.ts` "a setter map picked: the map draws only its controls…", "a selected control: ✕ clears it…" (desktop) | §9 "Setter map on the map": only the setter's controls drawn by default with a course picked and no course line, the toggle brings all back, kept over a reload; "The selection": ✕, the app's Back clears first then lets the app go back |
-| E2E | `e2e/field-mode.spec.ts` "in the Oxygen app: placing takes the app's GPS…" (fake bridge) | §9 "In the Oxygen app": Check stays on the page's GPS, Place starts the app's, a hidden page marks a control from the app's fixes with a gap filled by a drain, at the fix's own time, the app's buzz, Check stops the app's GPS |
+| E2E | `e2e/field-mode.spec.ts` "in the Oxygen app: placing takes the app's GPS…" (fake bridge) | §9 "In the Oxygen app": Check stays on the page's GPS, Place starts the app's, a hidden page marks a control from the app's fixes with a gap filled by a drain, at the fix's own time, the app's buzz, the notification line (`gps.note` "At … · 0 m · Placed ✓"), Check stops the app's GPS |
+| E2E | `e2e/field-mode.spec.ts` "standing at a control: the sheet's top part names it large…" (`mobile`) | §9 "At a control": code and "0 m" in the sheet's top part at peek, the peek row still on screen |
 | unit (web) | `lib/__tests__/control-outbox.test.ts` (marks) | §9 "Offline", field marks (L2b): queued per control and mark, the newest kept with its op id, the overlay, the drain's `setFieldMark`, an unknown kind left pending |
-| E2E | `e2e/field-mode.spec.ts` "Field tasks: Place and Collect" (`chromium`, desktop) | §9 "Field tasks" (L2a–L4): the task picker, a tap marks and undo un-marks, the KPI and Next; a faked GPS standing at a control marks it once, undo leaves it un-marked; a setter map's list counts its controls ("Setter 1 · k/n placed") and a refused tap is taken back; offline marks wait and are sent |
+| E2E | `e2e/field-mode.spec.ts` "Field tasks: Place and Collect" (`chromium`, desktop) | §9 "Field tasks" (L2a–L4): the task picker, a tap marks and undo un-marks, the KPI and Next; a faked GPS standing at a control marks it once (the card names it, "0 m", then "Placed ✓"; walking away lets go), undo leaves it un-marked; a setter map's list counts its controls ("Setter 1 · k/n placed") and a refused tap is taken back; offline marks wait and are sent |
 | unit (web), E2E | `lib/structured-search/__tests__/new-anchors.test.ts` "placed"; `e2e/controls.spec.ts` "shows what is placed…" | §9 "Controls page" (L5): the column, the `placed:` filter, *Programmed* |
 | unit (web) | `lib/editor/__tests__/setter-maps.test.ts` "a setter's Field rows" | §9 (F10): the sheet's order, start / finish as such, other kinds as controls, unknown ids left out, distance / bearing / checked through `fieldRows` |
 | unit, integration, E2E | `course-layout.md` "Tests" | Layout mode |

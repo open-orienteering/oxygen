@@ -18,6 +18,8 @@ import type { GeolocationFix, GeoWatch, GeoWatchState } from "./geo-watch";
 import type { NativeChannel, NativeFix } from "./native-bridge";
 
 export const DRAIN_TIMEOUT_MS = 3_000;
+/** How often (by the fixes' own time) the page tells the app it still takes them (`gps.alive`). */
+export const ALIVE_EVERY_MS = 30_000;
 
 export interface NativeGeoWatchDeps {
   channel: NativeChannel;
@@ -42,9 +44,13 @@ export function createNativeGeoWatch(deps: NativeGeoWatchDeps, onChange: (patch:
   /** The gap a drain was already asked for once (not asked again: the fixes go on without it). */
   let retriedAfter: number | null = null;
 
+  /** The fix time of the last `gps.alive`. */
+  let aliveTs = -Infinity;
   const emit = (f: NativeFix) => {
     lastSeq = f.seq;
     lastTs = f.timestamp;
+    // The app stops its GPS when the page has stopped taking fixes for long (docs/system/android-app.md "Stopping").
+    if (f.timestamp - aliveTs >= ALIVE_EVERY_MS || f.timestamp < aliveTs) { aliveTs = f.timestamp; deps.channel.post({ type: "gps.alive" }); }
     const fix = toFix(f);
     onFix?.(fix);
     onChange({ position: fix, error: null });

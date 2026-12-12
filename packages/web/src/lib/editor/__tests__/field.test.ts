@@ -1,7 +1,7 @@
 import { describe, expect, it } from "vitest";
 import { mapGeo } from "@oxygen/shared";
 import {
-  bearingDeg, detentHeights, distanceM, fieldRows, markedFor, nextForTask, taskCount, fixToPaper, initialModeFor, bandCentreOffsetPx, metreStepMm, nearestDetent, nudge,
+  bearingDeg, detentHeights, distanceM, fieldRows, markedFor, nextForTask, hereFor, taskCount, fixToPaper, initialModeFor, bandCentreOffsetPx, metreStepMm, nearestDetent, nudge,
   NUDGE_FINE_MM, type DetentHeights,
 } from "../field";
 
@@ -152,5 +152,23 @@ describe("initial mode (§1, §10)", () => {
     expect(initialModeFor({ phone: false, url: "map" })).toBe("map");
     expect(initialModeFor({ phone: true, url: "map" })).toBe("field");
     expect(initialModeFor({ phone: true, url: null })).toBe("field");
+  });
+});
+
+describe("hereFor (§9 \"At a control\")", () => {
+  const row = (id: number, distanceM: number | null, kind: "control" | "start" | "finish" = "control") =>
+    ({ id, code: String(id), kind, pt: { x: 0, y: 0 }, distanceM, bearingDeg: 0, checked: false, out: id === 31, collected: false });
+  it("names the nearest control within R, marked or not; none without a fix", () => {
+    expect(hereFor([row(31, 4), row(32, 8)], 5, null)?.id).toBe(31); // 31 is placed already: still named
+    expect(hereFor([row(31, 12)], 5, null)).toBeNull(); // R = 10 m at ±5 m
+    expect(hereFor([row(31, 12)], 15, null)?.id).toBe(31); // R = 15 m at ±15 m
+    expect(hereFor([row(31, 4)], null, null)).toBeNull();
+    expect(hereFor([row(1, 2, "start"), row(31, null)], 5, null)).toBeNull(); // start/finish and unplaced rows are not
+  });
+  it("keeps the control until R + 10 m, then lets go; a nearer control takes over", () => {
+    expect(hereFor([row(31, 18)], 5, 31)?.id).toBe(31);
+    expect(hereFor([row(31, 21)], 5, 31)).toBeNull();
+    expect(hereFor([row(31, 9), row(32, 3)], 5, 31)?.id).toBe(32);
+    expect(hereFor([row(31, 3), row(32, 9)], 5, 31)?.id).toBe(31);
   });
 });

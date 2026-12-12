@@ -150,6 +150,37 @@ test.describe("Field mode on a phone (docs/course-editor.md §9, §10)", () => {
     expect(scale!).toBeLessThan(20000);
   });
 
+  test("standing at a control: the sheet's top part names it large with its distance, the peek row stays (§9 \"At a control\")", async ({ page, context }) => {
+    // The control's WGS 84 from a wide window of the same browser (Field mode there centres the selection exactly).
+    const wide = await context.newPage();
+    await wide.setViewportSize({ width: 1280, height: 800 });
+    await openEditor(wide);
+    await wide.getByTestId("editor-mode-field").click();
+    await pickCourse(wide);
+    const wideRow = wide.locator('[data-testid="editor-field-row"][data-kind="control"]').nth(1);
+    const id = (await wideRow.getAttribute("data-control-id"))!;
+    const s = (await sites(wide)).find((x) => x.id === id)!;
+    await wideRow.locator("button").first().click();
+    const wv = wide.getByTestId("map-viewer");
+    await expect.poll(async () => Math.hypot(Number(await wv.getAttribute("data-centre-x")) / 1000 - s.mm.x, Number(await wv.getAttribute("data-centre-y")) / 1000 - s.mm.y), { timeout: 15000 }).toBeLessThan(0.05);
+    const at = { latitude: Number(await wv.getAttribute("data-center-lat")), longitude: Number(await wv.getAttribute("data-center-lng")), accuracy: 5 };
+    await wide.close();
+    await context.grantPermissions(["geolocation"]);
+    await context.setGeolocation(at);
+    await openEditor(page);
+    await pickCourse(page);
+    const here = sheet(page).getByTestId("editor-field-here");
+    await expect(here).toHaveAttribute("data-control-id", id, { timeout: 15000 });
+    await expect(here.getByTestId("editor-field-here-code")).toHaveText(s.code);
+    await expect(here.getByTestId("editor-field-here-distance")).toHaveText("0 m");
+    await expect(here).toHaveAttribute("data-done", "false");
+    // At peek, with the peek row's targets still on screen.
+    await expect(sheet(page)).toHaveAttribute("data-detent", "peek");
+    await expect(here).toBeInViewport();
+    await expect(page.getByTestId("editor-field-add")).toBeInViewport();
+    if (process.env.FIELD_HERE_SHOT) await page.screenshot({ path: process.env.FIELD_HERE_SHOT });
+  });
+
   test("detents; selecting from the list keeps the control above the sheet", async ({ page }) => {
     await openEditor(page);
     await pickCourse(page);
@@ -863,8 +894,15 @@ test.describe("Field tasks: Place and Collect (docs/course-editor.md §9 \"Field
       await page.evaluate((f) => (window as unknown as { __fakeFix: (x: unknown) => void }).__fakeFix(f), { ...at, accuracy: 4 });
       await expect(page.getByTestId("editor-field-fix")).toHaveAttribute("data-state", "fix", { timeout: 15000 });
       await expect(row).toHaveAttribute("data-distance-m", "0", { timeout: 15000 });
+      // Standing at it, the card names it large with its distance (§9 "At a control").
+      const here = page.getByTestId("editor-field-here");
+      await expect(here).toHaveAttribute("data-control-id", String(id), { timeout: 15000 });
+      await expect(here.getByTestId("editor-field-here-distance")).toHaveText("0 m");
       // Three fixes over five seconds at the control.
       await expect(row).toHaveAttribute("data-out", "true", { timeout: 20000 });
+      // Marked, it is still named, now as placed.
+      await expect(here).toHaveAttribute("data-done", "true", { timeout: 15000 });
+      await expect(here).toContainText("Placed ✓");
       const stored = await marksOf();
       expect(stored.find((m) => m.controlId === id)?.out).toMatchObject({ via: "gps" });
       // Undone while standing there: it stays not out.
@@ -875,6 +913,9 @@ test.describe("Field tasks: Place and Collect (docs/course-editor.md §9 \"Field
       // A weak fix is said so, and marks nothing.
       await page.evaluate((f) => (window as unknown as { __fakeFix: (x: unknown) => void }).__fakeFix(f), { ...at, accuracy: 40 });
       await expect(page.getByTestId("editor-field-fix")).toHaveAttribute("data-auto", "weak", { timeout: 15000 });
+      // Walking out of its circle (≈ 110 m north): the card lets go of it.
+      await page.evaluate((f) => (window as unknown as { __fakeFix: (x: unknown) => void }).__fakeFix(f), { lat: at.lat + 0.001, lng: at.lng, accuracy: 4 });
+      await expect(page.getByTestId("editor-field-here")).toHaveCount(0, { timeout: 15000 });
     } finally {
       await clearMarks();
       await page.evaluate(() => localStorage.removeItem("oxygen.editor.fieldTask")).catch(() => undefined);
@@ -936,8 +977,9 @@ test.describe("Field tasks: Place and Collect (docs/course-editor.md §9 \"Field
       await expect(row).toHaveAttribute("data-out", "true", { timeout: 15000 });
       // Marked by the fourth fix (three in a row over at least five seconds), at that fix's own time.
       await expect.poll(async () => (await marksOf()).find((m) => m.controlId === id)?.out ?? null, { timeout: 15000 }).toMatchObject({ via: "gps", at: new Date(fixes[3].timestamp).toISOString() });
-      // The app buzzes and beeps.
+      // The app buzzes and beeps; its notification names the control at hand (`gps.note`).
       expect((await posted()).some((m) => m.type === "signal.mark")).toBe(true);
+      await expect.poll(async () => (await posted() as { type: string; text?: string }[]).filter((m) => m.type === "gps.note").map((m) => m.text).pop(), { timeout: 15000 }).toMatch(/^At \S+ · 0 m · Placed ✓$/);
       // Back to checking: the app's GPS is stopped.
       await page.evaluate(() => {
         Object.defineProperty(document, "visibilityState", { configurable: true, get: () => "visible" });
