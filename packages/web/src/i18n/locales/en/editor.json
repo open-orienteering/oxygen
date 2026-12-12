@@ -514,7 +514,6 @@
   "fieldScreenOn": "screen kept on",
   "fieldSelectionClose": "Close (deselect)",
   "fieldSetterOnly": "Only its controls",
-  "fieldSetterAll": "All controls",
   "fieldSetterOnlyTitle": "Which controls the map draws while a setter map is picked",
   "fieldAppGps": "GPS on with the screen off",
   "viewVariant": "Variant",

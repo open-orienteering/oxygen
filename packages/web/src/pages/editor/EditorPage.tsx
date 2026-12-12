@@ -164,15 +164,6 @@ export function EditorPage() {
   const [inbound] = useState(() => parseEditorUrl(searchParams));
   // A phone opens in Field mode (§9, §10); the URL's `mode` wins, but Layout is not a phone mode.
   const [state, dispatch] = useReducer(editorReducer, isMobile, (phone: boolean) => ({ ...initialEditorState, mode: initialModeFor({ phone, url: inbound.mode }) }));
-  // The Oxygen app's Back (docs/system/android-app.md "Back"): takes away a selection (a control, an object, a
-  // phantom, a tool) like Escape before the app leaves the editor; with nothing to take away the app goes back.
-  const backState = useRef(state);
-  backState.current = state;
-  useEffect(() => onAppBack(() => {
-    if (!hasDismissable(backState.current)) return false;
-    dispatch({ type: "escape" });
-    return true;
-  }), []);
   const fieldMode = state.mode === "field";
   const online = useOnlineStatus();
   const caps = useCapabilities();
@@ -398,10 +389,14 @@ export function EditorPage() {
   // With a setter map picked, the map draws only its controls unless the setter asks for all (the user's ask,
   // 2026-12-12; §9 "Setter map on the map"). Kept per browser.
   const [setterOnly, setSetterOnly] = useLocalStorage<boolean>(FIELD_SETTER_ONLY_KEY, true);
-  const setterOnlyIds = useMemo(
-    () => (fieldMode && setterOnly && fieldSetters.picked?.setter ? new Set(fieldSetters.picked.setter.controls) : null),
-    [fieldMode, setterOnly, fieldSetters.picked],
-  );
+  // The selected control and controls in no setter map (CRS-002: one just placed, say) stay drawn too.
+  const setterOnlyIds = useMemo(() => {
+    const setter = fieldMode && setterOnly ? fieldSetters.picked?.setter : null;
+    if (!setter) return null;
+    const ids = new Set([...setter.controls, ...setter.unassigned]);
+    if (state.selectedControlId !== null) ids.add(state.selectedControlId);
+    return ids;
+  }, [fieldMode, setterOnly, fieldSetters.picked, state.selectedControlId]);
   // A locked phone gets no GPS in a browser: the screen stays on while placing or collecting (row L3). The app's
   // GPS goes on with the screen off, so the app needs no lock.
   const screen = useWakeLock(fieldMode && fieldTask !== "check" && !geo.native);
@@ -1899,7 +1894,9 @@ export function EditorPage() {
 
   const courseView = !canvasAll;
   /** The one course the layer highlights — and the only one it splices the provisional visit into. */
-  const highlightCourseName = courseView ? selectedCourse?.name : undefined;
+  // With a setter map picked and only its controls drawn (§9 "Setter map on the map"), the map is the setter
+  // sheet's view: codes, no course line (the user's pick, 2026-12-12).
+  const highlightCourseName = courseView && !setterOnlyIds ? selectedCourse?.name : undefined;
 
   const tool = state.tool;
   const toolBinding: EditorToolBinding | null = (() => {
@@ -2499,7 +2496,7 @@ export function EditorPage() {
     fix,
     bottomInsetPx: isMobile ? sheetPx : 0,
     fullBleed: isMobile,
-    ...(selectedCourse && courseView && state.view !== "all-variations" ? { onLegClick: handleLegClick } : {}),
+    ...(selectedCourse && courseView && state.view !== "all-variations" && !setterOnlyIds ? { onLegClick: handleLegClick } : {}),
     tool: shownBinding,
     placementLoupe,
     snap: snapIndex ? snap : null,
@@ -2572,6 +2569,31 @@ export function EditorPage() {
 
   const layoutKey = layoutMode.onKey;
   const mapKey = mapMode.onKey;
+  /**
+   * The Oxygen app's Back (docs/system/android-app.md "Back"; §9 "The selection"): Escape's step in Course and
+   * Field mode — the description dialog, crop mode, a drag in flight, a tool (through `exitTool`, so the chain and
+   * hover go too), then a phantom, an object or a control (`dismiss`, which never drops the course). True when it
+   * took something away; false lets the app go back.
+   */
+  const appBack = useRef<() => boolean>(() => false);
+  appBack.current = () => {
+    if (state.mode !== "course" && state.mode !== "field") return false;
+    if (descControlId !== null) { closeDescription(); return true; }
+    if (cropMode) { setCropModeId(null); return true; }
+    if (!hasDismissable(state)) return false;
+    setAreaOpen(false);
+    if (gesture.current?.kind === "bend" || gesture.current?.kind === "bend-grip") {
+      gesture.current = null;
+      redraw();
+    }
+    setLegDraft((d) => (d?.phase === "live" ? null : d));
+    setRadioSwapOffer(null);
+    if (state.tool.kind !== "select") exitTool();
+    else dispatch({ type: "dismiss" });
+    return true;
+  };
+  useEffect(() => onAppBack(() => appBack.current()), []);
+
   useEffect(() => {
     const onKey = (e: KeyboardEvent) => {
       if (descControlId !== null) return;

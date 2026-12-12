@@ -52,6 +52,11 @@ describe("editorReducer (docs/course-editor.md §3)", () => {
     expect(s.selectedCourseId).toBe(1);
     expect(hasDismissable(s)).toBe(false);
     expect(hasDismissable(editorReducer(s, { type: "select-object", id: 5 }))).toBe(true);
+    // Two Backs before a render: the second is a no-op, the course stays.
+    let d = editorReducer(s, { type: "select", id: 31 });
+    d = editorReducer(editorReducer(d, { type: "dismiss" }), { type: "dismiss" });
+    expect(d.selectedControlId).toBeNull();
+    expect(d.selectedCourseId).toBe(1);
   });
 
   it("hide-others needs a course and goes with a course change", () => {

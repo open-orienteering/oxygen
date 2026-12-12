@@ -118,7 +118,7 @@ export function FieldSection({ rows, setters, onPickSetter, setterOnly = true, o
         <button type="button" data-testid="editor-field-setter-only" aria-pressed={setterOnly} title={t("fieldSetterOnlyTitle")}
           onClick={() => onSetterOnly(!setterOnly)}
           className={`min-h-9 px-2 rounded-md border text-xs cursor-pointer ${setterOnly ? "border-purple-300 bg-purple-100 text-purple-700" : "border-slate-200 text-slate-600"}`}>
-          {setterOnly ? t("fieldSetterOnly") : t("fieldSetterAll")}
+          {t("fieldSetterOnly")}
         </button>
       )}
       {kpi && <span data-testid="editor-field-setter-kpi" data-task={task} className="ml-auto shrink-0 text-emerald-700">{kpi}</span>}

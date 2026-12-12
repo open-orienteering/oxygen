@@ -2038,17 +2038,22 @@ the selection and the undo history (`editorReducer`'s `mode`).
   GPS marks and the Next line work on the list in scope: the picked setter
   map's, else the course's. The top bar's course picker stays the
   course's; the peek line's count is the list in scope's (since slice L;
-  before it was the course's); the canvas keeps the course's highlight (Pending: a setter's controls highlighted on the
+  before it was the course's); with *Only its controls* off the canvas keeps the course's highlight (Pending: a setter's controls highlighted on the
   map needs the layer request, F7's files). Decided on the user's
   standing instruction (2026-11-07), for review.
   - **Setter map on the map** (the user's ask, 2026-12-12): with a
     setter map picked, the map draws **only that setter's controls** by
     default (`MapPanel` `onlyControlIds`; crossing and map-issue points
-    keep their own rule). A toggle beside the picker
-    (`editor-field-setter-only`, `aria-pressed`) reads *Only its
-    controls* / *All controls* and switches back to every control; the
-    choice is kept per browser (`oxygen.editor.fieldSetterOnly`, default
-    on). With *None* picked nothing changes.
+    keep their own rule), plus the selected control and the controls in
+    no setter map (one just placed), so nothing selected or new
+    vanishes. The map is then the setter sheet's view: codes, **no course
+    line** and no leg taps even with a course picked (the user's pick,
+    2026-12-12: hiding some of a course's controls would make its line
+    skip and renumber them). A toggle beside the picker
+    (`editor-field-setter-only`, *Only its controls*, `aria-pressed`)
+    switches back to every control and the course's line; the choice is
+    kept per browser (`oxygen.editor.fieldSetterOnly`, default on). With
+    *None* picked nothing changes.
   When controls of the event are in no setter map (added
   after generation, CRS-002), a read-only warning line
   `editor-field-setter-unassigned` (`data-count`) names them under the
@@ -2061,8 +2066,12 @@ the selection and the undo history (`editorReducer`'s `mode`).
   2026-12-12). In the Oxygen app the phone's **Back** does what Escape
   does while there is something to take away (a tool, a multi-selection,
   an object, a phantom, a selected control: `hasDismissable` in
-  `lib/editor/state.ts`), in every mode; with nothing to take away the
-  app goes back (`onAppBack`, system/android-app.md "Back").
+  `lib/editor/state.ts`; also the description dialog and crop mode), in
+  Course and Field mode, through Escape's own steps (a tool ends through
+  `exitTool`; the rest through `dismiss`, which never drops the course,
+  even for two presses before a render); with nothing to take away, and
+  in Layout and Map mode, the app goes back (`onAppBack`,
+  system/android-app.md "Back").
 - **Check-off** (`editor-field-check` on each control row — start and
   finish rows carry none — and `editor-field-selection-check` for a
   selected control): `control.check { controlId, checked }`
@@ -3847,8 +3856,8 @@ whose poll ran meanwhile simply does not conflict (decision log, D10).
 | unit (web) | `lib/__tests__/geo-watch.test.ts`, `wake-lock.test.ts` | §9 "The GPS while placing or collecting" (L3): restart after a timeout or a lost position, a denial ends it, paused while hidden, older fixes ignored; the wake lock asked again when shown, released when off |
 | unit (web) | `lib/__tests__/native-bridge.test.ts`, `native-geo-watch.test.ts`, `geo-watch.test.ts` "hands every fix to onFix" | §9 "In the Oxygen app": the protocol's messages and version, every fix in order, a gap held and drained (a second gap once more), no answer goes on, another drain's answer not taken, a restarted count, no pause while hidden, a drain when shown, a denial ends it, the app stopping ends it and clears the fix |
 | unit (web) | `lib/editor/__tests__/auto-batch.test.ts` | §9 "In the Oxygen app": the app's fixes judged at their own time, the page's at now and skipped while hidden, a control marked earlier in the batch done for the later fixes, the mark dated by its fix |
-| unit (web) | `lib/editor/__tests__/state.test.ts` "hasDismissable", `lib/__tests__/native-bridge.test.ts` "onAppBack / runAppBack" | §9 "The selection": what the app's Back takes away, the newest handler first |
-| E2E | `e2e/field-mode.spec.ts` "a setter map picked: the map draws only its controls…", "a selected control: ✕ clears it…" (desktop) | §9 "Setter map on the map": only the setter's controls drawn by default, *All controls* back, kept over a reload; "The selection": ✕, the app's Back clears first then lets the app go back |
+| unit (web) | `lib/editor/__tests__/state.test.ts` "hasDismissable" (and `dismiss` twice keeps the course), `lib/__tests__/native-bridge.test.ts` "onAppBack / runAppBack" | §9 "The selection": what the app's Back takes away, the newest handler first |
+| E2E | `e2e/field-mode.spec.ts` "a setter map picked: the map draws only its controls…", "a selected control: ✕ clears it…" (desktop) | §9 "Setter map on the map": only the setter's controls drawn by default with a course picked and no course line, the toggle brings all back, kept over a reload; "The selection": ✕, the app's Back clears first then lets the app go back |
 | E2E | `e2e/field-mode.spec.ts` "in the Oxygen app: placing takes the app's GPS…" (fake bridge) | §9 "In the Oxygen app": Check stays on the page's GPS, Place starts the app's, a hidden page marks a control from the app's fixes with a gap filled by a drain, at the fix's own time, the app's buzz, Check stops the app's GPS |
 | unit (web) | `lib/__tests__/control-outbox.test.ts` (marks) | §9 "Offline", field marks (L2b): queued per control and mark, the newest kept with its op id, the overlay, the drain's `setFieldMark`, an unknown kind left pending |
 | E2E | `e2e/field-mode.spec.ts` "Field tasks: Place and Collect" (`chromium`, desktop) | §9 "Field tasks" (L2a–L4): the task picker, a tap marks and undo un-marks, the KPI and Next; a faked GPS standing at a control marks it once, undo leaves it un-marked; a setter map's list counts its controls ("Setter 1 · k/n placed") and a refused tap is taken back; offline marks wait and are sent |
