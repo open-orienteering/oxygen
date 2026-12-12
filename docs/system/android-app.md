@@ -1,0 +1,96 @@
+# The Oxygen app for Android
+
+A small Android app, called **Oxygen**, that opens any Oxygen instance in a
+WebView and adds what a phone browser cannot do: GPS with the screen off. Its
+first use is Field mode's GPS marks while placing and collecting controls
+([course-editor.md](../course-editor.md) §9 "Field tasks", "In the Oxygen
+app"). Planned 2026-12-12 (plan:
+<https://claude.ai/artifact/3hNULHzF8yqxSKNv7Nsh3w>).
+
+**State:** a test version, side-loaded, not on Google Play. The app's code
+lives outside this repository for now (the user's `androlox` folder, app id
+`org.open_orienteering.oxygen`); this page is the contract between the two
+sides. The web side ships in this repository and does nothing in a browser.
+
+## Choices (the user's picks, 2026-12-12)
+
+| Question | Pick |
+|---|---|
+| Wrapper | A plain Android WebView with a message bridge. A Trusted Web Activity runs the page in Chrome, where nothing native can reach the page; Capacitor is built around bundled web assets, not a server the user picks. |
+| Which server | Any: the first screen takes the instance's address and remembers earlier ones. |
+| When the app's GPS runs | Only while Place or Collect is picked in Field mode. Check keeps the page's own GPS. |
+| Where the marking rule runs | In the page (`lib/editor/auto-mark.ts`), fed every fix; the app keeps a buffer of recent fixes so the page can fill gaps. No Kotlin copy of the rule unless the forest test shows the page stalling. |
+| Sign-in behind Google IAP | Google refuses its sign-in in an embedded WebView. The test version sends a browser user agent, which works today but is against Google's policy; this needs a real answer before Play. |
+| Where the APK is built | On the user's laptop (the cloud environment cannot download the Android SDK). |
+
+## The bridge
+
+The app registers `WebViewCompat.addWebMessageListener` under the name
+`oxygenNative`, allowed only for the origin of the instance the user picked,
+so `window.oxygenNative` exists on that instance's pages and nowhere else.
+Messages are JSON strings with the protocol version `v` (now `1`); a message
+of another version is dropped (`lib/native-bridge.ts`).
+
+| Direction | Message | Meaning |
+|---|---|---|
+| page → app | `gps.start` | Start the GPS service (a foreground service with a notification). |
+| page → app | `gps.stop` | Stop it. |
+| page → app | `gps.drain {after}` | Send again every buffered fix with `seq` greater than `after`. |
+| page → app | `signal.mark` | A GPS mark was made: buzz and beep. |
+| app → page | `gps.fix {fix}` | A fix: `seq` (one up per fix since the service started), `lat`, `lng`, `accuracy` (m), `timestamp` (ms), `speed` (m/s or null). |
+| app → page | `gps.fixes {after, fixes}` | The answer to `gps.drain`, oldest first, possibly empty. |
+| app → page | `gps.error {error}` | `denied` (no permission; the page's watch ends) or `unavailable` (no fix for now). |
+| app → page | `gps.state {running}` | `running: false`: the service stopped on its own (the notification's Stop, the system). |
+
+### The page's side
+
+- `lib/native-geo-watch.ts`: the watch over the bridge. It never pauses
+  while the page is hidden, needs no secure origin (a venue box on plain
+  http works), and passes on every fix in order: a fix that skips a `seq`
+  is held while the missing ones are drained (3 s without an answer: the
+  held fixes go on without them); when the page is shown again it drains
+  anything newer than its last fix.
+- `useGeolocationWatch({ resilient, native })` picks it inside the app and
+  hands every fix to `takeFixes`; `useFieldFix` asks for it while placing
+  or collecting.
+- `useAutoMark` steps through every fix since its last step, judges the
+  app's fixes at their own time and dates a mark with its fix's time.
+- `signalFieldMark` posts `signal.mark` instead of vibrating and beeping.
+- No screen wake lock in the app; the fix line reads "GPS on with the
+  screen off" (`data-screen="app"`).
+
+### The app's side
+
+- **GPS service:** a `location` foreground service on the fused location
+  provider at high accuracy, a fix every 1–2 s, started only from
+  `gps.start` while the app is in front (the tap on Place or Collect), so
+  while-in-use location access holds with the screen off and the app does
+  not ask for background location. It holds a partial wake lock, keeps the
+  recent fixes in a ring buffer for `gps.drain`, and has Stop on its
+  notification.
+- **WebView:** never paused (`onPause` / `pauseTimers` not called while the
+  service runs) and its renderer kept at important priority, so posted
+  fixes are handled with the screen off. DOM storage on, so the service
+  worker, the offline cache and the outbox work as in a browser (each
+  instance keeps its own storage).
+- **Buzz and beep:** vibration with alarm usage and a short tone on the
+  notification stream, which Android allows with the screen off.
+- **Navigation:** pages of other sites open outside the app, except the
+  sign-in pages. Plain http is allowed for venue boxes.
+
+## Open points
+
+- Whether the WebView keeps running JavaScript with the screen off on real
+  phones (vendor battery savers) is unproven until the forest test; the
+  drain fills gaps but marks then come late.
+- After the page reloads, fixes taken before the reload are not replayed.
+- Sign-in behind Google IAP needs a policy-compliant way before Play.
+- Play Store: signing, the foreground-service declaration, a disclosure
+  before the location prompt, the then-current target SDK.
+
+## Tests
+
+The web side's tests are listed in [course-editor.md](../course-editor.md)
+"Tests" (§9 "In the Oxygen app"): unit tests of the protocol and the watch
+with a fake channel, and an E2E test with a fake `window.oxygenNative` that
+marks a control while the page is hidden.

@@ -29,7 +29,7 @@ Older course notes that share the prefix: [course-maps.md](course-maps.md), [cou
 | Folder | What goes there |
 | --- | --- |
 | [guide/](guide/) | What each area of Oxygen does, in full: the detail behind the [feature tour](features.md) |
-| [system/](system/) | Feature and subsystem design: authentication, offline and lease, readout, club library, imports and exports, mobile layout |
+| [system/](system/) | Feature and subsystem design: authentication, offline and lease, readout, club library, imports and exports, mobile layout, the Android app |
 | [ops/](ops/) | Operator guides: Cloud Run deploy, venue box, demo, printers, backup and restore |
 | [releases/](releases/) | Release policy, image tags, and one runbook per release |
 | [dev/](dev/) | Test infrastructure and tooling: E2E sharding, Eventor stub, fixtures, lint policy, [route cost model calibration](dev/route-calibration.md) |

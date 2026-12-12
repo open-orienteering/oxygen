@@ -140,4 +140,14 @@ describe("createGeoWatch", () => {
     make(true, { secure: false }).start();
     expect(state.error).toBe("insecure");
   });
+
+  it("hands every fix to onFix in order, the state keeping the newest", () => {
+    const got: number[] = [];
+    createGeoWatch(deps(), true, (p) => { state = { ...state, ...p }; }, (x) => got.push(x.timestamp!)).start();
+    fix(1_000);
+    fix(2_000);
+    fix(3_000);
+    expect(got).toEqual([1_000, 2_000, 3_000]);
+    expect(state.position?.timestamp).toBe(3_000);
+  });
 });

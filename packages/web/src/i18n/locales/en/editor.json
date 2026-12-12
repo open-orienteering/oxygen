@@ -512,6 +512,7 @@
   "fieldAutoWeak": "GPS too weak to mark (±{{m}} m)",
   "fieldAutoStale": "Waiting for a fresh GPS fix to mark",
   "fieldScreenOn": "screen kept on",
+  "fieldAppGps": "GPS on with the screen off",
   "viewVariant": "Variant",
   "viewVariantHint": "One variant of the course, numbered as it prints",
   "viewAllVariations": "All variations",

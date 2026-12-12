@@ -17,6 +17,8 @@ export type GeolocationFix = {
   timestamp?: number;
   /** Ground speed in m/s when the device reports one, else null. */
   speed?: number | null;
+  /** From the Oxygen app's GPS service (`lib/native-geo-watch.ts`): it also arrives with the screen off. */
+  native?: boolean;
 };
 
 export type GeolocationWatchError = "unsupported" | "insecure" | "denied" | "unavailable" | "timeout" | "unknown";
@@ -65,7 +67,8 @@ export function browserGeoWatchDeps(): GeoWatchDeps {
 
 const OPTIONS: PositionOptions = { enableHighAccuracy: true, maximumAge: 5_000, timeout: 15_000 };
 
-export function createGeoWatch(deps: GeoWatchDeps, resilient: boolean, onChange: (patch: Partial<GeoWatchState>) => void): GeoWatch {
+/** `onFix` sees every fix in order (the state only holds the newest, and React may batch several into one render). */
+export function createGeoWatch(deps: GeoWatchDeps, resilient: boolean, onChange: (patch: Partial<GeoWatchState>) => void, onFix?: (fix: GeolocationFix) => void): GeoWatch {
   let id: number | null = null;
   let restart: unknown = null;
   let wanted = false;
@@ -87,10 +90,9 @@ export function createGeoWatch(deps: GeoWatchDeps, resilient: boolean, onChange:
           onChange({ paused: false });
         }
         const speed = pos.coords.speed;
-        onChange({
-          position: { lat: pos.coords.latitude, lng: pos.coords.longitude, accuracy: pos.coords.accuracy, timestamp: at, speed: typeof speed === "number" && Number.isFinite(speed) ? speed : null },
-          error: null,
-        });
+        const position: GeolocationFix = { lat: pos.coords.latitude, lng: pos.coords.longitude, accuracy: pos.coords.accuracy, timestamp: at, speed: typeof speed === "number" && Number.isFinite(speed) ? speed : null };
+        onFix?.(position);
+        onChange({ position, error: null });
       },
       (err) => {
         const code: GeolocationWatchError = err.code === err.PERMISSION_DENIED ? "denied"

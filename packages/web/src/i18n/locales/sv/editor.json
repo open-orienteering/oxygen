@@ -512,6 +512,7 @@
   "fieldAutoWeak": "För svag GPS för att markera (±{{m}} m)",
   "fieldAutoStale": "Väntar på en färsk GPS-position för att markera",
   "fieldScreenOn": "skärmen hålls på",
+  "fieldAppGps": "GPS på även med skärmen av",
   "viewVariant": "Variant",
   "viewVariantHint": "En variant av banan, numrerad som den skrivs ut",
   "viewAllVariations": "Alla gafflingar",

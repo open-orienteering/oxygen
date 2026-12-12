@@ -815,6 +815,75 @@ test.describe("Field tasks: Place and Collect (docs/course-editor.md §9 \"Field
     }
   });
 
+  test("in the Oxygen app: placing takes the app's GPS, marks with the page hidden, fills a gap from the app's buffer (docs/system/android-app.md)", async ({ page }) => {
+    await clearMarks();
+    // A fake app bridge: records what the page posts, answers a drain from `__appBuffer`.
+    await page.addInitScript(() => {
+      type Msg = Record<string, unknown>;
+      const listeners = new Set<(e: { data: unknown }) => void>();
+      const w = window as unknown as { __appPosted: Msg[]; __appBuffer: Msg[]; __appSend: (m: Msg) => void; oxygenNative: unknown };
+      w.__appPosted = [];
+      w.__appBuffer = [];
+      w.__appSend = (m) => listeners.forEach((f) => f({ data: JSON.stringify({ v: 1, ...m }) }));
+      w.oxygenNative = {
+        postMessage: (d: string) => {
+          const m = JSON.parse(d) as Msg;
+          w.__appPosted.push(m);
+          if (m.type === "gps.drain") {
+            const fixes = w.__appBuffer.filter((f) => (f.seq as number) > (m.after as number));
+            setTimeout(() => w.__appSend({ type: "gps.fixes", after: m.after, fixes }), 20);
+          }
+        },
+        addEventListener: (_t: string, f: (e: { data: unknown }) => void) => listeners.add(f),
+        removeEventListener: (_t: string, f: (e: { data: unknown }) => void) => listeners.delete(f),
+      };
+    });
+    const posted = () => page.evaluate(() => (window as unknown as { __appPosted: { type: string; after?: number }[] }).__appPosted);
+    try {
+      await openEditor(page);
+      await page.getByTestId("editor-mode-field").click();
+      await pickCourse(page);
+      const row = page.locator('[data-testid="editor-field-row"][data-kind="control"]').nth(1);
+      const id = Number(await row.getAttribute("data-control-id"));
+      const at = await latLngOf(page, id);
+      // Checking stays on the page's GPS; placing starts the app's.
+      expect((await posted()).some((m) => m.type === "gps.start")).toBe(false);
+      await page.getByTestId("editor-field-task-out").click();
+      await expect.poll(async () => (await posted()).some((m) => m.type === "gps.start"), { timeout: 15000 }).toBe(true);
+      await expect(page.getByTestId("editor-field-fix")).toHaveAttribute("data-screen", "app");
+      // The screen goes off.
+      await page.evaluate(() => {
+        Object.defineProperty(document, "visibilityState", { configurable: true, get: () => "hidden" });
+        document.dispatchEvent(new Event("visibilitychange"));
+      });
+      // Five fixes at the control over eight seconds; the page gets the first and the last, the rest by a drain.
+      const t0 = Date.now() - 10_000;
+      const fixes = [1, 2, 3, 4, 5].map((seq) => ({ seq, lat: at.lat, lng: at.lng, accuracy: 4, timestamp: t0 + (seq - 1) * 2_000, speed: 0 }));
+      await page.evaluate((all) => {
+        const w = window as unknown as { __appBuffer: unknown[]; __appSend: (m: unknown) => void };
+        w.__appBuffer = all;
+        w.__appSend({ type: "gps.fix", fix: all[0] });
+        w.__appSend({ type: "gps.fix", fix: all[4] });
+      }, fixes);
+      await expect.poll(async () => (await posted()).find((m) => m.type === "gps.drain")?.after, { timeout: 15000 }).toBe(1);
+      await expect(row).toHaveAttribute("data-out", "true", { timeout: 15000 });
+      // Marked by the fourth fix (three in a row over at least five seconds), at that fix's own time.
+      await expect.poll(async () => (await marksOf()).find((m) => m.controlId === id)?.out ?? null, { timeout: 15000 }).toMatchObject({ via: "gps", at: new Date(fixes[3].timestamp).toISOString() });
+      // The app buzzes and beeps.
+      expect((await posted()).some((m) => m.type === "signal.mark")).toBe(true);
+      // Back to checking: the app's GPS is stopped.
+      await page.evaluate(() => {
+        Object.defineProperty(document, "visibilityState", { configurable: true, get: () => "visible" });
+        document.dispatchEvent(new Event("visibilitychange"));
+      });
+      await page.getByTestId("editor-field-task-check").click();
+      await expect.poll(async () => (await posted()).some((m) => m.type === "gps.stop"), { timeout: 15000 }).toBe(true);
+    } finally {
+      await clearMarks();
+      await page.evaluate(() => localStorage.removeItem("oxygen.editor.fieldTask")).catch(() => undefined);
+    }
+  });
+
   test("a setter map's list: Place counts its controls; a refused tap is taken back", async ({ page }) => {
     type Listed = { seq: number; kind: string; setter: { index: number; controls: number[] } | null };
     await clearMarks();

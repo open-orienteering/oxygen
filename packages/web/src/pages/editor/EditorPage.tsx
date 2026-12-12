@@ -168,7 +168,6 @@ export function EditorPage() {
   const caps = useCapabilities();
   const canReview = caps.has("courses.review");
   const canEdit = caps.has("courses.edit");
-  const geo = useFieldFix(fieldMode);
 
   // Every write goes to the event the editor was opened on (MC-17, CRS-015): a client pinned to it, never the page
   // URL's event at send time. The route keys the page on the event, so a new event is a new page (`CourseEditorRoute`).
@@ -366,8 +365,6 @@ export function EditorPage() {
   // ─── Field mode (§9): the fix on paper, distance / bearing, check-off ─
   const rotationCorrection = mapMetadata.data?.rotationCorrection;
   const paperFrame = useMemo(() => (mapDoc ? paperFrameOf(mapDoc.header, rotationCorrection) : null), [mapDoc, rotationCorrection]);
-  const fix = fieldMode ? geo.position : null;
-  const paperFix = useMemo(() => (fix ? fixToPaper(paperFrame, fix) : null), [fix, paperFrame]);
   const checkedIds = useMemo(() => new Set((controlList.data ?? []).filter((c) => c.checkedAt).map((c) => c.id)), [controlList.data]);
   // Field tasks (§9 "Field tasks", slice L): the marks (put out, collected), what the setter is out doing, the list
   // in scope (the picked setter map's, else the course's).
@@ -378,13 +375,19 @@ export function EditorPage() {
   const marksById = useMemo(() => new Map((fieldMarks.data?.controls ?? []).map((m) => [m.controlId, m])), [fieldMarks.data]);
   const [storedTask, setFieldTask] = useLocalStorage<FieldTask>(FIELD_TASK_KEY, "check");
   const fieldTask: FieldTask = marksOn ? storedTask : "check";
+  // The GPS (§9); inside the Oxygen app placing and collecting take the app's GPS, which keeps going with the
+  // screen off (docs/system/android-app.md).
+  const geo = useFieldFix(fieldMode, fieldTask);
+  const fix = fieldMode ? geo.position : null;
+  const paperFix = useMemo(() => (fix ? fixToPaper(paperFrame, fix) : null), [fix, paperFrame]);
   const [setterSeq, setSetterSeq] = useState<number | null>(null);
   const fieldList = useMemo(() => fieldRows(rows, paperFix, mapScale, checkedIds, marksById), [rows, paperFix, mapScale, checkedIds, marksById]);
   const fieldSetters = useFieldSetters({ setterSeq, fix: paperFix, mapScale, marks: marksById });
   /** The list the toggles, the counts, the Next line and the GPS marks are about. */
   const scopeRows = fieldSetters.rows ?? fieldList;
-  // A locked phone gets no GPS in a browser: the screen stays on while placing or collecting (row L3).
-  const screen = useWakeLock(fieldMode && fieldTask !== "check");
+  // A locked phone gets no GPS in a browser: the screen stays on while placing or collecting (row L3). The app's
+  // GPS goes on with the screen off, so the app needs no lock.
+  const screen = useWakeLock(fieldMode && fieldTask !== "check" && !geo.native);
 
   // ─── Write plumbing ──────────────────────────────────────
   const invalidate = useCallback(() => {
@@ -1221,7 +1224,8 @@ export function EditorPage() {
   // GPS marks while placing or collecting (row L4): at once, buzz or beep; undo is the toggle or Undo.
   const fieldNext = useMemo(() => (fieldMode ? nextForTask(scopeRows, fieldTask) : null), [fieldMode, scopeRows, fieldTask]);
   const autoMark = useAutoMark({
-    active: fieldMode && canReview && !geo.paused, task: fieldTask, rows: scopeRows, fix, paperFix, mapScale,
+    active: fieldMode && canReview && !geo.paused, task: fieldTask, rows: scopeRows, fix, takeFixes: geo.takeFixes,
+    toPaper: (f) => fixToPaper(paperFrame, f), mapScale,
     onMark: (task, made) => setMark(made.id, task, true, { via: "gps", at: made.at, fix: made.fix }),
   });
 
@@ -2994,7 +2998,7 @@ export function EditorPage() {
   };
   const fieldSection = (
     <>
-      <div className="px-2.5 py-1"><FixStatus accuracyM={fix?.accuracy ?? null} error={geo.error} watching={geo.watching} paused={geo.paused} screen={fieldTask === "check" ? null : screen} weak={autoMark.weak} /></div>
+      <div className="px-2.5 py-1"><FixStatus accuracyM={fix?.accuracy ?? null} error={geo.error} watching={geo.watching} paused={geo.paused} screen={fieldTask === "check" ? null : geo.native ? "app" : screen} weak={autoMark.weak} /></div>
       <FieldSection rows={fieldList} setters={fieldSetters} onPickSetter={setSetterSeq} task={fieldTask} onTask={marksOn ? pickFieldTask : null} next={fieldNext}
         selectedControlId={state.selectedControlId} onSelectRow={selectRow}
         onToggle={toggleForTask} canToggle={canReview} hasCourse={!!(selectedCourse && structure)} />

@@ -1,8 +1,12 @@
 /**
  * The buzz and the beep of a GPS mark (docs/course-editor.md §9 "Field tasks", row L4). Vibration where the
  * browser has it (not Safari on iOS); a short tone through Web Audio, whose context iOS only lets run after a
- * tap: `unlockFieldAudio` is called from the tap that picks Place or Collect.
+ * tap: `unlockFieldAudio` is called from the tap that picks Place or Collect. Inside the Oxygen app
+ * (docs/system/android-app.md) the app buzzes and beeps instead, since the page's own vibration and audio do not
+ * run with the screen off.
  */
+
+import { nativeChannel } from "../native-bridge";
 
 let ctx: AudioContext | null = null;
 
@@ -20,6 +24,8 @@ export function unlockFieldAudio(): void {
 
 /** A mark was made by GPS: buzz and beep where the device can. */
 export function signalFieldMark(): void {
+  const app = nativeChannel();
+  if (app) { app.post({ type: "signal.mark" }); return; }
   try {
     if (typeof navigator !== "undefined" && typeof navigator.vibrate === "function") navigator.vibrate([120, 80, 120]);
   } catch { /* no vibration */ }
