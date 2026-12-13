@@ -118,16 +118,27 @@ GPS service now stops:
   closed) or the notification's Stop is pressed;
 - when the app is swiped away from the recent apps (`onTaskRemoved`) or
   closed with Back;
-- 10 minutes after the app went out of sight **with the screen on** (another
-  app, Home): the notification says "Stops at 14:20 unless you come back";
-  coming back cancels it. A screen going off is not leaving (checked 2 s
-  after `onStop`, `PowerManager.isInteractive`);
-- 10 minutes after the last `gps.alive` / `gps.note` from a page that has
+- 30 minutes after the app went out of sight **with the screen on and
+  unlocked** (another app, Home): the notification says "Stops at 14:20
+  unless you come back"; coming back cancels it, and each GPS mark starts
+  the count over (app 0.1.5; 10 minutes in 0.1.4). A screen going off, or
+  the lock screen, is not leaving (checked 2 s after `onStop`,
+  `PowerManager.isInteractive`, `KeyguardManager.isKeyguardLocked`);
+- 30 minutes after the last `gps.alive` / `gps.note` from a page that has
   sent one (a page that stopped taking fixes). A page without heartbeats
   (before PR 348) is never stopped this way.
 
 The page then gets `gps.state {running: false}`; picking Place or Collect
 again starts it.
+
+## Track
+
+Each run of the GPS service (app 0.1.5) writes a GPX track of its fixes,
+with their accuracy, to the app's own files:
+`Android/data/org.open_orienteering.oxygen/files/tracks/oxygen-<UTC
+start>.gpx` (`TrackWriter.kt`), appended and flushed per fix, closed when
+the service stops. It stays on the phone for now (`adb pull`); where tracks
+are stored in Oxygen is still open (the user, 2026-12-13).
 
 ## Back
 
