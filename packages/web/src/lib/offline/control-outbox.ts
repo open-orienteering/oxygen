@@ -440,7 +440,8 @@ export function drain(
             ? { ok: { version: e.decision.version } }
             : { conflict: { theirs: e.decision.theirs, version: e.decision.version } };
         } else if (e instanceof EditorConflict) outcome = { failed: CHANGED_ELSEWHERE };
-        else if (isNetworkFailure(e)) outcome = "network";
+        // A GPS mark waits through server errors too (nobody is there to tap it again): `worthRetrying`.
+        else if (isNetworkFailure(e) || (sent.kind === "mark" && sent.via === "gps" && worthRetrying(e))) outcome = "network";
         else outcome = { failed: e instanceof Error ? e.message : String(e) };
       }
       /** True when the entry was merged into while in flight and goes out again next. */

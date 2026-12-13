@@ -34,7 +34,7 @@ export const AUTO_MARK = {
   hysteresisM: 10,
   dwellFixes: 3,
   dwellMs: 5_000,
-  dwellSpreadM: 10,
+  dwellSpreadM: 6,
   dwellMaxSpeedMps: 1,
   rearmM: 30,
 } as const;

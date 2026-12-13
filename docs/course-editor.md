@@ -2163,7 +2163,7 @@ the selection and the undo history (`editorReducer`'s `mode`).
     `data-auto="weak"`); the control is within R = clamp(accuracy, 10 m,
     20 m) in unrounded ground metres, at a reported speed of at most
     2.5 m/s; three such fixes in a row spanning at least 5 s, **standing**:
-    each within 10 m of the first of them and none at a reported speed over
+    each within 6 m of the first of them and none at a reported speed over
     1 m/s, so walking through the circle at an ordinary pace does not mark
     (the app review, 2026-12-13); a fix that breaks this starts the count
     from itself. A fix between

@@ -114,8 +114,6 @@ import { AddMenu, FieldHere, FieldQueueNotice, FieldSection, FieldSelection, Fie
 import { useFieldSetters } from "./useFieldSetters";
 import { MARKS_POLL_MS } from "./useFieldOutbox";
 import { useFieldFix, useFieldGpsStop } from "./useFieldFix";
-/** The app's Back with its GPS running: a second press within this leaves the editor (and stops the GPS). */
-const BACK_AGAIN_MS = 3_000;
 import { useSessionState } from "../../hooks/useSessionState";
 import { useFieldOutbox } from "./useFieldOutbox";
 import type { ControlMoveEntry } from "../../lib/offline/control-outbox";
@@ -124,6 +122,9 @@ import { MapsList } from "./layout/MapsList";
 import { MAPS_LIST_ID, MAPS_LIST_KEY, mapsEntryLabel } from "../../lib/editor/maps-list";
 import { useMapMode } from "./modes/MapMode";
 import { checkInbound, editorSearchFor, fetchIfIdle, parseEditorUrl, type EditorUrlState } from "../../lib/editor/url";
+
+/** The app's Back with its GPS running: a second press within this leaves the editor (and stops the GPS). */
+const BACK_AGAIN_MS = 3_000;
 
 /** How often the leg routes are asked again while a course is open: the server writes the automatic ones after an edit. */
 const AUTO_ROUTE_POLL_MS = 8000;
@@ -1257,6 +1258,7 @@ export function EditorPage() {
   const gpsActivityRef = useRef<() => void>(() => {});
   const autoMark = useAutoMark({
     active: fieldMode && canReview && !geo.paused, task: fieldTask, rows: scopeRows, fix, takeFixes: geo.takeFixes,
+    ready: scopeRows.length > 0 && (!marksOn || fieldMarks.data !== undefined) && (setterSeq === null || fieldSetters.loaded),
     toPaper: (f) => fixToPaper(paperFrame, f), mapScale,
     onMark: (task, made) => { gpsActivityRef.current(); setMark(made.id, task, true, { via: "gps", at: made.at, fix: made.fix }); },
   });
@@ -1268,7 +1270,7 @@ export function EditorPage() {
         : fieldNext?.allDone ? t(fieldTask === "out" ? "fieldAllDone_out" : "fieldAllDone_collected") : null;
   // With the screen off the notification is all the setter sees: a fix too poor to mark, and marks not sent yet.
   const fieldNoteFull = fieldNote === null ? null
-    : [fieldNote, autoMark.weak ? t("fieldNoteWeak") : null, outbox.counts.pending > 0 ? t("fieldNoteWaiting", { count: outbox.counts.pending }) : null].filter(Boolean).join(" · ");
+    : [fieldNote, autoMark.weak ? t("fieldNoteWeak") : null, outbox.counts.pending + outbox.counts.failed > 0 ? t("fieldNoteWaiting", { count: outbox.counts.pending + outbox.counts.failed }) : null].filter(Boolean).join(" · ");
   const noteSent = useRef<{ text: string; at: number }>({ text: "", at: 0 });
   useEffect(() => {
     const fieldNote = fieldNoteFull;
@@ -1284,7 +1286,7 @@ export function EditorPage() {
     nativeChannel()?.post({ type: "gps.note", text: fieldNote });
   }, [fieldNoteFull, fix]);
   // The page's own stops of the app's GPS (useFieldFix.ts): all done, or no mark, touch or control at hand for long.
-  const gpsStop = useFieldGpsStop({ appGps: fieldMode && fieldTask !== "check" && geo.native, watching: geo.watching, allDone: !!fieldNext?.allDone, stopFor: geo.stopFor });
+  const gpsStop = useFieldGpsStop({ appGps: fieldMode && fieldTask !== "check" && geo.native, watching: geo.watching, allDone: !!fieldNext?.allDone, stopFor: geo.stopFor, fix });
   const gpsActivity = gpsStop.activity;
   gpsActivityRef.current = gpsActivity;
   useEffect(() => { if (fieldHere) gpsActivity(); }, [fieldHere, gpsActivity]);

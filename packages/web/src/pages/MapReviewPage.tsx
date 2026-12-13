@@ -8,6 +8,7 @@
  * (`/settings/map-review/:documentHash?clubMap=<series>`) and from an
  * event's course editor (`/:nameId/map-review/:documentHash`).
  */
+import { saveBlob } from "../lib/download-api";
 import { useCallback, useEffect, useMemo, useRef, useState, type ReactNode } from "react";
 import { Link, useNavigate, useParams, useSearchParams } from "react-router-dom";
 import { useTranslation } from "react-i18next";
@@ -743,13 +744,7 @@ function CrtPanel({
     onError(null);
     try {
       const out = await utils.mapImport.exportCrt.fetch({ documentHash, includeMatches });
-      const href = URL.createObjectURL(new Blob([out.crt], { type: "text/plain;charset=utf-8" }));
-      const a = document.createElement("a");
-      a.href = href;
-      a.download = out.fileName;
-      a.click();
-      // Revoking in the same tick cancels the download in some browsers.
-      setTimeout(() => URL.revokeObjectURL(href), 0);
+      saveBlob(new Blob([out.crt], { type: "text/plain;charset=utf-8" }), out.fileName);
       setExported({ rules: out.rules, kept: out.kept, auto: out.auto });
     } catch (err) {
       onError(err instanceof Error ? err.message : String(err));

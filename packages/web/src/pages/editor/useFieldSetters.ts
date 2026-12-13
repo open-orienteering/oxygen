@@ -32,7 +32,9 @@ export function useFieldSetters({ setterSeq, fix, mapScale, marks }: {
     return fieldRows(setterRowInputs(picked.setter.controls, info), fix, mapScale, checked, marks);
   }, [picked, coords.data, controls.data, fix, mapScale, marks]);
   const codeOf = useMemo(() => new Map((controls.data ?? []).map((c) => [c.id, displayCode({ codes: c.codes, name: c.name, seq: c.id, kind: c.kind })])), [controls.data]);
-  return { setters, picked, rows, codeOf };
+  /** The setter maps and the controls are loaded: `rows` is the picked map's, or null as none is picked (or it is gone). */
+  const loaded = maps.data !== undefined && controls.data !== undefined && coords.data !== undefined;
+  return { setters, picked, rows, codeOf, loaded };
 }
 
 export type FieldSetters = ReturnType<typeof useFieldSetters>;

@@ -38,7 +38,10 @@ export type ToApp =
   | { type: "gps.note"; text: string }
   /** The page still takes the fixes (at most every 30 s, from the fixes it handles): the app stops its GPS after a
    *  long silence from a page that has sent one (app 0.1.4; older apps ignore it). */
-  | { type: "gps.alive" };
+  | { type: "gps.alive" }
+  /** A download the page made (`saveBlob`): the WebView cannot fetch a `blob:` link, so the app saves the bytes in
+   *  Downloads (app 0.1.6; older apps ignore it, and nothing is saved). */
+  | { type: "file.save"; name: string; mime: string; base64: string };
 
 /** App → page. */
 export type FromApp =

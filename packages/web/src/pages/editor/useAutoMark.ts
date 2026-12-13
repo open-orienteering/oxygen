@@ -21,9 +21,14 @@ type Pt = { x: number; y: number };
 
 export type AutoMarkMade = BatchMark;
 
-export function useAutoMark({ active, task, rows, fix, takeFixes, toPaper, mapScale, onMark }: {
+export function useAutoMark({ active, ready = true, task, rows, fix, takeFixes, toPaper, mapScale, onMark }: {
   /** Field mode, Place or Collect, allowed to write, GPS not paused. */
   active: boolean;
+  /**
+   * The page's data for judging is there: the list in scope (the picked setter map's, not the course's while the
+   * setter maps load), the marks. Until then the fixes wait (a reload hands the app's fixes over at once).
+   */
+  ready?: boolean;
   task: FieldTask;
   rows: readonly FieldRow[];
   /** The newest fix: a new one runs a step. */
@@ -58,7 +63,7 @@ export function useAutoMark({ active, task, rows, fix, takeFixes, toPaper, mapSc
     if (!active || task === "check") { takeRef.current(); return; }
     // Not ready yet (the map still loading after a reload): the fixes wait, so a burst the app hands over at once
     // (its fixes from before the reload) is judged when the map is there, not dropped.
-    if (!fix || !mapScale || !toPaperRef.current(fix)) return;
+    if (!ready || !fix || !mapScale || !toPaperRef.current(fix)) return;
     const fixes = takeRef.current();
     const hidden = typeof document !== "undefined" && document.visibilityState === "hidden";
     const r = autoBatch(state.current, fixes, rowsRef.current, task, mapScale, { hidden, now: Date.now(), toPaper: toPaperRef.current });
@@ -69,7 +74,7 @@ export function useAutoMark({ active, task, rows, fix, takeFixes, toPaper, mapSc
       signalFieldMark(rowsRef.current.find((row) => row.id === m.id)?.code);
       onMarkRef.current(task, m);
     }
-  }, [active, task, fix, mapScale, paperOk]);
+  }, [active, ready, task, fix, mapScale, paperOk]);
 
   const on = active && task !== "check";
   return { weak: on && weak.key === key && weak.on, close: on && close.key === key && close.on };

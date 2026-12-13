@@ -39,7 +39,7 @@ of another version is dropped (`lib/native-bridge.ts`).
 | page → app | `signal.mark {label?}` | A GPS mark was made: buzz and beep; `label` (the control's code) goes into the track (app 0.1.6). |
 | page → app | `gps.note {text}` | One line for the GPS notification (app 0.1.3; older apps ignore it). |
 | page → app | `gps.alive` | The page still takes the fixes: sent from the fixes it handles, at most every 30 s of fix time (app 0.1.4), and every 60 s by the clock while the watch is wanted, fixes or not. |
-| page → app | `file.save {name, mime, base64}` | A download the page made (`blob:` / `data:`), sent by the app's own script after a download it could not fetch; saved in Downloads (app 0.1.6). |
+| page → app | `file.save {name, mime, base64}` | A file the page made (an export): `saveBlob` sends its bytes instead of a `blob:` link the WebView cannot fetch; the app saves it in Downloads (app 0.1.6; older apps save nothing). |
 | app → page | `gps.fix {fix}` | A fix: `seq` (one up per fix since the service started), `lat`, `lng`, `accuracy` (m), `timestamp` (ms), `speed` (m/s or null). |
 | app → page | `gps.fixes {after, fixes}` | The answer to `gps.drain`, oldest first, possibly empty. |
 | app → page | `gps.error {error}` | `denied` (no permission; the page's watch ends) or `unavailable` (no fix for now: location switched off, the start refused). |
@@ -60,9 +60,13 @@ of another version is dropped (`lib/native-bridge.ts`).
 - **On start** the watch asks for every fix the app holds (`gps.drain`
   after 0) and holds live fixes until the answer, so a page that reloaded
   while the GPS ran judges the fixes taken before it came back (a fresh
-  service holds none). `useAutoMark` keeps fixes waiting until the map's
-  georeference has loaded, and `takeFixes` holds up to 7 200 of them (two
-  hours, as the app's buffer).
+  service holds none). Only fixes newer than the newest an earlier page of
+  the same tab passed on are judged (`sessionStorage`
+  `oxygen.gps.passedOn`), so an undone mark is not marked again and a
+  placing fix is not judged under Collect. `useAutoMark` keeps fixes
+  waiting until the map's georeference, the marks, the controls and the
+  picked setter map have loaded, and `takeFixes` holds up to 7 200 of them
+  (two hours, as the app's buffer).
 - **A stop waits 1.5 s** (`STOP_GRACE_MS`) and is dropped when a watch
   starts meanwhile: a page that remounts while it loads must not stop the
   app's GPS between its two watches (found by the reload E2E test).
@@ -77,8 +81,10 @@ of another version is dropped (`lib/native-bridge.ts`).
   it again.
 - **The page stops the app's GPS itself** (`useFieldGpsStop`): one minute
   after every control in scope is done for the task ("All placed: GPS
-  stopped"), and after 30 minutes with no GPS mark, no touch on the page
-  and no control at hand ("No mark or touch for 30 min: GPS stopped").
+  stopped"), and after 30 minutes with no GPS mark, no touch on the page,
+  no control at hand and no move of more than 50 m ("No mark or touch for
+  30 min: GPS stopped"). Leaving Field mode and coming back counts as
+  opening the page: a running GPS is taken up, a stopped one needs a tap.
 - `useGeolocationWatch({ resilient, native })` picks it inside the app and
   hands every fix to `takeFixes`; `useFieldFix` asks for it while placing
   or collecting.
@@ -164,8 +170,8 @@ of another version is dropped (`lib/native-bridge.ts`).
   sign-in pages; `mailto:`, `tel:` and `intent:` links go to the phone's
   apps; a frame's own navigation stays in its frame.
 - **Downloads:** a link download goes through Android's download manager
-  (with the sign-in cookie); a page-made file (the exports, `blob:`) is read
-  by the page and saved in Downloads (`file.save`).
+  (with the sign-in cookie); a page-made file (the exports) comes over the
+  bridge (`file.save`) and is saved in Downloads.
 - **A page that keeps crashing** (its process died three times within a
   minute) goes back to the instance picker instead of reloading forever.
 - **Edge to edge:** targets Android 15 (API 35); the page sits inside the
@@ -239,8 +245,11 @@ and from the first page back to the instance picker.
   declarations (the in-app note before the location prompt is there).
 - Two controls within the marking radius are never marked by GPS; the fix
   line says "Two controls this close: mark by hand".
-- Without a reported speed, a slow walk through a control's circle can
-  still mark it (only the 10 m spread rule applies then).
+- Without a reported speed, a slow walk (under about 1.2 m/s) through a
+  control's circle can still mark it (only the 6 m spread rule applies
+  then). The forest test tunes the numbers.
+- A stop sent by a page that is closing for good can be lost in its 1.5 s
+  grace; the app's own away and idle stops end the GPS then.
 
 ## Tests
 

@@ -23,6 +23,8 @@ import type { FieldTask } from "../../lib/editor/field";
 export const FIELD_DONE_STOP_MS = 60_000;
 /** No GPS mark and no touch for this long: the app's GPS stops (the app's own away and idle stops are 30 min too). */
 export const FIELD_IDLE_STOP_MS = 30 * 60_000;
+/** Moving this far (m) from where the setter was last at work counts as work for the idle stop. */
+export const FIELD_MOVED_M = 50;
 
 export type FieldGpsStopped = "done" | "idle" | null;
 
@@ -35,13 +37,17 @@ export function useFieldFix(active: boolean, task: FieldTask) {
   // `native` is in the list: a new task can swap the watch, and the new one must be started.
   useEffect(() => {
     if (active) start(native && !tapped.current ? { resume: true } : undefined);
-    else stop();
+    else {
+      stop();
+      // Leaving Field mode: coming back takes up a running GPS only, like opening the page.
+      tapped.current = false;
+    }
   }, [active, start, stop, native]);
 
   /** The task picker's tap (before the task changes): the start that follows may start the app's GPS. */
   const tap = useCallback(() => { tapped.current = true; setStopped(null); }, []);
   /** Start GPS, or a tap on Place / Collect while already on one: starts the app's GPS again after it stopped. */
-  const restart = useCallback(() => { tapped.current = true; setStopped(null); if (active) start(); }, [active, start]);
+  const restart = useCallback(() => { tapped.current = true; setStopped(null); if (active && native) start(); }, [active, native, start]);
   /** The page stops the app's GPS itself (`useFieldGpsStop`), saying why. */
   const stopFor = useCallback((why: Exclude<FieldGpsStopped, null>) => { stop(); setStopped(why); }, [stop]);
 
@@ -52,11 +58,13 @@ export function useFieldFix(active: boolean, task: FieldTask) {
  * The page's own stops of the app's GPS (see above): `appGps` is the app's GPS wanted for Place or Collect;
  * `activity()` is a sign the setter is at work (a GPS mark, standing at a control); a touch on the page counts too.
  */
-export function useFieldGpsStop({ appGps, watching, allDone, stopFor }: {
+export function useFieldGpsStop({ appGps, watching, allDone, stopFor, fix }: {
   appGps: boolean;
   watching: boolean;
   allDone: boolean;
   stopFor: (why: "done" | "idle") => void;
+  /** The newest fix: moving more than `FIELD_MOVED_M` from where the setter was last at work counts as work. */
+  fix?: { lat: number; lng: number } | null;
 }) {
   useEffect(() => {
     if (!appGps || !watching || !allDone) return;
@@ -65,7 +73,17 @@ export function useFieldGpsStop({ appGps, watching, allDone, stopFor }: {
   }, [appGps, watching, allDone, stopFor]);
 
   const lastActive = useRef(0);
-  const activity = useCallback(() => { lastActive.current = Date.now(); }, []);
+  const activeAt = useRef<{ lat: number; lng: number } | null>(null);
+  const activity = useCallback(() => { lastActive.current = Date.now(); activeAt.current = null; }, []);
+  // A long leg or a drive between controls with the phone in the pocket is still work.
+  useEffect(() => {
+    if (!fix) return;
+    const at = activeAt.current;
+    if (!at) { activeAt.current = { lat: fix.lat, lng: fix.lng }; return; }
+    const dy = (fix.lat - at.lat) * 111_320;
+    const dx = (fix.lng - at.lng) * 111_320 * Math.cos((at.lat * Math.PI) / 180);
+    if (Math.hypot(dx, dy) > FIELD_MOVED_M) { lastActive.current = Date.now(); activeAt.current = { lat: fix.lat, lng: fix.lng }; }
+  }, [fix]);
   useEffect(() => {
     if (!appGps || !watching) return;
     lastActive.current = Date.now();

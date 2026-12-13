@@ -232,15 +232,23 @@ describe("createNativeGeoWatch: restarts and second gaps", () => {
     expect(seqs()).toEqual([38, 39, 40, 41]);
   });
 
-  it("a 'running' answer outside a drain counts afresh: a new run's first fix is not a gap", () => {
-    const w = make();
-    begin(w);
+  it("a reload's drain passes on only fixes newer than the ones an earlier page of the tab passed on (memo)", () => {
+    let stored = 0;
+    const memo = { get: () => stored, set: (ts: number) => { stored = ts; } };
+    const a = createNativeGeoWatch({ ...deps(), memo }, (p) => { state = { ...state, ...p }; }, (x) => seen.push(x));
+    begin(a);
     send({ type: "gps.fix", fix: f(1) });
     send({ type: "gps.fix", fix: f(2) });
-    send({ type: "gps.state", running: true });
-    send({ type: "gps.fix", fix: { ...f(5), timestamp: 90_000 } });
-    expect(posted.filter((m) => m.type === "gps.drain")).toHaveLength(1);
-    expect(seen.at(-1)?.timestamp).toBe(90_000);
+    expect(stored).toBe(2_000);
+    a.dispose();
+    seen = [];
+    const b = createNativeGeoWatch({ ...deps(), memo }, (p) => { state = { ...state, ...p }; }, (x) => seen.push(x));
+    b.start({ resume: true });
+    send({ type: "gps.fixes", after: 0, fixes: [f(1), f(2), f(3), f(4)] });
+    expect(seqs()).toEqual([3, 4]);
+    // The count went on through the skipped ones: no gap asked for.
+    send({ type: "gps.fix", fix: f(5) });
+    expect(seqs()).toEqual([3, 4, 5]);
   });
 
   it("tells the app it is alive every minute also without fixes, and not after a stop", () => {

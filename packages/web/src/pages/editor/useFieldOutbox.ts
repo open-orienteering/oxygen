@@ -35,8 +35,10 @@ import {
 } from "../../lib/offline/control-outbox";
 import type { EditorWrites } from "../../lib/editor/write-client";
 
-/** How often a pending queue is retried (also while the browser says it is offline: the flag can lag). */
+/** How often a pending queue is retried while the browser says it is online. */
 export const RETRY_MS = 10_000;
+/** How often it is tried anyway while the browser says it is offline (the flag can lag in the app with the screen off). */
+export const OFFLINE_RETRY_MS = 60_000;
 /** How often the field marks are fetched again (another setter's marks). */
 export const MARKS_POLL_MS = 10_000;
 
@@ -125,9 +127,10 @@ export function useFieldOutbox({ competitionId, writes, online, onSettled, marks
     return () => { gone.current = true; };
   }, []);
 
-  // Not gated on `navigator.onLine`: in the Oxygen app with the screen off the flag may not catch up when the signal
-  // comes back, and a try without a network fails fast (the review of 2026-12-13).
-  const drainNow = useCallback(async () => {
+  // Waits for `navigator.onLine`, except the slow retry (`force`): in the Oxygen app with the screen off the flag may
+  // not catch up when the signal comes back, and a try without a network fails fast (the review of 2026-12-13).
+  const drainNow = useCallback(async (force = false) => {
+    if (!force && typeof navigator !== "undefined" && !navigator.onLine) return;
     // A sent write is the server's now: into the base, so the shown value holds until the refetch answers.
     const onSent = (e: ControlWrite) => {
       const c = coordsOverlay.current, l = listOverlay.current, m = marksOverlay.current;
@@ -182,10 +185,15 @@ export function useFieldOutbox({ competitionId, writes, online, onSettled, marks
     }
   }, [writes, competitionId, drainNow, utils]);
 
-  // Drain on mount, on reconnect, while pending (every RETRY_MS, whatever `online` says), and when the tab is shown again.
+  // Drain on mount, on reconnect, while pending (every RETRY_MS; every OFFLINE_RETRY_MS while the browser says it is
+  // offline, in case it is wrong), and when the tab is shown again.
   const hasPending = counts.pending > 0;
   useEffect(() => {
     if (!hasPending) return;
+    if (!online) {
+      const slow = setInterval(() => { void drainNow(true); }, OFFLINE_RETRY_MS);
+      return () => clearInterval(slow);
+    }
     void drainNow();
     const timer = setInterval(() => { void drainNow(); }, RETRY_MS);
     const onVisible = () => { if (document.visibilityState === "visible") void drainNow(); };

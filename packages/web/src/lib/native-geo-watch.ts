@@ -43,6 +43,12 @@ export interface NativeGeoWatchDeps {
   doc: { visibilityState: string; addEventListener(t: "visibilitychange", f: () => void): void; removeEventListener(t: "visibilitychange", f: () => void): void } | null;
   setTimeout: (fn: () => void, ms: number) => unknown;
   clearTimeout: (h: unknown) => void;
+  /**
+   * The time of the newest fix passed on in this tab (`sessionStorage`), kept across a reload: the start's drain
+   * from 0 passes on only fixes newer than it, so a reload does not judge again what the page before it judged
+   * (an undone mark marked again, a placing fix judged under Collect).
+   */
+  memo?: { get(): number; set(ts: number): void };
 }
 
 const toFix = (f: NativeFix): GeolocationFix => ({ lat: f.lat, lng: f.lng, accuracy: f.accuracy, timestamp: f.timestamp, speed: f.speed, native: true });
@@ -63,11 +69,18 @@ export function createNativeGeoWatch(deps: NativeGeoWatchDeps, onChange: (patch:
 
   /** The fix time of the last `gps.alive`. */
   let aliveTs = -Infinity;
+  /** Fixes at or before this time were passed on by an earlier page in this tab (`memo`). */
+  let floor = -Infinity;
+  /** Releasing a drain's answer: no `gps.alive` per fix (a two-hour drain would post hundreds). */
+  let releasing = false;
+  let memoAt = 0;
   const emit = (f: NativeFix) => {
     lastSeq = f.seq;
     lastTs = f.timestamp;
+    if (f.timestamp <= floor) return;
     // The app stops its GPS when the page has stopped taking fixes for long (docs/system/android-app.md "Stopping").
-    if (f.timestamp - aliveTs >= ALIVE_EVERY_MS || f.timestamp < aliveTs) { aliveTs = f.timestamp; deps.channel.post({ type: "gps.alive" }); }
+    if (!releasing && (f.timestamp - aliveTs >= ALIVE_EVERY_MS || f.timestamp < aliveTs)) { aliveTs = f.timestamp; deps.channel.post({ type: "gps.alive" }); }
+    if (deps.memo && (f.timestamp - memoAt >= 2_000 || f.timestamp < memoAt)) { memoAt = f.timestamp; deps.memo.set(f.timestamp); }
     const fix = toFix(f);
     onFix?.(fix);
     onChange({ position: fix, error: null });
@@ -89,6 +102,10 @@ export function createNativeGeoWatch(deps: NativeGeoWatchDeps, onChange: (patch:
    * go on without the missing ones.
    */
   const release = (giveUp: boolean) => {
+    releasing = true;
+    try { releaseHeld(giveUp); } finally { releasing = false; }
+  };
+  const releaseHeld = (giveUp: boolean) => {
     held = held.filter((f) => lastSeq === null || f.seq > lastSeq).sort((a, b) => a.seq - b.seq);
     while (held.length && (lastSeq === null || held[0].seq <= lastSeq + 1)) {
       const f = held.shift()!;
@@ -158,8 +175,10 @@ export function createNativeGeoWatch(deps: NativeGeoWatchDeps, onChange: (patch:
 
   return {
     start(opts?: GeoWatchStartOptions) {
-      if (wanted) return;
+      // Already wanted: a tap still asks the app (it takes a running GPS up, and starts one whose stop was lost).
+      if (wanted) { if (!opts?.resume) deps.channel.post({ type: "gps.start" }); return; }
       wanted = true;
+      floor = deps.memo?.get() ?? -Infinity;
       // A stop still in its grace is dropped: this watch takes the app's GPS over.
       pendingStop?.cancel();
       pendingStop = null;
@@ -181,8 +200,8 @@ export function createNativeGeoWatch(deps: NativeGeoWatchDeps, onChange: (patch:
             // The app stopped its GPS (the notification's Stop, a timeout, the system), or a resume found it stopped:
             // no fix any more, and nothing to show.
             if (!m.running) { end(false); onChange({ watching: false, position: null, paused: false }); }
-            // It runs (the answer to a start): a GPS started afresh counts from 1 again. The first drain is not cut.
-            else if (!draining()) { held = []; retriedAfter = null; lastSeq = null; lastTs = 0; }
+            // `running: true` (the answer to a start) needs nothing: the start's drain already counts afresh, and a
+            // fix with a lower number and a newer time is read as a new run.
             break;
         }
       });

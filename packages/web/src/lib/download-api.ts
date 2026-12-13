@@ -1,4 +1,5 @@
 import { venueAwareFetch } from "./node-discovery";
+import { nativeChannel } from "./native-bridge";
 
 /**
  * A same-origin `/api/...` file fetched as a blob, its name from
@@ -20,14 +21,29 @@ export async function fetchDownload(url: string, fetchImpl: (url: string) => Pro
   return { blob, filename };
 }
 
-/** Hands a blob to the browser as a download named `filename`. */
+/**
+ * Hands a blob to the browser as a download named `filename`. In the Oxygen app (docs/system/android-app.md
+ * "Downloads") the WebView cannot fetch a `blob:` link, so the bytes go to the app (`file.save`), which saves them
+ * in Downloads.
+ */
 export function saveBlob(blob: Blob, filename: string): void {
+  const app = nativeChannel();
+  if (app) {
+    const r = new FileReader();
+    r.onload = () => {
+      const s = String(r.result);
+      app.post({ type: "file.save", name: filename, mime: blob.type || "application/octet-stream", base64: s.slice(s.indexOf(",") + 1) });
+    };
+    r.readAsDataURL(blob);
+    return;
+  }
   const href = URL.createObjectURL(blob);
   const a = document.createElement("a");
   a.href = href;
   a.download = filename;
   a.click();
-  URL.revokeObjectURL(href);
+  // Revoking in the same tick cancels the download in some browsers.
+  setTimeout(() => URL.revokeObjectURL(href), 0);
 }
 
 /**

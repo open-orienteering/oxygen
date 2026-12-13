@@ -31,8 +31,8 @@ function walk(xs: number[], o: { stepMs?: number; accuracyM?: number; speed?: nu
 
 describe("autoStep", () => {
   it("marks a control after three fixes over five seconds within ten metres", () => {
-    expect(walk([97, 101, 104]).marks).toEqual([]);
-    expect(walk([97, 101, 104, 99]).marks).toEqual([31]);
+    expect(walk([98, 101, 103]).marks).toEqual([]);
+    expect(walk([98, 101, 103, 99]).marks).toEqual([31]);
   });
 
   it("does not mark when walking past at running pace or when the device reports speed", () => {
@@ -45,10 +45,10 @@ describe("autoStep", () => {
   it("does not mark when walking through the circle at an ordinary pace (review 2026-12-13)", () => {
     // 1.5 m/s with a reported speed: never standing.
     expect(walk([92, 93.5, 95, 96.5, 98, 99.5, 101, 102.5, 104, 105.5], { stepMs: 1_000, speed: 1.5 }).marks).toEqual([]);
-    // No speed reported, a brisk walk: more than the spread from where the count began.
-    expect(walk([90, 92.4, 94.8, 97.2, 99.6, 102, 104.4, 106.8], { stepMs: 1_000, speed: null }).marks).toEqual([]);
+    // No speed reported, an ordinary walk (1.4 m/s): more than the spread from where the count began within 5 s.
+    expect(walk([90, 91.4, 92.8, 94.2, 95.6, 97, 98.4, 99.8, 101.2, 102.6, 104, 105.4, 106.8, 108.2], { stepMs: 1_000, speed: null }).marks).toEqual([]);
     // Standing still with the usual jitter, no speed: marked.
-    expect(walk([97, 103, 99, 104, 98, 101], { stepMs: 1_000, speed: null }).marks).toEqual([31]);
+    expect(walk([98, 102, 99, 103, 98, 101], { stepMs: 1_000, speed: null }).marks).toEqual([31]);
   });
 
   it("says when two controls are too close to mark", () => {

@@ -22,6 +22,17 @@ export interface GeolocationWatchOptions {
  */
 export const MAX_WAITING = 7_200;
 
+/** The newest app fix this tab passed on (`createNativeGeoWatch`'s `memo`), kept across a reload. */
+const NATIVE_MEMO_KEY = "oxygen.gps.passedOn";
+const NATIVE_MEMO = {
+  get(): number {
+    try { return Number(sessionStorage.getItem(NATIVE_MEMO_KEY)) || 0; } catch { return 0; }
+  },
+  set(ts: number) {
+    try { sessionStorage.setItem(NATIVE_MEMO_KEY, String(ts)); } catch { /* storage off */ }
+  },
+};
+
 /**
  * Starts / stops the GPS watch with cleanup on unmount. Position updates are forwarded as React state; callers
  * decide how to center the map. `takeFixes` hands over every fix since its last call, in order (the state holds
@@ -41,7 +52,7 @@ export function useGeolocationWatch(opts: GeolocationWatchOptions = {}) {
     };
     const channel = native ? nativeChannel() : null;
     const w = channel
-      ? createNativeGeoWatch({ channel, doc: typeof document !== "undefined" ? document : null, setTimeout: (fn, ms) => setTimeout(fn, ms), clearTimeout: (h) => clearTimeout(h as ReturnType<typeof setTimeout>) }, onChange, onFix)
+      ? createNativeGeoWatch({ channel, doc: typeof document !== "undefined" ? document : null, setTimeout: (fn, ms) => setTimeout(fn, ms), clearTimeout: (h) => clearTimeout(h as ReturnType<typeof setTimeout>), memo: NATIVE_MEMO }, onChange, onFix)
       : createGeoWatch(browserGeoWatchDeps(), resilient, onChange, onFix);
     watch.current = w;
     waiting.current = [];
