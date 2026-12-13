@@ -1,0 +1,1269 @@
+diff --git a/README.md b/README.md
+index c26a455..1dfa865 100644
+--- a/README.md
++++ b/README.md
+@@ -3,7 +3,7 @@
+ A WebView around any Oxygen instance, with GPS that keeps going with the screen off while Field mode places or
+ collects controls. The bridge contract is Oxygen's `docs/system/android-app.md`.
+ 
+-- App id `org.open_orienteering.oxygen`, minSdk 26, targetSdk 34.
++- App id `org.open_orienteering.oxygen`, minSdk 26, targetSdk 35 (compileSdk 35 on AGP 8.2.2; if aapt2 fails on android-35, add `android.aapt2Version=8.6.1-11315950` to gradle.properties or move to AGP 8.6+). No Gradle wrapper is checked in: run `gradle wrapper --gradle-version 8.5` once, or use the laptop's existing wrapper.
+ - Build: `./gradlew assembleDebug` → `app/build/outputs/apk/debug/app-debug.apk`; unit tests: `./gradlew testDebugUnitTest`.
+ - Install: `adb install -r app/build/outputs/apk/debug/app-debug.apk`.
+ 
+diff --git a/app/build.gradle.kts b/app/build.gradle.kts
+index 27e9e88..1ee1ece 100644
+--- a/app/build.gradle.kts
++++ b/app/build.gradle.kts
+@@ -5,14 +5,14 @@ plugins {
+ 
+ android {
+     namespace = "org.open_orienteering.oxygen"
+-    compileSdk = 34
++    compileSdk = 35
+ 
+     defaultConfig {
+         applicationId = "org.open_orienteering.oxygen"
+         minSdk = 26
+-        targetSdk = 34
+-        versionCode = 6
+-        versionName = "0.1.5-test"
++        targetSdk = 35
++        versionCode = 7
++        versionName = "0.1.6-test"
+     }
+ 
+     buildTypes {
+diff --git a/app/src/main/AndroidManifest.xml b/app/src/main/AndroidManifest.xml
+index 0c1174d..1f6b389 100644
+--- a/app/src/main/AndroidManifest.xml
++++ b/app/src/main/AndroidManifest.xml
+@@ -10,9 +10,14 @@
+     <uses-permission android:name="android.permission.POST_NOTIFICATIONS" />
+     <uses-permission android:name="android.permission.WAKE_LOCK" />
+     <uses-permission android:name="android.permission.VIBRATE" />
++    <!-- Android 9 and older: a page-made download into Downloads (newer versions use MediaStore, no permission). -->
++    <uses-permission android:name="android.permission.WRITE_EXTERNAL_STORAGE" android:maxSdkVersion="28" />
+     <!-- Test version: asks once to be left out of battery optimisation (Play restricts this; revisit before Play). -->
+     <uses-permission android:name="android.permission.REQUEST_IGNORE_BATTERY_OPTIMIZATIONS" />
+ 
++    <!-- usesCleartextTraffic: http stays allowed for venue boxes on a LAN (no certificate there). Anyone on that
++         Wi-Fi could change the page, and with it use the GPS bridge (fixes, start the GPS, beep):
++         docs/system/android-app.md "Security". -->
+     <application
+         android:allowBackup="false"
+         android:icon="@mipmap/ic_launcher"
+@@ -34,7 +39,7 @@
+         <activity
+             android:name=".WebActivity"
+             android:exported="false"
+-            android:configChanges="orientation|screenSize|screenLayout|keyboardHidden|smallestScreenSize|uiMode"
++            android:configChanges="orientation|screenSize|screenLayout|keyboard|keyboardHidden|navigation|smallestScreenSize|uiMode|density|fontScale|locale|layoutDirection"
+             android:windowSoftInputMode="adjustResize" />
+ 
+         <service
+@@ -42,6 +47,16 @@
+             android:exported="false"
+             android:foregroundServiceType="location" />
+ 
++        <provider
++            android:name="androidx.core.content.FileProvider"
++            android:authorities="${applicationId}.files"
++            android:exported="false"
++            android:grantUriPermissions="true">
++            <meta-data
++                android:name="android.support.FILE_PROVIDER_PATHS"
++                android:resource="@xml/files" />
++        </provider>
++
+     </application>
+ 
+ </manifest>
+diff --git a/app/src/main/java/org/open_orienteering/oxygen/GpsService.kt b/app/src/main/java/org/open_orienteering/oxygen/GpsService.kt
+index b402823..96f5db4 100644
+--- a/app/src/main/java/org/open_orienteering/oxygen/GpsService.kt
++++ b/app/src/main/java/org/open_orienteering/oxygen/GpsService.kt
+@@ -6,8 +6,11 @@ import android.app.NotificationChannel
+ import android.app.NotificationManager
+ import android.app.PendingIntent
+ import android.app.Service
++import android.content.BroadcastReceiver
+ import android.content.Context
+ import android.content.Intent
++import android.content.IntentFilter
++import android.location.LocationManager
+ import android.content.pm.ServiceInfo
+ import android.os.Build
+ import android.os.IBinder
+@@ -16,6 +19,7 @@ import android.os.PowerManager
+ import androidx.core.app.NotificationCompat
+ import androidx.core.app.ServiceCompat
+ import androidx.core.content.ContextCompat
++import androidx.core.location.LocationManagerCompat
+ import com.google.android.gms.location.LocationCallback
+ import com.google.android.gms.location.LocationRequest
+ import com.google.android.gms.location.LocationResult
+@@ -28,13 +32,20 @@ import com.google.android.gms.location.Priority
+  * location access holds with the screen off and no background-location permission is needed. A fix every second
+  * at high accuracy, numbered (`seq`) from the start of the service and kept in a buffer for `gps.drain`; a
+  * partial wake lock keeps the CPU (and the WebView's JavaScript) running. Stop on the notification ends it.
++ *
++ * Started only by a start from the app in front, and never a second time while it runs (a page that reloads takes
++ * up the running service: `WebActivity.startGps`), since Android 14 may refuse a location service started from the
++ * background. Every start and stop goes through a try or `stopSelf(startId)`, so a refused start ends the service
++ * and tells the page, and a stop followed at once by a start leaves the GPS running.
+  */
+ class GpsService : Service() {
+ 
+     interface Listener {
+         fun onFix(fix: Protocol.Fix)
+-        /** The service ended without the page asking (the notification's Stop, the system). */
++        /** The service ended without the page asking (the notification's Stop, a timeout, the system). */
+         fun onStoppedByItself()
++        /** No fixes for now (`unavailable`: location switched off, the start refused). */
++        fun onError(error: String)
+     }
+ 
+     companion object {
+@@ -49,7 +60,7 @@ class GpsService : Service() {
+         private const val CHANNEL = "gps_on"
+         private const val OLD_CHANNEL = "gps"
+         private const val NOTIFICATION_ID = 1
+-        /** The wake lock lets go after this long even if nobody stops the service. */
++        /** The service stops after this long even if nobody stops it (the wake lock's own limit is the same). */
+         private const val MAX_RUN_MS = 6L * 60 * 60 * 1000
+         /**
+          * A page that sends `gps.alive` / `gps.note` and then goes quiet this long has stopped taking the fixes:
+@@ -64,12 +75,37 @@ class GpsService : Service() {
+             private set
+         @Volatile var listener: Listener? = null
+ 
+-        fun start(context: Context) {
++        /** Starts the service (call only from the app in front, and only when not `running`); false when refused. */
++        fun start(context: Context): Boolean = try {
++            starting = true
+             ContextCompat.startForegroundService(context, Intent(context, GpsService::class.java).setAction(ACTION_START))
++            true
++        } catch (e: Exception) {
++            starting = false
++            false
+         }
+ 
+-        fun stop(context: Context) {
+-            if (running) context.startService(Intent(context, GpsService::class.java).setAction(ACTION_STOP))
++        /** Asked to start, not begun yet: a stop now must still reach it. */
++        @Volatile private var starting = false
++        /** A stop sent, not handled yet: a start now must start the service again, not take it up. */
++        @Volatile var stopping = false
++            private set
++        /** Running or about to (the WebView stays awake for it). */
++        val active: Boolean get() = running || starting
++
++        fun stop(context: Context) = send(context, ACTION_STOP)
++
++        /** Stops as if by itself (the long buzz and the low tone, `gps.state` to the page): the page did not ask. */
++        fun stopLoud(context: Context) = send(context, ACTION_STOP_FROM_NOTIFICATION)
++
++        private fun send(context: Context, action: String) {
++            if (!running && !starting) return
++            try {
++                context.startService(Intent(context, GpsService::class.java).setAction(action))
++                stopping = true
++            } catch (e: Exception) {
++                // Not allowed from the background: the running service stops itself (its away and idle stops).
++            }
+         }
+ 
+         @Volatile private var instance: GpsService? = null
+@@ -85,13 +121,21 @@ class GpsService : Service() {
+         /** The app went out of sight with the screen on (true), or came back (false). */
+         fun away(away: Boolean) { instance?.setAway(away) }
+ 
+-        /** A GPS mark was made: the setter is at work, so a running away count starts over. */
+-        fun marked() { instance?.let { if (it.awayUntil > 0L) it.setAway(true) } }
++        /** A GPS mark was made (`label`: the control's code, for the track): the setter is at work, so a running away count starts over. */
++        fun marked(label: String?) {
++            instance?.let {
++                if (label != null) it.track?.mark(label)
++                if (it.awayUntil > 0L) it.setAway(true)
++            }
++        }
+     }
+ 
+     private val handler = android.os.Handler(Looper.getMainLooper())
+     private val idleStop = Runnable { stopByItself() }
+     private val awayStop = Runnable { stopByItself() }
++    private val maxRunStop = Runnable { stopByItself() }
++    private var locationOff = false
++    private var providers: BroadcastReceiver? = null
+     private var awayUntil = 0L
+ 
+     private fun stopByItself() {
+@@ -160,35 +204,82 @@ class GpsService : Service() {
+ 
+     override fun onStartCommand(intent: Intent?, flags: Int, startId: Int): Int {
+         when (intent?.action) {
+-            ACTION_START -> begin()
+-            ACTION_STOP -> { stoppedByPage = true; stopSelf() }
+-            ACTION_STOP_FROM_NOTIFICATION -> { stoppedByPage = false; stopSelf() }
++            ACTION_START -> begin(startId)
++            // `startId`: a start queued after this stop (the page stopped and started in one go) keeps the service.
++            ACTION_STOP -> { starting = false; stopping = false; stoppedByPage = true; stopSelf(startId) }
++            ACTION_STOP_FROM_NOTIFICATION -> { starting = false; stopping = false; stoppedByPage = false; stopSelf() }
+             // Restarted by the system with no intent: nobody asked, so do not run.
+-            else -> stopSelf()
++            else -> stopSelf(startId)
+         }
+         return START_NOT_STICKY
+     }
+ 
+     @SuppressLint("MissingPermission")
+-    private fun begin() {
+-        // Foreground first, within the time Android allows after startForegroundService.
+-        ServiceCompat.startForeground(
+-            this, NOTIFICATION_ID, notification(),
+-            if (Build.VERSION.SDK_INT >= 29) ServiceInfo.FOREGROUND_SERVICE_TYPE_LOCATION else 0,
+-        )
+-        if (running) return // already running: the page reloaded or asked again; the count goes on
++    private fun begin(startId: Int) {
++        starting = false
++        stopping = false
++        // A stop that came just before this start no longer counts.
++        stoppedByPage = false
++        // Foreground first, within the time Android allows after startForegroundService. Refused (Android 14+ from
++        // the background): the service ends and the page hears it, rather than the app crashing.
++        try {
++            ServiceCompat.startForeground(
++                this, NOTIFICATION_ID, notification(),
++                if (Build.VERSION.SDK_INT >= 29) ServiceInfo.FOREGROUND_SERVICE_TYPE_LOCATION else 0,
++            )
++        } catch (e: Exception) {
++            if (!running) {
++                listener?.onError("unavailable")
++                listener?.onStoppedByItself()
++                stopSelf(startId)
++            }
++            return
++        }
++        if (running) return // already running: the count goes on
+         instance = this
+         running = true
+-        track = try { TrackWriter(java.io.File(getExternalFilesDir(null) ?: filesDir, "tracks"), System.currentTimeMillis()) } catch (e: Exception) { null }
++        val tracks = java.io.File(getExternalFilesDir(null) ?: filesDir, "tracks")
++        track = try { TrackWriter(tracks, System.currentTimeMillis()) } catch (e: Exception) { null }
++        try { TrackWriter.prune(tracks, System.currentTimeMillis(), track?.file) } catch (e: Exception) { /* left */ }
+         seq = 0
+         buffer.clear()
+         wakeLock = (getSystemService(Context.POWER_SERVICE) as PowerManager)
+             .newWakeLock(PowerManager.PARTIAL_WAKE_LOCK, "oxygen:gps").apply { acquire(MAX_RUN_MS) }
++        handler.postDelayed(maxRunStop, MAX_RUN_MS)
++        watchLocationSetting()
+         val request = LocationRequest.Builder(Priority.PRIORITY_HIGH_ACCURACY, 1_000L)
+             .setMinUpdateIntervalMillis(1_000L)
+             .setWaitForAccurateLocation(false)
+             .build()
+-        fused.requestLocationUpdates(request, callback, Looper.getMainLooper())
++        try {
++            fused.requestLocationUpdates(request, callback, Looper.getMainLooper())
++                .addOnFailureListener { listener?.onError("unavailable"); stopByItself() }
++        } catch (e: Exception) {
++            listener?.onError("unavailable")
++            stopByItself()
++            return
++        }
++        Signal.started(this)
++    }
++
++    /** Location switched off (quick settings): the page and the notification say so; the GPS goes on when it is back. */
++    private fun watchLocationSetting() {
++        val lm = getSystemService(Context.LOCATION_SERVICE) as LocationManager
++        locationOff = !LocationManagerCompat.isLocationEnabled(lm)
++        if (locationOff) listener?.onError("unavailable")
++        val r = object : BroadcastReceiver() {
++            override fun onReceive(context: Context, intent: Intent) {
++                val off = !LocationManagerCompat.isLocationEnabled(lm)
++                if (off == locationOff) return
++                locationOff = off
++                if (off) listener?.onError("unavailable")
++                refresh()
++            }
++        }
++        providers = r
++        try {
++            ContextCompat.registerReceiver(this, r, IntentFilter(LocationManager.PROVIDERS_CHANGED_ACTION), ContextCompat.RECEIVER_NOT_EXPORTED)
++        } catch (e: Exception) { providers = null }
+     }
+ 
+     override fun onDestroy() {
+@@ -197,12 +288,21 @@ class GpsService : Service() {
+         wakeLock = null
+         val wasRunning = running
+         running = false
++        stopping = false
+         if (instance === this) instance = null
+         handler.removeCallbacks(idleStop)
+         handler.removeCallbacks(awayStop)
++        handler.removeCallbacks(maxRunStop)
++        providers?.let { try { unregisterReceiver(it) } catch (e: Exception) { /* not registered */ } }
++        providers = null
+         track?.close()
+         track = null
+-        if (wasRunning && !stoppedByPage) listener?.onStoppedByItself()
++        // The next run starts its count at 1: no fix of this run may be handed to a later page as its own.
++        buffer.clear()
++        if (wasRunning && !stoppedByPage) {
++            Signal.stoppedByItself(this)
++            listener?.onStoppedByItself()
++        }
+         super.onDestroy()
+     }
+ 
+@@ -230,7 +330,8 @@ class GpsService : Service() {
+         val clock = java.text.SimpleDateFormat("HH:mm:ss", java.util.Locale.ROOT)
+         val note = lastNote
+         val page = if (note == null) getString(R.string.gps_text) else "$note · " + clock.format(java.util.Date(lastNoteAt))
+-        val gps = if (lastFixAt == 0L) getString(R.string.gps_waiting)
++        val gps = if (locationOff) getString(R.string.gps_location_off)
++            else if (lastFixAt == 0L) getString(R.string.gps_waiting)
+             else getString(R.string.gps_line, clock.format(java.util.Date(lastFixAt)), Math.round(lastFixAccuracy).toInt())
+         val away = if (awayUntil > 0L) "\n" + getString(R.string.gps_away, clock.format(java.util.Date(awayUntil))) else ""
+         val text = "$page\n$gps$away"
+diff --git a/app/src/main/java/org/open_orienteering/oxygen/Insets.kt b/app/src/main/java/org/open_orienteering/oxygen/Insets.kt
+new file mode 100644
+index 0000000..587243f
+--- /dev/null
++++ b/app/src/main/java/org/open_orienteering/oxygen/Insets.kt
+@@ -0,0 +1,29 @@
++package org.open_orienteering.oxygen
++
++import android.view.View
++import android.view.Window
++import androidx.core.view.ViewCompat
++import androidx.core.view.WindowCompat
++import androidx.core.view.WindowInsetsCompat
++
++/**
++ * Edge to edge on every Android version (Android 15 forces it for apps that target it): the window draws behind the
++ * system bars, and `view` is padded by the bars, the display cut-out and the keyboard (which also stands in for
++ * `adjustResize`), while `padded()` says so.
++ */
++object Insets {
++    fun pad(window: Window, view: View, padded: () -> Boolean = { true }) {
++        WindowCompat.setDecorFitsSystemWindows(window, false)
++        ViewCompat.setOnApplyWindowInsetsListener(view) { v, insets ->
++            val b = insets.getInsets(WindowInsetsCompat.Type.systemBars() or WindowInsetsCompat.Type.displayCutout() or WindowInsetsCompat.Type.ime())
++            // Consumed where padded: the WebView must not add the same insets again (safe-area, keyboard).
++            if (padded()) { v.setPadding(b.left, b.top, b.right, b.bottom); WindowInsetsCompat.CONSUMED }
++            else { v.setPadding(0, 0, 0, 0); insets }
++        }
++        // Dark icons on the light theme's bars (edge to edge leaves them transparent over the window background).
++        WindowCompat.getInsetsController(window, view).apply {
++            isAppearanceLightStatusBars = true
++            isAppearanceLightNavigationBars = true
++        }
++    }
++}
+diff --git a/app/src/main/java/org/open_orienteering/oxygen/Protocol.kt b/app/src/main/java/org/open_orienteering/oxygen/Protocol.kt
+index 41c082c..5b0a451 100644
+--- a/app/src/main/java/org/open_orienteering/oxygen/Protocol.kt
++++ b/app/src/main/java/org/open_orienteering/oxygen/Protocol.kt
+@@ -9,18 +9,25 @@ import org.json.JSONObject
+  */
+ object Protocol {
+     const val VERSION = 1
++    const val MAX_FILE_BASE64 = 100_000_000
+ 
+     data class Fix(val seq: Long, val lat: Double, val lng: Double, val accuracy: Double, val timestamp: Long, val speed: Double?)
+ 
+     sealed class FromPage {
+-        object Start : FromPage()
++        /** `resume`: only take up a GPS that runs (a page that opened or reloaded with Place kept), never start one. */
++        data class Start(val resume: Boolean = false) : FromPage()
+         object Stop : FromPage()
+         data class Drain(val after: Long) : FromPage()
+-        object SignalMark : FromPage()
++        /** `label`: the control's code, written into the track. */
++        data class SignalMark(val label: String? = null) : FromPage()
+         /** The page's one-line status (next control, distance) for the GPS notification. */
+         data class Note(val text: String) : FromPage()
+         /** The page still takes the fixes (at most every 30 s). */
+         object Alive : FromPage()
++        /** A download the page made (a blob: link the WebView can't fetch), as base64, for the Downloads folder. */
++        data class SaveFile(val name: String, val mime: String, val base64: String) : FromPage()
++        /** The app's own script could not read a page's file (a link already revoked). */
++        object SaveFailed : FromPage()
+     }
+ 
+     /** A message from the page, or null when it is not one of this version. */
+@@ -28,11 +35,20 @@ object Protocol {
+         val o = try { JSONObject(data) } catch (e: Exception) { return null }
+         if (o.optInt("v", -1) != VERSION) return null
+         return when (o.optString("type")) {
+-            "gps.start" -> FromPage.Start
++            "gps.start" -> FromPage.Start(o.optBoolean("resume", false))
+             "gps.stop" -> FromPage.Stop
+-            "gps.drain" -> if (o.has("after")) FromPage.Drain(o.getLong("after")) else null
+-            "signal.mark" -> FromPage.SignalMark
++            // A malformed `after` is dropped, never thrown (it ran on the UI thread: the app would crash).
++            "gps.drain" -> (o.opt("after") as? Number)?.toLong()?.let { FromPage.Drain(it) }
++            "signal.mark" -> FromPage.SignalMark(if (o.isNull("label")) null else o.optString("label", "").filter { it >= ' ' }.takeIf { it.isNotBlank() }?.take(20))
+             "gps.alive" -> FromPage.Alive
++            "file.save" -> {
++                val name = o.optString("name", "").replace(Regex("""[\\/:*?"<>|\u0000-\u001f]"""), "_").take(120)
++                val b64 = o.optString("base64", "")
++                if (o.optBoolean("failed", false)) FromPage.SaveFailed
++                // At most about 75 MB of file (base64 is 4/3 of it).
++                else if (name.isBlank() || b64.isEmpty() || b64.length > MAX_FILE_BASE64) null
++                else FromPage.SaveFile(name, o.optString("mime", "application/octet-stream").ifBlank { "application/octet-stream" }, b64)
++            }
+             "gps.note" -> (if (o.isNull("text")) "" else o.optString("text", "")).takeIf { it.isNotBlank() }?.let { FromPage.Note(it.take(200)) }
+             else -> null
+         }
+@@ -69,4 +85,7 @@ class FixBuffer(private val capacity: Int = 7_200) {
+ 
+     @Synchronized
+     fun clear() = fixes.clear()
++
++    @Synchronized
++    fun lastSeq(): Long = fixes.lastOrNull()?.seq ?: 0L
+ }
+diff --git a/app/src/main/java/org/open_orienteering/oxygen/Signal.kt b/app/src/main/java/org/open_orienteering/oxygen/Signal.kt
+index 9a9e8bd..f4f0de5 100644
+--- a/app/src/main/java/org/open_orienteering/oxygen/Signal.kt
++++ b/app/src/main/java/org/open_orienteering/oxygen/Signal.kt
+@@ -13,30 +13,69 @@ import android.os.VibratorManager
+ /**
+  * The buzz and the beep of a GPS mark (`signal.mark`). Done here, since the page's own vibration and audio do not
+  * run with the screen off. Alarm usage and the alarm stream, which Android lets through with the screen off and
+- * with the phone on vibrate or silent (the notification stream is muted then: no beep in the first field test).
++ * with the phone on vibrate or silent (the notification stream is muted then: no beep in the first field test, on
++ * app 0.1.2). The beep's loudness is the phone's alarm volume at the moment it plays (MAX_VOLUME is relative to
++ * the stream), so a change of the alarm volume applies to the next beep; at 0 there is no beep.
+  */
+ object Signal {
+     private var tone: ToneGenerator? = null
+ 
+-    fun mark(context: Context) {
++    private fun vibrator(context: Context): Vibrator =
++        if (Build.VERSION.SDK_INT >= 31) {
++            (context.getSystemService(Context.VIBRATOR_MANAGER_SERVICE) as VibratorManager).defaultVibrator
++        } else {
++            @Suppress("DEPRECATION")
++            context.getSystemService(Context.VIBRATOR_SERVICE) as Vibrator
++        }
++
++    private fun buzz(context: Context, pattern: LongArray) {
+         try {
+-            val vibrator = if (Build.VERSION.SDK_INT >= 31) {
+-                (context.getSystemService(Context.VIBRATOR_MANAGER_SERVICE) as VibratorManager).defaultVibrator
+-            } else {
+-                @Suppress("DEPRECATION")
+-                context.getSystemService(Context.VIBRATOR_SERVICE) as Vibrator
+-            }
+-            val effect = VibrationEffect.createWaveform(longArrayOf(0, 120, 80, 120), -1)
++            val effect = VibrationEffect.createWaveform(pattern, -1)
++            val v = vibrator(context)
+             if (Build.VERSION.SDK_INT >= 33) {
+-                vibrator.vibrate(effect, VibrationAttributes.createForUsage(VibrationAttributes.USAGE_ALARM))
++                v.vibrate(effect, VibrationAttributes.createForUsage(VibrationAttributes.USAGE_ALARM))
+             } else {
+                 @Suppress("DEPRECATION")
+-                vibrator.vibrate(effect, AudioAttributes.Builder().setUsage(AudioAttributes.USAGE_ALARM).build())
++                v.vibrate(effect, AudioAttributes.Builder().setUsage(AudioAttributes.USAGE_ALARM).build())
+             }
+         } catch (e: Exception) { /* no vibration */ }
+-        try {
+-            val t = tone ?: ToneGenerator(AudioManager.STREAM_ALARM, ToneGenerator.MAX_VOLUME).also { tone = it }
+-            t.startTone(ToneGenerator.TONE_PROP_BEEP2, 400)
+-        } catch (e: Exception) { tone = null }
+     }
++
++    /**
++     * One beep. A ToneGenerator that has died (its audio track lost) answers false: it is made again and tried once
++     * more, so the beep does not go silent for the rest of the run.
++     */
++    private fun beep(toneType: Int, ms: Int) {
++        for (attempt in 0..1) {
++            try {
++                val t = tone ?: ToneGenerator(AudioManager.STREAM_ALARM, ToneGenerator.MAX_VOLUME).also { tone = it }
++                if (t.startTone(toneType, ms)) return
++                t.release()
++            } catch (e: Exception) { /* made again below */ }
++            tone = null
++        }
++    }
++
++    /** A GPS mark. */
++    fun mark(context: Context) {
++        buzz(context, longArrayOf(0, 120, 80, 120))
++        beep(ToneGenerator.TONE_PROP_BEEP2, 400)
++    }
++
++    /** The GPS started: one short beep, so the setter hears at once that the beep works (and how loud). */
++    fun started(context: Context) {
++        buzz(context, longArrayOf(0, 60))
++        beep(ToneGenerator.TONE_PROP_BEEP, 150)
++    }
++
++    /** The GPS stopped by itself (a timeout, the system): a long buzz and a low tone. */
++    fun stoppedByItself(context: Context) {
++        buzz(context, longArrayOf(0, 600))
++        beep(ToneGenerator.TONE_PROP_NACK, 500)
++    }
++
++    /** The alarm volume is at 0: the GPS marks will buzz but not beep. */
++    fun alarmMuted(context: Context): Boolean = try {
++        (context.getSystemService(Context.AUDIO_SERVICE) as AudioManager).getStreamVolume(AudioManager.STREAM_ALARM) == 0
++    } catch (e: Exception) { false }
+ }
+diff --git a/app/src/main/java/org/open_orienteering/oxygen/StartActivity.kt b/app/src/main/java/org/open_orienteering/oxygen/StartActivity.kt
+index 2a3ff50..896570c 100644
+--- a/app/src/main/java/org/open_orienteering/oxygen/StartActivity.kt
++++ b/app/src/main/java/org/open_orienteering/oxygen/StartActivity.kt
+@@ -4,6 +4,9 @@ import android.app.Activity
+ import android.content.Intent
+ import android.graphics.Typeface
+ import android.os.Bundle
++import android.os.SystemClock
++import androidx.core.content.FileProvider
++import java.io.File
+ import android.text.InputType
+ import android.view.Gravity
+ import android.view.inputmethod.EditorInfo
+@@ -13,10 +16,16 @@ import android.widget.LinearLayout
+ import android.widget.ScrollView
+ import android.widget.TextView
+ 
+-/** The first screen: which Oxygen to open (any instance), with the ones opened before one tap away. */
++/**
++ * The first screen: which Oxygen to open (any instance), with the ones opened before one tap away, and the GPS
++ * tracks of placing and collecting (a tap shares one: mail, Drive, another app).
++ */
+ class StartActivity : Activity() {
+     private lateinit var input: EditText
+     private lateinit var earlier: LinearLayout
++    private lateinit var tracks: LinearLayout
++    /** A second tap on Open within a second opens nothing more (two screens would share one GPS). */
++    private var openedAt = 0L
+ 
+     override fun onCreate(savedInstanceState: Bundle?) {
+         super.onCreate(savedInstanceState)
+@@ -36,11 +45,16 @@ class StartActivity : Activity() {
+         root.addView(Button(this).apply { text = getString(R.string.pick_open); setOnClickListener { open(input.text.toString()) } })
+         earlier = LinearLayout(this).apply { orientation = LinearLayout.VERTICAL; setPadding(0, pad, 0, 0) }
+         root.addView(earlier)
+-        setContentView(ScrollView(this).apply { addView(root) })
++        tracks = LinearLayout(this).apply { orientation = LinearLayout.VERTICAL; setPadding(0, pad, 0, 0) }
++        root.addView(tracks)
++        val scroll = ScrollView(this).apply { addView(root) }
++        setContentView(scroll)
++        Insets.pad(window, scroll)
+     }
+ 
+     override fun onResume() {
+         super.onResume()
++        showTracks()
+         earlier.removeAllViews()
+         val list = Instances.list(this)
+         if (list.isEmpty()) return
+@@ -60,7 +74,42 @@ class StartActivity : Activity() {
+     private fun open(typed: String) {
+         val url = Instances.normalize(typed)
+         if (url == null) { input.error = getString(R.string.pick_bad); return }
++        val now = SystemClock.elapsedRealtime()
++        if (now - openedAt < 1_000) return
++        openedAt = now
+         Instances.remember(this, url)
+         startActivity(Intent(this, WebActivity::class.java).putExtra(WebActivity.EXTRA_URL, url))
+     }
++
++    /** The newest tracks; a tap shares the file. */
++    private fun showTracks() {
++        tracks.removeAllViews()
++        val dir = File(getExternalFilesDir(null) ?: filesDir, "tracks")
++        val list = TrackWriter.list(dir).take(10)
++        if (list.isEmpty()) return
++        tracks.addView(TextView(this).apply { text = getString(R.string.tracks_title); textSize = 14f })
++        for (f in list) {
++            tracks.addView(Button(this).apply {
++                text = getString(R.string.track_item, f.name.removePrefix("oxygen-").removeSuffix(".gpx"), (f.length() + 1023) / 1024)
++                isAllCaps = false
++                gravity = Gravity.START or Gravity.CENTER_VERTICAL
++                setOnClickListener { share(f) }
++            })
++        }
++    }
++
++    private fun share(f: File) {
++        try {
++            val uri = FileProvider.getUriForFile(this, "$packageName.files", f)
++            val send = Intent(Intent.ACTION_SEND).apply {
++                type = "application/gpx+xml"
++                putExtra(Intent.EXTRA_STREAM, uri)
++                putExtra(Intent.EXTRA_SUBJECT, f.name)
++                // The chooser itself gets the read grant too.
++                clipData = android.content.ClipData.newRawUri(null, uri)
++                addFlags(Intent.FLAG_GRANT_READ_URI_PERMISSION)
++            }
++            startActivity(Intent.createChooser(send, getString(R.string.track_share)))
++        } catch (e: Exception) { /* nothing to share with */ }
++    }
+ }
+diff --git a/app/src/main/java/org/open_orienteering/oxygen/TrackWriter.kt b/app/src/main/java/org/open_orienteering/oxygen/TrackWriter.kt
+index b87da41..7170c69 100644
+--- a/app/src/main/java/org/open_orienteering/oxygen/TrackWriter.kt
++++ b/app/src/main/java/org/open_orienteering/oxygen/TrackWriter.kt
+@@ -1,7 +1,8 @@
+ package org.open_orienteering.oxygen
+ 
+ import java.io.File
+-import java.io.FileWriter
++import java.io.FileOutputStream
++import java.io.OutputStreamWriter
+ import java.text.SimpleDateFormat
+ import java.util.Date
+ import java.util.Locale
+@@ -9,35 +10,58 @@ import java.util.TimeZone
+ 
+ /**
+  * The GPS track while placing or collecting (Marcus 2026-12-13: "save a track … locally initially"): one GPX file
+- * per run of the GPS service, in the app's own files (`Android/data/org.open_orienteering.oxygen/files/tracks/`,
+- * readable over USB with `adb pull`). Each fix is appended and flushed at once, so a run cut short keeps its points;
+- * the closing tags are written when the service stops (a file without them is still read by most tools).
++ * per run of the GPS service, in the app's own files (`Android/data/org.open_orienteering.oxygen/files/tracks/`),
++ * shared from the first screen (Tracks) or read over USB with `adb pull`. Each fix is appended and flushed at once,
++ * so a run cut short keeps its points (synced to storage every `SYNC_EVERY_MS`, against a power loss); the closing
++ * tags are written when the service stops (a file without them is still read by most tools). A GPS mark puts the
++ * control's code on the next point (`oxy:mark`). Old tracks are pruned (`prune`).
+  */
+ class TrackWriter(dir: File, startedAt: Long) {
+-    val file: File = File(dir, "oxygen-" + stamp("yyyyMMdd-HHmmss", startedAt) + ".gpx")
+-    private var out: FileWriter? = null
++    // Milliseconds too: two runs in the same second must not share (and truncate) a file.
++    val file: File = File(dir, "oxygen-" + stamp("yyyyMMdd-HHmmss-SSS", startedAt) + ".gpx")
++    private var stream: FileOutputStream? = null
++    private var out: OutputStreamWriter? = null
++    private var pendingMark: String? = null
++    private var syncedAt = 0L
+ 
+     init {
+         dir.mkdirs()
+-        out = FileWriter(file, false).apply {
++        val s = FileOutputStream(file, false)
++        stream = s
++        out = OutputStreamWriter(s, Charsets.UTF_8).apply {
+             write(header(startedAt))
+             flush()
+         }
+     }
+ 
++    /** A GPS mark: the control's code goes on the next point. */
++    fun mark(label: String) { pendingMark = label }
++
+     fun add(f: Protocol.Fix) {
+         val w = out ?: return
+-        try { w.write(point(f)); w.flush() } catch (e: Exception) { close() }
++        try {
++            w.write(point(f, pendingMark))
++            pendingMark = null
++            w.flush()
++            val now = System.currentTimeMillis()
++            if (now - syncedAt >= SYNC_EVERY_MS) { syncedAt = now; stream?.fd?.sync() }
++        } catch (e: Exception) { close() }
+     }
+ 
+     fun close() {
+         val w = out ?: return
+         out = null
+-        try { w.write(FOOTER); w.close() } catch (e: Exception) { /* the points written stay */ }
++        try { w.write(FOOTER); w.flush(); stream?.fd?.sync(); w.close() } catch (e: Exception) { /* the points written stay */ }
++        stream = null
+     }
+ 
+     companion object {
+         const val FOOTER = "    </trkseg>\n  </trk>\n</gpx>\n"
++        const val NS = "https://open-orienteering.org/oxygen/gpx/1"
++        private const val SYNC_EVERY_MS = 30_000L
++        /** Tracks kept: the newest this many, and none older than `KEEP_DAYS`. */
++        const val KEEP_FILES = 50
++        const val KEEP_DAYS = 60
+ 
+         private fun stamp(pattern: String, ms: Long): String =
+             SimpleDateFormat(pattern, Locale.ROOT).apply { timeZone = TimeZone.getTimeZone("UTC") }.format(Date(ms))
+@@ -46,12 +70,29 @@ class TrackWriter(dir: File, startedAt: Long) {
+ 
+         fun header(startedAt: Long): String =
+             "<?xml version=\"1.0\" encoding=\"UTF-8\"?>\n" +
+-                "<gpx version=\"1.1\" creator=\"Oxygen app\" xmlns=\"http://www.topografix.com/GPX/1/1\">\n" +
++                "<gpx version=\"1.1\" creator=\"Oxygen app\" xmlns=\"http://www.topografix.com/GPX/1/1\" xmlns:oxy=\"$NS\">\n" +
+                 "  <trk>\n    <name>Oxygen ${iso(startedAt)}</name>\n    <trkseg>\n"
+ 
+-        fun point(f: Protocol.Fix): String =
++        private fun xml(s: String) = s.filter { it >= ' ' }.replace("&", "&amp;").replace("<", "&lt;").replace(">", "&gt;").replace("\"", "&quot;")
++
++        fun point(f: Protocol.Fix, mark: String? = null): String =
+             "      <trkpt lat=\"${"%.7f".format(Locale.ROOT, f.lat)}\" lon=\"${"%.7f".format(Locale.ROOT, f.lng)}\">" +
+                 "<time>${iso(f.timestamp)}</time>" +
+-                "<extensions><accuracy>${"%.1f".format(Locale.ROOT, f.accuracy)}</accuracy></extensions></trkpt>\n"
++                "<extensions><oxy:accuracy>${"%.1f".format(Locale.ROOT, f.accuracy)}</oxy:accuracy>" +
++                (if (mark != null) "<oxy:mark>${xml(mark)}</oxy:mark>" else "") +
++                "</extensions></trkpt>\n"
++
++        /** The track files, newest first. */
++        fun list(dir: File): List<File> =
++            (dir.listFiles { f -> f.isFile && f.name.startsWith("oxygen-") && f.name.endsWith(".gpx") } ?: emptyArray())
++                .sortedByDescending { it.name }
++
++        /** Deletes tracks beyond the newest `KEEP_FILES` and those older than `KEEP_DAYS`; `keep` is never deleted. */
++        fun prune(dir: File, now: Long, keep: File? = null) {
++            val cutoff = now - KEEP_DAYS * 24L * 60 * 60 * 1000
++            list(dir).forEachIndexed { i, f ->
++                if (f != keep && (i >= KEEP_FILES || f.lastModified() < cutoff)) f.delete()
++            }
++        }
+     }
+ }
+diff --git a/app/src/main/java/org/open_orienteering/oxygen/WebActivity.kt b/app/src/main/java/org/open_orienteering/oxygen/WebActivity.kt
+index ad0caa8..fc07bfa 100644
+--- a/app/src/main/java/org/open_orienteering/oxygen/WebActivity.kt
++++ b/app/src/main/java/org/open_orienteering/oxygen/WebActivity.kt
+@@ -3,6 +3,9 @@ package org.open_orienteering.oxygen
+ import android.Manifest
+ import android.annotation.SuppressLint
+ import android.app.Activity
++import android.app.AlertDialog
++import android.app.DownloadManager
++import android.content.ContentValues
+ import android.content.Context
+ import android.content.Intent
+ import android.content.pm.PackageManager
+@@ -10,7 +13,12 @@ import android.net.Uri
+ import android.os.Build
+ import android.os.Bundle
+ import android.os.PowerManager
++import android.os.Environment
++import android.os.SystemClock
++import android.provider.MediaStore
+ import android.provider.Settings
++import android.util.Base64
++import android.webkit.URLUtil
+ import android.webkit.CookieManager
+ import android.webkit.GeolocationPermissions
+ import android.webkit.RenderProcessGoneDetail
+@@ -44,9 +52,13 @@ class WebActivity : Activity(), GpsService.Listener {
+         private const val REQ_LOCATION_GPS = 1
+         private const val REQ_LOCATION_PAGE = 2
+         private const val REQ_FILE = 3
+-        private const val REQ_NOTIFICATIONS = 4
+         private const val PREFS = "app"
+         private const val KEY_BATTERY_ASKED = "batteryAsked"
++        private const val KEY_LOCATION_TOLD = "locationTold"
++        /** The page's process died this many times within `CRASH_WINDOW_MS`: back to the picker, not a reload loop. */
++        private const val MAX_CRASHES = 3
++        private const val CRASH_WINDOW_MS = 60_000L
++        private val crashes = ArrayDeque<Long>()
+         /** How long Back waits for the page's answer before it goes back anyway. */
+         private const val BACK_WAIT_MS = 500L
+ 
+@@ -88,14 +100,20 @@ class WebActivity : Activity(), GpsService.Listener {
+         root = FrameLayout(this)
+         root.addView(web, FrameLayout.LayoutParams(ViewGroup.LayoutParams.MATCH_PARENT, ViewGroup.LayoutParams.MATCH_PARENT))
+         setContentView(root)
++        // Edge to edge (Android 15 always): the page sits inside the system bars, the cut-out and the keyboard;
++        // the page's fullscreen takes the whole screen.
++        Insets.pad(window, root) { fullscreenView == null }
+         with(web.settings) {
+             javaScriptEnabled = true
+             domStorageEnabled = true
+             databaseEnabled = true
+             setGeolocationEnabled(true)
+-            mediaPlaybackRequiresUserGesture = false
++            // The page's own audio waits for a tap (a foreign page that stays in the view plays nothing by itself);
++            // the GPS mark's beep is the app's own (Signal).
++            mediaPlaybackRequiresUserGesture = true
+             userAgentString = browserUserAgent(WebSettings.getDefaultUserAgent(this@WebActivity))
+         }
++        // Google's sign-in (IAP) needs its cookies across its own hosts during the redirects.
+         CookieManager.getInstance().setAcceptThirdPartyCookies(web, true)
+         // Keep the page's renderer at the app's priority while the screen is off.
+         web.setRendererPriorityPolicy(WebView.RENDERER_PRIORITY_IMPORTANT, false)
+@@ -113,26 +131,46 @@ class WebActivity : Activity(), GpsService.Listener {
+ 
+         web.webViewClient = object : WebViewClient() {
+             override fun shouldOverrideUrlLoading(view: WebView, request: WebResourceRequest): Boolean {
++                // A frame's own navigation stays in its frame.
++                if (!request.isForMainFrame) return false
++                val scheme = request.url.scheme?.lowercase()
++                // mailto:, tel:, intent: and the like: the phone's own apps (the WebView would show an error page).
++                // blob:, data:, about: stay with the WebView (a blob it cannot show goes to the download listener).
++                if (scheme == "blob" || scheme == "data" || scheme == "about") return false
++                if (scheme != "http" && scheme != "https") { openOutside(request.url); return true }
+                 val h = request.url.host ?: return false
+                 // The instance, the sign-in's redirects and its pages stay; a link the user taps to elsewhere opens outside.
+                 if (h == host || !request.hasGesture() || isSignInHost(h)) return false
+-                try { startActivity(Intent(Intent.ACTION_VIEW, request.url)) } catch (e: Exception) { /* nothing to open it */ }
++                openOutside(request.url)
+                 return true
+             }
+ 
+             override fun onRenderProcessGone(view: WebView, detail: RenderProcessGoneDetail): Boolean {
+-                // The page's process died (memory): start the screen over rather than let the app crash.
+-                recreate()
++                // The page's process died (memory): start the screen over rather than let the app crash; the page
++                // takes up the running GPS again and is handed the fixes it missed. Dying again and again (the page
++                // crashes on load): back to the picker.
++                val now = SystemClock.elapsedRealtime()
++                while (crashes.isNotEmpty() && now - crashes.first() > CRASH_WINDOW_MS) crashes.removeFirst()
++                crashes.addLast(now)
++                if (crashes.size >= MAX_CRASHES) {
++                    crashes.clear()
++                    Toast.makeText(this@WebActivity, R.string.page_crashed, Toast.LENGTH_LONG).show()
++                    // The GPS ends audibly (the long buzz and low tone), not as if the page had asked.
++                    if (GpsService.listener === this@WebActivity) GpsService.stopLoud(this@WebActivity)
++                    finish()
++                } else recreate()
+                 return true
+             }
+         }
+         web.webChromeClient = object : WebChromeClient() {
+             override fun onGeolocationPermissionsShowPrompt(o: String, callback: GeolocationPermissions.Callback) {
+                 // The page's own GPS (Field mode's Check, the viewer): only for the instance.
+-                if (!o.startsWith(origin)) { callback.invoke(o, false, false); return }
++                // The exact origin (a prefix would let `https://club.se.example.com` pass for `https://club.se`).
++                if (Instances.originOf(o) != origin) { callback.invoke(o, false, false); return }
+                 if (hasLocation()) { callback.invoke(o, true, false); return }
++                pendingGeo?.let { (po, pcb) -> pcb.invoke(po, false, false) }
+                 pendingGeo = o to callback
+-                requestPermissions(arrayOf(Manifest.permission.ACCESS_FINE_LOCATION, Manifest.permission.ACCESS_COARSE_LOCATION), REQ_LOCATION_PAGE)
++                askLocation(REQ_LOCATION_PAGE)
+             }
+ 
+             // The page's fullscreen (`element.requestFullscreen()`, e.g. the map's fullscreen button): WebView hands
+@@ -159,13 +197,22 @@ class WebActivity : Activity(), GpsService.Listener {
+             }
+         }
+ 
+-        if (Build.VERSION.SDK_INT >= 33 && checkSelfPermission(Manifest.permission.POST_NOTIFICATIONS) != PackageManager.PERMISSION_GRANTED) {
+-            requestPermissions(arrayOf(Manifest.permission.POST_NOTIFICATIONS), REQ_NOTIFICATIONS)
++        // Downloads: an ordinary link through Android's download manager (with the sign-in's cookie); a page-made
++        // file (`blob:`, `data:`, the exports) is read by the page and handed over the bridge (`file.save`).
++        web.setDownloadListener { dlUrl, userAgent, contentDisposition, mimeType, _ ->
++            val name = URLUtil.guessFileName(dlUrl, contentDisposition, mimeType)
++            when {
++                dlUrl.startsWith("blob:") || dlUrl.startsWith("data:") -> saveFromPage(dlUrl, name, mimeType)
++                dlUrl.startsWith("http://") || dlUrl.startsWith("https://") -> download(dlUrl, userAgent, name, mimeType)
++            }
+         }
++        // The notification permission is asked with the location one, at the first GPS start (two prompts at once
++        // drop one of them).
+         if (savedInstanceState != null) web.restoreState(savedInstanceState) else web.loadUrl(url)
+     }
+ 
+     private fun setSystemBars(visible: Boolean) {
++        androidx.core.view.ViewCompat.requestApplyInsets(root)
+         val c = WindowCompat.getInsetsController(window, window.decorView)
+         if (visible) {
+             c.show(WindowInsetsCompat.Type.systemBars())
+@@ -179,12 +226,14 @@ class WebActivity : Activity(), GpsService.Listener {
+ 
+     private fun onPageMessage(data: String) {
+         when (val m = Protocol.parse(data)) {
+-            is Protocol.FromPage.Start -> startGps()
+-            is Protocol.FromPage.Stop -> GpsService.stop(this)
++            is Protocol.FromPage.Start -> { if (!m.resume) gpsWanted = true; startGps(m.resume) }
++            is Protocol.FromPage.Stop -> { gpsWanted = false; pendingStart = false; GpsService.stop(this) }
+             is Protocol.FromPage.Drain -> send(Protocol.fixes(m.after, GpsService.buffer.after(m.after)))
+-            is Protocol.FromPage.SignalMark -> { Signal.mark(this); GpsService.marked() }
++            is Protocol.FromPage.SignalMark -> { Signal.mark(this); GpsService.marked(m.label) }
+             is Protocol.FromPage.Note -> GpsService.note(m.text)
+             is Protocol.FromPage.Alive -> GpsService.alive()
++            is Protocol.FromPage.SaveFile -> saveFile(m.name, m.mime, m.base64)
++            is Protocol.FromPage.SaveFailed -> Toast.makeText(this, R.string.download_failed, Toast.LENGTH_LONG).show()
+             null -> Unit
+         }
+     }
+@@ -195,21 +244,163 @@ class WebActivity : Activity(), GpsService.Listener {
+ 
+     override fun onFix(fix: Protocol.Fix) = send(Protocol.fix(fix))
+ 
+-    override fun onStoppedByItself() = send(Protocol.state(false))
++    override fun onStoppedByItself() {
++        send(Protocol.state(false))
++        // Out of sight: nothing left to run the page for.
++        if (!started && ::web.isInitialized) runOnUiThread { web.onPause() }
++    }
++
++    override fun onError(error: String) = send(Protocol.error(error))
+ 
+     private fun hasLocation() = checkSelfPermission(Manifest.permission.ACCESS_FINE_LOCATION) == PackageManager.PERMISSION_GRANTED
+ 
+-    private fun startGps() {
+-        if (!hasLocation()) {
+-            requestPermissions(arrayOf(Manifest.permission.ACCESS_FINE_LOCATION, Manifest.permission.ACCESS_COARSE_LOCATION), REQ_LOCATION_GPS)
++    private var resumed = false
++    /** The page's last word was a (non-resume) start: a permission answer may still start the GPS. */
++    private var gpsWanted = false
++    /** A start that came while the app was not in front: done when it is (Android may refuse it from the background). */
++    private var pendingStart = false
++
++    /**
++     * The page's `gps.start`. A running GPS is taken up (the page reloaded, another start), never started again:
++     * Android 14 may refuse a second foreground start from the background. `resume` (a page that opened with Place
++     * kept) never starts a stopped one. Else: permission, location setting, then the service, from the app in front.
++     */
++    private fun startGps(resume: Boolean) {
++        // A stop on its way to the service: a resume finds no GPS, a start starts it again (below).
++        if (GpsService.running && GpsService.stopping && resume) { send(Protocol.state(false)); return }
++        if (GpsService.running && !GpsService.stopping) {
++            GpsService.listener = this
++            send(Protocol.state(true))
+             return
+         }
++        if (resume) { send(Protocol.state(false)); return }
++        if (!resumed) { pendingStart = true; return }
++        if (!hasLocation()) { askLocation(REQ_LOCATION_GPS); return }
+         askBatteryOnce()
+         if (Build.VERSION.SDK_INT >= 33 && checkSelfPermission(Manifest.permission.POST_NOTIFICATIONS) != PackageManager.PERMISSION_GRANTED) {
+             Toast.makeText(this, R.string.no_notifications, Toast.LENGTH_LONG).show()
+         }
++        if (Signal.alarmMuted(this)) Toast.makeText(this, R.string.alarm_muted, Toast.LENGTH_LONG).show()
++        val lm = getSystemService(Context.LOCATION_SERVICE) as android.location.LocationManager
++        if (!androidx.core.location.LocationManagerCompat.isLocationEnabled(lm)) {
++            Toast.makeText(this, R.string.location_off, Toast.LENGTH_LONG).show()
++            // Not started: the page shows Start GPS again.
++            send(Protocol.state(false))
++            return
++        }
+         GpsService.listener = this
+-        GpsService.start(this)
++        if (GpsService.start(this)) send(Protocol.state(true)) else send(Protocol.state(false))
++    }
++
++    /**
++     * The location permission (with the notification one on Android 13+), one request at a time: Android drops a
++     * second one while the first is up. The first time, a short note says why before Android's own prompt.
++     */
++    private var asking = false
++    private val queuedAsks = mutableListOf<Int>()
++
++    private fun askLocation(req: Int) {
++        if (asking) { if (req !in queuedAsks) queuedAsks.add(req); return }
++        asking = true
++        val prefs = getSharedPreferences(PREFS, Context.MODE_PRIVATE)
++        val ask = {
++            val perms = mutableListOf(Manifest.permission.ACCESS_FINE_LOCATION, Manifest.permission.ACCESS_COARSE_LOCATION)
++            if (Build.VERSION.SDK_INT >= 33 && checkSelfPermission(Manifest.permission.POST_NOTIFICATIONS) != PackageManager.PERMISSION_GRANTED) {
++                perms.add(Manifest.permission.POST_NOTIFICATIONS)
++            }
++            requestPermissions(perms.toTypedArray(), req)
++        }
++        if (prefs.getBoolean(KEY_LOCATION_TOLD, false)) { ask(); return }
++        prefs.edit().putBoolean(KEY_LOCATION_TOLD, true).apply()
++        AlertDialog.Builder(this)
++            .setTitle(R.string.location_why_title)
++            .setMessage(R.string.location_why)
++            .setPositiveButton(android.R.string.ok) { _, _ -> ask() }
++            .setOnCancelListener { ask() }
++            .show()
++    }
++
++    private fun openOutside(uri: Uri) {
++        try {
++            val i = if (uri.scheme == "intent") Intent.parseUri(uri.toString(), Intent.URI_INTENT_SCHEME).apply {
++                // Only something that may be opened from a browser: no component, a browsable category.
++                component = null; selector = null; addCategory(Intent.CATEGORY_BROWSABLE)
++            } else Intent(Intent.ACTION_VIEW, uri)
++            startActivity(i)
++        } catch (e: Exception) { /* nothing to open it */ }
++    }
++
++    // ─── Downloads ──────────────────────────────────────────
++
++    private fun download(dlUrl: String, userAgent: String, name: String, mime: String?) {
++        try {
++            val req = DownloadManager.Request(Uri.parse(dlUrl))
++                .setMimeType(mime)
++                .addRequestHeader("User-Agent", userAgent)
++                .setNotificationVisibility(DownloadManager.Request.VISIBILITY_VISIBLE_NOTIFY_COMPLETED)
++                .apply {
++                    // Android 8–9: the app's own Downloads folder (the public one needs a storage permission).
++                    if (Build.VERSION.SDK_INT >= 29) setDestinationInExternalPublicDir(Environment.DIRECTORY_DOWNLOADS, name)
++                    else setDestinationInExternalFilesDir(this@WebActivity, Environment.DIRECTORY_DOWNLOADS, name)
++                }
++            CookieManager.getInstance().getCookie(dlUrl)?.let { req.addRequestHeader("Cookie", it) }
++            (getSystemService(Context.DOWNLOAD_SERVICE) as DownloadManager).enqueue(req)
++            Toast.makeText(this, getString(R.string.downloading, name), Toast.LENGTH_SHORT).show()
++        } catch (e: Exception) {
++            Toast.makeText(this, R.string.download_failed, Toast.LENGTH_LONG).show()
++        }
++    }
++
++    /** A page-made file: the page reads it and posts it back as `file.save` (only the instance has the bridge). */
++    private fun saveFromPage(dlUrl: String, name: String, mime: String?) {
++        val js = """
++            (function(){
++              var u = ${org.json.JSONObject.quote(dlUrl)}, n = ${org.json.JSONObject.quote(name)}, m = ${org.json.JSONObject.quote(mime ?: "")};
++              if (!window.oxygenNative) return;
++              fetch(u).then(function(r){ if (!r.ok) throw 0; return r.blob(); }).then(function(b){
++                var fr = new FileReader();
++                fr.onload = function(){
++                  var s = String(fr.result), i = s.indexOf(',');
++                  window.oxygenNative.postMessage(JSON.stringify({ v: 1, type: 'file.save', name: n, mime: m || b.type, base64: s.slice(i + 1) }));
++                };
++                fr.readAsDataURL(b);
++              }).catch(function(){
++                window.oxygenNative.postMessage(JSON.stringify({ v: 1, type: 'file.save', name: n, mime: m, base64: '', failed: true }));
++              });
++            })();
++        """.trimIndent()
++        web.evaluateJavascript(js, null)
++    }
++
++    private fun saveFile(name: String, mime: String, base64: String) {
++        Thread {
++            var where = getString(R.string.downloads)
++            val ok = try {
++                val bytes = Base64.decode(base64, Base64.DEFAULT)
++                if (Build.VERSION.SDK_INT >= 29) {
++                    val values = ContentValues().apply {
++                        put(MediaStore.Downloads.DISPLAY_NAME, name)
++                        put(MediaStore.Downloads.MIME_TYPE, mime)
++                    }
++                    val uri = contentResolver.insert(MediaStore.Downloads.EXTERNAL_CONTENT_URI, values) ?: error("no uri")
++                    try {
++                        contentResolver.openOutputStream(uri)!!.use { it.write(bytes) }
++                    } catch (e: Throwable) {
++                        contentResolver.delete(uri, null, null) // no empty file left behind
++                        throw e
++                    }
++                } else {
++                    // Android 8–9: the app's own Downloads folder (the public one needs a storage permission).
++                    val dir = getExternalFilesDir(Environment.DIRECTORY_DOWNLOADS) ?: error("no storage")
++                    java.io.File(dir.apply { mkdirs() }, name).writeBytes(bytes)
++                    where = dir.path
++                }
++                true
++            } catch (e: Throwable) { false }
++            runOnUiThread {
++                Toast.makeText(this, if (ok) getString(R.string.saved_to, name, where) else getString(R.string.download_failed), Toast.LENGTH_LONG).show()
++            }
++        }.start()
+     }
+ 
+     /** The test version asks once to be left out of battery optimisation, so the GPS is not cut in the forest. */
+@@ -227,9 +418,24 @@ class WebActivity : Activity(), GpsService.Listener {
+ 
+     override fun onRequestPermissionsResult(requestCode: Int, permissions: Array<out String>, grantResults: IntArray) {
+         super.onRequestPermissionsResult(requestCode, permissions, grantResults)
+-        when (requestCode) {
+-            REQ_LOCATION_GPS -> if (hasLocation()) startGps() else send(Protocol.error("denied"))
+-            REQ_LOCATION_PAGE -> pendingGeo?.let { (o, cb) -> cb.invoke(o, hasLocation(), false) }.also { pendingGeo = null }
++        if (requestCode != REQ_LOCATION_GPS && requestCode != REQ_LOCATION_PAGE) return
++        asking = false
++        // This answer is every asker's (granted or denied): no second prompt right after a denial.
++        val askers = (listOf(requestCode) + queuedAsks).distinct()
++        queuedAsks.clear()
++        val granted = hasLocation()
++        if (!granted && Build.VERSION.SDK_INT >= 31 && checkSelfPermission(Manifest.permission.ACCESS_COARSE_LOCATION) == PackageManager.PERMISSION_GRANTED) {
++            Toast.makeText(this, R.string.location_approximate, Toast.LENGTH_LONG).show()
++        }
++        for (req in askers) {
++            if (req == REQ_LOCATION_GPS) {
++                // The page may have stopped asking while the prompt was up.
++                if (!gpsWanted) continue
++                if (granted) startGps(false) else send(Protocol.error("denied"))
++            } else {
++                pendingGeo?.let { (o, cb) -> cb.invoke(o, granted, false) }
++                pendingGeo = null
++            }
+         }
+     }
+ 
+@@ -246,13 +452,17 @@ class WebActivity : Activity(), GpsService.Listener {
+ 
+     override fun onResume() {
+         super.onResume()
++        resumed = true
+         if (!::web.isInitialized) return
+         web.onResume()
+         GpsService.listener = this
++        if (pendingStart) { pendingStart = false; startGps(false) }
+     }
+ 
+     private var started = false
+     private val awayCheck = Runnable {
++        // A screen recreated or closed meanwhile: not this one's to say.
++        if (isDestroyed || isFinishing) return@Runnable
+         // Still out of sight with the screen on: the user went to another app (with the screen off, it is placing).
+         // The lock screen (looking at the notification) is not leaving either.
+         val locked = (getSystemService(Context.KEYGUARD_SERVICE) as android.app.KeyguardManager).isKeyguardLocked
+@@ -274,7 +484,10 @@ class WebActivity : Activity(), GpsService.Listener {
+     }
+ 
+     override fun onPause() {
+-        if (::web.isInitialized && !GpsService.running) web.onPause()
++        resumed = false
++        if (::web.isInitialized && !GpsService.active) web.onPause()
++        // A sign-in just made survives the process being killed.
++        CookieManager.getInstance().flush()
+         super.onPause()
+     }
+ 
+@@ -295,7 +508,7 @@ class WebActivity : Activity(), GpsService.Listener {
+         val fallback = Runnable {
+             if (answered || isFinishing || isDestroyed) return@Runnable
+             answered = true
+-            if (web.canGoBack()) web.goBack() else finish()
++            backInHistory()
+         }
+         web.postDelayed(fallback, BACK_WAIT_MS)
+         web.evaluateJavascript("(function(){try{return typeof window.oxygenBack==='function'&&window.oxygenBack()===true}catch(e){return false}})()") { used ->
+@@ -303,15 +516,30 @@ class WebActivity : Activity(), GpsService.Listener {
+             answered = true
+             web.removeCallbacks(fallback)
+             if (used == "true") return@evaluateJavascript
+-            if (web.canGoBack()) web.goBack() else finish()
++            backInHistory()
++        }
++    }
++
++    /**
++     * Back in the page's history; on its first page, out of the app. With the GPS running the app only goes to the
++     * background (a stray back swipe in the forest does not end the placing): Stop on the notification ends it.
++     */
++    private fun backInHistory() {
++        when {
++            web.canGoBack() -> web.goBack()
++            GpsService.running -> { moveTaskToBack(true); Toast.makeText(this, R.string.gps_still_on, Toast.LENGTH_LONG).show() }
++            else -> finish()
+         }
+     }
+ 
+     override fun onDestroy() {
+-        if (GpsService.listener === this) GpsService.listener = null
++        // Only this screen's own GPS: an older screen whose end comes late (back out, open again, tap Place) must not
++        // stop the GPS a newer one started.
++        val mine = GpsService.listener === this
++        if (mine) GpsService.listener = null
+         // The page is gone, so is the reason for the GPS (a configuration change does not get here: handled in place).
+-        if (isFinishing) GpsService.stop(this)
+-        if (::web.isInitialized) web.destroy()
++        if (isFinishing && mine) GpsService.stop(this)
++        if (::web.isInitialized) { web.removeCallbacks(awayCheck); web.destroy() }
+         super.onDestroy()
+     }
+ }
+diff --git a/app/src/main/res/values/strings.xml b/app/src/main/res/values/strings.xml
+index f99f29b..2dca3d6 100644
+--- a/app/src/main/res/values/strings.xml
++++ b/app/src/main/res/values/strings.xml
+@@ -15,4 +15,19 @@
+     <string name="gps_line">GPS %1$s · ±%2$d m</string>
+     <string name="no_notifications">Notifications are off for Oxygen, so you won\'t see that the GPS runs. Turn them on in the app\'s settings.</string>
+     <string name="no_bridge">This phone\'s WebView is too old for the GPS with the screen off. Update Android System WebView.</string>
++    <string name="gps_location_off">Location is off: turn it on in quick settings</string>
++    <string name="location_off">Location is off. Turn it on in quick settings, then tap Place or Collect again.</string>
++    <string name="alarm_muted">The alarm volume is at 0: GPS marks will buzz but not beep.</string>
++    <string name="gps_still_on">Oxygen\'s GPS is still on. Stop it in the notification.</string>
++    <string name="page_crashed">The page kept crashing. Open it again.</string>
++    <string name="location_why_title">Location while placing</string>
++    <string name="location_why">Oxygen uses your location to show where you are on the map and, while you place or collect controls, to mark each control when you stand at it, also with the screen off. The location stays on this phone except for the marks, which go to your Oxygen server. The GPS stops when you stop placing or collecting.</string>
++    <string name="downloading">Downloading %1$s</string>
++    <string name="saved_to">Saved %1$s in %2$s</string>
++    <string name="downloads">Downloads</string>
++    <string name="location_approximate">Oxygen needs your precise location to mark controls. Allow Precise in the app\'s location settings.</string>
++    <string name="download_failed">The download failed.</string>
++    <string name="tracks_title">GPS tracks (tap to share)</string>
++    <string name="track_item">%1$s · %2$d kB</string>
++    <string name="track_share">Share track</string>
+ </resources>
+diff --git a/app/src/main/res/xml/files.xml b/app/src/main/res/xml/files.xml
+new file mode 100644
+index 0000000..750e348
+--- /dev/null
++++ b/app/src/main/res/xml/files.xml
+@@ -0,0 +1,6 @@
++<?xml version="1.0" encoding="utf-8"?>
++<!-- The GPS tracks the first screen shares (StartActivity.share). -->
++<paths>
++    <external-files-path name="tracks" path="tracks/" />
++    <files-path name="tracks_internal" path="tracks/" />
++</paths>
+diff --git a/app/src/test/java/org/open_orienteering/oxygen/ProtocolTest.kt b/app/src/test/java/org/open_orienteering/oxygen/ProtocolTest.kt
+index c94c4fc..042c28f 100644
+--- a/app/src/test/java/org/open_orienteering/oxygen/ProtocolTest.kt
++++ b/app/src/test/java/org/open_orienteering/oxygen/ProtocolTest.kt
+@@ -8,10 +8,13 @@ import org.junit.Test
+ 
+ class ProtocolTest {
+     @Test fun parsesThePagesMessages() {
+-        assertEquals(Protocol.FromPage.Start, Protocol.parse("""{"v":1,"type":"gps.start"}"""))
++        assertEquals(Protocol.FromPage.Start(false), Protocol.parse("""{"v":1,"type":"gps.start"}"""))
++        assertEquals(Protocol.FromPage.Start(true), Protocol.parse("""{"v":1,"type":"gps.start","resume":true}"""))
+         assertEquals(Protocol.FromPage.Stop, Protocol.parse("""{"v":1,"type":"gps.stop"}"""))
+         assertEquals(Protocol.FromPage.Drain(7), Protocol.parse("""{"v":1,"type":"gps.drain","after":7}"""))
+-        assertEquals(Protocol.FromPage.SignalMark, Protocol.parse("""{"v":1,"type":"signal.mark"}"""))
++        assertEquals(Protocol.FromPage.SignalMark(null), Protocol.parse("""{"v":1,"type":"signal.mark"}"""))
++        assertEquals(Protocol.FromPage.SignalMark("31"), Protocol.parse("""{"v":1,"type":"signal.mark","label":"31"}"""))
++        assertEquals(Protocol.FromPage.SaveFile("a_b.gpx", "application/gpx+xml", "QUJD"), Protocol.parse("""{"v":1,"type":"file.save","name":"a/b.gpx","mime":"application/gpx+xml","base64":"QUJD"}"""))
+         assertEquals(Protocol.FromPage.Alive, Protocol.parse("""{"v":1,"type":"gps.alive"}"""))
+         assertEquals(Protocol.FromPage.Note("Next 54 · 38 m"), Protocol.parse("""{"v":1,"type":"gps.note","text":"Next 54 · 38 m"}"""))
+     }
+@@ -19,6 +22,10 @@ class ProtocolTest {
+     @Test fun dropsOtherVersionsAndJunk() {
+         assertNull(Protocol.parse("""{"v":2,"type":"gps.start"}"""))
+         assertNull(Protocol.parse("""{"v":1,"type":"gps.drain"}"""))
++        // A malformed `after` is dropped, not thrown (it crashed the app on the UI thread).
++        assertNull(Protocol.parse("""{"v":1,"type":"gps.drain","after":null}"""))
++        assertNull(Protocol.parse("""{"v":1,"type":"gps.drain","after":"x"}"""))
++        assertNull(Protocol.parse("""{"v":1,"type":"file.save","name":"x"}"""))
+         assertNull(Protocol.parse("""{"v":1,"type":"nope"}"""))
+         assertNull(Protocol.parse("""{"v":1,"type":"gps.note","text":" "}"""))
+         assertNull(Protocol.parse("not json"))
+diff --git a/app/src/test/java/org/open_orienteering/oxygen/TrackWriterTest.kt b/app/src/test/java/org/open_orienteering/oxygen/TrackWriterTest.kt
+index be6dbac..89c09df 100644
+--- a/app/src/test/java/org/open_orienteering/oxygen/TrackWriterTest.kt
++++ b/app/src/test/java/org/open_orienteering/oxygen/TrackWriterTest.kt
+@@ -18,4 +18,33 @@ class TrackWriterTest {
+         t.add(Protocol.Fix(seq = 2, lat = 1.0, lng = 1.0, accuracy = 4.0, timestamp = 2_000L, speed = null)) // after close: ignored
+         assertEquals(text, t.file.readText())
+     }
++
++    @Test fun putsAMarkOnTheNextPointWithANamespace() {
++        val dir = Files.createTempDirectory("tracks").toFile()
++        val t = TrackWriter(dir, 0L)
++        t.mark("31")
++        t.add(Protocol.Fix(seq = 1, lat = 1.0, lng = 1.0, accuracy = 4.0, timestamp = 1_000L, speed = null))
++        t.add(Protocol.Fix(seq = 2, lat = 1.0, lng = 1.0, accuracy = 4.0, timestamp = 2_000L, speed = null))
++        t.close()
++        val text = t.file.readText()
++        assertTrue(text.contains("xmlns:oxy=\"${TrackWriter.NS}\""))
++        assertEquals(1, Regex("<oxy:mark>31</oxy:mark>").findAll(text).count())
++        assertTrue(text.contains("<oxy:accuracy>4.0</oxy:accuracy>"))
++    }
++
++    @Test fun prunesOldAndSurplusTracks() {
++        val dir = Files.createTempDirectory("tracks").toFile()
++        val now = 100L * 24 * 60 * 60 * 1000
++        val old = java.io.File(dir, "oxygen-19700101-000000.gpx").apply { writeText("x"); setLastModified(0L) }
++        // Named so that a higher i sorts newer.
++        val fresh = (1..TrackWriter.KEEP_FILES + 2).map { i ->
++            java.io.File(dir, "oxygen-2026%04d-000000.gpx".format(i)).apply { writeText("x"); setLastModified(now) }
++        }
++        TrackWriter.prune(dir, now, keep = fresh.first())
++        assertTrue(!old.exists())
++        // The newest KEEP_FILES, and the one being written.
++        assertEquals(TrackWriter.KEEP_FILES + 1, TrackWriter.list(dir).size)
++        assertTrue(fresh.first().exists())
++        assertTrue(!fresh[1].exists())
++    }
+ }
+diff --git a/gradle.properties b/gradle.properties
+index f0a2e55..8679d5b 100644
+--- a/gradle.properties
++++ b/gradle.properties
+@@ -2,3 +2,4 @@ org.gradle.jvmargs=-Xmx2048m -Dfile.encoding=UTF-8
+ android.useAndroidX=true
+ kotlin.code.style=official
+ android.nonTransitiveRClass=true
++android.suppressUnsupportedCompileSdk=35
