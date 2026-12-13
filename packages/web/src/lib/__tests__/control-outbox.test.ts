@@ -7,6 +7,7 @@ import {
   enqueue,
   enqueueInto,
   isNetworkFailure,
+  worthRetrying,
   memoryControlWriteStore,
   outboxCounts,
   overlayChecks,
@@ -153,6 +154,19 @@ describe("the own-writes overlay on the query cache", () => {
     const base = enqueueInto([], move(31, [11, 21], [10, 20]), EV, 1).add!;
     expect(outboxCounts([{ ...base, seq: 1 }, { ...base, seq: 2, status: "conflict" }, { ...base, seq: 3, status: "failed" }]))
       .toEqual({ total: 3, pending: 1, conflict: 1, failed: 1 });
+  });
+});
+
+describe("worthRetrying: a GPS mark is queued rather than lost", () => {
+  it("retries no answer and server errors, not refusals", () => {
+    expect(worthRetrying(networkError())).toBe(true);
+    expect(worthRetrying(serverError("INTERNAL_SERVER_ERROR", "boom"))).toBe(true);
+    expect(worthRetrying(serverError("UNAUTHORIZED", "signed out"))).toBe(true);
+    expect(worthRetrying(serverError("FORBIDDEN", "no grant"))).toBe(false);
+    expect(worthRetrying(serverError("NOT_FOUND", "no control"))).toBe(false);
+    expect(worthRetrying(serverError("BAD_REQUEST", "bad"))).toBe(false);
+    expect(worthRetrying(new EditorConflict({ kind: "refresh", differing: null }, "control", 31))).toBe(false);
+    expect(worthRetrying(new Error("boom"))).toBe(false);
   });
 });
 

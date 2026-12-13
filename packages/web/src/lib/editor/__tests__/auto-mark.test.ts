@@ -42,6 +42,22 @@ describe("autoStep", () => {
     expect(walk([100, 100, 100, 100], { speed: null }).marks).toEqual([31]);
   });
 
+  it("does not mark when walking through the circle at an ordinary pace (review 2026-12-13)", () => {
+    // 1.5 m/s with a reported speed: never standing.
+    expect(walk([92, 93.5, 95, 96.5, 98, 99.5, 101, 102.5, 104, 105.5], { stepMs: 1_000, speed: 1.5 }).marks).toEqual([]);
+    // No speed reported, a brisk walk: more than the spread from where the count began.
+    expect(walk([90, 92.4, 94.8, 97.2, 99.6, 102, 104.4, 106.8], { stepMs: 1_000, speed: null }).marks).toEqual([]);
+    // Standing still with the usual jitter, no speed: marked.
+    expect(walk([97, 103, 99, 104, 98, 101], { stepMs: 1_000, speed: null }).marks).toEqual([31]);
+  });
+
+  it("says when two controls are too close to mark", () => {
+    const close = rows({ 32: { pt: { x: mm(108), y: 0 } } });
+    const r = autoStep(AUTO_START, { pt: { x: mm(104), y: 0 }, accuracyM: 5, timestamp: 1, speed: 0 }, close, SCALE, 1);
+    expect(r.close).toBe(true);
+    expect(autoStep(AUTO_START, { pt: { x: mm(100), y: 0 }, accuracyM: 5, timestamp: 1, speed: 0 }, rows(), SCALE, 1).close).toBe(false);
+  });
+
   it("widens the radius to the fix's accuracy up to twenty metres, and no further", () => {
     expect(walk([115, 115, 115, 115], { accuracyM: 8 }).marks).toEqual([]);
     expect(walk([115, 115, 115, 115], { accuracyM: 18 }).marks).toEqual([31]);

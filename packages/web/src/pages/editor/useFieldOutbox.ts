@@ -20,6 +20,7 @@ import {
   drain,
   enqueue,
   isNetworkFailure,
+  worthRetrying,
   knownEntry,
   newOpId,
   outboxCounts,
@@ -34,7 +35,7 @@ import {
 } from "../../lib/offline/control-outbox";
 import type { EditorWrites } from "../../lib/editor/write-client";
 
-/** How often a pending queue is retried while the browser says it is online. */
+/** How often a pending queue is retried (also while the browser says it is offline: the flag can lag). */
 export const RETRY_MS = 10_000;
 /** How often the field marks are fetched again (another setter's marks). */
 export const MARKS_POLL_MS = 10_000;
@@ -124,8 +125,9 @@ export function useFieldOutbox({ competitionId, writes, online, onSettled, marks
     return () => { gone.current = true; };
   }, []);
 
+  // Not gated on `navigator.onLine`: in the Oxygen app with the screen off the flag may not catch up when the signal
+  // comes back, and a try without a network fails fast (the review of 2026-12-13).
   const drainNow = useCallback(async () => {
-    if (typeof navigator !== "undefined" && !navigator.onLine) return;
     // A sent write is the server's now: into the base, so the shown value holds until the refetch answers.
     const onSent = (e: ControlWrite) => {
       const c = coordsOverlay.current, l = listOverlay.current, m = marksOverlay.current;
@@ -165,7 +167,9 @@ export function useFieldOutbox({ competitionId, writes, online, onSettled, marks
           await writes.setFieldMark({ id: opId!, controlId: w.controlId, mark: w.mark, on: w.on, at: w.at, via: w.via, fix: w.fix ?? null });
         } catch (e) {
           // Refused: only this control goes back, over whatever the cache holds now (a later mark, a poll's answer).
-          if (cached && !isNetworkFailure(e)) utils.fieldMark.list.setData(undefined, (cur) => (cur ? withRow(cur, w.controlId, prevRow) : cur));
+          // A GPS mark that may get through later is queued instead (below) and stays shown.
+          const kept = isNetworkFailure(e) || (w.via === "gps" && worthRetrying(e));
+          if (cached && !kept) utils.fieldMark.list.setData(undefined, (cur) => (cur ? withRow(cur, w.controlId, prevRow) : cur));
           throw e;
         }
         if (m.base) m.base = overlayMarkList(m.base, [entry]);
@@ -173,15 +177,15 @@ export function useFieldOutbox({ competitionId, writes, online, onSettled, marks
       }
       return "sent";
     } catch (e) {
-      if (isNetworkFailure(e)) return queue(opId);
+      if (isNetworkFailure(e) || (w.kind === "mark" && w.via === "gps" && worthRetrying(e))) return queue(opId);
       throw e;
     }
   }, [writes, competitionId, drainNow, utils]);
 
-  // Drain on mount, on reconnect, while pending (every RETRY_MS), and when the tab is shown again.
+  // Drain on mount, on reconnect, while pending (every RETRY_MS, whatever `online` says), and when the tab is shown again.
   const hasPending = counts.pending > 0;
   useEffect(() => {
-    if (!online || !hasPending) return;
+    if (!hasPending) return;
     void drainNow();
     const timer = setInterval(() => { void drainNow(); }, RETRY_MS);
     const onVisible = () => { if (document.visibilityState === "visible") void drainNow(); };

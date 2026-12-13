@@ -34,10 +34,11 @@ export function useAutoMark({ active, task, rows, fix, takeFixes, toPaper, mapSc
   toPaper: (fix: GeolocationFix) => Pt | null;
   mapScale: number | null;
   onMark: (task: "out" | "collected", made: AutoMarkMade) => void;
-}): { weak: boolean } {
+}): { weak: boolean; close: boolean } {
   const state = useRef<AutoState>(AUTO_START);
   // Tagged with the task and active flag it was found under, so a new task shows no old "too weak".
   const [weak, setWeak] = useState<{ key: string; on: boolean }>({ key: "", on: false });
+  const [close, setClose] = useState<{ key: string; on: boolean }>({ key: "", on: false });
   const key = `${task}|${active}`;
   const rowsRef = useRef(rows);
   const onMarkRef = useRef(onMark);
@@ -46,22 +47,30 @@ export function useAutoMark({ active, task, rows, fix, takeFixes, toPaper, mapSc
   // Before the step's effect below (effects run in order), so a fix sees this render's rows and callbacks.
   useEffect(() => { rowsRef.current = rows; onMarkRef.current = onMark; toPaperRef.current = toPaper; takeRef.current = takeFixes; });
 
+  // The map's georeference is there (it loads after the fixes on a reload): a step runs when it comes.
+  const paperOk = !!fix && !!toPaper(fix);
+
   // A new task or a pause starts over.
   useEffect(() => { state.current = AUTO_START; }, [task, active]);
 
   useEffect(() => {
     // Taken also when not marking, so an old batch is never judged later.
+    if (!active || task === "check") { takeRef.current(); return; }
+    // Not ready yet (the map still loading after a reload): the fixes wait, so a burst the app hands over at once
+    // (its fixes from before the reload) is judged when the map is there, not dropped.
+    if (!fix || !mapScale || !toPaperRef.current(fix)) return;
     const fixes = takeRef.current();
-    if (!active || task === "check" || !fix || !mapScale) return;
     const hidden = typeof document !== "undefined" && document.visibilityState === "hidden";
     const r = autoBatch(state.current, fixes, rowsRef.current, task, mapScale, { hidden, now: Date.now(), toPaper: toPaperRef.current });
     state.current = r.state;
     if (r.weak !== null) setWeak({ key: `${task}|${active}`, on: r.weak });
+    if (r.close !== null) setClose({ key: `${task}|${active}`, on: r.close });
     for (const m of r.marks) {
-      signalFieldMark();
+      signalFieldMark(rowsRef.current.find((row) => row.id === m.id)?.code);
       onMarkRef.current(task, m);
     }
-  }, [active, task, fix, mapScale]);
+  }, [active, task, fix, mapScale, paperOk]);
 
-  return { weak: active && task !== "check" && weak.key === key && weak.on };
+  const on = active && task !== "check";
+  return { weak: on && weak.key === key && weak.on, close: on && close.key === key && close.on };
 }

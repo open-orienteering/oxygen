@@ -1,5 +1,5 @@
 import { useCallback, useEffect, useRef, useState } from "react";
-import { browserGeoWatchDeps, createGeoWatch, type GeolocationFix, type GeoWatch, type GeoWatchState } from "../lib/geo-watch";
+import { browserGeoWatchDeps, createGeoWatch, type GeolocationFix, type GeoWatch, type GeoWatchStartOptions, type GeoWatchState } from "../lib/geo-watch";
 import { nativeChannel } from "../lib/native-bridge";
 import { createNativeGeoWatch } from "../lib/native-geo-watch";
 
@@ -16,8 +16,11 @@ export interface GeolocationWatchOptions {
   native?: boolean;
 }
 
-/** At most this many fixes wait for `takeFixes` (a consumer that stops taking them does not grow the list). */
-const MAX_WAITING = 300;
+/**
+ * At most this many fixes wait for `takeFixes` (a consumer that stops taking them does not grow the list). As many
+ * as the Oxygen app keeps (two hours at a fix a second), so a page that stalled hands every one of them on.
+ */
+export const MAX_WAITING = 7_200;
 
 /**
  * Starts / stops the GPS watch with cleanup on unmount. Position updates are forwarded as React state; callers
@@ -46,7 +49,7 @@ export function useGeolocationWatch(opts: GeolocationWatchOptions = {}) {
     setState((s) => ({ ...s, position: null }));
     return () => { w.dispose(); if (watch.current === w) watch.current = null; };
   }, [resilient, native]);
-  const start = useCallback(() => watch.current?.start(), []);
+  const start = useCallback((o?: GeoWatchStartOptions) => watch.current?.start(o), []);
   const stop = useCallback(() => watch.current?.stop(), []);
   const takeFixes = useCallback(() => { const out = waiting.current; waiting.current = []; return out; }, []);
   return { ...state, start, stop, takeFixes, native };

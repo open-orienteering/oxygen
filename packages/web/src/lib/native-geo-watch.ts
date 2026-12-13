@@ -12,14 +12,31 @@
  * last fix it has, in case the last messages were lost (live fixes wait for that answer, at most the timeout).
  * A lower number with a newer time means the app's GPS started over: the count starts over with it. The app
  * stopping its GPS (`gps.state`) ends the watch and clears the fix; picking the task again starts it.
+ *
+ * **On start** the watch asks for every fix the app holds (`gps.drain` after 0), so a page that reloaded while the
+ * GPS ran judges the fixes taken before it came back; live fixes wait for that answer. `resume` takes up a GPS that
+ * runs and never starts one (a page that opens with Place kept from before). While the watch is wanted it tells the
+ * app it is alive every `HEARTBEAT_MS` also without fixes (indoors, a car), so the app's idle stop only catches a
+ * page that stopped running.
  */
 
-import type { GeolocationFix, GeoWatch, GeoWatchState } from "./geo-watch";
+import type { GeolocationFix, GeoWatch, GeoWatchStartOptions, GeoWatchState } from "./geo-watch";
 import type { NativeChannel, NativeFix } from "./native-bridge";
 
 export const DRAIN_TIMEOUT_MS = 3_000;
 /** How often (by the fixes' own time) the page tells the app it still takes them (`gps.alive`). */
 export const ALIVE_EVERY_MS = 30_000;
+/** While wanted, `gps.alive` at least this often by the clock, fixes or not. */
+export const HEARTBEAT_MS = 60_000;
+/**
+ * A stop is sent this long after the watch ends, and dropped when a watch starts in the meantime: a page that
+ * remounts while it loads (a reload in the pocket) ends one watch and starts the next at once, which must not stop
+ * the app's GPS between them.
+ */
+export const STOP_GRACE_MS = 1_500;
+
+/** The stop waiting for its grace (one per page: there is one app). */
+let pendingStop: { cancel: () => void } | null = null;
 
 export interface NativeGeoWatchDeps {
   channel: NativeChannel;
@@ -61,10 +78,10 @@ export function createNativeGeoWatch(deps: NativeGeoWatchDeps, onChange: (patch:
     drainTimer = null;
     drainAfter = null;
   };
-  const askDrain = () => {
-    if (lastSeq === null || draining()) return;
-    drainAfter = lastSeq;
-    deps.channel.post({ type: "gps.drain", after: lastSeq });
+  const askDrain = (from: number | null = lastSeq) => {
+    if (from === null || draining()) return;
+    drainAfter = from;
+    deps.channel.post({ type: "gps.drain", after: from });
     drainTimer = deps.setTimeout(() => { drainTimer = null; drainAfter = null; release(true); }, DRAIN_TIMEOUT_MS);
   };
   /**
@@ -78,7 +95,7 @@ export function createNativeGeoWatch(deps: NativeGeoWatchDeps, onChange: (patch:
       if (lastSeq === null || f.seq > lastSeq) emit(f); // a fix both held and in the answer is passed on once
     }
     if (!held.length) return;
-    if (!giveUp && retriedAfter !== lastSeq) { retriedAfter = lastSeq; askDrain(); return; }
+    if (!giveUp && retriedAfter !== lastSeq) { retriedAfter = lastSeq; askDrain(lastSeq); return; }
     const rest = held;
     held = [];
     for (const f of rest) if (lastSeq === null || f.seq > lastSeq) emit(f);
@@ -96,17 +113,29 @@ export function createNativeGeoWatch(deps: NativeGeoWatchDeps, onChange: (patch:
     if (draining()) { held.push(f); return; }
     if (lastSeq === null || f.seq === lastSeq + 1) { emit(f); return; }
     held.push(f);
-    askDrain();
+    askDrain(lastSeq);
   };
 
   const onVisibility = () => {
-    if (wanted && deps.doc?.visibilityState === "visible") askDrain();
+    if (wanted && deps.doc?.visibilityState === "visible") askDrain(lastSeq);
+  };
+
+  let heartbeat: unknown = null;
+  const beat = () => {
+    heartbeat = deps.setTimeout(() => {
+      heartbeat = null;
+      if (!wanted) return;
+      deps.channel.post({ type: "gps.alive" });
+      beat();
+    }, HEARTBEAT_MS);
   };
 
   /** Ends the watch; `tellApp`: ask the app to stop its GPS (not when the app stopped it). */
   const end = (tellApp: boolean) => {
     const was = wanted;
     wanted = false;
+    if (heartbeat != null) deps.clearTimeout(heartbeat);
+    heartbeat = null;
     unsubscribe?.();
     unsubscribe = null;
     clearDrain();
@@ -115,7 +144,12 @@ export function createNativeGeoWatch(deps: NativeGeoWatchDeps, onChange: (patch:
     lastTs = 0;
     retriedAfter = null;
     deps.doc?.removeEventListener("visibilitychange", onVisibility);
-    if (was && tellApp) deps.channel.post({ type: "gps.stop" });
+    if (was && tellApp) {
+      pendingStop?.cancel();
+      const h = deps.setTimeout(() => { if (pendingStop === mine) pendingStop = null; deps.channel.post({ type: "gps.stop" }); }, STOP_GRACE_MS);
+      const mine = { cancel: () => deps.clearTimeout(h) };
+      pendingStop = mine;
+    }
   };
   const stop = () => {
     end(true);
@@ -123,9 +157,12 @@ export function createNativeGeoWatch(deps: NativeGeoWatchDeps, onChange: (patch:
   };
 
   return {
-    start() {
+    start(opts?: GeoWatchStartOptions) {
       if (wanted) return;
       wanted = true;
+      // A stop still in its grace is dropped: this watch takes the app's GPS over.
+      pendingStop?.cancel();
+      pendingStop = null;
       onChange({ error: null, paused: false, watching: true });
       unsubscribe = deps.channel.subscribe((m) => {
         if (!wanted) return;
@@ -141,13 +178,19 @@ export function createNativeGeoWatch(deps: NativeGeoWatchDeps, onChange: (patch:
             if (m.error === "denied") { stop(); onChange({ error: "denied" }); } else onChange({ error: "unavailable" });
             break;
           case "gps.state":
-            // The app stopped its GPS (the notification's Stop, the system): no fix any more, and nothing to show.
+            // The app stopped its GPS (the notification's Stop, a timeout, the system), or a resume found it stopped:
+            // no fix any more, and nothing to show.
             if (!m.running) { end(false); onChange({ watching: false, position: null, paused: false }); }
+            // It runs (the answer to a start): a GPS started afresh counts from 1 again. The first drain is not cut.
+            else if (!draining()) { held = []; retriedAfter = null; lastSeq = null; lastTs = 0; }
             break;
         }
       });
       deps.doc?.addEventListener("visibilitychange", onVisibility);
-      deps.channel.post({ type: "gps.start" });
+      deps.channel.post(opts?.resume ? { type: "gps.start", resume: true } : { type: "gps.start" });
+      // Every fix the app holds (none for a GPS that starts now), then the live ones.
+      askDrain(0);
+      beat();
     },
     stop,
     dispose: stop,

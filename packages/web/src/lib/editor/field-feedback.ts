@@ -22,10 +22,10 @@ export function unlockFieldAudio(): void {
   }
 }
 
-/** A mark was made by GPS: buzz and beep where the device can. */
-export function signalFieldMark(): void {
+/** A mark was made by GPS: buzz and beep where the device can. `label` (the control's code) goes into the app's track. */
+export function signalFieldMark(label?: string): void {
   const app = nativeChannel();
-  if (app) { app.post({ type: "signal.mark" }); return; }
+  if (app) { app.post(label ? { type: "signal.mark", label } : { type: "signal.mark" }); return; }
   try {
     if (typeof navigator !== "undefined" && typeof navigator.vibrate === "function") navigator.vibrate([120, 80, 120]);
   } catch { /* no vibration */ }

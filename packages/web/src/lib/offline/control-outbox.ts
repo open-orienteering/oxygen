@@ -251,6 +251,21 @@ export function isNetworkFailure(e: unknown): boolean {
   return e instanceof TRPCClientError && !e.data;
 }
 
+/** Server answers that a later try would get again: the write itself is refused. */
+const REFUSALS = new Set(["FORBIDDEN", "BAD_REQUEST", "NOT_FOUND", "CONFLICT", "PRECONDITION_FAILED", "UNPROCESSABLE_CONTENT"]);
+
+/**
+ * A failure a later try may get past: no answer (`isNetworkFailure`), or a server error that is not a refusal (a
+ * 500, a venue's cloud out of reach, an expired sign-in). A GPS mark is queued on these rather than lost
+ * (the review of 2026-12-13): nobody is there to tap it again.
+ */
+export function worthRetrying(e: unknown): boolean {
+  if (isNetworkFailure(e)) return true;
+  if (!(e instanceof TRPCClientError)) return false;
+  const code = (e.data as { code?: unknown } | undefined)?.code;
+  return !(typeof code === "string" && REFUSALS.has(code));
+}
+
 // ─── Store ──────────────────────────────────────────────────
 
 export interface ControlWriteTx {
