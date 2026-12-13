@@ -406,6 +406,21 @@ describe("field marks in the outbox (slice L, row L2b)", () => {
     expect(left[0]).toMatchObject({ controlId: 32, status: "failed", error: "Missing capability courses.review" });
   });
 
+  it("a GPS mark waits through a server error that is not a refusal (review 2026-12-13)", async () => {
+    const store = memoryControlWriteStore();
+    const w = fakeWrites();
+    await enqueue(store, EV, { ...markW(31, "out", true), via: "gps" as const });
+    w.fail(serverError("INTERNAL_SERVER_ERROR", "boom"));
+    expect(await drain(store, w.writes, EV)).toMatchObject({ stopped: true });
+    expect(await listOf(store)).toEqual([expect.objectContaining({ controlId: 31, status: "pending" })]);
+    // A tap mark is kept as failed on the same answer (somebody is there to retry).
+    const store2 = memoryControlWriteStore();
+    await enqueue(store2, EV, markW(32, "out", true));
+    w.fail(serverError("INTERNAL_SERVER_ERROR", "boom"));
+    await drain(store2, w.writes, EV);
+    expect(await listOf(store2)).toEqual([expect.objectContaining({ controlId: 32, status: "failed" })]);
+  });
+
   it("no answer stops the drain with the mark pending, to be sent again under the same op id", async () => {
     const store = memoryControlWriteStore();
     const w = fakeWrites();
