@@ -5,7 +5,7 @@
 import { beforeEach, describe, expect, it } from "vitest";
 import type { GeolocationFix, GeoWatchState } from "../geo-watch";
 import type { FromApp, NativeFix, ToApp } from "../native-bridge";
-import { DRAIN_TIMEOUT_MS, createNativeGeoWatch, type NativeGeoWatchDeps } from "../native-geo-watch";
+import { DRAIN_TIMEOUT_MS, HEARTBEAT_MS, createNativeGeoWatch, type NativeGeoWatchDeps } from "../native-geo-watch";
 
 let posted: ToApp[];
 let sub: ((m: FromApp) => void) | null;
@@ -30,6 +30,12 @@ const send = (m: FromApp) => sub?.(m);
 const seqs = () => seen.map((x) => x.timestamp! / 1_000);
 const runTimers = () => { for (const t of timers.splice(0)) if (!t.done) t.fn(); };
 
+/** Starts the watch and answers its first drain (every fix the app holds: none here). */
+function begin(w: ReturnType<typeof make>) {
+  w.start();
+  send({ type: "gps.fixes", after: 0, fixes: [] });
+}
+
 function make() {
   return createNativeGeoWatch(deps(), (p) => { state = { ...state, ...p }; }, (x) => seen.push(x));
 }
@@ -42,22 +48,36 @@ beforeEach(() => {
 describe("createNativeGeoWatch", () => {
   it("asks the app to start, passes fixes on as native, and stops the app's GPS on stop", () => {
     const w = make();
-    w.start();
-    expect(posted).toEqual([{ type: "gps.start" }]);
+    begin(w);
+    expect(posted).toEqual([{ type: "gps.start" }, { type: "gps.drain", after: 0 }]);
     expect(state.watching).toBe(true);
     send({ type: "gps.fix", fix: f(1) });
     send({ type: "gps.fix", fix: f(2) });
     expect(seqs()).toEqual([1, 2]);
     expect(state.position).toMatchObject({ native: true, timestamp: 2_000 });
     w.stop();
-    expect(posted.at(-1)).toEqual({ type: "gps.stop" });
     expect(state.watching).toBe(false);
     expect(sub).toBeNull();
+    // Sent after its grace (a remount's next start would drop it).
+    expect(posted.some((m) => m.type === "gps.stop")).toBe(false);
+    runTimers();
+    expect(posted.at(-1)).toEqual({ type: "gps.stop" });
+  });
+
+  it("a watch that starts within the stop's grace (a remount while loading) keeps the app's GPS: no stop is sent", () => {
+    const a = make();
+    begin(a);
+    a.dispose();
+    const b = make();
+    b.start({ resume: true });
+    runTimers();
+    expect(posted.filter((m) => m.type === "gps.stop")).toHaveLength(0);
+    expect(posted).toContainEqual({ type: "gps.start", resume: true });
   });
 
   it("tells the app it still takes fixes: on the first, then every 30 s of fix time (gps.alive)", () => {
     const w = make();
-    w.start();
+    begin(w);
     send({ type: "gps.fix", fix: { ...f(1), timestamp: 0 } });
     send({ type: "gps.fix", fix: { ...f(2), timestamp: 29_000 } });
     send({ type: "gps.fix", fix: { ...f(3), timestamp: 30_000 } });
@@ -67,7 +87,7 @@ describe("createNativeGeoWatch", () => {
 
   it("does not pause while the page is hidden", () => {
     const w = make();
-    w.start();
+    begin(w);
     visibility = "hidden";
     visListeners.forEach((l) => l());
     send({ type: "gps.fix", fix: f(1) });
@@ -77,7 +97,7 @@ describe("createNativeGeoWatch", () => {
 
   it("holds fixes after a gap, drains the missing ones, then passes all on in order", () => {
     const w = make();
-    w.start();
+    begin(w);
     send({ type: "gps.fix", fix: f(1) });
     send({ type: "gps.fix", fix: f(4) });
     send({ type: "gps.fix", fix: f(5) });
@@ -91,7 +111,7 @@ describe("createNativeGeoWatch", () => {
 
   it("goes on without the missing fixes when the drain is not answered", () => {
     const w = make();
-    w.start();
+    begin(w);
     send({ type: "gps.fix", fix: f(1) });
     send({ type: "gps.fix", fix: f(3) });
     expect(timers[0].ms).toBe(DRAIN_TIMEOUT_MS);
@@ -103,7 +123,7 @@ describe("createNativeGeoWatch", () => {
 
   it("skips a fix it has already passed on", () => {
     const w = make();
-    w.start();
+    begin(w);
     send({ type: "gps.fix", fix: f(1) });
     send({ type: "gps.fix", fix: f(2) });
     send({ type: "gps.fix", fix: f(2) });
@@ -113,7 +133,7 @@ describe("createNativeGeoWatch", () => {
 
   it("asks for anything newer when the page is shown again", () => {
     const w = make();
-    w.start();
+    begin(w);
     send({ type: "gps.fix", fix: f(7) });
     visibility = "visible";
     visListeners.forEach((l) => l());
@@ -124,7 +144,7 @@ describe("createNativeGeoWatch", () => {
 
   it("a denial ends the watch; a lost position does not", () => {
     const w = make();
-    w.start();
+    begin(w);
     send({ type: "gps.error", error: "unavailable" });
     expect(state).toMatchObject({ error: "unavailable", watching: true });
     send({ type: "gps.error", error: "denied" });
@@ -134,7 +154,7 @@ describe("createNativeGeoWatch", () => {
 
   it("the app stopping its GPS ends the watch without asking it to stop again", () => {
     const w = make();
-    w.start();
+    begin(w);
     send({ type: "gps.state", running: false });
     expect(state.watching).toBe(false);
     w.stop();
@@ -145,7 +165,7 @@ describe("createNativeGeoWatch", () => {
 describe("createNativeGeoWatch: restarts and second gaps", () => {
   it("a second gap inside the held fixes is drained once more, then given up", () => {
     const w = make();
-    w.start();
+    begin(w);
     send({ type: "gps.fix", fix: f(1) });
     send({ type: "gps.fix", fix: f(5) });
     send({ type: "gps.fix", fix: f(8) });
@@ -160,7 +180,7 @@ describe("createNativeGeoWatch: restarts and second gaps", () => {
 
   it("an answer to another drain is not taken as this one's", () => {
     const w = make();
-    w.start();
+    begin(w);
     send({ type: "gps.fix", fix: f(1) });
     send({ type: "gps.fix", fix: f(3) });
     send({ type: "gps.fixes", after: 9, fixes: [] });
@@ -171,7 +191,7 @@ describe("createNativeGeoWatch: restarts and second gaps", () => {
 
   it("a lower number with a newer time is the app's GPS started over: counted from there", () => {
     const w = make();
-    w.start();
+    begin(w);
     send({ type: "gps.fix", fix: f(4) });
     send({ type: "gps.fix", fix: { ...f(1), timestamp: 50_000 } });
     send({ type: "gps.fix", fix: { ...f(2), timestamp: 51_000 } });
@@ -180,7 +200,7 @@ describe("createNativeGeoWatch: restarts and second gaps", () => {
 
   it("the app stopping its GPS clears the fix and the pending drain", () => {
     const w = make();
-    w.start();
+    begin(w);
     send({ type: "gps.fix", fix: f(1) });
     send({ type: "gps.fix", fix: f(3) });
     send({ type: "gps.state", running: false });
@@ -188,8 +208,59 @@ describe("createNativeGeoWatch: restarts and second gaps", () => {
     runTimers();
     expect(seqs()).toEqual([1]);
     // Started again: counts afresh.
-    w.start();
+    begin(w);
     send({ type: "gps.fix", fix: f(1) });
     expect(seqs()).toEqual([1, 1]);
+  });
+
+  it("a resume only takes up a running GPS: the app's 'not running' ends the watch", () => {
+    const w = make();
+    w.start({ resume: true });
+    expect(posted[0]).toEqual({ type: "gps.start", resume: true });
+    send({ type: "gps.state", running: false });
+    expect(state).toMatchObject({ watching: false, position: null });
+    expect(posted.filter((m) => m.type === "gps.stop")).toHaveLength(0);
+  });
+
+  it("on start, judges every fix the app holds (a reload while the GPS ran), live fixes after them", () => {
+    const w = make();
+    w.start({ resume: true });
+    send({ type: "gps.state", running: true });
+    send({ type: "gps.fix", fix: f(41) });
+    expect(seqs()).toEqual([]);
+    send({ type: "gps.fixes", after: 0, fixes: [f(38), f(39), f(40)] });
+    expect(seqs()).toEqual([38, 39, 40, 41]);
+  });
+
+  it("a reload's drain passes on only fixes newer than the ones an earlier page of the tab passed on (memo)", () => {
+    let stored = 0;
+    const memo = { get: () => stored, set: (ts: number) => { stored = ts; } };
+    const a = createNativeGeoWatch({ ...deps(), memo }, (p) => { state = { ...state, ...p }; }, (x) => seen.push(x));
+    begin(a);
+    send({ type: "gps.fix", fix: f(1) });
+    send({ type: "gps.fix", fix: f(2) });
+    expect(stored).toBe(2_000);
+    a.dispose();
+    seen = [];
+    const b = createNativeGeoWatch({ ...deps(), memo }, (p) => { state = { ...state, ...p }; }, (x) => seen.push(x));
+    b.start({ resume: true });
+    send({ type: "gps.fixes", after: 0, fixes: [f(1), f(2), f(3), f(4)] });
+    expect(seqs()).toEqual([3, 4]);
+    // The count went on through the skipped ones: no gap asked for.
+    send({ type: "gps.fix", fix: f(5) });
+    expect(seqs()).toEqual([3, 4, 5]);
+  });
+
+  it("tells the app it is alive every minute also without fixes, and not after a stop", () => {
+    const w = make();
+    begin(w);
+    const beats = () => timers.filter((t) => !t.done && t.ms === HEARTBEAT_MS);
+    expect(beats()).toHaveLength(1);
+    runTimers();
+    expect(posted.filter((m) => m.type === "gps.alive")).toHaveLength(1);
+    expect(beats()).toHaveLength(1);
+    w.stop();
+    runTimers();
+    expect(posted.filter((m) => m.type === "gps.alive")).toHaveLength(1);
   });
 });

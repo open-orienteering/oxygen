@@ -47,7 +47,7 @@ import { nearestSite, objectCentre, shownObject, shownObjects, attachPatch, cent
 import { useOnlineStatus } from "../../hooks/useOnlineStatus";
 import { useCapabilities } from "../../context/CapabilitiesContext";
 import { paperFrameOf } from "../../lib/vector-map";
-import { FIELD_SETTER_ONLY_KEY, FIELD_TASK_KEY, bandCentreOffsetPx, fieldRows, fixToPaper, hereFor, initialModeFor, markedFor, nextForTask, taskCount, type Detent, type FieldRow, type FieldTask } from "../../lib/editor/field";
+import { FIELD_SETTER_ONLY_KEY, FIELD_SETTER_PICK_KEY, FIELD_TASK_KEY, bandCentreOffsetPx, fieldRows, fixToPaper, hereFor, initialModeFor, markedFor, nextForTask, taskCount, type Detent, type FieldRow, type FieldTask } from "../../lib/editor/field";
 import { unlockFieldAudio } from "../../lib/editor/field-feedback";
 import { useAutoMark } from "./useAutoMark";
 import { useWakeLock } from "../../hooks/useWakeLock";
@@ -113,7 +113,8 @@ import { CourseSection, MultiSection, SelectionSection } from "./modes/CourseMod
 import { AddMenu, FieldHere, FieldQueueNotice, FieldSection, FieldSelection, FieldTopBar, FixStatus, OverflowMenu, type AddChoice } from "./modes/FieldMode";
 import { useFieldSetters } from "./useFieldSetters";
 import { MARKS_POLL_MS } from "./useFieldOutbox";
-import { useFieldFix } from "./useFieldFix";
+import { useFieldFix, useFieldGpsStop } from "./useFieldFix";
+import { useSessionState } from "../../hooks/useSessionState";
 import { useFieldOutbox } from "./useFieldOutbox";
 import type { ControlMoveEntry } from "../../lib/offline/control-outbox";
 import { useLayoutMode } from "./modes/LayoutMode";
@@ -121,6 +122,9 @@ import { MapsList } from "./layout/MapsList";
 import { MAPS_LIST_ID, MAPS_LIST_KEY, mapsEntryLabel } from "../../lib/editor/maps-list";
 import { useMapMode } from "./modes/MapMode";
 import { checkInbound, editorSearchFor, fetchIfIdle, parseEditorUrl, type EditorUrlState } from "../../lib/editor/url";
+
+/** The app's Back with its GPS running: a second press within this leaves the editor (and stops the GPS). */
+const BACK_AGAIN_MS = 3_000;
 
 /** How often the leg routes are asked again while a course is open: the server writes the automatic ones after an edit. */
 const AUTO_ROUTE_POLL_MS = 8000;
@@ -381,7 +385,8 @@ export function EditorPage() {
   const geo = useFieldFix(fieldMode, fieldTask);
   const fix = fieldMode ? geo.position : null;
   const paperFix = useMemo(() => (fix ? fixToPaper(paperFrame, fix) : null), [fix, paperFrame]);
-  const [setterSeq, setSetterSeq] = useState<number | null>(null);
+  // Kept for the tab (a reload, the app's page coming back) per event: a reload does not widen the scope to the course.
+  const [setterSeq, setSetterSeq] = useSessionState<number | null>(`${FIELD_SETTER_PICK_KEY}:${nameId ?? ""}`, null);
   const fieldList = useMemo(() => fieldRows(rows, paperFix, mapScale, checkedIds, marksById), [rows, paperFix, mapScale, checkedIds, marksById]);
   const fieldSetters = useFieldSetters({ setterSeq, fix: paperFix, mapScale, marks: marksById });
   /** The list the toggles, the counts, the Next line and the GPS marks are about. */
@@ -439,7 +444,7 @@ export function EditorPage() {
    * One write (or an undo / redo): pending count, the conflict notice or the error, then a reload. A success clears
    * a notice only when it wrote the notice's row (CRS-065, `clearsNotice`).
    */
-  const run = useCallback(async <T,>(op: () => Promise<T>, move?: { controlId: number; mine: Pt }, opts?: { gated?: false }): Promise<T | undefined> => {
+  const run = useCallback(async <T,>(op: () => Promise<T>, move?: { controlId: number; mine: Pt }, opts?: { gated?: false; reload?: false }): Promise<T | undefined> => {
     setPendingOps((n) => n + 1);
     setErrorMsg(null);
     try {
@@ -470,7 +475,8 @@ export function EditorPage() {
       return undefined;
     } finally {
       setPendingOps((n) => n - 1);
-      invalidate();
+      // `reload: false`: a field mark, which reloads only the marks itself (the outbox): not every list on each mark.
+      if (opts?.reload !== false) invalidate();
     }
   }, [invalidate, client, writes, undoSkipped, dropEntries, gate]);
 
@@ -1212,7 +1218,7 @@ export function EditorPage() {
       const at = opts.at ?? new Date().toISOString();
       const redo = () => outbox.write({ kind: "mark", controlId: id, mark, on, at: new Date().toISOString(), via: "tap", fix: null });
       const first = () => outbox.write({ kind: "mark", controlId: id, mark, on, at, via: opts.via ?? "tap", fix: opts.fix ?? null });
-      if ((await run(first)) === undefined) return;
+      if ((await run(first, undefined, { reload: false })) === undefined) return;
       recordField(() => outbox.write({ kind: "mark", controlId: id, mark, on: !on, at: new Date().toISOString(), via: "tap", fix: null }), redo);
     })();
   }, [outbox, run, recordField]);
@@ -1223,9 +1229,15 @@ export function EditorPage() {
   }, [fieldTask, checkControl, setMark]);
   /** The task picker's tap: also lets the GPS mark's beep play later (iOS needs a tap). */
   const pickFieldTask = useCallback((task: FieldTask) => {
-    if (task !== "check") unlockFieldAudio();
+    if (task !== "check") {
+      unlockFieldAudio();
+      // In the app a tap starts its GPS: from Check through the task's swap, else (Place ↔ Collect, the same task
+      // again after the app stopped it) at once.
+      if (fieldTask === "check") geo.tap();
+      else geo.restart();
+    }
     setFieldTask(task);
-  }, [setFieldTask]);
+  }, [setFieldTask, fieldTask, geo.tap, geo.restart]);
   // The task may be Place or Collect from an earlier visit (kept per device), and iOS suspends the audio when the
   // screen goes off: any tap while placing or collecting makes or resumes the context the beep needs.
   useEffect(() => {
@@ -1243,14 +1255,25 @@ export function EditorPage() {
     hereId.current = r?.id ?? null;
     return r;
   }, [fieldMode, scopeRows, fix]);
+  const gpsActivityRef = useRef<() => void>(() => {});
+  const autoMark = useAutoMark({
+    active: fieldMode && canReview && !geo.paused, task: fieldTask, rows: scopeRows, fix, takeFixes: geo.takeFixes,
+    ready: scopeRows.length > 0 && (!marksOn || fieldMarks.data !== undefined) && (setterSeq === null || fieldSetters.loaded),
+    toPaper: (f) => fixToPaper(paperFrame, f), mapScale,
+    onMark: (task, made) => { gpsActivityRef.current(); setMark(made.id, task, true, { via: "gps", at: made.at, fix: made.fix }); },
+  });
   // In the Oxygen app the GPS notification carries the same line (docs/system/android-app.md "Notification"), with
   // the time the app got it: a time that stops moving on the lock screen says the page stopped.
   const fieldNote = !fieldMode || fieldTask === "check" || !geo.native || !geo.watching ? null
     : fieldHere ? t("fieldNoteHere", { code: fieldHere.code, m: fieldHere.distanceM ?? 0, state: t(markedFor(fieldHere, fieldTask) ? `fieldHereDone_${fieldTask}` : `fieldHereTodo_${fieldTask}`) })
       : fieldNext?.row ? (fieldNext.row.distanceM !== null ? t("fieldNext", { code: fieldNext.row.code, m: fieldNext.row.distanceM, deg: fieldNext.row.bearingDeg }) : t("fieldNextNoFix", { code: fieldNext.row.code }))
         : fieldNext?.allDone ? t(fieldTask === "out" ? "fieldAllDone_out" : "fieldAllDone_collected") : null;
+  // With the screen off the notification is all the setter sees: a fix too poor to mark, and marks not sent yet.
+  const fieldNoteFull = fieldNote === null ? null
+    : [fieldNote, autoMark.weak ? t("fieldNoteWeak") : null, outbox.counts.pending + outbox.counts.failed > 0 ? t("fieldNoteWaiting", { count: outbox.counts.pending + outbox.counts.failed }) : null].filter(Boolean).join(" · ");
   const noteSent = useRef<{ text: string; at: number }>({ text: "", at: 0 });
   useEffect(() => {
+    const fieldNote = fieldNoteFull;
     if (!fieldNote) return;
     const now = Date.now();
     const sent = noteSent.current;
@@ -1261,12 +1284,12 @@ export function EditorPage() {
     if (!changed && now - sent.at < (fieldNote === sent.text ? 5000 : 3000)) return;
     noteSent.current = { text: fieldNote, at: now };
     nativeChannel()?.post({ type: "gps.note", text: fieldNote });
-  }, [fieldNote, fix]);
-  const autoMark = useAutoMark({
-    active: fieldMode && canReview && !geo.paused, task: fieldTask, rows: scopeRows, fix, takeFixes: geo.takeFixes,
-    toPaper: (f) => fixToPaper(paperFrame, f), mapScale,
-    onMark: (task, made) => setMark(made.id, task, true, { via: "gps", at: made.at, fix: made.fix }),
-  });
+  }, [fieldNoteFull, fix]);
+  // The page's own stops of the app's GPS (useFieldFix.ts): all done, or no mark, touch or control at hand for long.
+  const gpsStop = useFieldGpsStop({ appGps: fieldMode && fieldTask !== "check" && geo.native, watching: geo.watching, allDone: !!fieldNext?.allDone, stopFor: geo.stopFor, fix });
+  const gpsActivity = gpsStop.activity;
+  gpsActivityRef.current = gpsActivity;
+  useEffect(() => { if (fieldHere) gpsActivity(); }, [fieldHere, gpsActivity]);
 
   /**
    * The nudge pad (§9): each press is one move with undo, queued behind the previous so presses faster than
@@ -2602,12 +2625,28 @@ export function EditorPage() {
    * hover go too), then a phantom, an object or a control (`dismiss`, which never drops the course). True when it
    * took something away; false lets the app go back.
    */
+  const backArmedAt = useRef(0);
+  const [backHint, setBackHint] = useState(false);
+  useEffect(() => {
+    if (!backHint) return;
+    const t = setTimeout(() => setBackHint(false), BACK_AGAIN_MS);
+    return () => clearTimeout(t);
+  }, [backHint]);
   const appBack = useRef<() => boolean>(() => false);
   appBack.current = () => {
     if (state.mode !== "course" && state.mode !== "field") return false;
     if (descControlId !== null) { closeDescription(); return true; }
     if (cropMode) { setCropModeId(null); return true; }
-    if (!hasDismissable(state)) return false;
+    if (!hasDismissable(state)) {
+      // Leaving the editor stops the app's GPS: while it runs, the first Back only says so, a second one within
+      // BACK_AGAIN_MS leaves (a stray edge swipe while panning does not end the placing).
+      if (state.mode === "field" && geo.native && geo.watching && Date.now() - backArmedAt.current > BACK_AGAIN_MS) {
+        backArmedAt.current = Date.now();
+        setBackHint(true);
+        return true;
+      }
+      return false;
+    }
     setAreaOpen(false);
     if (gesture.current?.kind === "bend" || gesture.current?.kind === "bend-grip") {
       gesture.current = null;
@@ -3051,6 +3090,16 @@ export function EditorPage() {
       ?? scopeRows.find((r) => r.id === selectedCoord.id)
       ?? fieldRows([{ id: selectedCoord.id, code: selectedCoord.code, kind: kindOf(selectedCoord.id), pt: selectedFieldPt }], paperFix, mapScale, checkedIds, marksById)[0]
     : null;
+  // The app's GPS off while placing or collecting (stopped by the app or the page, or not yet started on this page):
+  // why, and Start GPS. The Back hint while the GPS runs.
+  const fieldGpsLine = fieldMode && fieldTask !== "check" && geo.native && !geo.watching ? (
+    <div data-testid="editor-field-gps-off" data-reason={geo.stopped ?? ""} className="flex items-center gap-2 px-2.5 py-1 rounded-lg bg-slate-100 text-sm text-slate-700">
+      <span className="min-w-0">{t(geo.stopped === "done" ? `fieldGpsStoppedDone_${fieldTask}` : geo.stopped === "idle" ? "fieldGpsStoppedIdle" : "fieldGpsOff")}</span>
+      <button type="button" data-testid="editor-field-gps-start" onClick={() => { unlockFieldAudio(); geo.restart(); }}
+        className="ml-auto shrink-0 min-h-11 px-3 rounded-lg bg-emerald-600 text-white font-medium cursor-pointer">{t("fieldGpsStart")}</button>
+    </div>
+  ) : null;
+  const fieldBackHint = backHint ? <div data-testid="editor-field-back-hint" className="px-2.5 py-1 rounded-lg bg-amber-50 text-amber-900 text-sm">{t("fieldBackAgain")}</div> : null;
   const fieldSelection = fieldMode && selectedCoord && selectedFieldPt ? (
     <FieldSelection row={selectedFieldRow} pt={selectedFieldPt} mapScale={mapScale}
       onNudge={(to) => nudgeTo(selectedCoord.id, selectedFieldPt, to)}
@@ -3064,7 +3113,9 @@ export function EditorPage() {
   };
   const fieldSection = (
     <>
-      <div className="px-2.5 py-1"><FixStatus accuracyM={fix?.accuracy ?? null} error={geo.error} watching={geo.watching} paused={geo.paused} screen={fieldTask === "check" ? null : geo.native ? (geo.watching ? "app" : null) : screen} weak={autoMark.weak} /></div>
+      <div className="px-2.5 py-1"><FixStatus accuracyM={fix?.accuracy ?? null} error={geo.error} watching={geo.watching} paused={geo.paused} screen={fieldTask === "check" ? null : geo.native ? (geo.watching ? "app" : null) : screen} weak={autoMark.weak} close={autoMark.close} /></div>
+      {!isMobile && fieldGpsLine}
+      {!isMobile && fieldBackHint}
       {/* On a phone the sheet's top part (always shown) names it instead. */}
       {!isMobile && fieldHere && <div className="px-2.5 py-1"><FieldHere row={fieldHere} task={fieldTask} weak={autoMark.weak} /></div>}
       <FieldSection rows={fieldList} setters={fieldSetters} onPickSetter={setSetterSeq} task={fieldTask} onTask={marksOn ? pickFieldTask : null} next={fieldNext} hideNextOf={fieldHere?.id ?? null}
@@ -3338,6 +3389,8 @@ export function EditorPage() {
           <StatusBar status={status} save={save} />
           {fieldKpi && <span data-testid="editor-field-kpi" className="shrink-0 text-emerald-700">{fieldKpi}</span>}
         </div>
+        {fieldBackHint}
+        {fieldGpsLine}
         {fieldHere && <FieldHere row={fieldHere} task={fieldTask} weak={autoMark.weak} />}
         {selectionName && !fieldHere && <div data-testid="editor-sheet-selection" className="truncate text-slate-700 font-medium">{selectionName}</div>}
         {!toolActive && (contextActions.length > 0 || suggestions.length > 0) && actions}

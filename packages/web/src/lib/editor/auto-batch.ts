@@ -26,11 +26,14 @@ export interface BatchResult {
   marks: BatchMark[];
   /** The last judged fix was too poor; null when no fix was judged. */
   weak: boolean | null;
+  /** The last judged fix had two controls or more within the radius (none is marked); null when none was judged. */
+  close: boolean | null;
 }
 
 export function autoBatch(prev: AutoState, fixes: readonly GeolocationFix[], rows: readonly FieldRow[], task: Exclude<FieldTask, "check">, mapScale: number, opts: { hidden: boolean; now: number; toPaper: (fix: GeolocationFix) => Pt | null }): BatchResult {
   let state = prev;
   let weak: boolean | null = null;
+  let close: boolean | null = null;
   const marks: BatchMark[] = [];
   const made = new Set<number>();
   for (const f of fixes) {
@@ -47,10 +50,11 @@ export function autoBatch(prev: AutoState, fixes: readonly GeolocationFix[], row
     );
     state = step.state;
     weak = step.weak;
+    close = !!step.close;
     if (step.mark) {
       made.add(step.mark.id);
       marks.push({ id: step.mark.id, at: new Date(at).toISOString(), fix: { lat: f.lat, lng: f.lng, accuracyM: Math.round(f.accuracy * 10) / 10, distanceM: step.mark.distanceM } });
     }
   }
-  return { state, marks, weak };
+  return { state, marks, weak, close };
 }

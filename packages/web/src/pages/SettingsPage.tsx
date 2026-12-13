@@ -19,6 +19,7 @@ import { NorthLinesBadge } from "../components/NorthLinesBadge";
 import { ClubMapImportState } from "../components/ClubMapImportState";
 import { ClubMapInterval } from "../components/ClubMapInterval";
 import { isClubMapImportPending } from "../lib/club-map-import";
+import { saveBlob } from "../lib/download-api";
 
 const CLUB_TABS = ["maps", "templates", "controls", "classes", "groups"] as const;
 const ADMIN_TABS = ["users", "eventor", "terrain", "maintenance"] as const;
@@ -433,12 +434,7 @@ export function SettingsPage() {
                             const bytes = new Uint8Array(bin.length);
                             for (let i = 0; i < bin.length; i++)
                               bytes[i] = bin.charCodeAt(i);
-                            const href = URL.createObjectURL(new Blob([bytes]));
-                            const a = document.createElement("a");
-                            a.href = href;
-                            a.download = file.fileName;
-                            a.click();
-                            URL.revokeObjectURL(href);
+                            saveBlob(new Blob([bytes]), file.fileName);
                           }}
                         >
                           {t("download")}

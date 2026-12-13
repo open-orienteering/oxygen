@@ -1,5 +1,5 @@
 import { useCallback, useEffect, useRef, useState } from "react";
-import { browserGeoWatchDeps, createGeoWatch, type GeolocationFix, type GeoWatch, type GeoWatchState } from "../lib/geo-watch";
+import { browserGeoWatchDeps, createGeoWatch, type GeolocationFix, type GeoWatch, type GeoWatchStartOptions, type GeoWatchState } from "../lib/geo-watch";
 import { nativeChannel } from "../lib/native-bridge";
 import { createNativeGeoWatch } from "../lib/native-geo-watch";
 
@@ -16,8 +16,22 @@ export interface GeolocationWatchOptions {
   native?: boolean;
 }
 
-/** At most this many fixes wait for `takeFixes` (a consumer that stops taking them does not grow the list). */
-const MAX_WAITING = 300;
+/**
+ * At most this many fixes wait for `takeFixes` (a consumer that stops taking them does not grow the list). As many
+ * as the Oxygen app keeps (two hours at a fix a second), so a page that stalled hands every one of them on.
+ */
+export const MAX_WAITING = 7_200;
+
+/** The newest app fix this tab passed on (`createNativeGeoWatch`'s `memo`), kept across a reload. */
+const NATIVE_MEMO_KEY = "oxygen.gps.passedOn";
+const NATIVE_MEMO = {
+  get(): number {
+    try { return Number(sessionStorage.getItem(NATIVE_MEMO_KEY)) || 0; } catch { return 0; }
+  },
+  set(ts: number) {
+    try { sessionStorage.setItem(NATIVE_MEMO_KEY, String(ts)); } catch { /* storage off */ }
+  },
+};
 
 /**
  * Starts / stops the GPS watch with cleanup on unmount. Position updates are forwarded as React state; callers
@@ -38,7 +52,7 @@ export function useGeolocationWatch(opts: GeolocationWatchOptions = {}) {
     };
     const channel = native ? nativeChannel() : null;
     const w = channel
-      ? createNativeGeoWatch({ channel, doc: typeof document !== "undefined" ? document : null, setTimeout: (fn, ms) => setTimeout(fn, ms), clearTimeout: (h) => clearTimeout(h as ReturnType<typeof setTimeout>) }, onChange, onFix)
+      ? createNativeGeoWatch({ channel, doc: typeof document !== "undefined" ? document : null, setTimeout: (fn, ms) => setTimeout(fn, ms), clearTimeout: (h) => clearTimeout(h as ReturnType<typeof setTimeout>), memo: NATIVE_MEMO }, onChange, onFix)
       : createGeoWatch(browserGeoWatchDeps(), resilient, onChange, onFix);
     watch.current = w;
     waiting.current = [];
@@ -46,7 +60,7 @@ export function useGeolocationWatch(opts: GeolocationWatchOptions = {}) {
     setState((s) => ({ ...s, position: null }));
     return () => { w.dispose(); if (watch.current === w) watch.current = null; };
   }, [resilient, native]);
-  const start = useCallback(() => watch.current?.start(), []);
+  const start = useCallback((o?: GeoWatchStartOptions) => watch.current?.start(o), []);
   const stop = useCallback(() => watch.current?.stop(), []);
   const takeFixes = useCallback(() => { const out = waiting.current; waiting.current = []; return out; }, []);
   return { ...state, start, stop, takeFixes, native };

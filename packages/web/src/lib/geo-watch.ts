@@ -48,8 +48,13 @@ export interface GeoWatchDeps {
   clearTimeout: (h: unknown) => void;
 }
 
+export interface GeoWatchStartOptions {
+  /** The Oxygen app's GPS (`lib/native-geo-watch.ts`): take it up only if it runs, never start it. The page's own GPS ignores it. */
+  resume?: boolean;
+}
+
 export interface GeoWatch {
-  start(): void;
+  start(opts?: GeoWatchStartOptions): void;
   stop(): void;
   dispose(): void;
 }

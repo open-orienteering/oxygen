@@ -2162,10 +2162,15 @@ the selection and the undo history (`editorReducer`'s `mode`).
     (else the fix line says "GPS too weak to mark (±n m)",
     `data-auto="weak"`); the control is within R = clamp(accuracy, 10 m,
     20 m) in unrounded ground metres, at a reported speed of at most
-    2.5 m/s; three such fixes in a row spanning at least 5 s; a fix between
+    2.5 m/s; three such fixes in a row spanning at least 5 s, **standing**:
+    each within 6 m of the first of them and none at a reported speed over
+    1 m/s, so walking through the circle at an ordinary pace does not mark
+    (the app review, 2026-12-13); a fix that breaks this starts the count
+    from itself. A fix between
     R and R + 10 m keeps the count, farther starts over. Only the list in
     scope, controls only (start and finish by hand); two controls within R
-    mark nothing; a control already done is never touched and GPS never
+    mark nothing, and the fix line says "Two controls this close: mark by
+    hand" (`data-auto="close"`); a control already done is never touched and GPS never
     un-marks. A control un-marked while the setter stands at it (an undone
     GPS mark) is not marked again until a fix good enough to count has
     been more than 30 m from it. A fix too old to count says "Waiting for
@@ -2200,8 +2205,24 @@ the selection and the undo history (`editorReducer`'s `mode`).
     own time (no age rule) and a mark carries the time of the fix that
     made it. No screen wake lock is held in the app; the fix line says
     "· GPS on with the screen off" (`data-screen="app"`). The buzz and beep
-    are the app's (`signal.mark`), since the page's vibration and audio do
-    not run with the screen off.
+    are the app's (`signal.mark`, with the control's code for the track),
+    since the page's vibration and audio do not run with the screen off.
+    Since the app review of 2026-12-13
+    ([system/android-app.md](system/android-app.md) "The page's side"):
+    only a tap starts the app's GPS (a page that opens or reloads with Place
+    kept takes up a running GPS and otherwise shows **Start GPS**,
+    `editor-field-gps-off`); a tap on Place or Collect, also the one
+    already picked, starts it again after the app stopped it; on start the
+    page judges every fix the app holds (a reload while placing loses no
+    visit); the page stops the app's GPS a minute after everything in scope
+    is done and after 30 minutes without a mark, a touch or a control at
+    hand; the first Back with nothing to dismiss only warns
+    (`editor-field-back-hint`); the notification line adds "GPS too weak to
+    mark" and the marks not sent yet; a GPS mark answered with a server
+    error that is not a refusal is queued, not lost; the outbox retries
+    while marks wait whatever `navigator.onLine` says. The picked setter
+    map is kept for the tab per event (`sessionStorage`), so a reload keeps
+    the scope. A field mark reloads only the marks, not every list.
   - **Controls page** (row L5): a column *Placed* (`control-field-state`,
     `data-state` `out` / `collected` / empty; collected wins) and the
     filter `placed:yes` (placed, not collected: still in the forest),
@@ -3867,15 +3888,16 @@ whose poll ran meanwhile simply does not conflict (decision log, D10).
 | unit (shared) | `packages/shared/src/__tests__/field-marks.test.ts` | §9 "Field tasks" (row L1): the newest row wins, a tie to the later row, a placing newer than the collect hides it, the two marks otherwise independent, unset controls left out |
 | integration | `packages/api/src/__tests__/integration/field-marks.test.ts` | §9 "Field tasks" (L1): set / list by public id and code, a replayed id writes nothing, the same id elsewhere is `CONFLICT`, `at` clamped, `fix` kept, a removed control left out, the event's delete cascades, access (`courses.view` / `courses.review`), allowed under a venue lease while `control.check` is refused, not in the checkout snapshot, no journal row |
 | integration | `backup-restore-roundtrip.test.ts` | `control_field_marks` in the per-event backup |
-| unit (web) | `lib/editor/__tests__/field.test.ts` (tasks), `auto-mark.test.ts` | §9 "Field tasks", "GPS marks" (L2a, L4): `markedFor`, `taskCount`, `nextForTask`; the accuracy, age, radius, speed, three-fixes-over-5 s, hysteresis, two-candidates, start / finish, done and re-arm rules |
+| unit (web) | `lib/editor/__tests__/field.test.ts` (tasks), `auto-mark.test.ts` | §9 "Field tasks", "GPS marks" (L2a, L4): `markedFor`, `taskCount`, `nextForTask`; the accuracy, age, radius, speed, three-fixes-over-5 s, standing (spread and dwell speed), hysteresis, two-candidates (`close`), start / finish, done and re-arm rules |
 | unit (web) | `lib/__tests__/geo-watch.test.ts`, `wake-lock.test.ts` | §9 "The GPS while placing or collecting" (L3): restart after a timeout or a lost position, a denial ends it, paused while hidden, older fixes ignored; the wake lock asked again when shown, released when off |
-| unit (web) | `lib/__tests__/native-bridge.test.ts`, `native-geo-watch.test.ts`, `geo-watch.test.ts` "hands every fix to onFix" | §9 "In the Oxygen app": the protocol's messages and version, every fix in order, a gap held and drained (a second gap once more), no answer goes on, another drain's answer not taken, a restarted count, no pause while hidden, a drain when shown, a denial ends it, the app stopping ends it and clears the fix |
+| unit (web) | `lib/__tests__/native-bridge.test.ts`, `native-geo-watch.test.ts`, `geo-watch.test.ts` "hands every fix to onFix" | §9 "In the Oxygen app": the protocol's messages and version, every fix in order, a gap held and drained (a second gap once more), no answer goes on, another drain's answer not taken, a restarted count, no pause while hidden, a drain when shown, a denial ends it, the app stopping ends it and clears the fix; the start's drain from 0 (a reload's fixes), `resume` and the app's "not running", a "running" answer counting afresh, the 60 s heartbeat, the stop's grace dropped by a start |
 | unit (web) | `lib/editor/__tests__/auto-batch.test.ts` | §9 "In the Oxygen app": the app's fixes judged at their own time, the page's at now and skipped while hidden, a control marked earlier in the batch done for the later fixes, the mark dated by its fix |
 | unit (web) | `lib/editor/__tests__/state.test.ts` "hasDismissable" (and `dismiss` twice keeps the course), `lib/__tests__/native-bridge.test.ts` "onAppBack / runAppBack" | §9 "The selection": what the app's Back takes away, the newest handler first |
 | E2E | `e2e/field-mode.spec.ts` "a setter map picked: the map draws only its controls…", "a selected control: ✕ clears it…" (desktop) | §9 "Setter map on the map": only the setter's controls drawn by default with a course picked and no course line, the toggle brings all back, kept over a reload; "The selection": ✕, the app's Back clears first then lets the app go back |
 | E2E | `e2e/field-mode.spec.ts` "in the Oxygen app: placing takes the app's GPS…" (fake bridge) | §9 "In the Oxygen app": Check stays on the page's GPS, Place starts the app's, a hidden page marks a control from the app's fixes with a gap filled by a drain, at the fix's own time, the app's buzz, the notification line (`gps.note` "At … · 0 m · Placed ✓"), Check stops the app's GPS |
 | E2E | `e2e/field-mode.spec.ts` "standing at a control: the sheet's top part names it large…" (`mobile`) | §9 "At a control": code and "0 m" in the sheet's top part at peek, the peek row still on screen |
-| unit (web) | `lib/__tests__/control-outbox.test.ts` (marks) | §9 "Offline", field marks (L2b): queued per control and mark, the newest kept with its op id, the overlay, the drain's `setFieldMark`, an unknown kind left pending |
+| unit (web) | `lib/__tests__/control-outbox.test.ts` (marks) | §9 "Offline", field marks (L2b): queued per control and mark, the newest kept with its op id, the overlay, the drain's `setFieldMark`, an unknown kind left pending; `worthRetrying` (a GPS mark queued on a server error, not on a refusal) |
+| E2E | `e2e/field-mode.spec.ts` "in the Oxygen app: a reload takes up the running GPS only…" (fake bridge) | §9 "In the Oxygen app" (app review 2026-12-13): Place again after the app stopped its GPS starts it; Back warns once, then leaves; a reload with the GPS stopped only asks to resume and offers Start GPS; a reload while it runs takes it up and marks a control from the fixes taken before the reload |
 | E2E | `e2e/field-mode.spec.ts` "Field tasks: Place and Collect" (`chromium`, desktop) | §9 "Field tasks" (L2a–L4): the task picker, a tap marks and undo un-marks, the KPI and Next; a faked GPS standing at a control marks it once (the card names it, "0 m", then "Placed ✓"; walking away lets go), undo leaves it un-marked; a setter map's list counts its controls ("Setter 1 · k/n placed") and a refused tap is taken back; offline marks wait and are sent |
 | unit (web), E2E | `lib/structured-search/__tests__/new-anchors.test.ts` "placed"; `e2e/controls.spec.ts` "shows what is placed…" | §9 "Controls page" (L5): the column, the `placed:` filter, *Programmed* |
 | unit (web) | `lib/editor/__tests__/setter-maps.test.ts` "a setter's Field rows" | §9 (F10): the sheet's order, start / finish as such, other kinds as controls, unknown ids left out, distance / bearing / checked through `fieldRows` |

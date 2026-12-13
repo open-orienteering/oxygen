@@ -22,18 +22,26 @@ export interface NativeFix {
 
 /** Page → app. */
 export type ToApp =
-  | { type: "gps.start" }
+  /**
+   * Start the app's GPS (a tap on Place or Collect). `resume`: only take up a GPS that already runs (the page
+   * reloaded, the setter did not tap): the app answers `gps.state` and never starts a stopped GPS for it (app 0.1.6;
+   * an older app starts it).
+   */
+  | { type: "gps.start"; resume?: boolean }
   | { type: "gps.stop" }
   /** Send again every buffered fix with `seq` greater than `after`. */
   | { type: "gps.drain"; after: number }
   /** A GPS mark was made: buzz and beep (the page's own vibration and audio do not run with the screen off). */
-  | { type: "signal.mark" }
+  | { type: "signal.mark"; label?: string }
   /** One line for the app's GPS notification (the control at hand or the next one, its distance); the app adds the
    *  time it came, so a stale time on the lock screen says the page stopped (app 0.1.3; older apps ignore it). */
   | { type: "gps.note"; text: string }
   /** The page still takes the fixes (at most every 30 s, from the fixes it handles): the app stops its GPS after a
    *  long silence from a page that has sent one (app 0.1.4; older apps ignore it). */
-  | { type: "gps.alive" };
+  | { type: "gps.alive" }
+  /** A download the page made (`saveBlob`): the WebView cannot fetch a `blob:` link, so the app saves the bytes in
+   *  Downloads (app 0.1.6; older apps ignore it, and nothing is saved). */
+  | { type: "file.save"; name: string; mime: string; base64: string };
 
 /** App → page. */
 export type FromApp =
@@ -42,7 +50,10 @@ export type FromApp =
   | { type: "gps.fixes"; after: number; fixes: NativeFix[] }
   /** `denied`: no location permission (the watch ends); `unavailable`: no fix for now (it goes on). */
   | { type: "gps.error"; error: "denied" | "unavailable" }
-  /** The service stopped on its own (the notification's Stop, or the system). */
+  /**
+   * `false`: the service stopped on its own (the notification's Stop, a timeout, the system), or a `resume` found it
+   * stopped. `true`: the answer to a start (app 0.1.6): the GPS runs, its count may have started over.
+   */
   | { type: "gps.state"; running: boolean };
 
 export interface NativeChannel {

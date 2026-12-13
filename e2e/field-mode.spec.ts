@@ -973,7 +973,8 @@ test.describe("Field tasks: Place and Collect (docs/course-editor.md §9 \"Field
         w.__appSend({ type: "gps.fix", fix: all[0] });
         w.__appSend({ type: "gps.fix", fix: all[4] });
       }, fixes);
-      await expect.poll(async () => (await posted()).find((m) => m.type === "gps.drain")?.after, { timeout: 15000 }).toBe(1);
+      // The start's own drain (after 0, every fix the app holds), then the gap's (after 1).
+      await expect.poll(async () => (await posted()).filter((m) => m.type === "gps.drain").map((m) => m.after), { timeout: 15000 }).toContain(1);
       await expect(row).toHaveAttribute("data-out", "true", { timeout: 15000 });
       // Marked by the fourth fix (three in a row over at least five seconds), at that fix's own time.
       await expect.poll(async () => (await marksOf()).find((m) => m.controlId === id)?.out ?? null, { timeout: 15000 }).toMatchObject({ via: "gps", at: new Date(fixes[3].timestamp).toISOString() });
@@ -990,6 +991,86 @@ test.describe("Field tasks: Place and Collect (docs/course-editor.md §9 \"Field
     } finally {
       await clearMarks();
       await page.evaluate(() => localStorage.removeItem("oxygen.editor.fieldTask")).catch(() => undefined);
+    }
+  });
+
+  test("in the Oxygen app: a reload takes up the running GPS only, Start GPS and Place start it, Back asks twice (review 2026-12-13)", async ({ page }) => {
+    await clearMarks();
+    // A fake app: answers a start (`resume` only while its GPS runs) and a drain from `__appBuffer`.
+    await page.addInitScript(() => {
+      type Msg = Record<string, unknown>;
+      const listeners = new Set<(e: { data: unknown }) => void>();
+      const w = window as unknown as { __appPosted: Msg[]; __appBuffer: Msg[]; __appRunning: boolean; __appSend: (m: Msg) => void; oxygenNative: unknown };
+      w.__appPosted = [];
+      w.__appBuffer = [];
+      w.__appRunning = sessionStorage.getItem("fakeAppRunning") === "1";
+      w.__appSend = (m) => listeners.forEach((f) => f({ data: JSON.stringify({ v: 1, ...m }) }));
+      w.oxygenNative = {
+        postMessage: (d: string) => {
+          const m = JSON.parse(d) as Msg;
+          w.__appPosted.push(m);
+          if (m.type === "gps.start") {
+            if (!m.resume) w.__appRunning = true;
+            setTimeout(() => w.__appSend({ type: "gps.state", running: w.__appRunning }), 10);
+          }
+          if (m.type === "gps.stop") w.__appRunning = false;
+          if (m.type === "gps.drain") {
+            const fixes = w.__appBuffer.filter((f) => (f.seq as number) > (m.after as number));
+            setTimeout(() => w.__appSend({ type: "gps.fixes", after: m.after, fixes }), 20);
+          }
+        },
+        addEventListener: (_t: string, f: (e: { data: unknown }) => void) => listeners.add(f),
+        removeEventListener: (_t: string, f: (e: { data: unknown }) => void) => listeners.delete(f),
+      };
+    });
+    type Posted = { type: string; resume?: boolean; after?: number };
+    const posted = () => page.evaluate(() => (window as unknown as { __appPosted: Posted[] }).__appPosted);
+    const starts = async () => (await posted()).filter((m) => m.type === "gps.start");
+    try {
+      await openEditor(page);
+      await page.getByTestId("editor-mode-field").click();
+      await pickCourse(page);
+      await page.getByTestId("editor-field-task-out").click();
+      await expect.poll(async () => (await starts()).at(-1), { timeout: 15000 }).toEqual({ type: "gps.start", v: 1 });
+      await expect(page.getByTestId("editor-field-fix")).toHaveAttribute("data-screen", "app");
+
+      // The app stops its GPS by itself (a timeout): Start GPS shows; a tap on Place, the task already picked, starts it.
+      await page.evaluate(() => { const w = window as unknown as { __appRunning: boolean; __appSend: (m: unknown) => void }; w.__appRunning = false; w.__appSend({ type: "gps.state", running: false }); });
+      await expect(page.getByTestId("editor-field-gps-off").first()).toBeVisible({ timeout: 15000 });
+      const before = (await starts()).length;
+      await page.getByTestId("editor-field-task-out").click();
+      await expect.poll(async () => (await starts()).length, { timeout: 15000 }).toBe(before + 1);
+      await expect(page.getByTestId("editor-field-gps-off")).toHaveCount(0, { timeout: 15000 });
+
+      // Back with nothing selected: the first only warns (the GPS runs), the second within 3 s leaves.
+      expect(await page.evaluate(() => (window as unknown as { oxygenBack: () => boolean }).oxygenBack())).toBe(true);
+      await expect(page.getByTestId("editor-field-back-hint").first()).toBeVisible();
+      expect(await page.evaluate(() => (window as unknown as { oxygenBack: () => boolean }).oxygenBack())).toBe(false);
+
+      // A reload with Place kept and the app's GPS stopped: the page only asks to take it up, and offers Start GPS.
+      await page.evaluate(() => sessionStorage.setItem("fakeAppRunning", "0"));
+      await page.reload();
+      await expect.poll(async () => (await starts()).at(0), { timeout: 20000 }).toMatchObject({ type: "gps.start", resume: true });
+      await expect(page.getByTestId("editor-field-gps-off").first()).toBeVisible({ timeout: 15000 });
+      await page.getByTestId("editor-field-gps-start").first().click();
+      await expect.poll(async () => (await starts()).at(-1), { timeout: 15000 }).toEqual({ type: "gps.start", v: 1 });
+
+      // A reload while the app's GPS runs: taken up, and the fixes the app took meanwhile are judged (drain from 0).
+      const row = page.locator('[data-testid="editor-field-row"][data-kind="control"]').nth(1);
+      const id = Number(await row.getAttribute("data-control-id"));
+      const at = await latLngOf(page, id);
+      await page.evaluate(() => sessionStorage.setItem("fakeAppRunning", "1"));
+      const t0 = Date.now() - 20_000;
+      await page.addInitScript((all) => { (window as unknown as { __appBuffer: unknown[] }).__appBuffer = all; },
+        [1, 2, 3, 4, 5].map((seq) => ({ seq, lat: at.lat, lng: at.lng, accuracy: 4, timestamp: t0 + (seq - 1) * 2_000, speed: 0 })));
+      await page.reload();
+      await expect.poll(async () => (await starts()).at(0), { timeout: 20000 }).toMatchObject({ type: "gps.start", resume: true });
+      await expect.poll(async () => (await posted()).some((m) => m.type === "gps.drain" && m.after === 0), { timeout: 15000 }).toBe(true);
+      await expect(page.locator(`[data-testid="editor-field-row"][data-control-id="${id}"]`).first()).toHaveAttribute("data-out", "true", { timeout: 20000 });
+      await expect(page.getByTestId("editor-field-gps-off")).toHaveCount(0);
+    } finally {
+      await clearMarks();
+      await page.evaluate(() => { localStorage.removeItem("oxygen.editor.fieldTask"); sessionStorage.removeItem("fakeAppRunning"); }).catch(() => undefined);
     }
   });
 

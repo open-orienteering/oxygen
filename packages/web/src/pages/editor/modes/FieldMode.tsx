@@ -29,7 +29,7 @@ import { CHANGED_ELSEWHERE } from "../../../lib/offline/control-outbox";
 type Pt = { x: number; y: number };
 
 /** The fix's state as one line: accuracy, waiting, paused, or why there is none; and, in Place / Collect, the screen lock. */
-export function FixStatus({ accuracyM, error, watching, paused = false, screen = null, weak = false }: {
+export function FixStatus({ accuracyM, error, watching, paused = false, screen = null, weak = false, close = false }: {
   accuracyM: number | null;
   error: string | null;
   watching: boolean;
@@ -40,11 +40,14 @@ export function FixStatus({ accuracyM, error, watching, paused = false, screen =
   screen?: WakeLockState | "app" | null;
   /** Placing or collecting: the fix is too poor for a GPS mark (row L4). */
   weak?: boolean;
+  /** Placing or collecting: two controls within the radius, so the GPS marks neither (`autoStep`'s `close`). */
+  close?: boolean;
 }) {
   const { t } = useTranslation("editor");
   const text = paused ? t("fieldFixPaused")
     : weak && accuracyM !== null && accuracyM > AUTO_MARK.maxAccuracyM ? t("fieldAutoWeak", { m: Math.round(accuracyM) })
     : weak ? t("fieldAutoStale")
+    : close ? t("fieldAutoClose")
     : accuracyM !== null && error !== "denied"
       ? t("fieldFixAccuracy", { m: Math.round(accuracyM) })
       : error === "denied" ? t("fieldFixDenied")
@@ -52,7 +55,7 @@ export function FixStatus({ accuracyM, error, watching, paused = false, screen =
           : watching ? t("fieldFixWaiting") : t("fieldFixOff");
   const state = paused ? "paused" : accuracyM !== null && error !== "denied" ? "fix" : error === "denied" ? "denied" : error ? "unavailable" : watching ? "waiting" : "off";
   return (
-    <span data-testid="editor-field-fix" data-state={state} data-screen={screen ?? ""} data-auto={weak ? "weak" : ""} className={weak ? "text-amber-700" : "text-slate-500"}>
+    <span data-testid="editor-field-fix" data-state={state} data-screen={screen ?? ""} data-auto={weak ? "weak" : close ? "close" : ""} className={weak || close ? "text-amber-700" : "text-slate-500"}>
       {text}{screen === "on" && <> · {t("fieldScreenOn")}</>}{screen === "app" && <> · {t("fieldAppGps")}</>}
     </span>
   );
