@@ -213,3 +213,4 @@ Every release follows the shared steps in [runbook.md](runbook.md). Each vector-
 | [v0.12.0.md](v0.12.0.md) | Every map has its own layout (slice K, PRs #299–#338, with the `layout-flatten` step), placed and collected controls in Field mode (PR #339), event date (PR #333) | v0.12.0 |
 | [v0.13.0.md](v0.13.0.md) | Field mode GPS from the Oxygen Android app (PR #344), Field mode selection and setter-map fixes (PR #345), dependency patch (PR #343) | v0.13.0 |
 | [v0.13.1.md](v0.13.1.md) | Field mode names the control at hand, My location survives screen-off, the Android app's GPS notification and stop rules (PR #348) | v0.13.1 |
+| [v0.13.2.md](v0.13.2.md) | Field mode GPS fixes from the Android app review: re-pick restarts, reload takes up a running GPS only, stops when done, Back asks twice, marks survive server errors (PR #352) | v0.13.2 |
