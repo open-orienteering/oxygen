@@ -2202,3 +2202,166 @@ The tool's own tests (`print-run.test.ts`, `measure-print.test.mjs`,
   has its own writer, fonts and yield; no G row needs them in the browser.
 - **Serif and mono faces**: no file ships (`map-rendering.md` §4.10), so
   no PDF font either.
+
+### Printable PDFs: file size and printer load (slice M, planned)
+
+Nothing in this subsection is implemented. It records a failed print,
+what was measured, the direction the user chose on 2026-12-12 and the
+questions the spec cannot answer. Rows: SLICES.md slice M
+(`slices/slice-m.md`); no row starts before the user says so (after the
+race on 2026-12-13).
+
+**What happened.** The Lusseloppet advent maps (2026-12-12), `maps.pdf`
+with three pages: two A4 sheets, each with a whole-sheet artwork image on
+Multiply over 17–50 map windows (door PNGs as knockout images, a
+whole-sheet filter region that keeps clear of the cut-outs, J21), and one
+plain A3 course map. The file was 52.6 MB (about 75 MB spooled by
+Acrobat) and the club printer stopped at "receiving" over USB. The A3
+page alone (1 MB) printed.
+
+**Measured on that file.**
+
+| Part | Page 1 (A4 portrait) | Page 2 (A4 landscape) |
+|---|---|---|
+| Backdrop image | 2871 × 4096 px RGB, 357 dpi on paper, 17.5 MB Flate (34 MB raw), with an `/SMask` (alpha at least 188; 12 000 pixels below 255) | 4096 × 2871 px, 27 MB Flate |
+| Backdrop drawn | last, under `/BM /Multiply`, `ca` / `CA` 1 | the same |
+| Content stream | 1.45 MB Flate, 18.6 MB raw, 1 216 635 `l` | 1.57 MB Flate, 17.7 MB raw, 1 209 038 `l` |
+| Of which filter-mask clip paths (`… W* n`) | 1 482 clip paths holding 1 205 958 `l`; one path (the whole-sheet region, 1 916 segments, 27 kB) written 626 times | 914 clip paths holding 1 180 837 `l`; one path (2 011 segments) written 584 times |
+
+So two things load the printer: lossless images of a pencil drawing
+(44.5 MB of the 52.6), and one clip path written again for every run of
+masked passes (17.0 of the 18.6 MB of page 1's stream), which a RIP
+intersects each time. The drawn map content itself is small (10 700 and
+28 200 `l` outside the clip paths).
+
+**Cause of the repeated clip path (found while planning).**
+`passStreamOperators` (`print/operators.ts`, the mask loop at "Filter
+masks") closes the clip and writes every region of the next mask again
+whenever the mask index of a pass differs from the one before
+(`if (m !== open)`). Masks are sets of regions (`filterStream`,
+`applyKnockouts`): on these pages the passes alternate between the mask
+with the whole-sheet region alone and masks with that region plus a
+small one (339 distinct clip paths on page 1), so the stream reads `Q q
+<whole-sheet region> W* n` hundreds of times. §4.3 item 2 and
+`map-rendering.md` §5.3 describe one `q <frame + region> W* n … Q` per
+run and say nothing about runs that share a region; that silence is the
+gap.
+
+**What printed.** Pages 1–2 rasterised at 600 dpi to JPEG (quality 88)
+placed on the page box, page 3 left as it was: 14.5 MB, printed without
+stalling (300 dpi: 7.3 MB). Only re-encoding the two backdrops as JPEG
+(quality 90, native resolution) gave 12.9 MB with Multiply and the
+repeated clips kept; not tried on the printer. A Ghostscript `pdfwrite`
+pass grew the content streams to 24 MB a page and is not a path.
+
+**Decided direction (user 2026-12-12:** "I want to be able to export with
+really high res/quality, but there needs to be some limit"**).**
+
+1. **A resolution cap per image.** An image is resampled down when its
+   effective resolution on paper (its pixels over its placed size,
+   crop counted) exceeds the export's cap. Export setting **Draft** (300
+   dpi), **High** (600 dpi, the default), **Original** (no resampling).
+   Never resampled up.
+2. **Encoding by content.** Photographic or painted images are embedded
+   as high-quality JPEG (`/DCTDecode`); flat-colour graphics (logos, door
+   PNGs, symbols) stay lossless (Flate). A heuristic picks. A fully
+   opaque image gets no `/SMask`.
+3. **Flatten transparency.** An export option, "Flatten transparency
+   (recommended for club printers)": a page that carries Multiply or
+   opacity over a large image is written as one raster of the page at
+   the export's dpi — the variant that printed. Possibly later: an opaque
+   backdrop under everything drawn first in Normal, so no blend is
+   needed at all.
+4. **The repeated clip path is fixed** (cause above): a region shared by
+   consecutive masks is written once and stays open.
+5. **Estimated file size** in the export UI, with a warning above a
+   threshold (30–50 MB).
+
+**What the direction changes in this chapter, to be settled by the rows.**
+
+- **§1, §6.3 and the writer.** `PdfWriter.imageFor` passes every image
+  to `embedPng` and shares an XObject between equal bytes ("one image
+  XObject per distinct PNG", §4.5, 05 §5.10). With a cap the bytes
+  depend on the placed size, so one graphic placed at two sizes is one
+  XObject only when the export prepares it once, at its largest
+  placement (an SVG's box is per page today, §6.3). The writer gains a
+  JPEG path and, for a JPEG with alpha, an `/SMask` of its own.
+- **The print module stays isomorphic** (§1): it cannot resample or
+  encode. The server prepares the bytes (sharp), as it rasterises SVG
+  today, and a composing device fetches the same bytes (§8.5
+  `print.png` with a box, today required for SVG and ignored for PNG).
+  The canvas keeps reading the unboxed `print.png` (`course-layout.md`
+  §1).
+- **Byte identity, device and server** (§8.5, §8.6): holds as long as
+  both embed the server's prepared bytes. The setting travels in the
+  `maps.pdf` / `print-job` query and in the job, so `PRINT_JOB_VERSION`
+  11 → 12 and `DEVICE_PRINT_JOB_VERSION` with it. The offline store
+  (§8.6 "Offline") keeps a PNG's `print.png` once per graphic without a
+  box; with a cap it holds what one quality needs.
+- **Determinism** (§3.2): resampling and JPEG encoding are equal for
+  equal input on one libvips build, not across builds. Digest tests on
+  pages with resampled or JPEG images break on an image upgrade; such
+  pages are compared as rasters.
+- **Goldens** (§9.2): a JPEG image and a flattened page cannot meet the
+  0.5 % budgets of vector scenes; they need a budget of their own.
+  Scenes without images, and images under the cap that stay lossless,
+  keep their bytes.
+- **Flattening needs a rasteriser where the PDF is made.** The golden
+  tier uses `pdftocairo`, which is CI-only by the user's decision of
+  2026-10-24 (§9.4), and a browser has none for PDF. A flattened page
+  also loses selectable text, fonts and vector sharpness, and in `cmyk`
+  mode its raster is DeviceRGB unless it is converted (§2; "Images are
+  DeviceRGB in both modes", §6.3).
+- **The upload cap** (slice J: a PNG over 4096 px on its longer side is
+  resampled on upload) already limits a whole-sheet image to 357 dpi on
+  A4 and 248 dpi on A3. On the Lusseloppet sheets High (600 dpi)
+  therefore resamples nothing; the saving at High comes from JPEG
+  (item 2), the clip fix (item 4) and flattening (item 3).
+- **`course-layout.md` §7**: Export ▾ is a menu, and the Courses page
+  has its own export buttons; there is no export dialog to put a
+  setting or a size in yet.
+
+**Open questions for the user** (each row that needs one asks before it
+starts; answers go here and into `decisions/slice-m.md`):
+
+1. **JPEG quality.** Which quality at High and at Draft (proposal: 90
+   and 82, 4:4:4 chroma at High)? Is Original lossless for every image,
+   or only "not resampled"?
+2. **The heuristic.** Which rule calls an image photographic: a colour
+   count (proposal: more than 256 distinct colours after the resample),
+   or "encode both and keep JPEG only when it is under half the Flate
+   size"? Is there a size below which an image is never JPEG (proposal:
+   under 0.25 megapixel)?
+3. **Nearly opaque images.** The backdrop's alpha is at least 188 with
+   12 000 pixels below 255. Keep the alpha exactly (JPEG colour with a
+   lossless `/SMask`; the proposal), or treat alpha above a threshold as
+   opaque?
+4. **Scope of the cap.** Does Draft / High also set the SVG raster
+   density (fixed 600 dpi, at most 4096 px, §6.3)? Does the 4096 px
+   upload cap stay, given that it keeps an A3 backdrop at 248 dpi under
+   every setting?
+5. **Flatten: scope.** Is it one option per export, applied to the
+   pages that carry blend or opacity over a large image (proposal), or
+   stored per sheet? What counts as "large"? Is it on or off by default?
+6. **Flatten: where and with what.** Server only, with a device handing
+   a flattened export to `maps.pdf` (proposal), or also composed on the
+   device and on a venue box offline (§8.6, §8.7)? Which rasteriser:
+   poppler added to the production image (reverses the 2026-10-24
+   decision, §9.4), or the reference raster of the render core?
+7. **Flatten and `cmyk`.** May a flattened page be DeviceRGB in a
+   `cmyk` export, or is flattening refused there?
+8. **The setting's place.** A dialog before every `maps.pdf` export, or
+   a setting remembered per device (or stored on the event) with Export
+   ▾ unchanged? Does it apply to the Courses page's exports and to
+   printing from the kiosk or a venue box?
+9. **The offline store.** Which quality does "Make maps available
+   offline" store (proposal: High only)?
+10. **Size estimate and threshold.** A rough figure without encoding
+    (stored bytes scaled by the cap and a JPEG ratio, about 1 MB per map
+    page) or the exact size after preparing the images on the server?
+    Warn at 30 MB or 50 MB, and only warn or also offer Draft?
+11. **Existing exports change.** With High as the default, an event
+    whose images exceed 600 dpi or are photographic gets different bytes
+    than before the slice (the J gate checked "an old event's `maps.pdf`
+    byte-identical"). Accepted? Which tolerance do the goldens of JPEG
+    and flattened pages get?
