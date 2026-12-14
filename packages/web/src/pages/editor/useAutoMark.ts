@@ -21,7 +21,7 @@ type Pt = { x: number; y: number };
 
 export type AutoMarkMade = BatchMark;
 
-export function useAutoMark({ active, ready = true, task, rows, fix, takeFixes, toPaper, mapScale, onMark }: {
+export function useAutoMark({ active, ready = true, decide = true, task, rows, fix, takeFixes, toPaper, mapScale, onMark }: {
   /** Field mode, Place or Collect, allowed to write, GPS not paused. */
   active: boolean;
   /**
@@ -29,6 +29,11 @@ export function useAutoMark({ active, ready = true, task, rows, fix, takeFixes, 
    * setter maps load), the marks. Until then the fixes wait (a reload hands the app's fixes over at once).
    */
   ready?: boolean;
+  /**
+   * The page marks (default). False while the Oxygen app marks by itself (`useNativeMarks`): the fixes still go
+   * through the rule for the card's "too weak" and "two controls this close", but nothing is marked or signalled.
+   */
+  decide?: boolean;
   task: FieldTask;
   rows: readonly FieldRow[];
   /** The newest fix: a new one runs a step. */
@@ -70,11 +75,12 @@ export function useAutoMark({ active, ready = true, task, rows, fix, takeFixes, 
     state.current = r.state;
     if (r.weak !== null) setWeak({ key: `${task}|${active}`, on: r.weak });
     if (r.close !== null) setClose({ key: `${task}|${active}`, on: r.close });
+    if (!decide) return;
     for (const m of r.marks) {
       signalFieldMark(rowsRef.current.find((row) => row.id === m.id)?.code);
       onMarkRef.current(task, m);
     }
-  }, [active, ready, task, fix, mapScale, paperOk]);
+  }, [active, ready, decide, task, fix, mapScale, paperOk]);
 
   const on = active && task !== "check";
   return { weak: on && weak.key === key && weak.on, close: on && close.key === key && close.on };

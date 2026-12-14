@@ -520,6 +520,8 @@
   "fieldNoteWeak": "GPS too weak to mark",
   "fieldNoteWaiting_one": "{{count}} mark not sent",
   "fieldNoteWaiting_other": "{{count}} marks not sent",
+  "fieldNoteSignIn_one": "Sign in again to send {{count}} mark",
+  "fieldNoteSignIn_other": "Sign in again to send {{count}} marks",
   "fieldGpsOff": "GPS off",
   "fieldGpsStart": "Start GPS",
   "fieldGpsStoppedDone_out": "All placed: GPS stopped",

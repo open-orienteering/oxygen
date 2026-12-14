@@ -2223,6 +2223,18 @@ the selection and the undo history (`editorReducer`'s `mode`).
     while marks wait whatever `navigator.onLine` says. The picked setter
     map is kept for the tab per event (`sessionStorage`), so a reload keeps
     the scope. A field mark reloads only the marks, not every list.
+    Since the race-day test of 2026-12-13 (the phone froze the page with the
+    screen off; [system/android-app.md](system/android-app.md) "Marking in
+    the app"): with an app 0.2 the **app** marks. The page hands it the
+    task's controls (`mark.targets`, `useNativeMarks`), the app runs the
+    same rule in its GPS service, beeps, lights the screen for 10 s and
+    sends the mark itself; the page shows the app's marks not yet sent
+    through the outbox's overlay, marks and signals nothing itself
+    (`useAutoMark` `decide: false`; the card's "too weak" and "two controls
+    this close" still come from its own rule), and its notification line
+    counts the app's waiting marks ("Sign in again to send N marks" when the
+    app's send hit the sign-in). An app that does not answer within 2 s
+    (older than 0.2): the page marks as before.
   - **Controls page** (row L5): a column *Placed* (`control-field-state`,
     `data-state` `out` / `collected` / empty; collected wins) and the
     filter `placed:yes` (placed, not collected: still in the forest),
@@ -3898,6 +3910,8 @@ whose poll ran meanwhile simply does not conflict (decision log, D10).
 | E2E | `e2e/field-mode.spec.ts` "standing at a control: the sheet's top part names it large…" (`mobile`) | §9 "At a control": code and "0 m" in the sheet's top part at peek, the peek row still on screen |
 | unit (web) | `lib/__tests__/control-outbox.test.ts` (marks) | §9 "Offline", field marks (L2b): queued per control and mark, the newest kept with its op id, the overlay, the drain's `setFieldMark`, an unknown kind left pending; `worthRetrying` (a GPS mark queued on a server error, not on a refusal) |
 | E2E | `e2e/field-mode.spec.ts` "in the Oxygen app: a reload takes up the running GPS only…" (fake bridge) | §9 "In the Oxygen app" (app review 2026-12-13): Place again after the app stopped its GPS starts it; Back warns once, then leaves; a reload with the GPS stopped only asks to resume and offers Start GPS; a reload while it runs takes it up and marks a control from the fixes taken before the reload |
+| E2E | `e2e/field-mode.spec.ts` "in the Oxygen app 0.2: the app marks by itself…" (fake bridge) | §9 "In the Oxygen app" (race day 2026-12-13): Place sends the app the task's controls with their WGS 84 places and done flags; fixes at a control mark nothing from the page (no `fieldMark.set`, no `signal.mark`); the app's pending mark shows at once, `seen` and `done` go back to it, the notification line counts it; the app's own send (a plain tRPC POST, replayed: nothing new) lands with its fix time; an expired sign-in says "Sign in again"; Check takes the targets away |
+| unit (web) | `lib/__tests__/native-marks.test.ts`, `native-bridge.test.ts` "the app's marking", `lib/editor/__tests__/auto-mark.vectors.test.ts` | §9 "In the Oxygen app": the targets (controls with a place, done per task, 7 decimals), the app's pending marks as overlay entries, `seen` only grows, new and newly sent marks, counts; `mark.state` read with a bad mark dropped alone; the arrival rule's shared vectors (the app's port replays them) |
 | E2E | `e2e/field-mode.spec.ts` "Field tasks: Place and Collect" (`chromium`, desktop) | §9 "Field tasks" (L2a–L4): the task picker, a tap marks and undo un-marks, the KPI and Next; a faked GPS standing at a control marks it once (the card names it, "0 m", then "Placed ✓"; walking away lets go), undo leaves it un-marked; a setter map's list counts its controls ("Setter 1 · k/n placed") and a refused tap is taken back; offline marks wait and are sent |
 | unit (web), E2E | `lib/structured-search/__tests__/new-anchors.test.ts` "placed"; `e2e/controls.spec.ts` "shows what is placed…" | §9 "Controls page" (L5): the column, the `placed:` filter, *Programmed* |
 | unit (web) | `lib/editor/__tests__/setter-maps.test.ts` "a setter's Field rows" | §9 (F10): the sheet's order, start / finish as such, other kinds as controls, unknown ids left out, distance / bearing / checked through `fieldRows` |

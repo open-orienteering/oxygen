@@ -19,7 +19,7 @@ sides. The web side ships in this repository and does nothing in a browser.
 | Wrapper | A plain Android WebView with a message bridge. A Trusted Web Activity runs the page in Chrome, where nothing native can reach the page; Capacitor is built around bundled web assets, not a server the user picks. |
 | Which server | Any: the first screen takes the instance's address and remembers earlier ones. |
 | When the app's GPS runs | Only while Place or Collect is picked in Field mode. Check keeps the page's own GPS. |
-| Where the marking rule runs | In the page (`lib/editor/auto-mark.ts`), fed every fix; the app keeps a buffer of recent fixes so the page can fill gaps. No Kotlin copy of the rule unless the forest test shows the page stalling. |
+| Where the marking rule runs | In the app's GPS service from app 0.2 (a Kotlin port of `lib/editor/auto-mark.ts`, held to it by shared test vectors), fed the task's controls by the page; the app beeps and sends its marks itself. The page's own rule stays for browsers and older apps. Changed after the race-day test (2026-12-13, see "Marking in the app"). |
 | Sign-in behind Google IAP | Google refuses its sign-in in an embedded WebView. The test version sends a browser user agent, which works today but is against Google's policy; this needs a real answer before Play. |
 | Where the APK is built | On the user's laptop (the cloud environment cannot download the Android SDK). |
 
@@ -44,6 +44,8 @@ of another version is dropped (`lib/native-bridge.ts`).
 | app → page | `gps.fixes {after, fixes}` | The answer to `gps.drain`, oldest first, possibly empty. |
 | app → page | `gps.error {error}` | `denied` (no permission; the page's watch ends) or `unavailable` (no fix for now: location switched off, the start refused). |
 | app → page | `gps.state {running}` | `running: false`: the service stopped on its own (the notification's Stop, a timeout, the system), or a start found it stopped (`resume`) or could not start it (location off). `running: true`: the answer to a start (app 0.1.6). |
+| page → app | `mark.targets {rev, event, task, scope, seen, controls}` | The controls the app marks by itself (app 0.2): `task` `out` / `collected` (null takes them away), `controls` `[{id, code, lat, lng, done}]` (controls only, with a position), `seen` the highest app mark `n` the page has taken in. Sent when they change, when the watch starts or the GPS (re)starts, and when the page is shown again. Older apps ignore it. |
+| app → page | `mark.state {rev, deciding, auth, marks}` | The answer to `mark.targets`, and sent on every change (app 0.2). `deciding`: the app marks, the page does not. `auth`: `ok`, `expired` (its own send hit the sign-in) or null. `marks`: `[{n, opId, event, controlId, mark, at, fix, status, error}]`, `status` `pending` / `sent` / `failed`. |
 
 ### The page's side
 
@@ -182,6 +184,72 @@ of another version is dropped (`lib/native-bridge.ts`).
   flushed when the app goes out of sight, so a sign-in survives the app
   being killed. Page audio needs a tap.
 
+## Marking in the app
+
+**Why.** On race day (2026-12-13, Samsung Galaxy S25 Ultra, Android 17, app
+0.1.6) the app's GPS ran for 97 minutes without a gap, but the phone's own
+freezer (Samsung's, on top of Android's) froze the WebView about 30 s after
+the screen went off. The page's rule, beep and send only ran in the eight
+short spells the screen was on: beeps came on unlock for controls already
+left, and controls placed while the screen was off went unmarked. Stock
+Android keeps the WebView's renderer at the app's priority, so this is the
+vendor's freezer; its settings ("Never sleeping apps") are not relied on.
+
+**How (app 0.2).**
+
+- The page hands the app the task's controls (`mark.targets`, from
+  `useNativeMarks`, `lib/native-marks.ts`): WGS 84 positions, codes, which
+  are done. The app projects them to local metres around their centre and
+  runs the same rule (`AutoMark.kt`, a line-for-line port of `autoStep`
+  with `mapScale` 1000) on each fix in its GPS service, which the freezer
+  does not stop.
+- On a mark the app plays the punch sound and buzzes at once, lights the
+  screen for 10 s (the user's pick, 2026-12-14; a switch on the first screen
+  turns it off) with the page shown over the lock screen for as long, so the
+  control's card is there without unlocking (`TURN_SCREEN_ON`; the page
+  leaves the lock screen when the screen goes off or after the 10 s), writes the mark to its journal
+  (`marks.json`, kept until the server has it and the page has seen it) and
+  sends it itself: a plain tRPC POST `{origin}/trpc/fieldMark.set` with
+  `x-competition-id`, the WebView's cookies (`CookieManager`) and user
+  agent, and the mark's own id minted at the decision (a replay inserts
+  nothing). Answers are read as the page's outbox reads them
+  (`worthRetrying`): refused → `failed`; the API's own error for one mark
+  (JSON 5xx) → kept, the next marks go on; no network or a gateway's error
+  page → kept, that server's later marks wait, tried again every 15 s; a
+  redirect or an HTML answer (the sign-in ran out) → `auth: expired`, kept
+  and tried after 1, 2, 4, then every 5 minutes, and at once when the page
+  runs (signed in again; the user's pick, 2026-12-14). A redirect's cookies
+  are not kept.
+- While the app decides, the page still runs its own rule for the card's
+  "too weak" and "two controls this close", but marks and signals nothing
+  (`useAutoMark` `decide: false`). The app's pending and sent marks show
+  through the outbox's overlay (`appMarkEntries`), under the page's own
+  entries; one older than the page's own latest write of that control's mark
+  (an undo by hand) is left out, so the undo holds. A mark turned `sent`
+  makes the page read the marks again. The notification line counts the
+  pending ones ("1 mark not sent", and "Sign in again to send 1 mark" while
+  the sign-in has run out); refused ones are not counted.
+- `seen`: a frozen page's stale `done: false` is not an undo of an app mark
+  it never saw (the app counts its own marks above `seen` as done, and below
+  it believes the page). So `seen` moves past a mark only once the page's
+  rows have shown it (or it was refused, or its control is not in the list),
+  in order (`seenOf`); the journal drops a sent mark at or below `seen`.
+  Undo of an app mark is the row's toggle, with no Undo-stack entry (the
+  user's pick, 2026-12-14).
+- Who decides: the page hands the app the targets only once the list and its
+  marks are loaded, and lets the app decide only after an answer to targets
+  of this run (`mark.state` with the targets' `rev`); a state left over from
+  another event or an earlier GPS run does not count.
+- Mixed versions: a page that gets no such answer within 2 s
+  (`NATIVE_ACK_MS`; an app before 0.2) marks as before, and its GPS fixes
+  wait for that answer; an older page never sends targets, so a new app
+  never marks by itself.
+- **Shared vectors.** [`android-app/auto-mark-vectors.json`](android-app/auto-mark-vectors.json)
+  is written from `autoStep` by
+  `lib/editor/__tests__/auto-mark.vectors.test.ts` (`UPDATE_VECTORS=1`
+  after a change of the rule) and replayed by the app's
+  `AutoMarkVectorsTest`: a change of the rule needs the port changed too.
+
 ## Stopping
 
 The first field test's GPS ran 12 h in the background (2026-12-12): the page
@@ -195,12 +263,18 @@ GPS service now stops:
 - 30 minutes after the app went out of sight **with the screen on and
   unlocked** (another app, Home): the notification says "Stops at 14:20
   unless you come back"; coming back cancels it, and each GPS mark starts
-  the count over (app 0.1.5; 10 minutes in 0.1.4). A screen going off, or
-  the lock screen, is not leaving (checked 2 s after `onStop`,
-  `PowerManager.isInteractive`, `KeyguardManager.isKeyguardLocked`);
-- 30 minutes after the last `gps.alive` / `gps.note` from a page that has
-  sent one (a page that stopped taking fixes). A page without heartbeats
-  (before PR 348) is never stopped this way.
+  the count over (app 0.1.5; 10 minutes in 0.1.4). From app 0.2 the count
+  runs only while the screen is on and unlocked: on race day Home →
+  WhatsApp → screen off stopped the GPS 30 minutes later, which a screen
+  going off no longer does (the count pauses and goes on after unlocking);
+- 30 minutes without activity: a page heartbeat (`gps.alive`, `gps.note`),
+  an app mark, a fix counting toward one, or a move of more than 50 m
+  measured with fixes of 25 m accuracy or better (app 0.2; before, only the page's heartbeat counted, which a frozen page
+  cannot send);
+- 10 minutes after the app has marked every control of its targets (app
+  0.2; the user's pick, 2026-12-14: they may still be out); only after a
+  mark of its own in this run, so a list that was done already when the GPS
+  started does not stop it.
 
 Back on the first page with the GPS running only sends the app to the
 background (app 0.1.6). The page also stops it (see "The page's side").
@@ -233,9 +307,12 @@ and from the first page back to the instance picker.
 
 ## Open points
 
-- Whether the WebView keeps running JavaScript with the screen off on real
-  phones (vendor battery savers) is unproven until the forest test; the
-  drain fills gaps but marks then come late.
+- The WebView does not run with the screen off on the test phone (race day,
+  2026-12-13): marking moved into the app (app 0.2, "Marking in the app").
+- While the page is frozen, the app does not see another setter's marks and
+  may mark a control a second time (a second row with the same state).
+- If the sign-in runs out while the page sleeps, the app's marks beep and
+  are kept but are sent only once the page has run again.
 - Sign-in behind Google IAP needs a policy-compliant way before Play: the
   test version strips WebView's marks from the user agent, which Google can
   block at any time. A Custom Tab does not share its cookies with the
@@ -256,4 +333,8 @@ and from the first page back to the instance picker.
 The web side's tests are listed in [course-editor.md](../course-editor.md)
 "Tests" (§9 "In the Oxygen app"): unit tests of the protocol and the watch
 with a fake channel, and an E2E test with a fake `window.oxygenNative` that
-marks a control while the page is hidden.
+marks a control while the page is hidden, and one with a fake app 0.2
+that marks by itself (the page sends the targets, shows the app's mark,
+sends nothing; the app's own request is made the same way, a plain tRPC
+POST). The arrival rule's vectors are shared with the app
+(`android-app/auto-mark-vectors.json`).

@@ -32,6 +32,7 @@ Notes whose code no longer exists (mostly the raster tile pipeline, deleted in s
 | Note | Added |
 | --- | --- |
 | [Oxygen app: the GPS could stop, not restart, or miss visits (review)](android-app-review-gps-fixes.md) | 2026-12-13 |
+| [Oxygen app: GPS marks only on unlock, the phone froze the page (race day)](android-app-screen-off-marks.md) | 2026-12-13 |
 | [The map read the pointer one pixel off](map-pointer-border-offset.md) | 2026-12-09 |
 | [A course's sheet on screen drew other courses' starts and finishes](layout-sheet-other-starts.md) | 2026-12-08 |
 | [Hide other controls left hidden controls clickable](editor-hidden-controls-hit.md) | 2026-12-05 |
