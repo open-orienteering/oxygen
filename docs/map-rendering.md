@@ -3651,15 +3651,19 @@ and the tracker restores its state at the `Q` like at any clip.
 **Regions shared by consecutive masks stay open (M1).** A region that
 both masks of two consecutive masked runs hold is *kept*: it is written
 once, in a `q` level of its own, and stays open while the masks change;
-at a change only the levels whose regions the next mask lacks are closed
-(innermost first, one `Q` each), and the next mask's other regions are
-opened inside what stays. Clips intersect, so the clip of every run is
+at a change the first level that holds a region the next mask lacks,
+and every level inside it, are closed (innermost first, one `Q` each);
+the next mask's regions that are not still open are then opened inside
+what stays (so a region of a closed inner level that the next mask holds
+is written again). Clips intersect, so the clip of every run is
 still exactly its mask's. `filterMaskLevels(maskKeys, maskIdx)` plans the
 levels: regions are equal by content (the written clip text, so clones of
 one region are one), a kept region's weight is the number of run
 transitions it spans, kept regions take one level each ranked by weight
-(then first appearance) up to `MASK_NEST_LIMIT` (8) levels with the
-other regions together in the last level, in the mask's own order. An
+(then first appearance), with the other regions together in the last
+level, in the mask's own order. `MASK_NEST_LIMIT` (8) bounds the levels
+open at once, kept and new together: at most 7 are kept, and the level
+opened at depth 8 takes every region of the mask still to open. An
 unmasked pass closes every level, so two runs either side of one share
 nothing. A stream in which no two consecutive masked runs share a region
 — every stream with one mask or none among them — writes exactly the
@@ -3714,7 +3718,10 @@ every level), a stream whose consecutive masks share nothing writing one
 level per run as before, `filterMaskLevels` (no kept region = one level
 in mask order; kept regions first, ranked by transitions then first
 appearance; an unmasked pass is no transition; the `MASK_NEST_LIMIT`
-cap), and a size check (a 2 000-vertex region under 300 passes
+cap per mask), the open depth within `MASK_NEST_LIMIT` on a chain of
+masks that grows by seven-region groups ranked against it, every pass
+clipped by exactly its mask's regions on a cyclic sequence ({x, y},
+{y, z}, {x, z}) and 200 random ones, and a size check (a 2 000-vertex region under 300 passes
 alternating over 51 masks written once). `course/__tests__/keep-clear-masks.test.ts`
 reproduces the cause (a sheet minus four overlapping footprints splits
 into the sheet and a pocket; one colour's passes alternate between the

@@ -728,17 +728,22 @@ export function passStreamOperators(stream: PassStream, opts: OperatorOptions): 
     const m = stream.maskIdx?.[i] ?? -1;
     if (m !== open) {
       const want = m >= 0 ? new Set(maskKeys[m]) : undefined;
-      // Keep the outer levels whose regions the next mask also holds; close the rest, innermost first.
+      // Keep the outer levels whose regions the next mask also holds (at most MASK_NEST_LIMIT − 1 of them);
+      // the first that holds a region the mask lacks, and every level inside it, close, innermost first.
       let keep = 0;
-      while (want && keep < levels.length && levels[keep].every((k) => want.has(k))) keep++;
+      while (want && keep < Math.min(levels.length, MASK_NEST_LIMIT - 1) && levels[keep].every((k) => want.has(k))) keep++;
       while (levels.length > keep) {
         levels.pop();
         restore();
       }
       if (m >= 0) {
         const have = new Set(levels.flat());
-        for (const g of groups[m]) {
-          const ks = g.map((j) => maskKeys[m][j]).filter((k) => !have.has(k));
+        const gm = groups[m];
+        for (let gi = 0; gi < gm.length; gi++) {
+          // The open depth (kept + new) stays within MASK_NEST_LIMIT: the last allowed level takes all that is left.
+          const last = levels.length === MASK_NEST_LIMIT - 1;
+          const ks = (last ? gm.slice(gi).flat() : gm[gi]).map((j) => maskKeys[m][j]).filter((k) => !have.has(k));
+          if (last) gi = gm.length;
           if (ks.length === 0) continue;
           save();
           out.push(...ks);
@@ -756,8 +761,10 @@ export function passStreamOperators(stream: PassStream, opts: OperatorOptions): 
 }
 
 /**
- * Most `q` levels a filter mask's clip may take (M1, map-rendering.md §5.3):
- * regions kept open across runs each take one, the rest share the last. The
+ * Most `q` levels the filter-mask clips may have open at once (M1,
+ * map-rendering.md §5.3), levels kept from earlier runs and new ones
+ * together: regions kept open across runs each take one, the rest share the
+ * last. The
  * layer outside and the passes inside add a few more; PDF 1.7 Annex C allows
  * 28 and PostScript `gsave` 31.
  */

@@ -2212,8 +2212,8 @@ M1 (item 4 below, the repeated clip path) is implemented: §4.3 item 2 and
 subsection is not. It records a failed print,
 what was measured, the direction the user chose on 2026-12-12 and the
 questions the spec cannot answer. Rows: SLICES.md slice M
-(`slices/slice-m.md`); no row starts before the user says so (after the
-race on 2026-12-13).
+(`slices/slice-m.md`); started 2026-12-14: M1 needs no answer, M2–M5
+wait on the open questions below.
 
 **What happened.** The Lusseloppet advent maps (2026-12-12), `maps.pdf`
 with three pages: two A4 sheets, each with a whole-sheet artwork image on

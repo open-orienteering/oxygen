@@ -248,6 +248,76 @@ describe("filter masks (§3.8, 05 §5.3)", () => {
     expect(depth).toBe(0);
   });
 
+  /** Per pass, the clip texts open when it is drawn, read back from the operators (each pass's first line follows its clips). */
+  const openAt = (o: string) => {
+    const stack: string[][] = [];
+    const out: string[][] = [];
+    let pending = false;
+    for (const l of lines(o)) {
+      if (l === "q") stack.push([]);
+      else if (l === "Q") stack.pop();
+      else if (l.endsWith(" W* n")) {
+        stack.at(-1)!.push(l.replace(/^.*? h (.*) W\* n$/, "$1")); // the region, without the frame's ring
+        pending = true;
+      } else if (/ f\*( Q)?$/.test(l)) {
+        out.push(stack.flat());
+        pending = false;
+      }
+    }
+    expect(pending).toBe(false);
+    return out;
+  };
+  /** One fill per mask index (−1: none), one colour, document order kept. */
+  const fillsUnder = (maskIdx: number[], masks: { regions: unknown[] }[]) =>
+    passStreamOperators(
+      passStreamFromJson({
+        objectIdx: maskIdx.map((_, k) => k),
+        symbolIdx: maskIdx.map(() => 0),
+        passes: maskIdx.map((_, k) => ({ kind: "fill", colour: 3, path: { coords: [k * 10, 0, k * 10 + 5, 0, k * 10 + 5, 5], closed: true } })),
+        masks,
+        maskIdx,
+      } as never),
+      { colours: stack, mode: "cmyk", resources: resources().res },
+    );
+  const regionN = (k: number) => ({ coords: [k * 1000, 50_000, k * 1000 + 500, 50_000, k * 1000 + 500, 50_500], closed: true });
+
+  it("M1: every pass is clipped by exactly its mask's regions (cyclic and random sequences)", () => {
+    const R = Array.from({ length: 10 }, (_, k) => regionN(k));
+    let seed = 7;
+    const rnd = (n: number) => ((seed = (seed * 1103515245 + 12345) % 2 ** 31), seed % n);
+    const cases: { masks: number[][]; idx: number[] }[] = [
+      { masks: [[0, 1], [1, 2], [0, 2]], idx: [0, 1, 2, 0, 1, 2, 0, 2, 1, 0] },
+    ];
+    for (let t = 0; t < 200; t++) {
+      const masks = Array.from({ length: 1 + rnd(6) }, () => [...new Set(Array.from({ length: 1 + rnd(5) }, () => rnd(10)))]);
+      cases.push({ masks, idx: Array.from({ length: 25 }, () => (rnd(7) === 0 ? -1 : rnd(masks.length))) });
+    }
+    for (const { masks, idx } of cases) {
+      const ms = masks.map((rs) => ({ regions: rs.map((r) => R[r]) }));
+      const o = fillsUnder(idx, ms);
+      const clipOf = new Map(R.map((r, k) => [k, openAt(fillsUnder([0], [{ regions: [r] }]))[0][0]]));
+      const got = openAt(o).map((cs) => [...cs].sort());
+      expect(got).toEqual(idx.map((m) => (m < 0 ? [] : masks[m].map((r) => clipOf.get(r)!).sort())));
+    }
+  });
+
+  it("M1: the open clip depth never exceeds MASK_NEST_LIMIT, kept and new levels together", () => {
+    // Four groups of seven regions, ranked D > C > B > A by the transitions they span; a chain that grows A → A B → A B C → A B C D.
+    const R = Array.from({ length: 28 }, (_, k) => regionN(k));
+    const grp = (g: number) => R.slice(g * 7, g * 7 + 7);
+    const masks = [[0], [0, 1], [0, 1, 2], [0, 1, 2, 3], [3], [3, 2], [3], [3, 2, 1], [3, 2], [3]].map((gs) => ({ regions: gs.flatMap(grp) }));
+    const idx = [4, 5, 4, 5, 6, 7, 8, 9, 5, 4, 0, 1, 2, 3, 0];
+    const o = fillsUnder(idx, masks);
+    let depth = 0, max = 0;
+    for (const l of lines(o)) {
+      if (l === "q") max = Math.max(max, ++depth);
+      if (l === "Q") depth--;
+    }
+    expect(depth).toBe(0);
+    expect(max - 1).toBeLessThanOrEqual(MASK_NEST_LIMIT); // − 1: a fill's own anchor q
+    expect(openAt(o).map((cs) => cs.length)).toEqual(idx.map((m) => masks[m].regions.length));
+  });
+
   it("M1: size — a many-vertex region under alternating masks is written once, not once per run", () => {
     const ring: number[] = [];
     for (let k = 0; k < 2000; k++) ring.push(Math.round(100_000 + 90_000 * Math.cos((2 * Math.PI * k) / 2000)), Math.round(100_000 + 90_000 * Math.sin((2 * Math.PI * k) / 2000)));

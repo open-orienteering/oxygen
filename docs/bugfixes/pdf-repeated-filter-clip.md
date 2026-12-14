@@ -31,7 +31,7 @@ and stays open while the masks change; only the levels the next mask
 lacks are closed. Clips intersect, so the picture is the same. Streams in
 which consecutive masks share nothing, including every golden scene,
 write exactly what they wrote before. At most `MASK_NEST_LIMIT` (8)
-levels are used. Spec: `map-rendering.md` §5.3 "Filter masks", §4.11
+clip levels are open at once, kept and new together. Spec: `map-rendering.md` §5.3 "Filter masks", §4.11
 "Keeping clear of cut-outs"; `course-print.md` §4.3 item 2.
 
 Tests: `print/__tests__/operators.test.ts` (shared region written once,
