@@ -30,7 +30,7 @@ export interface NativeMarks {
 const NONE: NativeMark[] = [];
 
 export function useNativeMarks({ enabled, event, task, scope, rows, toGeo, watching, onSent, onNew }: {
-  /** In the app, Field mode, allowed to mark, marks kept on this server. */
+  /** In the app, Field mode, allowed to mark, marks kept on this server, the list and its marks loaded. */
   enabled: boolean;
   event: string;
   /** null: Check (the app marks nothing). */
@@ -41,25 +41,42 @@ export function useNativeMarks({ enabled, event, task, scope, rows, toGeo, watch
   toGeo: (pt: Pt) => LatLng | null;
   /** The app's GPS runs for the page: a new run gets the targets again. */
   watching: boolean;
-  /** Marks the app got onto the server: the page reads the marks again. */
+  /** Marks the app got onto the server (this event's): the page reads the marks again. */
   onSent: () => void;
-  /** Marks the app made since the last state (the setter is at work). */
+  /** Marks the app made since the last state (this event's; the setter is at work). */
   onNew: () => void;
 }): NativeMarks {
   const [channel] = useState<NativeChannel | null>(() => nativeChannel());
   const on = enabled && !!channel;
-  const [answer, setAnswer] = useState<{ deciding: boolean; auth: "ok" | "expired" | null; marks: NativeMark[]; seen: number } | null>(null);
+  // `fresh`: the app has answered targets of this run (their `rev`), not only a state left over from before (another
+  // event, a GPS run that ended): only then does the app decide. It holds until the next run.
+  const [answer, setAnswer] = useState<{ fresh: boolean; deciding: boolean; auth: "ok" | "expired" | null; marks: NativeMark[] } | null>(null);
   const [late, setLate] = useState(false);
   const [poke, setPoke] = useState(0);
   const rev = useRef(0);
-  const lastMarks = useRef<NativeMark[]>(NONE);
+  const lastMarks = useRef<NativeMark[] | null>(null);
   const posted = useRef(false);
   const cb = useRef({ onSent, onNew });
   useEffect(() => { cb.current = { onSent, onNew }; });
 
   const marks = answer?.marks ?? NONE;
-  const seen = answer?.seen ?? 0;
   const want = on && watching && task !== null;
+
+  // `seen` grows once the rows show the app's marks (`seenOf`); it starts over with the event.
+  const seenRef = useRef({ event, seen: 0, shown: new Set<string>() });
+  if (seenRef.current.event !== event) seenRef.current = { event, seen: 0, shown: new Set<string>() };
+  const seen = useMemo(() => {
+    const s = seenRef.current;
+    s.seen = seenOf(marks, event, s.seen, rows, s.shown);
+    return s.seen;
+  }, [marks, event, rows]);
+
+  // A new run of the app's marking (the GPS on, a task picked, another event): the next answer decides again.
+  useEffect(() => {
+    if (!want) return;
+    setLate(false);
+    setAnswer((a) => (a && a.fresh ? { ...a, fresh: false } : a));
+  }, [want, event]);
 
   // The message's content without `rev`: posted again only when it changes (or on a poke).
   const body = useMemo(() => {
@@ -72,14 +89,20 @@ export function useNativeMarks({ enabled, event, task, scope, rows, toGeo, watch
     if (!on || !channel) return;
     return channel.subscribe((m) => {
       if (m.type === "mark.state") {
+        const mine = m.marks.filter((x) => x.event === event);
         const was = lastMarks.current;
-        lastMarks.current = m.marks;
-        if (newlySent(was, m.marks).length > 0) cb.current.onSent();
-        if (newMarks(was, m.marks).length > 0) cb.current.onNew();
-        setAnswer((prev) => ({ deciding: m.deciding, auth: m.auth, marks: m.marks, seen: seenOf(m.marks, event, prev?.seen ?? 0) }));
+        lastMarks.current = mine;
+        // The first state after the page (re)opens is what was there already: no reread, no activity.
+        if (was) {
+          if (newlySent(was, mine).length > 0) cb.current.onSent();
+          if (newMarks(was, mine).length > 0) cb.current.onNew();
+        }
+        const fresh = posted.current && m.rev === rev.current;
+        setAnswer((prev) => ({ fresh: fresh || !!prev?.fresh, deciding: m.deciding, auth: m.auth, marks: m.marks }));
       } else if (m.type === "gps.state" && m.running) setPoke((n) => n + 1);
     });
   }, [on, channel, event]);
+  useEffect(() => { lastMarks.current = null; }, [event]);
 
   // Shown again (the screen back on): the app may have gone on without the page.
   useEffect(() => {
@@ -111,14 +134,15 @@ export function useNativeMarks({ enabled, event, task, scope, rows, toGeo, watch
   }, [channel, event]);
 
   // An app that never answers (older than 0.2): the page decides after a moment.
+  const fresh = !!answer?.fresh;
   useEffect(() => {
-    if (!want || answer !== null) return;
+    if (!want || fresh) return;
     const t = setTimeout(() => setLate(true), NATIVE_ACK_MS);
     return () => clearTimeout(t);
-  }, [want, answer]);
+  }, [want, fresh, event]);
 
-  const deciding = on && task !== null && !!answer?.deciding;
-  const settled = !want || answer !== null || late;
+  const deciding = want && fresh && !!answer?.deciding;
+  const settled = !want || fresh || late;
   const counts = useMemo(() => appMarkCounts(marks, event), [marks, event]);
   return useMemo(() => ({ settled, deciding, marks, auth: answer?.auth ?? null, counts }), [settled, deciding, marks, answer?.auth, counts]);
 }

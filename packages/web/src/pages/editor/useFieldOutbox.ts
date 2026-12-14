@@ -103,8 +103,9 @@ export function useFieldOutbox({ competitionId, writes, online, onSettled, marks
   /** Reload the rows (the page's cache invalidation). */
   onSettled: () => void;
   /**
-   * The Oxygen app's own GPS marks not yet on the server (`useNativeMarks`, `appMarkEntries`): shown as the
-   * page's queued marks are, under them (a later tap wins), never sent from here.
+   * The Oxygen app's own GPS marks (`useNativeMarks`, `appMarkEntries`): shown as the page's queued marks are, under
+   * them, never sent from here. One older than the page's own latest write of that control's mark (an undo by hand)
+   * is left out, so the undo holds once its entry is gone.
    */
   appMarks?: readonly ControlWrite[];
 }): FieldOutbox {
@@ -124,6 +125,8 @@ export function useFieldOutbox({ competitionId, writes, online, onSettled, marks
   const marksOverlay = useRef<Overlaid<NonNullable<typeof marks.data>>>({ base: undefined, baseAt: 0 });
   const coordsOverlay = useRef<Overlaid<NonNullable<typeof coords.data>>>({ base: undefined, baseAt: 0 });
   const listOverlay = useRef<Overlaid<NonNullable<typeof list.data>>>({ base: undefined, baseAt: 0 });
+  // The page's own latest mark write per `control:mark` (its `at`): an older app mark is not shown over it.
+  const ownMarkAt = useRef(new Map<string, number>());
 
   // Set when the editor closes: a drain in flight stops before its next entry (MC-17).
   const gone = useRef(false);
@@ -151,6 +154,10 @@ export function useFieldOutbox({ competitionId, writes, online, onSettled, marks
   }, [writes, competitionId]);
 
   const write = useCallback(async (w: FieldWrite): Promise<"sent" | "queued"> => {
+    if (w.kind === "mark") {
+      const k = `${w.controlId}:${w.mark}`;
+      ownMarkAt.current.set(k, Math.max(ownMarkAt.current.get(k) ?? 0, Date.parse(w.at)));
+    }
     const queue = async (sentId?: string) => {
       const baseVersion = w.kind === "move" ? w.baseVersion ?? writes.versions.get("control", w.input.id) : undefined;
       await enqueue(store, competitionId, w.kind === "move" ? { ...w, baseVersion } : w.kind === "mark" && sentId ? { ...w, opId: sentId } : w);
@@ -214,7 +221,13 @@ export function useFieldOutbox({ competitionId, writes, online, onSettled, marks
       (next, at) => utils.course.controlCoordinates.setData(undefined, next, { updatedAt: at }));
     applyOverlay(listOverlay.current, list.data, list.dataUpdatedAt, (rows) => overlayChecks(rows, entries), sameChecks,
       (next, at) => utils.control.list.setData(undefined, next, { updatedAt: at }));
-    applyOverlay(marksOverlay.current, marks.data, marks.dataUpdatedAt, (d) => overlayMarkList(overlayMarkList(d, appMarks), entries), sameMarks,
+    for (const e of entries) {
+      if (e.kind !== "mark") continue;
+      const k = `${e.controlId}:${e.mark}`;
+      ownMarkAt.current.set(k, Math.max(ownMarkAt.current.get(k) ?? 0, Date.parse(e.at)));
+    }
+    const app = appMarks.filter((e) => e.kind !== "mark" || Date.parse(e.at) > (ownMarkAt.current.get(`${e.controlId}:${e.mark}`) ?? 0));
+    applyOverlay(marksOverlay.current, marks.data, marks.dataUpdatedAt, (d) => overlayMarkList(overlayMarkList(d, app), entries), sameMarks,
       (next, at) => utils.fieldMark.list.setData(undefined, next, { updatedAt: at }));
   }, [entries, appMarks, coords.data, coords.dataUpdatedAt, list.data, list.dataUpdatedAt, marks.data, marks.dataUpdatedAt, utils]);
 

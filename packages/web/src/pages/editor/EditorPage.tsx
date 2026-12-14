@@ -502,7 +502,8 @@ export function EditorPage() {
   const gpsActivityRef = useRef<() => void>(() => {});
   const nativeToGeo = useCallback((pt: { x: number; y: number }) => mmToGeo(paperFrame, pt.x, pt.y), [paperFrame]);
   const nativeMarks = useNativeMarks({
-    enabled: fieldMode && canReview && marksOn && !!nameId && !!paperFrame,
+    enabled: fieldMode && canReview && marksOn && !!nameId && !!paperFrame
+      && scopeRows.length > 0 && fieldMarks.data !== undefined && (setterSeq === null || fieldSetters.loaded),
     event: nameId ?? "",
     task: fieldTask === "check" ? null : fieldTask,
     scope: setterSeq !== null ? `setter:${setterSeq}` : `course:${selectedCourse?.id ?? ""}`,
@@ -1286,9 +1287,10 @@ export function EditorPage() {
       : fieldNext?.row ? (fieldNext.row.distanceM !== null ? t("fieldNext", { code: fieldNext.row.code, m: fieldNext.row.distanceM, deg: fieldNext.row.bearingDeg }) : t("fieldNextNoFix", { code: fieldNext.row.code }))
         : fieldNext?.allDone ? t(fieldTask === "out" ? "fieldAllDone_out" : "fieldAllDone_collected") : null;
   // With the screen off the notification is all the setter sees: a fix too poor to mark, and marks not sent yet.
-  const fieldWaiting = outbox.counts.pending + outbox.counts.failed + nativeMarks.counts.pending + nativeMarks.counts.failed;
+  // The app's refused marks are not waiting (nothing sends them again); its pending ones are.
+  const fieldWaiting = outbox.counts.pending + outbox.counts.failed + nativeMarks.counts.pending;
   const fieldNoteFull = fieldNote === null ? null
-    : [fieldNote, autoMark.weak ? t("fieldNoteWeak") : null, nativeMarks.auth === "expired" && nativeMarks.counts.pending > 0 ? t("fieldNoteSignIn", { count: nativeMarks.counts.pending }) : fieldWaiting > 0 ? t("fieldNoteWaiting", { count: fieldWaiting }) : null].filter(Boolean).join(" · ");
+    : [fieldNote, autoMark.weak ? t("fieldNoteWeak") : null, nativeMarks.auth === "expired" && nativeMarks.counts.pending > 0 ? t("fieldNoteSignIn", { count: nativeMarks.counts.pending }) : null, fieldWaiting > 0 ? t("fieldNoteWaiting", { count: fieldWaiting }) : null].filter(Boolean).join(" · ");
   const noteSent = useRef<{ text: string; at: number }>({ text: "", at: 0 });
   useEffect(() => {
     const fieldNote = fieldNoteFull;

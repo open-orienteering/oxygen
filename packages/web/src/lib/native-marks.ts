@@ -32,12 +32,13 @@ export function buildTargets(rows: readonly FieldRow[], task: NativeMarkTask, to
 const round7 = (v: number) => Math.round(v * 1e7) / 1e7;
 
 /**
- * The app's marks that are not on the server yet, as outbox entries for the page's overlay (shown at once, as the
- * page's own queued marks are). Sent marks are the server's (the refetch shows them); refused ones are not shown.
+ * The app's marks for the page's overlay, as outbox entries (shown at once, as the page's own queued marks are):
+ * pending ones, and sent ones too, which the server has but the page's last read may not show yet (the app keeps a
+ * sent mark only until the page has shown it, `seen`). Refused ones are not shown.
  */
 export function appMarkEntries(marks: readonly NativeMark[], event: string): ControlMarkEntry[] {
   return marks
-    .filter((m) => m.event === event && m.status === "pending")
+    .filter((m) => m.event === event && m.status !== "failed")
     .sort((a, b) => a.n - b.n)
     .map((m) => ({
       kind: "mark", competitionId: event, controlId: m.controlId, mark: m.mark, on: true, at: new Date(m.at).toISOString(), via: "gps",
@@ -45,10 +46,26 @@ export function appMarkEntries(marks: readonly NativeMark[], event: string): Con
     }));
 }
 
-/** The highest app mark the page has taken in: `seen` of the next `mark.targets`. */
-export function seenOf(marks: readonly NativeMark[], event: string, prev: number): number {
+/**
+ * The highest app mark the page has taken in: `seen` of the next `mark.targets`. The app counts an own mark above
+ * `seen` as done whatever the page's `done` says, and below it believes the page; so a mark counts as taken in only
+ * once the page's rows have shown it (or it was refused, or its control is not in the page's list), in order of `n`.
+ * `shown` keeps the opIds the rows have shown (a mark undone by hand afterwards still counts): this adds to it. It
+ * only grows.
+ */
+export function seenOf(marks: readonly NativeMark[], event: string, prev: number, rows: readonly FieldRow[], shown: Set<string>): number {
+  if (rows.length === 0) return prev;
+  const byId = new Map(rows.map((r) => [r.id, r]));
+  const ahead = marks.filter((x) => x.event === event && x.n > prev).sort((a, b) => a.n - b.n);
+  for (const m of ahead) {
+    const r = byId.get(m.controlId);
+    if (r && (m.mark === "out" ? r.out : r.collected)) shown.add(m.opId);
+  }
   let seen = prev;
-  for (const m of marks) if (m.event === event && m.n > seen) seen = m.n;
+  for (const m of ahead) {
+    if (!(shown.has(m.opId) || !byId.has(m.controlId) || m.status === "failed")) break;
+    seen = m.n;
+  }
   return seen;
 }
 

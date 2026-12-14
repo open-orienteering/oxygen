@@ -204,29 +204,43 @@ vendor's freezer; its settings ("Never sleeping apps") are not relied on.
   with `mapScale` 1000) on each fix in its GPS service, which the freezer
   does not stop.
 - On a mark the app plays the punch sound and buzzes at once, lights the
-  screen for 10 s over the lock screen (the user's pick, 2026-12-14; a
-  switch on the first screen turns it off), writes the mark to its journal
+  screen for 10 s (the user's pick, 2026-12-14; a switch on the first screen
+  turns it off) with the page shown over the lock screen for as long, so the
+  control's card is there without unlocking (`TURN_SCREEN_ON`; the page
+  leaves the lock screen when the screen goes off or after the 10 s), writes the mark to its journal
   (`marks.json`, kept until the server has it and the page has seen it) and
   sends it itself: a plain tRPC POST `{origin}/trpc/fieldMark.set` with
   `x-competition-id`, the WebView's cookies (`CookieManager`) and user
   agent, and the mark's own id minted at the decision (a replay inserts
   nothing). Answers are read as the page's outbox reads them
-  (`worthRetrying`): refused → `failed`; no network or a 5xx → kept and
-  tried again every 15 s; a redirect or an HTML answer (the sign-in ran out)
-  → `auth: expired`, kept until the page runs and signs in again (the
-  user's pick, 2026-12-14).
+  (`worthRetrying`): refused → `failed`; the API's own error for one mark
+  (JSON 5xx) → kept, the next marks go on; no network or a gateway's error
+  page → kept, that server's later marks wait, tried again every 15 s; a
+  redirect or an HTML answer (the sign-in ran out) → `auth: expired`, kept
+  and tried after 1, 2, 4, then every 5 minutes, and at once when the page
+  runs (signed in again; the user's pick, 2026-12-14). A redirect's cookies
+  are not kept.
 - While the app decides, the page still runs its own rule for the card's
   "too weak" and "two controls this close", but marks and signals nothing
-  (`useAutoMark` `decide: false`). The app's pending marks show through the
-  outbox's overlay (`appMarkEntries`), under the page's own entries (a later
-  tap wins); a mark turned `sent` makes the page read the marks again. The
-  notification line counts them ("1 mark not sent", or "Sign in again to
-  send 1 mark").
+  (`useAutoMark` `decide: false`). The app's pending and sent marks show
+  through the outbox's overlay (`appMarkEntries`), under the page's own
+  entries; one older than the page's own latest write of that control's mark
+  (an undo by hand) is left out, so the undo holds. A mark turned `sent`
+  makes the page read the marks again. The notification line counts the
+  pending ones ("1 mark not sent", and "Sign in again to send 1 mark" while
+  the sign-in has run out); refused ones are not counted.
 - `seen`: a frozen page's stale `done: false` is not an undo of an app mark
-  it never saw (the app counts its own marks above `seen` as done). Undo of
-  an app mark is the row's toggle, with no Undo-stack entry (the user's
-  pick, 2026-12-14).
-- Mixed versions: a page that gets no `mark.state` within 2 s
+  it never saw (the app counts its own marks above `seen` as done, and below
+  it believes the page). So `seen` moves past a mark only once the page's
+  rows have shown it (or it was refused, or its control is not in the list),
+  in order (`seenOf`); the journal drops a sent mark at or below `seen`.
+  Undo of an app mark is the row's toggle, with no Undo-stack entry (the
+  user's pick, 2026-12-14).
+- Who decides: the page hands the app the targets only once the list and its
+  marks are loaded, and lets the app decide only after an answer to targets
+  of this run (`mark.state` with the targets' `rev`); a state left over from
+  another event or an earlier GPS run does not count.
+- Mixed versions: a page that gets no such answer within 2 s
   (`NATIVE_ACK_MS`; an app before 0.2) marks as before, and its GPS fixes
   wait for that answer; an older page never sends targets, so a new app
   never marks by itself.
@@ -255,10 +269,12 @@ GPS service now stops:
   going off no longer does (the count pauses and goes on after unlocking);
 - 30 minutes without activity: a page heartbeat (`gps.alive`, `gps.note`),
   an app mark, a fix counting toward one, or a move of more than 50 m
-  (app 0.2; before, only the page's heartbeat counted, which a frozen page
+  measured with fixes of 25 m accuracy or better (app 0.2; before, only the page's heartbeat counted, which a frozen page
   cannot send);
 - 10 minutes after the app has marked every control of its targets (app
-  0.2; the user's pick, 2026-12-14: they may still be out).
+  0.2; the user's pick, 2026-12-14: they may still be out); only after a
+  mark of its own in this run, so a list that was done already when the GPS
+  started does not stop it.
 
 Back on the first page with the GPS running only sends the app to the
 background (app 0.1.6). The page also stops it (see "The page's side").

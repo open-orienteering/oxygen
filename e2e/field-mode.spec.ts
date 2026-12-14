@@ -1147,6 +1147,19 @@ test.describe("Field tasks: Place and Collect (docs/course-editor.md §9 \"Field
       await page.evaluate((m) => { const w = window as unknown as { __appMarks: unknown[]; __appState: () => void }; w.__appMarks = [{ ...m, status: "sent" }]; w.__appState(); }, mark);
       await expect.poll(async () => (await marksOf()).find((m) => m.controlId === id)?.out ?? null, { timeout: 15000 }).toMatchObject({ via: "gps", at: new Date(markAt).toISOString() });
       await expect(row).toHaveAttribute("data-out", "true");
+      // The page never told the app it had seen mark 1 while its rows did not show the control placed (the app would
+      // then trust the page's "not done" and could mark it again).
+      await page.waitForTimeout(1000);
+      expect((await posted()).filter((m) => m.type === "mark.targets" && (m.seen ?? 0) >= 1 && m.controls?.find((c) => c.id === id)?.done === false)).toEqual([]);
+      // An undo by hand holds, though the app still lists its mark.
+      await row.getByTestId("editor-field-check").click();
+      await expect(row).toHaveAttribute("data-out", "false", { timeout: 15000 });
+      await page.evaluate(() => (window as unknown as { __appState: () => void }).__appState());
+      await page.waitForTimeout(2000);
+      await expect(row).toHaveAttribute("data-out", "false");
+      await expect.poll(async () => (await marksOf()).find((m) => m.controlId === id)?.out ?? null, { timeout: 15000 }).toBeNull();
+      expect(pageSets).toHaveLength(1); // the undo, the page's own write
+      pageSets.length = 0;
       // A replay of the app's send inserts nothing new (its id).
       await trpcCall("fieldMark.set", { id: opId, controlId: id, mark: "out", on: true, at: new Date(markAt).toISOString(), via: "gps", fix: mark.fix });
       expect(pageSets).toEqual([]);

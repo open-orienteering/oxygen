@@ -23,14 +23,34 @@ describe("buildTargets", () => {
 });
 
 describe("the app's marks on the page", () => {
-  it("pending marks of this event become overlay entries in order; sent and refused ones do not", () => {
+  it("pending and sent marks of this event become overlay entries in order; refused ones do not", () => {
     const e = appMarkEntries([mark(2), mark(1, { status: "sent" }), mark(3, { event: "other" }), mark(0, { status: "failed" }), mark(5, { mark: "collected" })], "ev");
-    expect(e.map((x) => [x.controlId, x.mark, x.on, x.via, x.opId])).toEqual([[32, "out", true, "gps", "op-2"], [35, "collected", true, "gps", "op-5"]]);
-    expect(e[0].at).toBe(new Date(1_797_166_800_002).toISOString());
+    expect(e.map((x) => [x.controlId, x.mark, x.on, x.via, x.opId])).toEqual([[31, "out", true, "gps", "op-1"], [32, "out", true, "gps", "op-2"], [35, "collected", true, "gps", "op-5"]]);
+    expect(e[1].at).toBe(new Date(1_797_166_800_002).toISOString());
   });
-  it("seen only grows, per event", () => {
-    expect(seenOf([mark(2), mark(7, { event: "other" })], "ev", 0)).toBe(2);
-    expect(seenOf([mark(2)], "ev", 5)).toBe(5);
+  describe("seen", () => {
+    const rows = (o: Record<number, Partial<FieldRow>>) => [31, 32, 33, 35].map((id) => row(id, "control", { x: 0, y: 0 }, o[id] ?? {}));
+    it("grows only as far as the rows show the marks, in order", () => {
+      const shown = new Set<string>();
+      const marks = [mark(1), mark(2), mark(3)];
+      expect(seenOf(marks, "ev", 0, rows({ 31: { out: true }, 33: { out: true } }), shown)).toBe(1);
+      expect(seenOf(marks, "ev", 1, rows({ 31: { out: true }, 32: { out: true }, 33: { out: true } }), shown)).toBe(3);
+    });
+    it("a mark the rows showed once counts, also after an undo by hand", () => {
+      const shown = new Set<string>();
+      seenOf([mark(2)], "ev", 0, rows({}), shown);
+      expect(seenOf([mark(1), mark(2)], "ev", 0, rows({ 32: { out: true } }), shown)).toBe(0);
+      expect(seenOf([mark(1), mark(2)], "ev", 0, rows({ 31: { out: true } }), shown)).toBe(2);
+    });
+    it("a refused mark, one for a control outside the list, or another event's do not hold it back", () => {
+      const marks = [mark(1, { status: "failed" }), mark(4, { controlId: 99 }), mark(7, { event: "other" }), mark(8, { controlId: 35, mark: "collected" })];
+      expect(seenOf(marks, "ev", 0, rows({ 35: { collected: true } }), new Set())).toBe(8);
+      expect(seenOf(marks, "ev", 0, rows({ 35: { out: true } }), new Set())).toBe(4);
+    });
+    it("never shrinks, and waits while the list is empty", () => {
+      expect(seenOf([mark(2)], "ev", 5, rows({}), new Set())).toBe(5);
+      expect(seenOf([mark(6, { status: "failed" })], "ev", 5, [], new Set())).toBe(5);
+    });
   });
   it("tells new and newly sent marks", () => {
     const before = [mark(1), mark(2, { status: "sent" })];

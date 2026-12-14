@@ -121,13 +121,13 @@ function parseFix(v: unknown): NativeFix | null {
 function parseMark(v: unknown): NativeMark | null {
   if (!v || typeof v !== "object") return null;
   const m = v as Record<string, unknown>;
-  if (!num(m.n) || typeof m.opId !== "string" || typeof m.event !== "string" || !num(m.controlId) || !num(m.at)) return null;
+  if (!Number.isInteger(m.n) || typeof m.opId !== "string" || typeof m.event !== "string" || !Number.isInteger(m.controlId) || !num(m.at)) return null;
   if (m.mark !== "out" && m.mark !== "collected") return null;
   if (m.status !== "pending" && m.status !== "sent" && m.status !== "failed") return null;
   const f = m.fix as Record<string, unknown> | null | undefined;
   const fix = f && typeof f === "object" && num(f.lat) && num(f.lng) && num(f.accuracyM) && num(f.distanceM)
     ? { lat: f.lat, lng: f.lng, accuracyM: f.accuracyM, distanceM: f.distanceM } : null;
-  return { n: m.n, opId: m.opId, event: m.event, controlId: m.controlId, mark: m.mark, at: m.at, fix, status: m.status, error: typeof m.error === "string" ? m.error : null };
+  return { n: m.n as number, opId: m.opId, event: m.event, controlId: m.controlId as number, mark: m.mark, at: m.at, fix, status: m.status, error: typeof m.error === "string" ? m.error : null };
 }
 
 /** One message from the app, or null when it is not one this page understands (another version, bad JSON). */
