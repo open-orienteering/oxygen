@@ -520,6 +520,8 @@
   "fieldNoteWeak": "GPS för svag för att markera",
   "fieldNoteWaiting_one": "{{count}} markering inte skickad",
   "fieldNoteWaiting_other": "{{count}} markeringar inte skickade",
+  "fieldNoteSignIn_one": "Logga in igen för att skicka {{count}} markering",
+  "fieldNoteSignIn_other": "Logga in igen för att skicka {{count}} markeringar",
   "fieldGpsOff": "GPS av",
   "fieldGpsStart": "Starta GPS",
   "fieldGpsStoppedDone_out": "Alla utsatta: GPS stoppad",

@@ -92,7 +92,7 @@ const withRow = <T extends { controls: MarkRow[] }>(d: T, controlId: number, row
   return { ...d, controls };
 };
 
-export function useFieldOutbox({ competitionId, writes, online, onSettled, marksOn, fieldMode }: {
+export function useFieldOutbox({ competitionId, writes, online, onSettled, marksOn, fieldMode, appMarks = NONE }: {
   competitionId: string;
   writes: EditorWrites;
   online: boolean;
@@ -102,6 +102,11 @@ export function useFieldOutbox({ competitionId, writes, online, onSettled, marks
   fieldMode: boolean;
   /** Reload the rows (the page's cache invalidation). */
   onSettled: () => void;
+  /**
+   * The Oxygen app's own GPS marks not yet on the server (`useNativeMarks`, `appMarkEntries`): shown as the
+   * page's queued marks are, under them (a later tap wins), never sent from here.
+   */
+  appMarks?: readonly ControlWrite[];
 }): FieldOutbox {
   const utils = trpc.useUtils();
   const entries = useLiveQuery(
@@ -209,9 +214,9 @@ export function useFieldOutbox({ competitionId, writes, online, onSettled, marks
       (next, at) => utils.course.controlCoordinates.setData(undefined, next, { updatedAt: at }));
     applyOverlay(listOverlay.current, list.data, list.dataUpdatedAt, (rows) => overlayChecks(rows, entries), sameChecks,
       (next, at) => utils.control.list.setData(undefined, next, { updatedAt: at }));
-    applyOverlay(marksOverlay.current, marks.data, marks.dataUpdatedAt, (d) => overlayMarkList(d, entries), sameMarks,
+    applyOverlay(marksOverlay.current, marks.data, marks.dataUpdatedAt, (d) => overlayMarkList(overlayMarkList(d, appMarks), entries), sameMarks,
       (next, at) => utils.fieldMark.list.setData(undefined, next, { updatedAt: at }));
-  }, [entries, coords.data, coords.dataUpdatedAt, list.data, list.dataUpdatedAt, marks.data, marks.dataUpdatedAt, utils]);
+  }, [entries, appMarks, coords.data, coords.dataUpdatedAt, list.data, list.dataUpdatedAt, marks.data, marks.dataUpdatedAt, utils]);
 
   const after = useCallback(async (op: Promise<void>) => {
     await op;

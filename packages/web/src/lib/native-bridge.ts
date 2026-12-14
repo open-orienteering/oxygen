@@ -20,6 +20,32 @@ export interface NativeFix {
   speed: number | null;
 }
 
+/** One control the app may mark (`mark.targets`): its public id, code, position (WGS 84), and whether it is done for the task. */
+export interface NativeTarget {
+  id: number;
+  code: string;
+  lat: number;
+  lng: number;
+  done: boolean;
+}
+
+/** What the app's GPS decides (`mark.targets`; app 0.2): place, collect, or nothing (Check, Field mode left). */
+export type NativeMarkTask = "out" | "collected";
+
+/** A mark the app made and keeps until it is sent (`mark.state`). `n` counts up per app; `at` is the fix's time (ms). */
+export interface NativeMark {
+  n: number;
+  opId: string;
+  event: string;
+  controlId: number;
+  mark: NativeMarkTask;
+  at: number;
+  fix: { lat: number; lng: number; accuracyM: number; distanceM: number } | null;
+  /** `pending`: kept, not sent yet; `sent`: the server has it; `failed`: refused (`error` is the server's code). */
+  status: "pending" | "sent" | "failed";
+  error: string | null;
+}
+
 /** Page → app. */
 export type ToApp =
   /**
@@ -41,7 +67,15 @@ export type ToApp =
   | { type: "gps.alive" }
   /** A download the page made (`saveBlob`): the WebView cannot fetch a `blob:` link, so the app saves the bytes in
    *  Downloads (app 0.1.6; older apps ignore it, and nothing is saved). */
-  | { type: "file.save"; name: string; mime: string; base64: string };
+  | { type: "file.save"; name: string; mime: string; base64: string }
+  /**
+   * The controls the app's GPS marks by itself (app 0.2; docs/system/android-app.md "Marking in the app"): sent when
+   * they change, when the watch starts and when the page is shown again. `task` null takes them away. `seen`: the
+   * highest app mark `n` the page has taken in, so the app reads a stale `done: false` of a page that slept through its
+   * mark as not done yet, not as an undo. The app answers `mark.state`; an older app does not answer, and the page
+   * marks as before.
+   */
+  | { type: "mark.targets"; rev: number; event: string; task: NativeMarkTask | null; scope: string; seen: number; controls: NativeTarget[] };
 
 /** App → page. */
 export type FromApp =
@@ -54,7 +88,13 @@ export type FromApp =
    * `false`: the service stopped on its own (the notification's Stop, a timeout, the system), or a `resume` found it
    * stopped. `true`: the answer to a start (app 0.1.6): the GPS runs, its count may have started over.
    */
-  | { type: "gps.state"; running: boolean };
+  | { type: "gps.state"; running: boolean }
+  /**
+   * The app's marking (app 0.2): the answer to `mark.targets` and sent on every change. `deciding`: the app holds the
+   * targets and its GPS runs, so it marks (the page does not). `auth`: whether the app's own send got through the
+   * sign-in (`expired`: the marks wait for the page's next sign-in). `marks`: what the app still keeps for this event.
+   */
+  | { type: "mark.state"; rev: number; deciding: boolean; auth: "ok" | "expired" | null; marks: NativeMark[] };
 
 export interface NativeChannel {
   post(msg: ToApp): void;
@@ -78,6 +118,18 @@ function parseFix(v: unknown): NativeFix | null {
   return { seq: f.seq, lat: f.lat, lng: f.lng, accuracy: f.accuracy, timestamp: f.timestamp, speed: num(f.speed) ? f.speed : null };
 }
 
+function parseMark(v: unknown): NativeMark | null {
+  if (!v || typeof v !== "object") return null;
+  const m = v as Record<string, unknown>;
+  if (!num(m.n) || typeof m.opId !== "string" || typeof m.event !== "string" || !num(m.controlId) || !num(m.at)) return null;
+  if (m.mark !== "out" && m.mark !== "collected") return null;
+  if (m.status !== "pending" && m.status !== "sent" && m.status !== "failed") return null;
+  const f = m.fix as Record<string, unknown> | null | undefined;
+  const fix = f && typeof f === "object" && num(f.lat) && num(f.lng) && num(f.accuracyM) && num(f.distanceM)
+    ? { lat: f.lat, lng: f.lng, accuracyM: f.accuracyM, distanceM: f.distanceM } : null;
+  return { n: m.n, opId: m.opId, event: m.event, controlId: m.controlId, mark: m.mark, at: m.at, fix, status: m.status, error: typeof m.error === "string" ? m.error : null };
+}
+
 /** One message from the app, or null when it is not one this page understands (another version, bad JSON). */
 export function parseFromApp(data: unknown): FromApp | null {
   let m: unknown;
@@ -94,6 +146,12 @@ export function parseFromApp(data: unknown): FromApp | null {
     }
     case "gps.error": return o.error === "denied" || o.error === "unavailable" ? { type: "gps.error", error: o.error } : null;
     case "gps.state": return typeof o.running === "boolean" ? { type: "gps.state", running: o.running } : null;
+    case "mark.state": {
+      if (!num(o.rev) || typeof o.deciding !== "boolean" || !Array.isArray(o.marks)) return null;
+      const auth = o.auth === "ok" || o.auth === "expired" ? o.auth : null;
+      // A malformed mark is dropped alone, not the whole state.
+      return { type: "mark.state", rev: o.rev, deciding: o.deciding, auth, marks: o.marks.map(parseMark).filter((m): m is NativeMark => m !== null) };
+    }
     default: return null;
   }
 }

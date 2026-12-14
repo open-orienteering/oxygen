@@ -1060,7 +1060,8 @@ test.describe("Field tasks: Place and Collect (docs/course-editor.md §9 \"Field
       const id = Number(await row.getAttribute("data-control-id"));
       const at = await latLngOf(page, id);
       await page.evaluate(() => sessionStorage.setItem("fakeAppRunning", "1"));
-      const t0 = Date.now() - 20_000;
+      // Fixes taken after the previous test's clean-up (a mark is resolved by its time: an older one loses to it).
+      const t0 = Date.now() - 12_000;
       await page.addInitScript((all) => { (window as unknown as { __appBuffer: unknown[] }).__appBuffer = all; },
         [1, 2, 3, 4, 5].map((seq) => ({ seq, lat: at.lat, lng: at.lng, accuracy: 4, timestamp: t0 + (seq - 1) * 2_000, speed: 0 })));
       await page.reload();
@@ -1071,6 +1072,95 @@ test.describe("Field tasks: Place and Collect (docs/course-editor.md §9 \"Field
     } finally {
       await clearMarks();
       await page.evaluate(() => { localStorage.removeItem("oxygen.editor.fieldTask"); sessionStorage.removeItem("fakeAppRunning"); }).catch(() => undefined);
+    }
+  });
+
+  test("in the Oxygen app 0.2: the app marks by itself; the page hands it the controls, shows its marks and sends none (docs/system/android-app.md \"Marking in the app\")", async ({ page }) => {
+    await clearMarks();
+    // A fake app 0.2: runs its GPS on a start, answers the targets with its state (`__appMarks`, deciding).
+    await page.addInitScript(() => {
+      type Msg = Record<string, unknown>;
+      const listeners = new Set<(e: { data: unknown }) => void>();
+      const w = window as unknown as { __appPosted: Msg[]; __appMarks: Msg[]; __appAuth: string | null; __appSend: (m: Msg) => void; __appState: () => void; oxygenNative: unknown };
+      w.__appPosted = [];
+      w.__appMarks = [];
+      w.__appAuth = null;
+      let rev = 0;
+      let task: unknown = null;
+      w.__appSend = (m) => listeners.forEach((f) => f({ data: JSON.stringify({ v: 1, ...m }) }));
+      w.__appState = () => w.__appSend({ type: "mark.state", rev, deciding: task !== null, auth: w.__appAuth, marks: w.__appMarks });
+      w.oxygenNative = {
+        postMessage: (d: string) => {
+          const m = JSON.parse(d) as Msg;
+          w.__appPosted.push(m);
+          if (m.type === "gps.start") setTimeout(() => w.__appSend({ type: "gps.state", running: true }), 10);
+          if (m.type === "gps.drain") setTimeout(() => w.__appSend({ type: "gps.fixes", after: m.after, fixes: [] }), 20);
+          if (m.type === "mark.targets") { rev = m.rev as number; task = m.task; setTimeout(w.__appState, 10); }
+        },
+        addEventListener: (_t: string, f: (e: { data: unknown }) => void) => listeners.add(f),
+        removeEventListener: (_t: string, f: (e: { data: unknown }) => void) => listeners.delete(f),
+      };
+    });
+    type Target = { id: number; code: string; lat: number; lng: number; done: boolean };
+    type Posted = { type: string; task?: string | null; seen?: number; controls?: Target[] };
+    const posted = () => page.evaluate(() => (window as unknown as { __appPosted: Posted[] }).__appPosted);
+    const lastTargets = async () => (await posted()).filter((m) => m.type === "mark.targets").at(-1) ?? null;
+    const pageSets: string[] = [];
+    page.on("request", (r) => { if (r.url().includes("fieldMark.set")) pageSets.push(r.url()); });
+    try {
+      await openEditor(page);
+      await page.getByTestId("editor-mode-field").click();
+      await pickCourse(page);
+      const row = page.locator('[data-testid="editor-field-row"][data-kind="control"]').nth(1);
+      const id = Number(await row.getAttribute("data-control-id"));
+      const at = await latLngOf(page, id);
+      await page.getByTestId("editor-field-task-out").click();
+      // The app gets the task's controls, with their places and whether they are out.
+      await expect.poll(async () => (await lastTargets())?.task ?? null, { timeout: 15000 }).toBe("out");
+      const target = (await lastTargets())!.controls!.find((c) => c.id === id)!;
+      expect(target.done).toBe(false);
+      expect(Math.abs(target.lat - at.lat)).toBeLessThan(1e-5);
+      expect(Math.abs(target.lng - at.lng)).toBeLessThan(1e-5);
+
+      // Standing at the control with the app deciding: the page marks nothing and signals nothing.
+      const t0 = Date.now() - 10_000;
+      await page.evaluate((all) => { const w = window as unknown as { __appSend: (m: unknown) => void }; for (const fix of all) w.__appSend({ type: "gps.fix", fix }); },
+        [1, 2, 3, 4, 5].map((seq) => ({ seq, lat: at.lat, lng: at.lng, accuracy: 4, timestamp: t0 + (seq - 1) * 2_000, speed: 0 })));
+      await expect(row).toHaveAttribute("data-distance-m", "0", { timeout: 15000 });
+      await page.waitForTimeout(3000);
+      await expect(row).toHaveAttribute("data-out", "false");
+      expect((await posted()).some((m) => m.type === "signal.mark")).toBe(false);
+      expect(pageSets).toEqual([]);
+
+      // The app marks it: shown at once (pending), with a "not sent" note for the app's notification.
+      const opId = crypto.randomUUID();
+      const markAt = t0 + 6_000;
+      const mark = { n: 1, opId, event: nameId, controlId: id, mark: "out", at: markAt, fix: { lat: at.lat, lng: at.lng, accuracyM: 4, distanceM: 0 }, status: "pending", error: null };
+      await page.evaluate((m) => { const w = window as unknown as { __appMarks: unknown[]; __appState: () => void }; w.__appMarks = [m]; w.__appState(); }, mark);
+      await expect(row).toHaveAttribute("data-out", "true", { timeout: 15000 });
+      // The page tells the app it has seen mark 1, and the control is done.
+      await expect.poll(async () => { const t = await lastTargets(); return [t?.seen, t?.controls?.find((c) => c.id === id)?.done]; }, { timeout: 15000 }).toEqual([1, true]);
+      await expect.poll(async () => (await posted() as { type: string; text?: string }[]).filter((m) => m.type === "gps.note").map((m) => m.text).pop(), { timeout: 15000 }).toMatch(/1 mark not sent/);
+
+      // The app sends it itself: the same request the app makes (a plain tRPC POST with the event header), then says so.
+      await trpcCall("fieldMark.set", { id: opId, controlId: id, mark: "out", on: true, at: new Date(markAt).toISOString(), via: "gps", fix: mark.fix });
+      await page.evaluate((m) => { const w = window as unknown as { __appMarks: unknown[]; __appState: () => void }; w.__appMarks = [{ ...m, status: "sent" }]; w.__appState(); }, mark);
+      await expect.poll(async () => (await marksOf()).find((m) => m.controlId === id)?.out ?? null, { timeout: 15000 }).toMatchObject({ via: "gps", at: new Date(markAt).toISOString() });
+      await expect(row).toHaveAttribute("data-out", "true");
+      // A replay of the app's send inserts nothing new (its id).
+      await trpcCall("fieldMark.set", { id: opId, controlId: id, mark: "out", on: true, at: new Date(markAt).toISOString(), via: "gps", fix: mark.fix });
+      expect(pageSets).toEqual([]);
+
+      // The sign-in ran out for the app with a mark waiting: the page says to sign in again.
+      await page.evaluate((m) => { const w = window as unknown as { __appMarks: unknown[]; __appAuth: string; __appState: () => void }; w.__appAuth = "expired"; w.__appMarks = [{ ...m, n: 2, opId: crypto.randomUUID(), controlId: m.controlId }]; w.__appState(); }, mark);
+      await expect.poll(async () => (await posted() as { type: string; text?: string }[]).filter((m) => m.type === "gps.note").map((m) => m.text).pop(), { timeout: 15000 }).toMatch(/Sign in again to send 1 mark/);
+
+      // Back to checking: the app's targets are taken away.
+      await page.getByTestId("editor-field-task-check").click();
+      await expect.poll(async () => { const t = await lastTargets(); return t ? t.task : "none"; }, { timeout: 15000 }).toBeNull();
+    } finally {
+      await clearMarks();
+      await page.evaluate(() => localStorage.removeItem("oxygen.editor.fieldTask")).catch(() => undefined);
     }
   });
 

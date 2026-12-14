@@ -39,6 +39,9 @@ import { PresenceChips } from "./PresenceChips";
 import { useMediaQuery } from "../../hooks/useMediaQuery";
 import { useLocalStorage } from "../../hooks/useLocalStorage";
 import { nativeChannel, onAppBack } from "../../lib/native-bridge";
+import { appMarkEntries } from "../../lib/native-marks";
+import { mmToGeo } from "../../lib/map-viewport";
+import { useNativeMarks } from "./useNativeMarks";
 import { PLACEMENT_LOUPE_KEY } from "../../lib/editor/touch";
 import { transformVertices } from "../../lib/editor/transform-gestures";
 import { courseEntry, duplicateBody, pasteAt, pasteOnSite, pasteScope, readClipboard, refusal, writeClipboard, type Refusal } from "../../lib/editor/clipboard";
@@ -494,7 +497,21 @@ export function EditorPage() {
 
   // Field mode's writes through the device's outbox (§9 "Offline", D9c): moves and check-offs queue while
   // offline and replay on reconnect. Their undo entries go through it too, so they alone undo while offline.
-  const outbox = useFieldOutbox({ competitionId: nameId ?? "", writes, online, onSettled: invalidate, marksOn, fieldMode });
+  // Inside the Oxygen app (0.2) the app's GPS marks by itself, with the screen off (docs/system/android-app.md
+  // "Marking in the app"): it gets the task's controls here and its marks show through the outbox's overlay.
+  const gpsActivityRef = useRef<() => void>(() => {});
+  const nativeToGeo = useCallback((pt: { x: number; y: number }) => mmToGeo(paperFrame, pt.x, pt.y), [paperFrame]);
+  const nativeMarks = useNativeMarks({
+    enabled: fieldMode && canReview && marksOn && !!nameId && !!paperFrame,
+    event: nameId ?? "",
+    task: fieldTask === "check" ? null : fieldTask,
+    scope: setterSeq !== null ? `setter:${setterSeq}` : `course:${selectedCourse?.id ?? ""}`,
+    rows: scopeRows, toGeo: nativeToGeo, watching: geo.native && geo.watching,
+    onSent: () => { void utils.fieldMark.list.invalidate(); },
+    onNew: () => gpsActivityRef.current(),
+  });
+  const appMarks = useMemo(() => appMarkEntries(nativeMarks.marks, nameId ?? ""), [nativeMarks.marks, nameId]);
+  const outbox = useFieldOutbox({ competitionId: nameId ?? "", writes, online, onSettled: invalidate, marksOn, fieldMode, appMarks });
   // No D6 rows: a queued entry's replay keeps the outbox's own conflict rules (§9 "Offline", docs/course-editor.md §3 Pending).
   const recordField = useCallback((undo: () => Promise<unknown>, redo: () => Promise<unknown>) => {
     const entry = { undo, redo };
@@ -1255,10 +1272,10 @@ export function EditorPage() {
     hereId.current = r?.id ?? null;
     return r;
   }, [fieldMode, scopeRows, fix]);
-  const gpsActivityRef = useRef<() => void>(() => {});
   const autoMark = useAutoMark({
     active: fieldMode && canReview && !geo.paused, task: fieldTask, rows: scopeRows, fix, takeFixes: geo.takeFixes,
-    ready: scopeRows.length > 0 && (!marksOn || fieldMarks.data !== undefined) && (setterSeq === null || fieldSetters.loaded),
+    ready: scopeRows.length > 0 && (!marksOn || fieldMarks.data !== undefined) && (setterSeq === null || fieldSetters.loaded) && nativeMarks.settled,
+    decide: !nativeMarks.deciding,
     toPaper: (f) => fixToPaper(paperFrame, f), mapScale,
     onMark: (task, made) => { gpsActivityRef.current(); setMark(made.id, task, true, { via: "gps", at: made.at, fix: made.fix }); },
   });
@@ -1269,8 +1286,9 @@ export function EditorPage() {
       : fieldNext?.row ? (fieldNext.row.distanceM !== null ? t("fieldNext", { code: fieldNext.row.code, m: fieldNext.row.distanceM, deg: fieldNext.row.bearingDeg }) : t("fieldNextNoFix", { code: fieldNext.row.code }))
         : fieldNext?.allDone ? t(fieldTask === "out" ? "fieldAllDone_out" : "fieldAllDone_collected") : null;
   // With the screen off the notification is all the setter sees: a fix too poor to mark, and marks not sent yet.
+  const fieldWaiting = outbox.counts.pending + outbox.counts.failed + nativeMarks.counts.pending + nativeMarks.counts.failed;
   const fieldNoteFull = fieldNote === null ? null
-    : [fieldNote, autoMark.weak ? t("fieldNoteWeak") : null, outbox.counts.pending + outbox.counts.failed > 0 ? t("fieldNoteWaiting", { count: outbox.counts.pending + outbox.counts.failed }) : null].filter(Boolean).join(" · ");
+    : [fieldNote, autoMark.weak ? t("fieldNoteWeak") : null, nativeMarks.auth === "expired" && nativeMarks.counts.pending > 0 ? t("fieldNoteSignIn", { count: nativeMarks.counts.pending }) : fieldWaiting > 0 ? t("fieldNoteWaiting", { count: fieldWaiting }) : null].filter(Boolean).join(" · ");
   const noteSent = useRef<{ text: string; at: number }>({ text: "", at: 0 });
   useEffect(() => {
     const fieldNote = fieldNoteFull;

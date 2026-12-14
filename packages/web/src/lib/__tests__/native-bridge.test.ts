@@ -26,6 +26,23 @@ describe("parseFromApp", () => {
   });
 });
 
+describe("parseFromApp: the app's marking (mark.state, app 0.2)", () => {
+  const mark = { n: 4, opId: "0f6c3b0e-3d1a-4c2e-9a55-1a2b3c4d5e6f", event: "ev", controlId: 54, mark: "out", at: 1_797_166_800_000, fix: { lat: 59.3, lng: 18.1, accuracyM: 3.2, distanceM: 4 }, status: "pending", error: null };
+  it("reads the state and its marks; a bad mark is dropped alone", () => {
+    expect(parseFromApp({ v: 1, type: "mark.state", rev: 3, deciding: true, auth: "ok", marks: [mark, { ...mark, mark: "checked" }, { ...mark, n: "x" }] }))
+      .toEqual({ type: "mark.state", rev: 3, deciding: true, auth: "ok", marks: [mark] });
+  });
+  it("an unknown auth is null; a mark without a usable fix keeps a null fix; a failed mark keeps its error", () => {
+    const m = parseFromApp({ v: 1, type: "mark.state", rev: 1, deciding: false, auth: "later", marks: [{ ...mark, fix: { lat: 1 }, status: "failed", error: "FORBIDDEN" }] });
+    expect(m).toEqual({ type: "mark.state", rev: 1, deciding: false, auth: null, marks: [{ ...mark, fix: null, status: "failed", error: "FORBIDDEN" }] });
+  });
+  it("drops a state without rev, deciding or marks", () => {
+    expect(parseFromApp({ v: 1, type: "mark.state", deciding: true, marks: [] })).toBeNull();
+    expect(parseFromApp({ v: 1, type: "mark.state", rev: 1, marks: [] })).toBeNull();
+    expect(parseFromApp({ v: 1, type: "mark.state", rev: 1, deciding: true })).toBeNull();
+  });
+});
+
 describe("channelOver", () => {
   it("posts JSON with the version and passes on parsed messages until unsubscribed", () => {
     const posted: string[] = [];
