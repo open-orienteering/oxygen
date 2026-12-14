@@ -86,9 +86,10 @@ export interface GoldenPdf {
 export async function goldenScenePdf(
   name: render.GoldenSceneName,
   mode: ColourMode,
-  opts: { text?: "font" | "outline" } = {},
+  opts: { text?: "font" | "outline"; stream?: (s: render.PassStream) => render.PassStream } = {},
 ): Promise<GoldenPdf> {
-  const scene = render.goldenScene(name, await goldenFonts());
+  const base = render.goldenScene(name, await goldenFonts());
+  const scene = opts.stream ? { ...base, stream: opts.stream(base.stream) } : base;
   const { bounds, width, height } = render.goldenFrame(scene.stream);
   const colours = sceneStack(scene.stream, scene.colour);
   const writer = await PdfWriter.create({ faces: await faces(), deterministic: true, info: { title: name }, text: opts.text });

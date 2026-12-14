@@ -711,22 +711,100 @@ export function passStreamOperators(stream: PassStream, opts: OperatorOptions): 
     const g = FILTER_FRAME_MARGIN_UM;
     frame = b && { minX: b.minX - g, minY: b.minY - g, maxX: b.maxX + g, maxY: b.maxY + g };
   }
+  // The clip operators of each mask's regions; equal text is an equal region (M1: regions are shared by content).
+  const clipText = new Map<RenderPath, string>();
+  const maskKeys = (stream.masks ?? []).map((mk) =>
+    mk.regions.map((r) => {
+      let t = clipText.get(r);
+      if (t === undefined) clipText.set(r, (t = `${path(filterClipPath(frame!, r), true)} W* n`));
+      return t;
+    }),
+  );
+  const groups = stream.masks?.length ? filterMaskLevels(maskKeys, stream.maskIdx ?? new Int32Array(stream.passes.length).fill(-1)) : [];
+  // Open clip levels, outermost first: each holds the region texts it wrote.
+  const levels: string[][] = [];
   let open = -1;
   stream.passes.forEach((p, i) => {
     const m = stream.maskIdx?.[i] ?? -1;
     if (m !== open) {
-      if (open >= 0) restore();
+      const want = m >= 0 ? new Set(maskKeys[m]) : undefined;
+      // Keep the outer levels whose regions the next mask also holds; close the rest, innermost first.
+      let keep = 0;
+      while (want && keep < levels.length && levels[keep].every((k) => want.has(k))) keep++;
+      while (levels.length > keep) {
+        levels.pop();
+        restore();
+      }
       if (m >= 0) {
-        save();
-        for (const r of stream.masks![m].regions) out.push(`${path(filterClipPath(frame!, r), true)} W* n`);
+        const have = new Set(levels.flat());
+        for (const g of groups[m]) {
+          const ks = g.map((j) => maskKeys[m][j]).filter((k) => !have.has(k));
+          if (ks.length === 0) continue;
+          save();
+          out.push(...ks);
+          levels.push(ks);
+          for (const k of ks) have.add(k);
+        }
       }
       open = m;
     }
     if (passHasAlpha(p) && opts.resources.alpha) emitAlpha(p);
     else emit(p);
   });
-  if (open >= 0) restore();
+  while (levels.pop()) restore();
   return out.join("\n");
+}
+
+/**
+ * Most `q` levels a filter mask's clip may take (M1, map-rendering.md §5.3):
+ * regions kept open across runs each take one, the rest share the last. The
+ * layer outside and the passes inside add a few more; PDF 1.7 Annex C allows
+ * 28 and PostScript `gsave` 31.
+ */
+export const MASK_NEST_LIMIT = 8;
+
+/**
+ * How each mask's regions are grouped into nested clip levels (M1,
+ * map-rendering.md §5.3 "Filter masks"). `maskKeys[m]` are mask `m`'s
+ * regions by content (equal key = equal region); `maskIdx` is the mask per
+ * pass (-1: none). A region held by both masks of two consecutive masked
+ * runs is "kept": it gets a level of its own, ranked by how many such
+ * transitions it spans (then by first appearance), so the writer can leave
+ * it open while the masks change. The other regions share one last level in
+ * the mask's own order. A mask without kept regions is one level in its own
+ * order: the operators of earlier versions. Returns, per mask, its levels as
+ * indices into `maskKeys[m]`.
+ */
+export function filterMaskLevels(maskKeys: readonly (readonly string[])[], maskIdx: ArrayLike<number>): number[][][] {
+  const id = new Map<string, number>();
+  for (const ks of maskKeys) for (const k of ks) if (!id.has(k)) id.set(k, id.size);
+  const weight = new Map<string, number>();
+  let prev = -1;
+  for (let i = 0; i < maskIdx.length; i++) {
+    const m = maskIdx[i];
+    if (m === prev) continue;
+    if (m >= 0 && prev >= 0) {
+      const a = new Set(maskKeys[prev]);
+      for (const k of new Set(maskKeys[m])) if (a.has(k)) weight.set(k, (weight.get(k) ?? 0) + 1);
+    }
+    prev = m;
+  }
+  return maskKeys.map((ks) => {
+    const seen = new Set<string>();
+    const kept: number[] = [];
+    const rest: number[] = [];
+    ks.forEach((k, j) => {
+      if (!weight.has(k)) rest.push(j);
+      else if (!seen.has(k)) {
+        seen.add(k); // a kept region twice in one mask clips once
+        kept.push(j);
+      }
+    });
+    kept.sort((x, y) => weight.get(ks[y])! - weight.get(ks[x])! || id.get(ks[x])! - id.get(ks[y])!);
+    const own = kept.slice(0, MASK_NEST_LIMIT - 1);
+    const last = [...kept.slice(MASK_NEST_LIMIT - 1), ...rest].sort((x, y) => x - y);
+    return [...own.map((j) => [j]), ...(last.length ? [last] : [])];
+  });
 }
 
 /** Clip to a region for the operators that follow until the matching `Q` (filter regions, 05 §5.3). */

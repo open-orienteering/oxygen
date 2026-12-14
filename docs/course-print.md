@@ -297,7 +297,9 @@ to an event without corrections.
    same call (`regions`, `regionObjectLimit`; `map-rendering.md` §4.11):
    hidden objects leave the stream, clipped passes carry masks that the
    operators write as `q <frame + region> W* n … Q` (`map-rendering.md`
-   §5.3).
+   §5.3); a region that consecutive masks share is written once and kept
+   open in a level of its own (M1), so a whole-sheet region kept clear of
+   cut-outs is not repeated at every mask change.
 3. Emitted — the operators also get the frame, which they take back
    through `T_map⁻¹` and use to leave out what cannot paint inside it
    (C13, `map-rendering.md` §5.3 "Frame culling") — as `q <frame> re W n  q <T_map> cm 4 M <passes> Q  Q`, image course
@@ -2203,9 +2205,11 @@ The tool's own tests (`print-run.test.ts`, `measure-print.test.mjs`,
 - **Serif and mono faces**: no file ships (`map-rendering.md` §4.10), so
   no PDF font either.
 
-### Printable PDFs: file size and printer load (slice M, planned)
+### Printable PDFs: file size and printer load (slice M, under way)
 
-Nothing in this subsection is implemented. It records a failed print,
+M1 (item 4 below, the repeated clip path) is implemented: §4.3 item 2 and
+`map-rendering.md` §5.3 "Filter masks". Everything else in this
+subsection is not. It records a failed print,
 what was measured, the direction the user chose on 2026-12-12 and the
 questions the spec cannot answer. Rows: SLICES.md slice M
 (`slices/slice-m.md`); no row starts before the user says so (after the
@@ -2245,7 +2249,13 @@ small one (339 distinct clip paths on page 1), so the stream reads `Q q
 <whole-sheet region> W* n` hundreds of times. §4.3 item 2 and
 `map-rendering.md` §5.3 describe one `q <frame + region> W* n … Q` per
 run and say nothing about runs that share a region; that silence is the
-gap.
+gap. Where the small regions come from (M1, read from the code):
+the whole-sheet region is flagged to keep clear of the door cut-outs
+(J21), and where door outlines overlap each other they enclose pockets of
+the sheet, which the subtraction returns as regions of their own
+(`map-rendering.md` §4.11 "Keeping clear of cut-outs"). Objects near a
+pocket get {sheet, pocket}, the others {sheet}. Not yet confirmed on the
+event's file, which holds the club's map and stays on the user's laptop.
 
 **What printed.** Pages 1–2 rasterised at 600 dpi to JPEG (quality 88)
 placed on the page box, page 3 left as it was: 14.5 MB, printed without
@@ -2273,7 +2283,11 @@ really high res/quality, but there needs to be some limit"**).**
    backdrop under everything drawn first in Normal, so no blend is
    needed at all.
 4. **The repeated clip path is fixed** (cause above): a region shared by
-   consecutive masks is written once and stays open.
+   consecutive masks is written once and stays open. **Done (M1)**: on a
+   fixture of the same shape (a 2 000-vertex region, 300 passes
+   alternating over 51 masks) the region is written once instead of 300
+   times; the size on the Lusseloppet file is to be measured on the
+   user's laptop.
 5. **Estimated file size** in the export UI, with a warning above a
    threshold (30–50 MB).
 

@@ -55,6 +55,7 @@ Notes whose code no longer exists (mostly the raster tile pipeline, deleted in s
 
 | Note | Added |
 | --- | --- |
+| [A filter region's clip path written hundreds of times in a print PDF](pdf-repeated-filter-clip.md) | 2026-12-14 |
 | [Free-order description sheets printed a meaningless finish length](free-order-finish-length.md) | 2026-12-12 |
 | [A shared page object read while it was being shared: drawn twice, or not at all](shared-page-object-half-moved-read.md) | 2026-12-09 |
 | [A map exchange's part sheet printed the whole course](part-sheet-whole-course.md) | 2026-12-08 |

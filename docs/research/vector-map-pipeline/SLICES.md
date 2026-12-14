@@ -155,7 +155,7 @@ A `maps.pdf` a club printer can take: images capped by their resolution on paper
 
 | Id | Sub-slice | Status |
 |----|-----------|--------|
-| M1 | A filter-mask region shared by consecutive masks is written once | blocked: user (after Lusseloppet 2026-12-13) |
+| M1 | A filter-mask region shared by consecutive masks is written once | in review (branch `claude/project-thread-wlh1qi`) |
 | M2 | Export quality and the resolution cap | blocked: user (after Lusseloppet 2026-12-13) |
 | M3 | Encoding by content (JPEG for photographic images, no `/SMask` when opaque) | blocked: user, M2 |
 | M4 | Flatten transparency | blocked: user, M3 |

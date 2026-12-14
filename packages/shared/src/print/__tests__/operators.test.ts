@@ -26,6 +26,8 @@ import {
   FILTER_FRAME_MARGIN_UM,
   GLYPH_FORM_REUSE,
   filterClipPath,
+  filterMaskLevels,
+  MASK_NEST_LIMIT,
   PRINT_GRID_UM,
   PRINT_QUANTUM_UM,
   UM_TO_PT,
@@ -186,6 +188,7 @@ describe("filter masks (§3.8, 05 §5.3)", () => {
   const j = renderFixtures["colour-order"];
   const a = { coords: [0, 0, 5000, 0, 5000, 5000], closed: true };
   const b = { coords: [9000, 0, 12000, 0, 12000, 3000], closed: true };
+  const c = { coords: [20000, 0, 23000, 0, 23000, 3000], closed: true };
   const masked = (maskIdx: number[], masks = [{ regions: [a] }, { regions: [a, b] }]) =>
     passStreamOperators(passStreamFromJson({ ...j, masks, maskIdx }), { colours: stack, mode: "cmyk", resources: resources().res });
 
@@ -195,9 +198,9 @@ describe("filter masks (§3.8, 05 §5.3)", () => {
     expect(Array.from(p.flags)).toEqual([0, 0, 0, 0, 16, 0, 0]);
   });
 
-  it("one q … W* n block per run of equally masked passes, one W* n per region, Q before the next run", () => {
+  it("one q … W* n block per run of masks that share no region, one W* n per region, Q before the next run", () => {
     // In canonical order the passes are fill, stroke, stroke, glyph, stroke with masks −1, 0, 1, 1, 0.
-    const s = passStreamFromJson({ ...j, masks: [{ regions: [a] }, { regions: [a, b] }], maskIdx: [0, 0, -1, 1, 1] });
+    const s = passStreamFromJson({ ...j, masks: [{ regions: [a] }, { regions: [b, c] }], maskIdx: [0, 0, -1, 1, 1] });
     expect(Array.from(s.maskIdx!)).toEqual([-1, 0, 1, 1, 0]);
     const L = lines(passStreamOperators(s, { colours: stack, mode: "cmyk", resources: resources().res }));
     expect(L.filter((l) => / W\* n$/.test(l))).toHaveLength(4);
@@ -209,6 +212,58 @@ describe("filter masks (§3.8, 05 §5.3)", () => {
     expect(qs.map((q) => L.slice(q + 1).findIndex((l) => !/ W\* n$/.test(l)))).toEqual([1, 2, 1]);
     expect(Qs[0]).toBeLessThan(qs[1]);
     expect(Qs[2]).toBe(L.length - 1);
+  });
+
+  it("M1: a region two consecutive masks share is written once and stays open; the other closes first", () => {
+    const L = lines(masked([0, 0, -1, 1, 1])); // canonical: −1, 0, 1, 1, 0 over masks {a}, {a, b}
+    const clips = L.filter((l) => / W\* n$/.test(l));
+    expect(clips).toHaveLength(2); // a once, b once (before M1: a, a b, a)
+    const qs = L.flatMap((l, k) => (l === "q" ? [k] : [])), Qs = L.flatMap((l, k) => (l === "Q" ? [k] : []));
+    expect(qs).toHaveLength(2);
+    expect(Qs).toHaveLength(2);
+    expect(L[qs[0] + 1]).toBe(clips[0]); // the outer level holds a
+    expect(L[qs[1] + 1]).toBe(clips[1]); // the inner level holds b
+    expect(qs[1]).toBeGreaterThan(qs[0]);
+    expect(Qs[0]).toBeGreaterThan(qs[1]); // b closes first …
+    expect(Qs[0]).toBeLessThan(L.length - 2); // … before the last run, still drawn under a
+    expect(Qs[1]).toBe(L.length - 1);
+  });
+
+  it("M1: after a kept clip the colour set inside the inner level is written again", () => {
+    // Three fills of one colour: the first under {a, b}, the others under a. The colour is set inside b's level.
+    const fill = (x: number) => ({ kind: "fill", colour: 3, path: { coords: [x, 0, x + 1000, 0, x + 1000, 1000], closed: true } });
+    const s = passStreamFromJson({ objectIdx: [0, 1, 2], symbolIdx: [0, 0, 0], passes: [fill(0), fill(2000), fill(4000)], masks: [{ regions: [a] }, { regions: [a, b] }], maskIdx: [1, 0, 0] } as never);
+    const L = lines(passStreamOperators(s, { colours: stack, mode: "cmyk", resources: resources().res }));
+    const colour = L.find((l) => / k$/.test(l))!;
+    const innerQ = L.indexOf("Q");
+    expect(L.slice(innerQ + 1).filter((l) => / W\* n$/.test(l))).toHaveLength(0); // a is not written again
+    expect(L[innerQ + 1]).toBe(colour); // the state popped back to a's level: the colour is written again
+    expect(L.filter((l) => l === colour)).toHaveLength(2);
+  });
+
+  it("M1: a stream whose consecutive masks share nothing writes what it wrote before (one level per run)", () => {
+    const L = lines(masked([0, 0, -1, 1, 1], [{ regions: [a] }, { regions: [b] }]));
+    expect(L.filter((l) => / W\* n$/.test(l))).toHaveLength(3);
+    const depth = L.reduce((d, l) => (l === "q" ? d + 1 : l === "Q" ? d - 1 : d), 0);
+    expect(depth).toBe(0);
+  });
+
+  it("M1: size — a many-vertex region under alternating masks is written once, not once per run", () => {
+    const ring: number[] = [];
+    for (let k = 0; k < 2000; k++) ring.push(Math.round(100_000 + 90_000 * Math.cos((2 * Math.PI * k) / 2000)), Math.round(100_000 + 90_000 * Math.sin((2 * Math.PI * k) / 2000)));
+    const W = { coords: ring, closed: true };
+    const small = Array.from({ length: 50 }, (_, k) => ({ coords: [k * 3000, 0, k * 3000 + 1000, 0, k * 3000 + 1000, 1000], closed: true }));
+    const masks = [{ regions: [W] }, ...small.map((r) => ({ regions: [W, r] }))];
+    const passes = Array.from({ length: 300 }, (_, k) => ({ kind: "fill", colour: 5, path: { coords: [k * 100, 0, k * 100 + 50, 0, k * 100 + 50, 50], closed: true } }));
+    const maskIdx = passes.map((_, k) => (k % 2 ? 1 + ((k >> 1) % 50) : 0));
+    const stream = passStreamFromJson({ objectIdx: passes.map((_, k) => k), symbolIdx: passes.map(() => 0), passes, masks, maskIdx } as never);
+    const o = passStreamOperators(stream, { colours: stack, mode: "cmyk", resources: resources().res });
+    const first = `${W.coords[0] + 10_000 - 10_000}`; // the ring's first point is written relative to nothing: its own value
+    expect(o.split(` ${first} ${W.coords[1]} m `).length - 1).toBe(1);
+    const ringChars = 2000 * 14;
+    expect(o.length).toBeLessThan((ringChars * 300) / 20);
+    const depth = lines(o).reduce((d, l) => (l === "q" ? d + 1 : l === "Q" ? d - 1 : d), 0);
+    expect(depth).toBe(0);
   });
 
   it("the frame contains the stream's bounds by FILTER_FRAME_MARGIN_UM", () => {
@@ -226,6 +281,35 @@ describe("filter masks (§3.8, 05 §5.3)", () => {
 
   it("no masks: no clip operators", () => {
     expect(ops("colour-order")).not.toMatch(/W\*? n/);
+  });
+});
+
+describe("filterMaskLevels (M1, map-rendering.md §5.3)", () => {
+  it("a mask without kept regions is one level in its own order", () => {
+    expect(filterMaskLevels([["a"], ["b", "c"]], [0, 1, 0, 1])).toEqual([[[0]], [[0, 1]]]);
+  });
+
+  it("a region shared across a transition gets its own level, first; the rest share the last in mask order", () => {
+    expect(filterMaskLevels([["w"], ["p", "w", "q"]], [0, 1, 0])).toEqual([[[0]], [[1], [0, 2]]]);
+  });
+
+  it("an unmasked pass between two runs is no transition", () => {
+    expect(filterMaskLevels([["w"], ["w", "p"]], [0, -1, 1])).toEqual([[[0]], [[0, 1]]]);
+  });
+
+  it("kept regions rank by the transitions they span, then by first appearance", () => {
+    // w spans 0→1, 1→2, 2→0; v spans 1→2 only.
+    const lv = filterMaskLevels([["w"], ["v", "w"], ["w", "v", "x"]], [0, 1, 2, 0]);
+    expect(lv[1]).toEqual([[1], [0]]);
+    expect(lv[2]).toEqual([[0], [1], [2]]);
+  });
+
+  it("at most MASK_NEST_LIMIT levels: kept regions past the limit join the last", () => {
+    const keys = Array.from({ length: MASK_NEST_LIMIT + 3 }, (_, k) => `r${k}`);
+    const lv = filterMaskLevels([keys, [...keys, "z"]], [0, 1]);
+    expect(lv[1]).toHaveLength(MASK_NEST_LIMIT);
+    expect(lv[1].slice(0, -1).every((g) => g.length === 1)).toBe(true);
+    expect(lv[1].flat().sort((x, y) => x - y)).toEqual(Array.from({ length: keys.length + 1 }, (_, k) => k));
   });
 });
 
