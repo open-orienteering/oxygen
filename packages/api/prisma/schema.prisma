@@ -568,7 +568,9 @@ model CourseControl {
   numberHidden Boolean @default(false) @map("number_hidden")
 
   course  Course  @relation(fields: [courseId], references: [id], onDelete: Cascade)
-  control Control @relation(fields: [controlId], references: [id], onDelete: Restrict)
+  /// Cascade, as the migrations have it (20260521, re-asserted 20261215): an
+  /// event delete removes its controls while these rows still exist.
+  control Control @relation(fields: [controlId], references: [id], onDelete: Cascade)
 
   @@id([courseId, position])
   @@index([controlId])
