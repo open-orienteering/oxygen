@@ -31,6 +31,74 @@ export const SVG_RASTER_DPI = 600;
 /** …and never above this many pixels per side. */
 export const SVG_RASTER_MAX_PX = 4096;
 
+/**
+ * Export quality (slice M, M2; course-print.md §6.3): the resolution cap a
+ * raster graphic is resampled down to on paper, and the density an SVG is
+ * rasterised at. `original` resamples nothing (an SVG keeps 600 dpi).
+ */
+export type PrintQuality = "draft" | "high" | "original";
+export const PRINT_QUALITIES: readonly PrintQuality[] = ["draft", "high", "original"];
+/** The default when neither the query nor the event names one. */
+export const DEFAULT_PRINT_QUALITY: PrintQuality = "high";
+/** The cap per quality, dpi on paper; `original` has none (null). */
+export const PRINT_QUALITY_DPI: Record<PrintQuality, number | null> = { draft: 300, high: 600, original: null };
+/** The density an SVG is rasterised at under a quality (Q4: Draft 300, High and Original 600). */
+export function svgRasterDpi(quality: PrintQuality | undefined): number {
+  return PRINT_QUALITY_DPI[quality ?? DEFAULT_PRINT_QUALITY] ?? SVG_RASTER_DPI;
+}
+
+/** A quality from a query value; undefined when absent, null when not one of the three. */
+export function parsePrintQuality(raw: unknown): PrintQuality | undefined | null {
+  if (raw === undefined || raw === "") return undefined;
+  return typeof raw === "string" && (PRINT_QUALITIES as readonly string[]).includes(raw) ? (raw as PrintQuality) : null;
+}
+
+/**
+ * The pixel box each PNG graphic of an export is resampled to (M2,
+ * course-print.md §6.3): per placement the pixels its placed size needs at
+ * the quality's cap (crop counted: a part of the source shown at a size
+ * needs the whole at that size over the fraction), the largest over every
+ * image object of every printed sheet, as one uniform scale of the stored
+ * size. A graphic under the cap everywhere, of unknown size, or under
+ * `original` gets no box (its stored bytes are embedded); a box is never
+ * larger than the stored size. One box per graphic, so one XObject per
+ * graphic and document. Course images count at their map size times the
+ * sheet's `frame.width / window.width`; page objects at their own size.
+ */
+export function printGraphicBoxes(
+  sheets: readonly PrintSheet[],
+  sizes: ReadonlyMap<number, readonly [widthPx: number, heightPx: number]>,
+  quality: PrintQuality,
+): Map<number, [number, number]> {
+  const dpi = PRINT_QUALITY_DPI[quality];
+  const boxes = new Map<number, [number, number]>();
+  if (dpi === null) return boxes;
+  const k = new Map<number, number>();
+  const need = (id: number, widthMm: number, heightMm: number, crop?: { width: number; height: number }) => {
+    const size = sizes.get(id);
+    if (!size || !(size[0] > 0) || !(size[1] > 0)) return;
+    const nx = (widthMm / (crop?.width || 1) / 25.4) * dpi, ny = (heightMm / (crop?.height || 1) / 25.4) * dpi;
+    const f = Math.max(nx / size[0], ny / size[1]);
+    if (Number.isFinite(f)) k.set(id, Math.max(k.get(id) ?? 0, f));
+  };
+  for (const { copies = 1, ...sheet } of sheets) {
+    if (copies < 1) continue;
+    for (const o of sheet.objects) if (o.kind === "image") need(o.graphicId, Math.abs(o.width), Math.abs(o.height), o.crop);
+    const ratio = sheet.window.width > 0 ? sheet.frame.width / sheet.window.width : 1;
+    for (const o of sheet.course?.objects ?? []) {
+      if (o.kind !== "image" || o.geometry.length < 2) continue;
+      const [p, q] = o.geometry;
+      need(o.props.graphicId, Math.abs(p.x - q.x) * ratio, Math.abs(p.y - q.y) * ratio, o.props.crop);
+    }
+  }
+  for (const [id, f] of k) {
+    if (f >= 1) continue;
+    const [w, h] = sizes.get(id)!;
+    boxes.set(id, [Math.max(1, Math.round(w * f)), Math.max(1, Math.round(h * f))]);
+  }
+  return boxes;
+}
+
 export interface PrintGraphic {
   mime: string;
   data: Uint8Array;
@@ -81,6 +149,12 @@ export interface CoursePagesOptions {
    * SVG graphic is left out with an `SVG_RASTER` warning.
    */
   rasteriseSvg?: (svg: Uint8Array, widthPx: number, heightPx: number, graphicId: number, window?: ImageWindow) => Promise<Uint8Array>;
+  /**
+   * Export quality (M2, §6.3): the density SVG graphics are rasterised at
+   * (Draft 300, else 600 dpi). PNG graphics arrive already resampled to the
+   * export's box (`printGraphicBoxes`); absent = High.
+   */
+  quality?: PrintQuality;
   /** Awaited before each composed sheet: the host's chance to run other work between pages (the API's event loop, §8.2). Absent: no yield. */
   yieldToHost?: () => Promise<void>;
   /** Called after each page is written (the print worker streams these back as progress). */
@@ -113,8 +187,8 @@ export interface CoursePagesResult {
 }
 
 /** Pixel box for a graphic placed at `widthMm × heightMm` (its crop shows a fraction of the source, or of the rasterised window; §6.3). */
-export function svgRasterBox(widthMm: number, heightMm: number, crop?: { width: number; height: number }): [number, number] {
-  const px = (mm: number, frac: number) => Math.max(1, Math.round(((mm / frac) / 25.4) * SVG_RASTER_DPI));
+export function svgRasterBox(widthMm: number, heightMm: number, crop?: { width: number; height: number }, dpi = SVG_RASTER_DPI): [number, number] {
+  const px = (mm: number, frac: number) => Math.max(1, Math.round(((mm / frac) / 25.4) * dpi));
   let w = px(widthMm, crop?.width ?? 1), h = px(heightMm, crop?.height ?? 1);
   const k = Math.min(1, SVG_RASTER_MAX_PX / Math.max(w, h));
   w = Math.max(1, Math.round(w * k));
@@ -163,6 +237,7 @@ export async function renderCoursePages(opts: CoursePagesOptions): Promise<Cours
   for (const issue of opts.document.patchIssues) warnings.push(`PATCH_ISSUE: ${issue.opId}: ${issue.code}`);
   const geo = documentPaperFrame(opts.document, opts.rotationCorrectionDeg);
   const rasterise = opts.rasteriseSvg;
+  const svgDpi = svgRasterDpi(opts.quality);
   const pngCache = new Map<string, Uint8Array>();
 
   let pageCount = 0;
@@ -190,7 +265,7 @@ export async function renderCoursePages(opts: CoursePagesOptions): Promise<Cours
       for (const img of placed) {
         // Placed size on paper: page objects in page mm; image course objects enlarge with T_map.
         const k = img.layer === "map" ? page.mapLayer.transform.scaleRatio : 1;
-        const b = svgRasterBox((img.sizeUm[0] / 1000) * k, (img.sizeUm[1] / 1000) * k, cropInWindow(img.crop, window));
+        const b = svgRasterBox((img.sizeUm[0] / 1000) * k, (img.sizeUm[1] / 1000) * k, cropInWindow(img.crop, window), svgDpi);
         if (b[0] * b[1] > box[0] * box[1]) box = b;
       }
       const [w, h] = box;

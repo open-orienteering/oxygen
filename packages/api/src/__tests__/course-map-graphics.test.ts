@@ -9,8 +9,10 @@ import {
   validateGraphicUpload,
   MAX_GRAPHIC_UPLOAD_BYTES,
   parseRasterBox,
+  printPng,
   sheetGraphicIds,
 } from "../course-maps/graphics.js";
+import sharp from "sharp";
 import { rasteriseSvgGraphic } from "../course-maps/pdf-page.js";
 import { analyseSvg } from "../course-maps/svg-sanitize.js";
 
@@ -348,5 +350,27 @@ describe("the graphics a print needs (docs/course-print.md §8.5)", () => {
     expect(sheetGraphicIds([sheetForMapRow(flat, ctx)])).toEqual([12]);
     // Its layout carries what the merge drew until an object is removed.
     expect(sheetGraphicIds([sheetForMapRow({ ...legacy, layout: own }, ctx)])).toEqual([4, 9]);
+  });
+});
+
+describe("printPng (M2, docs/course-print.md §6.3, §8.5)", () => {
+  const png = async () => new Uint8Array(await sharp({ create: { width: 120, height: 60, channels: 4, background: { r: 200, g: 0, b: 0, alpha: 0.5 } } }).png().toBuffer());
+
+  it("resamples to exactly the box with 4 channels; a transparent pixel stays transparent", async () => {
+    const clear = new Uint8Array(await sharp({ create: { width: 40, height: 20, channels: 4, background: { r: 0, g: 0, b: 0, alpha: 0 } } }).png().toBuffer());
+    const out = await printPng(clear, [10, 5]);
+    const { data, info } = await sharp(out).raw().toBuffer({ resolveWithObject: true });
+    expect([info.width, info.height, info.channels]).toEqual([10, 5, 4]);
+    expect(data[3]).toBe(0);
+    const meta = await sharp(await printPng(await png(), [30, 15])).metadata();
+    expect([meta.width, meta.height, meta.channels]).toEqual([30, 15, 4]);
+  });
+
+  it("no box, or a box at least the stored size, gives the stored bytes; equal input gives equal bytes", async () => {
+    const data = await png();
+    expect(await printPng(data, undefined)).toBe(data);
+    expect(await printPng(data, [120, 60])).toBe(data);
+    expect(await printPng(data, [200, 100])).toBe(data);
+    expect(Buffer.from(await printPng(data, [30, 15])).equals(Buffer.from(await printPng(data, [30, 15])))).toBe(true);
   });
 });

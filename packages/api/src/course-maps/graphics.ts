@@ -199,6 +199,34 @@ export function parseRasterBox(w: string | undefined, h: string | undefined): [n
 }
 
 /**
+ * A PNG graphic as a print embeds it at `box` (M2, docs/course-print.md
+ * §6.3, §8.5): resampled to exactly `box` by sharp (Lanczos, alpha kept, no
+ * metadata) when the box is smaller than the stored size on either side,
+ * else the stored bytes. One libvips build gives equal bytes for equal
+ * input (§3.2), so `maps.pdf`, `print.png` and a venue box agree.
+ */
+export async function printPng(data: Uint8Array, box: readonly [number, number] | undefined): Promise<Uint8Array> {
+  if (!box) return data;
+  const sharp = (await import("sharp")).default;
+  const meta = await sharp(data, { limitInputPixels: GRAPHIC_MAX_INPUT_PIXELS }).metadata();
+  const w = meta.width ?? 0, h = meta.height ?? 0;
+  if (!(w > 0) || !(h > 0)) throw new Error("The PNG could not be read");
+  if (box[0] >= w && box[1] >= h) return data;
+  const out = await sharp(data, { limitInputPixels: GRAPHIC_MAX_INPUT_PIXELS })
+    .resize({ width: box[0], height: box[1], fit: "fill", kernel: "lanczos3" })
+    .png({ compressionLevel: 9, adaptiveFiltering: false, palette: false })
+    .toBuffer();
+  return new Uint8Array(out.buffer, out.byteOffset, out.byteLength);
+}
+
+/** A PNG's `print.png` box (M2): absent when neither w nor h is given, else both as for an SVG, or the 400 message. */
+export function parsePngBox(w: string | undefined, h: string | undefined): [number, number] | undefined | string {
+  if (w === undefined && h === undefined) return undefined;
+  const box = parseRasterBox(w, h);
+  return typeof box === "string" ? box.replace("for an SVG graphic", "for a resampled PNG") : box;
+}
+
+/**
  * `print.png`'s `crop` (docs/course-print.md §8.5): the window of an SVG to
  * rasterise, `x,y,w,h` as fractions of its canvas (top-left origin), inside
  * 0…1 with a positive size. Absent = the whole graphic. The window, or the

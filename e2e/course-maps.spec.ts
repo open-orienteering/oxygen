@@ -1,4 +1,5 @@
 import { readFile } from "node:fs/promises";
+import { deflateSync } from "node:zlib";
 import { createRequire } from "node:module";
 import { resolve } from "node:path";
 import { expect, test, type Download, type Page } from "@playwright/test";
@@ -54,6 +55,47 @@ async function expectSamePdf(device: Download, server: Uint8Array) {
   expect(a.pages).toBe(b.pages);
   expect([...a.objects.keys()]).toEqual([...b.objects.keys()]);
   for (const [ref, text] of b.objects) expect(a.objects.get(ref), `object ${ref}`).toBe(text);
+}
+
+/** A `w × h` RGBA PNG of one colour (M2's large graphic), built with `node:zlib`. */
+function solidPng(w: number, h: number, rgba: [number, number, number, number]): Buffer {
+  const crcTable = Array.from({ length: 256 }, (_, n) => {
+    let c = n;
+    for (let k = 0; k < 8; k++) c = c & 1 ? 0xedb88320 ^ (c >>> 1) : c >>> 1;
+    return c >>> 0;
+  });
+  const crc = (b: Buffer) => {
+    let c = 0xffffffff;
+    for (const x of b) c = crcTable[(c ^ x) & 255] ^ (c >>> 8);
+    return (c ^ 0xffffffff) >>> 0;
+  };
+  const chunk = (type: string, data: Buffer) => {
+    const len = Buffer.alloc(4);
+    len.writeUInt32BE(data.length);
+    const body = Buffer.concat([Buffer.from(type, "latin1"), data]);
+    const sum = Buffer.alloc(4);
+    sum.writeUInt32BE(crc(body));
+    return Buffer.concat([len, body, sum]);
+  };
+  const ihdr = Buffer.alloc(13);
+  ihdr.writeUInt32BE(w, 0);
+  ihdr.writeUInt32BE(h, 4);
+  ihdr.set([8, 6, 0, 0, 0], 8);
+  const row = Buffer.concat([Buffer.from([0]), Buffer.from(Array.from({ length: w }, () => rgba).flat())]);
+  const raw = Buffer.concat(Array.from({ length: h }, () => row));
+  return Buffer.concat([Buffer.from([137, 80, 78, 71, 13, 10, 26, 10]), chunk("IHDR", ihdr), chunk("IDAT", deflateSync(raw)), chunk("IEND", Buffer.alloc(0))]);
+}
+
+/** The pixel sizes of a PDF's image XObjects (`/Width` × `/Height`), soft masks left out. */
+async function imageSizes(bytes: Uint8Array): Promise<string[]> {
+  const pdf = await PDFDocument.load(bytes);
+  const out: string[] = [];
+  for (const [, obj] of pdf.context.enumerateIndirectObjects()) {
+    const dict = obj.dict?.toString() ?? "";
+    if (!/\/Subtype \/Image/.test(dict) || /\/ColorSpace \/DeviceGray/.test(dict)) continue;
+    out.push(`${/\/Width (\d+)/.exec(dict)?.[1]}x${/\/Height (\d+)/.exec(dict)?.[1]}`);
+  }
+  return out.sort();
 }
 
 /** The `/api/…` requests the page makes (path and query), from now on. */
@@ -870,7 +912,7 @@ test.describe("auto templates (docs/course-layout.md §5–§7)", () => {
     expect(jobRes.ok()).toBe(true);
     type Job = { version: number; document: { hash: string; patch: { version: string; patch: { ops: Record<string, unknown> } } | null }; sheets: { copies?: number }[]; mode: string; filename: string };
     const job = (await jobRes.json()) as Job;
-    expect(job.version).toBe(11);
+    expect(job.version).toBe(12);
     expect(job.mode).toBe("cmyk");
     expect(job.document.hash).toMatch(/^[0-9a-f]{64}$/);
     expect(job.document.patch).toBeNull();
@@ -891,6 +933,8 @@ test.describe("auto templates (docs/course-layout.md §5–§7)", () => {
     const png = "iVBORw0KGgoAAAANSUhEUgAAAAEAAAABCAYAAAAfFcSJAAAADUlEQVR42mP8z8BQDwAEhQGAhKmMIQAAAABJRU5ErkJggg==";
     const svgId = (await trpc<{ id: number }>("graphics.upload", { name: "g16-logo.svg", fileDataBase64: Buffer.from(svg).toString("base64") })).id;
     const pngId = (await trpc<{ id: number }>("graphics.upload", { name: "g16-logo.png", fileDataBase64: png })).id;
+    // M2: a 1200 × 600 PNG placed at 25.4 × 12.7 mm (1200 dpi) prints at High's 600 dpi: 600 × 300.
+    const bigId = (await trpc<{ id: number }>("graphics.upload", { name: "m2-big.png", fileDataBase64: solidPng(1200, 600, [0, 120, 200, 255]).toString("base64") })).id;
     const sheets = (await (await page.request.get("/trpc/courseMap.list", { headers: { "x-competition-id": "itest" } })).json()) as { result: { data: { seq: number; courseId: number | null; kind: string; layout: Record<string, unknown> | null }[] } };
     const sheet = sheets.result.data.find((m) => m.kind === "course" && m.courseId === courseId)!;
     const sheetSeq = sheet.seq;
@@ -904,17 +948,24 @@ test.describe("auto templates (docs/course-layout.md §5–§7)", () => {
         objects: [
           { id: "g16-svg", anchor: "page", kind: "image", graphicId: svgId, x: 12, y: 12, width: 30, height: 15 },
           { id: "g16-png", anchor: "page", kind: "image", graphicId: pngId, x: 50, y: 12, width: 10, height: 10 },
+          { id: "m2-big", anchor: "page", kind: "image", graphicId: bigId, x: 70, y: 12, width: 25.4, height: 12.7 },
         ],
       },
     });
     requests.length = 0;
     const withLogos = await download(page, () => page.getByTestId(`export-course-${courseId}`).click());
     expect(requests).toContain(`/api/maps/itest/graphics/${pngId}/print.png`);
+    expect(requests).toContain(`/api/maps/itest/graphics/${bigId}/print.png?w=600&h=300`);
     expect(requests.some((r) => new RegExp(`^/api/maps/itest/graphics/${svgId}/print\\.png\\?w=\\d+&h=\\d+$`).test(r))).toBe(true);
     expect(requests.filter((r) => r.includes("/maps.pdf"))).toEqual([]);
     const printedLogos = await page.request.get(`/api/maps/itest/maps.pdf?courses=${courseId}`);
     expect(printedLogos.ok()).toBe(true);
     await expectSamePdf(withLogos, await printedLogos.body());
+    expect(await imageSizes(await printedLogos.body())).toContain("600x300");
+    expect(await imageSizes(await printedLogos.body())).not.toContain("1200x600");
+    const original = await page.request.get(`/api/maps/itest/maps.pdf?courses=${courseId}&quality=original`);
+    expect(original.ok()).toBe(true);
+    expect(await imageSizes(await original.body())).toContain("1200x600");
     // G14: the event's patch travels in the job at its version, the device composes it to maps.pdf's PDF; an op-less patch is none again.
     const trpcHeaders = { "x-competition-id": "itest", "x-forwarded-email": "e2e-admin@oxygen.test" };
     const hide = await page.request.post("/trpc/mapPatch.applyChange", { headers: trpcHeaders, data: { documentHash: job.document.hash, put: [{ op: "hide", sourceIndex: 0 }] } });

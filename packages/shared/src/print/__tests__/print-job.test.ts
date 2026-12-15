@@ -47,8 +47,8 @@ function sheet(label: string, objects: SheetInput["objects"] = []): SheetInput {
 
 const logo = (graphicId: number, x = 10) => ({ id: `logo${graphicId}`, anchor: "page" as const, kind: "image" as const, graphicId, x, y: 10, width: 20, height: 10 });
 
-function job(sheets: PrintJob["sheets"], graphics: PrintJob["graphics"] = []): PrintJob {
-  return { version: PRINT_JOB_VERSION, document: { hash: HASH, rotationCorrectionDeg: 0, patch: null }, sheets, graphics, mode: "cmyk", info: { title: "Test maps" }, filename: "test_maps.pdf" };
+function job(sheets: PrintJob["sheets"], graphics: PrintJob["graphics"] = [], quality: PrintJob["quality"] = "high"): PrintJob {
+  return { version: PRINT_JOB_VERSION, document: { hash: HASH, rotationCorrectionDeg: 0, patch: null }, sheets, graphics, mode: "cmyk", quality, info: { title: "Test maps" }, filename: "test_maps.pdf" };
 }
 
 function host(over: Partial<PrintJobHost> = {}): PrintJobHost {
@@ -87,6 +87,25 @@ describe("renderPrintJob (§8.5)", () => {
       deterministic: true,
     });
     expect(out.bytes).toEqual(direct.bytes);
+  });
+
+  it("M2: a PNG with a box is asked at it; an SVG at the Draft density under Draft", async () => {
+    const graphic = vi.fn(async (_id: number, _box?: [number, number]) => PNG);
+    const sheets = [sheet("A", [logo(7), logo(8, 40)])];
+    const out = await renderPrintJob(job(sheets, [{ id: 7, mime: "image/png", box: [236, 118] }, { id: 8, mime: "image/svg+xml" }], "draft"), host({ graphic }));
+    expect(out.warnings).toEqual([]);
+    expect(graphic.mock.calls).toEqual([[7, [236, 118]], [8, svgRasterBox(20, 10, undefined, 300)]]);
+    expect(svgRasterBox(20, 10, undefined, 300)).toEqual([236, 118]);
+  });
+
+  it("M2: a PNG placed at two sizes is one image XObject", async () => {
+    const big = { ...logo(7, 40), width: 60, height: 30 };
+    const images = async (objects: unknown[]) => {
+      const out = await renderPrintJob(job([sheet("A", objects as never)], [{ id: 7, mime: "image/png", box: [10, 5] }]), host());
+      return new TextDecoder("latin1").decode(out.bytes).match(/\/Subtype\s*\/Image/g)?.length;
+    };
+    // The same image objects (the image and its alpha, if any) as for one placement.
+    expect(await images([logo(7), big])).toBe(await images([logo(7)]));
   });
 
   it("a job parsed from JSON composes to the same bytes", async () => {
@@ -134,8 +153,10 @@ describe("renderPrintJob (§8.5)", () => {
     expect(document).toHaveBeenCalledTimes(1);
     expect(document).toHaveBeenCalledWith(hash);
     // Version 1 carried no patch (G14); version 2 drew images after each layer, over the purple (J5).
-    expect(PRINT_JOB_VERSION).toBe(11);
-    // Version 10 knew no moved numbers on the all-controls and setter sheets (K12): a host at 11 does not compose it.
+    expect(PRINT_JOB_VERSION).toBe(12);
+    // Version 11 knew no export quality (M2): a host at 12 does not compose it.
+    await expect(renderPrintJob({ ...j, version: 11 } as unknown as PrintJob, host())).rejects.toThrow("Unsupported print job version 11");
+    // Version 10 knew no moved numbers on the all-controls and setter sheets (K12).
     await expect(renderPrintJob({ ...j, version: 10 } as unknown as PrintJob, host())).rejects.toThrow("Unsupported print job version 10");
     await expect(renderPrintJob({ ...j, version: 1 } as unknown as PrintJob, host())).rejects.toThrow("Unsupported print job version 1");
     await expect(renderPrintJob({ ...j, version: 2 } as unknown as PrintJob, host())).rejects.toThrow("Unsupported print job version 2");

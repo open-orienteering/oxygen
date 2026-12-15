@@ -17,7 +17,7 @@
 import { parentPort } from "node:worker_threads";
 import { course } from "@oxygen/shared";
 import type { ColourMode, ImageWindow } from "@oxygen/shared/print";
-import { prepareDocument, type PrintGraphic, type PrintPatch, type PrintSheet } from "@oxygen/shared/print";
+import { prepareDocument, type PrintGraphic, type PrintPatch, type PrintQuality, type PrintSheet } from "@oxygen/shared/print";
 import { rasteriseSvgGraphic, renderCoursePages } from "./pdf-page.js";
 import { trimSvgUpload } from "./svg-window.js";
 
@@ -33,6 +33,8 @@ export interface PrintWorkerRequest {
   graphics: Array<[number, PrintGraphic]>;
   rotationCorrectionDeg?: number;
   mode?: ColourMode;
+  /** Export quality (M2): the SVG raster density. */
+  quality?: PrintQuality;
   deterministic?: boolean;
   text?: "font" | "outline";
   info?: { title?: string; author?: string; subject?: string };
@@ -81,6 +83,7 @@ if (port) {
         graphics: new Map(req.graphics),
         rotationCorrectionDeg: req.rotationCorrectionDeg,
         mode: req.mode,
+        quality: req.quality,
         deterministic: req.deterministic,
         text: req.text,
         info: req.info,

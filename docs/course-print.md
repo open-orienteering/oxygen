@@ -737,6 +737,33 @@ stays isomorphic (§1; a test reads the module's imports). Images are
 DeviceRGB in both modes: CMYK conversion of images belongs to the
 offset profile (05 §5.7, §2).
 
+**Export quality (M2, user 2026-12-12 and 2026-12-15).** Every export has
+a quality: `draft`, `high` (the default) or `original`, the `quality=`
+query of `maps.pdf` and `print-job` (another value: 400 `quality must be
+draft, high or original`), carried in the job (§8.5, version 12).
+- **PNG.** `printGraphicBoxes(sheets, sizes, quality)` gives each PNG one
+  pixel box for the whole export: per placement the pixels its placed
+  size needs at the cap (Draft 300, High 600 dpi; `(mm / crop) / 25.4 ×
+  dpi` on each axis, a page object at its size, a course image at its map
+  size × `frame.width / window.width`), the largest need over every image
+  object of every printed sheet as one uniform scale `k` of the stored
+  size. `k ≥ 1`, `original`, or a size not known (`widthPx` NULL): no box,
+  the stored bytes. Otherwise `round(stored × k)`, never larger than
+  stored, aspect kept. One box per graphic, so a PNG placed at two sizes
+  is still one image XObject. The server resamples with `printPng`
+  (§8.5 `print.png`); `maps.pdf` embeds what `print.png` serves for the
+  box. Placements counted are a superset of what is drawn (an attached
+  image whose control is not drawn still counts): that can only keep a
+  box nearer the stored size.
+- **SVG.** Rasterised at the quality's density (`svgRasterDpi`: Draft 300,
+  High and Original 600, user Q4), at most 4096 px, per page as before.
+- The upload cap (4096 px on the longer side) stays (Q4).
+- Equal input gives equal resampled bytes on one libvips build only
+  (§3.2): resampled pages are compared within one run, never against a
+  stored digest. Pages without images, and images under the cap, keep
+  their bytes. Existing events' exports change where a PNG is placed
+  above 600 dpi (user Q11: accepted; compared as rasters).
+
 ### 6.4 Description sheets
 
 Control descriptions printed on their own, many to a sheet, to cut apart
@@ -1184,10 +1211,17 @@ interface PrintJob {
   ordinary entries of `sheet.objects`, in the place the draw order gives
   them, so a host of the current version draws them, and a job for an
   event without `page_objects` rows is the job it was.
-- **No pixel box in the job**: an SVG's box depends on the composed page
-  (the placed rectangle, `scaleRatio` for a map-layer image, the crop;
-  §6.3), so the host composes with the shared `svgRasterBox` and asks
-  `print.png` for that box while composing.
+- **A PNG's pixel box is in the job, an SVG's is not** (M2): an SVG's
+  box depends on the composed page (the placed rectangle, `scaleRatio`
+  for a map-layer image, the crop; §6.3), so the host composes with the
+  shared `svgRasterBox` at the job's density and asks `print.png` for
+  that box while composing. A PNG has one box for the whole export
+  (`graphics[].box`, "Export quality" in §6.3), decided by the server
+  when it builds the job, so the box-learning sub-jobs, the offline store
+  and the device all ask the same `print.png?w=&h=`.
+- **Version 12** (M2): the job carries `quality` (`draft`, `high`,
+  `original`) and `graphics[].box`; a host at 11 refuses it, and a job
+  stored offline at 11 is `notStored`.
 - **Fonts are not in the job**: the host supplies the three bundled
   faces (`packages/shared/fonts/`) in the order regular, narrow, bold —
   `render/fonts.ts`'s `FACES`, the order `bundledPrintFonts` and
@@ -1209,7 +1243,7 @@ interface PrintJob {
 | Graphic | `w`, `h` | Body |
 |---|---|---|
 | SVG | required, integers 1–4096 (`SVG_RASTER_MAX_PX`), else 400 | `rasteriseSvgGraphic(data, w, h, crop)` — resvg at that exact box, the bundled faces only (§6.3) — run in a print worker under `printGate` (§8.2: print CPU stays off the event loop; the request may wait behind a running print, as `maps.pdf` does) |
-| PNG | ignored | the stored bytes |
+| PNG | absent: the stored bytes. Given (M2): integers 1–4096, else 400 `w and h must be integers 1–4096 for a resampled PNG`; a box smaller than the stored size on either side is `printPng` — sharp, Lanczos, exactly w × h, alpha kept, no metadata — under `printGate`; a box at least the stored size is the stored bytes | as stated |
 | SVG resvg cannot read, a worker that dies, the 10 min timeout | — | 400 `{ error }` with the message (`maps.pdf`'s convention, §8.1) |
 
 Optional `crop=x,y,w,h` (2026-11-19, §6.3): the window of an SVG to
@@ -1497,8 +1531,12 @@ device cannot compose). In order:
    own layout stores what its layout draws (§8.5 "Graphics", K4b; no
    change in the store), and a shared page object's image is among them
    too (K5a, K5b: it is an entry of the sheet's objects, so the store
-   needed no change for it either). A PNG's `print.png` (no box) once per graphic. An SVG's
-   box depends on the composed page (§8.5 "No pixel box in the job"), so
+   needed no change for it either). A PNG's `print.png` once per graphic
+   and box its jobs ask (M2: the job's `graphics[].box`, so the event's
+   quality only, user 2026-12-15 Q9; without a box, as stored); the
+   box-learning chunks never put two jobs that box one PNG differently
+   together. An SVG's
+   box depends on the composed page (§8.5 "A PNG's pixel box is in the job, an SVG's is not"), so
    the boxes are **learned by composing once**: the distinct sheets that
    draw an SVG graphic (a sheet without its `copies`, the same sheet
    under several queries once) are composed in jobs of at most
@@ -2267,7 +2305,7 @@ pass grew the content streams to 24 MB a page and is not a path.
 **Decided direction (user 2026-12-12:** "I want to be able to export with
 really high res/quality, but there needs to be some limit"**).**
 
-1. **A resolution cap per image.** An image is resampled down when its
+1. **A resolution cap per image** (**done, M2a**; §6.3 "Export quality"). An image is resampled down when its
    effective resolution on paper (its pixels over its placed size,
    crop counted) exceeds the export's cap. Export setting **Draft** (300
    dpi), **High** (600 dpi, the default), **Original** (no resampling).
@@ -2335,8 +2373,26 @@ really high res/quality, but there needs to be some limit"**).**
   has its own export buttons; there is no export dialog to put a
   setting or a size in yet.
 
-**Open questions for the user** (each row that needs one asks before it
-starts; answers go here and into `decisions/slice-m.md`):
+**Answers (user 2026-12-15, cards in the slice M thread):** 1 JPEG 90 at
+High, 82 at Draft, 4:4:4 at High; Original lossless for every image. 2
+encode both and keep JPEG only when under half the lossless size; under
+0.25 megapixel always lossless. 3 alpha kept exactly (JPEG colour with a
+lossless `/SMask`). 4 Draft / High also set the SVG density; the 4096 px
+upload cap stays. 5 Flatten is one option per export, off by default, for
+pages with blend or opacity over an image larger than a quarter of the
+page. 7 a flattened page may be DeviceRGB in a `cmyk` export. 8 the
+setting is stored per event and every export point uses it (Export ▾,
+the Courses page, kiosk, venue box). 9 the offline store keeps the
+event's quality only. 10 a rough estimate, a warning above 30 MB that
+offers Draft and Flatten. 11 accepted: such pages are compared as
+rasters. Open: 6 (where flattening runs; the user asked why a venue box
+could not: it runs the server's code, so "server" includes it). Raised by
+M2 and open: Layout mode offline reads a PNG's unboxed `print.png`, which
+a store of one quality no longer holds (recommended: the canvas takes any
+stored `print.png` of the graphic).
+
+**Open questions for the user** (as put before the answers above; each
+row that needs one asks before it starts):
 
 1. **JPEG quality.** Which quality at High and at Draft (proposal: 90
    and 82, 4:4:4 chroma at High)? Is Original lossless for every image,
