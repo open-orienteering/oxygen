@@ -919,7 +919,8 @@ describe("checkout → write → checkin lifecycle", () => {
     // The event's overprint sizes are cloud-owned too (K13, course-layout.md §10).
     await dbB.event.update({
       where: { id: eventB.id },
-      data: { organizerName: "Grattis!", zeroTime: 999999, overprint: { circle: 1.3 } },
+      // The export quality likewise (M2b, course-print.md §6.3).
+      data: { organizerName: "Grattis!", zeroTime: 999999, overprint: { circle: 1.3 }, printQuality: "draft" },
     });
 
     const refreshed = await refreshCloudOwnedSettings(
@@ -931,10 +932,11 @@ describe("checkout → write → checkin lifecycle", () => {
 
     const after = await ctx.db.event.findUniqueOrThrow({
       where: { id: localEvent.id },
-      select: { organizerName: true, zeroTime: true, overprint: true },
+      select: { organizerName: true, zeroTime: true, overprint: true, printQuality: true },
     });
     expect(after.organizerName).toBe("Grattis!");
     expect(after.overprint).toEqual({ circle: 1.3 });
+    expect(after.printQuality).toBe("draft");
     // The closure field did NOT follow.
     expect(after.zeroTime).toBe(localEvent.zeroTime);
 

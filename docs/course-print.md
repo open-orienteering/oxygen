@@ -738,9 +738,23 @@ DeviceRGB in both modes: CMYK conversion of images belongs to the
 offset profile (05 §5.7, §2).
 
 **Export quality (M2, user 2026-12-12 and 2026-12-15).** Every export has
-a quality: `draft`, `high` (the default) or `original`, the `quality=`
-query of `maps.pdf` and `print-job` (another value: 400 `quality must be
-draft, high or original`), carried in the job (§8.5, version 12).
+a quality: `draft`, `high` or `original`, the `quality=` query of
+`maps.pdf` and `print-job` (another value: 400 `quality must be draft,
+high or original`), carried in the job (§8.5, version 12). Without the
+query an export prints at the event's stored quality (M2b, user Q8):
+`events.print_quality` (`TEXT NOT NULL DEFAULT 'high'`, a CHECK on the
+three values), read by `course.getPrintQuality` (courses view, as the
+exports) and written by `course.setPrintQuality { quality }` (courses
+edit). Every export point that builds a job without the query (Export ▾,
+the Courses page, a venue box, the offline store, user Q9; the kiosk
+renders no export today, and one that comes would build its job the same
+way) therefore prints at
+it (the offline store at its next refresh, as for any other change); a
+query wins. The column is the cloud's: `course.setPrintQuality` is
+cloud-owned (`CLOUD_OWNED_MUTATIONS`, `EVENT_ROW_WRITERS`), forwarded from
+a venue box, which then refreshes its event row (`SETTINGS_REFRESH_PATHS`,
+`system/offline-architecture.md` "The event row during a lease"). The web has no control
+for it yet (M5).
 - **PNG.** `printGraphicBoxes(sheets, sizes, quality)` gives each PNG one
   pixel box for the whole export: per placement the pixels its placed
   size needs at the cap (Draft 300, High 600 dpi; `(mm / crop) / 25.4 ×
@@ -1745,6 +1759,7 @@ back to the box's `maps.pdf`.
 | `packages/api/src/__tests__/integration/course-map-layout.test.ts` "moved numbers of the all-controls map" (K12), `setter-maps.test.ts` "moved numbers (K12, §8)…" | §5.1 `viewOptions.labelOffsets` through the print job: the entries of the drawn sites by site id, no key without one (the job is then the one from before, compared as JSON), a course sheet never; `maps.pdf?setter=1` draws something else once a number is moved (every stream but the metadata, hashed) |
 | `packages/shared/src/print/__tests__/print-job.test.ts` "reads the document once per hash and refuses another job version" (K12 part), `packages/web/src/print/__tests__/client.test.ts` "composes the version the shared pipeline writes" | §8.5 "Moved numbers and the version": the version is 12 on both sides (M2) and a version-11 and version-10 job are refused |
 | `packages/shared/src/print/__tests__/raster-box.test.ts`, `packages/api/src/__tests__/course-map-graphics.test.ts` "printPng", integration `print-job.test.ts` "export quality", `print-device.test.ts` "every export quality", web `offline-prepare.test.ts` M2, `e2e/course-maps.spec.ts` (M2) | §6.3 "Export quality": the box from one placement, Draft half of High, under the cap / Original / unknown size none, the crop counted, the largest of two sizes over printed sheets only, a course image × `frame.width / window.width`; `parsePrintQuality`; `printPng` exact size and alpha, the stored bytes at no box or one at least the size, equal bytes twice; the job's quality and box at each quality, `maps.pdf` equal to the job composed over HTTP at each quality with Draft < High < Original in size, `print.png` resampling, a failed resample left out (`IMAGE_MISSING`) on both sides alike, the `quality` 400 on both routes; the device's PDF the server's at each quality; offline a boxed PNG stored at its box and as stored, two boxes or two qualities never in one learning chunk; E2E a 1200 × 600 PNG at 1200 dpi asked as `print.png?w=600&h=300`, embedded 600 × 300 and 1200 × 600 under `quality=original` |
+| integration `print-job.test.ts` "the event's stored quality", "the column refuses", "the write takes courses.edit", `lease.test.ts` "refreshes cloud-owned settings"; `event-settings-ownership.test.ts`, `map-refresh.test.ts` (M2b) | §6.3 "Export quality" (M2b): High by default, a viewer reads it and is refused the write, a kiosk key neither, a box's refresh copies it, `course.setPrintQuality` read back by `course.getPrintQuality`, a job and `maps.pdf` without the query at the stored quality (`maps.pdf` equal to an explicit Draft), a query wins, an unknown value refused by the input and by the column's CHECK; the writer cloud-owned and forwarded |
 | `packages/shared/src/print/__tests__/print-job.test.ts` (G15, G14) | `renderPrintJob` equals `renderCoursePages` for the same inputs (copies, a PNG and an SVG; the PNG fetched once without a box — at the job's box when it has one, M2 —, the SVG once per box by id, at the Draft density under Draft; a cropped SVG asked with its window); a JSON round trip gives equal bytes; an unfetchable graphic gives `SVG_RASTER` / `IMAGE_MISSING` and a PDF; the document read once per hash; version 1 refused; with a patch (G14): `renderCoursePages`' bytes over the patched prepared document and not the unpatched ones, a JSON round trip equal, a disabled patch the unpatched bytes, a skipped op a `PATCH_ISSUE` warning and still a PDF |
 | `packages/shared/src/print/__tests__/prepared-document.test.ts` (G13, G14) | §8.2 (G13, G14): the prepared document cache, with and without a patch |
 | `e2e/course-maps.spec.ts` "export a course that has no template yet" (G15, G14 part) | §8.5 (G14, G15): the print job of a course with no template yet |
@@ -2391,7 +2406,7 @@ upload cap stays. 5 Flatten is one option per export, off by default, for
 pages with blend or opacity over an image larger than a quarter of the
 page. 7 a flattened page may be DeviceRGB in a `cmyk` export. 8 the
 setting is stored per event and every export point uses it (Export ▾,
-the Courses page, kiosk, venue box). 9 the offline store keeps the
+the Courses page, kiosk, venue box; **done, M2b**, §6.3). 9 the offline store keeps the
 event's quality only. 10 a rough estimate, a warning above 30 MB that
 offers Draft and Flatten. 11 accepted: such pages are compared as
 rasters. Open: 6 (where flattening runs; the user asked why a venue box

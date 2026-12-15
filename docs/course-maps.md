@@ -758,7 +758,7 @@ GET /api/maps/:nameId/maps.pdf
     ?variants=3:AB,BA    (those variants of one root, F8)
     ?allVariations=3     (the root's all-variations page, F8)
     &copies=runners[&spare=n]   (each page once per runner it is for, F8)
-    &quality=draft|high|original   (M2: PNGs resampled to 300 / 600 dpi on paper, SVG at 300 / 600 dpi; default high)
+    &quality=draft|high|original   (M2: PNGs resampled to 300 / 600 dpi on paper, SVG at 300 / 600 dpi; default the event's stored quality, `course.setPrintQuality`, High until set, M2b)
 
 GET /api/maps/:nameId/print-job?<the maps.pdf query>   (the job maps.pdf composes, JSON; G15; version 2 carries the event's patch, G14; version 12 the quality and each resampled PNG's box, M2)
 GET /api/maps/:nameId/graphics/:id

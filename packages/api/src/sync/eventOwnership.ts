@@ -80,6 +80,7 @@ export const EVENT_ROW_WRITERS: Readonly<Record<string, "venue" | "cloud">> = {
   "event.setTestEvent": "cloud",
   "course.setOverprintCuts": "cloud",
   "course.setOverprint": "cloud",
+  "course.setPrintQuality": "cloud",
 };
 
 /** `row` reduced to the venue-owned columns the box pushes back. */
