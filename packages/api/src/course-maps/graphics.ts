@@ -219,6 +219,81 @@ export async function printPng(data: Uint8Array, box: readonly [number, number] 
   return new Uint8Array(out.buffer, out.byteOffset, out.byteLength);
 }
 
+/** JPEG quality per export quality (M3, the user's answer 1); Original is always lossless. */
+export const PRINT_JPEG_QUALITY = { draft: 82, high: 90 } as const;
+/** Under this many pixels (after the box) an image is always lossless (answer 2). */
+export const PRINT_JPEG_MIN_PIXELS = 250_000;
+/** JPEG (with its alpha) is kept only under this share of the lossless size (answer 2). */
+export const PRINT_JPEG_MAX_RATIO = 0.5;
+
+export type PrintImage = { mime: "image/png" | "image/jpeg"; data: Uint8Array; alpha?: Uint8Array };
+
+/** Whether the JPEG and its alpha beat the lossless size by the rule (answer 2). */
+export function keepJpeg(sizes: { jpeg: number; alpha: number; lossless: number }): boolean {
+  return sizes.jpeg + sizes.alpha < PRINT_JPEG_MAX_RATIO * sizes.lossless;
+}
+
+const buf = (b: Buffer) => new Uint8Array(b.buffer, b.byteOffset, b.byteLength);
+
+/** A PNG's samples as sRGB: RGB, and its alpha when it has one with a value under 255. */
+async function samplesOf(png: Uint8Array): Promise<{ width: number; height: number; rgb: Buffer; alpha: Buffer | null }> {
+  const sharp = (await import("sharp")).default;
+  const { data: raw, info } = await sharp(png, { limitInputPixels: GRAPHIC_MAX_INPUT_PIXELS }).toColourspace("srgb").raw().toBuffer({ resolveWithObject: true });
+  const n = info.channels, px = info.width * info.height;
+  const rgb = Buffer.alloc(px * 3);
+  const alpha = n === 4 || n === 2 ? Buffer.alloc(px) : null;
+  let opaque = true;
+  for (let i = 0, p = 0; p < px; p++, i += n) {
+    rgb[p * 3] = raw[i];
+    rgb[p * 3 + 1] = raw[i + (n >= 3 ? 1 : 0)];
+    rgb[p * 3 + 2] = raw[i + (n >= 3 ? 2 : 0)];
+    if (alpha) { alpha[p] = raw[i + n - 1]; if (alpha[p] < 255) opaque = false; }
+  }
+  return { width: info.width, height: info.height, rgb, alpha: alpha && !opaque ? alpha : null };
+}
+
+/** An alpha plane as an 8-bit grey PNG. */
+async function greyPng(alpha: Buffer, width: number, height: number): Promise<Uint8Array> {
+  const sharp = (await import("sharp")).default;
+  const out = await sharp(alpha, { raw: { width, height, channels: 1 } })
+    .toColourspace("b-w")
+    .png({ compressionLevel: 9, adaptiveFiltering: false, palette: false })
+    .toBuffer();
+  return buf(out);
+}
+
+/**
+ * The bytes a print embeds for a stored PNG (M3, `docs/course-print.md` §6.3 "Encoding by content"):
+ * `printPng` at the box, then, at Draft or High, JPEG (quality 82 / 90, 4:2:0 / 4:4:4, baseline, sRGB,
+ * colour of semi-transparent pixels kept) with its alpha as a lossless grey PNG when the image has at
+ * least `PRINT_JPEG_MIN_PIXELS` and the JPEG plus alpha is under half the lossless size (the deflated
+ * RGB and alpha samples, what the PDF would carry). Otherwise the lossless PNG. Original or no quality:
+ * `printPng` alone. Equal input, equal bytes on one libvips build.
+ */
+export async function printImage(data: Uint8Array, box: readonly [number, number] | undefined, quality: "draft" | "high" | "original" | undefined): Promise<PrintImage> {
+  const png = await printPng(data, box);
+  if (quality !== "draft" && quality !== "high") return { mime: "image/png", data: png };
+  const sharp = (await import("sharp")).default;
+  const px = await samplesOf(png);
+  if (px.width * px.height < PRINT_JPEG_MIN_PIXELS) return { mime: "image/png", data: png };
+  const { deflate } = await import("node:zlib");
+  const { promisify } = await import("node:util");
+  const z = promisify(deflate);
+  const lossless = (await z(px.rgb)).length + (px.alpha ? (await z(px.alpha)).length : 0);
+  const jpeg = await sharp(px.rgb, { raw: { width: px.width, height: px.height, channels: 3 } })
+    .jpeg({ quality: PRINT_JPEG_QUALITY[quality], chromaSubsampling: quality === "high" ? "4:4:4" : "4:2:0", progressive: false, mozjpeg: false, optimiseCoding: true })
+    .toBuffer();
+  const alpha = px.alpha ? await greyPng(px.alpha, px.width, px.height) : undefined;
+  if (!keepJpeg({ jpeg: jpeg.length, alpha: alpha?.length ?? 0, lossless })) return { mime: "image/png", data: png };
+  return { mime: "image/jpeg", data: buf(jpeg), ...(alpha ? { alpha } : {}) };
+}
+
+/** `print.png?alpha=1` (M3): the alpha of the PNG at the box as a grey PNG, or null when opaque. */
+export async function printAlpha(data: Uint8Array, box: readonly [number, number] | undefined): Promise<Uint8Array | null> {
+  const px = await samplesOf(await printPng(data, box));
+  return px.alpha ? greyPng(px.alpha, px.width, px.height) : null;
+}
+
 /** A PNG's `print.png` box (M2): absent when neither w nor h is given, else both as for an SVG, or the 400 message. */
 export function parsePngBox(w: string | undefined, h: string | undefined): [number, number] | undefined | string {
   if (w === undefined && h === undefined) return undefined;

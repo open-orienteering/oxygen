@@ -9,6 +9,9 @@ import {
   validateGraphicUpload,
   MAX_GRAPHIC_UPLOAD_BYTES,
   parseRasterBox,
+  keepJpeg,
+  printAlpha,
+  printImage,
   printPng,
   sheetGraphicIds,
 } from "../course-maps/graphics.js";
@@ -372,5 +375,81 @@ describe("printPng (M2, docs/course-print.md §6.3, §8.5)", () => {
     expect(await printPng(data, [120, 60])).toBe(data);
     expect(await printPng(data, [200, 100])).toBe(data);
     expect(Buffer.from(await printPng(data, [30, 15])).equals(Buffer.from(await printPng(data, [30, 15])))).toBe(true);
+  });
+});
+
+describe("printImage / printAlpha (M3, docs/course-print.md §6.3 \"Encoding by content\")", () => {
+  // A seeded photo-like image: smooth gradients plus noise, as a painted artwork.
+  const photo = async (w: number, h: number, alpha?: (x: number, y: number) => number) => {
+    const px = Buffer.alloc(w * h * 4);
+    let seed = 7;
+    const rnd = () => ((seed = (seed * 1103515245 + 12345) >>> 0) >>> 16) & 31;
+    for (let y = 0; y < h; y++) for (let x = 0; x < w; x++) {
+      const i = (y * w + x) * 4;
+      px[i] = (x * 255) / w + rnd(); px[i + 1] = (y * 255) / h + rnd(); px[i + 2] = 128 + rnd() * 2;
+      px[i + 3] = alpha ? alpha(x, y) : 255;
+    }
+    return new Uint8Array(await sharp(px, { raw: { width: w, height: h, channels: 4 } }).png().toBuffer());
+  };
+  const flat = async (w: number, h: number, a = 1) =>
+    new Uint8Array(await sharp({ create: { width: w, height: h, channels: 4, background: { r: 0, g: 90, b: 200, alpha: a } } }).png().toBuffer());
+
+  it("keepJpeg: JPEG + alpha under half the lossless size", () => {
+    expect(keepJpeg({ jpeg: 40, alpha: 9, lossless: 100 })).toBe(true);
+    expect(keepJpeg({ jpeg: 40, alpha: 10, lossless: 100 })).toBe(false);
+  });
+
+  it("a photo at Draft and High is a baseline sRGB JPEG, Draft smaller; Original is printPng's PNG", async () => {
+    const data = await photo(700, 500);
+    const high = await printImage(data, undefined, "high");
+    const draft = await printImage(data, undefined, "draft");
+    expect(high.mime).toBe("image/jpeg");
+    expect(draft.mime).toBe("image/jpeg");
+    expect(high.alpha).toBeUndefined();
+    expect(draft.data.length).toBeLessThan(high.data.length);
+    const meta = await sharp(high.data).metadata();
+    expect([meta.width, meta.height, meta.channels, meta.isProgressive, meta.chromaSubsampling]).toEqual([700, 500, 3, false, "4:4:4"]);
+    expect((await sharp(draft.data).metadata()).chromaSubsampling).toBe("4:2:0");
+    expect(await printImage(data, undefined, "original")).toEqual({ mime: "image/png", data });
+    expect(await printImage(data, undefined, undefined)).toEqual({ mime: "image/png", data });
+  });
+
+  it("a flat logo, flat transparent door art, and an image under 0.25 MP stay lossless PNG", async () => {
+    for (const data of [await flat(700, 500), await flat(700, 500, 0.4), await photo(400, 400)]) {
+      const out = await printImage(data, undefined, "high");
+      expect(out.mime).toBe("image/png");
+      expect(out.data).toBe(data);
+    }
+  });
+
+  it("the box is applied first: a big photo boxed under 0.25 MP is lossless", async () => {
+    const out = await printImage(await photo(1000, 600), [500, 300], "high");
+    expect(out.mime).toBe("image/png");
+    expect((await sharp(out.data).metadata()).width).toBe(500);
+  });
+
+  it("a photo with alpha: JPEG plus an exact grey alpha (printAlpha's bytes); a half-transparent pixel's colour is not darkened", async () => {
+    const data = await photo(700, 500, (x) => (x < 100 ? 128 : x < 120 ? 0 : 255));
+    const out = await printImage(data, [600, 428], "high");
+    expect(out.mime).toBe("image/jpeg");
+    expect(out.alpha).toBeDefined();
+    expect(Buffer.from(out.alpha!).equals(Buffer.from((await printAlpha(data, [600, 428]))!))).toBe(true);
+    // An 8-bit grey PNG (colour type 0), as the PDF writer takes it.
+    expect([out.alpha![24], out.alpha![25], out.alpha![28]]).toEqual([8, 0, 0]);
+    const a = await sharp(out.alpha!).toColourspace("b-w").raw().toBuffer({ resolveWithObject: true });
+    expect(a.info.channels).toBe(1);
+    const ref = await sharp(await printPng(data, [600, 428])).raw().toBuffer({ resolveWithObject: true });
+    for (let p = 0; p < 600 * 428; p += 997) expect(a.data[p]).toBe(ref.data[p * 4 + 3]);
+    // Colour at a 50 % pixel stays near the image's own colour (not flattened onto black).
+    const rgb = await sharp(out.data).raw().toBuffer();
+    expect(Math.abs(rgb[2 * 3 + 2] - ref.data[2 * 4 + 2])).toBeLessThan(24);
+    expect(rgb[2 * 3 + 2]).toBeGreaterThan(100);
+  });
+
+  it("printAlpha: null when opaque; equal bytes twice from printImage", async () => {
+    const data = await photo(700, 500);
+    expect(await printAlpha(data, undefined)).toBeNull();
+    const a = await printImage(data, undefined, "high"), b = await printImage(data, undefined, "high");
+    expect(Buffer.from(a.data).equals(Buffer.from(b.data))).toBe(true);
   });
 });
