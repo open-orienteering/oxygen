@@ -14,6 +14,7 @@ import { liberation } from "../../render/__tests__/fonts.js";
 import { type Pass, makePath } from "../../render/pass-stream.js";
 import { pageScene } from "../__fixtures__/pages.js";
 import { encodeRgbaPng, luckaPng } from "../__fixtures__/png.js";
+import { JPEG_4X2 } from "../__fixtures__/jpeg.js";
 import { composePage, writePage } from "../compose.js";
 import type { ColourMode } from "../colour.js";
 import type { PageInput } from "../page.js";
@@ -47,8 +48,6 @@ async function build(inputs: PageInput[], mode: ColourMode = "cmyk"): Promise<Ui
   return w.save();
 }
 
-/** A 4 × 2 baseline JPEG (PIL, quality 90). */
-const JPEG_4X2 = Uint8Array.from(atob("/9j/4AAQSkZJRgABAQAAAQABAAD/2wBDAAMCAgMCAgMDAwMEAwMEBQgFBQQEBQoHBwYIDAoMDAsKCwsNDhIQDQ4RDgsLEBYQERMUFRUVDA8XGBYUGBIUFRT/2wBDAQMEBAUEBQkFBQkUDQsNFBQUFBQUFBQUFBQUFBQUFBQUFBQUFBQUFBQUFBQUFBQUFBQUFBQUFBQUFBQUFBQUFBT/wAARCAACAAQDASIAAhEBAxEB/8QAHwAAAQUBAQEBAQEAAAAAAAAAAAECAwQFBgcICQoL/8QAtRAAAgEDAwIEAwUFBAQAAAF9AQIDAAQRBRIhMUEGE1FhByJxFDKBkaEII0KxwRVS0fAkM2JyggkKFhcYGRolJicoKSo0NTY3ODk6Q0RFRkdISUpTVFVWV1hZWmNkZWZnaGlqc3R1dnd4eXqDhIWGh4iJipKTlJWWl5iZmqKjpKWmp6ipqrKztLW2t7i5usLDxMXGx8jJytLT1NXW19jZ2uHi4+Tl5ufo6erx8vP09fb3+Pn6/8QAHwEAAwEBAQEBAQEBAQAAAAAAAAECAwQFBgcICQoL/8QAtREAAgECBAQDBAcFBAQAAQJ3AAECAxEEBSExBhJBUQdhcRMiMoEIFEKRobHBCSMzUvAVYnLRChYkNOEl8RcYGRomJygpKjU2Nzg5OkNERUZHSElKU1RVVldYWVpjZGVmZ2hpanN0dXZ3eHl6goOEhYaHiImKkpOUlZaXmJmaoqOkpaanqKmqsrO0tba3uLm6wsPExcbHyMnK0tPU1dbX2Nna4uPk5ebn6Onq8vP09fb3+Pn6/9oADAMBAAIRAxEAPwCt8PfB2gf8Iva/8STTf/ASP0HtRRRX9H4r+PP1Z+x5B/yKsN/gj+SP/9k="), (c) => c.charCodeAt(0));
 
 const lookup = <T extends PDFObject>(doc: PDFDocument, o: PDFObject | undefined): T => (o instanceof PDFRef ? doc.context.lookup(o) : o) as T;
 

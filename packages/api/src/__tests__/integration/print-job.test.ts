@@ -17,6 +17,7 @@ import { afterAll, beforeAll, describe, expect, it } from "vitest";
 import { SYSTEM_GROUP_IDS, defaultMapAppearance } from "@oxygen/shared";
 import { type PrintJob, printFontsFromFaces, renderPrintJob, svgRasterBox, windowParam } from "@oxygen/shared/print";
 import { buildPrintJob, registerCourseMapRoutes, MAX_COMPOSED_PAGES } from "../../course-maps/routes.js";
+import { printAlpha, printImage } from "../../course-maps/graphics.js";
 import { rasteriseSvgGraphic } from "../../course-maps/pdf-page.js";
 import { renderCoursePagesInWorker } from "../../course-maps/print-worker-host.js";
 import { registerMapDocumentRoutes, resetDocumentAccessCache } from "../../map-store/routes.js";
@@ -72,10 +73,17 @@ async function composeOverHttp(nameId: string, job: PrintJob) {
         expect(res.statusCode).toBe(200);
         return new Uint8Array(res.rawPayload);
       },
-      graphic: async (id, box, window) => {
-        const url = `/api/maps/${nameId}/graphics/${id}/print.png${box ? `?w=${box[0]}&h=${box[1]}${window ? `&crop=${windowParam(window)}` : ""}` : ""}`;
+      graphic: async (id, box, window, ask) => {
+        const params = [
+          ...(box ? [`w=${box[0]}`, `h=${box[1]}`, ...(window ? [`crop=${windowParam(window)}`] : [])] : []),
+          ...(ask && "quality" in ask ? [`quality=${ask.quality}`] : []),
+          ...(ask && "alpha" in ask ? ["alpha=1"] : []),
+        ];
+        const url = `/api/maps/${nameId}/graphics/${id}/print.png${params.length ? `?${params.join("&")}` : ""}`;
         fetched.push(url);
         const res = await get(url);
+        // M3: an opaque JPEG's alpha is a 204 (empty bytes = opaque).
+        if (res.statusCode === 204) return new Uint8Array(0);
         if (res.statusCode !== 200) throw new Error(`print.png ${res.statusCode}`);
         return new Uint8Array(res.rawPayload);
       },
@@ -176,7 +184,7 @@ describe("GET /api/maps/:nameId/print-job (§8.5)", () => {
     expect(res.headers["cache-control"]).toBe("no-store");
     const job = res.json() as PrintJob;
     const pin = await vec.db.mapFile.findFirstOrThrow({ where: { eventId: vec.eventId } });
-    expect(job.version).toBe(12);
+    expect(job.version).toBe(13);
     expect(job.quality).toBe("high");
     expect(job.document).toEqual({ hash: pin.documentHash, rotationCorrectionDeg: pin.rotationCorrection ?? 0, patch: null });
     expect(job.mode).toBe("cmyk");
@@ -213,7 +221,7 @@ describe("GET /api/maps/:nameId/print-job (§8.5)", () => {
     expect(out.warnings.filter((w) => w.includes("SVG_RASTER"))).toEqual([]);
     const [w, h] = svgRasterBox(20, 10);
     expect(fetched).toContain(`/api/maps/${vec.nameId}/graphics/${svgId}/print.png?w=${w}&h=${h}`);
-    expect(fetched).toContain(`/api/maps/${vec.nameId}/graphics/${pngId}/print.png`);
+    expect(fetched).toContain(`/api/maps/${vec.nameId}/graphics/${pngId}/print.png?quality=high`);
     // The course object's SVG is cropped: asked over its crop's window (§6.3).
     expect(fetched.some((u) => u.startsWith(`/api/maps/${vec.nameId}/graphics/${objectSvgId}/print.png?w=`) && u.endsWith("&crop=0.25,0,0.5,1"))).toBe(true);
   }, 120_000);
@@ -449,7 +457,9 @@ describe("export quality (M2, §6.3, §8.5)", () => {
       const { out, fetched } = await composeOverHttp(vec.nameId, job);
       expect(Buffer.from(out.bytes).equals(pdf.rawPayload), quality).toBe(true);
       const box = job.graphics.find((g) => g.id === pngId)?.box;
-      expect(fetched).toContain(`/api/maps/${vec.nameId}/graphics/${pngId}/print.png${box ? `?w=${box[0]}&h=${box[1]}` : ""}`);
+      const q = quality === "original" ? "" : `quality=${quality}`;
+      const params = [...(box ? [`w=${box[0]}`, `h=${box[1]}`] : []), ...(q ? [q] : [])];
+      expect(fetched).toContain(`/api/maps/${vec.nameId}/graphics/${pngId}/print.png${params.length ? `?${params.join("&")}` : ""}`);
       sizes.push(pdf.rawPayload.length);
     }
     // Draft < High < Original for this page.
@@ -542,4 +552,85 @@ describe("export quality (M2, §6.3, §8.5)", () => {
       expect(res.json().error).toBe("quality must be draft, high or original");
     }
   });
+});
+
+describe("encoding by content: print.png's quality and alpha (M3, §6.3, §8.5)", () => {
+  // A seeded painted artwork, 800 × 500, half-transparent on its left edge.
+  let stored: { data: Uint8Array; widthPx: number | null; heightPx: number | null };
+  let photo: Uint8Array;
+  beforeAll(async () => {
+    const row = await vec.db.graphic.findUniqueOrThrow({ where: { id: BigInt(pngId) } });
+    stored = { data: row.data, widthPx: row.widthPx, heightPx: row.heightPx };
+    const w = 800, h = 500, px = Buffer.alloc(w * h * 4);
+    let seed = 5;
+    const rnd = () => ((seed = (seed * 1103515245 + 12345) >>> 0) >>> 16) & 31;
+    for (let y = 0; y < h; y++) for (let x = 0; x < w; x++) {
+      const i = (y * w + x) * 4;
+      px[i] = (x * 255) / w + rnd(); px[i + 1] = (y * 255) / h + rnd(); px[i + 2] = 90 + rnd() * 3; px[i + 3] = x < 80 ? 128 : 255;
+    }
+    photo = new Uint8Array(await sharp(px, { raw: { width: w, height: h, channels: 4 } }).png().toBuffer());
+    await vec.db.graphic.update({ where: { id: BigInt(pngId) }, data: { data: Buffer.from(photo), sizeBytes: photo.length, widthPx: w, heightPx: h } });
+  });
+  afterAll(async () => {
+    await vec.db.graphic.update({ where: { id: BigInt(pngId) }, data: { data: Buffer.from(stored.data), sizeBytes: stored.data.byteLength, widthPx: stored.widthPx, heightPx: stored.heightPx } });
+  });
+  const url = (q: string) => `/api/maps/${vec.nameId}/graphics/${pngId}/print.png${q}`;
+
+  it("quality=high answers printImage's JPEG with its content type, alpha=1 printAlpha's grey PNG; equal bytes twice", async () => {
+    const high = await get(url("?quality=high"));
+    expect(high.statusCode).toBe(200);
+    expect(high.headers["content-type"]).toBe("image/jpeg");
+    expect(high.rawPayload.equals(Buffer.from((await printImage(photo, undefined, "high")).data))).toBe(true);
+    expect((await get(url("?quality=high"))).rawPayload.equals(high.rawPayload)).toBe(true);
+    const alpha = await get(url("?alpha=1"));
+    expect(alpha.statusCode).toBe(200);
+    expect(alpha.headers["content-type"]).toBe("image/png");
+    expect(alpha.rawPayload.equals(Buffer.from((await printAlpha(photo, undefined))!))).toBe(true);
+    const draft = await get(url("?quality=draft"));
+    expect(draft.headers["content-type"]).toBe("image/jpeg");
+    expect(draft.rawPayload.length).toBeLessThan(high.rawPayload.length);
+  });
+
+  it("a boxed ask under 0.25 MP is the lossless PNG; quality=original is the M2 answer; an opaque image's alpha is a 204", async () => {
+    const small = await get(url("?w=400&h=250&quality=high"));
+    expect(small.headers["content-type"]).toBe("image/png");
+    const original = await get(url("?quality=original"));
+    expect(original.headers["content-type"]).toBe("image/png");
+    expect(original.rawPayload.equals(Buffer.from(photo))).toBe(true);
+    const opaque = new Uint8Array(await sharp(Buffer.from(photo)).removeAlpha().png().toBuffer());
+    await vec.db.graphic.update({ where: { id: BigInt(pngId) }, data: { data: Buffer.from(opaque), sizeBytes: opaque.length } });
+    try {
+      const res = await get(url("?alpha=1"));
+      expect(res.statusCode).toBe(204);
+      expect(res.rawPayload.length).toBe(0);
+    } finally {
+      await vec.db.graphic.update({ where: { id: BigInt(pngId) }, data: { data: Buffer.from(photo), sizeBytes: photo.length } });
+    }
+  });
+
+  it("the 400s: a bad quality, an alpha other than 1, an alpha on an SVG; an SVG ignores quality", async () => {
+    const bad = await get(url("?quality=ultra"));
+    expect(bad.statusCode).toBe(400);
+    expect(bad.json().error).toBe("quality must be draft, high or original");
+    const a = await get(url("?alpha=yes"));
+    expect(a.statusCode).toBe(400);
+    expect(a.json().error).toBe("alpha must be 1");
+    const svgAlpha = await get(`/api/maps/${vec.nameId}/graphics/${svgId}/print.png?w=20&h=10&alpha=1`);
+    expect(svgAlpha.statusCode).toBe(400);
+    expect(svgAlpha.json().error).toBe("alpha is for a PNG graphic");
+    const svg = await get(`/api/maps/${vec.nameId}/graphics/${svgId}/print.png?w=20&h=10`);
+    const svgQ = await get(`/api/maps/${vec.nameId}/graphics/${svgId}/print.png?w=20&h=10&quality=high`);
+    expect(svgQ.headers["content-type"]).toBe("image/png");
+    expect(svgQ.rawPayload.equals(svg.rawPayload)).toBe(true);
+  });
+
+  it("maps.pdf equals the job composed over HTTP at each quality with the photo in the page", async () => {
+    for (const quality of ["draft", "high", "original"]) {
+      const pdf = await get(pdfUrl(vec.nameId, `?quality=${quality}`));
+      expect(pdf.statusCode, quality).toBe(200);
+      const job = (await get(jobUrl(vec.nameId, `?quality=${quality}`))).json() as PrintJob;
+      const { out } = await composeOverHttp(vec.nameId, job);
+      expect(Buffer.from(out.bytes).equals(pdf.rawPayload), quality).toBe(true);
+    }
+  }, 180_000);
 });

@@ -236,9 +236,9 @@ async function run(nameId: string, opts: PrepareOptions, deps: PrepareDeps): Pro
   const kept = new Set<string>();
   const store: OfflinePrintStore = {
     ...deps.store,
-    putGraphic: async (url, bytes) => {
+    putGraphic: async (url, bytes, contentType) => {
       kept.add(url);
-      await deps.store.putGraphic(url, bytes);
+      await deps.store.putGraphic(url, bytes, contentType);
     },
   };
   const jobs: { query: string; job: PrintJob }[] = [];
@@ -302,19 +302,34 @@ async function run(nameId: string, opts: PrepareOptions, deps: PrepareDeps): Pro
 
     // Each PNG at the box its job asks (M2: the event's quality, Q9), and as stored: Layout mode's canvas reads
     // the unboxed print.png offline (map-rendering.md §5.2) until the user decides how it reads a resampled one.
+    // M3: at Draft and High the prepared image (`&quality=`), and after a JPEG its alpha (`&alpha=1`, empty when opaque).
     const pngs = new Set<string>();
+    const alphaOf = new Map<string, string>();
     for (const { job } of jobs) {
+      const q = job.quality === "draft" || job.quality === "high" ? job.quality : undefined;
       for (const g of job.graphics) {
         if (g.mime !== "image/png") continue;
         pngs.add(graphicUrl(nameId, g.id));
-        if (g.box) pngs.add(graphicUrl(nameId, g.id, g.box));
+        if (q) {
+          const url = graphicUrl(nameId, g.id, g.box, undefined, { quality: q });
+          pngs.add(url);
+          alphaOf.set(url, graphicUrl(nameId, g.id, g.box, undefined, { alpha: true }));
+        } else if (g.box) pngs.add(graphicUrl(nameId, g.id, g.box));
       }
     }
     const learn = boxLearningJobs(jobs.map((j) => j.job), limit);
     total += pngs.size + learn.length;
     for (const url of pngs) {
       const res = await graphicFetch(url);
-      if (res.ok) await store.putGraphic(url, await res.arrayBuffer());
+      if (res.ok) {
+        const type = res.headers.get("content-type") ?? undefined;
+        await store.putGraphic(url, await res.arrayBuffer(), type);
+        const alphaUrl = alphaOf.get(url);
+        if (alphaUrl && type?.startsWith("image/jpeg")) {
+          const a = await graphicFetch(alphaUrl);
+          if (a.ok) await store.putGraphic(alphaUrl, a.status === 204 ? new ArrayBuffer(0) : await a.arrayBuffer());
+        }
+      }
       tick();
     }
     // The compose's print.png requests go through the same accounting (an SVG box that failed is not stored).

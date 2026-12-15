@@ -5,7 +5,7 @@
  *
  *   → init      { faces }                once per worker: the bundled faces, regular, narrow, bold
  *   → compose   { id, job, deterministic? }
- *   ← need      { id, reqId, what: "document", hash } | { id, reqId, what: "graphic", graphicId, box?, window? }
+ *   ← need      { id, reqId, what: "document", hash } | { id, reqId, what: "graphic", graphicId, box?, window?, ask? }  (ask: M3 quality or alpha)
  *   → reply     { reqId, bytes } | { reqId, error }
  *   ← page      { id, index, label, warnings }
  *   ← done      { id, bytes, pageCount, warnings }
@@ -17,7 +17,7 @@
  */
 
 import type { render } from "@oxygen/shared";
-import type { PrintJob } from "@oxygen/shared/print";
+import type { PrintGraphicAsk, PrintJob } from "@oxygen/shared/print";
 
 export interface PrintFace {
   family: render.FontFamily;
@@ -32,7 +32,7 @@ export type PrintWorkerRequest =
 
 export type PrintWorkerNeed =
   | { type: "need"; id: number; reqId: number; what: "document"; hash: string }
-  | { type: "need"; id: number; reqId: number; what: "graphic"; graphicId: number; box?: [number, number]; window?: { x: number; y: number; width: number; height: number } };
+  | { type: "need"; id: number; reqId: number; what: "graphic"; graphicId: number; box?: [number, number]; window?: { x: number; y: number; width: number; height: number }; ask?: PrintGraphicAsk };
 
 export type PrintWorkerResponse =
   | PrintWorkerNeed

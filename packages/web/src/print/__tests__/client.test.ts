@@ -105,7 +105,9 @@ describe("printMapsPdf (§8.6)", () => {
     expect(head).toBe("%PDF-");
     expect(requests[0]).toBe("/api/maps/ev%201/print-job?courses=3");
     expect(requests.filter((r) => r.includes("maps.pdf"))).toEqual([]);
-    expect(requests).toContain("/api/maps/ev%201/graphics/7/print.png");
+    // M3: a PNG asked at the job's quality (the fixture's PNG is a PNG, so no alpha is asked).
+    expect(requests).toContain("/api/maps/ev%201/graphics/7/print.png?quality=high");
+    expect(requests.some((r) => r.includes("alpha=1"))).toBe(false);
     expect(requests.some((r) => /\/graphics\/8\/print\.png\?w=\d+&h=\d+$/.test(r))).toBe(true);
     expect(d.document).toHaveBeenCalledWith(fixturePrintJob().document.hash, "ev 1");
   });
@@ -213,11 +215,11 @@ describe("printMapsPdf offline (§8.6 \"Offline\", G17)", () => {
     return d;
   }
 
-  it("composing to store keeps every print.png the composer asks: the PNG without a box, each SVG at its box", async () => {
+  it("composing to store keeps every print.png the composer asks: the PNG at the job's quality, each SVG at its box", async () => {
     const caches = new MemoryCaches();
     await storeFixture(caches);
     const paths = caches.get("offline-print").paths();
-    expect(paths).toContain(graphicUrl("ev", 7));
+    expect(paths).toContain(graphicUrl("ev", 7, undefined, undefined, { quality: "high" }));
     expect(paths.some((p) => /\/graphics\/8\/print\.png\?w=\d+&h=\d+$/.test(p))).toBe(true);
   });
 

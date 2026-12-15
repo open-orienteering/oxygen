@@ -7,7 +7,7 @@ import { renderGate } from "../map-render-limits.js";
 import { type PinnedPrintSource, pinnedPrintSource } from "./pdf-page.js";
 import { DEFAULT_PRINT_QUALITY, PRINT_JOB_VERSION, type PrintGraphic, type PrintJob, type PrintJobGraphicMime, type PrintQuality, type PrintSheet, parsePrintQuality, printGraphicBoxes } from "@oxygen/shared/print";
 import { printGate, rasteriseSvgInWorker, renderCoursePagesInWorker, resetPrintWorkers } from "./print-worker-host.js";
-import { GRAPHIC_MAX_INPUT_PIXELS, GRAPHIC_THUMB_PX, graphicPixelSize, parsePngBox, parseRasterBox, parseRasterWindow, printPng, sheetGraphicIds, thumbBox, untrustedImageHeaders } from "./graphics.js";
+import { GRAPHIC_MAX_INPUT_PIXELS, GRAPHIC_THUMB_PX, graphicPixelSize, parsePngBox, parseRasterBox, parseRasterWindow, printAlpha, printImage, printPng, sheetGraphicIds, thumbBox, untrustedImageHeaders } from "./graphics.js";
 import { classesByCourse, readCourseObjects, withOutlines } from "../course-objects.js";
 import { inOneSnapshot, loadPageObjects } from "../page-objects.js";
 import { publicControlId } from "../control-id.js";
@@ -454,23 +454,26 @@ export async function buildPrintJob(
 }
 
 /**
- * The graphics `maps.pdf` embeds (M2, course-print.md §8.2): each PNG with a
- * box in the job resampled to it through `printPng`, the bytes `print.png`
- * answers for that box, so a composing device embeds the same; one that
- * cannot be resampled is left out (the writer's `IMAGE_MISSING`, or CRS-010
+ * The graphics `maps.pdf` embeds (M2, M3, course-print.md §8.2): each PNG
+ * through `printImage` at its box and the job's quality, the bytes
+ * `print.png?w=&h=&quality=` (and `&alpha=1` after a JPEG) answers, so a
+ * composing device embeds the same; one that cannot be prepared is left out (the writer's `IMAGE_MISSING`, or CRS-010
  * for a hiding graphic). Callers hold `printGate`.
  */
 export async function printJobGraphics(job: PrintJob, graphics: ReadonlyMap<number, PrintGraphic>, warn: (message: string) => void = () => {}): Promise<Map<number, PrintGraphic>> {
   const out = new Map<number, PrintGraphic>();
   for (const [id, g] of graphics) out.set(id, { mime: g.mime, data: g.data });
+  const quality = job.quality === "draft" || job.quality === "high" ? job.quality : undefined;
   for (const { id, box } of job.graphics) {
     const g = out.get(id);
-    if (!box || !g || g.mime !== "image/png") continue;
+    if (!g || g.mime !== "image/png" || (!box && !quality)) continue;
     try {
-      out.set(id, { mime: g.mime, data: await printPng(g.data, box) });
+      // M3: at Draft and High the prepared image (JPEG with its alpha, or the PNG), as `print.png?quality=` serves it.
+      const prepared = await printImage(g.data, box, quality);
+      out.set(id, { mime: g.mime, data: prepared.data, ...(prepared.alpha ? { alpha: prepared.alpha } : {}) });
     } catch (error) {
       out.delete(id);
-      warn(`graphic ${id} could not be resampled: ${error instanceof Error ? error.message : String(error)}`);
+      warn(`graphic ${id} could not be prepared: ${error instanceof Error ? error.message : String(error)}`);
     }
   }
   return out;
@@ -608,7 +611,7 @@ export function registerCourseMapRoutes(
   // The browser never rasterises SVG (slice G).
   server.get<{
     Params: { nameId: string; id: string };
-    Querystring: { w?: string; h?: string; crop?: string };
+    Querystring: { w?: string; h?: string; crop?: string; quality?: string; alpha?: string };
   }>("/api/maps/:nameId/graphics/:id/print.png", async (req, reply) => {
     const { nameId } = req.params;
     const event = await assertRestAccess(req, reply, { nameId, cap: "courses.view", allowKiosk: true });
@@ -624,8 +627,16 @@ export function registerCourseMapRoutes(
     if (!graphic) {
       return reply.code(404).send({ error: "Graphic not found" });
     }
+    // M3: `quality=draft|high` answers a PNG as its prepared image (JPEG or PNG, §6.3 "Encoding by content"),
+    // `alpha=1` as the alpha of that JPEG (a grey PNG, 204 when opaque). An SVG takes neither.
+    const quality = parsePrintQuality(req.query.quality);
+    if (quality === null) return reply.code(400).send({ error: PRINT_QUALITY_ERROR });
+    if (req.query.alpha !== undefined && req.query.alpha !== "1") return reply.code(400).send({ error: "alpha must be 1" });
+    const wantAlpha = req.query.alpha === "1";
     let png: Uint8Array;
+    let contentType: "image/png" | "image/jpeg" = "image/png";
     if (graphic.mime === "image/svg+xml") {
+      if (wantAlpha) return reply.code(400).send({ error: "alpha is for a PNG graphic" });
       const box = parseRasterBox(req.query.w, req.query.h);
       if (typeof box === "string") return reply.code(400).send({ error: box });
       const window = parseRasterWindow(req.query.crop);
@@ -642,7 +653,18 @@ export function registerCourseMapRoutes(
       const box = parsePngBox(req.query.w, req.query.h);
       if (typeof box === "string") return reply.code(400).send({ error: box });
       try {
-        png = box ? await printGate(() => printPng(new Uint8Array(graphic.data), box)) : new Uint8Array(graphic.data);
+        const data = new Uint8Array(graphic.data);
+        if (wantAlpha) {
+          const alpha = await printGate(() => printAlpha(data, box));
+          if (!alpha) return reply.code(204).header("Cache-Control", "private, max-age=3600").send();
+          png = alpha;
+        } else if (quality === "draft" || quality === "high") {
+          const prepared = await printGate(() => printImage(data, box, quality));
+          png = prepared.data;
+          contentType = prepared.mime;
+        } else {
+          png = box ? await printGate(() => printPng(data, box)) : data;
+        }
       } catch (error) {
         req.log.error(error);
         return reply.code(400).send({ error: error instanceof Error ? error.message : "Could not resample the graphic" });
@@ -650,7 +672,7 @@ export function registerCourseMapRoutes(
     }
     untrustedImageHeaders(reply);
     return reply
-      .header("Content-Type", "image/png")
+      .header("Content-Type", contentType)
       .header("Cache-Control", "private, max-age=3600")
       .send(Buffer.from(png));
   });

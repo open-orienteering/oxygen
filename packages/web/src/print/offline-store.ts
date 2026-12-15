@@ -14,7 +14,7 @@
  * opened (no `caches`, a private window) holds nothing.
  */
 
-import type { PrintJob } from "@oxygen/shared/print";
+import type { PrintGraphicAsk, PrintJob } from "@oxygen/shared/print";
 import { type ImageWindow, isWholeWindow, windowParam } from "@oxygen/shared/src/render/image-window.js";
 
 export const OFFLINE_PRINT_CACHE = "offline-print";
@@ -76,10 +76,17 @@ export const jobKey = (nameId: string, query: string): string => `${eventPrefix(
 export const manifestKey = (nameId: string): string => `/offline-print/${encodeURIComponent(nameId)}`;
 
 /** `print.png` of a graphic, at `box` for an SVG or a resampled PNG (M2) and over `window` of an SVG when given (§8.5): the request the client makes and its store key. */
-export function graphicUrl(nameId: string, id: number, box?: readonly [number, number], window?: ImageWindow): string {
+export function graphicUrl(nameId: string, id: number, box?: readonly [number, number], window?: ImageWindow, ask?: PrintGraphicAsk): string {
   const base = `${eventPrefix(nameId)}graphics/${id}/print.png`;
-  if (!box) return base;
-  return `${base}?w=${box[0]}&h=${box[1]}${window && !isWholeWindow(window) ? `&crop=${windowParam(window)}` : ""}`;
+  const params: string[] = [];
+  if (box) {
+    params.push(`w=${box[0]}`, `h=${box[1]}`);
+    if (window && !isWholeWindow(window)) params.push(`crop=${windowParam(window)}`);
+  }
+  // M3: a PNG's prepared image at the job's quality, or the alpha of that JPEG.
+  if (ask && "quality" in ask) params.push(`quality=${ask.quality}`);
+  if (ask && "alpha" in ask) params.push("alpha=1");
+  return params.length ? `${base}?${params.join("&")}` : base;
 }
 
 /** The path (and query) of a cache key as `keys()` reports it (absolute in a browser). */
@@ -101,7 +108,8 @@ function isManifest(m: unknown): m is OfflinePrintManifest {
 export interface OfflinePrintStore {
   putJob(nameId: string, query: string, job: PrintJob, storedAt: string): Promise<void>;
   getJob(nameId: string, query: string): Promise<StoredJob | null>;
-  putGraphic(url: string, bytes: ArrayBuffer): Promise<void>;
+  /** A `print.png` answer, with its content type (M3: a JPEG, or empty bytes for an opaque alpha's 204). */
+  putGraphic(url: string, bytes: ArrayBuffer, contentType?: string): Promise<void>;
   getGraphic(url: string): Promise<ArrayBuffer | null>;
   readManifest(nameId: string): Promise<OfflinePrintManifest | null>;
   writeManifest(nameId: string, m: OfflinePrintManifest): Promise<void>;
@@ -162,7 +170,7 @@ export function createOfflinePrintStore(storage: () => CacheStorageLike | null =
       if (!job || typeof job !== "object" || !Array.isArray(job.sheets)) return null;
       return { job, storedAt: res.headers.get(STORED_AT_HEADER) ?? "" };
     },
-    putGraphic: (url, bytes) => write(pathOf(url), new Response(bytes, { headers: { "content-type": "image/png" } })),
+    putGraphic: (url, bytes, contentType) => write(pathOf(url), new Response(bytes, { headers: { "content-type": contentType ?? "image/png" } })),
     async getGraphic(url) {
       const res = await read(pathOf(url));
       return res ? res.arrayBuffer().catch(() => null) : null;
