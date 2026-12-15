@@ -47,6 +47,9 @@ async function build(inputs: PageInput[], mode: ColourMode = "cmyk"): Promise<Ui
   return w.save();
 }
 
+/** A 4 × 2 baseline JPEG (PIL, quality 90). */
+const JPEG_4X2 = Uint8Array.from(atob("/9j/4AAQSkZJRgABAQAAAQABAAD/2wBDAAMCAgMCAgMDAwMEAwMEBQgFBQQEBQoHBwYIDAoMDAsKCwsNDhIQDQ4RDgsLEBYQERMUFRUVDA8XGBYUGBIUFRT/2wBDAQMEBAUEBQkFBQkUDQsNFBQUFBQUFBQUFBQUFBQUFBQUFBQUFBQUFBQUFBQUFBQUFBQUFBQUFBQUFBQUFBQUFBT/wAARCAACAAQDASIAAhEBAxEB/8QAHwAAAQUBAQEBAQEAAAAAAAAAAAECAwQFBgcICQoL/8QAtRAAAgEDAwIEAwUFBAQAAAF9AQIDAAQRBRIhMUEGE1FhByJxFDKBkaEII0KxwRVS0fAkM2JyggkKFhcYGRolJicoKSo0NTY3ODk6Q0RFRkdISUpTVFVWV1hZWmNkZWZnaGlqc3R1dnd4eXqDhIWGh4iJipKTlJWWl5iZmqKjpKWmp6ipqrKztLW2t7i5usLDxMXGx8jJytLT1NXW19jZ2uHi4+Tl5ufo6erx8vP09fb3+Pn6/8QAHwEAAwEBAQEBAQEBAQAAAAAAAAECAwQFBgcICQoL/8QAtREAAgECBAQDBAcFBAQAAQJ3AAECAxEEBSExBhJBUQdhcRMiMoEIFEKRobHBCSMzUvAVYnLRChYkNOEl8RcYGRomJygpKjU2Nzg5OkNERUZHSElKU1RVVldYWVpjZGVmZ2hpanN0dXZ3eHl6goOEhYaHiImKkpOUlZaXmJmaoqOkpaanqKmqsrO0tba3uLm6wsPExcbHyMnK0tPU1dbX2Nna4uPk5ebn6Onq8vP09fb3+Pn6/9oADAMBAAIRAxEAPwCt8PfB2gf8Iva/8STTf/ASP0HtRRRX9H4r+PP1Z+x5B/yKsN/gj+SP/9k="), (c) => c.charCodeAt(0));
+
 const lookup = <T extends PDFObject>(doc: PDFDocument, o: PDFObject | undefined): T => (o instanceof PDFRef ? doc.context.lookup(o) : o) as T;
 
 function content(doc: PDFDocument, pageIdx: number): string {
@@ -301,6 +304,50 @@ describe("writePage", () => {
     expect(dict("Im0").get(PDFName.of("SMask"))).toBeInstanceOf(PDFRef);
     expect(dict("Im1").get(PDFName.of("SMask"))).toBeUndefined();
     expect(content(doc, 0).match(/\/Im0 Do/g)).toHaveLength(2);
+  });
+
+  it("M3: a JPEG is /DCTDecode; with its grey alpha a lossless /SMask whose samples are the alpha; equal JPEG + alpha is one XObject, another alpha another", async () => {
+    const w = await PdfWriter.create({ faces, deterministic: true });
+    const alphaA = encodeRgbaPng(4, 2, Uint8Array.from([0, 64, 128, 255, 255, 200, 100, 10]), 1);
+    const alphaB = encodeRgbaPng(4, 2, new Uint8Array(8).fill(77), 1);
+    const input = { ...pageScene("page-ring"), objects: [1, 2, 3, 4].map((g, i) => (
+      { id: `i${g}`, anchor: "page" as const, kind: "image" as const, graphicId: g, x: 10 + 20 * i, y: 10, width: 10, height: 5 })) };
+    const out = await writePage(w, composePage(input, fonts()), {
+      mode: "rgb",
+      images: new Map([[1, JPEG_4X2], [2, JPEG_4X2], [3, JPEG_4X2], [4, JPEG_4X2]]),
+      alphas: new Map([[1, alphaA], [2, alphaA], [3, alphaB]]),
+    });
+    expect(out.warnings).toEqual([]);
+    const doc = await PDFDocument.load(await w.save());
+    const xo = doc.getPage(0).node.Resources()!.lookup(PDFName.of("XObject"), PDFDict);
+    expect(xo.keys().map(String).filter((k) => k.startsWith("/Im")).sort()).toEqual(["/Im0", "/Im1", "/Im2"]);
+    const img = (n: string) => lookup<PDFRawStream>(doc, xo.get(PDFName.of(n)));
+    const im0 = img("Im0").dict;
+    expect(String(im0.get(PDFName.of("Filter")))).toBe("/DCTDecode");
+    expect(String(im0.get(PDFName.of("ColorSpace")))).toBe("/DeviceRGB");
+    const smask = lookup<PDFRawStream>(doc, im0.get(PDFName.of("SMask")));
+    expect(String(smask.dict.get(PDFName.of("ColorSpace")))).toBe("/DeviceGray");
+    // Decoded through Flate and the PNG predictor: one filter byte (0) per row, then the alpha.
+    const rows = decodePDFRawStream(smask).decode();
+    expect(Array.from(rows)).toEqual([0, 0, 64, 128, 255, 0, 255, 200, 100, 10]);
+    expect(lookup<PDFRawStream>(doc, img("Im1").dict.get(PDFName.of("SMask"))).dict).toBeDefined();
+    // The JPEG with no alpha: no /SMask.
+    expect(img("Im2").dict.get(PDFName.of("SMask"))).toBeUndefined();
+    expect(content(doc, 0).match(/\/Im0 Do/g)).toHaveLength(2);
+  });
+
+  it("M3: a JPEG whose alpha is unreadable or another size is left out (IMAGE_MISSING), never drawn without it", async () => {
+    const w = await PdfWriter.create({ faces, deterministic: true });
+    const input = { ...pageScene("page-ring"), objects: [1, 2].map((g) => (
+      { id: `i${g}`, anchor: "page" as const, kind: "image" as const, graphicId: g, x: 10 * g, y: 10, width: 10, height: 5 })) };
+    const out = await writePage(w, composePage(input, fonts()), {
+      mode: "rgb",
+      images: new Map([[1, JPEG_4X2], [2, JPEG_4X2]]),
+      alphas: new Map([[1, Uint8Array.from([1, 2, 3])], [2, encodeRgbaPng(2, 2, new Uint8Array(4), 1)]]),
+    });
+    expect(out.warnings.filter((m) => m.startsWith("IMAGE_MISSING"))).toHaveLength(2);
+    const doc = await PDFDocument.load(await w.save());
+    expect(content(doc, 0)).not.toMatch(/\/Im\d+ Do/);
   });
 
   it("J15: a knockout page image cuts the page image below by a W* clip; its own Do is outside the clip; without it no clip", async () => {

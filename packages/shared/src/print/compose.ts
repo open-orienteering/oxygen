@@ -25,7 +25,7 @@ import { type ColourMode, colourOperator, pageColour } from "./colour.js";
 import { geoViewport } from "./geo.js";
 import { type Matrix, UM_TO_PT, fmtMm, mapLayerOperators } from "./operators.js";
 import { type ComposedPage, type PageImage, type PageInput, type PageWarning, frameRectUm, mapLayerTransform } from "./page.js";
-import type { PdfWriter, PdfWriterPage } from "./writer.js";
+import { isJpeg, type PdfWriter, type PdfWriterPage } from "./writer.js";
 
 export { RING_BLEED_UM };
 
@@ -79,8 +79,10 @@ const pt = (um: number) => fmtMm(um * UM_TO_PT);
 
 export interface WritePageOptions {
   mode: ColourMode;
-  /** PNG bytes per graphic id; images without bytes are skipped (and reported). */
+  /** PNG or JPEG bytes per graphic id; images without bytes are skipped (and reported). */
   images?: ReadonlyMap<number, Uint8Array>;
+  /** A JPEG's alpha as an 8-bit grey PNG, by graphic id (M3); absent = opaque. */
+  alphas?: ReadonlyMap<number, Uint8Array>;
   /** The part of the graphic a PNG shows, by graphic id (an SVG rasterised over its crops' window, §6.3); absent = all. */
   windows?: ReadonlyMap<number, ImageWindow>;
 }
@@ -118,7 +120,14 @@ export async function writePage(writer: PdfWriter, page: ComposedPage, opts: Wri
       warnings.push(`IMAGE_MISSING: graphic ${img.graphicId} has no image data; not drawn`);
       continue;
     }
-    if (!names.has(img.graphicId)) names.set(img.graphicId, (await wp.image(png)).name);
+    if (names.has(img.graphicId)) continue;
+    try {
+      names.set(img.graphicId, (await wp.image(png, opts.alphas?.get(img.graphicId))).name);
+    } catch (err) {
+      if (!isJpeg(png)) throw err;
+      // Never drawn without its alpha (M3, answer 3): an unreadable image or alpha leaves it out.
+      warnings.push(`IMAGE_MISSING: graphic ${img.graphicId} could not be embedded (${(err as Error).message}); not drawn`);
+    }
   }
 
   const ops = [

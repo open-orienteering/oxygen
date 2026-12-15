@@ -130,7 +130,7 @@ export class PdfWriter {
   private readonly formsByMesh = new WeakMap<GlyphMesh, Map<string, { name: string; ref: PDFRef }>>();
   private readonly extGStates = new Map<string, { name: string; ref: PDFRef }>();
   private readonly groupForms = new Map<string, { name: string; ref: PDFRef }>();
-  private readonly images = new Map<string, { ref: PDFRef; width: number; height: number; name: string; bytes: Uint8Array }[]>();
+  private readonly images = new Map<string, { ref: PDFRef; width: number; height: number; name: string; bytes: Uint8Array; alpha?: Uint8Array }[]>();
   private imageCount = 0;
   private readonly pages: { page: PDFPage; label?: string; outlineTitle?: string }[] = [];
   private fontCount = 0;
@@ -203,16 +203,54 @@ export class PdfWriter {
     }
   }
 
-  /** @internal */ async imageFor(page: PDFPage, png: Uint8Array): Promise<PdfImage> {
-    // Equal bytes → one image XObject per document (05 §5.10).
+  /**
+   * Embeds a raster once per distinct bytes per document (05 §5.10) and makes it a resource of `page`.
+   * A PNG goes through pdf-lib (`/FlateDecode`, its alpha as an `/SMask` when any alpha is under 255).
+   * A JPEG (M3, `course-print.md` §6.3 "Encoding by content", known by its `FF D8 FF` start) is
+   * `/DCTDecode /DeviceRGB`; `alpha`, an 8-bit grey PNG of the JPEG's size, becomes its lossless
+   * `/SMask` (the PNG's IDAT data kept as it is, with its PNG predictor). A bad alpha throws.
+   */
+  /** @internal */ async imageFor(page: PDFPage, bytes: Uint8Array, alpha?: Uint8Array): Promise<PdfImage> {
     let h = 0x811c9dc5;
-    for (let i = 0; i < png.length; i++) h = Math.imul(h ^ png[i], 0x01000193) >>> 0;
-    const key = `${h.toString(16)}/${png.length}`;
+    for (let i = 0; i < bytes.length; i++) h = Math.imul(h ^ bytes[i], 0x01000193) >>> 0;
+    if (alpha) {
+      h = Math.imul(h ^ 0xff, 0x01000193) >>> 0;
+      for (let i = 0; i < alpha.length; i++) h = Math.imul(h ^ alpha[i], 0x01000193) >>> 0;
+    }
+    const key = `${h.toString(16)}/${bytes.length}/${alpha?.length ?? -1}`;
     const bucket = this.images.get(key) ?? [];
-    let img = bucket.find((b) => b.bytes.length === png.length && b.bytes.every((v, i) => v === png[i]));
+    const same = (a: Uint8Array | undefined, b: Uint8Array | undefined) =>
+      a === b || (!!a && !!b && a.length === b.length && a.every((v, i) => v === b[i]));
+    let img = bucket.find((b) => same(b.bytes, bytes) && same(b.alpha, alpha));
     if (!img) {
-      const embedded = await this.doc.embedPng(png);
-      img = { ref: embedded.ref, width: embedded.width, height: embedded.height, name: `Im${this.imageCount++}`, bytes: png };
+      const jpeg = isJpeg(bytes);
+      if (!jpeg && alpha) throw new Error("an alpha goes with a JPEG only");
+      const embedded = jpeg ? await this.doc.embedJpg(bytes) : await this.doc.embedPng(bytes);
+      if (jpeg && alpha) {
+        const grey = greyPngData(alpha);
+        if (grey.width !== embedded.width || grey.height !== embedded.height) {
+          throw new Error(`alpha is ${grey.width}×${grey.height}, the JPEG ${embedded.width}×${embedded.height}`);
+        }
+        await embedded.embed();
+        const ctx = this.doc.context;
+        const smask = ctx.register(
+          ctx.stream(grey.idat, {
+            Type: "XObject",
+            Subtype: "Image",
+            Width: grey.width,
+            Height: grey.height,
+            BitsPerComponent: 8,
+            ColorSpace: "DeviceGray",
+            Filter: "FlateDecode",
+            DecodeParms: { Predictor: 15, Colors: 1, BitsPerComponent: 8, Columns: grey.width },
+          }),
+        );
+        const stream = ctx.lookup(embedded.ref);
+        const dict = stream instanceof PDFDict ? stream : (stream as { dict?: PDFDict } | undefined)?.dict;
+        if (!dict) throw new Error("JPEG image object not found");
+        dict.set(PDFName.of("SMask"), smask);
+      }
+      img = { ref: embedded.ref, width: embedded.width, height: embedded.height, name: `Im${this.imageCount++}`, bytes, alpha };
       bucket.push(img);
       this.images.set(key, bucket);
     }
@@ -492,13 +530,54 @@ export class PdfWriterPage {
     this.writer.content(this.page, ops);
   }
 
-  /** Embeds a PNG (once per distinct bytes per document) and makes it a resource of this page. */
-  image(png: Uint8Array): Promise<PdfImage> {
-    return this.writer.imageFor(this.page, png);
+  /** Embeds a PNG, or a JPEG with its optional grey-PNG alpha (M3), once per distinct bytes per document, as a resource of this page. */
+  image(bytes: Uint8Array, alpha?: Uint8Array): Promise<PdfImage> {
+    return this.writer.imageFor(this.page, bytes, alpha);
   }
 
   /** `/VP`: one `/Measure /GEO` viewport per georeferenced map frame (05 §5.9). */
   setGeoViewports(vps: readonly GeoViewport[]): void {
     if (vps.length) this.writer.viewports(this.page, vps);
   }
+}
+
+/** A JPEG starts with SOI and a marker: `FF D8 FF`. */
+export function isJpeg(bytes: Uint8Array): boolean {
+  return bytes.length > 3 && bytes[0] === 0xff && bytes[1] === 0xd8 && bytes[2] === 0xff;
+}
+
+const PNG_SIGNATURE = [0x89, 0x50, 0x4e, 0x47, 0x0d, 0x0a, 0x1a, 0x0a];
+
+/**
+ * An 8-bit, non-interlaced greyscale PNG's size and its IDAT data joined (a zlib stream of
+ * filtered rows, which a PDF reads with `/FlateDecode` and `/Predictor 15`). Anything else throws.
+ */
+export function greyPngData(png: Uint8Array): { width: number; height: number; idat: Uint8Array } {
+  if (png.length < 33 || PNG_SIGNATURE.some((v, i) => png[i] !== v)) throw new Error("alpha is not a PNG");
+  const view = new DataView(png.buffer, png.byteOffset, png.byteLength);
+  let at = 8;
+  let width = 0, height = 0;
+  const parts: Uint8Array[] = [];
+  let total = 0;
+  while (at + 8 <= png.length) {
+    const len = view.getUint32(at);
+    const type = String.fromCharCode(png[at + 4], png[at + 5], png[at + 6], png[at + 7]);
+    const data = at + 8;
+    if (data + len + 4 > png.length) throw new Error("alpha PNG is cut short");
+    if (type === "IHDR") {
+      width = view.getUint32(data);
+      height = view.getUint32(data + 4);
+      const depth = png[data + 8], colour = png[data + 9], interlace = png[data + 12];
+      if (depth !== 8 || colour !== 0 || interlace !== 0) throw new Error("alpha must be an 8-bit grey non-interlaced PNG");
+    } else if (type === "IDAT") {
+      parts.push(png.subarray(data, data + len));
+      total += len;
+    } else if (type === "IEND") break;
+    at = data + len + 4;
+  }
+  if (!width || !height || !parts.length) throw new Error("alpha PNG has no image data");
+  const idat = new Uint8Array(total);
+  let o = 0;
+  for (const p of parts) { idat.set(p, o); o += p.length; }
+  return { width, height, idat };
 }
