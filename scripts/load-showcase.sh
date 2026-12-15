@@ -44,7 +44,7 @@
 #   API_SERVICE     The compose service that runs the API image, for the
 #                   re-match under USE_DOCKER=1 (default: `oxygen` with
 #                   docker-compose.release.yml, else `api`).
-#   APPLY_SCHEMA    If 1, run `pnpm db:push` first to ensure the oxygen
+#   APPLY_SCHEMA    If 1, run `pnpm db:migrate` first to ensure the oxygen
 #                   schema exists in the target DB. Default: 0.
 set -euo pipefail
 
@@ -104,8 +104,8 @@ echo ""
 
 # ─── 1. (Optional) ensure schema is current ────────────────────
 if [[ "$APPLY_SCHEMA" == "1" ]]; then
-  echo "Applying oxygen schema (pnpm db:push)..."
-  ( cd "$REPO_ROOT" && DATABASE_URL="$DATABASE_URL" pnpm --filter @oxygen/api db:push ) >/dev/null
+  echo "Applying oxygen schema (pnpm db:migrate)..."
+  ( cd "$REPO_ROOT" && DATABASE_URL="$DATABASE_URL" pnpm --filter @oxygen/api db:migrate ) >/dev/null
   echo "  Schema applied."
 fi
 
@@ -122,7 +122,7 @@ fi
 if [[ "$HAS_SCHEMA" != "1" ]]; then
   echo "ERROR: the 'oxygen' schema doesn't exist in the target database." >&2
   echo "       Run with APPLY_SCHEMA=1, or apply manually:" >&2
-  echo "         DATABASE_URL='$DATABASE_URL' pnpm --filter @oxygen/api db:push" >&2
+  echo "         DATABASE_URL='$DATABASE_URL' pnpm --filter @oxygen/api db:migrate" >&2
   exit 2
 fi
 

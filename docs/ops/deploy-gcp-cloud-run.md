@@ -386,6 +386,28 @@ The dump includes `_prisma_migrations`, so the cloud DB inherits the dev
 migration history — run `./migrate.sh` afterwards to confirm deploys still
 apply cleanly.
 
+It also inherits whatever the dev schema really is: a dev database that
+was ever `prisma db push`ed can differ from the migrations while its
+history says they are all applied (that is how a RESTRICT key on
+`course_controls` broke `event:restore --replace`,
+`docs/bugfixes/restore-replace-course-controls.md`). Seed only from a
+database built with `pnpm db:migrate`.
+
+### Checking the schema against the migrations
+
+Read-only, through the proxy above (`DATABASE_URL` pointing at it):
+
+```bash
+cd packages/api
+# What schema.prisma would change. On a migrated database: foreign keys
+# rebuilt for their ON UPDATE action only, DROP INDEX "runners_event_card_idx"
+# (the migrations make it, schema.prisma does not name it), the teams.members
+# default and index renames. Anything else (a CREATE INDEX, an ON DELETE that
+# differs from the database's) is drift: compare with a database built by
+# `pnpm db:migrate` (docs/bugfixes/restore-replace-course-controls.md).
+pnpm exec prisma migrate diff --from-config-datasource --to-schema prisma/schema.prisma --script
+```
+
 ## Backups and restore
 
 - **Cloud SQL automated backups**: enabled by `provision.sh` (daily 03:00

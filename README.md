@@ -136,7 +136,7 @@ cd oxygen
 cp packages/api/.env.example packages/api/.env
 docker compose up -d postgres   # start PostgreSQL 18
 pnpm install
-pnpm db:push                    # apply the oxygen schema
+pnpm db:migrate                 # apply the oxygen schema (migrations)
 pnpm db:generate
 pnpm dev                        # API on :3002, web on :5173
 ```

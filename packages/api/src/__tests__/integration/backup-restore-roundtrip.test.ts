@@ -356,6 +356,44 @@ describe("runRestore", () => {
     restoredId = again.eventId;
   });
 
+  it("replaces an event with courses where course_controls had drifted back to RESTRICT, once the heal migration has run", async () => {
+    // A database built or touched by `prisma db push` while schema.prisma
+    // said `onDelete: Restrict` (prod was seeded from one) has RESTRICT
+    // here: the replace's DELETE then fails on the event's controls
+    // (docs/bugfixes/restore-replace-course-controls.md).
+    const db = prisma();
+    const fk = async () =>
+      (await db.$queryRawUnsafe<{ d: string }[]>(`SELECT confdeltype::text AS d FROM pg_constraint WHERE conname = 'course_controls_control_id_fkey'`))[0].d;
+    const heal = readFileSync(resolve(__dirname, "../../../prisma/migrations/20261215120000_course_controls_cascade_heal/migration.sql"), "utf8");
+    await db.$executeRawUnsafe(
+      `ALTER TABLE oxygen.course_controls DROP CONSTRAINT course_controls_control_id_fkey,
+         ADD CONSTRAINT course_controls_control_id_fkey FOREIGN KEY (control_id) REFERENCES oxygen.controls(id) ON DELETE RESTRICT ON UPDATE CASCADE`,
+    );
+    try {
+      expect(await fk()).toBe("r");
+      expect(before.course_controls.length).toBeGreaterThan(0);
+      const untouched = await snapshot(restoredId!);
+      expect(() => runRestore(dump, { replace: true })).toThrow(/course_controls_control_id_fkey/);
+      // One transaction: the event is still there, untouched.
+      const [{ id }] = await db.$queryRawUnsafe<{ id: bigint }[]>(`SELECT id FROM oxygen.events WHERE name_id = $1`, src.nameId);
+      expect(id).toBe(restoredId);
+      expect(await snapshot(restoredId!)).toEqual(untouched);
+
+      await db.$executeRawUnsafe(heal);
+      expect(await fk()).toBe("c");
+      const again = runRestore(dump, { replace: true });
+      restoredId = again.eventId;
+      const after = await snapshot(again.eventId);
+      expect(after.course_controls).toEqual(before.course_controls);
+      expect(after.courses).toEqual(before.courses);
+      // The migration is idempotent: run on a healed database it changes nothing.
+      await db.$executeRawUnsafe(heal);
+      expect(await fk()).toBe("c");
+    } finally {
+      await db.$executeRawUnsafe(heal);
+    }
+  });
+
   it("a dump from before the layout column restores every map as a legacy row (K4b)", async () => {
     // The column is the table's last: cut the last CSV field off the section's header and rows.
     const withoutLastField = (line: string) => {

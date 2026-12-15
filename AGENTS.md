@@ -30,7 +30,7 @@ See `docs/architecture.md` for the full system architecture.
 | Rebuild Docker | `docker compose -f docker-compose.host-db.yml up --build -d` | Rebuilds and restarts containers |
 | Generate Prisma client | `pnpm db:generate` | After schema.prisma changes |
 | Apply migrations | `pnpm --filter @oxygen/api exec prisma migrate deploy` | Apply pending Prisma migrations to the configured DATABASE_URL |
-| Push schema to DB | `pnpm db:push` | Push schema changes to Postgres without creating a migration file |
+| Push schema to DB | `pnpm db:push` | Push schema changes to Postgres without creating a migration file. Scratch databases only: a pushed database can differ from the migrations while its history says they are applied, so never dump or promote one (docs/bugfixes/restore-replace-course-controls.md) |
 | Test DB up | `pnpm test:db:up` | Start the isolated Postgres test container (`:5433`) |
 | Test DB down | `pnpm test:db:down` | Stop the isolated test container |
 
@@ -197,6 +197,11 @@ shaped the original layout was retired in May 2026
 - Every event-scoped table has `event_id BIGINT REFERENCES oxygen.events(id) ON DELETE CASCADE`.
   This is what gives integration tests their isolation: each suite owns
   one `Event` row and cleanup is automatic.
+- A relation's `onDelete` in `schema.prisma` says the same as the
+  migrations: `prisma db push` builds keys from the schema, and a drifted
+  RESTRICT once broke every event delete with courses
+  (`docs/bugfixes/restore-replace-course-controls.md`).
+  `integration/schema-delete-actions.test.ts` checks it.
 - A feature switch that chooses between two implementations per event is
   an additive ENUM column that gates reads only, with instance flags in
   `oxygen.settings` — the shape of the map pipeline switch
