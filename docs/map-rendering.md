@@ -885,6 +885,16 @@ subtraction where an unflagged one is even-odd. Scene
 `course-knockout-veil` (§6.3) holds the screen and the PDF to the
 reference raster.
 
+A whole-sheet region that keeps clear of footprints which overlap one
+another comes back as several regions: the sheet with the footprints'
+union as holes, and one small polygon for each pocket of the sheet that
+overlapping footprints enclose (`polygon-clipping` returns an enclosed
+area as its own polygon). `filterStream` gives each pass the regions whose
+bounds meet its object's, so objects near a pocket get {sheet, pocket}
+and the others {sheet}, and within one colour the masks alternate from
+object to object. The PDF operators keep the shared sheet region open
+across those changes (§5.3 "Filter masks", M1).
+
 ## 5. Backends
 
 ### 5.1 Reference raster (api: tests and previews)
@@ -3589,7 +3599,7 @@ the `q`, so the tracker is unaffected.
 | `stroke`, `cap: "pointed"` with a `taper` | `strokeOutline(path, { widthUm, join, taper, slices })` (`render/geometry.ts`) as fill colour + rings + **`f`** (non-zero: the outline is a union of counter-clockwise quads and join wedges, flattened at 5 µm, integers in `u`, under its anchor). The reference raster fills the same outline (§5.1). Without a taper: a butt `S` |
 | `glyph` | fill colour if the part has fills, stroke colour if it has strokes (a form inherits both); instances by their **turn class** (`c·k`, `s·k` to 6 decimals; C11): the unturned class, and any class used by ≥ `GLYPH_FORM_REUSE` (16) instances of the pass, draws a form whose `/Matrix` is that turn and scale ÷ `u` — `q 1 0 0 1 x y cm /Gn Do`, then per next instance of the class `1 0 0 1 dx dy cm /Gn Do` (integer translation from the one before; `cm` concatenates, `Do` brackets the form's own drawing), re-anchored by `Q` + a new absolute `q` every `CHAIN_LENGTH` (32) instances or when the class changes, so a reader that concatenates in single precision drifts ≤ ~0.1 µm; any other instance `q c·k s·k −s·k c·k x y cm /Gn Do Q` on the form whose `/Matrix` is `1/u` alone. Instances stay in stream order. `/Gn` is a **form XObject per glyph part and `/Matrix`**, shared by every colour that draws it: the mesh in glyph-local µm — fills `… h f*`, strokes `w J j … S`, no colour — with a `BBox` of the mesh bounds plus 4 × half the widest stroke. Below 16 uses an own form costs more (object, dictionary, a second copy of the mesh) than the instances' `cm` operands save: on the corpus, 2 → +7 %, 4 → +0.3 %, 8–16 → −1.2 % against no per-class forms |
 | `glyph` with `clip` | `q <clip rings> W* n` (even-odd, like the oracle's clip path), the instances, `Q` |
-| a run of passes with a filter mask | `q`, `<frame + region rings> W* n` per region, the passes, `Q` ("Filter masks" below) |
+| a run of passes with a filter mask | `q`, `<frame + region rings> W* n` per region, the passes, `Q`; a region the next run's mask also holds stays open in a level of its own (M1, "Filter masks" below) |
 | `hatch` | stroke colour; `q <area rings> W* n`, `w 0 J 0 j`, the `hatchLines()` set (§3.4, the reference generator) as `m l` pairs, `S`, `Q` |
 | `text` | `BT /Fn size Tf` (size in `u`) with `0 Tr` (fill: fill colour) or `1 Tr` (halo: stroke colour, `2 × haloWidthUm w 1 J 1 j`); per glyph `cos sin −sin cos x y Tm <gid> Tj` (`1 0 0 1 x y` without `angles`); `ET`. Glyph ids are the shaper's, written unchanged (Identity-H, `course-print.md` §3.1); one `Tm` per glyph because positions are absolute in the stream (no `TJ`). A halo pass sits at its own colour position because the stream is sorted (§3.5) |
 | `text`, outline fallback | per glyph `q k·cos k·sin −k·sin k·cos x y cm <outline rings> f* Q` with `k = sizeUm / unitsPerEm`; a halo strokes the outline at `2 · haloWidthUm / k` with round caps and joins — what the reference raster draws |
@@ -3633,11 +3643,37 @@ pages' shapes and ratios are equal to C11's.
 **Clips.** `clipOperators(path, rule)` writes `<rings> W n` or `W* n` —
 the primitive for the composer's frame clip.
 
-**Filter masks** (§3.8, 05 §5.3; D3). A run of consecutive passes
+**Filter masks** (§3.8, 05 §5.3; D3, M1). A run of consecutive passes
 under one mask is written inside `q`, one `<frame + region> W* n` per
 region of the mask (successive clips intersect: outside every region),
 the passes, `Q` — closed before the next pass with another mask or none,
-and the tracker restores its state at the `Q` like at any clip. The
+and the tracker restores its state at the `Q` like at any clip.
+**Regions shared by consecutive masks stay open (M1).** A region that
+both masks of two consecutive masked runs hold is *kept*: it is written
+once, in a `q` level of its own, and stays open while the masks change;
+at a change the first level that holds a region the next mask lacks,
+and every level inside it, are closed (innermost first, one `Q` each);
+the next mask's regions that are not still open are then opened inside
+what stays (so a region of a closed inner level that the next mask holds
+is written again). Clips intersect, so the clip of every run is
+still exactly its mask's. `filterMaskLevels(maskKeys, maskIdx)` plans the
+levels: regions are equal by content (the written clip text, so clones of
+one region are one), a kept region's weight is the number of run
+transitions it spans, kept regions take one level each ranked by weight
+(then first appearance), with the other regions together in the last
+level, in the mask's own order. `MASK_NEST_LIMIT` (8) bounds the levels
+open at once, kept and new together: at most 7 are kept, and the level
+opened at depth 8 takes every region of the mask still to open. An
+unmasked pass closes every level, so two runs either side of one share
+nothing. A stream in which no two consecutive masked runs share a region
+— every stream with one mask or none among them — writes exactly the
+operators it wrote before M1; the golden scenes' streams are such. The
+case M1 was made for: a whole-sheet region that keeps clear of cut-outs
+(§4.11, J21) splits into the sheet with holes and the small pockets the
+footprints enclose, so the passes of one colour alternate between {sheet}
+and {sheet, pocket}; before M1 the whole-sheet region (about 2 000
+segments on the Lusseloppet sheets) was written again at every change,
+some 600 times a page. The
 clip path is `filterClipPath(frame, region)`: the frame rectangle with
 the region's rings as holes, always even-odd (`W*`), for the reason
 fills are (§3.1). The frame is the stream's bounds (`passStreamBounds`)
@@ -3675,7 +3711,23 @@ with that `/Matrix` and a relative chain; re-anchoring every
 a hole), one `q` block per run of equally masked passes with one `W* n`
 per region and `Q` before the next run, never `W n`, the frame round the
 stream's bounds by the margin, the colour written again after a block's
-`Q`, no clip operators without masks. `writer.test.ts`: a form's `/Matrix`, absent for the identity, one
+`Q`, no clip operators without masks. M1 adds: a region two consecutive masks share
+written once and kept open while the other closes first, the colour set
+inside an inner level written again after its `Q` (the tracker mirrors
+every level), a stream whose consecutive masks share nothing writing one
+level per run as before, `filterMaskLevels` (no kept region = one level
+in mask order; kept regions first, ranked by transitions then first
+appearance; an unmasked pass is no transition; the `MASK_NEST_LIMIT`
+cap per mask), the open depth within `MASK_NEST_LIMIT` on a chain of
+masks that grows by seven-region groups ranked against it, every pass
+clipped by exactly its mask's regions on a cyclic sequence ({x, y},
+{y, z}, {x, z}) and 200 random ones, and a size check (a 2 000-vertex region under 300 passes
+alternating over 51 masks written once). `course/__tests__/keep-clear-masks.test.ts`
+reproduces the cause (a sheet minus four overlapping footprints splits
+into the sheet and a pocket; one colour's passes alternate between the
+two masks; the sheet's clip written once). `pdf-golden.test.ts` adds
+`filter-clip-brown` with its masked passes alternating between {P} and
+{P, F} (F far off): within the golden's budget, `qpdf --check` clean. `writer.test.ts`: a form's `/Matrix`, absent for the identity, one
 form per part and matrix. `render/__tests__/stroke-outline.test.ts`: width inside
 and outside the tapers (a vertex at the taper length), counter-clockwise
 rings only, round / miter / bevel joins at a corner, a Bézier within the

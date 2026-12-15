@@ -118,6 +118,25 @@ describe.skipIf(!tools && !required)("PDF golden tier", () => {
     }, 120_000);
   });
 
+  it("M1: filter-clip-brown with its passes alternating between {P} and {P, F} (F far off) prints the same", async () => {
+    // map-rendering.md §5.3 "Filter masks": a region two consecutive masks share stays open in its own level.
+    const name = "filter-clip-brown";
+    const far: render.RenderPath = { coords: new Int32Array([900_000, 900_000, 901_000, 900_000, 901_000, 901_000]), flags: new Uint8Array(3), closed: true };
+    let opened = 0;
+    const pdf = await goldenScenePdf(name, "rgb", {
+      stream: (s) => {
+        const p = s.masks![0].regions[0];
+        let k = 0;
+        const maskIdx = Int32Array.from(s.maskIdx!, (m) => (m < 0 ? m : k++ % 2));
+        opened = k;
+        return { ...s, masks: [{ regions: [p] }, { regions: [p, far] }], maskIdx };
+      },
+    });
+    expect(opened).toBeGreaterThanOrEqual(2); // at least one transition {P} → {P, F}
+    const golden = await decode(await readFile(new URL(`${name}.png`, goldenDir)));
+    await check(pdf, golden, GOLDEN_SUPERSAMPLE, MAX_DIFF_RATIO, `${name} alternating masks`);
+  }, 120_000);
+
   describe.each([...pageSceneNames])("%s", (name) => {
     it("rgb: within budget of the page golden", async () => {
       const golden = await decode(await readFile(new URL(`${name}.png`, goldenDir)));
