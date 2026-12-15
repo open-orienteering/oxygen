@@ -469,8 +469,26 @@ describe("export quality (M2, §6.3, §8.5)", () => {
     expect(bad.json().error).toBe("w and h must be integers 1–4096 for a resampled PNG");
   });
 
+  it("a PNG that cannot be resampled is left out alike on both sides (IMAGE_MISSING); the PDF is still written", async () => {
+    const row = await vec.db.graphic.findUniqueOrThrow({ where: { id: BigInt(pngId) } });
+    // The PNG signature and IHDR of a 1200 × 600 image, then nothing: sharp cannot decode it.
+    const broken = Buffer.from(row.data).subarray(0, 33);
+    await vec.db.graphic.update({ where: { id: BigInt(pngId) }, data: { data: broken, sizeBytes: broken.length } });
+    try {
+      const pdf = await get(pdfUrl(vec.nameId));
+      expect(pdf.statusCode).toBe(200);
+      const job = (await get(jobUrl(vec.nameId))).json() as PrintJob;
+      expect(job.graphics.find((g) => g.id === pngId)?.box).toEqual([472, 236]);
+      const { out } = await composeOverHttp(vec.nameId, job);
+      expect(out.warnings.some((w) => w.includes(`IMAGE_MISSING: graphic ${pngId}`))).toBe(true);
+      expect(Buffer.from(out.bytes).equals(pdf.rawPayload)).toBe(true);
+    } finally {
+      await vec.db.graphic.update({ where: { id: BigInt(pngId) }, data: { data: Buffer.from(row.data), sizeBytes: row.data.byteLength } });
+    }
+  }, 120_000);
+
   it("a quality that is not one of the three is a 400, word for word on both routes", async () => {
-    for (const url of [jobUrl(vec.nameId, "?quality=ultra"), pdfUrl(vec.nameId, "?quality=ultra")]) {
+    for (const url of [jobUrl(vec.nameId, "?quality=ultra"), pdfUrl(vec.nameId, "?quality=ultra"), jobUrl(vec.nameId, "?quality=")]) {
       const res = await get(url);
       expect(res.statusCode, url).toBe(400);
       expect(res.json().error).toBe("quality must be draft, high or original");

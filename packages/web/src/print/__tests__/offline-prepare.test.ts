@@ -283,7 +283,7 @@ describe("prepareOfflinePrint (§8.6 \"Offline\")", () => {
 });
 
 describe("prepareOfflinePrint at the event's quality (M2, §8.6; Q9)", () => {
-  it("a PNG with a box in its job is stored at that box, not as stored; another job's box is stored too", async () => {
+  it("a PNG with a box in its job is stored at that box and as stored (Layout mode's canvas); another job's box too", async () => {
     const boxed = (box: [number, number]) => {
       const j = fixturePrintJob();
       return { ...j, graphics: j.graphics.map((g) => (g.mime === "image/png" ? { ...g, box } : g)) };
@@ -294,7 +294,7 @@ describe("prepareOfflinePrint at the event's quality (M2, §8.6; Q9)", () => {
     const paths = s.caches.get("offline-print").paths();
     expect(paths).toContain(graphicUrl("ev", 7, [2, 1]));
     expect(paths).toContain(graphicUrl("ev", 7, [3, 2]));
-    expect(paths).not.toContain(graphicUrl("ev", 7));
+    expect(paths).toContain(graphicUrl("ev", 7));
   });
 });
 

@@ -49,7 +49,7 @@ export function svgRasterDpi(quality: PrintQuality | undefined): number {
 
 /** A quality from a query value; undefined when absent, null when not one of the three. */
 export function parsePrintQuality(raw: unknown): PrintQuality | undefined | null {
-  if (raw === undefined || raw === "") return undefined;
+  if (raw === undefined) return undefined;
   return typeof raw === "string" && (PRINT_QUALITIES as readonly string[]).includes(raw) ? (raw as PrintQuality) : null;
 }
 

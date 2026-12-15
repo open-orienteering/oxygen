@@ -63,5 +63,6 @@ describe("quality helpers (M2)", () => {
     expect(parsePrintQuality("draft")).toBe("draft");
     expect(parsePrintQuality("ultra")).toBeNull();
     expect(parsePrintQuality(["high"])).toBeNull();
+    expect(parsePrintQuality("")).toBeNull();
   });
 });
