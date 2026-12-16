@@ -35,6 +35,8 @@ export interface PrintWorkerRequest {
   mode?: ColourMode;
   /** Export quality (M2): the SVG raster density. */
   quality?: PrintQuality;
+  /** Flatten transparency (M4): qualifying pages rasterised by poppler in a child process of this worker. */
+  flatten?: boolean;
   deterministic?: boolean;
   text?: "font" | "outline";
   info?: { title?: string; author?: string; subject?: string };
@@ -84,6 +86,7 @@ if (port) {
         rotationCorrectionDeg: req.rotationCorrectionDeg,
         mode: req.mode,
         quality: req.quality,
+        ...(req.flatten ? { flatten: true } : {}),
         deterministic: req.deterministic,
         text: req.text,
         info: req.info,

@@ -33,7 +33,7 @@ const LABEL = {
 } as const;
 
 /** An `OfflinePrintError`'s message (G17, course-print.md §8.6 "Offline"); null for any other error. */
-const OFFLINE_ERROR = { notStored: "exportNotStored", tooLarge: "exportTooLarge", unsupported: "exportOfflineUnsupported", failed: "exportOfflineFailed" } as const;
+const OFFLINE_ERROR = { notStored: "exportNotStored", tooLarge: "exportTooLarge", unsupported: "exportOfflineUnsupported", failed: "exportOfflineFailed", needsServer: "exportFlattenNeedsServer" } as const;
 
 export function ExportMenu({ state, onError }: { state: ExportState; onError: (message: string) => void }) {
   const { t, i18n } = useTranslation("editor");

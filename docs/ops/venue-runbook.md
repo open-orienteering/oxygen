@@ -151,7 +151,10 @@ Restoring the pre-upgrade dump: [backup-restore.md](backup-restore.md#before-an-
    the event day or while the box is online; offline the box refuses
    the change and prints with the sizes it has. A box whose image is
    older than the setting does not take the value and prints the IOF
-   sizes. A course object imported with **Import courses**
+   sizes. The box flattens transparency for an export that asks it
+   (`flatten=1`) with the poppler its image carries; a box built before
+   that (slice M row M4) ignores `flatten` and prints in vector, so
+   rebuild the box image before an event whose printer needs it. A course object imported with **Import courses**
    on the box, or a map uploaded on the box, is replaced by the cloud's
    at the next refresh — do those on the cloud.
    Checking out again over a copy the box already holds replaces it, so

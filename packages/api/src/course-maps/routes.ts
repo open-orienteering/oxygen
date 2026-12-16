@@ -71,10 +71,14 @@ export interface PrintQuery {
   spare?: string;
   /** Export quality (M2, course-print.md §6.3): `draft`, `high` or `original`; absent = High. */
   quality?: string;
+  /** Flatten transparency (M4, course-print.md §6.3): `1` on, `0` or absent off. Per export, never stored (answer 5). */
+  flatten?: string;
 }
 
 /** The 400 for a `quality` that is not one of the three (M2). */
 export const PRINT_QUALITY_ERROR = "quality must be draft, high or original";
+/** The 400 for a bad `flatten` (M4), word for word on `maps.pdf` and `print-job`. */
+export const PRINT_FLATTEN_ERROR = "flatten must be 0 or 1";
 
 /** A selected row and, for a class's print, the class it prints for (`copies=runners` counts that class only). */
 type SelectedRow = MapRow & { printClassId?: string };
@@ -381,6 +385,7 @@ export async function buildPrintJob(
 ): Promise<BuiltPrintJob> {
   const asked = parsePrintQuality(query.quality);
   if (asked === null) throw new Error(PRINT_QUALITY_ERROR);
+  if (query.flatten !== undefined && query.flatten !== "0" && query.flatten !== "1") throw new Error(PRINT_FLATTEN_ERROR);
   // M2b: the query overrides the event's stored quality (the user's answer 8: every export point uses it).
   const quality: PrintQuality = asked ?? parsePrintQuality(event.printQuality) ?? DEFAULT_PRINT_QUALITY;
   const overprint = readEventOverprint(event.overprint, event.id);
@@ -447,6 +452,8 @@ export async function buildPrintJob(
     graphics: [...graphics].map(([id, g]) => ({ id, mime: g.mime as PrintJobGraphicMime, ...(boxes.has(id) ? { box: boxes.get(id)! } : {}) })),
     mode: "cmyk",
     quality,
+    // M4: only when asked, so an unflagged job is the job it was.
+    ...(query.flatten === "1" ? { flatten: true as const } : {}),
     info,
     filename,
   };
@@ -522,6 +529,7 @@ export function registerCourseMapRoutes(
           graphics: prepared,
           mode: job.mode,
           quality: job.quality,
+          ...(job.flatten ? { flatten: true } : {}),
           info: job.info,
           onPage: (page) => {
             for (const warning of page.warnings) req.log.warn({ nameId }, `maps.pdf: ${warning}`);

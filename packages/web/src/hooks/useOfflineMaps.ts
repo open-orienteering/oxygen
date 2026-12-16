@@ -27,7 +27,7 @@ import type { PrepareResult } from "../print/offline-prepare";
 export function offlinePrintErrorCode(err: unknown): OfflinePrintErrorCode | null {
   if (!err || typeof err !== "object" || (err as { name?: unknown }).name !== "OfflinePrintError") return null;
   const code = (err as { code?: unknown }).code;
-  return code === "notStored" || code === "tooLarge" || code === "unsupported" || code === "failed" ? code : null;
+  return code === "notStored" || code === "tooLarge" || code === "unsupported" || code === "failed" || code === "needsServer" ? code : null;
 }
 
 /** The store step failed for another reason than the network (`OfflinePrepareError`): a translated message, the cause on the console. */

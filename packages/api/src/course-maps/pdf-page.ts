@@ -23,6 +23,7 @@ import { getBlob } from "../map-store/blob-store.js";
 import { eventPrintPatch } from "../map-store/patches.js";
 import { bundledPrintFonts } from "../render/fonts.js";
 import { type BaseMapInfo, getBaseMapInfo } from "./map-source.js";
+import { rasterisePageWithPoppler } from "./flatten-transparency.js";
 import { renderableSvg } from "./svg-sanitize.js";
 import { svgFontOptions, windowedSvg } from "./svg-window.js";
 
@@ -99,7 +100,7 @@ const yieldToEventLoop = () => new Promise<void>((resolve) => setImmediate(resol
  * aligned.
  */
 export async function renderCoursePages(opts: CoursePagesOptions): Promise<CoursePagesResult> {
-  return renderSharedCoursePages({ ...opts, fonts: await bundledPrintFonts(), rasteriseSvg: opts.rasteriseSvg ?? ((svg, w, h, _id, window) => rasteriseSvgGraphic(svg, w, h, window)), yieldToHost: yieldToEventLoop });
+  return renderSharedCoursePages({ ...opts, fonts: await bundledPrintFonts(), rasteriseSvg: opts.rasteriseSvg ?? ((svg, w, h, _id, window) => rasteriseSvgGraphic(svg, w, h, window)), rasterisePage: opts.rasterisePage ?? rasterisePageWithPoppler, yieldToHost: yieldToEventLoop });
 }
 
 /** The pinned document's identity, without decoding it. */

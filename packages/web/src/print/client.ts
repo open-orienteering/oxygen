@@ -56,8 +56,10 @@ import type { PrintFace, PrintWorkerNeed, PrintWorkerRequest, PrintWorkerRespons
  * 13 (M3, encoding by content): a PNG is asked at the job's quality and may
  * come back as a JPEG whose alpha is asked after it; a version-12 store holds
  * neither, so it is `notStored`.
+ * 14 (M4, flatten transparency): a job may carry `flatten`; this device never
+ * composes one (it goes to `maps.pdf`), and a version-13 store is `notStored`.
  */
-export const DEVICE_PRINT_JOB_VERSION = 13;
+export const DEVICE_PRINT_JOB_VERSION = 14;
 /** An idle print worker is terminated after this long (its decoded document is large). */
 export const PRINT_WORKER_IDLE_MS = 60_000;
 /**
@@ -80,9 +82,11 @@ export interface PrintedPdf {
  * Why an export could not be printed offline (§8.6 "Offline" 2a, 2b): no
  * stored job for the query (or one of another version), a stored job
  * above the device's limit, a device that cannot compose with the network
- * gone, or composing the stored job failed. The caller translates `code`.
+ * gone, composing the stored job failed, or the export flattens
+ * transparency, which only the server (or a venue box) does (M4,
+ * `needsServer`). The caller translates `code`.
  */
-export type OfflinePrintErrorCode = "notStored" | "tooLarge" | "unsupported" | "failed";
+export type OfflinePrintErrorCode = "notStored" | "tooLarge" | "unsupported" | "failed" | "needsServer";
 
 export class OfflinePrintError extends Error {
   readonly code: OfflinePrintErrorCode;
@@ -279,6 +283,11 @@ async function print(nameId: string, query: string, deps: PrintClientDeps): Prom
   const route = `/api/maps/${encodeURIComponent(nameId)}`;
   const server = async (): Promise<PrintedPdf> => ({ ...(await deps.server(`${route}/maps.pdf${query}`)), host: "server" });
 
+  // M4 (answer 6): flattening runs on the server only; a flatten export is never composed here.
+  if (new URLSearchParams(query.replace(/^\?/, "")).get("flatten") === "1") {
+    if (!deps.online()) throw new OfflinePrintError("needsServer");
+    return server();
+  }
   const limit = deviceLimit(deps.env());
   if (limit <= 0) {
     // The server prints for this device; with the network gone there is nothing to ask (2b).
@@ -297,7 +306,8 @@ async function print(nameId: string, query: string, deps: PrintClientDeps): Prom
   // A 2xx that is not a job (a proxy's login page, a cut body) is not the export's error: the server prints.
   const job = (await res.json().catch(() => null)) as PrintJob | null;
   if (!job || typeof job !== "object" || !Array.isArray(job.sheets)) return server();
-  if (job.version !== DEVICE_PRINT_JOB_VERSION || printCost(job) > limit) return server();
+  // `job.flatten` backs the query up: a flatten job goes to the server however it was asked.
+  if (job.version !== DEVICE_PRINT_JOB_VERSION || job.flatten || printCost(job) > limit) return server();
   // 2c: an event stored on this device follows its exports.
   const keep = (await deps.store.readManifest(nameId)) !== null;
   if (keep) await deps.store.putJob(nameId, query, job, new Date().toISOString()).catch((err: unknown) => console.warn("offline print: the job was not stored", err));
@@ -315,6 +325,7 @@ async function print(nameId: string, query: string, deps: PrintClientDeps): Prom
 async function printStored(nameId: string, query: string, limit: number, deps: PrintClientDeps): Promise<PrintedPdf> {
   const stored = await deps.store.getJob(nameId, query);
   if (!stored || stored.job.version !== DEVICE_PRINT_JOB_VERSION) throw new OfflinePrintError("notStored");
+  if (stored.job.flatten) throw new OfflinePrintError("needsServer");
   if (printCost(stored.job) > limit) throw new OfflinePrintError("tooLarge");
   let bytes: ArrayBuffer;
   try {

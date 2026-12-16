@@ -16,7 +16,7 @@ import type { CoursePrintStatus } from "../lib/structured-search/anchors/course-
 import { formatStoredAt, isOfflinePrepareError, offlinePrintErrorCode, useOfflinePrintProgress, useStoreMapsOffline } from "./useOfflineMaps";
 
 /** An `OfflinePrintError`'s message (G17, course-print.md §8.6 "Offline"). */
-const OFFLINE_ERROR = { notStored: "exportNotStored", tooLarge: "exportTooLarge", unsupported: "exportOfflineUnsupported", failed: "exportOfflineFailed" } as const;
+const OFFLINE_ERROR = { notStored: "exportNotStored", tooLarge: "exportTooLarge", unsupported: "exportOfflineUnsupported", failed: "exportOfflineFailed", needsServer: "exportFlattenNeedsServer" } as const;
 
 export interface CourseSheetInfo {
   /** The course's first own sheet with a layout to read (Edit layout). */

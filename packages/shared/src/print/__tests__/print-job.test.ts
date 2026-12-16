@@ -204,7 +204,9 @@ describe("renderPrintJob (§8.5)", () => {
     expect(document).toHaveBeenCalledTimes(1);
     expect(document).toHaveBeenCalledWith(hash);
     // Version 1 carried no patch (G14); version 2 drew images after each layer, over the purple (J5).
-    expect(PRINT_JOB_VERSION).toBe(13);
+    expect(PRINT_JOB_VERSION).toBe(14);
+    // Version 13 knew no flatten (M4): a host at 14 does not compose it.
+    await expect(renderPrintJob({ ...j, version: 13 } as unknown as PrintJob, host())).rejects.toThrow("Unsupported print job version 13");
     // Version 12 knew no encoding by content (M3): a host at 13 does not compose it.
     await expect(renderPrintJob({ ...j, version: 12 } as unknown as PrintJob, host())).rejects.toThrow("Unsupported print job version 12");
     // Version 11 knew no export quality (M2): a host at 12 does not compose it.
@@ -213,6 +215,24 @@ describe("renderPrintJob (§8.5)", () => {
     await expect(renderPrintJob({ ...j, version: 10 } as unknown as PrintJob, host())).rejects.toThrow("Unsupported print job version 10");
     await expect(renderPrintJob({ ...j, version: 1 } as unknown as PrintJob, host())).rejects.toThrow("Unsupported print job version 1");
     await expect(renderPrintJob({ ...j, version: 2 } as unknown as PrintJob, host())).rejects.toThrow("Unsupported print job version 2");
+  });
+});
+
+describe("renderPrintJob with flatten (M4, §6.3)", () => {
+  const art = { id: "art", anchor: "page" as const, kind: "image" as const, graphicId: 7, x: 0, y: 0, width: 210, height: 148, blend: "multiply" as const };
+
+  it("refuses a flatten job on a host without a page rasteriser, so it never prints unflattened", async () => {
+    await expect(renderPrintJob({ ...job([sheet("A", [art])], [{ id: 7, mime: "image/png" }]), flatten: true }, host())).rejects.toThrow("This host cannot flatten transparency; the server prints this export");
+  });
+
+  it("passes flatten and the host's rasteriser to the composer; without flatten the rasteriser is unused", async () => {
+    const rasterisePage = vi.fn(async (_pdf: Uint8Array, w: number, h: number) => Uint8Array.from([0xff, 0xd8, 0xff, 0xc0, 0x00, 0x11, 0x08, h >> 8, h & 255, w >> 8, w & 255, 0x03, 1, 0x11, 0, 2, 0x11, 1, 3, 0x11, 1, 0xff, 0xd9]));
+    const j = job([sheet("A", [art])], [{ id: 7, mime: "image/png" }], "draft");
+    await renderPrintJob(j, host({ rasterisePage }));
+    expect(rasterisePage).not.toHaveBeenCalled();
+    await renderPrintJob({ ...j, flatten: true }, host({ rasterisePage }));
+    expect(rasterisePage).toHaveBeenCalledTimes(1);
+    expect(rasterisePage.mock.calls[0].slice(1)).toEqual([2480, 1748, "draft"]);
   });
 });
 
