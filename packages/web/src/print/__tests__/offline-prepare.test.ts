@@ -106,7 +106,7 @@ describe("prepareOfflinePrint (§8.6 \"Offline\")", () => {
     expect(r.manifest!.queries.sort()).toEqual(["", "?allControls=1", "?courses=3", "?setter=1"].sort());
     for (const q of r.manifest!.queries) expect((await s.store.getJob("ev", q))?.storedAt).toBe("2026-11-14T10:00:00.000Z");
     const paths = s.caches.get("offline-print").paths();
-    expect(paths).toContain(graphicUrl("ev", 7));
+    expect(paths).toContain(graphicUrl("ev", 7, undefined, undefined, { quality: "high" }));
     expect(paths.some((p) => /\/graphics\/8\/print\.png\?w=\d+&h=\d+$/.test(p))).toBe(true);
     // The same SVG sheet under four queries is composed once.
     expect(s.compose).toHaveBeenCalledTimes(1);
@@ -154,7 +154,7 @@ describe("prepareOfflinePrint (§8.6 \"Offline\")", () => {
     expect(r.status).toBe("partial");
     expect(r.manifest!.complete).toBe(false);
     expect(await s.store.getJob("ev", "?courses=3")).not.toBeNull();
-    expect(s.caches.get("offline-print").paths()).toContain(graphicUrl("ev", 7));
+    expect(s.caches.get("offline-print").paths()).toContain(graphicUrl("ev", 7, undefined, undefined, { quality: "high" }));
   });
 
   it("a graphic the server refuses, or the network dropping during the SVG compose, leaves the run partial and the earlier copy kept", async () => {
@@ -163,12 +163,12 @@ describe("prepareOfflinePrint (§8.6 \"Offline\")", () => {
     await prepareOfflinePrint("ev", {}, s.deps);
     const svgKey = s.caches.get("offline-print").paths().find((p) => /\/graphics\/8\/print\.png\?w=/.test(p))!;
     // The PNG answered 404.
-    const png404 = setup({ graphic: (url) => (url.endsWith("/graphics/7/print.png") ? new Response("gone", { status: 404 }) : undefined as unknown as Response) });
+    const png404 = setup({ graphic: (url) => (url.endsWith("/graphics/7/print.png?quality=high") ? new Response("gone", { status: 404 }) : undefined as unknown as Response) });
     png404.deps.store = s.store;
     const a = await prepareOfflinePrint("ev", {}, png404.deps);
     expect(a.status).toBe("partial");
-    expect(a.manifest!.skipped).toContainEqual({ query: graphicUrl("ev", 7), status: 404, message: "gone" });
-    expect(s.caches.get("offline-print").paths()).toContain(graphicUrl("ev", 7));
+    expect(a.manifest!.skipped).toContainEqual({ query: graphicUrl("ev", 7, undefined, undefined, { quality: "high" }), status: 404, message: "gone" });
+    expect(s.caches.get("offline-print").paths()).toContain(graphicUrl("ev", 7, undefined, undefined, { quality: "high" }));
     // The SVG's box request with no network.
     resetPrintClient();
     resetPreparedDocuments();
@@ -283,7 +283,7 @@ describe("prepareOfflinePrint (§8.6 \"Offline\")", () => {
 });
 
 describe("prepareOfflinePrint at the event's quality (M2, §8.6; Q9)", () => {
-  it("a PNG with a box in its job is stored at that box and as stored (Layout mode's canvas); another job's box too", async () => {
+  it("a PNG with a box in its job is stored at that box, not again unboxed; another job's box too", async () => {
     const boxed = (box: [number, number]) => {
       const j = fixturePrintJob();
       return { ...j, graphics: j.graphics.map((g) => (g.mime === "image/png" ? { ...g, box } : g)) };
@@ -294,7 +294,8 @@ describe("prepareOfflinePrint at the event's quality (M2, §8.6; Q9)", () => {
     const paths = s.caches.get("offline-print").paths();
     expect(paths).toContain(graphicUrl("ev", 7, [2, 1], undefined, { quality: "high" }));
     expect(paths).toContain(graphicUrl("ev", 7, [3, 2], undefined, { quality: "high" }));
-    expect(paths).toContain(graphicUrl("ev", 7));
+    // The unboxed copy is no longer stored at Draft or High (user 2026-12-16: the canvas reads any stored copy).
+    expect(paths).not.toContain(graphicUrl("ev", 7));
     // A PNG answer asks no alpha (M3).
     expect(paths.some((p) => p.includes("alpha=1"))).toBe(false);
   });

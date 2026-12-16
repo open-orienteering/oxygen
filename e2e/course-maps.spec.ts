@@ -1151,7 +1151,9 @@ test.describe("offline print: the job kept on the device (G17, course-print.md Â
     expect(stored).toContain("/api/maps/itest/print-job");
     expect(stored).toContain("/api/maps/itest/print-job?allControls=1");
     expect(stored).toContain(`/api/maps/itest/print-job?maps=${sheetSeq}`);
-    expect(stored).toContain(`/api/maps/itest/graphics/${pngId}/print.png`);
+    // The PNG once, as the event's quality asks it; not again unboxed (the canvas reads any stored copy, user 2026-12-16).
+    expect(stored).toContain(`/api/maps/itest/graphics/${pngId}/print.png?quality=high`);
+    expect(stored).not.toContain(`/api/maps/itest/graphics/${pngId}/print.png`);
     expect(stored.some((p) => new RegExp(`^/api/maps/itest/graphics/${svgId}/print\\.png\\?w=\\d+&h=\\d+$`).test(p))).toBe(true);
     expect(stored).toContain("/offline-print/itest");
 

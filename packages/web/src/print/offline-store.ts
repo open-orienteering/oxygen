@@ -105,12 +105,27 @@ function isManifest(m: unknown): m is OfflinePrintManifest {
   return typeof o.storedAt === "string" && Array.isArray(o.queries) && Array.isArray(o.skipped) && typeof o.complete === "boolean";
 }
 
+/** One stored `print.png` answer of a PNG graphic (`graphicCopies`). */
+export interface StoredGraphicCopy {
+  url: string;
+  bytes: ArrayBuffer;
+  contentType: string;
+  /** The `w × h` it was asked at; absent = unboxed. */
+  box?: [number, number];
+}
+
 export interface OfflinePrintStore {
   putJob(nameId: string, query: string, job: PrintJob, storedAt: string): Promise<void>;
   getJob(nameId: string, query: string): Promise<StoredJob | null>;
   /** A `print.png` answer, with its content type (M3: a JPEG, or empty bytes for an opaque alpha's 204). */
   putGraphic(url: string, bytes: ArrayBuffer, contentType?: string): Promise<void>;
   getGraphic(url: string): Promise<ArrayBuffer | null>;
+  /**
+   * A PNG graphic's stored print copies (user 2026-12-16: Layout mode offline uses any of them): the
+   * unboxed `print.png` and every `…quality=` answer, never an alpha (`alpha=1`) or an SVG's box, with
+   * the content type each was stored with; largest box first.
+   */
+  graphicCopies?(nameId: string, id: number): Promise<StoredGraphicCopy[]>;
   readManifest(nameId: string): Promise<OfflinePrintManifest | null>;
   writeManifest(nameId: string, m: OfflinePrintManifest): Promise<void>;
   /** Deletes the event's jobs and graphics whose keys are not in `keep`. */
@@ -177,6 +192,28 @@ export function createOfflinePrintStore(storage: () => CacheStorageLike | null =
     },
     readManifest,
     writeManifest: (nameId, m) => write(manifestKey(nameId), new Response(JSON.stringify(m), { headers: { "content-type": "application/json" } })),
+    async graphicCopies(nameId, id) {
+      const c = await cache();
+      if (!c) return [];
+      const base = graphicUrl(nameId, id);
+      const out: StoredGraphicCopy[] = [];
+      for (const req of await c.keys()) {
+        const path = pathOf(req.url);
+        const [p, query = ""] = path.split("?");
+        if (p !== base) continue;
+        const params = new URLSearchParams(query);
+        if (params.has("alpha") || (query && !params.has("quality"))) continue;
+        const res = await c.match(path).catch(() => undefined);
+        if (!res) continue;
+        const bytes = await res.arrayBuffer().catch(() => null);
+        if (!bytes || !bytes.byteLength) continue;
+        const w = Number(params.get("w")), h = Number(params.get("h"));
+        out.push({ url: path, bytes, contentType: res.headers.get("content-type") ?? "image/png", ...(w > 0 && h > 0 ? { box: [w, h] as [number, number] } : {}) });
+      }
+      // Unboxed (the stored size) first, then by box area.
+      const area = (x: StoredGraphicCopy) => (x.box ? x.box[0] * x.box[1] : Number.POSITIVE_INFINITY);
+      return out.sort((a, b) => area(b) - area(a));
+    },
     async retain(nameId, keep) {
       const prefix = eventPrefix(nameId);
       const kept = new Set([...keep].map(pathOf));

@@ -300,8 +300,8 @@ async function run(nameId: string, opts: PrepareOptions, deps: PrepareDeps): Pro
     if (documentHash) await deps.document(documentHash, nameId);
     await deps.faces();
 
-    // Each PNG at the box its job asks (M2: the event's quality, Q9), and as stored: Layout mode's canvas reads
-    // the unboxed print.png offline (map-rendering.md §5.2) until the user decides how it reads a resampled one.
+    // Each PNG as its job asks it (M2: the event's quality, Q9), once; Layout mode's canvas reads any stored copy
+    // offline (map-rendering.md §5.2, user 2026-12-16).
     // M3: at Draft and High the prepared image (`&quality=`), and after a JPEG its alpha (`&alpha=1`, empty when opaque).
     const pngs = new Set<string>();
     const alphaOf = new Map<string, string>();
@@ -309,7 +309,9 @@ async function run(nameId: string, opts: PrepareOptions, deps: PrepareDeps): Pro
       const q = job.quality === "draft" || job.quality === "high" ? job.quality : undefined;
       for (const g of job.graphics) {
         if (g.mime !== "image/png") continue;
-        pngs.add(graphicUrl(nameId, g.id));
+        // The unboxed copy only where a job asks it (Original); Layout mode offline reads any stored copy
+        // (user 2026-12-16, `graphicCopies`).
+        if (!q && !g.box) pngs.add(graphicUrl(nameId, g.id));
         if (q) {
           const url = graphicUrl(nameId, g.id, g.box, undefined, { quality: q });
           pngs.add(url);

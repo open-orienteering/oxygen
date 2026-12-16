@@ -105,7 +105,12 @@ export interface GraphicTextureDeps {
   /** `createImageBitmap`; the options are always unpremultiplied and unconverted. */
   decode: (blob: Blob, opts: ImageBitmapOptions) => Promise<ImageBitmap>;
   /** The offline print store to read on a network failure; null none. */
-  store?: Pick<OfflinePrintStore, "getGraphic"> | null;
+  store?: Pick<OfflinePrintStore, "getGraphic" | "graphicCopies"> | null;
+  /**
+   * A JPEG print copy with its grey-PNG alpha as one RGBA image (offline, user 2026-12-16); default an
+   * OffscreenCanvas merge, null where there is none (the JPEG copy is then not used).
+   */
+  withAlpha?: ((jpeg: Blob, alpha: Blob) => Promise<Blob | null>) | null;
   kioskKey?: string | null;
   budgetBytes?: number;
   maxPx?: number;
@@ -298,9 +303,34 @@ export class GraphicTextures {
     }, wait);
   }
 
+  /**
+   * Offline and the unboxed `print.png` not stored: any stored print copy of the graphic (user 2026-12-16,
+   * `map-rendering.md` §5.2), a PNG first, else a JPEG merged with its alpha (an empty alpha = opaque).
+   */
+  private async storedCopy(id: number): Promise<Blob | null> {
+    const copies = (await this.deps.store?.graphicCopies?.(this.nameId, id).catch(() => [])) ?? [];
+    const png = copies.find((c) => !c.contentType.startsWith("image/jpeg"));
+    if (png) return new Blob([png.bytes], { type: "image/png" });
+    for (const c of copies) {
+      const alphaUrl = graphicUrl(this.nameId, id, c.box, undefined, { alpha: true });
+      const alpha = await this.deps.store?.getGraphic(alphaUrl).catch(() => null);
+      if (!alpha) continue;
+      const jpeg = new Blob([c.bytes], { type: "image/jpeg" });
+      if (!alpha.byteLength) return jpeg;
+      const merge = this.deps.withAlpha === undefined ? mergeAlpha : this.deps.withAlpha;
+      const merged = merge ? await merge(jpeg, new Blob([alpha], { type: "image/png" })).catch(() => null) : null;
+      if (merged) return merged;
+    }
+    return null;
+  }
+
   private probe(id: number, e: Entry): void {
     e.probing = (async () => {
-      const r = await this.bytesOf(graphicUrl(this.nameId, id));
+      let r = await this.bytesOf(graphicUrl(this.nameId, id));
+      if (r.status === 0) {
+        const copy = await this.storedCopy(id);
+        if (copy) r = { status: 200, blob: copy };
+      }
       if (this.disposed) return;
       e.tentative = false;
       if (r.blob) {
@@ -473,5 +503,27 @@ export class GraphicTextures {
         this.shrinking = false;
       }
     })();
+  }
+}
+
+/** A JPEG and its grey alpha as one RGBA PNG, by an OffscreenCanvas; null where the browser has none. */
+async function mergeAlpha(jpeg: Blob, alpha: Blob): Promise<Blob | null> {
+  if (typeof OffscreenCanvas === "undefined" || typeof createImageBitmap === "undefined") return null;
+  const [rgb, a] = await Promise.all([createImageBitmap(jpeg), createImageBitmap(alpha)]);
+  try {
+    const canvas = new OffscreenCanvas(rgb.width, rgb.height);
+    const ctx = canvas.getContext("2d");
+    if (!ctx) return null;
+    ctx.drawImage(a, 0, 0, rgb.width, rgb.height);
+    const mask = ctx.getImageData(0, 0, rgb.width, rgb.height);
+    ctx.clearRect(0, 0, rgb.width, rgb.height);
+    ctx.drawImage(rgb, 0, 0);
+    const out = ctx.getImageData(0, 0, rgb.width, rgb.height);
+    for (let i = 0; i < out.data.length; i += 4) out.data[i + 3] = mask.data[i];
+    ctx.putImageData(out, 0, 0);
+    return await canvas.convertToBlob({ type: "image/png" });
+  } finally {
+    rgb.close();
+    a.close();
   }
 }
