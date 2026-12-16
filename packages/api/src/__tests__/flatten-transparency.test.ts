@@ -6,6 +6,9 @@
  * pdftocairo is missing, required under CI (§9.3).
  */
 
+import { chmodSync, mkdtempSync, readdirSync, rmSync, writeFileSync } from "node:fs";
+import { tmpdir } from "node:os";
+import { join } from "node:path";
 import { describe, expect, it } from "vitest";
 import sharp from "sharp";
 import { PdfWriter } from "@oxygen/shared/print";
@@ -43,8 +46,27 @@ describe.skipIf(!tool && !process.env.CI)("rasterisePageWithPoppler (M4)", () =>
 
   it("kills the child at the timeout", async () => {
     const pdf = await onePage(420, 594);
-    await expect(rasterisePageWithPoppler(pdf, 9933, 14043, "high", 1)).rejects.toThrow(/pdftocairo took longer than 0 s/);
+    await expect(rasterisePageWithPoppler(pdf, 9933, 14043, "high", 1)).rejects.toThrow("pdftocairo took longer than 1 s");
   }, 60_000);
+});
+
+describe("rasterisePageWithPoppler when the child dies", () => {
+  it("rejects when the rasteriser is killed by a signal (a crash or the OOM killer), and leaves no directory", async () => {
+    const dir = mkdtempSync(join(tmpdir(), "m4-crash-"));
+    const script = join(dir, "crash.sh");
+    writeFileSync(script, "#!/bin/sh\nkill -SEGV $$\n");
+    chmodSync(script, 0o755);
+    const was = FLATTEN_RASTERISER.command;
+    FLATTEN_RASTERISER.command = script;
+    const before = readdirSync(tmpdir()).filter((n) => n.startsWith("oxygen-flatten-")).length;
+    try {
+      await expect(rasterisePageWithPoppler(new Uint8Array([1]), 10, 10, "high")).rejects.toThrow(`${script} was killed`);
+      expect(readdirSync(tmpdir()).filter((n) => n.startsWith("oxygen-flatten-")).length).toBeLessThanOrEqual(before);
+    } finally {
+      FLATTEN_RASTERISER.command = was;
+      rmSync(dir, { recursive: true, force: true });
+    }
+  });
 });
 
 describe("rasterisePageWithPoppler without poppler", () => {

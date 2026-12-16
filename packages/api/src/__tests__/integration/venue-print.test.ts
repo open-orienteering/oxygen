@@ -53,7 +53,7 @@ const BIG_TOKEN = 2n ** 60n + 505n;
 /** Everything the box prints, as the routes answer it. */
 interface Prints {
   mapsPdf: Buffer;
-  /** `maps.pdf?flatten=1` (M4): the box runs the server's code, poppler included. */
+  /** `maps.pdf?flatten=1` (M4): the box takes the query as the cloud does; no page of this fixture qualifies, so it is the unflagged file. */
   flatPdf: Buffer;
   job: PrintJob;
   /** `print.png` of every graphic in the job, by id. */
@@ -237,6 +237,7 @@ describe("printing on a venue box from its checkout copy (course-print.md §8.7)
     for (const [id, png] of cloud.pngs) expect(venue.pngs.get(id)!.equals(png)).toBe(true);
     expect(venue.mapsPdf.equals(cloud.mapsPdf)).toBe(true);
     expect(venue.flatPdf.equals(cloud.flatPdf)).toBe(true);
+    expect(cloud.flatPdf.equals(cloud.mapsPdf)).toBe(true);
     expect(venue.descriptionsPdf.equals(cloud.descriptionsPdf)).toBe(true);
   }, 120_000);
 });

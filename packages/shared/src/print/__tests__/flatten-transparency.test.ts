@@ -82,6 +82,12 @@ describe("flattenReason (answer 5, M4)", () => {
     expect(flattenReason(page([], [image(1, 210_000, 297_000, { blend: "multiply" })]), () => undefined)).toBeNull();
     expect(flattenReason(page([], [image(1, 210_000, 297_000, { blend: "multiply" })]), () => ({ bytes: false, alpha: true }))).toBeNull();
   });
+  it("an image with an alpha of its own drawn over a large opaque image qualifies; one drawn before it does not", () => {
+    const own = (id: number) => (id === 2 ? { bytes: true, alpha: true } : { bytes: true, alpha: false });
+    expect(flattenReason(page([image(1, 210_000, 297_000)], [image(2, 20_000, 20_000)]), own)).toMatch(/graphic 2 has its own transparency over graphic 1/);
+    expect(flattenReason(page([image(2, 20_000, 20_000), image(1, 210_000, 297_000)]), own)).toBeNull();
+  });
+
   it("a large image with an alpha of its own qualifies (card 3)", () => {
     expect(flattenReason(page([], [image(1, 210_000, 297_000)]), () => ({ bytes: true, alpha: true }))).toMatch(/its own transparency/);
   });
@@ -93,6 +99,13 @@ describe("flattenPixels", () => {
     expect(flattenPixels(A4, 300)).toEqual({ width: 2480, height: 3508, dpi: 300, capped: false });
     expect(flattenPixels({ widthMm: 297, heightMm: 420 }, 600).capped).toBe(false);
   });
+  it("keeps the long side within cairo's 32 767 px on a long narrow paper", () => {
+    const strip = flattenPixels({ widthMm: 2000, heightMm: 100 }, 600);
+    expect(strip.capped).toBe(true);
+    expect(strip.width).toBeLessThanOrEqual(32_767);
+    expect(strip.dpi).toBe(416);
+  });
+
   it("lowers the dpi of a larger page to stay under the cap", () => {
     const a2 = flattenPixels({ widthMm: 420, heightMm: 594 }, 600);
     expect(a2.capped).toBe(true);

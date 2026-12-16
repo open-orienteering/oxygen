@@ -560,7 +560,10 @@ parses nothing — it stores the chunks and starts the job.
 `pdftocairo` in a child process of the print worker, one page at a time.
 Measured on 4 cores: about 1.5 s for an A4 page at 600 dpi all in, and an
 A3 page at 600 dpi peaks at about 290 MB in the child, on top of the
-worker. A 10-page flatten export stays well inside `--timeout=300`; a
+worker. On Cloud Run `/tmp` is instance memory too: the page's
+uncompressed TIFF (up to about 210 MB at A3 / 600 dpi) sits there while
+sharp encodes it from the file, so count about 500 MB per page being
+flattened, beside the worker's own peak. A 10-page flatten export stays well inside `--timeout=300`; a
 child is killed after 120 s and the export fails with a 400 naming the
 page. The image carries `poppler-utils` for this.
 - **Height-field memory.** Every import ends by deriving the map's

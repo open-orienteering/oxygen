@@ -638,7 +638,10 @@ describe("encoding by content: print.png's quality and alpha (M3, §6.3, §8.5)"
   }, 180_000);
 });
 
-describe("flatten transparency (M4, §6.3, §8.5)", () => {
+// §9.3: skipped where poppler is missing, required under CI.
+const poppler = (await hasTool("pdftocairo")) && (await hasTool("qpdf"));
+
+describe.skipIf(!poppler && !process.env.CI)("flatten transparency (M4, §6.3, §8.5)", () => {
   // One sheet under a whole-sheet artwork on Multiply (qualifies), one plain sheet (does not).
   let flatSeq: number;
   let artId: number;
@@ -680,7 +683,7 @@ describe("flatten transparency (M4, §6.3, §8.5)", () => {
     const c = node.Contents()!;
     const refs = c instanceof PDFArray ? c.asArray() : [c];
     const content = refs.map((r) => Buffer.from(decodePDFRawStream(pdf.context.lookup(r as PDFRef) as PDFRawStream).decode()).toString("latin1")).join("\n");
-    return { filters, content, group: node.get(PDFName.of("Group")) };
+    return { filters, content, group: node.get(PDFName.of("Group")), vp: String(node.get(PDFName.of("VP")) ?? "") };
   }
 
   it("the job carries flatten only when asked, at version 14; the 400s are the same on both routes", async () => {
@@ -709,13 +712,16 @@ describe("flatten transparency (M4, §6.3, §8.5)", () => {
     expect(page.content).toMatch(/^q 595\.276 0 0 841\.89 0 0 cm \/\S+ Do Q$/);
     expect(page.group).toBeUndefined();
     const before = await pageOf(plain.rawPayload, 1);
+    // `/Measure /GEO` kept (test.ocd is georeferenced).
+    expect(page.vp).toMatch(/GEO/);
+    expect(page.vp).toBe(before.vp);
     expect(before.content).toMatch(/\/BM \/Multiply|\/GS\d+ gs/);
     // The plain sheet keeps its content stream.
     expect((await pageOf(flat.rawPayload, 0)).content).toBe((await pageOf(plain.rawPayload, 0)).content);
     // Nothing qualifies: the unflagged bytes.
     const onlyPlain = `?maps=${sheetSeqs[0]}`;
     expect((await get(pdfUrl(vec.nameId, `${onlyPlain}&flatten=1`))).rawPayload.equals((await get(pdfUrl(vec.nameId, onlyPlain))).rawPayload)).toBe(true);
-    if (await hasTool("qpdf")) expect(await qpdfCheck(flat.rawPayload)).toMatch(/No syntax or stream encoding errors/);
+    expect(await qpdfCheck(flat.rawPayload)).toMatch(/No syntax or stream encoding errors/);
   }, 180_000);
 
   it("maps.pdf?flatten=1 equals the job composed over HTTP with the server's page rasteriser", async () => {
