@@ -1609,8 +1609,9 @@ device cannot compose). In order:
    quality only, user 2026-12-15 Q9; without a box, as stored); at Draft
    and High it is asked as `print.png?[w=&h=&]quality=` and kept with its
    content type, and after a JPEG answer its alpha `…alpha=1` too (a 204
-   kept as empty bytes, read as opaque; M3); the unboxed copy stays for
-   the canvas. The box-learning chunks never put two jobs that box one
+   kept as empty bytes, read as opaque; M3). The unboxed copy is stored
+   only where a job asks it (Original): Layout mode offline reads any
+   stored copy (user 2026-12-16, `map-rendering.md` §5.2). The box-learning chunks never put two jobs that box one
    PNG differently together. An SVG's
    box depends on the composed page (§8.5 "A PNG's pixel box is in the job, an SVG's is not"), so
    the boxes are **learned by composing once**: the distinct sheets that
@@ -2433,7 +2434,7 @@ except where flattening is named; kept as the record of why).
   `maps.pdf` / `print-job` query and in the job, so `PRINT_JOB_VERSION`
   went 11 → 12 (M2) and 12 → 13 (M3), `DEVICE_PRINT_JOB_VERSION` with
   it. The offline store (§8.6 "Offline") holds what the event's quality
-  needs, and the unboxed copy for the canvas.
+  needs; the canvas reads any of those copies offline.
 - **Determinism** (§3.2): resampling and JPEG encoding are equal for
   equal input on one libvips build, not across builds. Digest tests on
   pages with resampled or JPEG images break on an image upgrade; such
@@ -2473,11 +2474,10 @@ event's quality only. 10 a rough estimate, a warning above 30 MB that
 offers Draft and Flatten. 11 accepted: such pages are compared as
 rasters. Open: 6 (where flattening runs; the user asked why a venue box
 could not: it runs the server's code, so "server" includes it). Raised by
-M2 and open: Layout mode offline reads a PNG's unboxed `print.png`
-(`map-rendering.md` §5.2), which a store of one quality alone would not
-hold (recommended: the canvas takes any stored `print.png` of the
-graphic). Until it is answered, the store keeps each PNG unboxed as well
-as at its box (M2a).
+M2 and answered (user 2026-12-16): Layout mode offline takes any stored
+`print.png` copy of a PNG graphic (`graphicCopies`; a PNG copy first,
+else a JPEG merged with its alpha), so the store keeps each PNG once, as
+its job asks it (`map-rendering.md` §5.2).
 
 **Open questions for the user** (as put before the answers above; each
 row that needs one asks before it starts):

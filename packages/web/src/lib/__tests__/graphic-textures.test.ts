@@ -4,6 +4,7 @@
  * on a network failure, unpremultiplied decoding under the size cap, the budget, failures, retries
  * of transient ones, one box per SVG per frame, dropping graphics no longer drawn.
  */
+import type { StoredGraphicCopy } from "../../print/offline-store";
 import { describe, expect, it, vi } from "vitest";
 import { svgRasterBox as printSvgRasterBox } from "@oxygen/shared/print";
 import { EVICT_FRAMES, GraphicTextures, svgDrawBox, svgRasterBox } from "../graphic-textures";
@@ -11,7 +12,7 @@ import { EVICT_FRAMES, GraphicTextures, svgDrawBox, svgRasterBox } from "../grap
 interface FakeBitmap { width: number; height: number; closed: boolean; close(): void; opts: ImageBitmapOptions }
 const bitmap = (width: number, height: number, opts: ImageBitmapOptions): FakeBitmap => ({ width, height, closed: false, opts, close() { this.closed = true; } });
 
-function setup(routes: Record<string, number | [number, number] | "offline">, opts: { store?: Record<string, ArrayBuffer>; budgetBytes?: number; maxPx?: number; kioskKey?: string; retryBaseMs?: number } = {}) {
+function setup(routes: Record<string, number | [number, number] | "offline">, opts: { store?: Record<string, ArrayBuffer>; copies?: Record<number, StoredGraphicCopy[]>; withAlpha?: ((jpeg: Blob, alpha: Blob) => Promise<Blob | null>) | null; budgetBytes?: number; maxPx?: number; kioskKey?: string; retryBaseMs?: number } = {}) {
   const calls: { url: string; headers: Record<string, string> }[] = [];
   const fetch = vi.fn(async (url: string, init?: RequestInit) => {
     calls.push({ url, headers: (init?.headers ?? {}) as Record<string, string> });
@@ -27,8 +28,8 @@ function setup(routes: Record<string, number | [number, number] | "offline">, op
     decoded.push(b);
     return b as unknown as ImageBitmap;
   });
-  const store = { getGraphic: vi.fn(async (url: string) => opts.store?.[url] ?? null) };
-  const g = new GraphicTextures("ev 1", { fetch, decode, store, kioskKey: opts.kioskKey, budgetBytes: opts.budgetBytes, maxPx: opts.maxPx, resizeDelayMs: 20, retryBaseMs: opts.retryBaseMs });
+  const store = { getGraphic: vi.fn(async (url: string) => opts.store?.[url] ?? null), graphicCopies: vi.fn(async (_nameId: string, id: number) => opts.copies?.[id] ?? []) };
+  const g = new GraphicTextures("ev 1", { fetch, decode, store, ...(opts.withAlpha !== undefined ? { withAlpha: opts.withAlpha } : {}), kioskKey: opts.kioskKey, budgetBytes: opts.budgetBytes, maxPx: opts.maxPx, resizeDelayMs: 20, retryBaseMs: opts.retryBaseMs });
   const released: FakeBitmap[] = [];
   g.onRelease = (b) => released.push(b as unknown as FakeBitmap);
   const changes = vi.fn();
@@ -138,6 +139,42 @@ describe("GraphicTextures", () => {
     await settle();
     expect((t.g.get(img(7)) as unknown as FakeBitmap).width).toBe(64);
     expect(t.store.getGraphic).toHaveBeenCalledWith(`${base}/7/print.png`);
+  });
+
+  it("offline, the unboxed copy not stored: any stored print copy, a PNG first (user 2026-12-16)", async () => {
+    const json = async (v: unknown) => new Blob([JSON.stringify(v)]).arrayBuffer();
+    const t = setup({ [`${base}/7/print.png`]: "offline" }, {
+      copies: { 7: [
+        { url: `${base}/7/print.png?w=40&h=20&quality=high`, bytes: await json([40, 20]), contentType: "image/jpeg", box: [40, 20] },
+        { url: `${base}/7/print.png?w=32&h=16&quality=draft`, bytes: await json([32, 16]), contentType: "image/png", box: [32, 16] },
+      ] },
+    });
+    t.g.get(img(7));
+    await settle();
+    expect((t.g.get(img(7)) as unknown as FakeBitmap).width).toBe(32);
+    expect(t.store.graphicCopies).toHaveBeenCalledWith("ev 1", 7);
+  });
+
+  it("offline, only a JPEG copy: with an empty alpha the JPEG; with an alpha merged into one image; no merge, no texture", async () => {
+    const json = async (v: unknown) => new Blob([JSON.stringify(v)]).arrayBuffer();
+    const copy = { url: `${base}/7/print.png?w=40&h=20&quality=high`, bytes: await json([40, 20]), contentType: "image/jpeg", box: [40, 20] as [number, number] };
+    const alphaUrl = `${base}/7/print.png?w=40&h=20&alpha=1`;
+    const opaque = setup({ [`${base}/7/print.png`]: "offline" }, { copies: { 7: [copy] }, store: { [alphaUrl]: new ArrayBuffer(0) } });
+    opaque.g.get(img(7));
+    await settle();
+    expect((opaque.g.get(img(7)) as unknown as FakeBitmap).width).toBe(40);
+
+    const withAlpha = vi.fn(async () => new Blob([JSON.stringify([41, 20])]));
+    const merged = setup({ [`${base}/7/print.png`]: "offline" }, { copies: { 7: [copy] }, store: { [alphaUrl]: await json("alpha") }, withAlpha });
+    merged.g.get(img(7));
+    await settle();
+    expect(withAlpha).toHaveBeenCalledTimes(1);
+    expect((merged.g.get(img(7)) as unknown as FakeBitmap).width).toBe(41);
+
+    const none = setup({ [`${base}/7/print.png`]: "offline" }, { copies: { 7: [copy] }, store: { [alphaUrl]: await json("alpha") }, withAlpha: null });
+    none.g.get(img(7));
+    await settle();
+    expect(none.decoded).toHaveLength(0);
   });
 
   it("one SVG at two sizes in a frame is asked once, at the larger box, and settles", async () => {

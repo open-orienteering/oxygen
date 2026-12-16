@@ -86,3 +86,24 @@ describe("offline print store", () => {
     await store.pruneEvents();
   });
 });
+
+describe("graphicCopies (user 2026-12-16)", () => {
+  it("a PNG graphic's unboxed and quality copies, largest first, never an alpha or an SVG box; other graphics and events left out", async () => {
+    const caches = new MemoryCaches();
+    const store = createOfflinePrintStore(() => caches);
+    const put = (url: string, type = "image/png", n = 3) => store.putGraphic(url, new Uint8Array(n).buffer, type);
+    await put(graphicUrl("ev", 7, [10, 5], undefined, { quality: "high" }), "image/jpeg");
+    await put(graphicUrl("ev", 7, [20, 10], undefined, { quality: "draft" }));
+    await put(graphicUrl("ev", 7, [10, 5], undefined, { alpha: true }));
+    await put(graphicUrl("ev", 7, [30, 15]));
+    await put(graphicUrl("ev", 7));
+    await put(graphicUrl("ev", 8, undefined, undefined, { quality: "high" }));
+    await put(graphicUrl("other", 7, undefined, undefined, { quality: "high" }));
+    const copies = await store.graphicCopies!("ev", 7);
+    expect(copies.map((c) => [c.url, c.contentType, c.box])).toEqual([
+      [graphicUrl("ev", 7), "image/png", undefined],
+      [graphicUrl("ev", 7, [20, 10], undefined, { quality: "draft" }), "image/png", [20, 10]],
+      [graphicUrl("ev", 7, [10, 5], undefined, { quality: "high" }), "image/jpeg", [10, 5]],
+    ]);
+  });
+});

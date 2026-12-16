@@ -1682,7 +1682,12 @@ sorting happens here.
   remembered (200, 400, 404 and other 4xx): no network with nothing
   stored, a 5xx, 408 or 429 is asked again after a backoff (2 s doubling
   to 60 s) and draws as loading until then; offline a graphic not stored
-  unboxed is taken for an SVG for its box request, and a miss there too
+  unboxed takes any stored print copy of it (user 2026-12-16; the
+  offline store's `graphicCopies`: the unboxed answer or a `quality=`
+  one, never an alpha or an SVG box, a PNG copy first, else a JPEG with
+  its alpha merged by an OffscreenCanvas, an empty alpha being opaque;
+  no merge where the browser has no OffscreenCanvas), and with none is
+  taken for an SVG for its box request, and a miss there too
   starts again from the probe. Offline an SVG is found only at a box and
   window `prepareOfflinePrint` stored, so an image placed at a scale
   ratio other than 1 (a page image through `T_map⁻¹` too) draws as
