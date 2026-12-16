@@ -375,13 +375,14 @@ export interface BuiltPrintJob {
  */
 export async function buildPrintJob(
   db: Db,
-  event: { id: bigint; nameId: string; name: string; date: Date; organizerName: string | null; autoOverprintCuts: boolean; /** `events.overprint` as stored (K13); absent = the IOF sizes. */ overprint?: unknown },
+  event: { id: bigint; nameId: string; name: string; date: Date; organizerName: string | null; autoOverprintCuts: boolean; /** `events.overprint` as stored (K13); absent = the IOF sizes. */ overprint?: unknown; /** `events.print_quality` (M2b); absent = High. */ printQuality?: string },
   query: PrintQuery,
   options: { graphicBytes?: boolean } = {},
 ): Promise<BuiltPrintJob> {
   const asked = parsePrintQuality(query.quality);
   if (asked === null) throw new Error(PRINT_QUALITY_ERROR);
-  const quality: PrintQuality = asked ?? DEFAULT_PRINT_QUALITY;
+  // M2b: the query overrides the event's stored quality (the user's answer 8: every export point uses it).
+  const quality: PrintQuality = asked ?? parsePrintQuality(event.printQuality) ?? DEFAULT_PRINT_QUALITY;
   const overprint = readEventOverprint(event.overprint, event.id);
   // The sheets and what they draw in one snapshot: a share or an unshare that commits while the job is built
   // leaves its object on the page once (course-print.md §5 "Shared page objects").

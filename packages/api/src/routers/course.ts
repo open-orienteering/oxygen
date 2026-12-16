@@ -27,6 +27,7 @@ import {
   normaliseEventOverprint,
 } from "@oxygen/shared";
 import { readEventOverprint } from "../course-maps/overprint.js";
+import { DEFAULT_PRINT_QUALITY, PRINT_QUALITIES, parsePrintQuality, type PrintQuality } from "@oxygen/shared/print";
 
 const orderModeSchema = z.enum(
   COURSE_ORDER_MODES as unknown as [CourseOrderMode, ...CourseOrderMode[]],
@@ -1895,6 +1896,22 @@ export const courseRouter = router({
       const overprint = normaliseEventOverprint(input.overprint);
       await ctx.db.event.update({ where: { id: ctx.event.id }, data: { overprint } });
       return { success: true as const, overprint };
+    }),
+
+  // The event's export quality (M2b, docs/course-print.md §6.3 "Export quality"; the user's answer 8): every
+  // export point prints at it. Courses view, as the exports themselves (the kiosk renders no export).
+  getPrintQuality: coursesViewProcedure.query(async ({ ctx }) => {
+    const row = await ctx.db.event.findUnique({ where: { id: ctx.event.id }, select: { printQuality: true } });
+    return { quality: parsePrintQuality(row?.printQuality) ?? DEFAULT_PRINT_QUALITY };
+  }),
+
+  // The value only: `maps.pdf` and `print-job` read it when no `quality=` is given. Cloud-owned (forwarded on
+  // a venue box, `eventOwnership.ts`).
+  setPrintQuality: coursesEditProcedure
+    .input(z.object({ quality: z.enum(PRINT_QUALITIES as unknown as [PrintQuality, ...PrintQuality[]]) }))
+    .mutation(async ({ ctx, input }) => {
+      await ctx.db.event.update({ where: { id: ctx.event.id }, data: { printQuality: input.quality } });
+      return { success: true as const, quality: input.quality };
     }),
 
   /**

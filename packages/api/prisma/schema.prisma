@@ -194,6 +194,9 @@ model Event {
   /// The event's overprint sizes (slice K, K13; docs/course-layout.md §10): multipliers of the IOF dimensions,
   /// `{ circle?, line?, number? }`; `{}` = follow IOF. A map with sizes of its own keeps those.
   overprint Json @default("{}")
+  /// The event's export quality (slice M, M2b; docs/course-print.md §6.3): "draft", "high" or "original"
+  /// (CHECK in the migration). Every export point uses it; a `quality=` query overrides it.
+  printQuality String @default("high") @map("print_quality")
   createdAt DateTime @default(now()) @map("created_at") @db.Timestamptz(6)
   updatedAt DateTime @default(now()) @map("updated_at") @db.Timestamptz(6)
 

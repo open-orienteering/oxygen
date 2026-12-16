@@ -59,6 +59,8 @@ export const CLOUD_OWNED_MUTATIONS: ReadonlySet<string> = new Set([
   "course.setOverprintCuts",
   // The event's overprint sizes (K13, docs/course-layout.md §10).
   "course.setOverprint",
+  // The event's export quality (M2b, docs/course-print.md §6.3).
+  "course.setPrintQuality",
   // The map's contour interval lives on the map rows the cloud owns (docs/course-elevation.md §0.43).
   "course.setContourInterval",
 ]);

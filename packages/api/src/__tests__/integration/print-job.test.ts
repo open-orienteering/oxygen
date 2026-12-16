@@ -487,6 +487,54 @@ describe("export quality (M2, §6.3, §8.5)", () => {
     }
   }, 120_000);
 
+  it("the event's stored quality (M2b): High by default, set and read back; an export without `quality=` prints at it, a query wins", async () => {
+    const caller = makeCaller(vec.event);
+    expect(await caller.course.getPrintQuality()).toEqual({ quality: "high" });
+    await caller.course.setPrintQuality({ quality: "draft" });
+    try {
+      expect(await caller.course.getPrintQuality()).toEqual({ quality: "draft" });
+      const stored = (await get(jobUrl(vec.nameId))).json() as PrintJob;
+      expect(stored.quality).toBe("draft");
+      expect(stored.graphics.find((g) => g.id === pngId)?.box).toEqual([236, 118]);
+      const asked = (await get(jobUrl(vec.nameId, "?quality=original"))).json() as PrintJob;
+      expect(asked.quality).toBe("original");
+      // maps.pdf follows the stored setting too: the same bytes as an explicit Draft.
+      const plain = await get(pdfUrl(vec.nameId));
+      const draft = await get(pdfUrl(vec.nameId, "?quality=draft"));
+      expect(plain.statusCode).toBe(200);
+      expect(plain.rawPayload.equals(draft.rawPayload)).toBe(true);
+      await expect(caller.course.setPrintQuality({ quality: "ultra" as "high" })).rejects.toThrow();
+    } finally {
+      await caller.course.setPrintQuality({ quality: "high" });
+    }
+  }, 120_000);
+
+  it("the write takes courses.edit: a viewer reads it and is refused the write; a kiosk key is refused both", async () => {
+    const key = `k-m2b-${suffix}`;
+    await vec.db.event.update({ where: { id: vec.eventId }, data: { kioskKey: key } });
+    const kiosk = makeCaller({ ...vec.event, kioskKey: key }, { user: null, authEnabled: true, authMode: "proxy", kioskKey: key });
+    const viewer = await vec.db.user.create({ data: { email: `viewer@m2b-${suffix}.example`, displayName: "Viewer", isAdmin: false, active: true } });
+    const group = await vec.db.permissionGroup.create({ data: { name: `Viewer m2b ${suffix}`, capabilities: ["event.view", "courses.view"] } });
+    await vec.db.eventPermission.create({ data: { eventId: vec.eventId, userId: viewer.id, groupId: group.id } });
+    const asViewer = makeCaller(vec.event, { user: viewer, authEnabled: true, identityEmail: viewer.email });
+    try {
+      expect(await asViewer.course.getPrintQuality()).toEqual({ quality: "high" });
+      await expect(asViewer.course.setPrintQuality({ quality: "draft" })).rejects.toMatchObject({ code: "FORBIDDEN" });
+      await expect(kiosk.course.getPrintQuality()).rejects.toThrow();
+      await expect(kiosk.course.setPrintQuality({ quality: "draft" })).rejects.toThrow();
+      expect((await vec.db.event.findUniqueOrThrow({ where: { id: vec.eventId } })).printQuality).toBe("high");
+    } finally {
+      await vec.db.eventPermission.deleteMany({ where: { groupId: group.id } });
+      await vec.db.permissionGroup.delete({ where: { id: group.id } });
+      await vec.db.user.delete({ where: { id: viewer.id } });
+      await vec.db.event.update({ where: { id: vec.eventId }, data: { kioskKey: null } });
+    }
+  });
+
+  it("the column refuses a value that is not one of the three (CHECK)", async () => {
+    await expect(vec.db.event.update({ where: { id: vec.eventId }, data: { printQuality: "ultra" } })).rejects.toThrow(/events_print_quality_check/);
+  });
+
   it("a quality that is not one of the three is a 400, word for word on both routes", async () => {
     for (const url of [jobUrl(vec.nameId, "?quality=ultra"), pdfUrl(vec.nameId, "?quality=ultra"), jobUrl(vec.nameId, "?quality=")]) {
       const res = await get(url);

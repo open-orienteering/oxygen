@@ -249,6 +249,7 @@ reached the cloud.
 | `isTestEvent` | `event.setTestEvent` (turning on is refused under a lease, and a test event cannot be checked out; turning off is an ordinary forwarded cloud-owned write) | cloud-owned, forwarded |
 | `autoOverprintCuts` | `course.setOverprintCuts` | cloud-owned, forwarded (a layout flag, row G18) |
 | `overprint` | `course.setOverprint` | cloud-owned, forwarded (the event's overprint sizes, slice K row K13; `course-layout.md` §10) |
+| `printQuality` | `course.setPrintQuality` | cloud-owned, forwarded (the event's export quality, slice M row M2b; `course-print.md` §6.3) |
 | everything else (name, organizer, fees, LiveResults, Eventor…) | forwarded writers | cloud-owned |
 
 - **Venue-owned** columns are written on the box. Their mutations are race
@@ -266,7 +267,7 @@ reached the cloud.
   lists the box as holder does not block it, and the checkin result says
   `settingsNotTaken` (the lease panel shows it).
 - **Cloud-owned** columns are forwarded. After a forwarded `event.updateType`,
-  `event.setTestEvent`, `course.setOverprintCuts`, `course.setOverprint`, `liveresults.*` or `eventor.*` write the box
+  `event.setTestEvent`, `course.setOverprintCuts`, `course.setOverprint`, `course.setPrintQuality`, `liveresults.*` or `eventor.*` write the box
   refreshes the event row at once (bounded like the map refresh), not only
   on the 5-minute cadence. Like every cloud-owned prefix, they are
   forwarded on any venue node whatever the event's lease state, so offline
