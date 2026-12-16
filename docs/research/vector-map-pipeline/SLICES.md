@@ -158,7 +158,7 @@ A `maps.pdf` a club printer can take: images capped by their resolution on paper
 | M1 | A filter-mask region shared by consecutive masks is written once | done (PR 356) |
 | M2a | Export quality and the resolution cap: the byte path | in review (branch `claude/project-thread-wlh1qi`) |
 | M2b | The quality stored per event | in review (after M2a), branch `claude/project-thread-wlh1qi` |
-| M3 | Encoding by content (JPEG for photographic images, no `/SMask` when opaque) | in review (built 2026-12-15 on M2b, branch `claude/project-thread-wlh1qi`; one transport card open) |
+| M3 | Encoding by content (JPEG for photographic images, no `/SMask` when opaque) | in review (built 2026-12-15 on M2b, branch `claude/project-thread-wlh1qi`) |
 | M4 | Flatten transparency | blocked: user, M3 |
 | M5 | The setting and the size on screen | blocked: user, M4 |
 | M6 | An opaque backdrop drawn first in Normal | deferred (user 2026-12-12) |

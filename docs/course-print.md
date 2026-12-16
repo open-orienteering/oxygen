@@ -2328,10 +2328,8 @@ M1 (item 4 below, the repeated clip path), M2 (item 1, the export
 quality, stored per event) and M3 (item 2, encoding by content) are
 implemented: §4.3 item 2, `map-rendering.md` §5.3 "Filter masks", and
 §6.3 "Export quality" and "Encoding by content". Flatten (item 3, M4)
-and the size estimate (item 5, M5) are not. **Open with the user (M3):**
-how a JPEG and its alpha reach the composer; built as the recommended
-option (the prepared `print.png` says its own format, the alpha asked
-after a JPEG; §8.5 version 13) until answered. It records a failed print,
+and the size estimate (item 5, M5) are not. **Answered (user 2026-12-16, M3):** the prepared `print.png` says its
+own format and the alpha is asked after a JPEG (§8.5 version 13). It records a failed print,
 what was measured, the direction the user chose on 2026-12-12 and the
 questions the spec cannot answer. Rows: SLICES.md slice M
 (`slices/slice-m.md`); started 2026-12-14: M1 needs no answer, M2–M5
