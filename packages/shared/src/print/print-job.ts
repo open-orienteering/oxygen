@@ -15,7 +15,7 @@
 
 import type { ImageWindow } from "../render/image-window.js";
 import type { ColourMode } from "./colour.js";
-import { type CoursePagesOptions, type CoursePagesResult, type PrintFonts, type PrintGraphic, type PrintSheet, renderCoursePages } from "./course-pages.js";
+import { type CoursePagesOptions, type CoursePagesResult, type PrintFonts, type PrintGraphic, type PrintQuality, type PrintSheet, renderCoursePages } from "./course-pages.js";
 import { type PrintPatch, prepareDocument } from "./prepared-document.js";
 
 /**
@@ -43,8 +43,11 @@ import { type PrintPatch, prepareDocument } from "./prepared-document.js";
  * print the whole course on every part. 11 (K12, moved numbers): an
  * all-controls or setter sheet may carry `viewOptions.labelOffsets` — a
  * version-10 host would print those numbers where the placer puts them.
+ * 12 (M2, export quality): the job carries `quality` and a PNG graphic's
+ * pixel box (`graphics[].box`) — a version-11 host would embed the stored
+ * PNG and rasterise SVG at 600 dpi whatever the export asked.
  */
-export const PRINT_JOB_VERSION = 11;
+export const PRINT_JOB_VERSION = 12;
 
 export type PrintJobGraphicMime = "image/png" | "image/svg+xml";
 
@@ -59,8 +62,15 @@ export interface PrintJob {
   document: { hash: string; rotationCorrectionDeg: number; patch: PrintPatch | null };
   /** The resolved sheets, in print order, each with its copies (§4.5). */
   sheets: PrintSheet[];
-  /** Every graphic a sheet's image objects reference that exists, ascending id. */
-  graphics: { id: number; mime: PrintJobGraphicMime }[];
+  /**
+   * Every graphic a sheet's image objects reference that exists, ascending
+   * id. `box` (M2, §6.3): a PNG resampled for this export, fetched as
+   * `print.png?w=&h=` — absent for a PNG embedded as stored and for SVG
+   * (whose box the composer computes per page).
+   */
+  graphics: { id: number; mime: PrintJobGraphicMime; box?: [widthPx: number, heightPx: number] }[];
+  /** Export quality (M2): the cap PNG boxes were computed at and the SVG raster density. */
+  quality: PrintQuality;
   /** Always `cmyk` from the route (§8.2). */
   mode: ColourMode;
   info: { title: string; author?: string };
@@ -73,7 +83,7 @@ export interface PrintJobHost {
   document(hash: string): Promise<Uint8Array> | Uint8Array;
   /** The bundled faces in the order regular, narrow, bold (§8.5). */
   fonts: PrintFonts;
-  /** A graphic's PNG: as stored for a PNG (no box), rasterised at `box` for an SVG (`print.png?w=&h=`), over `window` of it when given (`&crop=`, §6.3). */
+  /** A graphic's PNG: as stored for a PNG without a box, resampled to `box` for a PNG with one (M2), rasterised at `box` for an SVG (`print.png?w=&h=`), over `window` of it when given (`&crop=`, §6.3). */
   graphic(id: number, box?: [widthPx: number, heightPx: number], window?: ImageWindow): Promise<Uint8Array>;
   deterministic?: boolean;
   yieldToHost?: CoursePagesOptions["yieldToHost"];
@@ -93,14 +103,14 @@ export async function renderPrintJob(job: PrintJob, host: PrintJobHost): Promise
   const graphics = new Map<number, PrintGraphic>();
   const empty = new Uint8Array(0);
   await Promise.all(
-    job.graphics.map(async ({ id, mime }) => {
+    job.graphics.map(async ({ id, mime, box }) => {
       if (mime === "image/svg+xml") {
         // The bytes are never needed here: `rasteriseSvg` asks the host by id.
         graphics.set(id, { mime, data: empty });
         return;
       }
       try {
-        graphics.set(id, { mime, data: await host.graphic(id) });
+        graphics.set(id, { mime, data: await (box ? host.graphic(id, box) : host.graphic(id)) });
       } catch {
         // Absent: the writer reports IMAGE_MISSING for the page.
       }
@@ -113,6 +123,7 @@ export async function renderPrintJob(job: PrintJob, host: PrintJobHost): Promise
     fonts: host.fonts,
     graphics,
     mode: job.mode,
+    quality: job.quality,
     deterministic: host.deterministic,
     info: job.info,
     rasteriseSvg: (_svg, w, h, id, window) => (window ? host.graphic(id, [w, h], window) : host.graphic(id, [w, h])),

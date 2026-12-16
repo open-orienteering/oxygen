@@ -131,6 +131,7 @@ export function fixturePrintJob(): PrintJob {
     sheets: JSON.parse(JSON.stringify(sheets)) as PrintJob["sheets"],
     graphics: [...fixtureGraphics].map(([id, g]) => ({ id, mime: g.mime })),
     mode: "cmyk",
+    quality: "high",
     info: { title: "Fixture maps" },
     filename: "Fixture_maps.pdf",
   };

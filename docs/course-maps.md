@@ -758,10 +758,11 @@ GET /api/maps/:nameId/maps.pdf
     ?variants=3:AB,BA    (those variants of one root, F8)
     ?allVariations=3     (the root's all-variations page, F8)
     &copies=runners[&spare=n]   (each page once per runner it is for, F8)
+    &quality=draft|high|original   (M2: PNGs resampled to 300 / 600 dpi on paper, SVG at 300 / 600 dpi; default high)
 
-GET /api/maps/:nameId/print-job?<the maps.pdf query>   (the job maps.pdf composes, JSON; G15; version 2 carries the event's patch, G14)
+GET /api/maps/:nameId/print-job?<the maps.pdf query>   (the job maps.pdf composes, JSON; G15; version 2 carries the event's patch, G14; version 12 the quality and each resampled PNG's box, M2)
 GET /api/maps/:nameId/graphics/:id
-GET /api/maps/:nameId/graphics/:id/print.png[?w=&h=[&crop=]]   (the PNG a print embeds; SVG needs w, h, crop = its window; G15)
+GET /api/maps/:nameId/graphics/:id/print.png[?w=&h=[&crop=]]   (the PNG a print embeds; SVG needs w, h, crop = its window; G15; a PNG with w, h smaller than stored is resampled to them, M2)
 GET /api/maps/:nameId/graphics/:id/thumb.png[?v=]       (≤ 256 px on the longer side, never enlarged; immutable cache; J2)
 GET /api/club/graphics/:id/thumb.png[?v=]              (a club graphic's thumbnail with no event, any signed-in user; K10a)
 ```

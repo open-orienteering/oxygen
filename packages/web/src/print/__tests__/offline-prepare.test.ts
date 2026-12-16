@@ -282,7 +282,31 @@ describe("prepareOfflinePrint (§8.6 \"Offline\")", () => {
   });
 });
 
+describe("prepareOfflinePrint at the event's quality (M2, §8.6; Q9)", () => {
+  it("a PNG with a box in its job is stored at that box and as stored (Layout mode's canvas); another job's box too", async () => {
+    const boxed = (box: [number, number]) => {
+      const j = fixturePrintJob();
+      return { ...j, graphics: j.graphics.map((g) => (g.mime === "image/png" ? { ...g, box } : g)) };
+    };
+    const s = setup({ job: (q) => (q === "?courses=3" ? boxed([3, 2]) : boxed([2, 1])) });
+    const r = await prepareOfflinePrint("ev", {}, s.deps);
+    expect(r.status).toBe("stored");
+    const paths = s.caches.get("offline-print").paths();
+    expect(paths).toContain(graphicUrl("ev", 7, [2, 1]));
+    expect(paths).toContain(graphicUrl("ev", 7, [3, 2]));
+    expect(paths).toContain(graphicUrl("ev", 7));
+  });
+});
+
 describe("boxLearningJobs", () => {
+  it("M2: two jobs that box one PNG differently never share a chunk", () => {
+    const job = fixturePrintJob();
+    const withBox = (box: [number, number]) => ({ ...job, sheets: job.sheets.map((s) => ({ ...s, label: `${s.label} ${box[0]}` })), graphics: job.graphics.map((g) => (g.mime === "image/png" ? { ...g, box } : g)) });
+    const jobs = boxLearningJobs([withBox([2, 1]), withBox([3, 2])], 1e9);
+    expect(jobs.length).toBeGreaterThanOrEqual(2);
+    for (const j of jobs) expect(new Set(j.graphics.filter((g) => g.id === 7).map((g) => String(g.box))).size).toBeLessThanOrEqual(1);
+  });
+
   it("the distinct SVG sheets without copies, chunked within the limit, each with the graphics it draws", () => {
     const job = fixturePrintJob();
     const jobs = boxLearningJobs([job, { ...job, sheets: job.sheets.map((s) => ({ ...s, copies: 5 })) }], 64);

@@ -737,6 +737,33 @@ stays isomorphic (§1; a test reads the module's imports). Images are
 DeviceRGB in both modes: CMYK conversion of images belongs to the
 offset profile (05 §5.7, §2).
 
+**Export quality (M2, user 2026-12-12 and 2026-12-15).** Every export has
+a quality: `draft`, `high` (the default) or `original`, the `quality=`
+query of `maps.pdf` and `print-job` (another value: 400 `quality must be
+draft, high or original`), carried in the job (§8.5, version 12).
+- **PNG.** `printGraphicBoxes(sheets, sizes, quality)` gives each PNG one
+  pixel box for the whole export: per placement the pixels its placed
+  size needs at the cap (Draft 300, High 600 dpi; `(mm / crop) / 25.4 ×
+  dpi` on each axis, a page object at its size, a course image at its map
+  size × `frame.width / window.width`), the largest need over every image
+  object of every printed sheet as one uniform scale `k` of the stored
+  size. `k ≥ 1`, `original`, or a size not known (`widthPx` NULL): no box,
+  the stored bytes. Otherwise `round(stored × k)`, never larger than
+  stored, aspect kept. One box per graphic, so a PNG placed at two sizes
+  is still one image XObject. The server resamples with `printPng`
+  (§8.5 `print.png`); `maps.pdf` embeds what `print.png` serves for the
+  box. Placements counted are a superset of what is drawn (an attached
+  image whose control is not drawn still counts): that can only keep a
+  box nearer the stored size.
+- **SVG.** Rasterised at the quality's density (`svgRasterDpi`: Draft 300,
+  High and Original 600, user Q4), at most 4096 px, per page as before.
+- The upload cap (4096 px on the longer side) stays (Q4).
+- Equal input gives equal resampled bytes on one libvips build only
+  (§3.2): resampled pages are compared within one run, never against a
+  stored digest. Pages without images, and images under the cap, keep
+  their bytes. Existing events' exports change where a PNG is placed
+  above 600 dpi (user Q11: accepted; compared as rasters).
+
 ### 6.4 Description sheets
 
 Control descriptions printed on their own, many to a sheet, to cut apart
@@ -921,7 +948,7 @@ D); the PDF golden tier compares the `rgb` page rasterised by
 
 `GET /api/maps/:nameId/maps.pdf` (`docs/course-maps.md` API: query
 `maps` / `courses` / `classes` / `allControls` / `setter` / `variants` /
-`allVariations`, `copies` / `spare`; `courses.view`; 200 composed pages
+`allVariations`, `copies` / `spare`, `quality` (M2, §6.3); `courses.view`; 200 composed pages
 and 5 000 pages with copies at most; pages ordered by course,
 `sort_order`, `seq`, then variant key) prints every event through the
 composer (`packages/api/src/course-maps/routes.ts`) since E3, the flip
@@ -967,7 +994,13 @@ re-import (the review's colour decisions).
    else null.
 2. Graphics referenced by any sheet's image objects — page objects and
    image course objects in scope (§8.5; the course objects' since G15) —
-   that exist for the event (event or club scope), loaded once.
+   that exist for the event (event or club scope), loaded once, with
+   their stored pixel size; `printGraphicBoxes` gives each PNG its box at
+   the export's quality (M2, §6.3), and inside `printGate`,
+   `printJobGraphics` resamples each boxed PNG through `printPng` — the
+   bytes `print.png` serves for that box (a PNG that cannot be resampled
+   is left out: `IMAGE_MISSING`, or CRS-010 for a hiding graphic). The
+   quality goes to the worker for the SVG density.
 3. `renderCoursePagesInWorker({ document: { hash, bytes, patch }, rotationCorrectionDeg,
    sheets, graphics, mode: "cmyk", info, onPage })`: the same
    `renderCoursePages` (`@oxygen/shared/print`, through the API's binding
@@ -1125,15 +1158,16 @@ selection, order, copies and set of caps for both routes.
 
 ```ts
 interface PrintJob {
-  version: 11;                      // PRINT_JOB_VERSION; a host refuses another (1: G15, no patch; 2: before J5's image passes; 3: before J13's translucent band; 4: before the SVG windows; 5: before J15's knockout images; 6: before J18's hidden circles and numbers and J19's outline cuts; 7: before J21/J22's keep clear of cut-outs; 8: before control names on setter sheets; 9: before part sheets kept the exchange's kind; 10: before moved numbers on the all-controls and setter sheets)
+  version: 12;                      // PRINT_JOB_VERSION; a host refuses another (1: G15, no patch; 2: before J5's image passes; 3: before J13's translucent band; 4: before the SVG windows; 5: before J15's knockout images; 6: before J18's hidden circles and numbers and J19's outline cuts; 7: before J21/J22's keep clear of cut-outs; 8: before control names on setter sheets; 9: before part sheets kept the exchange's kind; 10: before moved numbers on the all-controls and setter sheets; 11: before export quality, M2)
   document: {
     hash: string;
     rotationCorrectionDeg: number;
     patch: { version: string; patch: MapPatch } | null;   // G14; null = print the pinned document
   };
   sheets: PrintSheet[];             // SheetInput & { copies? }, plain JSON
-  graphics: { id: number; mime: "image/png" | "image/svg+xml" }[];  // ascending id
+  graphics: { id: number; mime: "image/png" | "image/svg+xml"; box?: [w: number, h: number] }[];  // ascending id; box: a PNG resampled for this export (M2, §6.3)
   mode: "cmyk";
+  quality: "draft" | "high" | "original";   // M2: the PNG boxes' cap and the SVG density (§6.3 "Export quality")
   info: { title: string; author?: string };
   filename: string;                 // maps.pdf's Content-Disposition name (§8.3)
 }
@@ -1143,7 +1177,7 @@ interface PrintJob {
 |---|---|---|
 | anonymous / signed in without `courses.view` | 401 / 403 | `{ error }` (`assertRestAccess`, as `maps.pdf`) |
 | unknown or removed event | 404 | `{ error: "Unknown event" }` (`assertRestAccess`, before the capability) |
-| a bad selection, a cap (200 composed pages; 5 000 with copies; `spare` ≤ 500), no pin ("No base map uploaded") | 400 | `{ error }` — `maps.pdf`'s message, word for word |
+| a bad selection, a cap (200 composed pages; 5 000 with copies; `spare` ≤ 500), no pin ("No base map uploaded"), a `quality` not one of the three (`quality must be draft, high or original`, M2) | 400 | `{ error }` — `maps.pdf`'s message, word for word |
 | otherwise | 200 | the job; `Content-Type: application/json`, `Cache-Control: no-store` |
 
 - **The patch inline** (G14; decided overnight on the user's standing
@@ -1184,10 +1218,17 @@ interface PrintJob {
   ordinary entries of `sheet.objects`, in the place the draw order gives
   them, so a host of the current version draws them, and a job for an
   event without `page_objects` rows is the job it was.
-- **No pixel box in the job**: an SVG's box depends on the composed page
-  (the placed rectangle, `scaleRatio` for a map-layer image, the crop;
-  §6.3), so the host composes with the shared `svgRasterBox` and asks
-  `print.png` for that box while composing.
+- **A PNG's pixel box is in the job, an SVG's is not** (M2): an SVG's
+  box depends on the composed page (the placed rectangle, `scaleRatio`
+  for a map-layer image, the crop; §6.3), so the host composes with the
+  shared `svgRasterBox` at the job's density and asks `print.png` for
+  that box while composing. A PNG has one box for the whole export
+  (`graphics[].box`, "Export quality" in §6.3), decided by the server
+  when it builds the job, so the box-learning sub-jobs, the offline store
+  and the device all ask the same `print.png?w=&h=`.
+- **Version 12** (M2): the job carries `quality` (`draft`, `high`,
+  `original`) and `graphics[].box`; a host at 11 refuses it, and a job
+  stored offline at 11 is `notStored`.
 - **Fonts are not in the job**: the host supplies the three bundled
   faces (`packages/shared/fonts/`) in the order regular, narrow, bold —
   `render/fonts.ts`'s `FACES`, the order `bundledPrintFonts` and
@@ -1209,7 +1250,7 @@ interface PrintJob {
 | Graphic | `w`, `h` | Body |
 |---|---|---|
 | SVG | required, integers 1–4096 (`SVG_RASTER_MAX_PX`), else 400 | `rasteriseSvgGraphic(data, w, h, crop)` — resvg at that exact box, the bundled faces only (§6.3) — run in a print worker under `printGate` (§8.2: print CPU stays off the event loop; the request may wait behind a running print, as `maps.pdf` does) |
-| PNG | ignored | the stored bytes |
+| PNG | absent: the stored bytes. Given (M2): integers 1–4096, else 400 `w and h must be integers 1–4096 for a resampled PNG`; a box smaller than the stored size on either side is `printPng` — sharp, Lanczos, exactly w × h, alpha kept, no metadata — under `printGate`; a box at least the stored size is the stored bytes | as stated |
 | SVG resvg cannot read, a worker that dies, the 10 min timeout | — | 400 `{ error }` with the message (`maps.pdf`'s convention, §8.1) |
 
 Optional `crop=x,y,w,h` (2026-11-19, §6.3): the window of an SVG to
@@ -1254,7 +1295,8 @@ interface PrintJobHost {
 
 It refuses an unknown `version`, prepares the document by its hash and
 the job's patch (`prepareDocument`'s cache, keyed by hash + patch
-version, G14), loads every PNG graphic up front and passes
+version, G14), loads every PNG graphic up front (at the job's `box`
+when it has one, M2) and passes
 SVG graphics through `rasteriseSvg`, which since G15 receives the graphic
 id as a fourth argument and asks `host.graphic(id, [w, h])` (the API's
 binding ignores the id). A graphic the host cannot fetch is left out:
@@ -1390,7 +1432,7 @@ downloads from the server already differ (§3.2).
 - *Patch* (G14): the job's own `document.patch` (§8.5), applied by the
   same `prepareDocument` the server's worker runs, so an event's
   corrections print the same on the device; the client composes job
-  version 11 (`DEVICE_PRINT_JOB_VERSION`; J5 raised it to 3, since a
+  version 12 (`DEVICE_PRINT_JOB_VERSION`; M2 raised it to 12, since a version-11 store holds PNGs as stored only; J5 raised it to 3, since a
   device built before image passes would print graphics without their
   rotation, opacity or place under upper purple; J13 to 4, since a device
   built before it would print a translucent corridor band as the opaque
@@ -1497,8 +1539,12 @@ device cannot compose). In order:
    own layout stores what its layout draws (§8.5 "Graphics", K4b; no
    change in the store), and a shared page object's image is among them
    too (K5a, K5b: it is an entry of the sheet's objects, so the store
-   needed no change for it either). A PNG's `print.png` (no box) once per graphic. An SVG's
-   box depends on the composed page (§8.5 "No pixel box in the job"), so
+   needed no change for it either). A PNG's `print.png` once per graphic
+   and box its jobs ask (M2: the job's `graphics[].box`, so the event's
+   quality only, user 2026-12-15 Q9; without a box, as stored); the
+   box-learning chunks never put two jobs that box one PNG differently
+   together. An SVG's
+   box depends on the composed page (§8.5 "A PNG's pixel box is in the job, an SVG's is not"), so
    the boxes are **learned by composing once**: the distinct sheets that
    draw an SVG graphic (a sheet without its `copies`, the same sheet
    under several queries once) are composed in jobs of at most
@@ -1688,7 +1734,7 @@ back to the box's `maps.pdf`.
 | `packages/api/src/__tests__/svg-window.test.ts` (SVG sharpness fix, 2026-11-19) | §6.3: SVG graphics rasterised over a window (SVG sharpness fix) |
 | `packages/shared/src/render/__tests__/image-window.test.ts` | `unionWindow` (rounded out to 1/1024, uncropped = whole), `cropInWindow`, `windowParam` |
 | `packages/api/src/__tests__/print-worker.test.ts` | the worker on `e2e/test.ocd`: bytes equal in-process; with a patch (G14): equal to the in-process bytes over the patched document and unlike the unpatched ones, the blob read once per hash + version and again for a new version (which shows), a disabled patch the unpatched bytes; a `raster` request equals the in-process `rasteriseSvgGraphic` at the exact box (G15); the blob read and sent once per worker; `page` order; an error keeps the worker usable; `CourseStackError` re-created (a document with palette ids stripped); a reset rejects the request in flight and the next call recovers; the main thread's event-loop delay stays under 25 ms (or half a page) during a 10-page A3 print; `PRINT_WORKERS` parsing |
-| `packages/api/src/__tests__/integration/print-job.test.ts` (G15) | §8.5: the job's shape (version, document hash and rotation, sheets in print order, graphics ascending with the image course object's and without another event's, `cmyk`, `info`, file name), JSON-safe, `no-store`; `buildPrintJob`'s in-memory job holds no `undefined`, non-finite number, `Map`, `Date` or typed array and equals its JSON round trip and the route's body; composed over HTTP through `renderPrintJob` (document from `/api/map-documents/:hash`, graphics from `print.png`, the bundled faces) it equals `maps.pdf`'s bytes (both `deterministic`) for every sheet, one sheet, `allControls`, `classes`, `copies=runners&spare=1`, and on a butterfly root `courses`, `variants` and `allVariations` (labels `Long AB` / `Long BA`, `_Long_A4_AB_BA.pdf`), the SVG fetched at `svgRasterBox`'s box and only the foreign graphic `IMAGE_MISSING`; the caps and selection 400s word for word `maps.pdf`'s (201 sheets, `spare=501`, `spare` alone, two selections, unknown map, `copies=all`); no pin 400, unknown event 404; `print.png`: SVG = `rasteriseSvgGraphic` at w × h, PNG as stored, the `w`/`h` 400s, `crop` = `rasteriseSvgGraphic` over that window (unlike the whole raster) and its 400s, a PNG ignoring it, club graphic 200, another event's / unknown 404, bad id 400; 401 / 403 / 200 under `AUTH_MODE=proxy` on the job and `print.png` |
+| `packages/api/src/__tests__/integration/print-job.test.ts` (G15) | §8.5: the job's shape (version, document hash and rotation, sheets in print order, graphics ascending with the image course object's and without another event's, `cmyk`, `info`, file name), JSON-safe, `no-store`; `buildPrintJob`'s in-memory job holds no `undefined`, non-finite number, `Map`, `Date` or typed array and equals its JSON round trip and the route's body; composed over HTTP through `renderPrintJob` (document from `/api/map-documents/:hash`, graphics from `print.png`, the bundled faces) it equals `maps.pdf`'s bytes (both `deterministic`) for every sheet, one sheet, `allControls`, `classes`, `copies=runners&spare=1`, and on a butterfly root `courses`, `variants` and `allVariations` (labels `Long AB` / `Long BA`, `_Long_A4_AB_BA.pdf`), the SVG fetched at `svgRasterBox`'s box and only the foreign graphic `IMAGE_MISSING`; the caps and selection 400s word for word `maps.pdf`'s (201 sheets, `spare=501`, `spare` alone, two selections, unknown map, `copies=all`); no pin 400, unknown event 404; `print.png`: SVG = `rasteriseSvgGraphic` at w × h, PNG as stored without a box or at one at least its size, the `w`/`h` 400s, `crop` = `rasteriseSvgGraphic` over that window (unlike the whole raster) and its 400s, a PNG ignoring it, club graphic 200, another event's / unknown 404, bad id 400; 401 / 403 / 200 under `AUTH_MODE=proxy` on the job and `print.png` |
 | `packages/api/src/__tests__/course-map-graphics.test.ts` (G15 part) | §6.3 (G15): `parseRasterBox`, `sheetGraphicIds`; regression for `docs/bugfixes/course-object-image-print.md`; K4b: over `sheetForMapRow` a legacy row needs its template's and its own objects' graphics, the same row with a layout of its own only what the layout draws |
 | `packages/api/src/__tests__/integration/page-objects.test.ts` (K5a) | §5 "Shared page objects" through the print job and the editor's read: below a map's own objects by `z` then id, above a legacy row's template objects, on a flat row with the layout's objects alone; All controls and the event's setter maps by their flags, never a class's map or a setter map of one course, same paper only; a shared image's graphic in `job.graphics`; the job unchanged once the rows are gone; `courseMap.resolveSheet`'s `page`, `document` and `sharedObjects`, none for a class's own map; `courseMap.list`'s document and an off-page shared object K5b: an export that began before a share committed (`exportEventSnapshot`, `exportMapRows`) has the object in the map and no row; a venue-role node without a forwarder runs the writes itself. K6a: a print job built while a share or an unshare commits draws the object once; `page-objects-read.test.ts`: the same for `courseMap.list` and `courseMap.resolveSheet`. |
 | `packages/api/src/__tests__/integration/venue-print.test.ts` (G18) | §8.7 (G14); K4b: with the all-controls map a flat row whose layout draws a club graphic nothing else names K5b: with three shared page objects, one an image of a club graphic nothing else draws: the box's rows equal the cloud's and every print is byte-equal. |
@@ -1697,8 +1743,9 @@ back to the box's `maps.pdf`.
 | `packages/api/src/__tests__/integration/descriptions-pdf.test.ts` (CRS-009) | a forked class: one block per variant (`H21 AB` 3, `H21 BA` 3 from 3 + 1 runners and 2 vacancies; rows differ), `courses=<root>` the per-variant sum, `courses=<child>` one block on the parent's class, a withdrawn runner not counted, a plain class unchanged, page labels per variant |
 | `packages/shared/src/course/__tests__/derive.test.ts` (CRS-024) | an unplaced control takes its number (1, 2, 4, 5), the second part's first number counts it, a `numberHidden` visit keeps its number |
 | `packages/api/src/__tests__/integration/course-map-layout.test.ts` "moved numbers of the all-controls map" (K12), `setter-maps.test.ts` "moved numbers (K12, §8)…" | §5.1 `viewOptions.labelOffsets` through the print job: the entries of the drawn sites by site id, no key without one (the job is then the one from before, compared as JSON), a course sheet never; `maps.pdf?setter=1` draws something else once a number is moved (every stream but the metadata, hashed) |
-| `packages/shared/src/print/__tests__/print-job.test.ts` "reads the document once per hash and refuses another job version" (K12 part), `packages/web/src/print/__tests__/client.test.ts` "composes the version the shared pipeline writes" | §8.5 "Moved numbers and the version": the version is 11 on both sides and a version-10 job is refused |
-| `packages/shared/src/print/__tests__/print-job.test.ts` (G15, G14) | `renderPrintJob` equals `renderCoursePages` for the same inputs (copies, a PNG and an SVG; the PNG fetched once without a box, the SVG once per box by id; a cropped SVG asked with its window); a JSON round trip gives equal bytes; an unfetchable graphic gives `SVG_RASTER` / `IMAGE_MISSING` and a PDF; the document read once per hash; version 1 refused; with a patch (G14): `renderCoursePages`' bytes over the patched prepared document and not the unpatched ones, a JSON round trip equal, a disabled patch the unpatched bytes, a skipped op a `PATCH_ISSUE` warning and still a PDF |
+| `packages/shared/src/print/__tests__/print-job.test.ts` "reads the document once per hash and refuses another job version" (K12 part), `packages/web/src/print/__tests__/client.test.ts` "composes the version the shared pipeline writes" | §8.5 "Moved numbers and the version": the version is 12 on both sides (M2) and a version-11 and version-10 job are refused |
+| `packages/shared/src/print/__tests__/raster-box.test.ts`, `packages/api/src/__tests__/course-map-graphics.test.ts` "printPng", integration `print-job.test.ts` "export quality", `print-device.test.ts` "every export quality", web `offline-prepare.test.ts` M2, `e2e/course-maps.spec.ts` (M2) | §6.3 "Export quality": the box from one placement, Draft half of High, under the cap / Original / unknown size none, the crop counted, the largest of two sizes over printed sheets only, a course image × `frame.width / window.width`; `parsePrintQuality`; `printPng` exact size and alpha, the stored bytes at no box or one at least the size, equal bytes twice; the job's quality and box at each quality, `maps.pdf` equal to the job composed over HTTP at each quality with Draft < High < Original in size, `print.png` resampling, a failed resample left out (`IMAGE_MISSING`) on both sides alike, the `quality` 400 on both routes; the device's PDF the server's at each quality; offline a boxed PNG stored at its box and as stored, two boxes or two qualities never in one learning chunk; E2E a 1200 × 600 PNG at 1200 dpi asked as `print.png?w=600&h=300`, embedded 600 × 300 and 1200 × 600 under `quality=original` |
+| `packages/shared/src/print/__tests__/print-job.test.ts` (G15, G14) | `renderPrintJob` equals `renderCoursePages` for the same inputs (copies, a PNG and an SVG; the PNG fetched once without a box — at the job's box when it has one, M2 —, the SVG once per box by id, at the Draft density under Draft; a cropped SVG asked with its window); a JSON round trip gives equal bytes; an unfetchable graphic gives `SVG_RASTER` / `IMAGE_MISSING` and a PDF; the document read once per hash; version 1 refused; with a patch (G14): `renderCoursePages`' bytes over the patched prepared document and not the unpatched ones, a JSON round trip equal, a disabled patch the unpatched bytes, a skipped op a `PATCH_ISSUE` warning and still a PDF |
 | `packages/shared/src/print/__tests__/prepared-document.test.ts` (G13, G14) | §8.2 (G13, G14): the prepared document cache, with and without a patch |
 | `e2e/course-maps.spec.ts` "export a course that has no template yet" (G15, G14 part) | §8.5 (G14, G15): the print job of a course with no template yet |
 | `e2e/course-maps.spec.ts` "export a course that has no template yet" (G16 part), "the server prints when the device cannot" | §8.6 (G29) |
@@ -2267,7 +2314,7 @@ pass grew the content streams to 24 MB a page and is not a path.
 **Decided direction (user 2026-12-12:** "I want to be able to export with
 really high res/quality, but there needs to be some limit"**).**
 
-1. **A resolution cap per image.** An image is resampled down when its
+1. **A resolution cap per image** (**done, M2a**; §6.3 "Export quality"). An image is resampled down when its
    effective resolution on paper (its pixels over its placed size,
    crop counted) exceeds the export's cap. Export setting **Draft** (300
    dpi), **High** (600 dpi, the default), **Original** (no resampling).
@@ -2335,8 +2382,28 @@ really high res/quality, but there needs to be some limit"**).**
   has its own export buttons; there is no export dialog to put a
   setting or a size in yet.
 
-**Open questions for the user** (each row that needs one asks before it
-starts; answers go here and into `decisions/slice-m.md`):
+**Answers (user 2026-12-15, cards in the slice M thread):** 1 JPEG 90 at
+High, 82 at Draft, 4:4:4 at High; Original lossless for every image. 2
+encode both and keep JPEG only when under half the lossless size; under
+0.25 megapixel always lossless. 3 alpha kept exactly (JPEG colour with a
+lossless `/SMask`). 4 Draft / High also set the SVG density; the 4096 px
+upload cap stays. 5 Flatten is one option per export, off by default, for
+pages with blend or opacity over an image larger than a quarter of the
+page. 7 a flattened page may be DeviceRGB in a `cmyk` export. 8 the
+setting is stored per event and every export point uses it (Export ▾,
+the Courses page, kiosk, venue box). 9 the offline store keeps the
+event's quality only. 10 a rough estimate, a warning above 30 MB that
+offers Draft and Flatten. 11 accepted: such pages are compared as
+rasters. Open: 6 (where flattening runs; the user asked why a venue box
+could not: it runs the server's code, so "server" includes it). Raised by
+M2 and open: Layout mode offline reads a PNG's unboxed `print.png`
+(`map-rendering.md` §5.2), which a store of one quality alone would not
+hold (recommended: the canvas takes any stored `print.png` of the
+graphic). Until it is answered, the store keeps each PNG unboxed as well
+as at its box (M2a).
+
+**Open questions for the user** (as put before the answers above; each
+row that needs one asks before it starts):
 
 1. **JPEG quality.** Which quality at High and at Draft (proposal: 90
    and 82, 4:4:4 chroma at High)? Is Original lossless for every image,

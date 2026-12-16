@@ -75,7 +75,7 @@ export const jobKey = (nameId: string, query: string): string => `${eventPrefix(
 
 export const manifestKey = (nameId: string): string => `/offline-print/${encodeURIComponent(nameId)}`;
 
-/** `print.png` of a graphic, at `box` for an SVG and over `window` of it when given (§8.5): the request the client makes and its store key. */
+/** `print.png` of a graphic, at `box` for an SVG or a resampled PNG (M2) and over `window` of an SVG when given (§8.5): the request the client makes and its store key. */
 export function graphicUrl(nameId: string, id: number, box?: readonly [number, number], window?: ImageWindow): string {
   const base = `${eventPrefix(nameId)}graphics/${id}/print.png`;
   if (!box) return base;

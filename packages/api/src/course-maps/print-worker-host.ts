@@ -97,6 +97,7 @@ async function send(slot: Slot, opts: WorkerPrintOptions, withBytes: boolean): P
     graphics: [...(opts.graphics ?? new Map())],
     rotationCorrectionDeg: opts.rotationCorrectionDeg,
     mode: opts.mode,
+    quality: opts.quality,
     deterministic: opts.deterministic,
     text: opts.text,
     info: opts.info,

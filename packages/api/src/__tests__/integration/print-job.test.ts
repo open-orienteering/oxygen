@@ -176,7 +176,8 @@ describe("GET /api/maps/:nameId/print-job (§8.5)", () => {
     expect(res.headers["cache-control"]).toBe("no-store");
     const job = res.json() as PrintJob;
     const pin = await vec.db.mapFile.findFirstOrThrow({ where: { eventId: vec.eventId } });
-    expect(job.version).toBe(11);
+    expect(job.version).toBe(12);
+    expect(job.quality).toBe("high");
     expect(job.document).toEqual({ hash: pin.documentHash, rotationCorrectionDeg: pin.rotationCorrection ?? 0, patch: null });
     expect(job.mode).toBe("cmyk");
     expect(job.sheets.map((s) => s.label)).toEqual(["Blå", "Blå", "Alla"]);
@@ -331,7 +332,7 @@ describe("a course with variations: the job of every variant selection is maps.p
 });
 
 describe("GET /api/maps/:nameId/graphics/:id/print.png (§8.5)", () => {
-  it("an SVG is resvg at exactly w × h — the bytes a print embeds; a PNG as stored, w and h ignored", async () => {
+  it("an SVG is resvg at exactly w × h — the bytes a print embeds; a PNG as stored at no box or one at least its size", async () => {
     const res = await get(`/api/maps/${vec.nameId}/graphics/${svgId}/print.png?w=473&h=236`);
     expect(res.statusCode).toBe(200);
     expect(res.headers["content-type"]).toBe("image/png");
@@ -341,7 +342,7 @@ describe("GET /api/maps/:nameId/graphics/:id/print.png (§8.5)", () => {
     expect([meta.width, meta.height]).toEqual([473, 236]);
 
     const stored = await vec.db.graphic.findUniqueOrThrow({ where: { id: BigInt(pngId) } });
-    for (const q of ["", "?w=10&h=10", "?w=bad"]) {
+    for (const q of ["", "?w=10&h=10", "?w=4&h=2"]) {
       const png = await get(`/api/maps/${vec.nameId}/graphics/${pngId}/print.png${q}`);
       expect(png.statusCode, q).toBe(200);
       expect(png.headers["content-type"]).toBe("image/png");
@@ -411,6 +412,86 @@ describe("auth: courses.view on the event, as maps.pdf (§8.5)", () => {
       expect((await get(url)).statusCode, url).toBe(401);
       expect((await get(url, { "x-forwarded-email": stranger.email })).statusCode, url).toBe(403);
       expect((await get(url, { "x-forwarded-email": member.email })).statusCode, url).toBe(200);
+    }
+  });
+});
+
+describe("export quality (M2, §6.3, §8.5)", () => {
+  // The page logo (20 × 10 mm) as a 1200 × 600 PNG with alpha: 1524 dpi on paper.
+  let stored: { data: Uint8Array; widthPx: number | null; heightPx: number | null };
+  beforeAll(async () => {
+    const row = await vec.db.graphic.findUniqueOrThrow({ where: { id: BigInt(pngId) } });
+    stored = { data: row.data, widthPx: row.widthPx, heightPx: row.heightPx };
+    const big = await sharp({ create: { width: 1200, height: 600, channels: 4, background: { r: 0, g: 160, b: 0, alpha: 0.5 } } }).png().toBuffer();
+    await vec.db.graphic.update({ where: { id: BigInt(pngId) }, data: { data: big, sizeBytes: big.length, widthPx: 1200, heightPx: 600 } });
+  });
+  afterAll(async () => {
+    await vec.db.graphic.update({ where: { id: BigInt(pngId) }, data: { data: Buffer.from(stored.data), sizeBytes: stored.data.byteLength, widthPx: stored.widthPx, heightPx: stored.heightPx } });
+  });
+
+  it("the job carries the quality and the PNG's box at it; Original and an SVG carry none", async () => {
+    const box = async (query: string) => {
+      const job = (await get(jobUrl(vec.nameId, query))).json() as PrintJob;
+      return { quality: job.quality, png: job.graphics.find((g) => g.id === pngId)?.box, svg: job.graphics.find((g) => g.id === svgId)?.box };
+    };
+    expect(await box("")).toEqual({ quality: "high", png: [472, 236], svg: undefined });
+    expect(await box("?quality=high")).toEqual({ quality: "high", png: [472, 236], svg: undefined });
+    expect(await box("?quality=draft")).toEqual({ quality: "draft", png: [236, 118], svg: undefined });
+    expect(await box("?quality=original")).toEqual({ quality: "original", png: undefined, svg: undefined });
+  });
+
+  it("composed over HTTP at each quality, the job writes maps.pdf's exact bytes; the PNG is asked at its box", async () => {
+    const sizes: number[] = [];
+    for (const quality of ["draft", "high", "original"]) {
+      const pdf = await get(pdfUrl(vec.nameId, `?quality=${quality}`));
+      expect(pdf.statusCode, quality).toBe(200);
+      const job = (await get(jobUrl(vec.nameId, `?quality=${quality}`))).json() as PrintJob;
+      const { out, fetched } = await composeOverHttp(vec.nameId, job);
+      expect(Buffer.from(out.bytes).equals(pdf.rawPayload), quality).toBe(true);
+      const box = job.graphics.find((g) => g.id === pngId)?.box;
+      expect(fetched).toContain(`/api/maps/${vec.nameId}/graphics/${pngId}/print.png${box ? `?w=${box[0]}&h=${box[1]}` : ""}`);
+      sizes.push(pdf.rawPayload.length);
+    }
+    // Draft < High < Original for this page.
+    expect(sizes[0]).toBeLessThan(sizes[1]);
+    expect(sizes[1]).toBeLessThan(sizes[2]);
+  }, 180_000);
+
+  it("print.png resamples a PNG to a smaller box, alpha kept; the same bytes twice", async () => {
+    const a = await get(`/api/maps/${vec.nameId}/graphics/${pngId}/print.png?w=472&h=236`);
+    expect(a.statusCode).toBe(200);
+    const meta = await sharp(a.rawPayload).metadata();
+    expect([meta.width, meta.height, meta.channels]).toEqual([472, 236, 4]);
+    const b = await get(`/api/maps/${vec.nameId}/graphics/${pngId}/print.png?w=472&h=236`);
+    expect(b.rawPayload.equals(a.rawPayload)).toBe(true);
+    const bad = await get(`/api/maps/${vec.nameId}/graphics/${pngId}/print.png?w=bad`);
+    expect(bad.statusCode).toBe(400);
+    expect(bad.json().error).toBe("w and h must be integers 1–4096 for a resampled PNG");
+  });
+
+  it("a PNG that cannot be resampled is left out alike on both sides (IMAGE_MISSING); the PDF is still written", async () => {
+    const row = await vec.db.graphic.findUniqueOrThrow({ where: { id: BigInt(pngId) } });
+    // The PNG signature and IHDR of a 1200 × 600 image, then nothing: sharp cannot decode it.
+    const broken = Buffer.from(row.data).subarray(0, 33);
+    await vec.db.graphic.update({ where: { id: BigInt(pngId) }, data: { data: broken, sizeBytes: broken.length } });
+    try {
+      const pdf = await get(pdfUrl(vec.nameId));
+      expect(pdf.statusCode).toBe(200);
+      const job = (await get(jobUrl(vec.nameId))).json() as PrintJob;
+      expect(job.graphics.find((g) => g.id === pngId)?.box).toEqual([472, 236]);
+      const { out } = await composeOverHttp(vec.nameId, job);
+      expect(out.warnings.some((w) => w.includes(`IMAGE_MISSING: graphic ${pngId}`))).toBe(true);
+      expect(Buffer.from(out.bytes).equals(pdf.rawPayload)).toBe(true);
+    } finally {
+      await vec.db.graphic.update({ where: { id: BigInt(pngId) }, data: { data: Buffer.from(row.data), sizeBytes: row.data.byteLength } });
+    }
+  }, 120_000);
+
+  it("a quality that is not one of the three is a 400, word for word on both routes", async () => {
+    for (const url of [jobUrl(vec.nameId, "?quality=ultra"), pdfUrl(vec.nameId, "?quality=ultra"), jobUrl(vec.nameId, "?quality=")]) {
+      const res = await get(url);
+      expect(res.statusCode, url).toBe(400);
+      expect(res.json().error).toBe("quality must be draft, high or original");
     }
   });
 });

@@ -163,8 +163,14 @@ export function boxLearningJobs(jobs: readonly PrintJob[], limit: number): Print
     out.push({ ...chunk[0].job, sheets: chunk.map((p) => p.sheet), graphics: [...graphics.values()].sort((a, b) => a.id - b.id) });
     chunk = [];
   };
+  // M2: a PNG is asked at its job's box; two jobs that box one graphic differently never share a chunk.
+  // A chunk composes at its first job's quality, so two qualities never share a chunk either.
+  const boxOf = (g: PrintJob["graphics"][number]) => (g.box ? g.box.join("x") : "");
+  const conflicts = (p: (typeof picked)[number]) =>
+    chunk.some((c) => c.job.quality !== p.job.quality) ||
+    p.graphics.some((g) => chunk.some((c) => c.graphics.some((h) => h.id === g.id && boxOf(h) !== boxOf(g))));
   for (const p of picked) {
-    if (chunk.length > 0 && printCost({ sheets: [...chunk.map((c) => c.sheet), p.sheet] }) > limit) flush();
+    if (chunk.length > 0 && (conflicts(p) || printCost({ sheets: [...chunk.map((c) => c.sheet), p.sheet] }) > limit)) flush();
     chunk.push(p);
   }
   flush();
@@ -294,12 +300,19 @@ async function run(nameId: string, opts: PrepareOptions, deps: PrepareDeps): Pro
     if (documentHash) await deps.document(documentHash, nameId);
     await deps.faces();
 
-    const pngs = new Set<number>();
-    for (const { job } of jobs) for (const g of job.graphics) if (g.mime === "image/png") pngs.add(g.id);
+    // Each PNG at the box its job asks (M2: the event's quality, Q9), and as stored: Layout mode's canvas reads
+    // the unboxed print.png offline (map-rendering.md §5.2) until the user decides how it reads a resampled one.
+    const pngs = new Set<string>();
+    for (const { job } of jobs) {
+      for (const g of job.graphics) {
+        if (g.mime !== "image/png") continue;
+        pngs.add(graphicUrl(nameId, g.id));
+        if (g.box) pngs.add(graphicUrl(nameId, g.id, g.box));
+      }
+    }
     const learn = boxLearningJobs(jobs.map((j) => j.job), limit);
     total += pngs.size + learn.length;
-    for (const id of pngs) {
-      const url = graphicUrl(nameId, id);
+    for (const url of pngs) {
       const res = await graphicFetch(url);
       if (res.ok) await store.putGraphic(url, await res.arrayBuffer());
       tick();

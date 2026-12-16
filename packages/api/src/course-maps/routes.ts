@@ -5,9 +5,9 @@ import type { Prisma } from "../generated/prisma/client.js";
 import { assertClubRestAccess, assertRestAccess } from "../restGuard.js";
 import { renderGate } from "../map-render-limits.js";
 import { type PinnedPrintSource, pinnedPrintSource } from "./pdf-page.js";
-import { PRINT_JOB_VERSION, type PrintGraphic, type PrintJob, type PrintJobGraphicMime, type PrintSheet } from "@oxygen/shared/print";
+import { DEFAULT_PRINT_QUALITY, PRINT_JOB_VERSION, type PrintGraphic, type PrintJob, type PrintJobGraphicMime, type PrintQuality, type PrintSheet, parsePrintQuality, printGraphicBoxes } from "@oxygen/shared/print";
 import { printGate, rasteriseSvgInWorker, renderCoursePagesInWorker, resetPrintWorkers } from "./print-worker-host.js";
-import { GRAPHIC_MAX_INPUT_PIXELS, GRAPHIC_THUMB_PX, graphicPixelSize, parseRasterBox, parseRasterWindow, sheetGraphicIds, thumbBox, untrustedImageHeaders } from "./graphics.js";
+import { GRAPHIC_MAX_INPUT_PIXELS, GRAPHIC_THUMB_PX, graphicPixelSize, parsePngBox, parseRasterBox, parseRasterWindow, printPng, sheetGraphicIds, thumbBox, untrustedImageHeaders } from "./graphics.js";
 import { classesByCourse, readCourseObjects, withOutlines } from "../course-objects.js";
 import { inOneSnapshot, loadPageObjects } from "../page-objects.js";
 import { publicControlId } from "../control-id.js";
@@ -69,7 +69,12 @@ export interface PrintQuery {
   copies?: string;
   /** With `copies=runners`: this many more of each page. */
   spare?: string;
+  /** Export quality (M2, course-print.md §6.3): `draft`, `high` or `original`; absent = High. */
+  quality?: string;
 }
+
+/** The 400 for a `quality` that is not one of the three (M2). */
+export const PRINT_QUALITY_ERROR = "quality must be draft, high or original";
 
 /** A selected row and, for a class's print, the class it prints for (`copies=runners` counts that class only). */
 type SelectedRow = MapRow & { printClassId?: string };
@@ -330,20 +335,24 @@ async function findClassRows(db: Db, eventId: bigint, classSeqs: number[]): Prom
  * unknown ids are simply absent. Without `withData` the bytes are not read
  * (`print-job` answers id and mime only) and `data` is empty.
  */
-async function loadGraphics(db: Db, eventId: bigint, ids: number[], withData: boolean): Promise<Map<number, PrintGraphic>> {
+async function loadGraphics(db: Db, eventId: bigint, ids: number[], withData: boolean): Promise<Map<number, PrintGraphic & { size?: [number, number] }>> {
   if (ids.length === 0) return new Map();
   const graphics = await db.graphic.findMany({
     where: {
       id: { in: ids.map((id) => BigInt(id)) },
       OR: [{ eventId }, { eventId: null }],
     },
-    select: { id: true, mime: true, ...(withData ? { data: true } : {}) },
+    select: { id: true, mime: true, widthPx: true, heightPx: true, ...(withData ? { data: true } : {}) },
     orderBy: { id: "asc" },
   });
   return new Map(
     graphics.map((graphic) => [
       Number(graphic.id),
-      { mime: graphic.mime, data: "data" in graphic && graphic.data ? new Uint8Array(graphic.data) : new Uint8Array(0) },
+      {
+        mime: graphic.mime,
+        data: "data" in graphic && graphic.data ? new Uint8Array(graphic.data) : new Uint8Array(0),
+        ...(graphic.widthPx && graphic.heightPx ? { size: [graphic.widthPx, graphic.heightPx] as [number, number] } : {}),
+      },
     ]),
   );
 }
@@ -370,6 +379,9 @@ export async function buildPrintJob(
   query: PrintQuery,
   options: { graphicBytes?: boolean } = {},
 ): Promise<BuiltPrintJob> {
+  const asked = parsePrintQuality(query.quality);
+  if (asked === null) throw new Error(PRINT_QUALITY_ERROR);
+  const quality: PrintQuality = asked ?? DEFAULT_PRINT_QUALITY;
   const overprint = readEventOverprint(event.overprint, event.id);
   // The sheets and what they draw in one snapshot: a share or an unshare that commits while the job is built
   // leaves its object on the page once (course-print.md §5 "Shared page objects").
@@ -423,16 +435,44 @@ export async function buildPrintJob(
     rows.length === 1
       ? `${safeFilename(event.nameId)}_${safeFilename(pageName(rows[0]))}.pdf`
       : `${safeFilename(event.nameId)}_maps.pdf`;
+  // M2 (course-print.md §6.3): one pixel box per PNG for the whole export, from its largest placement.
+  const sizes = new Map<number, [number, number]>();
+  for (const [id, g] of graphics) if (g.mime === "image/png" && g.size) sizes.set(id, g.size);
+  const boxes = printGraphicBoxes(sheets, sizes, quality);
   const job: PrintJob = {
     version: PRINT_JOB_VERSION,
     document: { hash: source.hash, rotationCorrectionDeg: source.rotationCorrectionDeg, patch: source.patch },
     sheets,
-    graphics: [...graphics].map(([id, g]) => ({ id, mime: g.mime as PrintJobGraphicMime })),
+    graphics: [...graphics].map(([id, g]) => ({ id, mime: g.mime as PrintJobGraphicMime, ...(boxes.has(id) ? { box: boxes.get(id)! } : {}) })),
     mode: "cmyk",
+    quality,
     info,
     filename,
   };
   return { job, graphics, source };
+}
+
+/**
+ * The graphics `maps.pdf` embeds (M2, course-print.md §8.2): each PNG with a
+ * box in the job resampled to it through `printPng`, the bytes `print.png`
+ * answers for that box, so a composing device embeds the same; one that
+ * cannot be resampled is left out (the writer's `IMAGE_MISSING`, or CRS-010
+ * for a hiding graphic). Callers hold `printGate`.
+ */
+export async function printJobGraphics(job: PrintJob, graphics: ReadonlyMap<number, PrintGraphic>, warn: (message: string) => void = () => {}): Promise<Map<number, PrintGraphic>> {
+  const out = new Map<number, PrintGraphic>();
+  for (const [id, g] of graphics) out.set(id, { mime: g.mime, data: g.data });
+  for (const { id, box } of job.graphics) {
+    const g = out.get(id);
+    if (!box || !g || g.mime !== "image/png") continue;
+    try {
+      out.set(id, { mime: g.mime, data: await printPng(g.data, box) });
+    } catch (error) {
+      out.delete(id);
+      warn(`graphic ${id} could not be resampled: ${error instanceof Error ? error.message : String(error)}`);
+    }
+  }
+  return out;
 }
 
 export function registerCourseMapRoutes(
@@ -467,19 +507,24 @@ export function registerCourseMapRoutes(
       // A worker slot, then a permit of the render gate, with no queue
       // cap: a 503 would arrive as a broken download (course-print.md
       // §8.2). Composing runs in the print worker, off the event loop.
-      const out = await printGate(() => renderGate().run(() =>
+      const out = await printGate(async () => {
+        // M2: the job's boxed PNGs resampled as `print.png` serves them; one that fails is left out (IMAGE_MISSING).
+        const prepared = await printJobGraphics(job, graphics, (warning) => req.log.warn({ nameId }, `maps.pdf: ${warning}`));
+        return renderGate().run(() =>
         renderVectorPages({
           document: { hash: job.document.hash, bytes: source.bytes, patch: job.document.patch },
           rotationCorrectionDeg: job.document.rotationCorrectionDeg,
           sheets: job.sheets,
-          graphics,
+          graphics: prepared,
           mode: job.mode,
+          quality: job.quality,
           info: job.info,
           onPage: (page) => {
             for (const warning of page.warnings) req.log.warn({ nameId }, `maps.pdf: ${warning}`);
           },
         }),
-      ));
+        );
+      });
       // Patch ops that were skipped (docs/map-patches.md §2.3) belong to no page.
       for (const warning of out.warnings) if (warning.startsWith("PATCH_ISSUE:")) req.log.warn({ nameId }, `maps.pdf: ${warning}`);
       const body = Buffer.from(out.bytes);
@@ -557,7 +602,8 @@ export function registerCourseMapRoutes(
 
   // A graphic as the PNG a print embeds (docs/course-print.md §8.5): an
   // SVG rasterised by resvg at w × h in a print worker (over the `crop`
-  // window of it when given, §6.3), a PNG as stored (`crop` ignored).
+  // window of it when given, §6.3), a PNG as stored or, with w × h smaller
+  // than stored, resampled to it (M2; `crop` ignored).
   // The browser never rasterises SVG (slice G).
   server.get<{
     Params: { nameId: string; id: string };
@@ -590,7 +636,16 @@ export function registerCourseMapRoutes(
         return reply.code(400).send({ error: error instanceof Error ? error.message : "Could not rasterise the graphic" });
       }
     } else {
-      png = new Uint8Array(graphic.data);
+      // M2: a PNG at a box smaller than stored is resampled (as `maps.pdf` embeds it); no box, or one at least
+      // the stored size, is the stored bytes (the canvas, course-layout.md §1).
+      const box = parsePngBox(req.query.w, req.query.h);
+      if (typeof box === "string") return reply.code(400).send({ error: box });
+      try {
+        png = box ? await printGate(() => printPng(new Uint8Array(graphic.data), box)) : new Uint8Array(graphic.data);
+      } catch (error) {
+        req.log.error(error);
+        return reply.code(400).send({ error: error instanceof Error ? error.message : "Could not resample the graphic" });
+      }
     }
     untrustedImageHeaders(reply);
     return reply
