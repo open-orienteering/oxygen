@@ -7,6 +7,7 @@
  * second request.
  */
 
+import { JPEG_4X2 } from "../../../../shared/src/print/__fixtures__/jpeg";
 import { readFileSync } from "node:fs";
 import { resolve } from "node:path";
 import { afterEach, describe, expect, it, vi } from "vitest";
@@ -214,6 +215,32 @@ describe("printMapsPdf offline (§8.6 \"Offline\", G17)", () => {
     resetPrintClient();
     return d;
   }
+
+  it("M3: write-through keeps a JPEG answer's content type and a 204 alpha as empty bytes; offline it composes from them", async () => {
+    const caches = new MemoryCaches();
+    const jpegFetch = vi.fn(async (url: string) => {
+      if (url.includes("/print-job")) return json(fixturePrintJob());
+      if (url.includes("/graphics/7/print.png?quality=high")) return new Response(JPEG_4X2.slice(), { status: 200, headers: { "content-type": "image/jpeg" } });
+      if (url.includes("/graphics/7/print.png?alpha=1")) return new Response(null, { status: 204 });
+      if (url.includes("/print.png")) return new Response(FIXTURE_PNG.slice(), { status: 200 });
+      return new Response("", { status: 404 });
+    });
+    const { d } = deps({ caches, fetch: jpegFetch });
+    await d.store.putJob("ev", "?courses=3", fixturePrintJob(), "2026-11-14T09:30:00.000Z");
+    await composeToStore("ev", fixturePrintJob(), d);
+    await d.store.writeManifest("ev", { storedAt: "2026-11-14T09:30:00.000Z", documentHash: fixturePrintJob().document.hash, jobVersion: 2, queries: ["?courses=3"], skipped: [], complete: true });
+    resetPrintClient();
+    const cache = caches.get("offline-print");
+    const at = graphicUrl("ev", 7, undefined, undefined, { quality: "high" });
+    expect((await cache.match(at))?.headers.get("content-type")).toBe("image/jpeg");
+    expect((await (await cache.match(graphicUrl("ev", 7, undefined, undefined, { alpha: true })))!.arrayBuffer()).byteLength).toBe(0);
+    const warn = vi.spyOn(console, "warn").mockImplementation(() => {});
+    const { d: offline } = deps({ caches, network: false });
+    const out = await printMapsPdf("ev", "?courses=3", offline);
+    warn.mockRestore();
+    expect(out.host).toBe("device");
+    expect(new TextDecoder("latin1").decode(new Uint8Array(await out.blob.arrayBuffer()))).toMatch(/\/DCTDecode/);
+  });
 
   it("composing to store keeps every print.png the composer asks: the PNG at the job's quality, each SVG at its box", async () => {
     const caches = new MemoryCaches();

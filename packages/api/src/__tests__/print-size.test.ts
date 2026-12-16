@@ -40,17 +40,24 @@ async function pagePdf(art: Uint8Array, quality: "high" | "original"): Promise<U
   return writer.save();
 }
 
+const tools = (await hasTool("qpdf")) && (await hasTool("pdftocairo"));
+
 describe("a painted whole-sheet artwork (M3)", () => {
-  it("High is a JPEG with /SMask under half of Original's size, and rasterises like Original", async () => {
+  let high: Uint8Array, original: Uint8Array;
+
+  it("High is a JPEG with /SMask under half of Original's size", async () => {
     const art = await artwork();
-    const high = await pagePdf(art, "high");
-    const original = await pagePdf(art, "original");
+    high = await pagePdf(art, "high");
+    original = await pagePdf(art, "original");
     const text = Buffer.from(high).toString("latin1");
     expect(text).toMatch(/\/DCTDecode/);
     expect(text).toMatch(/\/SMask/);
     expect(Buffer.from(original).toString("latin1")).not.toMatch(/\/DCTDecode/);
     expect(high.length).toBeLessThan(original.length / 2);
-    if (!(await hasTool("qpdf")) || !(await hasTool("pdftocairo"))) return;
+  }, 120_000);
+
+  // §9.3: skipped when a tool is missing, required under CI.
+  it.skipIf(!tools && !process.env.CI)("High passes qpdf --check and rasterises like Original (answer 11)", async () => {
     expect(await qpdfCheck(high)).toMatch(/No syntax or stream encoding errors/);
     const a = await rasterisePdf(high, 300, 420);
     const b = await rasterisePdf(original, 300, 420);

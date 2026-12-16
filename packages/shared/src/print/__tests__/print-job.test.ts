@@ -186,6 +186,15 @@ describe("renderPrintJob (§8.5)", () => {
     await expect(renderPrintJob(job([withHatch], [{ id: 7, mime: "image/png" }]), host({ graphic }))).rejects.toBeInstanceOf(PrintGraphicMissingError);
   });
 
+  it("M3: a hiding JPEG whose alpha is the wrong size fails the job (CRS-010), naming why", async () => {
+    const base = sheet("A");
+    const hatch = { id: "h", kind: "image", geometry: [{ x: -15, y: 0 }, { x: -5, y: 10 }], props: { graphicId: 7, hideControlCircle: true }, attach: { controlId: "c31", at: { x: -10, y: 5 } } };
+    const withHatch = { ...base, course: { ...base.course, objects: [hatch] } } as SheetInput;
+    const wrong = encodeRgbaPng(2, 2, new Uint8Array(4), 1);
+    const graphic = vi.fn(async (_id: number, _box?: [number, number], _w?: unknown, ask?: PrintGraphicAsk) => (ask && "alpha" in ask ? wrong : JPEG_4X2));
+    await expect(renderPrintJob(job([withHatch], [{ id: 7, mime: "image/png" }]), host({ graphic }))).rejects.toThrow(/alpha is 2×2, the JPEG 4×2/);
+  });
+
   it("reads the document once per hash and refuses another job version", async () => {
     const document = vi.fn(() => printDocumentBytes());
     const hash = `${HASH}-once`;

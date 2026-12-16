@@ -446,6 +446,15 @@ describe("printImage / printAlpha (M3, docs/course-print.md §6.3 \"Encoding by 
     expect(rgb[2 * 3 + 2]).toBeGreaterThan(100);
   });
 
+  it("a nearly opaque painting (alpha 188–255, most 255) is a JPEG with its exact alpha", async () => {
+    const data = await photo(700, 500, (x, y) => (y < 50 ? 188 + (x % 68) : 255));
+    const out = await printImage(data, undefined, "high");
+    expect(out.mime).toBe("image/jpeg");
+    const a = await sharp(out.alpha!).toColourspace("b-w").raw().toBuffer();
+    expect(a[0]).toBe(188);
+    expect(a[700 * 100]).toBe(255);
+  });
+
   it("printAlpha: null when opaque; equal bytes twice from printImage", async () => {
     const data = await photo(700, 500);
     expect(await printAlpha(data, undefined)).toBeNull();

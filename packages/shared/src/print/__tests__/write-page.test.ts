@@ -345,8 +345,11 @@ describe("writePage", () => {
       alphas: new Map([[1, Uint8Array.from([1, 2, 3])], [2, encodeRgbaPng(2, 2, new Uint8Array(4), 1)]]),
     });
     expect(out.warnings.filter((m) => m.startsWith("IMAGE_MISSING"))).toHaveLength(2);
-    const doc = await PDFDocument.load(await w.save());
+    const bytes = await w.save();
+    const doc = await PDFDocument.load(bytes);
     expect(content(doc, 0)).not.toMatch(/\/Im\d+ Do/);
+    // Refused before anything is embedded: no orphan image object in the file.
+    expect(new TextDecoder("latin1").decode(bytes)).not.toMatch(/\/Subtype\s*\/Image/);
   });
 
   it("J15: a knockout page image cuts the page image below by a W* clip; its own Do is outside the clip; without it no clip", async () => {
@@ -395,5 +398,13 @@ describe("writePage frame culling (C13)", () => {
       return content(await PDFDocument.load(await w.save()), 0);
     };
     expect(await write(withFar)).toBe(await write(page));
+  });
+});
+
+describe("jpegSize (M3)", () => {
+  it("reads the SOF size; refuses a JPEG without one", async () => {
+    const { jpegSize } = await import("../writer.js");
+    expect(jpegSize(JPEG_4X2)).toEqual({ width: 4, height: 2 });
+    expect(() => jpegSize(Uint8Array.from([0xff, 0xd8, 0xff, 0xd9]))).toThrow();
   });
 });

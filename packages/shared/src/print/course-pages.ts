@@ -24,7 +24,7 @@ import type { ColourMode } from "./colour.js";
 import { composePage, writePage } from "./compose.js";
 import type { PageInput } from "./page.js";
 import { type PreparedDocument, WINDOW_OBJECT_MARGIN_MM, objectsNear } from "./prepared-document.js";
-import { type PdfFontFace, PdfWriter } from "./writer.js";
+import { type PdfFontFace, PdfWriter, jpegAlphaData } from "./writer.js";
 
 /** SVG logos are rasterised at this density of their placed size (§6.3). */
 export const SVG_RASTER_DPI = 600;
@@ -260,6 +260,16 @@ export async function renderCoursePages(opts: CoursePagesOptions): Promise<Cours
       const g = opts.graphics?.get(img.graphicId);
       if (!g) continue;
       if (g.mime === "image/png") {
+        if (images.has(img.graphicId) || rasterFailures.has(img.graphicId)) continue;
+        try {
+          // M3: a JPEG and its alpha are checked here, so one the writer would refuse is missing for CRS-010 too.
+          jpegAlphaData(g.data, g.alpha);
+        } catch (err) {
+          const reason = err instanceof Error ? err.message : String(err);
+          // The writer then reports it as IMAGE_MISSING; a hiding graphic fails below with this reason.
+          rasterFailures.set(img.graphicId, reason);
+          continue;
+        }
         images.set(img.graphicId, g.data);
         if (g.alpha) alphas.set(img.graphicId, g.alpha);
       }

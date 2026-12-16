@@ -235,21 +235,22 @@ export function keepJpeg(sizes: { jpeg: number; alpha: number; lossless: number 
 
 const buf = (b: Buffer) => new Uint8Array(b.buffer, b.byteOffset, b.byteLength);
 
-/** A PNG's samples as sRGB: RGB, and its alpha when it has one with a value under 255. */
+/**
+ * A PNG's samples as sRGB: RGB, and its alpha when it has one with a value under 255. Every PNG (grey,
+ * grey + alpha, palette, 16-bit) comes out of `toColourspace("srgb")` as 8-bit RGB or RGBA; the planes are
+ * split by libvips, not a per-pixel loop on the event loop (§8.2).
+ */
 async function samplesOf(png: Uint8Array): Promise<{ width: number; height: number; rgb: Buffer; alpha: Buffer | null }> {
   const sharp = (await import("sharp")).default;
   const { data: raw, info } = await sharp(png, { limitInputPixels: GRAPHIC_MAX_INPUT_PIXELS }).toColourspace("srgb").raw().toBuffer({ resolveWithObject: true });
-  const n = info.channels, px = info.width * info.height;
-  const rgb = Buffer.alloc(px * 3);
-  const alpha = n === 4 || n === 2 ? Buffer.alloc(px) : null;
-  let opaque = true;
-  for (let i = 0, p = 0; p < px; p++, i += n) {
-    rgb[p * 3] = raw[i];
-    rgb[p * 3 + 1] = raw[i + (n >= 3 ? 1 : 0)];
-    rgb[p * 3 + 2] = raw[i + (n >= 3 ? 2 : 0)];
-    if (alpha) { alpha[p] = raw[i + n - 1]; if (alpha[p] < 255) opaque = false; }
-  }
-  return { width: info.width, height: info.height, rgb, alpha: alpha && !opaque ? alpha : null };
+  const { width, height, channels } = info;
+  if (channels === 3) return { width, height, rgb: raw, alpha: null };
+  if (channels !== 4) throw new Error(`unexpected ${channels} channels after sRGB`);
+  const plane = () => sharp(raw, { raw: { width, height, channels: 4 }, limitInputPixels: GRAPHIC_MAX_INPUT_PIXELS });
+  const rgb = await plane().removeAlpha().raw().toBuffer();
+  const opaque = (await plane().stats()).isOpaque;
+  const alpha = opaque ? null : await plane().extractChannel(3).raw().toBuffer();
+  return { width, height, rgb, alpha };
 }
 
 /** An alpha plane as an 8-bit grey PNG. */
@@ -274,8 +275,9 @@ export async function printImage(data: Uint8Array, box: readonly [number, number
   const png = await printPng(data, box);
   if (quality !== "draft" && quality !== "high") return { mime: "image/png", data: png };
   const sharp = (await import("sharp")).default;
+  const meta = await sharp(png, { limitInputPixels: GRAPHIC_MAX_INPUT_PIXELS }).metadata();
+  if ((meta.width ?? 0) * (meta.height ?? 0) < PRINT_JPEG_MIN_PIXELS) return { mime: "image/png", data: png };
   const px = await samplesOf(png);
-  if (px.width * px.height < PRINT_JPEG_MIN_PIXELS) return { mime: "image/png", data: png };
   const { deflate } = await import("node:zlib");
   const { promisify } = await import("node:util");
   const z = promisify(deflate);

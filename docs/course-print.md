@@ -774,9 +774,11 @@ for it yet (M5).
 - The upload cap (4096 px on the longer side) stays (Q4).
 - Equal input gives equal resampled bytes on one libvips build only
   (§3.2): resampled pages are compared within one run, never against a
-  stored digest. Pages without images, and images under the cap, keep
-  their bytes. Existing events' exports change where a PNG is placed
-  above 600 dpi (user Q11: accepted; compared as rasters).
+  stored digest. Pages without images keep their bytes; so do images
+  under the cap at Original, and at Draft and High those that also stay
+  lossless under M3 ("Encoding by content" below). Existing events'
+  exports change where a PNG is placed above the cap or becomes a JPEG
+  (user Q11: accepted; compared as rasters).
 
 **Encoding by content (M3, user 2026-12-15, answers 1–3).** At Draft and
 High each PNG graphic is prepared by `printImage` (`api/course-maps/
@@ -804,6 +806,13 @@ carry). Otherwise, and always under Original, the lossless PNG as in M2.
   on Multiply over an A4 page writes 1.4 MB at High against 13.5 MB at
   Original, and rasterises within 16 levels of Original on more than
   98 % of its pixels (answer 11).
+- The colour is taken after the box's resample, which leaves fully
+  transparent pixels black; JPEG ringing can darken a partly
+  transparent edge a little. Both are under the alpha, within answer 3.
+- A JPEG and its alpha are checked (`jpegAlphaData`: the SOF size, an
+  8-bit grey non-interlaced alpha of that size) before the page's
+  hiding check and before anything is embedded, so a refused one fails a
+  hiding graphic's print (CRS-010) and leaves no object in the file.
 
 ### 6.4 Description sheets
 
@@ -1038,8 +1047,10 @@ re-import (the review's colour decisions).
    that exist for the event (event or club scope), loaded once, with
    their stored pixel size; `printGraphicBoxes` gives each PNG its box at
    the export's quality (M2, §6.3), and inside `printGate`,
-   `printJobGraphics` resamples each boxed PNG through `printPng` — the
-   bytes `print.png` serves for that box (a PNG that cannot be resampled
+   `printJobGraphics` prepares each PNG: through `printImage` at its box
+   and, at Draft and High, encoded by content (M3; a JPEG carries its
+   alpha as `alpha`), under Original through `printPng` at its box — the
+   bytes `print.png` serves for that ask (a PNG that cannot be prepared
    is left out: `IMAGE_MISSING`, or CRS-010 for a hiding graphic). The
    quality goes to the worker for the SVG density.
 3. `renderCoursePagesInWorker({ document: { hash, bytes, patch }, rotationCorrectionDeg,
@@ -1055,7 +1066,7 @@ re-import (the review's colour decisions).
    with `deterministic: true`); `renderCoursePages` itself stays in
    process for the tests.
    - **Messages.** Everything that crosses is structured-cloneable: the
-     sheets, the graphics as `[id, { mime, data }]`, the writer options.
+     sheets, the graphics as `[id, { mime, data, alpha? }]`, the writer options.
      Host → worker `print` (with the patch, or null — a patch is
      kilobytes, so it travels with every print and the `NeedDocument`
      retry is unchanged; G14); worker → host `page` after each page (index,
@@ -2313,9 +2324,14 @@ The tool's own tests (`print-run.test.ts`, `measure-print.test.mjs`,
 
 ### Printable PDFs: file size and printer load (slice M, under way)
 
-M1 (item 4 below, the repeated clip path) is implemented: §4.3 item 2 and
-`map-rendering.md` §5.3 "Filter masks". Everything else in this
-subsection is not. It records a failed print,
+M1 (item 4 below, the repeated clip path), M2 (item 1, the export
+quality, stored per event) and M3 (item 2, encoding by content) are
+implemented: §4.3 item 2, `map-rendering.md` §5.3 "Filter masks", and
+§6.3 "Export quality" and "Encoding by content". Flatten (item 3, M4)
+and the size estimate (item 5, M5) are not. **Open with the user (M3):**
+how a JPEG and its alpha reach the composer; built as the recommended
+option (the prepared `print.png` says its own format, the alpha asked
+after a JPEG; §8.5 version 13) until answered. It records a failed print,
 what was measured, the direction the user chose on 2026-12-12 and the
 questions the spec cannot answer. Rows: SLICES.md slice M
 (`slices/slice-m.md`); started 2026-12-14: M1 needs no answer, M2–M5
@@ -2397,35 +2413,39 @@ really high res/quality, but there needs to be some limit"**).**
 5. **Estimated file size** in the export UI, with a warning above a
    threshold (30–50 MB).
 
-**What the direction changes in this chapter, to be settled by the rows.**
+**What the direction changes in this chapter** (settled by M2 and M3
+except where flattening is named; kept as the record of why).
 
 - **§1, §6.3 and the writer.** `PdfWriter.imageFor` passes every image
   to `embedPng` and shares an XObject between equal bytes ("one image
   XObject per distinct PNG", §4.5, 05 §5.10). With a cap the bytes
   depend on the placed size, so one graphic placed at two sizes is one
   XObject only when the export prepares it once, at its largest
-  placement (an SVG's box is per page today, §6.3). The writer gains a
-  JPEG path and, for a JPEG with alpha, an `/SMask` of its own.
+  placement (an SVG's box is per page, §6.3). Done: the PNG's box is in
+  the job (M2) and the writer has a JPEG path with an `/SMask` of its
+  own (M3).
 - **The print module stays isomorphic** (§1): it cannot resample or
   encode. The server prepares the bytes (sharp), as it rasterises SVG
   today, and a composing device fetches the same bytes (§8.5
-  `print.png` with a box, today required for SVG and ignored for PNG).
+  `print.png` with a box and, M3, `quality` / `alpha`).
   The canvas keeps reading the unboxed `print.png` (`course-layout.md`
   §1).
 - **Byte identity, device and server** (§8.5, §8.6): holds as long as
   both embed the server's prepared bytes. The setting travels in the
   `maps.pdf` / `print-job` query and in the job, so `PRINT_JOB_VERSION`
-  11 → 12 and `DEVICE_PRINT_JOB_VERSION` with it. The offline store
-  (§8.6 "Offline") keeps a PNG's `print.png` once per graphic without a
-  box; with a cap it holds what one quality needs.
+  went 11 → 12 (M2) and 12 → 13 (M3), `DEVICE_PRINT_JOB_VERSION` with
+  it. The offline store (§8.6 "Offline") holds what the event's quality
+  needs, and the unboxed copy for the canvas.
 - **Determinism** (§3.2): resampling and JPEG encoding are equal for
   equal input on one libvips build, not across builds. Digest tests on
   pages with resampled or JPEG images break on an image upgrade; such
   pages are compared as rasters.
 - **Goldens** (§9.2): a JPEG image and a flattened page cannot meet the
-  0.5 % budgets of vector scenes; they need a budget of their own.
-  Scenes without images, and images under the cap that stay lossless,
-  keep their bytes.
+  0.5 % budgets of vector scenes; they need a budget of their own. M3
+  added no golden scene: every existing scene keeps its bytes (its
+  images are under 0.25 MP), and the JPEG page is checked as rasters in
+  `print-size.test.ts` (High within 16 levels of Original on 98 % of
+  pixels).
 - **Flattening needs a rasteriser where the PDF is made.** The golden
   tier uses `pdftocairo`, which is CI-only by the user's decision of
   2026-10-24 (§9.4), and a browser has none for PDF. A flattened page

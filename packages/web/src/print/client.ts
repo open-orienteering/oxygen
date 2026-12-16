@@ -53,6 +53,9 @@ import type { PrintFace, PrintWorkerNeed, PrintWorkerRequest, PrintWorkerRespons
  * `notStored` likewise. 12 (M2, export quality): a PNG is asked at the job's
  * box and an SVG at the quality's density; a version-11 store holds PNGs as
  * stored, so it is `notStored` and stored again.
+ * 13 (M3, encoding by content): a PNG is asked at the job's quality and may
+ * come back as a JPEG whose alpha is asked after it; a version-12 store holds
+ * neither, so it is `notStored`.
  */
 export const DEVICE_PRINT_JOB_VERSION = 13;
 /** An idle print worker is terminated after this long (its decoded document is large). */

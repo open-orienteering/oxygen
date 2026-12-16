@@ -224,13 +224,10 @@ export class PdfWriter {
     let img = bucket.find((b) => same(b.bytes, bytes) && same(b.alpha, alpha));
     if (!img) {
       const jpeg = isJpeg(bytes);
-      if (!jpeg && alpha) throw new Error("an alpha goes with a JPEG only");
+      // Checked before anything is embedded, so a refused image leaves no object in the PDF.
+      const grey = jpegAlphaData(bytes, alpha);
       const embedded = jpeg ? await this.doc.embedJpg(bytes) : await this.doc.embedPng(bytes);
-      if (jpeg && alpha) {
-        const grey = greyPngData(alpha);
-        if (grey.width !== embedded.width || grey.height !== embedded.height) {
-          throw new Error(`alpha is ${grey.width}×${grey.height}, the JPEG ${embedded.width}×${embedded.height}`);
-        }
+      if (grey) {
         await embedded.embed();
         const ctx = this.doc.context;
         const smask = ctx.register(
@@ -541,6 +538,46 @@ export class PdfWriterPage {
   }
 }
 
+/**
+ * A raster's alpha checked for the writer (M3): none for a PNG (an alpha with a PNG throws); for a JPEG,
+ * its size from the SOF marker (throws when it has none) and the alpha's grey data, which must be the same
+ * size. `course-pages` calls it before the hiding check (CRS-010) so a refused JPEG counts as missing.
+ */
+export function jpegAlphaData(bytes: Uint8Array, alpha: Uint8Array | undefined): { width: number; height: number; idat: Uint8Array } | null {
+  if (!isJpeg(bytes)) {
+    if (alpha) throw new Error("an alpha goes with a JPEG only");
+    return null;
+  }
+  const size = jpegSize(bytes);
+  if (!alpha) return null;
+  const grey = greyPngData(alpha);
+  if (grey.width !== size.width || grey.height !== size.height) {
+    throw new Error(`alpha is ${grey.width}×${grey.height}, the JPEG ${size.width}×${size.height}`);
+  }
+  return grey;
+}
+
+/** A JPEG's size from its first SOF marker (baseline, progressive or other); throws when there is none. */
+export function jpegSize(bytes: Uint8Array): { width: number; height: number } {
+  let at = 2;
+  while (at + 4 <= bytes.length) {
+    if (bytes[at] !== 0xff) throw new Error("not a JPEG marker");
+    const marker = bytes[at + 1];
+    if (marker === 0xff) { at++; continue; }
+    if (marker === 0xd8 || marker === 0x01 || (marker >= 0xd0 && marker <= 0xd7)) { at += 2; continue; }
+    const len = (bytes[at + 2] << 8) | bytes[at + 3];
+    if (marker >= 0xc0 && marker <= 0xcf && marker !== 0xc4 && marker !== 0xc8 && marker !== 0xcc) {
+      if (at + 9 > bytes.length) break;
+      const height = (bytes[at + 5] << 8) | bytes[at + 6], width = (bytes[at + 7] << 8) | bytes[at + 8];
+      if (!width || !height) throw new Error("JPEG has no size");
+      return { width, height };
+    }
+    if (marker === 0xda || marker === 0xd9) break;
+    at += 2 + len;
+  }
+  throw new Error("JPEG has no frame header");
+}
+
 /** A JPEG starts with SOI and a marker: `FF D8 FF`. */
 export function isJpeg(bytes: Uint8Array): boolean {
   return bytes.length > 3 && bytes[0] === 0xff && bytes[1] === 0xd8 && bytes[2] === 0xff;
@@ -568,7 +605,7 @@ export function greyPngData(png: Uint8Array): { width: number; height: number; i
       width = view.getUint32(data);
       height = view.getUint32(data + 4);
       const depth = png[data + 8], colour = png[data + 9], interlace = png[data + 12];
-      if (depth !== 8 || colour !== 0 || interlace !== 0) throw new Error("alpha must be an 8-bit grey non-interlaced PNG");
+      if (depth !== 8 || colour !== 0 || png[data + 10] !== 0 || png[data + 11] !== 0 || interlace !== 0) throw new Error("alpha must be an 8-bit grey non-interlaced PNG");
     } else if (type === "IDAT") {
       parts.push(png.subarray(data, data + len));
       total += len;
