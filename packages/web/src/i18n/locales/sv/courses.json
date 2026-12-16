@@ -246,6 +246,7 @@
   "exportOfflineStored": "Kartorna finns på enheten: {{count}} exporter, {{time}}",
   "exportOfflinePartial": "Nätet försvann medan kartorna sparades; vissa exporter är inte sparade.",
   "exportOfflineUnsupported": "Den här enheten kan inte skapa PDF-filer och kan därför inte skriva ut offline.",
+  "exportFlattenNeedsServer": "Platta till transparens kräver servern eller arenaboxen; exportera utan det när du är offline.",
   "exportOfflineNotOnline": "Kartorna kan bara sparas med nätanslutning.",
   "exportPrintedStored": "Utskriven offline från kartorna sparade {{time}}",
   "exportNotStored": "Den här exporten finns inte på enheten. Gör kartorna tillgängliga offline medan du är ansluten.",

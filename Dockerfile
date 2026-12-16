@@ -86,8 +86,15 @@ WORKDIR /app
 
 # The base stage supplies pg_dump for event backups and the same OpenSSL
 # environment Prisma saw during dependency installation. Printing needs no
-# system tool or font: the PDF composer embeds the bundled Liberation
-# files (packages/api/src/render/fonts.ts; docs/course-print.md §9.4).
+# font: the PDF composer embeds the bundled Liberation files
+# (packages/api/src/render/fonts.ts; docs/course-print.md §9.4). Its one
+# system tool is poppler's pdftocairo, which rasterises a page an export
+# flattens (`maps.pdf?flatten=1`, slice M row M4; the user's answer 6: the
+# cloud and venue boxes flatten). Installed here, not in `base`, so the
+# dependency and build layers stay cached. qpdf stays CI-only.
+RUN apt-get update \
+ && apt-get install -y --no-install-recommends poppler-utils \
+ && rm -rf /var/lib/apt/lists/*
 
 # Copy the monorepo structure with deps (includes generated Prisma client)
 COPY --from=deps /app/node_modules ./node_modules

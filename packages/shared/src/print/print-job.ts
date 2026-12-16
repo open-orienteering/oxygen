@@ -51,8 +51,11 @@ import { isJpeg } from "./writer.js";
  * PNG graphic is asked with the job's quality and may come back as a JPEG
  * with its alpha asked after it — a version-12 host would embed the
  * lossless PNG and miss `maps.pdf`'s bytes.
+ * 14 (M4, flatten transparency): the job may carry `flatten: true` — a
+ * version-13 host would ignore it and print the transparent pages in vector,
+ * the file the printer stalls on. A flatten job needs `host.rasterisePage`.
  */
-export const PRINT_JOB_VERSION = 13;
+export const PRINT_JOB_VERSION = 14;
 
 export type PrintJobGraphicMime = "image/png" | "image/svg+xml";
 
@@ -76,6 +79,8 @@ export interface PrintJob {
   graphics: { id: number; mime: PrintJobGraphicMime; box?: [widthPx: number, heightPx: number] }[];
   /** Export quality (M2): the cap PNG boxes were computed at and the SVG raster density. */
   quality: PrintQuality;
+  /** M4 (§6.3 "Flatten transparency"): pages that qualify are printed as one raster each; absent = off. */
+  flatten?: true;
   /** Always `cmyk` from the route (§8.2). */
   mode: ColourMode;
   info: { title: string; author?: string };
@@ -99,6 +104,8 @@ export interface PrintJobHost {
    * opaque).
    */
   graphic(id: number, box?: [widthPx: number, heightPx: number], window?: ImageWindow, opts?: PrintGraphicAsk): Promise<Uint8Array>;
+  /** The page rasteriser a flatten job needs (M4; the server's poppler). A host without one refuses a flatten job. */
+  rasterisePage?: CoursePagesOptions["rasterisePage"];
   deterministic?: boolean;
   yieldToHost?: CoursePagesOptions["yieldToHost"];
   onPage?: CoursePagesOptions["onPage"];
@@ -113,6 +120,8 @@ export interface PrintJobHost {
  */
 export async function renderPrintJob(job: PrintJob, host: PrintJobHost): Promise<CoursePagesResult> {
   if (job.version !== PRINT_JOB_VERSION) throw new Error(`Unsupported print job version ${String(job.version)}`);
+  // M4: never printed unflattened (answer 6: a device hands a flatten export to the server).
+  if (job.flatten && !host.rasterisePage) throw new Error("This host cannot flatten transparency; the server prints this export");
   const document = await prepareDocument(job.document.hash, () => host.document(job.document.hash), job.document.patch);
   const graphics = new Map<number, PrintGraphic>();
   const empty = new Uint8Array(0);
@@ -150,6 +159,7 @@ export async function renderPrintJob(job: PrintJob, host: PrintJobHost): Promise
     graphics,
     mode: job.mode,
     quality: job.quality,
+    ...(job.flatten ? { flatten: true, rasterisePage: host.rasterisePage } : {}),
     deterministic: host.deterministic,
     info: job.info,
     rasteriseSvg: (_svg, w, h, id, window) => (window ? host.graphic(id, [w, h], window) : host.graphic(id, [w, h])),

@@ -936,7 +936,7 @@ test.describe("auto templates (docs/course-layout.md §5–§7)", () => {
     expect(jobRes.ok()).toBe(true);
     type Job = { version: number; document: { hash: string; patch: { version: string; patch: { ops: Record<string, unknown> } } | null }; sheets: { copies?: number }[]; mode: string; filename: string };
     const job = (await jobRes.json()) as Job;
-    expect(job.version).toBe(13);
+    expect(job.version).toBe(14);
     expect(job.mode).toBe("cmyk");
     expect(job.document.hash).toMatch(/^[0-9a-f]{64}$/);
     expect(job.document.patch).toBeNull();
@@ -999,6 +999,24 @@ test.describe("auto templates (docs/course-layout.md §5–§7)", () => {
     expect(original.ok()).toBe(true);
     expect(await imageSizes(await original.body())).toContain("1200x600");
     expect((await imageFilters(await original.body())).some((f) => f.includes("/DCTDecode"))).toBe(false);
+    // M4: the photo on Multiply over the whole sheet; `flatten=1` prints the page as one JPEG of the whole page
+    // (A4 at High's 600 dpi), unflagged it stays the photo with its alpha over the vector map.
+    const size = (await PDFDocument.load(await original.body())).getPage(0).getSize();
+    const [pw, ph] = [(size.width * 25.4) / 72, (size.height * 25.4) / 72];
+    const saveObjects = (objects: unknown[]) => trpc("courseMap.saveLayout", { id: sheetSeq, windowCenter: null, layout: { ...sheet.layout, objects } });
+    await saveObjects([{ id: "m4-art", anchor: "page", kind: "image", graphicId: photoId, x: 0, y: 0, width: pw, height: ph, blend: "multiply" }]);
+    const flat = await page.request.get(`/api/maps/itest/maps.pdf?courses=${courseId}&flatten=1`);
+    expect(flat.ok(), await flat.text().catch(() => "")).toBe(true);
+    expect(await imageFilters(await flat.body())).toEqual([`${Math.round((pw / 25.4) * 600)}x${Math.round((ph / 25.4) * 600)} /DCTDecode`]);
+    expect(await imageFilters(await (await page.request.get(`/api/maps/itest/maps.pdf?courses=${courseId}`)).body())).toEqual(["900x600 /DCTDecode /SMask"]);
+    const badFlatten = await page.request.get(`/api/maps/itest/maps.pdf?courses=${courseId}&flatten=yes`);
+    expect(badFlatten.status()).toBe(400);
+    await saveObjects([
+      { id: "g16-svg", anchor: "page", kind: "image", graphicId: svgId, x: 12, y: 12, width: 30, height: 15 },
+      { id: "g16-png", anchor: "page", kind: "image", graphicId: pngId, x: 50, y: 12, width: 10, height: 10 },
+      { id: "m2-big", anchor: "page", kind: "image", graphicId: bigId, x: 70, y: 12, width: 25.4, height: 12.7 },
+      { id: "m3-photo", anchor: "page", kind: "image", graphicId: photoId, x: 12, y: 40, width: 100, height: 66.7 },
+    ]);
     // G14: the event's patch travels in the job at its version, the device composes it to maps.pdf's PDF; an op-less patch is none again.
     const trpcHeaders = { "x-competition-id": "itest", "x-forwarded-email": "e2e-admin@oxygen.test" };
     const hide = await page.request.post("/trpc/mapPatch.applyChange", { headers: trpcHeaders, data: { documentHash: job.document.hash, put: [{ op: "hide", sourceIndex: 0 }] } });

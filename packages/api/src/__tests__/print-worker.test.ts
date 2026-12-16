@@ -10,13 +10,16 @@ import { monitorEventLoopDelay } from "node:perf_hooks";
 import { resolve } from "node:path";
 import { afterAll, beforeAll, describe, expect, it, vi } from "vitest";
 import { course, mapDocument, type SheetInput, resolveSheet } from "@oxygen/shared";
+import sharp from "sharp";
 import { importMapToDocument } from "../import/ocad.js";
+import { hasTool } from "../render/pdf-golden.js";
 import { rasteriseSvgGraphic, renderCoursePages } from "../course-maps/pdf-page.js";
 import { printGate, printWorkerCount, rasteriseSvgInWorker, renderCoursePagesInWorker, resetPrintWorkers } from "../course-maps/print-worker-host.js";
 import { printSheetFor, syntheticCourse } from "./helpers/print-sheet.js";
 import { prepareDocument, type PreparedDocument, type PrintPatch } from "@oxygen/shared/print";
 
 const fixture = resolve(__dirname, "../../../../e2e/test.ocd");
+const popplerHere = await hasTool("pdftocairo");
 
 let bytes: Uint8Array;
 let hash: string;
@@ -60,6 +63,18 @@ describe("print worker", () => {
     expect(remote.pageCount).toBe(2);
     expect(Buffer.from(remote.bytes).equals(Buffer.from(local.bytes))).toBe(true);
     expect(remote.warnings).toEqual(local.warnings);
+  }, 120_000);
+
+  it.skipIf(!popplerHere && !process.env.CI)("flatten transparency (M4): the worker's bytes equal the in-process ones, poppler run from the worker", async () => {
+    const png = await sharp({ create: { width: 64, height: 64, channels: 4, background: { r: 230, g: 180, b: 40, alpha: 0.6 } } }).png().toBuffer();
+    const paper = { widthMm: 210, heightMm: 297 };
+    const art = { id: "art", anchor: "page" as const, kind: "image" as const, graphicId: 5, x: 0, y: 0, width: paper.widthMm, height: paper.heightMm, blend: "multiply" as const };
+    const flat = [{ ...sheets[0], objects: [...sheets[0].objects, art] }];
+    const graphics = new Map([[5, { mime: "image/png", data: new Uint8Array(png) }]]);
+    const local = await renderCoursePages({ document: doc, sheets: flat, graphics, deterministic: true, quality: "draft", flatten: true });
+    const remote = await renderCoursePagesInWorker({ document: { hash, bytes: async () => bytes }, sheets: flat, graphics, deterministic: true, quality: "draft", flatten: true });
+    expect(Buffer.from(remote.bytes).equals(Buffer.from(local.bytes))).toBe(true);
+    expect(Buffer.from(local.bytes).toString("latin1")).toMatch(/\/DCTDecode/);
   }, 120_000);
 
   it("reads and sends the document once per worker, and reports pages in order", async () => {

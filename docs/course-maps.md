@@ -759,8 +759,9 @@ GET /api/maps/:nameId/maps.pdf
     ?allVariations=3     (the root's all-variations page, F8)
     &copies=runners[&spare=n]   (each page once per runner it is for, F8)
     &quality=draft|high|original   (M2: PNGs resampled to 300 / 600 dpi on paper, SVG at 300 / 600 dpi; default the event's stored quality, `course.setPrintQuality`, High until set, M2b)
+    &flatten=0|1   (M4: 1 prints each page with transparency over a large image as one JPEG of the whole page, poppler on the server; per export, off by default; course-print.md §6.3 "Flatten transparency")
 
-GET /api/maps/:nameId/print-job?<the maps.pdf query>   (the job maps.pdf composes, JSON; G15; version 2 carries the event's patch, G14; version 12 the quality and each resampled PNG's box, M2; version 13 encoding by content, M3)
+GET /api/maps/:nameId/print-job?<the maps.pdf query>   (the job maps.pdf composes, JSON; G15; version 2 carries the event's patch, G14; version 12 the quality and each resampled PNG's box, M2; version 13 encoding by content, M3; version 14 `flatten`, M4)
 GET /api/maps/:nameId/graphics/:id
 GET /api/maps/:nameId/graphics/:id/print.png[?w=&h=[&crop=]]   (the image a print embeds; SVG needs w, h, crop = its window; G15; a PNG with w, h smaller than stored is resampled to them, M2; a PNG with quality=draft|high answers its prepared JPEG or PNG and alpha=1 that JPEG's alpha, 204 when opaque, M3)
 GET /api/maps/:nameId/graphics/:id/thumb.png[?v=]       (≤ 256 px on the longer side, never enlarged; immutable cache; J2)

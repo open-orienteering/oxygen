@@ -140,6 +140,18 @@ describe("printMapsPdf (§8.6)", () => {
     expect(v2.d.document).not.toHaveBeenCalled();
   });
 
+  it("M4: a flatten export goes to maps.pdf without a job or a worker; a job carrying flatten goes there too", async () => {
+    const { d, requests, workers } = deps();
+    expect(await printMapsPdf("ev", "?courses=3&flatten=1", d)).toEqual({ ...serverPdf, host: "server" });
+    expect(requests).toEqual(["/api/maps/ev/maps.pdf?courses=3&flatten=1"]);
+    expect(workers).toHaveLength(0);
+    // flatten=0 composes as usual.
+    expect((await printMapsPdf("ev", "?flatten=0", d)).host).toBe("device");
+    const flagged = deps({ job: { ...fixturePrintJob(), flatten: true } });
+    expect((await printMapsPdf("ev", "?courses=3", flagged.d)).host).toBe("server");
+    expect(flagged.d.document).not.toHaveBeenCalled();
+  });
+
   it("the server prints once when the worker fails to start or the document cannot be read", async () => {
     const warn = vi.spyOn(console, "warn").mockImplementation(() => {});
     const broken = deps({ createWorker: () => new BrokenWorker() });
@@ -303,6 +315,17 @@ describe("printMapsPdf offline (§8.6 \"Offline\", G17)", () => {
     expect((err as OfflinePrintError).code).toBe("unsupported");
     expect(weak.requests).toEqual([]);
     warn.mockRestore();
+  });
+
+  it("M4: offline, a flatten export is 'needsServer', the stored unflattened job is never printed for it", async () => {
+    const caches = new MemoryCaches();
+    await storeFixture(caches);
+    const off = deps({ caches, network: false });
+    await expect(printMapsPdf("ev", "?courses=3&flatten=1", off.d)).rejects.toMatchObject({ code: "needsServer" });
+    expect(off.requests).toEqual([]);
+    // A stored job carrying flatten (none is stored, but the device checks) is refused the same way.
+    await off.d.store.putJob("ev", "?courses=5", { ...fixturePrintJob(), flatten: true }, "t");
+    await expect(printMapsPdf("ev", "?courses=5", off.d)).rejects.toMatchObject({ code: "needsServer" });
   });
 
   it("a stored job that cannot be composed is 'failed', with no maps.pdf request", async () => {

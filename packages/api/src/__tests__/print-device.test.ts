@@ -72,6 +72,10 @@ async function composeOnDevice(job: PrintJob = fixturePrintJob(), graphicsById: 
 afterAll(() => resetPrintWorkers());
 
 describe("the device's PDF is the server's (§8.6)", () => {
+  it("M4: the browser's worker answers an error for a flatten job, never an unflattened PDF", async () => {
+    await expect(composeOnDevice({ ...fixturePrintJob(), flatten: true })).rejects.toThrow("This host cannot flatten transparency; the server prints this export");
+  });
+
   it("the browser's print worker composes the fixture job to the server print worker's bytes", async () => {
     const job = fixturePrintJob();
     const server = await renderCoursePagesInWorker({
