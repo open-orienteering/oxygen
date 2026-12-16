@@ -9,7 +9,9 @@ import { beforeAll, describe, expect, it, vi } from "vitest";
 import { defaultMapAppearance } from "../../course-maps/schema.js";
 import { resolveSheet, type SheetInput } from "../../course-maps/resolve-sheet.js";
 import { PrintGraphicMissingError, type PrintFonts, renderCoursePages, svgRasterBox } from "../course-pages.js";
-import { PRINT_JOB_VERSION, type PrintJob, type PrintJobHost, renderPrintJob } from "../print-job.js";
+import { PRINT_JOB_VERSION, type PrintGraphicAsk, type PrintJob, type PrintJobHost, renderPrintJob } from "../print-job.js";
+import { JPEG_4X2 } from "../__fixtures__/jpeg.js";
+import { encodeRgbaPng } from "../__fixtures__/png.js";
 import { type PrintPatch, prepareDocument } from "../prepared-document.js";
 import { mapPatchSchema } from "../../map-document/index.js";
 import { bundledFontsForTest, printDocumentBytes } from "./print-document.js";
@@ -72,8 +74,8 @@ describe("renderPrintJob (§8.5)", () => {
     const out = await renderPrintJob(job(sheets, [{ id: 7, mime: "image/png" }, { id: 8, mime: "image/svg+xml" }]), host({ graphic }));
     expect(out.warnings).toEqual([]);
     expect(out.pageCount).toBe(3);
-    // PNG once without a box; the SVG once per box (cached across pages), by id.
-    expect(graphic.mock.calls).toEqual([[7], [8, svgRasterBox(20, 10)]]);
+    // PNG once without a box at the job's quality (M3); the SVG once per box (cached across pages), by id.
+    expect(graphic.mock.calls).toEqual([[7, undefined, undefined, { quality: "high" }], [8, svgRasterBox(20, 10)]]);
 
     const document = await prepareDocument(HASH, printDocumentBytes);
     const direct = await renderCoursePages({
@@ -94,8 +96,48 @@ describe("renderPrintJob (§8.5)", () => {
     const sheets = [sheet("A", [logo(7), logo(8, 40)])];
     const out = await renderPrintJob(job(sheets, [{ id: 7, mime: "image/png", box: [236, 118] }, { id: 8, mime: "image/svg+xml" }], "draft"), host({ graphic }));
     expect(out.warnings).toEqual([]);
-    expect(graphic.mock.calls).toEqual([[7, [236, 118]], [8, svgRasterBox(20, 10, undefined, 300)]]);
+    expect(graphic.mock.calls).toEqual([[7, [236, 118], undefined, { quality: "draft" }], [8, svgRasterBox(20, 10, undefined, 300)]]);
     expect(svgRasterBox(20, 10, undefined, 300)).toEqual([236, 118]);
+  });
+
+  it("M3: Original asks the PNG as before; a JPEG answer asks its alpha once, and composes as renderCoursePages with that alpha", async () => {
+    const plain = vi.fn(async (_id: number, _box?: [number, number]) => PNG);
+    await renderPrintJob(job([sheet("A", [logo(7)])], [{ id: 7, mime: "image/png", box: [10, 5] }], "original"), host({ graphic: plain }));
+    expect(plain.mock.calls).toEqual([[7, [10, 5]]]);
+
+    const alpha = encodeRgbaPng(4, 2, Uint8Array.from([0, 50, 100, 150, 200, 250, 255, 255]), 1);
+    const graphic = vi.fn(async (_id: number, _box?: [number, number], _w?: unknown, ask?: PrintGraphicAsk) => (ask && "alpha" in ask ? alpha : JPEG_4X2));
+    const sheets = [sheet("A", [logo(7)])];
+    const out = await renderPrintJob(job(sheets, [{ id: 7, mime: "image/png" }]), host({ graphic }));
+    expect(out.warnings).toEqual([]);
+    expect(graphic.mock.calls).toEqual([[7, undefined, undefined, { quality: "high" }], [7, undefined, undefined, { alpha: true }]]);
+    const document = await prepareDocument(HASH, printDocumentBytes);
+    const direct = await renderCoursePages({
+      document,
+      sheets,
+      fonts,
+      graphics: new Map([[7, { mime: "image/png", data: JPEG_4X2, alpha }]]),
+      mode: "cmyk",
+      quality: "high",
+      info: { title: "Test maps" },
+      deterministic: true,
+    });
+    expect(out.bytes).toEqual(direct.bytes);
+    expect(new TextDecoder("latin1").decode(out.bytes)).toMatch(/\/DCTDecode/);
+  });
+
+  it("M3: an empty alpha is an opaque JPEG; an alpha the host cannot fetch leaves the JPEG out (IMAGE_MISSING)", async () => {
+    const opaque = vi.fn(async (_id: number, _box?: [number, number], _w?: unknown, ask?: PrintGraphicAsk) => (ask && "alpha" in ask ? new Uint8Array(0) : JPEG_4X2));
+    const a = await renderPrintJob(job([sheet("A", [logo(7)])], [{ id: 7, mime: "image/png" }]), host({ graphic: opaque }));
+    expect(a.warnings).toEqual([]);
+    expect(new TextDecoder("latin1").decode(a.bytes)).not.toMatch(/\/SMask/);
+    const failing = vi.fn(async (_id: number, _box?: [number, number], _w?: unknown, ask?: PrintGraphicAsk) => {
+      if (ask && "alpha" in ask) throw new Error("offline");
+      return JPEG_4X2;
+    });
+    const b = await renderPrintJob(job([sheet("A", [logo(7)])], [{ id: 7, mime: "image/png" }]), host({ graphic: failing }));
+    expect(b.warnings.filter((w) => /IMAGE_MISSING: graphic 7/.test(w))).toHaveLength(1);
+    expect(new TextDecoder("latin1").decode(b.bytes)).not.toMatch(/\/DCTDecode/);
   });
 
   it("M2: a PNG placed at two sizes is one image XObject", async () => {
@@ -144,6 +186,15 @@ describe("renderPrintJob (§8.5)", () => {
     await expect(renderPrintJob(job([withHatch], [{ id: 7, mime: "image/png" }]), host({ graphic }))).rejects.toBeInstanceOf(PrintGraphicMissingError);
   });
 
+  it("M3: a hiding JPEG whose alpha is the wrong size fails the job (CRS-010), naming why", async () => {
+    const base = sheet("A");
+    const hatch = { id: "h", kind: "image", geometry: [{ x: -15, y: 0 }, { x: -5, y: 10 }], props: { graphicId: 7, hideControlCircle: true }, attach: { controlId: "c31", at: { x: -10, y: 5 } } };
+    const withHatch = { ...base, course: { ...base.course, objects: [hatch] } } as SheetInput;
+    const wrong = encodeRgbaPng(2, 2, new Uint8Array(4), 1);
+    const graphic = vi.fn(async (_id: number, _box?: [number, number], _w?: unknown, ask?: PrintGraphicAsk) => (ask && "alpha" in ask ? wrong : JPEG_4X2));
+    await expect(renderPrintJob(job([withHatch], [{ id: 7, mime: "image/png" }]), host({ graphic }))).rejects.toThrow(/alpha is 2×2, the JPEG 4×2/);
+  });
+
   it("reads the document once per hash and refuses another job version", async () => {
     const document = vi.fn(() => printDocumentBytes());
     const hash = `${HASH}-once`;
@@ -153,7 +204,9 @@ describe("renderPrintJob (§8.5)", () => {
     expect(document).toHaveBeenCalledTimes(1);
     expect(document).toHaveBeenCalledWith(hash);
     // Version 1 carried no patch (G14); version 2 drew images after each layer, over the purple (J5).
-    expect(PRINT_JOB_VERSION).toBe(12);
+    expect(PRINT_JOB_VERSION).toBe(13);
+    // Version 12 knew no encoding by content (M3): a host at 13 does not compose it.
+    await expect(renderPrintJob({ ...j, version: 12 } as unknown as PrintJob, host())).rejects.toThrow("Unsupported print job version 12");
     // Version 11 knew no export quality (M2): a host at 12 does not compose it.
     await expect(renderPrintJob({ ...j, version: 11 } as unknown as PrintJob, host())).rejects.toThrow("Unsupported print job version 11");
     // Version 10 knew no moved numbers on the all-controls and setter sheets (K12).

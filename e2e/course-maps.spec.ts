@@ -59,6 +59,18 @@ async function expectSamePdf(device: Download, server: Uint8Array) {
 
 /** A `w × h` RGBA PNG of one colour (M2's large graphic), built with `node:zlib`. */
 function solidPng(w: number, h: number, rgba: [number, number, number, number]): Buffer {
+  return rgbaPng(w, h, () => rgba);
+}
+
+/** A seeded photo-like RGBA PNG (M3): gradients and noise, half-transparent on its left tenth. */
+function photoPng(w: number, h: number): Buffer {
+  let seed = 9;
+  const rnd = () => ((seed = (seed * 1103515245 + 12345) >>> 0) >>> 16) & 31;
+  return rgbaPng(w, h, (x, y) => [Math.floor((x * 255) / w) ^ rnd(), Math.floor((y * 255) / h) ^ rnd(), 90 + rnd() * 3, x < w / 10 ? 128 : 255]);
+}
+
+/** A `w × h` RGBA PNG from a pixel function, built with `node:zlib`. */
+function rgbaPng(w: number, h: number, pixel: (x: number, y: number) => [number, number, number, number]): Buffer {
   const crcTable = Array.from({ length: 256 }, (_, n) => {
     let c = n;
     for (let k = 0; k < 8; k++) c = c & 1 ? 0xedb88320 ^ (c >>> 1) : c >>> 1;
@@ -81,8 +93,8 @@ function solidPng(w: number, h: number, rgba: [number, number, number, number]):
   ihdr.writeUInt32BE(w, 0);
   ihdr.writeUInt32BE(h, 4);
   ihdr.set([8, 6, 0, 0, 0], 8);
-  const row = Buffer.concat([Buffer.from([0]), Buffer.from(Array.from({ length: w }, () => rgba).flat())]);
-  const raw = Buffer.concat(Array.from({ length: h }, () => row));
+  const raw = Buffer.alloc(h * (1 + 4 * w));
+  for (let y = 0; y < h; y++) for (let x = 0; x < w; x++) raw.set(pixel(x, y), y * (1 + 4 * w) + 1 + 4 * x);
   return Buffer.concat([Buffer.from([137, 80, 78, 71, 13, 10, 26, 10]), chunk("IHDR", ihdr), chunk("IDAT", deflateSync(raw)), chunk("IEND", Buffer.alloc(0))]);
 }
 
@@ -94,6 +106,18 @@ async function imageSizes(bytes: Uint8Array): Promise<string[]> {
     const dict = obj.dict?.toString() ?? "";
     if (!/\/Subtype \/Image/.test(dict) || /\/ColorSpace \/DeviceGray/.test(dict)) continue;
     out.push(`${/\/Width (\d+)/.exec(dict)?.[1]}x${/\/Height (\d+)/.exec(dict)?.[1]}`);
+  }
+  return out.sort();
+}
+
+/** Each colour image XObject as `WxH /Filter[ /SMask]` (M3). */
+async function imageFilters(bytes: Uint8Array): Promise<string[]> {
+  const pdf = await PDFDocument.load(bytes);
+  const out: string[] = [];
+  for (const [, obj] of pdf.context.enumerateIndirectObjects()) {
+    const dict = obj.dict?.toString() ?? "";
+    if (!/\/Subtype \/Image/.test(dict) || /\/ColorSpace \/DeviceGray/.test(dict)) continue;
+    out.push(`${/\/Width (\d+)/.exec(dict)?.[1]}x${/\/Height (\d+)/.exec(dict)?.[1]} ${/\/Filter (\/\w+)/.exec(dict)?.[1]}${/\/SMask/.test(dict) ? " /SMask" : ""}`);
   }
   return out.sort();
 }
@@ -912,7 +936,7 @@ test.describe("auto templates (docs/course-layout.md §5–§7)", () => {
     expect(jobRes.ok()).toBe(true);
     type Job = { version: number; document: { hash: string; patch: { version: string; patch: { ops: Record<string, unknown> } } | null }; sheets: { copies?: number }[]; mode: string; filename: string };
     const job = (await jobRes.json()) as Job;
-    expect(job.version).toBe(12);
+    expect(job.version).toBe(13);
     expect(job.mode).toBe("cmyk");
     expect(job.document.hash).toMatch(/^[0-9a-f]{64}$/);
     expect(job.document.patch).toBeNull();
@@ -935,6 +959,8 @@ test.describe("auto templates (docs/course-layout.md §5–§7)", () => {
     const pngId = (await trpc<{ id: number }>("graphics.upload", { name: "g16-logo.png", fileDataBase64: png })).id;
     // M2: a 1200 × 600 PNG placed at 25.4 × 12.7 mm (1200 dpi) prints at High's 600 dpi: 600 × 300.
     const bigId = (await trpc<{ id: number }>("graphics.upload", { name: "m2-big.png", fileDataBase64: solidPng(1200, 600, [0, 120, 200, 255]).toString("base64") })).id;
+    // M3: a 900 × 600 photo with alpha placed at 100 × 66.7 mm (under 600 dpi, no box) prints as a JPEG with an /SMask at High.
+    const photoId = (await trpc<{ id: number }>("graphics.upload", { name: "m3-photo.png", fileDataBase64: photoPng(900, 600).toString("base64") })).id;
     const sheets = (await (await page.request.get("/trpc/courseMap.list", { headers: { "x-competition-id": "itest" } })).json()) as { result: { data: { seq: number; courseId: number | null; kind: string; layout: Record<string, unknown> | null }[] } };
     const sheet = sheets.result.data.find((m) => m.kind === "course" && m.courseId === courseId)!;
     const sheetSeq = sheet.seq;
@@ -949,13 +975,18 @@ test.describe("auto templates (docs/course-layout.md §5–§7)", () => {
           { id: "g16-svg", anchor: "page", kind: "image", graphicId: svgId, x: 12, y: 12, width: 30, height: 15 },
           { id: "g16-png", anchor: "page", kind: "image", graphicId: pngId, x: 50, y: 12, width: 10, height: 10 },
           { id: "m2-big", anchor: "page", kind: "image", graphicId: bigId, x: 70, y: 12, width: 25.4, height: 12.7 },
+          { id: "m3-photo", anchor: "page", kind: "image", graphicId: photoId, x: 12, y: 40, width: 100, height: 66.7 },
         ],
       },
     });
     requests.length = 0;
     const withLogos = await download(page, () => page.getByTestId(`export-course-${courseId}`).click());
-    expect(requests).toContain(`/api/maps/itest/graphics/${pngId}/print.png`);
-    expect(requests).toContain(`/api/maps/itest/graphics/${bigId}/print.png?w=600&h=300`);
+    // M3: PNGs are asked at the job's quality; only the photo becomes a JPEG, so only its alpha is asked.
+    expect(requests).toContain(`/api/maps/itest/graphics/${pngId}/print.png?quality=high`);
+    expect(requests).toContain(`/api/maps/itest/graphics/${bigId}/print.png?w=600&h=300&quality=high`);
+    expect(requests).toContain(`/api/maps/itest/graphics/${photoId}/print.png?quality=high`);
+    expect(requests).toContain(`/api/maps/itest/graphics/${photoId}/print.png?alpha=1`);
+    expect(requests.filter((r) => r.includes("alpha=1"))).toHaveLength(1);
     expect(requests.some((r) => new RegExp(`^/api/maps/itest/graphics/${svgId}/print\\.png\\?w=\\d+&h=\\d+$`).test(r))).toBe(true);
     expect(requests.filter((r) => r.includes("/maps.pdf"))).toEqual([]);
     const printedLogos = await page.request.get(`/api/maps/itest/maps.pdf?courses=${courseId}`);
@@ -963,9 +994,11 @@ test.describe("auto templates (docs/course-layout.md §5–§7)", () => {
     await expectSamePdf(withLogos, await printedLogos.body());
     expect(await imageSizes(await printedLogos.body())).toContain("600x300");
     expect(await imageSizes(await printedLogos.body())).not.toContain("1200x600");
+    expect(await imageFilters(await printedLogos.body())).toContain("900x600 /DCTDecode /SMask");
     const original = await page.request.get(`/api/maps/itest/maps.pdf?courses=${courseId}&quality=original`);
     expect(original.ok()).toBe(true);
     expect(await imageSizes(await original.body())).toContain("1200x600");
+    expect((await imageFilters(await original.body())).some((f) => f.includes("/DCTDecode"))).toBe(false);
     // G14: the event's patch travels in the job at its version, the device composes it to maps.pdf's PDF; an op-less patch is none again.
     const trpcHeaders = { "x-competition-id": "itest", "x-forwarded-email": "e2e-admin@oxygen.test" };
     const hide = await page.request.post("/trpc/mapPatch.applyChange", { headers: trpcHeaders, data: { documentHash: job.document.hash, put: [{ op: "hide", sourceIndex: 0 }] } });

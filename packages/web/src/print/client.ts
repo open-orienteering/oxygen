@@ -53,8 +53,11 @@ import type { PrintFace, PrintWorkerNeed, PrintWorkerRequest, PrintWorkerRespons
  * `notStored` likewise. 12 (M2, export quality): a PNG is asked at the job's
  * box and an SVG at the quality's density; a version-11 store holds PNGs as
  * stored, so it is `notStored` and stored again.
+ * 13 (M3, encoding by content): a PNG is asked at the job's quality and may
+ * come back as a JPEG whose alpha is asked after it; a version-12 store holds
+ * neither, so it is `notStored`.
  */
-export const DEVICE_PRINT_JOB_VERSION = 12;
+export const DEVICE_PRINT_JOB_VERSION = 13;
 /** An idle print worker is terminated after this long (its decoded document is large). */
 export const PRINT_WORKER_IDLE_MS = 60_000;
 /**
@@ -174,7 +177,7 @@ function fetchGraphic(deps: PrintClientDeps, keep: boolean): GraphicSource {
     if (!res.ok) throw new Error(`print.png ${res.status}`);
     const bytes = await res.arrayBuffer();
     // Write-through (2c, and the store step): a copy, the original is transferred.
-    if (keep) await deps.store.putGraphic(url, bytes.slice(0)).catch((err: unknown) => console.warn("offline print: a graphic was not stored", err));
+    if (keep) await deps.store.putGraphic(url, bytes.slice(0), res.headers.get("content-type") ?? undefined).catch((err: unknown) => console.warn("offline print: a graphic was not stored", err));
     return bytes;
   };
 }
@@ -212,7 +215,7 @@ async function composeOnDevice(nameId: string, job: PrintJob, deps: PrintClientD
       };
       const answer = async (need: PrintWorkerNeed): Promise<ArrayBuffer> => {
         if (need.what === "document") return (await deps.document(need.hash, nameId)).slice(0);
-        return graphic(graphicUrl(nameId, need.graphicId, need.box, need.window));
+        return graphic(graphicUrl(nameId, need.graphicId, need.box, need.window, need.ask));
       };
       w.onerror = (e) => {
         e.preventDefault?.();

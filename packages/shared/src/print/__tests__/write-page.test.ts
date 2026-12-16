@@ -14,6 +14,7 @@ import { liberation } from "../../render/__tests__/fonts.js";
 import { type Pass, makePath } from "../../render/pass-stream.js";
 import { pageScene } from "../__fixtures__/pages.js";
 import { encodeRgbaPng, luckaPng } from "../__fixtures__/png.js";
+import { JPEG_4X2 } from "../__fixtures__/jpeg.js";
 import { composePage, writePage } from "../compose.js";
 import type { ColourMode } from "../colour.js";
 import type { PageInput } from "../page.js";
@@ -46,6 +47,7 @@ async function build(inputs: PageInput[], mode: ColourMode = "cmyk"): Promise<Ui
   for (const input of inputs) await writePage(w, composePage(input, fonts()), { mode, images: new Map([[7, PNG]]) });
   return w.save();
 }
+
 
 const lookup = <T extends PDFObject>(doc: PDFDocument, o: PDFObject | undefined): T => (o instanceof PDFRef ? doc.context.lookup(o) : o) as T;
 
@@ -303,6 +305,53 @@ describe("writePage", () => {
     expect(content(doc, 0).match(/\/Im0 Do/g)).toHaveLength(2);
   });
 
+  it("M3: a JPEG is /DCTDecode; with its grey alpha a lossless /SMask whose samples are the alpha; equal JPEG + alpha is one XObject, another alpha another", async () => {
+    const w = await PdfWriter.create({ faces, deterministic: true });
+    const alphaA = encodeRgbaPng(4, 2, Uint8Array.from([0, 64, 128, 255, 255, 200, 100, 10]), 1);
+    const alphaB = encodeRgbaPng(4, 2, new Uint8Array(8).fill(77), 1);
+    const input = { ...pageScene("page-ring"), objects: [1, 2, 3, 4].map((g, i) => (
+      { id: `i${g}`, anchor: "page" as const, kind: "image" as const, graphicId: g, x: 10 + 20 * i, y: 10, width: 10, height: 5 })) };
+    const out = await writePage(w, composePage(input, fonts()), {
+      mode: "rgb",
+      images: new Map([[1, JPEG_4X2], [2, JPEG_4X2], [3, JPEG_4X2], [4, JPEG_4X2]]),
+      alphas: new Map([[1, alphaA], [2, alphaA], [3, alphaB]]),
+    });
+    expect(out.warnings).toEqual([]);
+    const doc = await PDFDocument.load(await w.save());
+    const xo = doc.getPage(0).node.Resources()!.lookup(PDFName.of("XObject"), PDFDict);
+    expect(xo.keys().map(String).filter((k) => k.startsWith("/Im")).sort()).toEqual(["/Im0", "/Im1", "/Im2"]);
+    const img = (n: string) => lookup<PDFRawStream>(doc, xo.get(PDFName.of(n)));
+    const im0 = img("Im0").dict;
+    expect(String(im0.get(PDFName.of("Filter")))).toBe("/DCTDecode");
+    expect(String(im0.get(PDFName.of("ColorSpace")))).toBe("/DeviceRGB");
+    const smask = lookup<PDFRawStream>(doc, im0.get(PDFName.of("SMask")));
+    expect(String(smask.dict.get(PDFName.of("ColorSpace")))).toBe("/DeviceGray");
+    // Decoded through Flate and the PNG predictor: one filter byte (0) per row, then the alpha.
+    const rows = decodePDFRawStream(smask).decode();
+    expect(Array.from(rows)).toEqual([0, 0, 64, 128, 255, 0, 255, 200, 100, 10]);
+    expect(lookup<PDFRawStream>(doc, img("Im1").dict.get(PDFName.of("SMask"))).dict).toBeDefined();
+    // The JPEG with no alpha: no /SMask.
+    expect(img("Im2").dict.get(PDFName.of("SMask"))).toBeUndefined();
+    expect(content(doc, 0).match(/\/Im0 Do/g)).toHaveLength(2);
+  });
+
+  it("M3: a JPEG whose alpha is unreadable or another size is left out (IMAGE_MISSING), never drawn without it", async () => {
+    const w = await PdfWriter.create({ faces, deterministic: true });
+    const input = { ...pageScene("page-ring"), objects: [1, 2].map((g) => (
+      { id: `i${g}`, anchor: "page" as const, kind: "image" as const, graphicId: g, x: 10 * g, y: 10, width: 10, height: 5 })) };
+    const out = await writePage(w, composePage(input, fonts()), {
+      mode: "rgb",
+      images: new Map([[1, JPEG_4X2], [2, JPEG_4X2]]),
+      alphas: new Map([[1, Uint8Array.from([1, 2, 3])], [2, encodeRgbaPng(2, 2, new Uint8Array(4), 1)]]),
+    });
+    expect(out.warnings.filter((m) => m.startsWith("IMAGE_MISSING"))).toHaveLength(2);
+    const bytes = await w.save();
+    const doc = await PDFDocument.load(bytes);
+    expect(content(doc, 0)).not.toMatch(/\/Im\d+ Do/);
+    // Refused before anything is embedded: no orphan image object in the file.
+    expect(new TextDecoder("latin1").decode(bytes)).not.toMatch(/\/Subtype\s*\/Image/);
+  });
+
   it("J15: a knockout page image cuts the page image below by a W* clip; its own Do is outside the clip; without it no clip", async () => {
     const opaque = encodeRgbaPng(2, 2, new Uint8Array(12).fill(90), 3);
     const lucka = luckaPng(16);
@@ -349,5 +398,13 @@ describe("writePage frame culling (C13)", () => {
       return content(await PDFDocument.load(await w.save()), 0);
     };
     expect(await write(withFar)).toBe(await write(page));
+  });
+});
+
+describe("jpegSize (M3)", () => {
+  it("reads the SOF size; refuses a JPEG without one", async () => {
+    const { jpegSize } = await import("../writer.js");
+    expect(jpegSize(JPEG_4X2)).toEqual({ width: 4, height: 2 });
+    expect(() => jpegSize(Uint8Array.from([0xff, 0xd8, 0xff, 0xd9]))).toThrow();
   });
 });

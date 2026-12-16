@@ -292,9 +292,31 @@ describe("prepareOfflinePrint at the event's quality (M2, §8.6; Q9)", () => {
     const r = await prepareOfflinePrint("ev", {}, s.deps);
     expect(r.status).toBe("stored");
     const paths = s.caches.get("offline-print").paths();
-    expect(paths).toContain(graphicUrl("ev", 7, [2, 1]));
-    expect(paths).toContain(graphicUrl("ev", 7, [3, 2]));
+    expect(paths).toContain(graphicUrl("ev", 7, [2, 1], undefined, { quality: "high" }));
+    expect(paths).toContain(graphicUrl("ev", 7, [3, 2], undefined, { quality: "high" }));
     expect(paths).toContain(graphicUrl("ev", 7));
+    // A PNG answer asks no alpha (M3).
+    expect(paths.some((p) => p.includes("alpha=1"))).toBe(false);
+  });
+
+  it("M3: a JPEG answer stores its content type and its alpha; a 204 alpha is stored empty (opaque)", async () => {
+    const jpeg = Uint8Array.from([0xff, 0xd8, 0xff, 0xe0, 0, 0]);
+    const s = setup({
+      graphic: (url) => {
+        if (url.includes("/graphics/7/print.png?quality=high")) return new Response(jpeg, { status: 200, headers: { "content-type": "image/jpeg" } });
+        if (url.includes("/graphics/7/print.png?alpha=1")) return new Response(null, { status: 204 });
+        return undefined as unknown as Response;
+      },
+    });
+    await prepareOfflinePrint("ev", {}, s.deps);
+    const store = s.caches.get("offline-print");
+    const paths = store.paths();
+    const at = graphicUrl("ev", 7, undefined, undefined, { quality: "high" });
+    const alpha = graphicUrl("ev", 7, undefined, undefined, { alpha: true });
+    expect(paths).toContain(at);
+    expect(paths).toContain(alpha);
+    expect((await store.match(at))?.headers.get("content-type")).toBe("image/jpeg");
+    expect((await (await store.match(alpha))!.arrayBuffer()).byteLength).toBe(0);
   });
 });
 

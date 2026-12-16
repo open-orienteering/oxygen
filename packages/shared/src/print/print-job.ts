@@ -17,6 +17,7 @@ import type { ImageWindow } from "../render/image-window.js";
 import type { ColourMode } from "./colour.js";
 import { type CoursePagesOptions, type CoursePagesResult, type PrintFonts, type PrintGraphic, type PrintQuality, type PrintSheet, renderCoursePages } from "./course-pages.js";
 import { type PrintPatch, prepareDocument } from "./prepared-document.js";
+import { isJpeg } from "./writer.js";
 
 /**
  * The job format a host composes; another version is refused. 2 (G14):
@@ -46,8 +47,12 @@ import { type PrintPatch, prepareDocument } from "./prepared-document.js";
  * 12 (M2, export quality): the job carries `quality` and a PNG graphic's
  * pixel box (`graphics[].box`) — a version-11 host would embed the stored
  * PNG and rasterise SVG at 600 dpi whatever the export asked.
+ * 13 (M3, encoding by content): the shape is 12's, but at Draft and High a
+ * PNG graphic is asked with the job's quality and may come back as a JPEG
+ * with its alpha asked after it — a version-12 host would embed the
+ * lossless PNG and miss `maps.pdf`'s bytes.
  */
-export const PRINT_JOB_VERSION = 12;
+export const PRINT_JOB_VERSION = 13;
 
 export type PrintJobGraphicMime = "image/png" | "image/svg+xml";
 
@@ -78,13 +83,22 @@ export interface PrintJob {
   filename: string;
 }
 
+/** What `PrintJobHost.graphic` asks of a PNG beyond its box (M3). */
+export type PrintGraphicAsk = { quality: "draft" | "high" } | { alpha: true };
+
 export interface PrintJobHost {
   /** The document's bytes (`prepareDocument`'s loader; not called when this thread holds the hash and patch version). */
   document(hash: string): Promise<Uint8Array> | Uint8Array;
   /** The bundled faces in the order regular, narrow, bold (§8.5). */
   fonts: PrintFonts;
-  /** A graphic's PNG: as stored for a PNG without a box, resampled to `box` for a PNG with one (M2), rasterised at `box` for an SVG (`print.png?w=&h=`), over `window` of it when given (`&crop=`, §6.3). */
-  graphic(id: number, box?: [widthPx: number, heightPx: number], window?: ImageWindow): Promise<Uint8Array>;
+  /**
+   * A graphic's print image: as stored for a PNG without a box, resampled to `box` for a PNG with one (M2),
+   * rasterised at `box` for an SVG (`print.png?w=&h=`), over `window` of it when given (`&crop=`, §6.3).
+   * M3: for a PNG, `opts.quality` asks the prepared image (`&quality=`, a JPEG or PNG by content, §6.3
+   * "Encoding by content"), `opts.alpha` the alpha of that JPEG as a grey PNG (`&alpha=1`; empty bytes =
+   * opaque).
+   */
+  graphic(id: number, box?: [widthPx: number, heightPx: number], window?: ImageWindow, opts?: PrintGraphicAsk): Promise<Uint8Array>;
   deterministic?: boolean;
   yieldToHost?: CoursePagesOptions["yieldToHost"];
   onPage?: CoursePagesOptions["onPage"];
@@ -110,9 +124,21 @@ export async function renderPrintJob(job: PrintJob, host: PrintJobHost): Promise
         return;
       }
       try {
-        graphics.set(id, { mime, data: await (box ? host.graphic(id, box) : host.graphic(id)) });
+        const q = job.quality === "draft" || job.quality === "high" ? job.quality : undefined;
+        if (!q) {
+          graphics.set(id, { mime, data: await (box ? host.graphic(id, box) : host.graphic(id)) });
+          return;
+        }
+        // M3: the prepared image at the job's quality; after a JPEG, its alpha (none = opaque).
+        const data = await host.graphic(id, box, undefined, { quality: q });
+        if (!isJpeg(data)) {
+          graphics.set(id, { mime, data });
+          return;
+        }
+        const alpha = await host.graphic(id, box, undefined, { alpha: true });
+        graphics.set(id, { mime, data, ...(alpha.length ? { alpha } : {}) });
       } catch {
-        // Absent: the writer reports IMAGE_MISSING for the page.
+        // Absent: the writer reports IMAGE_MISSING for the page (a JPEG is never drawn without its alpha).
       }
     }),
   );

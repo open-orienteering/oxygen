@@ -40,7 +40,7 @@ function chunk(type: string, data: Uint8Array): number[] {
 }
 
 /** RGBA (or, with `channels` 3, RGB) pixels, row-major, top row first → PNG bytes. */
-export function encodeRgbaPng(width: number, height: number, rgba: Uint8Array, channels: 3 | 4 = 4): Uint8Array {
+export function encodeRgbaPng(width: number, height: number, rgba: Uint8Array, channels: 1 | 3 | 4 = 4): Uint8Array {
   const n = channels;
   if (rgba.length !== width * height * n) throw new Error(`pixels must be width × height × ${n} bytes`);
   const raw = new Uint8Array(height * (1 + width * n));
@@ -53,7 +53,7 @@ export function encodeRgbaPng(width: number, height: number, rgba: Uint8Array, c
     if (last) break;
   }
   z.push(...be32(adler32(raw)));
-  const ihdr = new Uint8Array([...be32(width), ...be32(height), 8, n === 4 ? 6 : 2, 0, 0, 0]);
+  const ihdr = new Uint8Array([...be32(width), ...be32(height), 8, n === 4 ? 6 : n === 3 ? 2 : 0, 0, 0, 0]);
   return Uint8Array.from([137, 80, 78, 71, 13, 10, 26, 10, ...chunk("IHDR", ihdr), ...chunk("IDAT", Uint8Array.from(z)), ...chunk("IEND", new Uint8Array(0))]);
 }
 

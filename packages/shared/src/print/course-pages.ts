@@ -24,7 +24,7 @@ import type { ColourMode } from "./colour.js";
 import { composePage, writePage } from "./compose.js";
 import type { PageInput } from "./page.js";
 import { type PreparedDocument, WINDOW_OBJECT_MARGIN_MM, objectsNear } from "./prepared-document.js";
-import { type PdfFontFace, PdfWriter } from "./writer.js";
+import { type PdfFontFace, PdfWriter, jpegAlphaData } from "./writer.js";
 
 /** SVG logos are rasterised at this density of their placed size (§6.3). */
 export const SVG_RASTER_DPI = 600;
@@ -101,7 +101,10 @@ export function printGraphicBoxes(
 
 export interface PrintGraphic {
   mime: string;
+  /** PNG or SVG bytes; for a PNG graphic printed at Draft or High possibly a JPEG (M3, known by its bytes). */
   data: Uint8Array;
+  /** A JPEG's alpha as an 8-bit grey PNG (M3); absent = opaque. */
+  alpha?: Uint8Array;
 }
 
 /**
@@ -248,6 +251,7 @@ export async function renderCoursePages(opts: CoursePagesOptions): Promise<Cours
     const page = composePage(pageInputFor(opts.document, sheet, geo), fonts);
     for (const w of page.warnings) pageWarnings.push(`${sheet.label}: ${w.code}: ${w.message}`);
     const images = new Map<number, Uint8Array>();
+    const alphas = new Map<number, Uint8Array>();
     const windows = new Map<number, ImageWindow>();
     // SVG: one raster per graphic and page, over the union of its crops (§6.3), at the largest box a placement needs.
     const svgPlacements = new Map<number, typeof page.images>();
@@ -255,7 +259,20 @@ export async function renderCoursePages(opts: CoursePagesOptions): Promise<Cours
     for (const img of page.images) {
       const g = opts.graphics?.get(img.graphicId);
       if (!g) continue;
-      if (g.mime === "image/png") images.set(img.graphicId, g.data);
+      if (g.mime === "image/png") {
+        if (images.has(img.graphicId) || rasterFailures.has(img.graphicId)) continue;
+        try {
+          // M3: a JPEG and its alpha are checked here, so one the writer would refuse is missing for CRS-010 too.
+          jpegAlphaData(g.data, g.alpha);
+        } catch (err) {
+          const reason = err instanceof Error ? err.message : String(err);
+          // The writer then reports it as IMAGE_MISSING; a hiding graphic fails below with this reason.
+          rasterFailures.set(img.graphicId, reason);
+          continue;
+        }
+        images.set(img.graphicId, g.data);
+        if (g.alpha) alphas.set(img.graphicId, g.alpha);
+      }
       else if (g.mime === "image/svg+xml") svgPlacements.set(img.graphicId, [...(svgPlacements.get(img.graphicId) ?? []), img]);
     }
     for (const [graphicId, placed] of svgPlacements) {
@@ -302,7 +319,7 @@ export async function renderCoursePages(opts: CoursePagesOptions): Promise<Cours
         `${sheet.label}: graphic ${graphicId} could not be loaded and it replaces the circle or number of control ${code}; restore the graphic or untick the hide options${why ? ` (${why})` : ""}`,
       );
     }
-    const written = await writePage(writer, page, { mode, images, windows });
+    const written = await writePage(writer, page, { mode, images, alphas, windows });
     if (copies > 1) writer.copyPage(written.page, copies - 1);
     pageCount += copies;
     for (const w of written.warnings) pageWarnings.push(`${sheet.label}: ${w}`);
