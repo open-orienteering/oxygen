@@ -3,6 +3,9 @@
  * `lib/editor/export-menu.ts` lists the entries; a map entry ensures the
  * sheets first (`layout.autoSheets`), then the file downloads from its
  * route; *Description sheets…* opens its dialog (course-print.md §6.4).
+ * Above the entries, the event's print quality and the menu's *Flatten
+ * transparency* tick (M5a, `PrintExportSettings`; course-print.md §6.3):
+ * a ticked menu adds `flatten=1` to its map exports, which the server prints.
  */
 
 import { useEffect, useRef, useState } from "react";
@@ -10,7 +13,8 @@ import { useTranslation } from "react-i18next";
 import { trpc } from "../../lib/trpc";
 import { downloadExport } from "../../lib/download-api";
 import { ensureSheetsBestEffort } from "../../lib/trpc-links";
-import { exportEntries, type ExportEntry, type ExportState } from "../../lib/editor/export-menu";
+import { exportEntries, withExportOptions, type ExportEntry, type ExportState } from "../../lib/editor/export-menu";
+import { PrintExportSettings } from "../../components/PrintExportSettings";
 import { formatStoredAt, isOfflinePrepareError, offlinePrintErrorCode, useOfflinePrintProgress, useStoreMapsOffline } from "../../hooks/useOfflineMaps";
 import { DescriptionSheetsDialog } from "./DescriptionSheetsDialog";
 import { IconExport } from "../../components/map-icons";
@@ -43,6 +47,8 @@ export function ExportMenu({ state, onError }: { state: ExportState; onError: (m
   /** This menu started the store step: only then does the button show its progress (the silent run shows only in the sync panel). */
   const [storing, setStoring] = useState(false);
   const [descriptions, setDescriptions] = useState(false);
+  /** *Flatten transparency* (M5a): this page's choice only, off until ticked (the user's answer 2026-12-15, Q5). */
+  const [flatten, setFlatten] = useState(false);
   /** What the last export or store said beyond its file (G17): printed from the stored job, or what was stored. */
   const [notice, setNotice] = useState<{ text: string; storedAt?: string } | null>(null);
   const storeOffline = useStoreMapsOffline(state.nameId, state.canEdit);
@@ -102,7 +108,7 @@ export function ExportMenu({ state, onError }: { state: ExportState; onError: (m
         }
       }
       // maps.pdf composes on the device when it can (course-print.md §8.6), offline from its stored job; other files download as they are.
-      const out = await downloadExport(e.url);
+      const out = await downloadExport(withExportOptions(e.url, { flatten }));
       if (out.storedAt) setNotice({ text: t("exportPrintedStored", { time: formatStoredAt(out.storedAt, i18n.language) }), storedAt: out.storedAt });
     } catch (err) {
       onError(message(err));
@@ -134,6 +140,7 @@ export function ExportMenu({ state, onError }: { state: ExportState; onError: (m
       </button>
       {open && (
         <div role="menu" className="absolute right-0 z-30 mt-1 min-w-[12rem] rounded-lg border border-slate-200 bg-white py-1 shadow-lg">
+          <PrintExportSettings ns="editor" testIdPrefix="editor-export" canEdit={state.canEdit} flatten={flatten} onFlattenChange={setFlatten} onError={onError} />
           {exportEntries(state).map((e) => (
             <button
               key={e.classSeq === undefined ? e.id : `class-${e.classSeq}`}

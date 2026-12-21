@@ -184,3 +184,26 @@ export function offlineMapQueries(input: OfflineQueryInput): string[] {
   for (const seq of input.sheetSeqs) add({ ...base, sheetSeq: seq });
   return [...out];
 }
+
+/** The print options a surface adds to its `maps.pdf` exports (M5a; course-print.md §6.3 "Flatten transparency"). */
+export interface ExportOptions {
+  /** *Flatten transparency* ticked: `flatten=1`, which only the server prints (§8.6 step 0). */
+  flatten?: boolean;
+}
+
+/**
+ * `url` with the surface's print options (M5a): a `maps.pdf` export gains
+ * `flatten=1` when *Flatten transparency* is ticked; its other parameters
+ * stay as they are. Any other file (description sheets, IOF XML, PPen) is
+ * returned unchanged. The quality is not a parameter here: it is the
+ * event's setting (`events.print_quality`, M2b), which the job carries.
+ */
+export function withExportOptions(url: string, o: ExportOptions): string {
+  if (!o.flatten) return url;
+  const q = url.indexOf("?");
+  const path = q < 0 ? url : url.slice(0, q);
+  if (!/\/maps\.pdf$/.test(path)) return url;
+  const params = new URLSearchParams(q < 0 ? "" : url.slice(q + 1));
+  params.set("flatten", "1");
+  return `${path}?${params}`;
+}

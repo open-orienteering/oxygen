@@ -20,14 +20,22 @@ import { useCourseMapsOverview } from "../hooks/useCourseMapsOverview";
 import { useCoursesTemplateLoad } from "../hooks/useCoursesTemplateLoad";
 import { downloadSameOriginFile } from "../lib/download-api";
 import { DescriptionSheetsDialog } from "./editor/DescriptionSheetsDialog";
+import { PrintExportSettings } from "../components/PrintExportSettings";
 import {
   courselessClassNames,
   matchCourselessClass,
 } from "../lib/course-editor";
 import { versionConflictOfError } from "../lib/version-book";
 
-function CourseExportMenu({ nameId, onAllMaps, onAllControls, onOffline, offlineProgress }: {
+function CourseExportMenu({ nameId, canEdit, flatten, onFlattenChange, onError, onAllMaps, onAllControls, onOffline, offlineProgress }: {
   nameId: string;
+  /** `courses.edit`: may change the event's print quality (M5a). */
+  canEdit: boolean;
+  /** *Flatten transparency* on the page's map exports (M5a; the row buttons too). */
+  flatten: boolean;
+  onFlattenChange: (flatten: boolean) => void;
+  /** A failed quality save, on the page's error line. */
+  onError: (message: string) => void;
   onAllMaps: () => void;
   onAllControls: () => void;
   /** *Make maps available offline* (G17). */
@@ -85,6 +93,8 @@ function CourseExportMenu({ nameId, onAllMaps, onAllControls, onOffline, offline
           role="menu"
           className="absolute right-0 z-20 mt-1 min-w-[14rem] rounded-lg border border-slate-200 bg-white py-1 shadow-lg"
         >
+          {/* The event's print quality and the page's Flatten tick (M5a; course-print.md §6.3). */}
+          <PrintExportSettings ns="courses" testIdPrefix="course-export" canEdit={canEdit} flatten={flatten} onFlattenChange={onFlattenChange} onError={onError} />
           {/* The map PDFs (E-pages: the Maps page's export). */}
           <button
             type="button"
@@ -353,7 +363,8 @@ export function CoursesPage() {
           {t("importCourses")}
         </button>
         {(courses.data?.length ?? 0) > 0 && nameId && (
-          <CourseExportMenu nameId={nameId} onAllMaps={() => void overview.exportAll()} onAllControls={() => void overview.exportAllControls()}
+          <CourseExportMenu nameId={nameId} canEdit={canEdit} flatten={overview.flatten} onFlattenChange={overview.setFlatten} onError={overview.fail}
+            onAllMaps={() => void overview.exportAll()} onAllControls={() => void overview.exportAllControls()}
             onOffline={() => void overview.storeOffline()} offlineProgress={overview.offlineProgress} />
         )}
         {templateLoad.opener}

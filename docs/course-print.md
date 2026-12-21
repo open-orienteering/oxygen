@@ -757,8 +757,15 @@ it (the offline store at its next refresh, as for any other change); a
 query wins. The column is the cloud's: `course.setPrintQuality` is
 cloud-owned (`CLOUD_OWNED_MUTATIONS`, `EVENT_ROW_WRITERS`), forwarded from
 a venue box, which then refreshes its event row (`SETTINGS_REFRESH_PATHS`,
-`system/offline-architecture.md` "The event row during a lease"). The web has no control
-for it yet (M5).
+`system/offline-architecture.md` "The event row during a lease"). The
+control is at the top of both export menus (M5a): Export ▾ in the editor
+(`course-layout.md` §7) and the Courses page's export menu, three radios
+*Draft · High · Original* (`PrintExportSettings`) showing
+`course.getPrintQuality` and saving a pick with `course.setPrintQuality`
+at once, for the whole event (every device and the venue box print it);
+read-only without courses edit, a failed save on the surface's error
+line. The menus never put `quality=` on a URL: the job carries the
+event's quality.
 - **PNG.** `printGraphicBoxes(sheets, sizes, quality)` gives each PNG one
   pixel box for the whole export: per placement the pixels its placed
   size needs at the cap (Draft 300, High 600 dpi; `(mm / crop) / 25.4 ×
@@ -875,6 +882,16 @@ that stall on transparency. The code calls it "flatten transparency"
   at High after M3. A flattened page rasterises within 16 levels of the
   vector page on 98.1 % of its pixels, the rest at line edges and none
   over 32 levels (`print-flatten-transparency.test.ts`, answer 11).
+- **The tick** (M5a, answer 5: per export, off by default): *Flatten
+  transparency (recommended for club printers)* under the quality in
+  both export menus. It is the page's state only: it starts off on every
+  page load and is never stored. While ticked, every `maps.pdf` export the
+  surface starts carries `flatten=1` (`withExportOptions` in
+  `web/lib/editor/export-menu.ts` for Export ▾; the Courses page's row
+  buttons and menu entries through `useCourseMapsOverview`), so the
+  device hands it to the server (§8.6 step 0); description sheets, IOF
+  XML and PPen are unchanged, and *Make maps available offline* stores
+  the unflagged exports (`offlineMapQueries` never yields `flatten`).
 
 ### 6.4 Description sheets
 
@@ -1276,7 +1293,7 @@ selection, order, copies and set of caps for both routes.
 
 ```ts
 interface PrintJob {
-  version: 12;                      // PRINT_JOB_VERSION; a host refuses another (1: G15, no patch; 2: before J5's image passes; 3: before J13's translucent band; 4: before the SVG windows; 5: before J15's knockout images; 6: before J18's hidden circles and numbers and J19's outline cuts; 7: before J21/J22's keep clear of cut-outs; 8: before control names on setter sheets; 9: before part sheets kept the exchange's kind; 10: before moved numbers on the all-controls and setter sheets; 11: before export quality, M2)
+  version: 14;                      // PRINT_JOB_VERSION; a host refuses another (1: G15, no patch; 2: before J5's image passes; 3: before J13's translucent band; 4: before the SVG windows; 5: before J15's knockout images; 6: before J18's hidden circles and numbers and J19's outline cuts; 7: before J21/J22's keep clear of cut-outs; 8: before control names on setter sheets; 9: before part sheets kept the exchange's kind; 10: before moved numbers on the all-controls and setter sheets; 11: before export quality, M2; 12: before JPEG by content, M3; 13: before flatten, M4)
   document: {
     hash: string;
     rotationCorrectionDeg: number;
@@ -1905,6 +1922,7 @@ back to the box's `maps.pdf`.
 | `packages/web/src/print/__tests__/client.test.ts`, `capability.test.ts`, `imports.test.ts` (G16) | §8.6 (G16): the device path, capability and imports |
 | `shared/src/print/__tests__/write-page.test.ts` "M3", `print-job.test.ts` "M3"; `api/src/__tests__/course-map-graphics.test.ts` "printImage / printAlpha", `print-device.test.ts` "encoding by content", `print-size.test.ts`; integration `print-job.test.ts` "encoding by content"; web `offline-prepare.test.ts` "M3", `client.test.ts`; `e2e/course-maps.spec.ts` (M3) | §6.3 "Encoding by content", §8.5 version 13 and `print.png`'s `quality`/`alpha`, §8.6: the writer's `/DCTDecode` and lossless `/SMask` (samples equal the alpha), dedupe by JPEG and alpha, a bad alpha left out; the rule (photo → JPEG, flat / transparent flat / under 0.25 MP → PNG, Draft smaller, alpha exact, colour of half-transparent pixels kept, equal bytes twice); the host asks the alpha after a JPEG only, empty = opaque; device = server bytes at each quality with a photo; the route's content types, 204, 400s; `maps.pdf` = composed over HTTP; the store keys and content type; a painted A4 artwork at High under half of Original and within 2 % as rasters; E2E a 900 × 600 photo exported as JPEG with `/SMask` at High, none at Original |
 | `shared/src/print/__tests__/flatten-transparency.test.ts`, `print-job.test.ts` "flatten"; `api/src/__tests__/flatten-transparency.test.ts`, `print-flatten-transparency.test.ts`, `print-worker.test.ts` "flatten", `print-device.test.ts` "M4"; integration `print-job.test.ts` "flatten transparency", `venue-print.test.ts`; web `client.test.ts` "M4"; `e2e/course-maps.spec.ts` (M4) | §6.3 "Flatten transparency", §8.5 version 14, §8.6 step 0: which pages qualify (blend, opacity, own alpha, a later transparent pass; a quarter exactly is not large; map images × `scaleRatio²` capped at the frame; no bytes never); the pixel size and the 70 MP cap; the flat page's structure (one `/DCTDecode /DeviceRGB`, no `/SMask`, fonts, `/Group`; TrimBox, label, outline, copies); plain pages and flatten off keep their bytes; a page that cannot be flattened fails naming it; poppler's JPEG exact size and settings, missing binary, timeout; worker = in-process; flattened page within 3 % (16 levels) and 0.1 % (64 levels) of the vector raster, `cmyk` flat = `rgb` flat, `qpdf --check`; the job's `flatten` and v14, the 400 on both routes, `maps.pdf` = the job composed over HTTP with poppler, refused without it; the box takes `flatten=1` as the cloud does (no page of its fixture qualifies, so it is the unflagged file; flattening itself is checked in `print-job.test.ts`); the device hands a flatten export to `maps.pdf`, offline `needsServer`; E2E a whole-sheet Multiply photo flattened to one page-size JPEG |
+| web `export-menu.test.ts` "withExportOptions"; `e2e/course-maps.spec.ts` (M5a) | §6.3 "Export quality" and "The tick" (M5a): `flatten=1` added to `maps.pdf` URLs only, the other parameters kept, other files unchanged, never in the offline set; the Courses page shows High, a Draft pick is stored, survives a reload and the device's next export follows it (the job's quality, the PNG asked at 300 dpi, no `quality=` on a URL); the Flatten tick sends the row button to `maps.pdf?…&flatten=1` with no job and one page-size JPEG, is off after a reload; Export ▾ shows the same and sends its *This course* with `flatten=1` |
 | `packages/web/src/print/__tests__/client.test.ts` "offline" (G17), `offline-store.test.ts`, `offline-prepare.test.ts`; `lib/editor/__tests__/export-menu.test.ts`; `lib/__tests__/trpc-links.test.ts` | §8.6 "Offline" |
 | `e2e/course-maps.spec.ts` "offline print: the job kept on the device" (G17) | §8.6 "Offline" |
 | `e2e/offline-print.preview.spec.ts` "store, reload, go offline, export…" (G29; project `preview`, `docs/dev/e2e-sharding.md` "The preview stack") | §8.6 "Delivery" |
@@ -2429,8 +2447,9 @@ M1 (item 4 below, the repeated clip path), M2 (item 1, the export
 quality, stored per event) and M3 (item 2, encoding by content) are
 implemented: §4.3 item 2, `map-rendering.md` §5.3 "Filter masks", and
 §6.3 "Export quality" and "Encoding by content". Flatten (item 3, M4)
-is implemented too (§6.3 "Flatten transparency", §8.5 version 14). The
-size estimate (item 5, M5) is not. **Answered (user 2026-12-16, M3):** the prepared `print.png` says its
+is implemented too (§6.3 "Flatten transparency", §8.5 version 14), and
+both export menus carry the quality and the Flatten tick (M5a, §6.3). The
+size estimate (item 5, M5b) is not. **Answered (user 2026-12-16, M3):** the prepared `print.png` says its
 own format and the alpha is asked after a JPEG (§8.5 version 13). It records a failed print,
 what was measured, the direction the user chose on 2026-12-12 and the
 questions the spec cannot answer. Rows: SLICES.md slice M
@@ -2498,7 +2517,7 @@ really high res/quality, but there needs to be some limit"**).**
    as high-quality JPEG (`/DCTDecode`); flat-colour graphics (logos, door
    PNGs, symbols) stay lossless (Flate). A heuristic picks. A fully
    opaque image gets no `/SMask`.
-3. **Flatten transparency** (**done, M4**; §6.3 "Flatten transparency"; the menu toggle is M5). An export option, "Flatten transparency
+3. **Flatten transparency** (**done, M4**; §6.3 "Flatten transparency"; the menu tick, M5a). An export option, "Flatten transparency
    (recommended for club printers)": a page that carries Multiply or
    opacity over a large image is written as one raster of the page at
    the export's dpi — the variant that printed. Possibly later: an opaque

@@ -3,7 +3,8 @@
  * sheets and templates are managed"): per course its own maps' layout
  * (paper, orientation, scale: read-only text since K7a, a map's layout is
  * edited in Layout mode), print status and first sheet; the map exports,
- * each ensuring its sheets first under `courses.edit`. The cells are in
+ * each ensuring its sheets first under `courses.edit`, with `flatten=1` while
+ * the page's *Flatten transparency* is ticked (M5a). The cells are in
  * `components/CourseMapsOverview.tsx`.
  */
 
@@ -38,6 +39,13 @@ export function layoutLabel(
   return `${paper} · ${orientation(l.orientation === "landscape" ? "landscape" : "portrait")} · 1:${l.printScale}`;
 }
 
+/** `?…` with `flatten=1` (M5a): the other parameters stay as they are. */
+function withFlatten(query: string): string {
+  const q = new URLSearchParams(query.startsWith("?") ? query.slice(1) : query);
+  q.set("flatten", "1");
+  return `?${q}`;
+}
+
 export function useCourseMapsOverview(nameId: string, canEdit: boolean) {
   const { t, i18n } = useTranslation("courses");
   const utils = trpc.useUtils();
@@ -50,6 +58,8 @@ export function useCourseMapsOverview(nameId: string, canEdit: boolean) {
   const maps = trpc.courseMap.list.useQuery();
   const [error, setError] = useState<string | null>(null);
   const [busy, setBusy] = useState(false);
+  /** *Flatten transparency* (M5a; course-print.md §6.3): this page's choice for every map export it starts, off until ticked. */
+  const [flatten, setFlatten] = useState(false);
 
   const byCourse = useMemo(() => {
     const out = new Map<number, CourseSheetInfo>();
@@ -102,7 +112,7 @@ export function useCourseMapsOverview(nameId: string, canEdit: boolean) {
   // maps.pdf, composed on the device when it can, else by the server (course-print.md §8.6).
   // Offline from the job stored on the device (G17): the notice says when it was stored.
   const download = async (query: string) => {
-    const out = await downloadMapsPdf(nameId, query);
+    const out = await downloadMapsPdf(nameId, flatten ? withFlatten(query) : query);
     if (out.storedAt) setNotice({ text: t("exportPrintedStored", { time: formatStoredAt(out.storedAt, i18n.language) }), storedAt: out.storedAt });
   };
 
@@ -165,6 +175,9 @@ export function useCourseMapsOverview(nameId: string, canEdit: boolean) {
     exportAll,
     exportAllControls,
     storeOffline,
+    /** *Flatten transparency* on the page's map exports (M5a) and its setter. */
+    flatten,
+    setFlatten,
     /** The explicit action's progress (null when no run). */
     offlineProgress: storing ? offlineProgress : null,
     messages,

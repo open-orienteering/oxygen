@@ -1942,6 +1942,18 @@ entries; `lib/editor/export-menu.ts`), each on an existing route:
 | Description sheets… (`…-descriptions`; F11) | opens the dialog (`editor-descriptions-dialog`), then `descriptions.pdf?classes=<seq,…>&copies=&cell=` (`course-print.md` §6.4) | — (no sheet row) |
 | IOF XML (`…-iofxml`), Purple Pen (`…-ppen`) | `/api/export/course-data?format=` | — |
 
+**Print settings** (M5a; `course-print.md` §6.3, `PrintExportSettings`)
+sit above the entries, and the same block heads the Courses page's export
+menu (`course-export-…`): the event's quality, three radios
+(`editor-export-quality-draft|high|original`; `course.getPrintQuality`,
+a pick saved at once with `course.setPrintQuality`, read-only without
+`courses.edit`), and *Flatten transparency (recommended for club
+printers)* (`editor-export-flatten`), the page's state only, off on every
+load. While ticked, each `maps.pdf` entry's URL gains `flatten=1`
+(`withExportOptions`) and the server prints it (§8.6 step 0); the Courses
+page's tick does the same for its row buttons and menu entries. The
+quality is never put on a URL: the job carries the event's.
+
 So a course without a map exports: its first map is made with its own
 layout (§6 "A new map's layout"); so does an event without an
 all-controls map.
