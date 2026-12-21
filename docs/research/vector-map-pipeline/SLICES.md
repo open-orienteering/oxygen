@@ -164,6 +164,23 @@ A `maps.pdf` a club printer can take: images capped by their resolution on paper
 | M6 | An opaque backdrop drawn first in Normal | deferred (user 2026-12-12) |
 | M-gate | The club printer prints a Lusseloppet-like sheet at High without stalling | manual |
 
+## Slice R — Reading every SI card, and safe backup reads (user 2026-12-21)
+
+A unit's backup is read whole or says why not, failed punches are shown, and every card a USB station can report is read or refused clearly. Outside the map pipeline. Rows: [slices/slice-r.md](slices/slice-r.md).
+
+| Id | Sub-slice | Status |
+|----|-----------|--------|
+| R1 | Control backup import makes no duplicates | in review (branch `claude/project-thread-ii5rpq`) |
+| R2 | Backup read plan (full units), failed punches shown, clear gate, raw copy | blocked: N10, N2 |
+| R3 | Readout backup cut by marks, not by a fixed length | blocked: R2 |
+| R4 | Backup reads kept on the server | blocked: R2 |
+| R5 | Card type from the station's message; SI11, ComCard; small parser fixes | ready |
+| R6 | SI-Card6, live and in a readout backup | blocked: R5 (live), R3 (backup) |
+| R7 | SIAC voltage measured at readout; low-battery rule | blocked: R5 |
+| R8 | Sunday is weekday 0 | blocked: R5 |
+| R9 | tCard | blocked: R5 |
+| R-hw | Hardware checks | manual |
+
 ## General — outside the map pipeline
 
 | Id | Sub-slice | Spec home | Research | Depends on | Area (files a session may touch) | Status |

@@ -80,6 +80,7 @@ Notes whose code no longer exists (mostly the raster tile pipeline, deleted in s
 
 | Note | Added |
 | --- | --- |
+| [Reading a unit's backup twice doubled its punches](backup-punch-reimport-duplicates.md) | 2026-12-22 |
 | [Ties got different places; the receipt, offline readout and Eventor upload disagreed with the result list](results-and-lists.md) | 2026-11-26 |
 | [Results and lists: what package 13 left out](results-and-lists-followups.md) | 2026-11-26 |
 | [ROC radio intake stalled after a reset, and the control mapping was never applied](roc-radio-intake.md) | 2026-11-26 |

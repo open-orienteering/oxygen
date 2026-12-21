@@ -21,6 +21,7 @@ import { lastWriter } from "../course-presence.js";
 import { uuidv7 } from "uuidv7";
 import { toAbsolute, toRelative, hasTime } from "../timeConvert.js";
 import { appendJournal } from "../journalEmit.js";
+import { newBackupPunches } from "../backupPunchDedupe.js";
 import { emitControlUpserted, emitCourseUpserted } from "../referenceJournal.js";
 import { Prisma as PrismaNs } from "../generated/prisma/client.js";
 import { loadEventCrs } from "../event-crs.js";
@@ -1854,6 +1855,9 @@ export const controlRouter = router({
    * Imported rows are evidence only: readout, the Eventor upload and
    * LiveResults ignore `source = 'backup_memory'` rows and see a punch only
    * once it is pushed (`pushBackupPunch` adds the `manual` mirror).
+   *
+   * Safe to repeat: rows the event already has are counted as `duplicates`
+   * and not stored again (`newBackupPunches`).
    */
   importBackupPunches: raceOperateRaceProcedure
     .input(
@@ -1910,10 +1914,30 @@ export const controlRouter = router({
         subSecond: p.subSecond ?? null,
         source: "backup_memory",
       }));
-      const result = await ctx.db.$transaction(
+      const inserted = await ctx.db.$transaction(
         async (tx) => {
-          const r = await tx.punch.createMany({ data, skipDuplicates: true });
-          for (const row of data) {
+          // Two imports at once (two desks, a retried request) must not both
+          // miss each other's rows: the lock serialises them per event.
+          await tx.$executeRaw`SELECT pg_advisory_xact_lock(hashtext(${`backup-punches:${ctx.event.id}`}))`;
+          // Removed rows count too: a punch someone removed stays removed.
+          const existing = await tx.punch.findMany({
+            where: {
+              eventId: ctx.event.id,
+              source: "backup_memory",
+              cardNo: { in: [...new Set(data.map((p) => p.cardNo))] },
+            },
+            select: {
+              cardNo: true,
+              controlCode: true,
+              unitId: true,
+              time: true,
+              punchedAt: true,
+              subSecond: true,
+            },
+          });
+          const fresh = newBackupPunches(existing, data);
+          await tx.punch.createMany({ data: fresh });
+          for (const row of fresh) {
             await appendJournal(tx, {
               eventId: ctx.event.id,
               type: "punch.recorded",
@@ -1931,10 +1955,15 @@ export const controlRouter = router({
               },
             });
           }
-          return r;
+          return fresh.length;
         },
         { timeout: 60_000 },
       );
-      return { ok: true as const, inserted: result.count, count: result.count };
+      return {
+        ok: true as const,
+        inserted,
+        duplicates: data.length - inserted,
+        count: inserted,
+      };
     }),
 });
