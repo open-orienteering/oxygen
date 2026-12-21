@@ -12,6 +12,10 @@ import {
   extractFrame,
   parseCardDetection,
   parseSI5CardData,
+  parseSI6CardData,
+  si6CardNumber,
+  si6PunchPointer,
+  si6ReadPlan,
   parseSI8CardData,
   parseSI10CardData,
   parseTransmitRecord,
@@ -113,6 +117,11 @@ export interface SICardReadFailure {
   reason: SICardReadFailureReason;
   blocksReceived: number;
   blocksExpected: number;
+  /**
+   * The station did not send an SI6 block above punch 64: it serves those only
+   * with its 192-punch setting on.
+   */
+  si6Setting?: true;
 }
 export interface SICardReadFailedEvent extends CustomEvent {
   detail: SICardReadFailure;
@@ -655,24 +664,6 @@ export class SIReaderConnection extends EventTarget implements SIReader {
       }
     }
 
-    if (family === "si6") {
-      // SI6 detection only — emit a minimal readout with just the card number
-      const partial: SICardReadout = {
-        cardNumber,
-        cardType,
-        checkTime: null,
-        startTime: null,
-        finishTime: null,
-        clearTime: null,
-        punches: [],
-        punchCount: 0,
-      };
-      this.dispatchEvent(
-        new CustomEvent("si:card-readout", { detail: partial }),
-      );
-      return;
-    }
-
     this.pendingCardType = cardType;
     this.pendingFamily = family;
     this.pendingSeries = detection.series;
@@ -680,8 +671,8 @@ export class SIReaderConnection extends EventTarget implements SIReader {
     this.pendingBlocks = [];
     this.pendingBlockIndex = 0;
     this.pendingBlockRetries = 0;
-    // Large cards start at the full 8 blocks and shrink after block 0 reveals
-    // the punch count.
+    // SI6 and large cards start at the full plan and shrink after block 0
+    // reveals the punch count.
     this.pendingPlan = readPlanOf(family);
 
     this.resetBlockTimeout();
@@ -748,6 +739,9 @@ export class SIReaderConnection extends EventTarget implements SIReader {
       reason,
       blocksReceived: this.pendingBlocks.length,
       blocksExpected: this.pendingPlan.length,
+      ...(this.pendingFamily === "si6" && reason === "timeout" && this.pendingBlocks.length > 2
+        ? { si6Setting: true as const }
+        : {}),
     };
     siWarn(
       `Card ${detail.cardNumber} (${cardType}) not read: ${reason}, ` +
@@ -774,6 +768,7 @@ export class SIReaderConnection extends EventTarget implements SIReader {
 
     // Frame shapes (extended protocol):
     //   SI8+ (0xEF): StationCode(2) + BlockNumber(1) + BlockData(128) = 131 bytes
+    //   SI6  (0xE1): the same as SI8+
     //   SI5  (0xB1): StationCode(2) + BlockData(128)                   = 130 bytes
     // Anything else is not a block of this card: drop it and ask again.
     let blockData: Uint8Array;
@@ -784,7 +779,8 @@ export class SIReaderConnection extends EventTarget implements SIReader {
       }
       blockData = frame.data.slice(2);
     } else {
-      if (frame.cmd !== CMD.SI8_READ || frame.data.length !== READOUT_BLOCK_FRAME_LEN) {
+      const si6 = this.pendingFamily === "si6";
+      if (frame.cmd !== (si6 ? CMD.SI6_READ : CMD.SI8_READ) || frame.data.length !== READOUT_BLOCK_FRAME_LEN) {
         this.retryOrFail("bad-block");
         return;
       }
@@ -796,14 +792,16 @@ export class SIReaderConnection extends EventTarget implements SIReader {
         return;
       }
       blockData = frame.data.slice(3);
-      // Block 0 carries the series (byte 24) and the card number (bytes 25-27,
-      // 3 bytes big-endian). A block of another card (swapped in mid-read)
+      // Block 0 carries the card number (bytes 25-27, SI6 11-13, big-endian)
+      // and from SI8 up the series (byte 24). A block of another card (swapped in mid-read)
       // must not be mixed in.
       if (
         blockNumber === 0 &&
-        ((this.pendingSeries !== undefined && seriesConflict(this.pendingSeries, blockData[24])) ||
+        ((!si6 && this.pendingSeries !== undefined && seriesConflict(this.pendingSeries, blockData[24])) ||
           (this.pendingCardNumber > 0 &&
-            ((blockData[25] << 16) | (blockData[26] << 8) | blockData[27]) !==
+            (si6
+              ? si6CardNumber(blockData)
+              : (blockData[25] << 16) | (blockData[26] << 8) | blockData[27]) !==
               (this.pendingCardNumber & 0xffffff)))
       ) {
         this.retryOrFail("bad-block");
@@ -827,6 +825,9 @@ export class SIReaderConnection extends EventTarget implements SIReader {
         Math.max(1, Math.ceil(punchCount / 32)),
       );
       this.pendingPlan = this.pendingPlan.slice(0, 4 + punchBlocksNeeded);
+    }
+    if (this.pendingBlockIndex === 1 && this.pendingFamily === "si6") {
+      this.pendingPlan = si6ReadPlan(si6PunchPointer(blockData));
     }
     // SI8/SI9/pCard: the punch area spans blocks 0 and 1 whatever the counter
     // says (slots start at image byte 56/136/176), so both blocks are always
@@ -854,6 +855,8 @@ export class SIReaderConnection extends EventTarget implements SIReader {
     let readout;
     if (this.pendingFamily === "si5") {
       readout = parseSI5CardData(this.pendingBlocks);
+    } else if (this.pendingFamily === "si6") {
+      readout = parseSI6CardData(new Map(this.pendingBlocks.map((b, i) => [this.pendingPlan[i], b])));
     } else if (this.pendingFamily === "large") {
       readout = parseSI10CardData(this.pendingBlocks);
     } else {

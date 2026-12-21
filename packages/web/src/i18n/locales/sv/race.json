@@ -106,6 +106,7 @@
   "replaceFinish": "Ersätt måltid {{time}} med nu",
   "applyHoldReason": "se löparen",
   "notifReadFailed": "Bricka {{number}} lästes inte: sätt i den igen",
+  "notifReadFailedSi6": "Bricka {{number}} (SI6) har fler än 64 stämplingar: slå på inställningen för 192 stämplingar i stationen",
   "notifCardUnsupported": "Bricka {{number}} ({{type}}) kan inte läsas av Oxygen",
   "cardTypeUnknown": "okänd bricktyp",
   "notifDismiss": "Stäng"

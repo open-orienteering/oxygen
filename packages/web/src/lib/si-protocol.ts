@@ -5,7 +5,7 @@ import { DAY_DS } from "@oxygen/shared";
  * Pure TypeScript implementation of the SI protocol for WebSerial communication.
  * Ported from start-helper/js/si-protocol.js and sportident-python/sireader2.py.
  *
- * Supports: SI5/SI6 detection, SI8/SI9/SI10/SI11/SIAC/pCard/tCard full readout.
+ * Reads in full: SI5, SI6, SI8, SI9, SI10, SI11, SIAC, pCard, ComCard.
  */
 
 // ─── Debug logging ─────────────────────────────────────────
@@ -86,10 +86,24 @@ export type SICardType =
  */
 export type SICardFamily = "si5" | "si6" | "small" | "large" | "unsupported";
 
-/** The 128-byte blocks a card family is read in, in order. SI6 is not read yet. */
+/** SI6 punch blocks in punch order, 32 punches each: 1-64 in 6 and 7, 65-192 in 2 to 5. */
+const SI6_PUNCH_BLOCKS = [6, 7, 2, 3, 4, 5];
+const SI6_MAX_PUNCHES = 192;
+
+/** The blocks to read of an SI6 with this many punches. Block 1 (owner text) is never needed. */
+export function si6ReadPlan(punchCount: number): number[] {
+  const slots = Math.min(punchCount, SI6_MAX_PUNCHES);
+  return [0, ...SI6_PUNCH_BLOCKS.slice(0, Math.ceil(slots / 32))];
+}
+
+/**
+ * The 128-byte blocks a card family is read in, in order. SI6 and large cards need
+ * fewer once block 0 has told how many punches there are.
+ */
 export function readPlanOf(family: SICardFamily): number[] {
   switch (family) {
     case "si5": return [0];
+    case "si6": return [0, ...SI6_PUNCH_BLOCKS];
     case "small": return [0, 1];
     case "large": return [0, 1, 2, 3, 4, 5, 6, 7];
     default: return [];
@@ -765,9 +779,9 @@ export function parseSI10Metadata(block3: Uint8Array): SICardMetadata | null {
  * stored with the readout and shown on the Cards page.
  */
 export type SICardReadWarning =
-  /** SI5: the punch pointer is erased (00, EE or FF); no punches are read. */
+  /** SI5, SI6: the punch pointer is erased (EE or FF, on an SI5 also 00); no punches are read. */
   | "pointer-erased"
-  /** SI5: the punch pointer is above its maximum; all 36 slots are read. */
+  /** SI5, SI6: the punch pointer is above its maximum; all slots are read. */
   | "pointer-out-of-range"
   /** The reserve punch pointer does not match the pointer. */
   | "reserve-pointer"
@@ -804,36 +818,57 @@ export interface SICardReadout {
 }
 
 /**
- * The header fields that every card from SI8 up stores in the same place
- * (block 0). In check, start and finish records flag bit 7 means that the code
- * byte holds the fraction of the second, in 1/256 s.
+ * One 4-byte header record (check, start, finish, clear): flags, code, time.
+ * Flag bit 7 means that the code byte holds the fraction of the second, in
+ * 1/256 s.
  */
-function parseCardHeader(b0: Uint8Array) {
-  // The readout backup writes EA over the clear record: no time there.
-  const clearOverwritten = b0[4] === 0xea && b0[5] === 0xea && b0[6] === 0xea && b0[7] === 0xea;
-  const checkTime = parsePunchTime(b0, 10);
-  const startTime = parsePunchTime(b0, 14);
-  const finishTime = parsePunchTime(b0, 18);
-  // A record of four zero bytes was never written: it names no day, not Sunday.
-  const weekdayAt = (at: number) =>
-    b0.subarray(at, at + 4).some((b) => b !== 0) ? parseDayOfWeek(b0[at]) : null;
+function parseHeaderRecord(b0: Uint8Array, at: number) {
+  const time = parsePunchTime(b0, at + 2);
+  if (time === null) return { time, weekday: null };
   return {
-    clearOverwritten,
-    clearTime: clearOverwritten ? null : parsePunchTime(b0, 6),
-    checkTime,
-    startTime,
-    finishTime,
-    ...(startTime !== null && b0[12] & 0x80 ? { startSubSecond: b0[13] } : {}),
-    ...(finishTime !== null && b0[16] & 0x80 ? { finishSubSecond: b0[17] } : {}),
-    checkDayOfWeek: checkTime != null ? weekdayAt(8) : null,
-    finishDayOfWeek: finishTime != null ? weekdayAt(16) : null,
+    time,
+    subSecond: b0[at] & 0x80 ? b0[at + 1] : undefined,
+    // A record of four zero bytes was never written: it names no day, not Sunday.
+    weekday: b0.subarray(at, at + 4).some((b) => b !== 0) ? parseDayOfWeek(b0[at]) : null,
   };
 }
 
+/** The four header records of block 0, given where the card keeps each. */
+function parseCardHeader(
+  b0: Uint8Array,
+  at: { clear: number; check: number; start: number; finish: number },
+) {
+  const check = parseHeaderRecord(b0, at.check);
+  const start = parseHeaderRecord(b0, at.start);
+  const finish = parseHeaderRecord(b0, at.finish);
+  // The readout backup writes EA over the clear record of an SI8 or later: no time there.
+  const clearOverwritten = b0.subarray(at.clear, at.clear + 4).every((b) => b === 0xea);
+  return {
+    clearOverwritten,
+    clearTime: clearOverwritten ? null : parsePunchTime(b0, at.clear + 2),
+    checkTime: check.time,
+    startTime: start.time,
+    finishTime: finish.time,
+    ...(start.subSecond !== undefined ? { startSubSecond: start.subSecond } : {}),
+    ...(finish.subSecond !== undefined ? { finishSubSecond: finish.subSecond } : {}),
+    checkDayOfWeek: check.weekday,
+    finishDayOfWeek: finish.weekday,
+  };
+}
+
+/** Header record offsets in block 0. */
+const SI8_HEADER = { clear: 4, check: 8, start: 12, finish: 16 };
+const SI6_HEADER = { clear: 32, check: 28, start: 24, finish: 20 };
+
 /** Warnings common to all cards from SI8 up. */
 function cardWarnings(b0: Uint8Array, punches: SIPunch[]): SICardReadWarning[] {
+  const warnings = punchWarnings(punches);
+  if (!KNOWN_SERIES.has(b0[24] & 0x0f)) warnings.unshift("series-unknown");
+  return warnings;
+}
+
+function punchWarnings(punches: SIPunch[]): SICardReadWarning[] {
   const warnings: SICardReadWarning[] = [];
-  if (!KNOWN_SERIES.has(b0[24] & 0x0f)) warnings.push("series-unknown");
   if (punches.some((p) => p.controlCode > 511)) warnings.push("code-above-511");
   return warnings;
 }
@@ -1001,6 +1036,57 @@ export function resolveSI5Times(
   }
 }
 
+/** Card number in block 0 of an SI6. */
+export function si6CardNumber(b0: Uint8Array): number {
+  return (b0[11] << 16) | (b0[12] << 8) | b0[13];
+}
+
+/** Punch pointer (= number of punch slots in use) in block 0 of an SI6. */
+export function si6PunchPointer(b0: Uint8Array): number {
+  // Erased or wiped memory says nothing about the slots.
+  return b0[18] === 0xee || b0[18] === 0xff ? 0 : Math.min(b0[18], SI6_MAX_PUNCHES);
+}
+
+/**
+ * Parse SI6 card data. Layout in docs/si-protocol/card-layouts.md: block 0 has
+ * the number, the pointer (18), its reserve (19) and the header records; the
+ * punches are 4-byte records as on an SI8. Unlike an SI5 its times carry the
+ * PM flag and the weekday. The owner text is not decoded.
+ *
+ * @param blocks Blocks by number; null is returned when one with a needed slot is missing.
+ */
+export function parseSI6CardData(blocks: ReadonlyMap<number, Uint8Array>): SICardReadout | null {
+  const b0 = blocks.get(0);
+  if (!b0 || b0.length < 128) return null;
+  const cardNumber = si6CardNumber(b0);
+  if (cardNumber === 0) return null;
+
+  const punchCount = si6PunchPointer(b0);
+  const punches: SIPunch[] = [];
+  for (let k = 0; k < punchCount; k++) {
+    const block = blocks.get(SI6_PUNCH_BLOCKS[k >> 5]);
+    if (!block || block.length < 128) return null;
+    const punch = parsePunchSlot(block, (k & 31) * 4);
+    if (punch) punches.push(punch);
+  }
+
+  const warnings = punchWarnings(punches);
+  if (b0[18] === 0xee || b0[18] === 0xff) warnings.push("pointer-erased");
+  else if (b0[18] > SI6_MAX_PUNCHES) warnings.push("pointer-out-of-range");
+  // The reserve pointer is one ahead of the pointer.
+  else if (punchCount > 0 && b0[19] !== punchCount + 1) warnings.push("reserve-pointer");
+
+  const { clearOverwritten: _, ...header } = parseCardHeader(b0, SI6_HEADER);
+  return {
+    cardNumber,
+    cardType: "SI6",
+    ...header,
+    punches,
+    punchCount,
+    ...(warnings.length > 0 ? { warnings } : {}),
+  };
+}
+
 /**
  * Parse SI8/SI9/pCard card data from two readout blocks (256 bytes).
  *
@@ -1037,7 +1123,7 @@ export function parseSI8CardData(blocks: Uint8Array[]): SICardReadout | null {
   const layout = SI_CARD_LAYOUT[resolveSeries(b0[24], cn)!];
 
   const punchCount = b0[22];
-  const { clearOverwritten: _, ...header } = parseCardHeader(b0);
+  const { clearOverwritten: _, ...header } = parseCardHeader(b0, SI8_HEADER);
 
   const image = new Uint8Array(256);
   image.set(b0.subarray(0, 128), 0);
@@ -1085,7 +1171,7 @@ export function parseSI10CardData(
   }
 
   const punchCount = b0[22];
-  const { clearOverwritten, ...header } = parseCardHeader(b0);
+  const { clearOverwritten, ...header } = parseCardHeader(b0, SI8_HEADER);
 
   // Parse personal data from blocks 0-3
   const personalBlocks = allBlocks.slice(0, Math.min(allBlocks.length, 4));

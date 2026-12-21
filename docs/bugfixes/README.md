@@ -80,6 +80,7 @@ Notes whose code no longer exists (mostly the raster tile pipeline, deleted in s
 
 | Note | Added |
 | --- | --- |
+| [An SI6 gave its number but no punches](si6-not-read.md) | 2026-12-22 |
 | [A card last used on a Sunday was never seen as old](sunday-weekday-read-as-unknown.md) | 2026-12-22 |
 | [Card types were guessed from the number](fcard-read-as-siac.md) | 2026-12-22 |
 | [An SI5 with an erased punch pointer read as 36 punches](si5-erased-punch-pointer.md) | 2026-12-22 |

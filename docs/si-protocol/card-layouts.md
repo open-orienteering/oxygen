@@ -9,7 +9,7 @@ The station's detection message decides how a card is read (`parseCardDetection`
 | Message | Series nibble | Read as | Name |
 | --- | --- | --- | --- |
 | `E5` | | SI5, one block | SI5 |
-| `E6` | | SI6 (only the card number so far) | SI6, whatever the number |
+| `E6` | | SI6, two to seven blocks | SI6, whatever the number |
 | `E8` | 1 / 2 / 4 | small, two blocks | SI9 / SI8 (ComCard for 2,800,000-2,999,999) / pCard |
 | `E8` | 15 | large, up to eight blocks | SI10 for 7M, SI11 for 9M, otherwise SIAC |
 | `E8` | 6 / 14 | refused (`unsupported`) | tCard / fCard |
@@ -66,6 +66,24 @@ Each small layout ends inside the 256-byte image (`56 + 50*4 = 256`, `136 + 30*4
 The series byte decides the layout; an unknown series falls back to the card-number range (`getCardType`).
 
 The SI5 has one block: punch pointer at byte 23 (count plus one, at most 37). `00`, `EE` or `FF` is an erased pointer: no punches, warning `pointer-erased`. Above 37 all 36 slots are read, warning `pointer-out-of-range`.
+
+## SI6
+
+**From documentation only: no SI6 has been captured or tried.** The layout is in `sireader2.py` and agrees with observed Config+ behaviour (`parseSI6CardData`). The station answers `E1` with one block, in the same frame as `EF`.
+
+| Block 0 bytes | Field |
+| --- | --- |
+| 4-7 | block mark `ed ed ed ed` |
+| 11-13 | card number, big-endian |
+| 18 | punch pointer, the number of slots in use (at most 192). `EE` or `FF` counts as 0, warning `pointer-erased` |
+| 19 | reserve pointer: byte 18 plus 1. A mismatch gives the warning `reserve-pointer` |
+| 20-23, 24-27, 28-31, 32-35 | finish, start, check, clear |
+
+All records have the 4 bytes of an SI8 record, with PM flag and weekday. So the times need no 12-hour guess, unlike an SI5's.
+
+Punches 1-64 are in blocks 6 and 7, punches 65-192 in blocks 2 to 5, 32 slots each. Oxygen reads block 0 and then only the blocks the pointer asks for, in that order. Block 1 and the end of block 0 hold owner text, which is not read. A station sends the blocks above punch 64 only when its 192-punch setting is on; when they do not come, the read fails and the message names the setting.
+
+SI6 cards in a readout station's backup are not decoded yet; they are reported as skipped.
 
 ## Reading the slots
 

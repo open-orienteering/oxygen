@@ -19,6 +19,7 @@ import {
   READOUT_BACKUP_FIXTURE,
   READOUT_BACKUP_FIXTURE_BASE_ADDR,
 } from "./fixtures/readout-backup-pcap";
+import { si6Blocks } from "./fixtures/si6-card";
 import { STATION_FRAMES_PCAP } from "./fixtures/station-frames-pcap";
 
 /**
@@ -344,6 +345,66 @@ describe("card readout through the serial reader", () => {
     ]);
     expect(h.port.blockRequests(CMD.SI5_READ)).toEqual([0]);
     expect(h.port.ackCount()).toBe(1);
+  });
+
+  describe("SI6", () => {
+    const det6 = (cn: number) =>
+      buildCommand(CMD.SI6_DETECTED, [0x00, 0x7d, 0x00, (cn >> 16) & 0xff, (cn >> 8) & 0xff, cn & 0xff], true);
+    const card = (cardNumber: number, n: number) =>
+      si6Blocks({
+        cardNumber,
+        punches: Array.from({ length: n }, (_, k) => ({ code: 31 + k, time: T(10, 0, k % 60) })),
+      });
+    const serve = (port: FakeSerialPort, blocks: Map<number, Uint8Array>, silent: number[] = []) => {
+      port.responder = (frame, p) => {
+        if (frame.cmd !== CMD.SI6_READ) return false;
+        const bn = frame.data[0];
+        if (!silent.includes(bn)) p.reply(CMD.SI6_READ, [0x00, 0x7d, bn, ...blocks.get(bn)!]);
+        return true;
+      };
+    };
+
+    it.each([
+      [501438, 0, [0]],
+      [501438, 5, [0, 6]],
+      [501438, 64, [0, 6, 7]],
+      [501438, 65, [0, 6, 7, 2]],
+      [2003100, 1, [0, 6]],
+      [16711700, 192, [0, 6, 7, 2, 3, 4, 5]],
+    ])("card %i with %i punches: blocks %j, one ACK", async (cn, n, plan) => {
+      const h = await makeReader((p) => serve(p, card(cn, n)));
+      h.port.push(det6(cn));
+      await settle();
+      expect(h.port.blockRequests(CMD.SI6_READ)).toEqual(plan);
+      expect(h.port.blockRequests(CMD.SI8_READ)).toEqual([]);
+      expect(h.readouts).toHaveLength(1);
+      expect(h.readouts[0]).toMatchObject({ cardNumber: cn, cardType: "SI6" });
+      expect(h.readouts[0].punches).toHaveLength(n);
+      expect(h.port.ackCount()).toBe(1);
+    });
+
+    it("block 0 of another card twice fails the read", async () => {
+      const h = await makeReader((p) => serve(p, card(501439, 1)));
+      h.port.push(det6(501438));
+      await settle();
+      expect(h.port.blockRequests(CMD.SI6_READ)).toEqual([0, 0]);
+      expect(h.failures.map((f) => f.reason)).toEqual(["bad-block"]);
+      expect(h.port.ackCount()).toBe(0);
+    });
+
+    it.each([
+      [65, [2], 3, true],
+      [33, [7], 2, undefined],
+    ])("%i punches, blocks %j silent: no partial card", async (n, silent, received, si6Setting) => {
+      const h = await makeReader((p) => serve(p, card(501438, n), silent));
+      h.port.push(det6(501438));
+      await vi.advanceTimersByTimeAsync(5000);
+      expect(h.readouts).toEqual([]);
+      expect(h.failures).toHaveLength(1);
+      expect(h.failures[0]).toMatchObject({ reason: "timeout", blocksReceived: received });
+      expect(h.failures[0].si6Setting).toBe(si6Setting);
+      expect(h.port.ackCount()).toBe(0);
+    });
   });
 
   it("reassembles a frame that arrives in two pieces", async () => {

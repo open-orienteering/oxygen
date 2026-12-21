@@ -17,4 +17,4 @@ Test-only. The guard behaved correctly. The two specs now give the runner an SI8
 
 Not changed: an SI6 read of a runner with a stored result is held by the guard in the real app too. That is the guard working as designed (a detection-only read cannot confirm a finish).
 
-2026-12-22: weekday 0 now means Sunday ([note](sunday-weekday-read-as-unknown.md)), so the mock writes today's weekday into every card.
+2026-12-22: weekday 0 now means Sunday ([note](sunday-weekday-read-as-unknown.md)), so the mock writes today's weekday into every card. SI6 cards are read in full since the same day ([note](si6-not-read.md)), so the specs use the seed's own SI6 card again and `setRunnerCardNo` is gone.
