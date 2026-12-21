@@ -41,6 +41,11 @@ resolution, §5.6 "Lines"); it looked rough only on the soft map under it.
 - The residency budget counts the drape only up to its third. The rest is
   the screen's memory, like the canvas's own buffers, so a big screen does
   not evict the map detail the drape is drawn from.
+- A GPU that runs out of memory for the bigger drape (`OUT_OF_MEMORY`
+  after `texStorage2D`) makes the engine halve the allowance, down to the
+  old third at worst, instead of showing a black map. Old drape layers
+  are freed before new ones of another size are made, so the peak stays
+  at one allowance.
 - Marcus chose the numbers (2026-12-21): sharp when tilted too, the same
   rule on phones, the 16 M ceiling, and a longer drape redraw on large
   screens accepted.

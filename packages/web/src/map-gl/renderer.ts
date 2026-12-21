@@ -457,6 +457,8 @@ export interface DrapeRenderStats {
   tiles: number;
   /** JS time of the tiles, the resolves and the mip chain, ms. */
   cpuMs: number;
+  /** The layer's texture could not be allocated (`OUT_OF_MEMORY`): nothing drawn, the slot is empty (issue 363). */
+  outOfMemory?: boolean;
 }
 
 /** GPU bytes of a drape layer's texture: RGBA8 and its mip chain. */
@@ -771,6 +773,7 @@ export class MapGlRenderer {
     const gl = this.gl;
     const t0 = performance.now();
     const d = this.drapeTexture(slot, view.widthPx, view.heightPx);
+    if (!d) return { drawCalls: 0, tiles: 0, cpuMs: performance.now() - t0, outOfMemory: true };
     const side = Math.min(DRAPE_TILE, Math.max(view.widthPx, view.heightPx));
     const scratch = this.offscreenFramebuffer("drape", side, side);
     let drawCalls = 0;
@@ -851,18 +854,27 @@ export class MapGlRenderer {
     return out;
   }
 
-  private drapeTexture(slot: number, w: number, h: number): DrapeTexture {
+  /** Slot `slot`'s texture at `w × h`, made or remade; undefined when the GPU is out of memory for it (the slot is then empty). */
+  private drapeTexture(slot: number, w: number, h: number): DrapeTexture | undefined {
     const cur = this.drapes[slot];
     if (cur && cur.w === w && cur.h === h) return cur;
     const gl = this.gl;
     if (cur) {
       gl.deleteFramebuffer(cur.fb);
       gl.deleteTexture(cur.tex);
+      this.drapes[slot] = undefined;
     }
     const levels = Math.floor(Math.log2(Math.max(w, h))) + 1;
     const tex = gl.createTexture()!;
     gl.bindTexture(gl.TEXTURE_2D, tex);
+    // A screen-sized drape can reach ≈ 85 MB (issue 363): a GPU that cannot hold it says so here, once per allocation.
+    for (let i = 0; i < 8 && gl.getError() !== gl.NO_ERROR; i++); // earlier errors, so the check below is this call's
     gl.texStorage2D(gl.TEXTURE_2D, levels, gl.RGBA8, w, h);
+    if (gl.getError() === gl.OUT_OF_MEMORY) {
+      gl.bindTexture(gl.TEXTURE_2D, null);
+      gl.deleteTexture(tex);
+      return undefined;
+    }
     gl.texParameteri(gl.TEXTURE_2D, gl.TEXTURE_MIN_FILTER, gl.LINEAR_MIPMAP_LINEAR);
     gl.texParameteri(gl.TEXTURE_2D, gl.TEXTURE_MAG_FILTER, gl.LINEAR);
     gl.texParameteri(gl.TEXTURE_2D, gl.TEXTURE_WRAP_S, gl.CLAMP_TO_EDGE);

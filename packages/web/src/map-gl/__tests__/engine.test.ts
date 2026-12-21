@@ -131,8 +131,14 @@ class FakeRenderer {
       this.fieldNow = this.meshNow = null;
     },
   };
+  /** Texels per layer above which the fake GPU is out of memory (issue 363). */
+  oomAbove = Infinity;
   renderDrape(slot: number, view: ViewRect, opts: DocumentRenderOptions) {
     this.log.push(`drape${slot}`);
+    if (view.widthPx * view.heightPx > this.oomAbove) {
+      this.drapeSizes[slot] = undefined;
+      return { drawCalls: 0, tiles: 0, cpuMs: 0, outOfMemory: true };
+    }
     this.drapeRenders.push({ slot, view, opts });
     this.drapeSizes[slot] = { w: view.widthPx, h: view.heightPx };
     return { drawCalls: 3, tiles: 1, cpuMs: 0 };
@@ -1089,8 +1095,10 @@ describe("MapGlEngine terrain (docs/map-rendering.md §5.6 \"Engine API\", \"Set
     // at 2× the ceiling holds
     expect(DRAPE_MAX_TEXELS).toBe(16_000_000);
     expect(e.drapeLimits(wide2).maxPixels).toBe(DRAPE_MAX_TEXELS);
-    // no screen: the third, as before
+    // no screen, or a size that is not a number: the third, as before
     expect(e.drapeLimits().maxPixels).toBe(third(event));
+    expect(e.drapeLimits({ widthPx: Number.NaN, heightPx: 600 }).maxPixels).toBe(third(event));
+    expect(e.drapeLimits({ widthPx: 0, heightPx: 0 }).maxPixels).toBe(third(event));
     // the side cap, lowered to MAX_TEXTURE_SIZE (the fake renderer's 4096)
     expect(e.drapeLimits(wide).maxSide).toBe(Math.min(DRAPE_MAX_SIDE, 4096));
   });
@@ -1121,9 +1129,49 @@ describe("MapGlEngine terrain (docs/map-rendering.md §5.6 \"Engine API\", \"Set
     expect(texels).toBeLessThanOrEqual(DRAPE_SCREEN_FACTOR * 1600 * 1200);
     expect(t.layers[0].ratio).toBeCloseTo(1, 9);
     expect(t.drapeBytes).toBeGreaterThan(budget / 3);
-    // the budget counts the field and the drape's third, not the rest of the drape
-    expect(engine.stats().residentBytes - before).toBeGreaterThanOrEqual(Math.floor(budget / 3));
-    expect(engine.stats().residentBytes - before).toBeLessThanOrEqual(t.fieldBytes + Math.floor(budget / 3));
+    // the budget counts the drape's third (the field was in `before`), not the rest of the drape
+    expect(engine.stats().residentBytes - before).toBe(Math.min(t.drapeBytes, Math.floor(budget / 3)));
+  });
+
+  it("frees the old layers before making new ones of another size (issue 363)", async () => {
+    const { engine, renderer, cam } = await withTerrain();
+    vi.useFakeTimers({ toFake: ["setTimeout", "clearTimeout", "performance"] });
+    try {
+      engine.renderTerrain({ camera: cam(125_000, 125_000), exaggeration: 1 }, opts);
+      renderer.log.length = 0;
+      // a bigger canvas, settled: the layer is remade, the old one freed first
+      const bigger = cam(125_000, 125_000, { widthPx: 900, heightPx: 700 });
+      engine.renderTerrain({ camera: bigger, exaggeration: 1 }, opts);
+      vi.advanceTimersByTime(DRAPE_SETTLE_MS);
+      engine.renderTerrain({ camera: bigger, exaggeration: 1 }, opts);
+      const at = renderer.log.indexOf("drape0");
+      expect(at).toBeGreaterThan(0);
+      expect(renderer.log.slice(0, at)).toContain("release0");
+    } finally {
+      vi.useRealTimers();
+    }
+  });
+
+  it("halves the allowance when the GPU cannot hold the layers, not below the budget's third (issue 363)", async () => {
+    const budget = 30 * 1024 * 1024;
+    const { engine, renderer, cam } = await withTerrain(budget);
+    Object.defineProperty(renderer, "maxTextureSize", { value: 16384 });
+    renderer.oomAbove = 2_000_000;
+    const camera = cam(125_000, 125_000, { widthPx: 3439, heightPx: 1439 });
+    const changes = vi.fn();
+    engine.onChange = changes;
+    let t: ReturnType<MapGlEngine["renderTerrain"]> | undefined;
+    for (let i = 0; i < 4; i++) {
+      t = engine.renderTerrain({ camera, exaggeration: 1 }, opts);
+      await Promise.resolve();
+    }
+    expect(changes).toHaveBeenCalled();
+    const layers = engine.stats().terrain!.layers;
+    const texels = layers.reduce((n, l) => n + l.widthPx * l.heightPx, 0);
+    expect(texels).toBeLessThanOrEqual(2_000_000);
+    expect(texels).toBeGreaterThan(1_900_000); // the third (1.97 M), as before issue 363
+    expect(renderer.drape(0)).toBeDefined();
+    expect(t?.mesh).not.toBeNull();
   });
 
   it("drops the field and the drape with setTerrain(null); a 2D render draws the 2D view again", async () => {

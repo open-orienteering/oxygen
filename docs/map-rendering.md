@@ -3349,7 +3349,15 @@ shows changes** — never per camera frame:
   map's 30 MB, 9.8 M at a club map's 150 MB. The reporter's 3439 × 1439
   screen gets 14.8 M (≈ 79 MB); an 897 × 1146 window 3.1 M; a 2.6 M-pixel
   phone canvas 7.8 M (≈ 42 MB); 3439 × 1439 at 2× the 16 M ceiling.
-  Without a camera, the third.
+  Without a camera (or with a size that is not a positive number), the
+  third.
+- **A GPU that cannot hold it** (issue 363): `renderDrape` checks
+  `OUT_OF_MEMORY` after the layer's `texStorage2D` and reports
+  `outOfMemory` with the slot left empty; the engine then lowers its
+  ceiling to half the layers' texels (never below the third, which
+  fitted before) and selects again at the next frame. When any layer's
+  size changes, every old layer is freed before the new ones are made,
+  so a remade layer never sits beside an old one of the full allowance.
 - Not counted: the tile target (as the canvas's own MSAA buffers and the
   loupe's target are not) — reported in the stats — and the drape's
   bytes beyond the third: they scale with the screen, not the map, and

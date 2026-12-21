@@ -250,6 +250,8 @@ export class MapGlEngine {
   private terrainUploadMs: number | undefined;
   /** The drape layers last rendered (priority order) and the views they were selected for. */
   private drapeLayersDrawn: DrapeLayer[] = [];
+  /** The drape texels this GPU could hold: lowered when a layer's allocation ran out of memory (issue 363). */
+  private drapeTexelCeiling = DRAPE_MAX_TEXELS;
   private drapeKey = "";
   private drapeStale = true;
   private cameraKey = "";
@@ -999,7 +1001,8 @@ export class MapGlEngine {
    */
   drapeLimits(screen?: { widthPx: number; heightPx: number }): { maxSide: number; maxPixels: number } {
     const share = Math.floor((this.opts.budgetBytes * DRAPE_BUDGET_SHARE) / DRAPE_TEXEL_BYTES);
-    const forScreen = screen ? Math.min(DRAPE_MAX_TEXELS, Math.floor(DRAPE_SCREEN_FACTOR * screen.widthPx * screen.heightPx)) : 0;
+    const px = screen ? screen.widthPx * screen.heightPx : 0;
+    const forScreen = Number.isFinite(px) && px > 0 ? Math.min(this.drapeTexelCeiling, Math.floor(DRAPE_SCREEN_FACTOR * px)) : 0;
     return {
       maxSide: Math.min(DRAPE_MAX_SIDE, this.renderer.maxTextureSize),
       maxPixels: Math.max(share, forScreen),
@@ -1060,12 +1063,29 @@ export class MapGlEngine {
     } else if (this.rebuild(t0)) this.drapeStale = true;
     if (this.drapeStale && !(this.dirty && this.arrivalOnly)) {
       const d = { drawCalls: 0, tiles: 0, cpuMs: 0, layers: layers.length };
+      // Free every layer before the new ones are made when any size changes: a remade slot 0 beside
+      // the old slot 1 would hold up to twice a screen-sized allowance for a moment (issue 363).
+      const old = this.drapeLayersDrawn;
+      const resized = layers.length !== old.length || layers.some((l, i) => l.view.widthPx !== old[i].view.widthPx || l.view.heightPx !== old[i].view.heightPx);
+      this.renderer.releaseDrapes(resized ? 0 : layers.length);
+      let outOfMemory = false;
       layers.forEach((l, i) => {
         const r = this.renderer.renderDrape(i, l.view, hopts);
         d.drawCalls += r.drawCalls;
         d.tiles += r.tiles;
+        outOfMemory ||= !!r.outOfMemory;
       });
-      this.renderer.releaseDrapes(layers.length);
+      if (outOfMemory) {
+        // The GPU could not hold these layers: halve the allowance (not below the budget's third, which
+        // fitted before issue 363) and select again at the next frame.
+        const texels = layers.reduce((n, l) => n + l.view.widthPx * l.view.heightPx, 0);
+        const share = Math.floor((this.opts.budgetBytes * DRAPE_BUDGET_SHARE) / DRAPE_TEXEL_BYTES);
+        if (texels > share) {
+          this.drapeTexelCeiling = Math.max(share, Math.floor(texels / 2));
+          this.drapeKey = "";
+          queueMicrotask(() => this.onChange?.());
+        }
+      }
       d.cpuMs = performance.now() - t0;
       drape = d;
       this.drapeLayersDrawn = layers;
