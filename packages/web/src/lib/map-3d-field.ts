@@ -8,11 +8,16 @@
  */
 
 import { HEIGHT_NO_DATA, confidenceBytes, isConfident, type HeightField } from "@oxygen/shared/src/terrain/field/read.js";
-import { DRAPE_MAX_SIDE } from "../map-gl/terrain/footprint";
 import { fieldTextureBytes } from "../map-gl/terrain/program";
 
 /** The field's share of the budget (decision 3); the drape has its own third (§5.6 decision 5). */
 export const FIELD_BUDGET_SHARE = 1 / 3;
+/**
+ * The fitted field's longest side (§5.4 "3D mode" decision 3): the phone texture limit §4.0 answer 3
+ * sized the grid to and the mesh's triangle budget assumes. Its own constant since the drape's side
+ * cap was raised (issue 363).
+ */
+export const FIELD_MAX_SIDE = 4096;
 
 export interface BoundsMm {
   minX: number;
@@ -100,6 +105,6 @@ export function coarsenFactor(width: number, height: number, maxBytes: number, m
 /** The field the viewer hands the engine: padded to the document's bounds, then coarsened to fit. */
 export function viewerField(field: HeightField, bounds: BoundsMm | null, budgetBytes: number, maxTextureSize: number): HeightField {
   const padded = bounds ? padFieldToBounds(field, bounds) : field;
-  const f = coarsenFactor(padded.header.width, padded.header.height, budgetBytes * FIELD_BUDGET_SHARE, Math.min(DRAPE_MAX_SIDE, maxTextureSize));
+  const f = coarsenFactor(padded.header.width, padded.header.height, budgetBytes * FIELD_BUDGET_SHARE, Math.min(FIELD_MAX_SIDE, maxTextureSize));
   return coarsenField(padded, f);
 }

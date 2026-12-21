@@ -266,7 +266,20 @@ test.describe("the map as the drape (map-rendering.md §5.6, H6)", () => {
     await expect.poll(async () => purpleIn(await pixels(page)), { timeout: 5_000 }).toBeGreaterThan(200);
   });
 
-  test("split by need: a near layer over the near ground, a coarser far one, and the budget's third never exceeded", async ({ page }) => {
+  test("an ultrawide canvas at an event map's budget is drawn at what it needs: the 3D frame is the 2D frame (issue 363)", async ({ page }) => {
+    // the reporter's 3439 × 1439 screen; before issue 363 the budget's third (1.97 M texels) held the drape to 0.57×
+    await open(page, "doc=course&field=flat&pitch=0&bearing=0&e=1&w=3439&h=1439&budget=30");
+    const t = await terrainStats(page);
+    expect(t.layers).toHaveLength(1);
+    expect(t.layers[0].ratio).toBeCloseTo(1, 6);
+    expect(t.layers[0].widthPx * t.layers[0].heightPx).toBeGreaterThan((30 * 1024 * 1024) / 3 / (16 / 3));
+    const c = await page.evaluate(() => (window as unknown as { __mapTerrainDoc: DocApi }).__mapTerrainDoc.compare2d());
+    expect(c.pixels).toBe(3439 * 1439);
+    expect(c.maxDiff).toBeLessThanOrEqual(10);
+    expect(c.over / c.pixels).toBeLessThan(0.005);
+  });
+
+  test("split by need: a near layer over the near ground, a coarser far one, and the drape's allowance never exceeded", async ({ page }) => {
     // close to the cone and tilted: the screen's bottom edge needs far more texels than its top
     const query = "doc=course&field=cone&pitch=60&bearing=0&e=2&zoom=6&x=46&y=19";
     await open(page, query);
@@ -279,12 +292,16 @@ test.describe("the map as the drape (map-rendering.md §5.6, H6)", () => {
     expect(texels(t.layers)).toBeLessThanOrEqual((150 * 1024 * 1024) / 3 / (16 / 3));
     // the leg from 31 to 32 at the camera's target, drawn from the near layer
     expect(purpleIn(await pixels(page), (await docProject(page, 46, 19))!)).toBeGreaterThan(20);
-    // a 2 MB budget: the drape shrinks to its third and is still drawn
+    // a 2 MB budget: the drape's allowance follows the screen, not the budget (issue 363): 3 texels
+    // per canvas pixel, more than the budget's third; this close, steep view needs more still
     await open(page, `${query}&budget=2`);
     t = await terrainStats(page);
-    expect(t.layers.length).toBeGreaterThan(0);
-    expect(texels(t.layers)).toBeLessThanOrEqual((2 * 1024 * 1024) / 3 / (16 / 3));
-    expect(t.drapeBytes).toBeLessThanOrEqual((2 * 1024 * 1024) / 3);
+    expect(t.layers.length).toBe(2);
+    const { w, h } = await page.getByTestId("map-terrain-canvas").evaluate((c) => ({ w: (c as HTMLCanvasElement).width, h: (c as HTMLCanvasElement).height }));
+    expect(texels(t.layers)).toBeLessThanOrEqual(3 * w * h);
+    expect(texels(t.layers)).toBeGreaterThan(0.9 * 3 * w * h);
+    expect(texels(t.layers)).toBeGreaterThan((2 * 1024 * 1024) / 3 / (16 / 3));
+    for (const l of t.layers) expect(l.ratio).toBeLessThan(1);
   });
 });
 

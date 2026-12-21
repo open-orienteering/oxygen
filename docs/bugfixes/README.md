@@ -8,6 +8,7 @@ Notes whose code no longer exists (mostly the raster tile pipeline, deleted in s
 
 | Note | Added |
 | --- | --- |
+| [The 3D map was pixelated on large screens](3d-map-pixelated-on-large-screens.md) | 2026-12-21 |
 | [The line above the paper leaned with the map in Layout mode](layout-paper-line-leans.md) | 2026-12-11 |
 | [Layout mode crashed on the browser's saved answers of an older build](saved-layout-answers-of-an-older-build.md) | 2026-12-10 |
 | [Course purples under the map on a table with misplaced purples](course-purples-under-map.md) | 2026-11-14 |

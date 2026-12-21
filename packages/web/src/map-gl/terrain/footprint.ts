@@ -34,8 +34,11 @@ export const DRAPE_MARGIN = 0.05;
 export const DRAPE_SPLIT_RATIO = 2;
 /** Split depths tried between the near and the far depth (geometric steps). */
 const SPLIT_STEPS = 12;
-/** Texels per side of a drape layer (decision 5); lowered to `MAX_TEXTURE_SIZE` where smaller. */
-export const DRAPE_MAX_SIDE = 4096;
+/**
+ * Texels per side of a drape layer (decision 5 as amended for issue 363: an ultrawide screen at 2×
+ * needs more than 4096 across); lowered to `MAX_TEXTURE_SIZE` where smaller.
+ */
+export const DRAPE_MAX_SIDE = 8192;
 /** Side of the MSAA target a layer is rendered through, tile by tile. */
 export const DRAPE_TILE = 1024;
 /** Bytes per drape texel: RGBA8 with its mip chain. */
