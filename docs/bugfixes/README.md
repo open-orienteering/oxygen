@@ -92,6 +92,7 @@ Notes whose code no longer exists (mostly the raster tile pipeline, deleted in s
 | [Station outage resilience: what package 9 left out](station-outage-followups.md) | 2026-11-26 |
 | [A start at ZeroTime read as "no start", early starters vanished, and station clocks ran in UTC](zerotime-and-time-zone.md) | 2026-11-26 |
 | [ZeroTime and time zone follow-ups: review items left as they are](zerotime-followups.md) | 2026-11-26 |
+| [Autosent punches read with the wrong card number and time](transmit-record-layout.md) | 2026-12-21 |
 | [SI card protocol: SI8 punches read from the owner area, half-read cards filed, clock-skewed punches lost](si-card-protocol.md) | 2026-11-25 |
 | [SI card protocol: what package 6 left out](si-card-protocol-followups.md) | 2026-11-25 |
 | [Venue edits of event settings reverted every 5 minutes and never reached the cloud](settings-refresh-venue-edits.md) (follow-ups: [settings-refresh-followups.md](settings-refresh-followups.md)) | 2026-11-26 |

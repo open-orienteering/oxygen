@@ -1056,18 +1056,34 @@ export interface SITransmitPunch {
 }
 
 /**
- * Parse a transmit record (CMD 0xD3) from an online control.
+ * Parse a transmit record (CMD 0xD3) from an autosending station.
+ *
+ * Layout (13 data bytes, SI's "transmit record"):
+ *   CN1 CN0 | SI3 SI2 SI1 SI0 | TD | TH TL | TSS | MEM2 MEM1 MEM0
+ * The card number takes four bytes; SI3 is a series byte that is 0 for
+ * every card in use. TD bit 0 is the PM flag for the 12-hour time TH:TL.
+ * Verified against a BSM7 in Control mode with autosend, see
+ * docs/bugfixes/transmit-record-layout.md.
  */
 export function parseTransmitRecord(
   data: Uint8Array,
 ): SITransmitPunch | null {
-  if (data.length < 8) return null;
-  // Typical format: StationCode(2) + CardNumber(3) + TD(1) + TimeH(1) + TimeL(1)
+  if (data.length < 9) return null;
   const controlCode = (data[0] << 8) | data[1];
-  const cardNumber = (data[2] << 16) | (data[3] << 8) | data[4];
-  const time = parsePunchTime(data, 6);
-  if (cardNumber === 0 || time === null) return null;
+  const cardNumber = decodeTransmitCardNumber(data[3], data[4], data[5]);
+  const raw = (data[7] << 8) | data[8];
+  if (cardNumber === 0 || raw === NO_TIME) return null;
+  const time = (data[6] & 0x01) !== 0 ? raw + 43200 : raw;
   return { cardNumber, controlCode, time };
+}
+
+/** SI2..SI0 → card number. Below 500000 the bytes are an SI5 card: SI2 is
+ *  its series (2-4 printed as the 100000s digit, 0-1 not printed). */
+function decodeTransmitCardNumber(si2: number, si1: number, si0: number): number {
+  const full = (si2 << 16) | (si1 << 8) | si0;
+  if (full >= 500000) return full;
+  const low = (si1 << 8) | si0;
+  return si2 >= 2 ? si2 * 100000 + low : low;
 }
 
 // ─── Utility ───────────────────────────────────────────────
@@ -1112,10 +1128,14 @@ export const VALID_COMMANDS = new Set([
 
 // ─── Station Configuration ────────────────────────────────
 
-/** SYS_VAL memory offsets for station configuration */
+/**
+ * SYS_VAL memory offsets for station configuration. The full byte map, with
+ * where each entry comes from and which ones the sources disagree on, is in
+ * docs/si-protocol/station-sysval.md.
+ */
 export const SYSVAL = {
   SERIAL_NO: 0x00, // 4 bytes — station serial number
-  SRR_CFG: 0x04, // 1 byte — bit0: SRR enabled
+  SRR_CFG: 0x04, // 1 byte — serial port types; read here as bit0: SRR enabled, which is wrong
   FIRMWARE: 0x05, // 3 bytes — ASCII firmware version
   BUILD_DATE: 0x08, // 3 bytes — YYMMDD
   MODEL_ID: 0x0b, // 2 bytes — hardware model
@@ -1128,8 +1148,8 @@ export const SYSVAL = {
   PROGRAM: 0x70, // 1 byte — competition(0) or training(1)
   MODE: 0x71, // 1 byte — operating mode
   STATION_CODE: 0x72, // 1 byte — station code lower 8 bits
-  FEEDBACK: 0x73, // 1 byte — bits 6-7: station code high, bit0: optical, bit1: acoustic, bit2: flash
-  PROTO: 0x74, // 1 byte — bit0: extended, bit1: autosend, bit2: handshake, bit3: legacy, bit4: sprint4ms, bit5: card6_192
+  FEEDBACK: 0x73, // 1 byte — bits 6-7: station code high, bit0 (with bit1): optical, bit2: acoustic
+  PROTO: 0x74, // 1 byte — bit0: extended, bit1: autosend, bit2: handshake; bit3: sprint 4 ms, bit5: stop if backup full, bit4: password only (never write it)
   AUTO_OFF: 0x7e, // 2 bytes (big-endian) — auto power-off time in minutes
 } as const;
 
@@ -1493,8 +1513,8 @@ export function decodeStationCode(
  *   0x70:      PROGRAM config bank — ASCII '0' (competition) or '1' (training)
  *   0x71:      Operating mode (see STATION_MODE)
  *   0x72:      Station code lower 8 bits
- *   0x73:      Feedback — bit0: optical, bit1: acoustic, bit2: flash, bits 6-7: code high
- *   0x74:      Protocol — bit0: extended, bit1: autosend, bit2: handshake, bit3: legacy, bit4: sprint4ms
+ *   0x73:      Feedback — bit0 (with bit1): optical, bit2: acoustic, bits 6-7: code high
+ *   0x74:      Protocol — bit0: extended, bit1: autosend, bit2: handshake (others: see station-sysval.md)
  *   0x7e-0x7f: Auto power-off in minutes (big-endian uint16)
  */
 export function parseStationInfo(data: Uint8Array): StationInfo | null {
