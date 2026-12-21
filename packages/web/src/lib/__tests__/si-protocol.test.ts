@@ -1124,6 +1124,17 @@ describe("parseTransmitRecord", () => {
     expect(result).toEqual({ controlCode: 42, cardNumber: 2220164, time: 3600 });
   });
 
+  it("takes the PM flag from TD, not from the card number", () => {
+    expect(parseTransmitRecord(record(31, [0x7a, 0x31, 0x00], 0x06, 3600))!.time).toBe(3600);
+    expect(parseTransmitRecord(record(31, [0x7a, 0x30, 0x00], 0x07, 3600))!.time).toBe(46800);
+  });
+
+  it("needs the record up to the time", () => {
+    const full = record(31, [0x7a, 0x31, 0x00], 0x07, 3600);
+    expect(parseTransmitRecord(full.slice(0, 8))).toBeNull();
+    expect(parseTransmitRecord(full.slice(0, 9))!.cardNumber).toBe(8007936);
+  });
+
   it("decodes SI5 card numbers with their series digit", () => {
     // Series 3, number 12345 → card 312345
     expect(parseTransmitRecord(record(31, [0x03, 0x30, 0x39], 0x00, 60))!.cardNumber).toBe(312345);

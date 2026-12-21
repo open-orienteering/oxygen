@@ -15,9 +15,9 @@ Outside sources, used for facts only (no code copied): [sireader2.py](https://gi
 
 The Config+ rows were read from the program on 2026-12-21 for interoperability: facts only, no code.
 
-**Rule:** a setting marked Conflict is never written by the unit settings page. A setting known only from Config+ stays hidden until it has been checked on a real unit ([system/station-programming.md](../system/station-programming.md)). The exception is the feedback pair in `0x73`, which the page writes as Config+ does and which N-hw2 checks by ear.
+**Rule:** a setting marked Conflict is never written by the unit settings page. Two settings go against that on purpose and are written the way Config+ writes them: the feedback pair in `73`, and the second copy of the operating time in `7B-7D`. Both are checked on a unit in N-hw2 ([slice-n.md](../research/vector-map-pipeline/slices/slice-n.md)).
 
-**Firmware 700 and later uses another layout** (among others, a little-endian operating time). Nothing here applies to it, and Oxygen should refuse to write to such a unit.
+**Firmware 700 and later uses another layout** (among others, a little-endian operating time). Nothing here applies to it, nor to models other than BSx7, BSx8 and BSx9, and Oxygen should refuse to write to such a unit.
 
 ## Identity and state (read only)
 
@@ -30,13 +30,13 @@ The Config+ rows were read from the program on 2026-12-21 for interoperability: 
 | `0B-0C` | Model id (`MODEL_ID_NAMES`) | Oxygen |
 | `0D` | Backup memory, KB | Oxygen |
 | `15-17` | Battery date, YY MM DD | Agreed, fits the capture |
-| `18-1B` | Battery capacity, big-endian, / 3600 mAh | Config+; the capture gives exactly 1000 mAh. The outside sources use `19-1A` × 16/225, the same value. `parseStationInfo` still returns the raw `19-1A` (row N2) |
+| `18-1B` | Battery capacity, big-endian, / 3600 mAh | Config+; the capture gives exactly 1000 mAh. sireader2 and sportident-web use `19-1A` × 16/225, which gives 999.96; sportident.js reads it raw. `parseStationInfo` still returns the raw `19-1A` (row N2) |
 | `1C-1D`, `21-22` | Backup pointer, high and low half | Oxygen |
 | `34-37` | Battery used, big-endian, / 3600 mAh; unknown when `34` is `FF`. Used percent = used / capacity | Config+, sportident.js. sireader2 reads `35-37` |
-| `3D` | Backup overflowed when not `00` | Agreed |
+| `3D` | Backup overflowed when not `00` | Agreed. Before an erase Config+ resets it to `00` and `21-22` to `0100`; Oxygen sends only the erase |
 | `50-51` | Battery voltage, × 5/65536 V. `9999` (3.00 V) just after a wake-up is a placeholder | Oxygen |
 | `64-6B` | Bitmap of the modes the unit allows: mode *m* has bit `7 - (m mod 8)` of byte `64 + m/8`. SIAC test (`11`) is not listed even where it is allowed | Config+; the captured BSM8 lists 1-5, 7, `0A`, `12`-`14` |
-| `75-7A` | Date and time. Config+ stamps it on every Apply as the last configuration change; the other sources call it the wake-up time | **Conflict** on the meaning |
+| `75-7A` | Date and time. Config+ stamps it on every Apply as the last configuration change, and sportident.js calls it the last write; sireader2 and sportident-web call it the wake-up time | **Conflict** on the meaning |
 
 ## Settings
 
@@ -44,11 +44,11 @@ The Config+ rows were read from the program on 2026-12-21 for interoperability: 
 | --- | --- | --- | --- |
 | `33` | SI-Card6 with 192 punches | `FF` on, `C1` off; always `FF` in Clear mode | Config+; the capture has `FF`. The outside sources also list `08` and `00` |
 | `34` | SRR dongle channel, on the dongle only | `00` red, `01` blue | sireader2; on other units the byte belongs to the battery state |
-| `70` | Program | `30` competition | Oxygen and Config+ always write `30`, the SIAC functions included. sportident-web saw `38` on four stations set with an unnamed Config+ version; that bit is unknown |
+| `70` | Program | always `30` | Oxygen and Config+ always write `30`, the SIAC functions included. Oxygen's name for it is "competition"; sireader2 and sportident.js read bit 5 as training. sportident-web saw `38` on four stations set with an unnamed Config+ version; that bit is unknown |
 | `71` | Operating mode | see below | |
 | `72` | Control code, low 8 bits | | Oxygen |
 | `73` | Optical feedback; bits 6-7 are control code bits 8-9 | bit 0, with bit 1 set to the same value | Oxygen (code bits), Config+ (bit 0 with bit 1) |
-| `73` | Acoustic feedback | bit 2 | Config+ and all three outside sources. Oxygen's code treats bit 1 as the beep, which is **wrong**. Config+ always sets bits 4 and 5 and clears bit 3 |
+| `73` | Acoustic feedback | bit 2 | Config+ and all three outside sources. Oxygen's reader setup treats bit 1 as the beep, which disagrees; checked by ear in N-hw2. Config+ always sets bits 4 and 5 and clears bit 3 |
 | `74` | Protocol bit 0: extended protocol (off = Config+'s "Legacy protocol") | | Oxygen |
 | `74` | Bit 1: auto send | | Oxygen |
 | `74` | Bit 2: handshake (card readout) | set only in Readout with auto send off | Oxygen, Config+ |
@@ -57,7 +57,7 @@ The Config+ rows were read from the program on 2026-12-21 for interoperability: 
 | `74` | Bit 5: stop if backup is full | Readout (and Printout on BS7-P) | Config+, sportident.js |
 | `74` | Bit 7: read out the card after a punch | Config+ never sets it | Agreed |
 | `7E-7F` | Operating time, minutes, big-endian, 2 to 5759 | | Oxygen, Config+ |
-| `7B-7D` | The same time again: `7B` counts 12-hour halves, `7C-7D` the remaining seconds, big-endian; the total is the operating time plus 2 s | Write it together with `7E-7F` | Config+; the captured `00 0E12` stands beside 60 min. `programControl` leaves it stale (row N8) |
+| `7B-7D` | The same time again: `7B` counts 12-hour halves, `7C-7D` the remaining seconds, big-endian; the total is the operating time plus 2 s | Write it together with `7E-7F` | **Conflict** on the meaning: Config+ writes it from the operating time, the outside sources call it a sleep time in the same encoding. The captured `00 0E12` (3602 s) stands beside 60 min. `programControl` leaves it stale (row N8) |
 
 Control codes: the code fields hold 1–1023. Config+ allows 1–511.
 
@@ -80,7 +80,7 @@ In a beacon mode, bits 5-7 choose what the SIAC sends by radio. These values are
 | Bits 5-7 | Radio |
 | --- | --- |
 | `20` | No radio |
-| `60` | Last record (Config+'s default) |
+| `60` | Last record (Oxygen's default) |
 | `A0` | All records |
 | `E0` | Unsent records |
 
@@ -92,7 +92,7 @@ So Beacon Control with "last record" is `72`. Code that compares modes must mask
 | --- | --- | --- |
 | `86` + `00` / `FF` / `01` | Store the present settings in the unit as its default / restore them / clear the store. The data byte must never be free input: `42` clears the mass start time of a printout station | Config+ |
 | `82` + SYS_VAL, `8F`, clock, `F5` | Config+'s factory reset. It overwrites the calibration values in `40-4F` and the battery capacity, and `8F` is also how it boots new firmware. **Never send it** | Config+ |
-| Set time | The weekday bits run from Sunday 0 to Saturday 6. Oxygen sends 7 on a Sunday (row N7) | Config+ |
+| Set time | The weekday bits run from Sunday 0 to Saturday 6. Oxygen sends 7 on a Sunday (row N7) | Config+. The capture's `75-7A` is Sunday 2026-05-24, with weekday bits 0 |
 
 ## Not known
 

@@ -1060,8 +1060,8 @@ export interface SITransmitPunch {
  *
  * Layout (13 data bytes, SI's "transmit record"):
  *   CN1 CN0 | SI3 SI2 SI1 SI0 | TD | TH TL | TSS | MEM2 MEM1 MEM0
- * The card number takes four bytes; SI3 is a series byte that is 0 for
- * every card in use. TD bit 0 is the PM flag for the 12-hour time TH:TL.
+ * The card number takes four bytes; SI3 is a series byte, not part
+ * of the number. TD bit 0 is the PM flag for the 12-hour time TH:TL.
  * Verified against a BSM7 in Control mode with autosend, see
  * docs/bugfixes/transmit-record-layout.md.
  */
@@ -1141,11 +1141,11 @@ export const SYSVAL = {
   MODEL_ID: 0x0b, // 2 bytes — hardware model
   MEM_SIZE: 0x0d, // 1 byte — backup memory size in KB
   BAT_DATE: 0x15, // 3 bytes — battery installation date YYMMDD
-  BAT_CAP: 0x19, // 2 bytes — initial battery capacity in mAh
+  BAT_CAP: 0x19, // 2 bytes — battery capacity, raw (see station-sysval.md)
   BACKUP_PTR_HI: 0x1c, // 2 bytes — backup pointer high
   BACKUP_PTR_LO: 0x21, // 2 bytes — backup pointer low
   BAT_VOLT: 0x50, // 2 bytes — V = raw * 5 / 65536
-  PROGRAM: 0x70, // 1 byte — competition(0) or training(1)
+  PROGRAM: 0x70, // 1 byte — always 0x30
   MODE: 0x71, // 1 byte — operating mode
   STATION_CODE: 0x72, // 1 byte — station code lower 8 bits
   FEEDBACK: 0x73, // 1 byte — bits 6-7: station code high, bit0 (with bit1): optical, bit2: acoustic

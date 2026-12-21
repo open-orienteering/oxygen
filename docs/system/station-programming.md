@@ -35,7 +35,7 @@ Remote reads wake the unit for up to 30 s, with progress and Cancel. sportident-
 
 ### Apply
 
-1. Read the unit again. Stop if the firmware is 700 or later (another byte layout), if the serial number or the target differs from the one the draft was read from, or if a byte the draft changes has changed meanwhile.
+1. Read the unit again. Stop if the model is not a known BSx7, BSx8 or BSx9 or the firmware is not three digits below 700 (another byte layout), if the serial number or the target differs from the one the draft was read from, or if a byte the draft changes has changed meanwhile.
 2. In remote mode, stop if the answering serial is the reader's own.
 3. The review line lists each change as *old → new* and what happens to the backup. An extra tick is needed when records would be erased, or when the station on the cable leaves Readout mode.
 4. Write only the byte ranges that change. Check each reply's echoed offset; a NAK or a missing reply stops the run.
@@ -47,11 +47,9 @@ Remote reads wake the unit for up to 30 s, with progress and Cancel. sportident-
 
 `0x00`–`0x0F` (identity, serial ports), `0x10`–`0x6F` except `0x33`, `0x70`, `0x75`–`0x7A`, and in `0x74` bit 4 (password only) and extended protocol off (Oxygen could not talk to the unit afterwards). The page does not use the bulk write of `programControl`, which also writes back battery and backup-pointer bytes from an earlier read.
 
-### Settings not confirmed
+### Settings that come later
 
-The operating time is stored twice, so a change writes both `0x7B`–`0x7D` and `0x7E`–`0x7F`.
-
-A setting whose byte is marked Conflict, or that is known only from Config+, is **not shown** until it has been checked on a unit: Sprint 4 ms, Stop if backup is full, SI-Card6 with 192 punches, the SIAC functions, Printout.
+Sprint 4 ms, Stop if backup is full, SI-Card6 with 192 punches, the SIAC functions and Printout come in row N7, after the write check. Their bytes are what Config+ 2.12.0 writes. The operating time is stored twice, so a change writes both `0x7B`–`0x7D` and `0x7E`–`0x7F`.
 
 ### Left out
 
@@ -68,4 +66,4 @@ A setting whose byte is marked Conflict, or that is known only from Config+, is 
 
 ## Pending
 
-The page is slice N; rows, order and the two checks on real units are in [slice-n.md](../research/vector-map-pipeline/slices/slice-n.md).
+The page is slice N; rows, order and the check on real units are in [slice-n.md](../research/vector-map-pipeline/slices/slice-n.md).

@@ -166,19 +166,19 @@ A `maps.pdf` a club printer can take: images capped by their resolution on paper
 
 ## Slice N — SPORTident unit settings (user 2026-12-21)
 
-A page that reads and programs any SPORTident unit, direct or remote, like Config+. Outside the map pipeline; no row touches `packages/api`. Spec home: [system/station-programming.md](../../system/station-programming.md). Rows, areas and the steps of the two unit checks: [slices/slice-n.md](slices/slice-n.md).
+A page that reads and programs any SPORTident unit, direct or remote, like Config+. Outside the map pipeline; no row touches `packages/api`. Spec home: [system/station-programming.md](../../system/station-programming.md). Rows, areas and the steps of the unit check: [slices/slice-n.md](slices/slice-n.md).
 
 | Id | Sub-slice | Status |
 |----|-----------|--------|
 | N1 | Autosent-punch fix, byte map, design | review |
+| N10 | Waking a unit while programming (NAK, retries) | open |
 | N2 | Station codec, pure, and three protocol fixes | blocked: N1 |
 | N3 | The page, read only | blocked: N2 |
-| N-hw1 | The user's byte-map session with Config+ | manual (after N3) |
 | N4 | Reader transport made safe for writes | blocked: N3 |
 | N5 | Configure and Apply, confirmed settings | blocked: N4 |
 | N-hw2 | The user's write check on real units | manual (after N5) |
 | N6 | Backup and actions | blocked: N5 |
-| N7 | Settings that waited for a check | blocked: N5, N-hw1, N-hw2 |
+| N7 | Settings that waited for a check | blocked: N5, N-hw2 |
 | N8 | Controls-page programming: safety checks | blocked: N4, N-hw2 |
 | N9 | Presets and live punches | blocked: N5 |
 

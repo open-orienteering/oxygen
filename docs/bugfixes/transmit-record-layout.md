@@ -17,7 +17,7 @@ CN1 CN0 | SI3 SI2 SI1 SI0 | TD | TH TL | TSS | MEM2 MEM1 MEM0
 ```
 
 So the parser took `SI3 SI2 SI1` as the card number, which divides the number
-by 256. It read `SI0 TD` as the time and looked for the PM flag in `SI1`. Its
+by 256. It read `TD TH` as the time and looked for the PM flag in `SI1`. Its
 only test used a made-up fixture in the same wrong layout, so the test
 passed. Working the printed values back gives `SI3..SI1 = 00 7A 2D`,
 `TD = 0x07` (Wednesday, PM) and `TH = 0x67`, which is 19:19 and matches the
