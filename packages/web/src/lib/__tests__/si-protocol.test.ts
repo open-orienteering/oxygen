@@ -1102,22 +1102,48 @@ describe("parseSI8CardData", () => {
 // ─── Transmit Record Parsing ───────────────────────────────
 
 describe("parseTransmitRecord", () => {
-  it("parses a transmit record", () => {
-    // Station 42 (0x002A), card 2220164 (0x21E084), time bytes
-    const data = new Uint8Array([
-      0x00, 0x2a, // station/control
-      0x21, 0xe0, 0x84, // card number
-      0x00, // TD byte
-      0x00, 0x3c, // time = 60s
+  /** CN1 CN0 | SI3 SI2 SI1 SI0 | TD | TH TL | TSS | MEM2 MEM1 MEM0 */
+  const record = (code: number, card: [number, number, number], td: number, secs12h: number) =>
+    new Uint8Array([
+      (code >> 8) & 0xff, code & 0xff,
+      0x00, ...card,
+      td,
+      (secs12h >> 8) & 0xff, secs12h & 0xff,
+      0x80, // TSS
+      0x00, 0x01, 0x20, // backup memory address
     ]);
-    const result = parseTransmitRecord(data);
-    expect(result).not.toBeNull();
-    expect(result!.cardNumber).toBe(2220164);
-    expect(result!.controlCode).toBe(42);
-    expect(result!.time).toBe(60);
+
+  it("reads a four-byte card number and the time after the TD byte", () => {
+    // Control 31, SIAC 8007936 (0x7A3100), Wednesday PM (TD 0x07), 07:19:28 → 19:19:28
+    const result = parseTransmitRecord(record(31, [0x7a, 0x31, 0x00], 0x07, 26368));
+    expect(result).toEqual({ controlCode: 31, cardNumber: 8007936, time: 69568 });
   });
 
-  it("returns null for too-short data", () => {
+  it("keeps AM times as they are", () => {
+    const result = parseTransmitRecord(record(42, [0x21, 0xe0, 0x84], 0x06, 3600));
+    expect(result).toEqual({ controlCode: 42, cardNumber: 2220164, time: 3600 });
+  });
+
+  it("takes the PM flag from TD, not from the card number", () => {
+    expect(parseTransmitRecord(record(31, [0x7a, 0x31, 0x00], 0x06, 3600))!.time).toBe(3600);
+    expect(parseTransmitRecord(record(31, [0x7a, 0x30, 0x00], 0x07, 3600))!.time).toBe(46800);
+  });
+
+  it("needs the record up to the time", () => {
+    const full = record(31, [0x7a, 0x31, 0x00], 0x07, 3600);
+    expect(parseTransmitRecord(full.slice(0, 8))).toBeNull();
+    expect(parseTransmitRecord(full.slice(0, 9))!.cardNumber).toBe(8007936);
+  });
+
+  it("decodes SI5 card numbers with their series digit", () => {
+    // Series 3, number 12345 → card 312345
+    expect(parseTransmitRecord(record(31, [0x03, 0x30, 0x39], 0x00, 60))!.cardNumber).toBe(312345);
+    // Series 1 is not printed on the card
+    expect(parseTransmitRecord(record(31, [0x01, 0x30, 0x39], 0x00, 60))!.cardNumber).toBe(12345);
+  });
+
+  it("returns null for a missing time or too-short data", () => {
+    expect(parseTransmitRecord(record(31, [0x7a, 0x31, 0x00], 0x00, 0xeeee))).toBeNull();
     expect(parseTransmitRecord(new Uint8Array([0x00, 0x2a]))).toBeNull();
   });
 });

@@ -29,14 +29,14 @@ Older course notes that share the prefix: [course-maps.md](course-maps.md), [cou
 | Folder | What goes there |
 | --- | --- |
 | [guide/](guide/) | What each area of Oxygen does, in full: the detail behind the [feature tour](features.md) |
-| [system/](system/) | Feature and subsystem design: authentication, offline and lease, readout, club library, imports and exports, mobile layout, the Android app |
+| [system/](system/) | Feature and subsystem design: authentication, offline and lease, readout, club library, imports and exports, mobile layout, the Android app, [programming SI units](system/station-programming.md) |
 | [ops/](ops/) | Operator guides: Cloud Run deploy, venue box, demo, printers, backup and restore |
 | [releases/](releases/) | Release policy, image tags, and one runbook per release |
 | [dev/](dev/) | Test infrastructure and tooling: E2E sharding, Eventor stub, fixtures, lint policy, [route cost model calibration](dev/route-calibration.md) |
 | [bugfixes/](bugfixes/) | One note per fixed bug, indexed by area in [bugfixes/README.md](bugfixes/README.md) |
 | [migrations/](migrations/) | Data and dependency migrations (MeOS drop, vector pipeline, the layout model, dependency sweeps) |
 | [history/](history/) | Superseded notes and finished plans, kept for the record |
-| [si-protocol/](si-protocol/) | SPORTident protocol notes and captures: [card memory layouts](si-protocol/card-layouts.md), [readout-station backup format](si-protocol/readout-backup-format.md), [Reader BT](si-protocol/reader-bt.md) |
+| [si-protocol/](si-protocol/) | SPORTident protocol notes and captures: [card memory layouts](si-protocol/card-layouts.md), [station settings](si-protocol/station-sysval.md), [readout-station backup format](si-protocol/readout-backup-format.md), [Reader BT](si-protocol/reader-bt.md) |
 | [research/vector-map-pipeline/](research/vector-map-pipeline/) | Frozen research record, decision logs, and the [work queue](research/vector-map-pipeline/SLICES.md) |
 | [screenshots/](screenshots/) | Feature screenshots and how they are made, including private club-map shots ([screenshots/README.md](screenshots/README.md)); the demo fixtures are in `fixtures/showcase/` at the repository root |
 
