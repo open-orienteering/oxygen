@@ -1606,9 +1606,9 @@ describe("parseDayOfWeek", () => {
     expect(parseDayOfWeek(0xc4)).toBe(2);
   });
 
-  it("returns null for zero DOW", () => {
-    expect(parseDayOfWeek(0x00)).toBeNull();
-    expect(parseDayOfWeek(0x01)).toBeNull(); // only PM set, DOW=0
+  it("reads 0 as Sunday, as stations write it", () => {
+    expect(parseDayOfWeek(0x00)).toBe(7);
+    expect(parseDayOfWeek(0x01)).toBe(7); // only PM set
   });
 });
 

@@ -176,7 +176,7 @@ A unit's backup is read whole or says why not, failed punches are shown, and eve
 | R5 | Card type from the station's message; SI11, ComCard; small parser fixes | in review |
 | R6 | SI-Card6, live and in a readout backup | blocked: R5 (live), R3 (backup) |
 | R7 | SIAC voltage measured at readout; low-battery rule | blocked: R5 |
-| R8 | Sunday is weekday 0 | blocked: R5 |
+| R8 | Sunday is weekday 0 | in review |
 | R9 | tCard | blocked: R5 |
 | R-hw | Hardware checks | manual |
 
