@@ -586,6 +586,26 @@ export function isJpeg(bytes: Uint8Array): boolean {
 const PNG_SIGNATURE = [0x89, 0x50, 0x4e, 0x47, 0x0d, 0x0a, 0x1a, 0x0a];
 
 /**
+ * Whether a PNG can carry transparency, from its header alone (M4, flatten transparency): colour type 4 or 6
+ * (grey or RGB with alpha), or a `tRNS` chunk before the image data. Errs towards yes: an alpha channel that is
+ * opaque everywhere counts. Not a PNG: false.
+ */
+export function pngHasAlpha(png: Uint8Array): boolean {
+  if (png.length < 33 || PNG_SIGNATURE.some((v, i) => png[i] !== v)) return false;
+  const view = new DataView(png.buffer, png.byteOffset, png.byteLength);
+  let at = 8;
+  while (at + 8 <= png.length) {
+    const len = view.getUint32(at);
+    const type = String.fromCharCode(png[at + 4], png[at + 5], png[at + 6], png[at + 7]);
+    if (type === "IHDR" && (png[at + 17] === 4 || png[at + 17] === 6)) return true;
+    if (type === "tRNS") return true;
+    if (type === "IDAT" || type === "IEND") return false;
+    at += 12 + len;
+  }
+  return false;
+}
+
+/**
  * An 8-bit, non-interlaced greyscale PNG's size and its IDAT data joined (a zlib stream of
  * filtered rows, which a PDF reads with `/FlateDecode` and `/Predictor 15`). Anything else throws.
  */

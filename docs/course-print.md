@@ -51,6 +51,7 @@ with `main` — with `exports` present Node ignores `main`.
 | `print/prepared-document.ts` | `prepareDocument` (decode, apply the event's patch, bridge, cut features; the per-thread cache of the last two hash + patch-version keys, §8.2), `PrintPatch`, `livePrintPatch`, `preparedDocumentKey` (G14), `objectsNear`, `WINDOW_OBJECT_MARGIN_MM` (G13) |
 | `print/course-pages.ts` | `renderCoursePages` (many sheets → one PDF, §4.5), `pageInputFor`, `documentPaperFrame`, `svgRasterBox` (§6.3), `PrintFonts` / `printFontsFromFaces`, `PrintSheet`, `PrintGraphic` (G13) |
 | `print/print-job.ts` | `PrintJob`, `PRINT_JOB_VERSION`, `renderPrintJob(job, host)` — a job composed on any host (§8.5, G15) |
+| `print/flatten-transparency.ts` | `flattenReason`, `flattenPixels`, `writeFlatPage` — which pages an export with `flatten=1` rasterises, at what size, and the flat page (§6.3 "Flatten transparency", M4); the raster itself comes from the host's `rasterisePage` |
 | `print/__tests__/print-job-fixture.ts` | the fixture job every byte-identity test composes (§8.6, G16); test-only, not exported |
 | `print/__fixtures__/pages.ts` | the page scenes (§7.5) |
 | `print/__fixtures__/description-sheets.ts` | description-sheet blocks and the `descriptions-a4` scene (§6.4, §7.5) |
@@ -201,6 +202,9 @@ equal bytes:
 - No other source of variation: resource names in first-use order,
   subset tags from the glyph set, Flate (fflate) and the object order are
   deterministic; the font programs copy the source file's `head` dates.
+  Images the server prepares (M2, M3) and pages it flattens (M4, §6.3)
+  are equal for equal input on one libvips and poppler build only; such
+  pages are compared as rasters across builds.
 
 ### 3.3 Tests
 
@@ -814,6 +818,64 @@ carry). Otherwise, and always under Original, the lossless PNG as in M2.
   hiding check and before anything is embedded, so a refused one fails a
   hiding graphic's print (CRS-010) and leaves no object in the file.
 
+**Flatten transparency (M4, user 2026-12-15 answers 5, 7, 11 and
+2026-12-16 answer 6).** An export option, `flatten=1` on `maps.pdf` and
+`print-job` (off by default, per export, never stored; §8), for printers
+that stall on transparency. The code calls it "flatten transparency"
+(`print/flatten-transparency.ts`, `api/course-maps/flatten-transparency.ts`):
+"flatten" alone is K4's flat layout.
+- **Which pages** (`flattenReason`): a page with an image pass that has
+  bytes and covers more than a quarter of the paper (`FLATTEN_LARGE_SHARE`;
+  its quad's area, a map-layer image × `scaleRatio²` and at most the
+  frame's area), when that image is transparent itself — opacity, a blend,
+  or an alpha of its own (a JPEG with an alpha, a PNG of colour type 4 or 6
+  or with `tRNS`, any SVG raster; M4 card 3) — or any pass with opacity or
+  a blend, or an image with an alpha of its own, is drawn after it (map
+  layer, then page layer). There is no
+  overlap test: conservative, and the option is asked for. Every other
+  page of the export keeps its bytes, and an export where no page
+  qualifies is the unflagged file.
+- **The flat page** (`renderCoursePages`): the composed page is written
+  alone in `rgb` to a deterministic writer (the screen's colours, black
+  `#000000`, never poppler's CMYK conversion), rasterised by the host's
+  `rasterisePage` at the quality's density (`svgRasterDpi`: Draft 300,
+  High and Original 600 dpi; `round(mm / 25.4 × dpi)` per side, the dpi
+  lowered to stay under `FLATTEN_MAX_PIXELS` = 70 MP, about A3 at 600 dpi,
+  with a `FLATTEN_DPI` warning), and written as a page of the paper's size
+  holding one `/DCTDecode /DeviceRGB` image over the whole page
+  (`writeFlatPage`): no `/SMask`, `/ExtGState`, `/Group` or fonts. It keeps
+  its TrimBox (= MediaBox), page label, outline item and `/Measure /GEO`;
+  copies share it (§4.5). In a `cmyk` export it is DeviceRGB (answer 7) and
+  has no selectable text. Its bytes are equal for equal input on one
+  poppler and libvips build only (§3.2); across builds it is compared as
+  a raster (answer 11). A side is also kept within cairo's 32 767 px
+  (`FLATTEN_MAX_SIDE`), for a long narrow custom paper.
+- **The rasteriser** (answer 6: server only; the venue box runs the
+  server's code, §8.7): `rasterisePageWithPoppler` runs poppler's
+  `pdftocairo` in a child process of the print worker on a temporary file
+  under `os.tmpdir()`, to an uncompressed TIFF (PNG output costs eight
+  times the time; TIFF cannot go to stdout), and sharp encodes it at
+  `PRINT_JPEG_QUALITY`'s settings: High 90 with 4:4:4, Draft 82 with 4:2:0,
+  Original as High (M4 card 2). The child runs under coreutils `timeout`
+  with a minimal environment (no database URL or secrets): past
+  `FLATTEN_PAGE_TIMEOUT_MS` (120 s) it is stopped, and the hard limit holds
+  even when the print worker that started it was terminated; a directory an
+  earlier run left is removed by the next one. A child that crashes or is
+  killed (the OOM killer) fails the page; the message never carries the
+  temporary path.
+- **A page that cannot be flattened fails the export** (`PrintFlattenError`,
+  a 400 `<label>: the page could not be flattened: <reason>`): poppler
+  missing, failing, timing out, or a raster of the wrong size. It is never
+  printed in vector instead, which is the file the printer stalls on.
+- **Measured** (M4 step 1, 4 cores, poppler 24.02; `/mnt` notes of the
+  slice thread): an A4 page at 600 dpi rasterises in about 1 s and
+  encodes in 0.5 s; an A3 page at 600 dpi peaks at 283 MB in the child;
+  the painted A4 artwork page is 4.2 MB flattened at High and 0.56 MB at
+  Draft. Flattening fixes stalls, not size: that page is 1.4 MB unflattened
+  at High after M3. A flattened page rasterises within 16 levels of the
+  vector page on 98.1 % of its pixels, the rest at line edges and none
+  over 32 levels (`print-flatten-transparency.test.ts`, answer 11).
+
 ### 6.4 Description sheets
 
 Control descriptions printed on their own, many to a sheet, to cut apart
@@ -998,7 +1060,7 @@ D); the PDF golden tier compares the `rgb` page rasterised by
 
 `GET /api/maps/:nameId/maps.pdf` (`docs/course-maps.md` API: query
 `maps` / `courses` / `classes` / `allControls` / `setter` / `variants` /
-`allVariations`, `copies` / `spare`, `quality` (M2, §6.3); `courses.view`; 200 composed pages
+`allVariations`, `copies` / `spare`, `quality` (M2, §6.3), `flatten` (`0` or `1`, M4, §6.3 "Flatten transparency"); `courses.view`; 200 composed pages
 and 5 000 pages with copies at most; pages ordered by course,
 `sort_order`, `seq`, then variant key) prints every event through the
 composer (`packages/api/src/course-maps/routes.ts`) since E3, the flip
@@ -1064,7 +1126,10 @@ re-import (the review's colour decisions).
    `deterministic`: real dates (§3.2). The worker's output is
    byte-identical to the in-process call's for the same inputs (tested
    with `deterministic: true`); `renderCoursePages` itself stays in
-   process for the tests.
+   process for the tests. With `flatten` (M4, §6.3) the worker spawns
+   `pdftocairo` per qualifying page in a child process, under the same
+   `printGate` slot and render permit, each child with its own 120 s
+   timeout inside `PRINT_WORKER_TIMEOUT_MS`.
    - **Messages.** Everything that crosses is structured-cloneable: the
      sheets, the graphics as `[id, { mime, data, alpha? }]`, the writer options.
      Host → worker `print` (with the patch, or null — a patch is
@@ -1177,6 +1242,7 @@ the user when every event moved to the composer (v0.6.0).
 | `size-aware-cuts` | automatic circle and leg cuts from the pinned document with clearance = feature radius + line width / 2 + 0.25 mm | user, 2026-10-24 (C5 question) |
 | `rotated-overprint` | on a rotated window, image and text course objects (map-anchored layout objects until F12) and control numbers turn with the map (legacy drew the overprint upright in page space) | C2, §7.4 |
 | `image-rgb` | images stay DeviceRGB in `cmyk` (CMYK images are the profiles row) | C2, §7.4 |
+| `flatten-rgb` | with `flatten=1`, a page with transparency over a large image is one DeviceRGB JPEG of the whole page, rasterised from the page written in `rgb`, with no fonts, text or vector edges (§6.3 "Flatten transparency") | user, 2026-12-15 (slice M answers 5, 7) |
 | `library-symbols`, `stack-order` | the base map as the GL viewer draws it: matched symbols drawn by the library, every `map-rendering.md` §6.4 code, and the document's own colour order — where a map draws an area colour above lower purple (`COLOUR_AREA_ABOVE_LOWER_PURPLE`) or a 100 % line colour under it, legs follow that order (until `ocad-16`, C14, the inserted lower purple also went under every area on `e2e/test.ocd` and the club maps) | 2026-10-23 slice C split; C6 |
 
 Geometry is not on the list: paper size, frame, window, scale, rotation
@@ -1229,7 +1295,7 @@ interface PrintJob {
 |---|---|---|
 | anonymous / signed in without `courses.view` | 401 / 403 | `{ error }` (`assertRestAccess`, as `maps.pdf`) |
 | unknown or removed event | 404 | `{ error: "Unknown event" }` (`assertRestAccess`, before the capability) |
-| a bad selection, a cap (200 composed pages; 5 000 with copies; `spare` ≤ 500), no pin ("No base map uploaded"), a `quality` not one of the three (`quality must be draft, high or original`, M2) | 400 | `{ error }` — `maps.pdf`'s message, word for word |
+| a bad selection, a cap (200 composed pages; 5 000 with copies; `spare` ≤ 500), no pin ("No base map uploaded"), a `quality` not one of the three (`quality must be draft, high or original`, M2), a `flatten` other than `0` or `1` (`flatten must be 0 or 1`, M4) | 400 | `{ error }` — `maps.pdf`'s message, word for word |
 | otherwise | 200 | the job; `Content-Type: application/json`, `Cache-Control: no-store` |
 
 - **The patch inline** (G14; decided overnight on the user's standing
@@ -1288,6 +1354,13 @@ interface PrintJob {
   Original as in 12. A host at 12 would embed the lossless PNG and miss
   `maps.pdf`'s bytes, so it refuses 13 and a job stored at 12 is
   `notStored`.
+- **Version 14** (M4): the job may carry `flatten: true` (only when the
+  query says `flatten=1`, so an unflagged job is 13's). A host at 13
+  would print the transparent pages in vector without a word, so it
+  refuses 14 and a job stored at 13 is `notStored`. `renderPrintJob`
+  refuses a flatten job when the host has no `rasterisePage` (`This host
+  cannot flatten transparency; the server prints this export`); the
+  server's binding is poppler, a browser has none (answer 6).
 - **Fonts are not in the job**: the host supplies the three bundled
   faces (`packages/shared/fonts/`) in the order regular, narrow, bold —
   `render/fonts.ts`'s `FACES`, the order `bundledPrintFonts` and
@@ -1401,14 +1474,19 @@ Export ▾ reaches it through `downloadExport`, which recognises a
 `maps.pdf` URL) → `printMapsPdf` (`print/client.ts`, a dynamic import, so
 it loads on the first export):
 
+0. A query with `flatten=1` (M4, answer 6) → `maps.pdf`; no job is asked
+   and no worker starts. Offline (`navigator.onLine` false) it is
+   `OfflinePrintError("needsServer")`: flattening needs the server or the
+   venue box (M4 card 1).
 1. `deviceLimit` is 0 → `maps.pdf`; no job is asked.
 2. `GET /api/maps/:nameId/print-job<query>` through `venueAwareFetch`. A
    non-2xx is the export's error — its body is `maps.pdf`'s message, word
    for word (§8.5) — and no second request is made.
 3. A 2xx body that is not a job (a proxy's login page, a cut body), a
    `version` other than the client's (`DEVICE_PRINT_JOB_VERSION`, kept
-   equal to `PRINT_JOB_VERSION` by `client.test.ts`), or `printCost(job)`
-   above the limit → `maps.pdf`.
+   equal to `PRINT_JOB_VERSION` by `client.test.ts`), a job carrying
+   `flatten` (the query's backstop), or `printCost(job)` above the limit →
+   `maps.pdf`.
 4. The print worker composes the job; the PDF is saved under
    `job.filename` (`maps.pdf`'s `Content-Disposition` name).
 5. Any failure after the job arrived — the worker does not start or dies,
@@ -1497,7 +1575,7 @@ downloads from the server already differ (§3.2).
 - *Patch* (G14): the job's own `document.patch` (§8.5), applied by the
   same `prepareDocument` the server's worker runs, so an event's
   corrections print the same on the device; the client composes job
-  version 13 (`DEVICE_PRINT_JOB_VERSION`; M3 raised it to 13, since a version-12 store holds no prepared JPEGs or alphas; M2 raised it to 12, since a version-11 store holds PNGs as stored only; J5 raised it to 3, since a
+  version 14 (`DEVICE_PRINT_JOB_VERSION`; M4 raised it to 14, since a version-13 host would print a flatten job unflattened; M3 raised it to 13, since a version-12 store holds no prepared JPEGs or alphas; M2 raised it to 12, since a version-11 store holds PNGs as stored only; J5 raised it to 3, since a
   device built before image passes would print graphics without their
   rotation, opacity or place under upper purple; J13 to 4, since a device
   built before it would print a translucent corridor band as the opaque
@@ -1672,7 +1750,8 @@ IndexedDB copy (07 §9.1).
   (`notStored`), a job above the limit (`tooLarge`: export per course)
   or any failure (`failed`) is an `OfflinePrintError` — no `maps.pdf`
   request is made, the network has just failed. `deviceLimit` 0 with
-  the network gone is `unsupported`.
+  the network gone is `unsupported`. A stored job carrying `flatten`
+  (none is stored; the device checks) is `needsServer` (M4).
 - **2c.** Online, for an event that has a manifest, the job and every
   `print.png` an export fetches are written through, so the store follows
   the event between runs; the manifest's time is unchanged.
@@ -1760,7 +1839,9 @@ cloud's ids), and none of them calls the cloud or writes. With equal
 writer options (`deterministic`) the box's `maps.pdf` and description
 sheets are byte-equal to the cloud's, its `print-job` equal and every
 `print.png` equal (`venue-print.test.ts`); the event's local id on the box
-differs and appears in none of them. That holds for a map with its own
+differs and appears in none of them. A flattened page (M4, §6.3) is equal
+only when the box's image carries the cloud's poppler and libvips (the
+same image release). That holds for a map with its own
 layout as well (K4b): the row arrives flat with its `layout`, and a club
 graphic only that layout draws is among the graphics that travel. And
 for shared page objects (K5b): the `page_objects` rows arrive verbatim
@@ -1823,6 +1904,7 @@ back to the box's `maps.pdf`.
 | `packages/web/src/print/__tests__/worker.test.ts` (G16, G14) | §8.6 (G14): the web print worker |
 | `packages/web/src/print/__tests__/client.test.ts`, `capability.test.ts`, `imports.test.ts` (G16) | §8.6 (G16): the device path, capability and imports |
 | `shared/src/print/__tests__/write-page.test.ts` "M3", `print-job.test.ts` "M3"; `api/src/__tests__/course-map-graphics.test.ts` "printImage / printAlpha", `print-device.test.ts` "encoding by content", `print-size.test.ts`; integration `print-job.test.ts` "encoding by content"; web `offline-prepare.test.ts` "M3", `client.test.ts`; `e2e/course-maps.spec.ts` (M3) | §6.3 "Encoding by content", §8.5 version 13 and `print.png`'s `quality`/`alpha`, §8.6: the writer's `/DCTDecode` and lossless `/SMask` (samples equal the alpha), dedupe by JPEG and alpha, a bad alpha left out; the rule (photo → JPEG, flat / transparent flat / under 0.25 MP → PNG, Draft smaller, alpha exact, colour of half-transparent pixels kept, equal bytes twice); the host asks the alpha after a JPEG only, empty = opaque; device = server bytes at each quality with a photo; the route's content types, 204, 400s; `maps.pdf` = composed over HTTP; the store keys and content type; a painted A4 artwork at High under half of Original and within 2 % as rasters; E2E a 900 × 600 photo exported as JPEG with `/SMask` at High, none at Original |
+| `shared/src/print/__tests__/flatten-transparency.test.ts`, `print-job.test.ts` "flatten"; `api/src/__tests__/flatten-transparency.test.ts`, `print-flatten-transparency.test.ts`, `print-worker.test.ts` "flatten", `print-device.test.ts` "M4"; integration `print-job.test.ts` "flatten transparency", `venue-print.test.ts`; web `client.test.ts` "M4"; `e2e/course-maps.spec.ts` (M4) | §6.3 "Flatten transparency", §8.5 version 14, §8.6 step 0: which pages qualify (blend, opacity, own alpha, a later transparent pass; a quarter exactly is not large; map images × `scaleRatio²` capped at the frame; no bytes never); the pixel size and the 70 MP cap; the flat page's structure (one `/DCTDecode /DeviceRGB`, no `/SMask`, fonts, `/Group`; TrimBox, label, outline, copies); plain pages and flatten off keep their bytes; a page that cannot be flattened fails naming it; poppler's JPEG exact size and settings, missing binary, timeout; worker = in-process; flattened page within 3 % (16 levels) and 0.1 % (64 levels) of the vector raster, `cmyk` flat = `rgb` flat, `qpdf --check`; the job's `flatten` and v14, the 400 on both routes, `maps.pdf` = the job composed over HTTP with poppler, refused without it; the box takes `flatten=1` as the cloud does (no page of its fixture qualifies, so it is the unflagged file; flattening itself is checked in `print-job.test.ts`); the device hands a flatten export to `maps.pdf`, offline `needsServer`; E2E a whole-sheet Multiply photo flattened to one page-size JPEG |
 | `packages/web/src/print/__tests__/client.test.ts` "offline" (G17), `offline-store.test.ts`, `offline-prepare.test.ts`; `lib/editor/__tests__/export-menu.test.ts`; `lib/__tests__/trpc-links.test.ts` | §8.6 "Offline" |
 | `e2e/course-maps.spec.ts` "offline print: the job kept on the device" (G17) | §8.6 "Offline" |
 | `e2e/offline-print.preview.spec.ts` "store, reload, go offline, export…" (G29; project `preview`, `docs/dev/e2e-sharding.md` "The preview stack") | §8.6 "Delivery" |
@@ -1950,7 +2032,9 @@ output in the integration test must pass `qpdf --check` (exit 0, "No
 syntax or stream encoding errors"). The tests that need `qpdf` or
 `pdftocairo` skip when a tool is missing and **fail under CI**
 (`process.env.CI`): `.github/workflows/ci.yml` installs `qpdf` and
-`poppler-utils` in the unit and integration jobs.
+`poppler-utils` in the unit and integration jobs, and `poppler-utils` in
+the E2E shards too since M4 (the API under E2E calls `pdftocairo` for
+`maps.pdf?flatten=1`; raster probes stay in the integration tests).
 
 ### 9.4 Tools in the production image (S3)
 
@@ -1972,6 +2056,22 @@ reference for that. `rsvg-convert` (`librsvg2-bin`) and
 (09 §9 step 5): the composer embeds the bundled Liberation files
 (`render/fonts.ts`), so printing needs no system tool or font. The
 v0.5.0 image brings its own, so a rollback is unaffected.
+
+**M4 (user 2026-12-16, answer 6: "Server only, add poppler").**
+`poppler-utils` is now in the `api` stage (the `cloud` target inherits
+it; a venue box builds the same image), because flattening transparency
+(§6.3) calls `pdftocairo` at request time. It goes in its own `RUN` after
+the `base` stage, so the dependency and build layers stay cached; `qpdf`
+stays CI-only. The 2026-10-24 measurement above (+14.5 MB for qpdf and
+poppler together, with cairo already present) is the reference; the
+`node:24-slim` image now has no cairo of its own, so the addition is
+larger (estimated 25–35 MB with libpoppler, cairo, nss, lcms and
+openjpeg). Not measured in the build session (no Docker daemon there):
+CI's Docker smoke job logs the image's size, and its smoke script
+(`packages/api/scripts/image-smoke.mjs`) rasterises one PDF page with
+`pdftocairo` as the image's user. Poppler only reads PDFs the writer
+itself made, runs as uid 1000 with a per-page timeout, and writes under
+`os.tmpdir()` only.
 
 ## 10. `getBaseMapInfo`
 
@@ -2329,7 +2429,8 @@ M1 (item 4 below, the repeated clip path), M2 (item 1, the export
 quality, stored per event) and M3 (item 2, encoding by content) are
 implemented: §4.3 item 2, `map-rendering.md` §5.3 "Filter masks", and
 §6.3 "Export quality" and "Encoding by content". Flatten (item 3, M4)
-and the size estimate (item 5, M5) are not. **Answered (user 2026-12-16, M3):** the prepared `print.png` says its
+is implemented too (§6.3 "Flatten transparency", §8.5 version 14). The
+size estimate (item 5, M5) is not. **Answered (user 2026-12-16, M3):** the prepared `print.png` says its
 own format and the alpha is asked after a JPEG (§8.5 version 13). It records a failed print,
 what was measured, the direction the user chose on 2026-12-12 and the
 questions the spec cannot answer. Rows: SLICES.md slice M
@@ -2397,7 +2498,7 @@ really high res/quality, but there needs to be some limit"**).**
    as high-quality JPEG (`/DCTDecode`); flat-colour graphics (logos, door
    PNGs, symbols) stay lossless (Flate). A heuristic picks. A fully
    opaque image gets no `/SMask`.
-3. **Flatten transparency.** An export option, "Flatten transparency
+3. **Flatten transparency** (**done, M4**; §6.3 "Flatten transparency"; the menu toggle is M5). An export option, "Flatten transparency
    (recommended for club printers)": a page that carries Multiply or
    opacity over a large image is written as one raster of the page at
    the export's dpi — the variant that printed. Possibly later: an opaque
@@ -2432,7 +2533,7 @@ except where flattening is named; kept as the record of why).
 - **Byte identity, device and server** (§8.5, §8.6): holds as long as
   both embed the server's prepared bytes. The setting travels in the
   `maps.pdf` / `print-job` query and in the job, so `PRINT_JOB_VERSION`
-  went 11 → 12 (M2) and 12 → 13 (M3), `DEVICE_PRINT_JOB_VERSION` with
+  went 11 → 12 (M2), 12 → 13 (M3) and 13 → 14 (M4, `flatten`), `DEVICE_PRINT_JOB_VERSION` with
   it. The offline store (§8.6 "Offline") holds what the event's quality
   needs; the canvas reads any of those copies offline.
 - **Determinism** (§3.2): resampling and JPEG encoding are equal for
@@ -2445,12 +2546,11 @@ except where flattening is named; kept as the record of why).
   images are under 0.25 MP), and the JPEG page is checked as rasters in
   `print-size.test.ts` (High within 16 levels of Original on 98 % of
   pixels).
-- **Flattening needs a rasteriser where the PDF is made.** The golden
-  tier uses `pdftocairo`, which is CI-only by the user's decision of
-  2026-10-24 (§9.4), and a browser has none for PDF. A flattened page
-  also loses selectable text, fonts and vector sharpness, and in `cmyk`
-  mode its raster is DeviceRGB unless it is converted (§2; "Images are
-  DeviceRGB in both modes", §6.3).
+- **Flattening needs a rasteriser where the PDF is made.** Settled by
+  answer 6 (M4): poppler is in the production image (§9.4, reversing the
+  2026-10-24 decision for `pdftocairo` only), a browser hands the export
+  to `maps.pdf`. A flattened page loses selectable text, fonts and vector
+  sharpness, and in `cmyk` mode its raster is DeviceRGB (answer 7).
 - **The upload cap** (slice J: a PNG over 4096 px on its longer side is
   resampled on upload) already limits a whole-sheet image to 357 dpi on
   A4 and 248 dpi on A3. On the Lusseloppet sheets High (600 dpi)
@@ -2472,8 +2572,14 @@ setting is stored per event and every export point uses it (Export ▾,
 the Courses page, kiosk, venue box; **done, M2b**, §6.3). 9 the offline store keeps the
 event's quality only. 10 a rough estimate, a warning above 30 MB that
 offers Draft and Flatten. 11 accepted: such pages are compared as
-rasters. Open: 6 (where flattening runs; the user asked why a venue box
-could not: it runs the server's code, so "server" includes it). Raised by
+rasters. 6 (user 2026-12-16, "Server only, add poppler"): flattening runs
+on the server, a venue box included (it runs the server's code), with
+poppler in the production image; a device hands a flatten export to
+`maps.pdf`. **Raised by M4 and put on cards (2026-12-16), built as
+recommended while open:** 1 offline, a flatten export is refused
+(`needsServer`), never printed unflattened; 2 under Original a flattened
+page is a JPEG at High's settings; 3 an image's own alpha counts as
+transparency. Raised by
 M2 and answered (user 2026-12-16): Layout mode offline takes any stored
 `print.png` copy of a PNG graphic (`graphicCopies`; a PNG copy first,
 else a JPEG merged with its alpha), so the store keeps each PNG once, as

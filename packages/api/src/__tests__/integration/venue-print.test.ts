@@ -53,6 +53,8 @@ const BIG_TOKEN = 2n ** 60n + 505n;
 /** Everything the box prints, as the routes answer it. */
 interface Prints {
   mapsPdf: Buffer;
+  /** `maps.pdf?flatten=1` (M4): the box takes the query as the cloud does; no page of this fixture qualifies, so it is the unflagged file. */
+  flatPdf: Buffer;
   job: PrintJob;
   /** `print.png` of every graphic in the job, by id. */
   pngs: Map<number, Buffer>;
@@ -64,6 +66,8 @@ async function printAll(nameId: string): Promise<Prints> {
   const get = (url: string) => server.inject({ method: "GET", url });
   const pdf = await get(`/api/maps/${nameId}/maps.pdf`);
   expect(pdf.statusCode).toBe(200);
+  const flat = await get(`/api/maps/${nameId}/maps.pdf?flatten=1`);
+  expect(flat.statusCode).toBe(200);
   const jobRes = await get(`/api/maps/${nameId}/print-job`);
   expect(jobRes.statusCode).toBe(200);
   const job = jobRes.json() as PrintJob;
@@ -80,7 +84,7 @@ async function printAll(nameId: string): Promise<Prints> {
   const blocks = await selectDescriptionBlocks(db, event, request);
   expect(blocks.length).toBeGreaterThan(0);
   const descriptions = await buildDescriptionsPdf({ blocks, request, mode: "cmyk", deterministic: true, info: { title: `${event.name} descriptions` } });
-  return { mapsPdf: pdf.rawPayload, job, pngs, descriptionsPdf: Buffer.from(descriptions.bytes) };
+  return { mapsPdf: pdf.rawPayload, flatPdf: flat.rawPayload, job, pngs, descriptionsPdf: Buffer.from(descriptions.bytes) };
 }
 
 beforeAll(async () => {
@@ -232,6 +236,8 @@ describe("printing on a venue box from its checkout copy (course-print.md §8.7)
     expect([...venue.pngs.keys()]).toEqual([...cloud.pngs.keys()]);
     for (const [id, png] of cloud.pngs) expect(venue.pngs.get(id)!.equals(png)).toBe(true);
     expect(venue.mapsPdf.equals(cloud.mapsPdf)).toBe(true);
+    expect(venue.flatPdf.equals(cloud.flatPdf)).toBe(true);
+    expect(cloud.flatPdf.equals(cloud.mapsPdf)).toBe(true);
     expect(venue.descriptionsPdf.equals(cloud.descriptionsPdf)).toBe(true);
   }, 120_000);
 });

@@ -28,7 +28,7 @@ export function printWorkerCount(): number {
   return Math.min(MAX_WORKERS, intSetting(process.env.PRINT_WORKERS, 1, 1));
 }
 
-export interface WorkerPrintOptions extends Omit<CoursePagesOptions, "document" | "rasteriseSvg"> {
+export interface WorkerPrintOptions extends Omit<CoursePagesOptions, "document" | "rasteriseSvg" | "rasterisePage"> {
   /** The pinned document and the event's patch on it (G14); a null or absent patch prints the document unchanged. */
   document: { hash: string; bytes: () => Promise<Uint8Array>; patch?: PrintPatch | null };
   timeoutMs?: number;
@@ -98,6 +98,7 @@ async function send(slot: Slot, opts: WorkerPrintOptions, withBytes: boolean): P
     rotationCorrectionDeg: opts.rotationCorrectionDeg,
     mode: opts.mode,
     quality: opts.quality,
+    ...(opts.flatten ? { flatten: true } : {}),
     deterministic: opts.deterministic,
     text: opts.text,
     info: opts.info,

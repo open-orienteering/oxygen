@@ -24,7 +24,8 @@ import type { ColourMode } from "./colour.js";
 import { composePage, writePage } from "./compose.js";
 import type { PageInput } from "./page.js";
 import { type PreparedDocument, WINDOW_OBJECT_MARGIN_MM, objectsNear } from "./prepared-document.js";
-import { type PdfFontFace, PdfWriter, jpegAlphaData } from "./writer.js";
+import { FLATTEN_MAX_PIXELS, flattenPixels, flattenReason, writeFlatPage } from "./flatten-transparency.js";
+import { type PdfFontFace, type PdfWriterPage, PdfWriter, isJpeg, jpegAlphaData, jpegSize, pngHasAlpha } from "./writer.js";
 
 /** SVG logos are rasterised at this density of their placed size (§6.3). */
 export const SVG_RASTER_DPI = 600;
@@ -158,6 +159,17 @@ export interface CoursePagesOptions {
    * export's box (`printGraphicBoxes`); absent = High.
    */
   quality?: PrintQuality;
+  /**
+   * Flatten transparency (M4, §6.3): a page that qualifies (`flattenReason`) is written as one JPEG of the whole
+   * page, made by `rasterisePage`. Absent or false: every page is vector, the bytes as before.
+   */
+  flatten?: boolean;
+  /**
+   * The page rasteriser flattening needs (M4; the server's is poppler, the user's answer 6): a one-page PDF
+   * written in `rgb` to a baseline JPEG of exactly `widthPx × heightPx` at the quality's JPEG settings.
+   * Absent with `flatten`: a page that qualifies fails the print (it is never printed unflattened).
+   */
+  rasterisePage?: (pdf: Uint8Array, widthPx: number, heightPx: number, quality: PrintQuality) => Promise<Uint8Array>;
   /** Awaited before each composed sheet: the host's chance to run other work between pages (the API's event loop, §8.2). Absent: no yield. */
   yieldToHost?: () => Promise<void>;
   /** Called after each page is written (the print worker streams these back as progress). */
@@ -187,6 +199,60 @@ export interface CoursePagesResult {
   bytes: Uint8Array;
   pageCount: number;
   warnings: string[];
+}
+
+/** Thrown when a page that qualifies for flattening cannot be flattened (M4): the print fails rather than print it in vector. */
+export class PrintFlattenError extends Error {
+  constructor(message: string) {
+    super(message);
+    this.name = "PrintFlattenError";
+  }
+}
+
+/** What `flattenReason` needs of a graphic on a page: bytes drawn, and an alpha of its own (JPEG with alpha, PNG with alpha, any SVG raster). */
+function flattenInfo(g: PrintGraphic | undefined, drawn: Uint8Array | undefined): { bytes: boolean; alpha: boolean } | undefined {
+  if (!g || !drawn) return undefined;
+  if (g.mime === "image/svg+xml") return { bytes: true, alpha: true };
+  return { bytes: true, alpha: isJpeg(drawn) ? !!g.alpha : pngHasAlpha(drawn) };
+}
+
+/**
+ * One qualifying page flattened (M4, §6.3): written alone in `rgb` to a deterministic writer (the screen's
+ * colours, black #000000), rasterised by the host at the quality's dpi (capped at `FLATTEN_MAX_PIXELS`), and
+ * written as one JPEG page. Any failure throws `PrintFlattenError` naming the page.
+ */
+async function flattenPage(
+  writer: PdfWriter,
+  page: ReturnType<typeof composePage>,
+  label: string,
+  o: {
+    faces: PdfFontFace[];
+    text?: "font" | "outline";
+    images: Map<number, Uint8Array>;
+    alphas: Map<number, Uint8Array>;
+    windows: Map<number, ImageWindow>;
+    quality: PrintQuality;
+    rasterisePage?: CoursePagesOptions["rasterisePage"];
+    warnings: string[];
+  },
+): Promise<{ warnings: string[]; page: PdfWriterPage }> {
+  const fail = (why: string) => new PrintFlattenError(`${label}: the page could not be flattened: ${why}`);
+  if (!o.rasterisePage) throw fail("no page rasteriser on this host");
+  const px = flattenPixels(page.paper, svgRasterDpi(o.quality));
+  if (px.capped) o.warnings.push(`${label}: FLATTEN_DPI: flattened at ${px.dpi} dpi to stay under ${FLATTEN_MAX_PIXELS} pixels`);
+  const one = await PdfWriter.create({ faces: o.faces, deterministic: true, text: o.text });
+  const vector = await writePage(one, page, { mode: "rgb", images: o.images, alphas: o.alphas, windows: o.windows });
+  let jpeg: Uint8Array;
+  try {
+    jpeg = await o.rasterisePage(await one.save(), px.width, px.height, o.quality);
+    const size = isJpeg(jpeg) ? jpegSize(jpeg) : null;
+    if (!size) throw new Error("the rasteriser did not answer a JPEG");
+    if (size.width !== px.width || size.height !== px.height) throw new Error(`the raster is ${size.width}×${size.height}, not ${px.width}×${px.height}`);
+  } catch (err) {
+    if (err instanceof PrintFlattenError) throw err;
+    throw fail(err instanceof Error ? err.message : String(err));
+  }
+  return { warnings: vector.warnings, page: await writeFlatPage(writer, page, jpeg) };
 }
 
 /** Pixel box for a graphic placed at `widthMm × heightMm` (its crop shows a fraction of the source, or of the rasterised window; §6.3). */
@@ -319,7 +385,11 @@ export async function renderCoursePages(opts: CoursePagesOptions): Promise<Cours
         `${sheet.label}: graphic ${graphicId} could not be loaded and it replaces the circle or number of control ${code}; restore the graphic or untick the hide options${why ? ` (${why})` : ""}`,
       );
     }
-    const written = await writePage(writer, page, { mode, images, alphas, windows });
+    // M4: a page whose transparency would stall a printer, as one raster of the whole page (§6.3).
+    const reason = opts.flatten ? flattenReason(page, (id) => flattenInfo(opts.graphics?.get(id), images.get(id))) : null;
+    const written = reason
+      ? await flattenPage(writer, page, sheet.label, { faces: opts.fonts.faces, text: opts.text, images, alphas, windows, quality: opts.quality ?? DEFAULT_PRINT_QUALITY, rasterisePage: opts.rasterisePage, warnings: pageWarnings })
+      : await writePage(writer, page, { mode, images, alphas, windows });
     if (copies > 1) writer.copyPage(written.page, copies - 1);
     pageCount += copies;
     for (const w of written.warnings) pageWarnings.push(`${sheet.label}: ${w}`);

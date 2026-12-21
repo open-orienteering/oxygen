@@ -12,13 +12,15 @@ import { readFileSync } from "node:fs";
 import { resolve } from "node:path";
 import Fastify, { type FastifyInstance } from "fastify";
 import sharp from "sharp";
-import { PDFDocument } from "pdf-lib";
+import { PDFArray, PDFDict, PDFDocument, PDFName, PDFRawStream, type PDFRef, decodePDFRawStream } from "pdf-lib";
 import { afterAll, beforeAll, describe, expect, it } from "vitest";
 import { SYSTEM_GROUP_IDS, defaultMapAppearance } from "@oxygen/shared";
-import { type PrintJob, printFontsFromFaces, renderPrintJob, svgRasterBox, windowParam } from "@oxygen/shared/print";
+import { type PrintJob, type PrintJobHost, printFontsFromFaces, renderPrintJob, svgRasterBox, windowParam } from "@oxygen/shared/print";
 import { buildPrintJob, registerCourseMapRoutes, MAX_COMPOSED_PAGES } from "../../course-maps/routes.js";
 import { printAlpha, printImage } from "../../course-maps/graphics.js";
 import { rasteriseSvgGraphic } from "../../course-maps/pdf-page.js";
+import { rasterisePageWithPoppler } from "../../course-maps/flatten-transparency.js";
+import { hasTool, qpdfCheck } from "../../render/pdf-golden.js";
 import { renderCoursePagesInWorker } from "../../course-maps/print-worker-host.js";
 import { registerMapDocumentRoutes, resetDocumentAccessCache } from "../../map-store/routes.js";
 import { applyEventMap } from "../../event-map.js";
@@ -60,7 +62,7 @@ const jobUrl = (nameId: string, query = "") => `/api/maps/${nameId}/print-job${q
 const pdfUrl = (nameId: string, query = "") => `/api/maps/${nameId}/maps.pdf${query}`;
 
 /** A host as G16's worker will be: everything over HTTP, the bundled faces in their order. */
-async function composeOverHttp(nameId: string, job: PrintJob) {
+async function composeOverHttp(nameId: string, job: PrintJob, rasterisePage?: PrintJobHost["rasterisePage"]) {
   const fonts = printFontsFromFaces(await bundledPdfFaces());
   const fetched: string[] = [];
   return {
@@ -68,6 +70,7 @@ async function composeOverHttp(nameId: string, job: PrintJob) {
     out: await renderPrintJob(job, {
       fonts,
       deterministic: true,
+      ...(rasterisePage ? { rasterisePage } : {}),
       document: async (hash) => {
         const res = await get(`/api/map-documents/${hash}?event=${nameId}`, { "accept-encoding": "identity" });
         expect(res.statusCode).toBe(200);
@@ -184,7 +187,7 @@ describe("GET /api/maps/:nameId/print-job (§8.5)", () => {
     expect(res.headers["cache-control"]).toBe("no-store");
     const job = res.json() as PrintJob;
     const pin = await vec.db.mapFile.findFirstOrThrow({ where: { eventId: vec.eventId } });
-    expect(job.version).toBe(13);
+    expect(job.version).toBe(14);
     expect(job.quality).toBe("high");
     expect(job.document).toEqual({ hash: pin.documentHash, rotationCorrectionDeg: pin.rotationCorrection ?? 0, patch: null });
     expect(job.mode).toBe("cmyk");
@@ -632,5 +635,100 @@ describe("encoding by content: print.png's quality and alpha (M3, §6.3, §8.5)"
       const { out } = await composeOverHttp(vec.nameId, job);
       expect(Buffer.from(out.bytes).equals(pdf.rawPayload), quality).toBe(true);
     }
+  }, 180_000);
+});
+
+// §9.3: skipped where poppler is missing, required under CI.
+const poppler = (await hasTool("pdftocairo")) && (await hasTool("qpdf"));
+
+describe.skipIf(!poppler && !process.env.CI)("flatten transparency (M4, §6.3, §8.5)", () => {
+  // One sheet under a whole-sheet artwork on Multiply (qualifies), one plain sheet (does not).
+  let flatSeq: number;
+  let artId: number;
+  let mapIds: string[] = [];
+  let templateId: string;
+  beforeAll(async () => {
+    const db = vec.db;
+    const art = await sharp({ create: { width: 64, height: 90, channels: 4, background: { r: 230, g: 180, b: 40, alpha: 0.7 } } }).png().toBuffer();
+    artId = Number((await db.graphic.create({ data: { eventId: vec.eventId, name: "art.png", mime: "image/png", data: art, sizeBytes: art.length, widthPx: 64, heightPx: 90 } })).id);
+    const template = await db.mapTemplate.create({
+      data: {
+        eventId: vec.eventId,
+        name: "Flat A4",
+        printScale: 7500,
+        settings: { printMarginMm: 3, mapFrame: { x: 8, y: 8, width: 194, height: 281 }, description: { visible: false, x: 0, y: 0, cellSizeMm: 5 }, appearance: defaultMapAppearance },
+        objects: [{ id: "art", anchor: "page", kind: "image", graphicId: artId, x: 0, y: 0, width: 210, height: 297, blend: "multiply" }],
+      },
+    });
+    templateId = template.id;
+    const course = await db.course.findFirstOrThrow({ where: { eventId: vec.eventId, seq: courseSeq } });
+    const flat = await db.courseMap.create({ data: { eventId: vec.eventId, name: "Lucka", kind: "course", courseId: course.id, templateId: template.id, windowCenter: { x: -70, y: 5 }, sortOrder: 9 } });
+    flatSeq = flat.seq;
+    mapIds = [flat.id];
+  });
+  afterAll(async () => {
+    await vec.db.courseMap.deleteMany({ where: { id: { in: mapIds } } });
+    await vec.db.mapTemplate.deleteMany({ where: { id: templateId } });
+    await vec.db.graphic.deleteMany({ where: { id: BigInt(artId) } });
+  });
+  const both = () => `?maps=${flatSeq},${sheetSeqs[0]}`;
+
+  /** Page `i`'s XObject filters and its decoded content. */
+  async function pageOf(bytes: Uint8Array, i: number) {
+    const pdf = await PDFDocument.load(bytes);
+    const node = pdf.getPage(i).node;
+    const res = node.Resources()!;
+    const xo = res.lookup(PDFName.of("XObject"), PDFDict);
+    const filters = xo.keys().map((k) => String((xo.lookup(k) as PDFRawStream).dict.get(PDFName.of("Filter"))));
+    const c = node.Contents()!;
+    const refs = c instanceof PDFArray ? c.asArray() : [c];
+    const content = refs.map((r) => Buffer.from(decodePDFRawStream(pdf.context.lookup(r as PDFRef) as PDFRawStream).decode()).toString("latin1")).join("\n");
+    return { filters, content, group: node.get(PDFName.of("Group")), vp: String(node.get(PDFName.of("VP")) ?? "") };
+  }
+
+  it("the job carries flatten only when asked, at version 14; the 400s are the same on both routes", async () => {
+    const on = (await get(jobUrl(vec.nameId, `${both()}&flatten=1`))).json() as PrintJob;
+    expect(on.version).toBe(14);
+    expect(on.flatten).toBe(true);
+    const off = (await get(jobUrl(vec.nameId, `${both()}&flatten=0`))).json() as PrintJob;
+    expect("flatten" in off).toBe(false);
+    expect(off).toEqual((await get(jobUrl(vec.nameId, both()))).json());
+    for (const url of [jobUrl(vec.nameId, "?flatten=yes"), pdfUrl(vec.nameId, "?flatten=2")]) {
+      const res = await get(url);
+      expect(res.statusCode).toBe(400);
+      expect(res.json().error).toBe("flatten must be 0 or 1");
+    }
+  });
+
+  it("maps.pdf flattens the qualifying page to one JPEG, keeps the plain page and the unflagged bytes, and passes qpdf --check", async () => {
+    const plain = await get(pdfUrl(vec.nameId, both()));
+    const zero = await get(pdfUrl(vec.nameId, `${both()}&flatten=0`));
+    expect(zero.rawPayload.equals(plain.rawPayload)).toBe(true);
+    const flat = await get(pdfUrl(vec.nameId, `${both()}&flatten=1`));
+    expect(flat.statusCode).toBe(200);
+    // Sheets print in the maps' order: the plain "Blå A4" first, then "Lucka".
+    const page = await pageOf(flat.rawPayload, 1);
+    expect(page.filters).toEqual(["/DCTDecode"]);
+    expect(page.content).toMatch(/^q 595\.276 0 0 841\.89 0 0 cm \/\S+ Do Q$/);
+    expect(page.group).toBeUndefined();
+    const before = await pageOf(plain.rawPayload, 1);
+    // `/Measure /GEO` kept (test.ocd is georeferenced).
+    expect(page.vp).toMatch(/GEO/);
+    expect(page.vp).toBe(before.vp);
+    expect(before.content).toMatch(/\/BM \/Multiply|\/GS\d+ gs/);
+    // The plain sheet keeps its content stream.
+    expect((await pageOf(flat.rawPayload, 0)).content).toBe((await pageOf(plain.rawPayload, 0)).content);
+    // Nothing qualifies: the unflagged bytes.
+    const onlyPlain = `?maps=${sheetSeqs[0]}`;
+    expect((await get(pdfUrl(vec.nameId, `${onlyPlain}&flatten=1`))).rawPayload.equals((await get(pdfUrl(vec.nameId, onlyPlain))).rawPayload)).toBe(true);
+    expect(await qpdfCheck(flat.rawPayload)).toMatch(/No syntax or stream encoding errors/);
+  }, 180_000);
+
+  it("maps.pdf?flatten=1 equals the job composed over HTTP with the server's page rasteriser", async () => {
+    const pdf = await get(pdfUrl(vec.nameId, `${both()}&flatten=1`));
+    const job = (await get(jobUrl(vec.nameId, `${both()}&flatten=1`))).json() as PrintJob;
+    await expect(composeOverHttp(vec.nameId, job)).rejects.toThrow("This host cannot flatten transparency");
+    const { out } = await composeOverHttp(vec.nameId, job, rasterisePageWithPoppler);
+    expect(Buffer.from(out.bytes).equals(pdf.rawPayload)).toBe(true);
   }, 180_000);
 });
