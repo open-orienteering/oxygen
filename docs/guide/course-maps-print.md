@@ -67,6 +67,19 @@ or a very large export, is printed by the server.
 See
 [course-maps.md](../course-maps.md) and [course-print.md](../course-print.md).
 
+**Print quality and club printers.** The top of Export ▾ and of the
+Courses page's export menu sets the event's **print quality**: *Draft*
+(small files, 300 dpi pictures), *High* (the default, 600 dpi) or
+*Original* (pictures exactly as uploaded). It is saved for the event, so
+every device and the venue box print at it; only someone who may edit
+courses can change it. Below it, **Flatten transparency (recommended for
+club printers)** prints each page where something transparent lies over a
+large picture (an artwork on Multiply, say) as one picture of the whole
+page, for printers that stall on transparency. The tick is for this page
+only and starts off each time; the server makes those files (not the
+device, and not with no network), and a flattened page is often larger,
+not smaller.
+
 **Print the maps with no network.** *Make maps available offline* (Export
 ▾, the Courses page's export menu, or the sync panel) stores every map
 export of the event on the device — the print jobs, their logos, the fonts

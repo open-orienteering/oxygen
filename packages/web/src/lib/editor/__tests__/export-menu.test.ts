@@ -1,5 +1,6 @@
 import { describe, expect, it } from "vitest";
-import { descriptionSheetsUrl, exportEntries, offlineMapQueries } from "../export-menu";
+import { descriptionSheetsUrl, exportEntries, offlineMapQueries, PRINT_QUALITIES, withExportOptions, withFlattenQuery } from "../export-menu";
+import { PRINT_QUALITIES as SHARED_QUALITIES } from "@oxygen/shared/print";
 
 const base = { nameId: "my event", courseSeq: 3, sheetSeq: null, canEdit: true };
 const classes = [{ seq: 9, name: "H21" }, { seq: 4, name: "D21" }];
@@ -141,5 +142,49 @@ describe("offlineMapQueries (course-print.md §8.6 \"Offline\", G17)", () => {
     const q = offlineMapQueries({ nameId: "e", courses: [{ seq: 2, parentSeq: null }], variants: new Map([[2, [{ key: "A", runnerCount: 0 }]]]), classes: [], sheetSeqs: [] });
     expect(q).not.toContain("?copies=runners&courses=2");
     expect(q).toContain("?allVariations=2");
+  });
+});
+
+describe("withExportOptions (M5a, course-print.md §6.3 \"Flatten transparency\")", () => {
+  const maps = "/api/maps/my%20event/maps.pdf";
+  it("leaves every URL as it is without Flatten ticked", () => {
+    for (const url of [maps, `${maps}?courses=3`, "/api/export/course-data?name=e&format=ppen"]) {
+      expect(withExportOptions(url, {})).toBe(url);
+      expect(withExportOptions(url, { flatten: false })).toBe(url);
+    }
+  });
+  it("adds flatten=1 to a maps.pdf export and keeps its other parameters", () => {
+    expect(withExportOptions(maps, { flatten: true })).toBe(`${maps}?flatten=1`);
+    expect(withExportOptions(`${maps}?courses=3&copies=runners`, { flatten: true })).toBe(`${maps}?courses=3&copies=runners&flatten=1`);
+    expect(withExportOptions(`${maps}?variants=3%3AAB`, { flatten: true })).toBe(`${maps}?variants=3%3AAB&flatten=1`);
+    // Already there: set once.
+    expect(withExportOptions(`${maps}?flatten=1&maps=2`, { flatten: true })).toBe(`${maps}?flatten=1&maps=2`);
+  });
+  it("leaves every other file alone", () => {
+    for (const e of exportEntries({ nameId: "e", courseSeq: 3, sheetSeq: null, canEdit: true })) {
+      if (e.url.includes("/maps.pdf")) expect(withExportOptions(e.url, { flatten: true })).toMatch(/[?&]flatten=1(&|$)/);
+      else expect(withExportOptions(e.url, { flatten: true })).toBe(e.url);
+    }
+  });
+  it("never reaches the offline set: a device stores no flatten export", () => {
+    const q = offlineMapQueries({ nameId: "e", courses: [{ seq: 2, parentSeq: null }], variants: new Map(), classes: [{ seq: 5, courseSeq: 2 }], sheetSeqs: [1] });
+    expect(q.length).toBeGreaterThan(0);
+    expect(q.some((x) => /flatten|quality/.test(x))).toBe(false);
+  });
+});
+
+describe("withFlattenQuery (M5a, the Courses page's exports)", () => {
+  it("adds flatten=1 to an empty query, one with and without '?', once", () => {
+    expect(withFlattenQuery("")).toBe("?flatten=1");
+    expect(withFlattenQuery("?courses=3")).toBe("?courses=3&flatten=1");
+    expect(withFlattenQuery("allControls=1")).toBe("?allControls=1&flatten=1");
+    expect(withFlattenQuery("?flatten=1&maps=2")).toBe("?flatten=1&maps=2");
+    expect(withFlattenQuery(`?${new URLSearchParams({ variants: "4:AB" })}`)).toBe("?variants=4%3AAB&flatten=1");
+  });
+});
+
+describe("PrintExportSettings' quality list", () => {
+  it("is the shared print module's, in its order", () => {
+    expect([...PRINT_QUALITIES]).toEqual([...SHARED_QUALITIES]);
   });
 });

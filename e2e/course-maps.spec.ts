@@ -909,6 +909,15 @@ test.describe("the Courses page and Layout mode (E-pages)", () => {
 
 test.describe("auto templates (docs/course-layout.md §5–§7)", () => {
   test.beforeAll(seedBaseMap);
+  // M5a stores Draft on the shared event mid-test: put High back even when an assertion failed in between.
+  test.afterEach(async () => {
+    const res = await fetch(`${API_BASE}/trpc/course.setPrintQuality`, {
+      method: "POST",
+      headers: { "x-competition-id": "itest", "x-forwarded-email": "e2e-admin@oxygen.test", "content-type": "application/json" },
+      body: JSON.stringify({ quality: "high" }),
+    });
+    expect(res.ok, await res.clone().text()).toBe(true);
+  });
 
   test("export a course that has no map yet", async ({ page }) => {
     test.setTimeout(120_000);
@@ -995,6 +1004,35 @@ test.describe("auto templates (docs/course-layout.md §5–§7)", () => {
     expect(await imageSizes(await printedLogos.body())).toContain("600x300");
     expect(await imageSizes(await printedLogos.body())).not.toContain("1200x600");
     expect(await imageFilters(await printedLogos.body())).toContain("900x600 /DCTDecode /SMask");
+    // M5a: the Courses page's export menu shows the event's quality (High by default); Draft is stored for the
+    // event, survives a reload, and the device's next export follows it: the job carries it, no `quality=` asked.
+    const menu = async () => {
+      await page.getByTestId("course-export-menu").click();
+      await expect(page.getByTestId("course-export-settings")).toBeVisible();
+    };
+    await menu();
+    await expect(page.getByTestId("course-export-quality-high")).toBeChecked();
+    await expect(page.getByTestId("course-export-flatten")).not.toBeChecked();
+    const draftSaved = waitForTrpc(page, "course.setPrintQuality");
+    await page.getByTestId("course-export-quality-draft").check();
+    await draftSaved;
+    await expect(page.getByTestId("course-export-quality-draft")).toBeChecked();
+    await page.reload();
+    await menu();
+    await expect(page.getByTestId("course-export-quality-draft")).toBeChecked();
+    await page.keyboard.press("Escape");
+    expect(((await (await page.request.get(`/api/maps/itest/print-job?courses=${courseId}`)).json()) as { quality: string }).quality).toBe("draft");
+    requests.length = 0;
+    const drafted = await download(page, () => page.getByTestId(`export-course-${courseId}`).click());
+    expect(requests).toContain(`/api/maps/itest/print-job?courses=${courseId}`);
+    expect(requests.filter((r) => r.includes("/maps.pdf") || r.startsWith("/api/maps/itest/print-job?") && r.includes("quality"))).toEqual([]);
+    expect(requests).toContain(`/api/maps/itest/graphics/${bigId}/print.png?w=300&h=150&quality=draft`);
+    expect(await imageSizes(await readFile((await drafted.path())!))).toContain("300x150");
+    await menu();
+    const highSaved = waitForTrpc(page, "course.setPrintQuality");
+    await page.getByTestId("course-export-quality-high").check();
+    await highSaved;
+    await page.keyboard.press("Escape");
     const original = await page.request.get(`/api/maps/itest/maps.pdf?courses=${courseId}&quality=original`);
     expect(original.ok()).toBe(true);
     expect(await imageSizes(await original.body())).toContain("1200x600");
@@ -1011,6 +1049,21 @@ test.describe("auto templates (docs/course-layout.md §5–§7)", () => {
     expect(await imageFilters(await (await page.request.get(`/api/maps/itest/maps.pdf?courses=${courseId}`)).body())).toEqual(["900x600 /DCTDecode /SMask"]);
     const badFlatten = await page.request.get(`/api/maps/itest/maps.pdf?courses=${courseId}&flatten=yes`);
     expect(badFlatten.status()).toBe(400);
+    // M5a: *Flatten transparency* ticked in the Courses page's menu: the course's row button asks the server's
+    // maps.pdf with `flatten=1` (no print job: only the server flattens) and gets the one page-size JPEG.
+    await menu();
+    await page.getByTestId("course-export-flatten").check();
+    await page.keyboard.press("Escape");
+    requests.length = 0;
+    const flatExport = await download(page, () => page.getByTestId(`export-course-${courseId}`).click());
+    expect(requests).toContain(`/api/maps/itest/maps.pdf?courses=${courseId}&flatten=1`);
+    expect(requests.filter((r) => r.includes("/print-job"))).toEqual([]);
+    expect(await imageFilters(await readFile((await flatExport.path())!))).toEqual([`${Math.round((pw / 25.4) * 600)}x${Math.round((ph / 25.4) * 600)} /DCTDecode`]);
+    // The tick is the page's only: a reload starts without it.
+    await page.reload();
+    await menu();
+    await expect(page.getByTestId("course-export-flatten")).not.toBeChecked();
+    await page.keyboard.press("Escape");
     await saveObjects([
       { id: "g16-svg", anchor: "page", kind: "image", graphicId: svgId, x: 12, y: 12, width: 30, height: 15 },
       { id: "g16-png", anchor: "page", kind: "image", graphicId: pngId, x: 50, y: 12, width: 10, height: 10 },
@@ -1042,6 +1095,16 @@ test.describe("auto templates (docs/course-layout.md §5–§7)", () => {
     await expect(page.getByTestId("editor-layout-paper-size")).toHaveValue("A4");
     await expect(page.getByTestId("editor-layout-template-badge")).toHaveCount(0);
     await expect(page.getByTestId("editor-layout-edit-template")).toHaveCount(0);
+    // M5a: Export ▾ carries the same settings: the event's quality, and a Flatten tick that sends the menu's
+    // map exports to the server's maps.pdf with `flatten=1`.
+    await page.getByTestId("editor-export").click();
+    await expect(page.getByTestId("editor-export-quality-high")).toBeChecked();
+    await page.getByTestId("editor-export-flatten").check();
+    await expect(page.getByTestId("editor-export-course")).toBeVisible();
+    requests.length = 0;
+    await download(page, () => page.getByTestId("editor-export-course").click());
+    expect(requests).toContain(`/api/maps/itest/maps.pdf?courses=${courseId}&flatten=1`);
+    expect(requests.filter((r) => r.includes("/print-job"))).toEqual([]);
 
     // A course without a sheet in Layout mode: Create sheet makes its first one (autoSheets { courseId }) and shows it.
     await page.goto(`/itest/course-editor?mode=layout&course=${other}`);
