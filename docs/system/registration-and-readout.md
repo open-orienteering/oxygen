@@ -1106,6 +1106,9 @@ stamp is the event's time of day even on a laptop set to another zone.
 **Backup-memory punches** (`source = 'backup_memory'`) are stored relative like
 every other punch and are evidence only: readout, the Eventor upload and
 LiveResults ignore them until they are pushed, which adds a `manual` mirror.
+Importing a unit again adds only new records (`backupPunchDedupe.ts`): card,
+code and time agree, the unit agrees or is unknown on one side, and the date
+and fraction agree where both rows have them (a row from the journal has none).
 A backup punch exactly at ZeroTime is stored as 1, not 0. In the journal the
 import carries `backupRow: true` and the push `pushedFrom: <backup row id>`.
 The migration `20261126150100_fix_backup_punch_time_base` repaired rows stored

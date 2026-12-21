@@ -15,40 +15,45 @@ export interface BackupPunchIdentity {
   subSecond: number | null;
 }
 
-function recordKey(p: BackupPunchIdentity): string {
-  return [
-    p.cardNo,
-    p.controlCode,
-    p.time,
-    p.punchedAt?.getTime() ?? "",
-    p.subSecond ?? "",
-  ].join("|");
+/**
+ * A browser turns the unit's wall clock into an instant in its own zone, so
+ * two laptops in different zones give one record two instants, some hours
+ * apart. The same time of day on another day is at least 23 hours away.
+ */
+const SAME_RECORD_MS = 20 * 3600 * 1000;
+
+function sameRecord(a: BackupPunchIdentity, b: BackupPunchIdentity): boolean {
+  // Two units may hold the same punch of the same card (two units at one
+  // control). A row stored before its unit was known is the same record.
+  if (a.unitId !== null && b.unitId !== null && a.unitId !== b.unitId) return false;
+  // A row that came through the journal has neither date nor fraction.
+  if (a.punchedAt === null || b.punchedAt === null) return true;
+  return (
+    a.subSecond === b.subSecond &&
+    Math.abs(a.punchedAt.getTime() - b.punchedAt.getTime()) < SAME_RECORD_MS
+  );
 }
 
 /**
  * The rows of `incoming` that neither `existing` nor an earlier incoming row
- * already covers. Two units may hold the same punch of the same card (two
- * units at one control), so the unit is part of the identity; a row stored
- * before its unit was known (`unitId` null) counts as the same record.
+ * already covers.
  */
 export function newBackupPunches<T extends BackupPunchIdentity>(
   existing: readonly BackupPunchIdentity[],
   incoming: readonly T[],
 ): T[] {
-  const seen = new Map<string, Set<string | null>>();
-  const add = (p: BackupPunchIdentity) => {
-    const key = recordKey(p);
-    const units = seen.get(key) ?? new Set<string | null>();
-    units.add(p.unitId);
-    seen.set(key, units);
+  const byPunch = new Map<string, BackupPunchIdentity[]>();
+  const candidates = (p: BackupPunchIdentity) => {
+    const key = `${p.cardNo}|${p.controlCode}|${p.time}`;
+    let list = byPunch.get(key);
+    if (!list) byPunch.set(key, (list = []));
+    return list;
   };
-  for (const p of existing) add(p);
-  const fresh: T[] = [];
-  for (const p of incoming) {
-    const units = seen.get(recordKey(p));
-    if (units && (p.unitId === null || units.has(p.unitId) || units.has(null))) continue;
-    add(p);
-    fresh.push(p);
-  }
-  return fresh;
+  for (const p of existing) candidates(p).push(p);
+  return incoming.filter((p) => {
+    const known = candidates(p);
+    if (known.some((k) => sameRecord(k, p))) return false;
+    known.push(p);
+    return true;
+  });
 }

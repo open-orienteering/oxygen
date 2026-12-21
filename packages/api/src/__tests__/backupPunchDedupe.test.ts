@@ -31,8 +31,15 @@ describe("newBackupPunches", () => {
       punch({ cardNo: 8_000_124 }),
       punch({ punchedAt: new Date("2026-05-23T10:00:00Z") }),
       punch({ subSecond: 13 }),
-      punch({ subSecond: null }),
     ];
     expect(newBackupPunches([punch()], others)).toEqual(others);
+  });
+
+  it("recognises a row that came through the journal, without date and fraction", () => {
+    expect(newBackupPunches([punch({ unitId: null, punchedAt: null, subSecond: null })], [punch()])).toEqual([]);
+  });
+
+  it("recognises the record when another laptop read the unit in another time zone", () => {
+    expect(newBackupPunches([punch()], [punch({ punchedAt: new Date("2026-05-24T08:00:00Z") })])).toEqual([]);
   });
 });

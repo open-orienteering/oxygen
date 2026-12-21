@@ -2,6 +2,7 @@
  * Reading a unit's backup again must add nothing (slice R, R1).
  * docs/bugfixes/backup-punch-reimport-duplicates.md
  */
+import { randomUUID } from "node:crypto";
 import { afterAll, beforeAll, describe, expect, it } from "vitest";
 import { createTestEvent, disconnect, type TestEventContext } from "../helpers/test-db.js";
 import { makeCaller } from "../helpers/caller.js";
@@ -92,5 +93,35 @@ describe("importBackupPunches, repeated", () => {
       caller.control.importBackupPunches(batch),
     ]);
     expect(both.map((r) => r.inserted).sort()).toEqual([0, 1]);
+    expect(await rows(8_100_004)).toBe(1);
+  });
+
+  it("recognises a row that came from another node", async () => {
+    await caller.events.push({
+      events: [
+        {
+          id: randomUUID(),
+          type: "punch.recorded" as never,
+          competitionId: ctx.nameId,
+          stationId: "venue",
+          timestamp: 1_700_000_000_000,
+          payload: {
+            id: randomUUID(),
+            cardNo: 8_100_005,
+            controlCode: 45,
+            time: punch(8_100_005, 1).punchTime,
+            origin: "backup_memory",
+            backupRow: true,
+          },
+        },
+      ],
+    });
+    expect(await rows(8_100_005)).toBe(1);
+    const again = await caller.control.importBackupPunches({
+      controlId: controlSeq,
+      stationSerial: 1001,
+      punches: [punch(8_100_005, 1)],
+    });
+    expect(again).toMatchObject({ inserted: 0, duplicates: 1 });
   });
 });

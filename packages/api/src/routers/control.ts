@@ -1919,6 +1919,7 @@ export const controlRouter = router({
           // Two imports at once (two desks, a retried request) must not both
           // miss each other's rows: the lock serialises them per event.
           await tx.$executeRaw`SELECT pg_advisory_xact_lock(hashtext(${`backup-punches:${ctx.event.id}`}))`;
+          // Removed rows count too: a punch someone removed stays removed.
           const existing = await tx.punch.findMany({
             where: {
               eventId: ctx.event.id,
