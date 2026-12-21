@@ -89,6 +89,8 @@ export interface KioskCardReadingMessage {
 export interface KioskCardReadFailedMessage {
   type: "card-read-failed";
   cardNumber: number;
+  /** Set when Oxygen cannot read this kind of card at all: its type, "Unknown" when that is not known either. */
+  unsupportedType?: string;
 }
 
 /**

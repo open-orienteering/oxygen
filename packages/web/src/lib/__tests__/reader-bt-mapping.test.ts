@@ -130,6 +130,10 @@ describe("toSICardReadout — card type, battery, owner", () => {
     expect(toSICardReadout(card([], { cardNumber: 7123456, family: 9 })).cardType).toBe("SI10");
   });
 
+  it("names a 9xxxxxx card SI11", () => {
+    expect(toSICardReadout(card([], { cardNumber: 9000123, family: 15 })).cardType).toBe("SI11");
+  });
+
   it("lets the number range win when it disagrees with the family", () => {
     // SI10 numbers might arrive under the SI9 family code
     expect(toSICardReadout(card([], { cardNumber: 7123456, family: 1 })).cardType).toBe("SI10");

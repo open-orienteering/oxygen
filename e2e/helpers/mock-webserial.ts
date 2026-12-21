@@ -49,15 +49,34 @@ export function getMockWebSerialScript(): string {
   }
 
   // Series byte (block 0 offset 24, low nibble) per card number range.
-  // 1=SI9, 2=SI8, 4=pCard, 15=SI10/SI11/SIAC (docs/si-protocol/card-layouts.md).
+  // 1=SI9, 2=SI8, 4=pCard, 6=tCard, 14=fCard, 15=SI10/SI11/SIAC (docs/si-protocol/card-layouts.md).
   function seriesOf(cardNumber) {
     if (isLargeCard(cardNumber)) return 0x0F;
+    if (cardNumber >= 14000000 && cardNumber <= 14999999) return 0x0E;
+    if (cardNumber >= 6000000 && cardNumber <= 6999999) return 0x06;
     if (cardNumber >= 4000000 && cardNumber <= 4999999) return 0x04;
     if (cardNumber >= 1000000 && cardNumber <= 1999999) return 0x01;
     return 0x02;
   }
 
+  // SI5 and SI6 announce themselves with their own command and no series.
+  function isSI5(cn) { return cn <= 499999; }
+  function isSI6(cn) { return cn >= 500000 && cn <= 999999; }
+  // SI5 numbers from 200000 up: hundred-thousands in the series byte.
+  function si5Number(cn) {
+    const series = cn >= 200000 ? Math.floor(cn / 100000) : 1;
+    const raw = series > 1 ? cn % 100000 : cn;
+    return { series, high: (raw >> 8) & 0xFF, low: raw & 0xFF };
+  }
+
   function buildDetectionFrame(cardNumber) {
+    if (isSI5(cardNumber)) {
+      const n = si5Number(cardNumber);
+      return buildFrame(0xE5, [0x00, 0x7D, 0x00, n.series, n.high, n.low]);
+    }
+    if (isSI6(cardNumber)) {
+      return buildFrame(0xE6, [0x00, 0x7D, 0x00, (cardNumber >> 16) & 0xFF, (cardNumber >> 8) & 0xFF, cardNumber & 0xFF]);
+    }
     // SI8+ detection (0xE8): station(2) + series(1) + cardNumber(3)
     const cn3 = (cardNumber >> 16) & 0xFF;
     const cn2 = (cardNumber >> 8) & 0xFF;
@@ -117,8 +136,8 @@ export function getMockWebSerialScript(): string {
       for (let i = 0; i < Math.min(punches.length, layout.max); i++) {
         const p = punches[i];
         const off = layout.first + i * 4;
-        image[off] = 0; // PTD
-        image[off + 1] = p.controlCode;
+        image[off] = (p.controlCode >> 2) & 0xC0; // PTD: high bits of the code
+        image[off + 1] = p.controlCode & 0xFF;
         image[off + 2] = (p.time >> 8) & 0xFF;
         image[off + 3] = p.time & 0xFF;
       }
@@ -136,6 +155,7 @@ export function getMockWebSerialScript(): string {
       block[27] = cardNumber & 0xFF;
       // Punch count at offset 22
       block[22] = punches.length;
+      block[20] = Math.max(0, punches.length - 1); // reserve pointer
       // Check time at offset 10-11 (10:00:00 = 36000s)
       block[10] = (36000 >> 8) & 0xFF;
       block[11] = 36000 & 0xFF;
@@ -179,13 +199,32 @@ export function getMockWebSerialScript(): string {
       for (let i = 0; i < 32 && punchStart + i < punches.length; i++) {
         const p = punches[punchStart + i];
         const off = i * 4;
-        block[off] = 0; // PTD
-        block[off + 1] = p.controlCode;
+        block[off] = (p.controlCode >> 2) & 0xC0; // PTD: high bits of the code
+        block[off + 1] = p.controlCode & 0xFF;
         block[off + 2] = (p.time >> 8) & 0xFF;
         block[off + 3] = p.time & 0xFF;
       }
     }
     return block;
+  }
+
+  // SI5: one 128-byte block, 12-hour times, at most 30 punches with time.
+  function buildSI5Block(cardNumber, punches, hasFinish) {
+    const d = new Uint8Array(128);
+    const n = si5Number(cardNumber);
+    const put = (at, sec) => { const t = sec % 43200; d[at] = (t >> 8) & 0xFF; d[at + 1] = t & 0xFF; };
+    d[4] = n.high; d[5] = n.low; d[6] = n.series;
+    d[19] = d[20] = d[21] = d[22] = 0xEE;
+    if (punches.length > 0 || hasFinish) put(19, 36300);
+    if (hasFinish) put(21, 38700);
+    d[23] = Math.min(punches.length, 30) + 1;
+    put(25, 36000);
+    punches.slice(0, 30).forEach((p, k) => {
+      const at = 32 + Math.floor(k / 5) * 16 + 1 + (k % 5) * 3;
+      d[at] = p.controlCode;
+      put(at + 1, p.time);
+    });
+    return d;
   }
 
   function buildReadoutResponseFrame(blockData, blockNum) {
@@ -213,7 +252,7 @@ export function getMockWebSerialScript(): string {
 
   // Check if a card number corresponds to an SI10/SI11/SIAC card
   function isLargeCard(cn) {
-    return (cn >= 7000001 && cn <= 9999999) || (cn >= 14000001 && cn <= 16999999);
+    return cn >= 7000001 && cn <= 9999999;
   }
 
   // Encode a string to CP850 bytes (simplified: ASCII + Scandinavian chars)
@@ -298,6 +337,12 @@ export function getMockWebSerialScript(): string {
           // Check if this is a read command (0xEF) and respond
           // Frame sent by client: WAKEUP + STX + CMD(0xEF) + LEN(1) + BLOCK_NUM + CRC(2) + ETX
           for (let i = 0; i < bytes.length; i++) {
+            if (bytes[i] === 0x02 && bytes[i + 1] === 0xB1 && cardInserted) {
+              setTimeout(() => {
+                const block = buildSI5Block(currentCardNumber, currentPunches, currentHasFinish);
+                enqueueBytes(buildFrame(0xB1, [0x00, 0x7D, ...block]));
+              }, 10);
+            }
             if (bytes[i] === 0xEF && cardInserted && i + 2 < bytes.length) {
               // LEN byte is at i+1, BLOCK_NUM at i+2
               const blockNum = bytes[i + 2];

@@ -484,6 +484,8 @@ type ReadoutHistoryMetadata = {
   hardwareVersion?: string;
   softwareVersion?: string;
   clearCount?: number;
+  /** Oddities in the card memory, joined with ";" (`SICardReadWarning` in the web client). */
+  readWarnings?: string;
 };
 
 /**

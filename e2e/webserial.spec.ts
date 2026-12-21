@@ -131,6 +131,51 @@ test.describe("WebSerial SI Reader", () => {
     await expect(page.getByTestId("card-notification")).toBeVisible({ timeout: 5000 });
   });
 
+  test("an SI5 card is read with its punches", async ({ page }) => {
+    await selectCompetition(page);
+    await connectMockSerialReader(page, 5000);
+    const stored = page.waitForRequest((r) => r.url().includes("cardReadout.storeReadout"));
+    await page.evaluate(() =>
+      window.__siMock.insertCard(209604, [
+        { controlCode: 31, time: 36360 },
+        { controlCode: 32, time: 36420 },
+      ]),
+    );
+    const body = (await stored).postData() ?? "";
+    expect(body).toContain('"cardNo":209604');
+    expect(body).toContain('"cardType":"SI5"');
+    expect(body).toMatch(/"controlCode":31.*"controlCode":32/);
+    await expect(page.getByTestId("card-notification")).toContainText("209604");
+  });
+
+  test("a card type Oxygen cannot read is refused by name", async ({ page }) => {
+    await selectCompetition(page);
+    await connectMockSerialReader(page, 5000);
+    await page.evaluate(() => window.__siMock.insertCard(14000123, []));
+
+    const banner = page.getByTestId("card-read-failed-banner");
+    await expect(banner).toBeVisible({ timeout: 5000 });
+    await expect(banner).toContainText("Card 14000123 (fCard) cannot be read by Oxygen");
+    await expect(page.getByTestId("card-notification")).toHaveCount(0);
+  });
+
+  test("a 9 million card is an SI11 on the Cards page, with its memory warnings", async ({ page }) => {
+    await selectCompetition(page);
+    await connectMockSerialReader(page, 5000);
+    const stored = page.waitForResponse((r) => r.url().includes("cardReadout.storeReadout") && r.ok());
+    // The mock's flag byte: bit 7 set makes the control code 31 + 512.
+    await page.evaluate(() =>
+      window.__siMock.insertCard(9000123, [{ controlCode: 543, time: 36360 }]),
+    );
+    await stored;
+
+    await page.goto(new URL(page.url()).pathname.split("/").slice(0, 2).join("/") + "/cards?card=9000123");
+    const readout = page.getByTestId("readout-history-row").first();
+    await expect(readout).toContainText("SI11");
+    await readout.getByRole("button").click();
+    await expect(page.getByTestId("card-read-warnings")).toContainText("control code above 511");
+  });
+
   test("readout notification navigates to card readout", async ({ page }) => {
     await setRunnerCardNo("itest", SEED_CARD, FULL_READ_CARD);
     await selectCompetition(page);

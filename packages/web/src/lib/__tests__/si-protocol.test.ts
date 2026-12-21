@@ -31,8 +31,7 @@ import {
   getCardType,
   isDetectionCommand,
   isReadoutResponse,
-  isLargeCardType,
-  supportsFullReadout,
+  readPlanOf,
   CMD,
   STX,
   ETX,
@@ -74,7 +73,7 @@ describe("getCardType", () => {
   it("detects SI8 cards (2000001–2999999)", () => {
     expect(getCardType(2000001)).toBe("SI8");
     expect(getCardType(2220164)).toBe("SI8");
-    expect(getCardType(2999999)).toBe("SI8");
+    expect(getCardType(2799999)).toBe("SI8");
   });
 
   it("detects pCard (4000000–4999999)", () => {
@@ -92,28 +91,36 @@ describe("getCardType", () => {
     expect(getCardType(7500000)).toBe("SI10");
   });
 
-  it("detects SIAC cards (8M, 9M, 14M-16M ranges)", () => {
+  it("detects SIAC cards (8M) and SI11 cards (9M)", () => {
     expect(getCardType(8000001)).toBe("SIAC");
     expect(getCardType(8506707)).toBe("SIAC");
-    expect(getCardType(9000001)).toBe("SIAC");
-    expect(getCardType(14000001)).toBe("SIAC");
-    expect(getCardType(16000000)).toBe("SIAC");
+    expect(getCardType(8999999)).toBe("SIAC");
+    expect(getCardType(9000001)).toBe("SI11");
+    expect(getCardType(9999999)).toBe("SI11");
+  });
+
+  it("detects ComCard (2.8–2.99M), fCard (14M) and the SI6* range", () => {
+    expect(getCardType(2800000)).toBe("ComCard");
+    expect(getCardType(2999999)).toBe("ComCard");
+    expect(getCardType(14000001)).toBe("fCard");
+    expect(getCardType(14999999)).toBe("fCard");
+    expect(getCardType(16711680)).toBe("SI6");
+    expect(getCardType(16777215)).toBe("SI6");
+  });
+
+  it("knows nothing about the gaps between the ranges", () => {
+    for (const cn of [3000000, 5000000, 10000000, 15000000, 16711679, 16777216]) {
+      expect(getCardType(cn)).toBe("Unknown");
+    }
   });
 });
 
-describe("supportsFullReadout", () => {
-  it("returns true for SI5 and SI8+", () => {
-    expect(supportsFullReadout("SI5")).toBe(true);
-    expect(supportsFullReadout("SI8")).toBe(true);
-    expect(supportsFullReadout("SI9")).toBe(true);
-    expect(supportsFullReadout("SI10")).toBe(true);
-    expect(supportsFullReadout("SIAC")).toBe(true);
-    expect(supportsFullReadout("pCard")).toBe(true);
-  });
-
-  it("returns false for SI6/Unknown", () => {
-    expect(supportsFullReadout("SI6")).toBe(false);
-    expect(supportsFullReadout("Unknown")).toBe(false);
+describe("readPlanOf", () => {
+  it("lists the blocks each card family is read in", () => {
+    expect(readPlanOf("si5")).toEqual([0]);
+    expect(readPlanOf("small")).toEqual([0, 1]);
+    expect(readPlanOf("large")).toEqual([0, 1, 2, 3, 4, 5, 6, 7]);
+    expect(readPlanOf("unsupported")).toEqual([]);
   });
 });
 
@@ -478,6 +485,42 @@ describe("parseCardDetection", () => {
     expect(result!.cardType).toBe("SI5");
   });
 
+  const e8 = (series: number, cn: number) =>
+    parseCardDetection(
+      CMD.SI8_DETECTED,
+      new Uint8Array([0x00, 0x7d, series, (cn >> 16) & 0xff, (cn >> 8) & 0xff, cn & 0xff]),
+    );
+
+  it.each([
+    [1, 1234567, "SI9", "small"],
+    [2, 2220164, "SI8", "small"],
+    [2, 2850000, "ComCard", "small"],
+    [2, 5000000, "SI8", "small"], // number outside every range: the series decides
+    [4, 4123456, "pCard", "small"],
+    [6, 6123456, "tCard", "unsupported"],
+    [14, 14000123, "fCard", "unsupported"],
+    [15, 7123456, "SI10", "large"],
+    [15, 8506707, "SIAC", "large"],
+    [15, 9000123, "SI11", "large"],
+    [15, 3000000, "SIAC", "large"],
+    [0x32, 2220164, "SI8", "small"], // high nibble ignored
+    [0, 2220164, "SI8", "small"], // unknown series: by number
+    [9, 8506707, "SIAC", "large"],
+    [9, 3000000, "Unknown", "unsupported"],
+  ])("0xE8 with series %i and number %i is %s (%s)", (series, cn, cardType, family) => {
+    expect(e8(series, cn)).toEqual({ cardNumber: cn, cardType, family, series });
+  });
+
+  it.each([500671, 2003100, 16711700, 1234567])("0xE6 with number %i is an SI6", (cn) => {
+    const data = new Uint8Array([0x00, 0x7d, 0x00, (cn >> 16) & 0xff, (cn >> 8) & 0xff, cn & 0xff]);
+    expect(parseCardDetection(CMD.SI6_DETECTED, data)).toEqual({ cardNumber: cn, cardType: "SI6", family: "si6" });
+  });
+
+  it("0xE5 is an SI5 whatever its number", () => {
+    const data = new Uint8Array([0x00, 0x7d, 0x00, 0x05, 0x30, 0x39]);
+    expect(parseCardDetection(CMD.SI5_DETECTED, data)).toEqual({ cardNumber: 512345, cardType: "SI5", family: "si5" });
+  });
+
   it("returns null for unknown command", () => {
     const data = new Uint8Array([0x00, 0x00, 0x00, 0x00]);
     expect(parseCardDetection(0x99, data)).toBeNull();
@@ -701,6 +744,24 @@ describe("parseSI5CardData", () => {
     expect(result!.punches).toHaveLength(7);
     expect(result!.punches[5].controlCode).toBe(36);
     expect(result!.punches[6].controlCode).toBe(37);
+  });
+
+  it.each([
+    [0x00, 0, "pointer-erased"],
+    [0x01, 0, undefined],
+    [0x25, 36, undefined],
+    [0x26, 36, "pointer-out-of-range"],
+    [0xee, 0, "pointer-erased"],
+    [0xff, 0, "pointer-erased"],
+  ])("punch pointer 0x%s gives %i punches, warning %s", (pointer, count, warning) => {
+    const punches = Array.from({ length: 30 }, (_, i) => ({ code: 31 + i, timeH: 0x10, timeL: i }));
+    const d = makeSI5Block({ cardNumber: 12345, punches });
+    for (let k = 0; k < 6; k++) d[32 + k * 16] = 70 + k; // code-only punches 31-36
+    d[23] = pointer;
+    const result = parseSI5CardData([d])!;
+    expect(result.punchCount).toBe(count);
+    expect(result.punches).toHaveLength(count);
+    expect(result.warnings).toEqual(warning ? [warning] : undefined);
   });
 
   it("handles maximum 30 timed punches", () => {
@@ -1089,7 +1150,16 @@ describe("parseSI8CardData", () => {
   it("unknown series falls back to the card-number range", () => {
     const blocks = makeCardImage({ counter: 1, slots: [{ cn: 31, time: 60 }] });
     blocks[0][24] = 0x00;
-    expect(parseSI8CardData(blocks)!.punches).toEqual([{ controlCode: 31, time: 60 }]);
+    const card = parseSI8CardData(blocks)!;
+    expect(card.punches).toEqual([{ controlCode: 31, time: 60 }]);
+    expect(card.warnings).toEqual(["series-unknown"]);
+  });
+
+  it("a punch with flag bit 7 keeps its code above 511, with a warning", () => {
+    const blocks = makeCardImage({ counter: 1, slots: [{ ptd: 0x80, cn: 31, time: 60 }] });
+    const card = parseSI8CardData(blocks)!;
+    expect(card.punches).toEqual([{ controlCode: 543, time: 60 }]);
+    expect(card.warnings).toEqual(["code-above-511"]);
   });
 
   it("series byte high nibble is ignored", () => {
@@ -1148,21 +1218,6 @@ describe("isReadoutResponse", () => {
   it("returns false for non-readout commands", () => {
     expect(isReadoutResponse(CMD.SI8_DETECTED)).toBe(false);
     expect(isReadoutResponse(CMD.CARD_REMOVED)).toBe(false);
-  });
-});
-
-describe("isLargeCardType", () => {
-  it("returns true for SI10/SI11/SIAC", () => {
-    expect(isLargeCardType("SI10")).toBe(true);
-    expect(isLargeCardType("SI11")).toBe(true);
-    expect(isLargeCardType("SIAC")).toBe(true);
-  });
-
-  it("returns false for SI8/SI9/pCard/tCard", () => {
-    expect(isLargeCardType("SI8")).toBe(false);
-    expect(isLargeCardType("SI9")).toBe(false);
-    expect(isLargeCardType("pCard")).toBe(false);
-    expect(isLargeCardType("tCard")).toBe(false);
   });
 });
 

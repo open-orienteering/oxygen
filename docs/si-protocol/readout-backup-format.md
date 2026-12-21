@@ -80,7 +80,7 @@ offset 0x00..0x03  4 bytes        backup-record header (timestamp / CRC — sema
 offset 0x04..0x07  4 bytes        marker `ea ea ea ea`  — discriminates from SI5 slots
                                   Important: this marker OVERWRITES the card-image bytes that
                                   would hold the 4-byte `clear` punch record (PTD + CN + TimeH + TimeL).
-                                  Parser patches these to 0xEE so clearTime decodes as null.
+                                  Read as "no clear time"; a SIAC has a second copy in block 3.
 offset 0x08..        card image  Identical layout to a live card readout from offset 0x08 onwards.
                                   In particular: cardType-discriminator byte at offset 0x18, SIID
                                   at offsets 0x19..0x1B, punch count at 0x16, check/start/finish

@@ -133,6 +133,8 @@ const CARD_TYPE_ALIASES: Record<string, SICardType> = {
   siac: "SIAC",
   pcard: "pCard",
   tcard: "tCard",
+  fcard: "fCard",
+  comcard: "ComCard",
 };
 
 function matchCardType(cardNo: number, typeStr: string): boolean {
@@ -262,11 +264,13 @@ export function createRunnerAnchors(
         { key: "si5", label: "SI-5", description: "1–499 999" },
         { key: "si6", label: "SI-6", description: "500 000–999 999" },
         { key: "si9", label: "SI-9", description: "1 000 000–1 999 999" },
-        { key: "si8", label: "SI-8", description: "2 000 000–2 999 999" },
+        { key: "si8", label: "SI-8", description: "2 000 000–2 799 999" },
+        { key: "comcard", label: "ComCard", description: "2 800 000–2 999 999" },
         { key: "pcard", label: "pCard", description: "4 000 000–4 999 999" },
         { key: "tcard", label: "tCard", description: "6 000 000–6 999 999" },
         { key: "si10", label: "SI-10", description: "7 000 000–7 999 999" },
-        { key: "siac", label: "SIAC", description: "8 000 000–9 999 999" },
+        { key: "siac", label: "SIAC", description: "8 000 000–8 999 999" },
+        { key: "si11", label: "SI-11", description: "9 000 000–9 999 999" },
       ],
       match: (item, op, value) => {
         if (op === "in") {

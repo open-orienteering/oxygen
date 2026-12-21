@@ -76,19 +76,25 @@ export type SICardType =
   | "SIAC"
   | "pCard"
   | "tCard"
+  | "fCard"
+  | "ComCard"
   | "Unknown";
 
-/** Number of 128-byte blocks to read per card type */
-export const BLOCKS_TO_READ: Record<string, number> = {
-  SI5: 1,
-  SI8: 2,
-  SI9: 2,
-  pCard: 2,
-  tCard: 2,
-  SI10: 8,
-  SI11: 8,
-  SIAC: 8,
-};
+/**
+ * How a card is read, decided by the station's detection message (not by the
+ * number): the command, the blocks and the parser follow from it.
+ */
+export type SICardFamily = "si5" | "si6" | "small" | "large" | "unsupported";
+
+/** The 128-byte blocks a card family is read in, in order. SI6 is not read yet. */
+export function readPlanOf(family: SICardFamily): number[] {
+  switch (family) {
+    case "si5": return [0];
+    case "small": return [0, 1];
+    case "large": return [0, 1, 2, 3, 4, 5, 6, 7];
+    default: return [];
+  }
+}
 
 /**
  * Memory layout of the punch area per card series, keyed by the low nibble of
@@ -108,29 +114,62 @@ export const SI_CARD_LAYOUT: Record<number, SICardLayout> = {
   15: { firstPunch: 512, recordSize: 4, maxPunches: 128 }, // SI10 / SI11 / SIAC
 };
 
+/** Series nibbles Oxygen knows (block 0 byte 24, and the third byte of an 0xE8 detection). */
+const KNOWN_SERIES = new Set([1, 2, 4, 6, 14, 15]);
+
 /** Series nibble implied by the card-number range, for cards with an unknown series byte. */
 const SERIES_BY_TYPE: Partial<Record<SICardType, number>> = {
   SI9: 1,
   SI8: 2,
+  ComCard: 2,
   pCard: 4,
+  tCard: 6,
+  fCard: 14,
   SI10: 15,
   SI11: 15,
   SIAC: 15,
 };
 
-/**
- * Layout for a block 0, or null when the card cannot be decoded safely
- * (tCard, or a series and number range that match nothing).
- */
-function resolveCardLayout(b0: Uint8Array, cardNumber: number): SICardLayout | null {
-  const series = b0[24] & 0x0f;
-  if (series === 6) return null; // tCard: record format not known, fail safe
-  const direct = SI_CARD_LAYOUT[series];
-  if (direct) return direct;
-  const viaType = SERIES_BY_TYPE[getCardType(cardNumber)];
-  return viaType !== undefined ? SI_CARD_LAYOUT[viaType] : null;
+/** The known series of a card from SI8 up: its own nibble, else the one its number implies, else null. */
+function resolveSeries(seriesByte: number, cardNumber: number): number | null {
+  const series = seriesByte & 0x0f;
+  if (KNOWN_SERIES.has(series)) return series;
+  return SERIES_BY_TYPE[getCardType(cardNumber)] ?? null;
 }
 
+/** True when both bytes name a known series and the two differ (block of another card). */
+export function seriesConflict(a: number, b: number): boolean {
+  return KNOWN_SERIES.has(a & 0x0f) && KNOWN_SERIES.has(b & 0x0f) && (a & 0x0f) !== (b & 0x0f);
+}
+
+/** How a card from SI8 up is read, from its series byte (and number, for an unknown series). */
+export function familyOfSeries(seriesByte: number, cardNumber: number): SICardFamily {
+  const series = resolveSeries(seriesByte, cardNumber);
+  if (series === 15) return "large";
+  return series !== null && SI_CARD_LAYOUT[series] ? "small" : "unsupported";
+}
+
+/**
+ * Name of a card from SI8 up. The series decides; the number only separates
+ * the cards that share one (SI10 / SI11 / SIAC, SI8 / ComCard).
+ */
+export function cardTypeOfSeries(seriesByte: number, cardNumber: number): SICardType {
+  const byNumber = getCardType(cardNumber);
+  switch (resolveSeries(seriesByte, cardNumber)) {
+    case 1: return "SI9";
+    case 2: return byNumber === "ComCard" ? "ComCard" : "SI8";
+    case 4: return "pCard";
+    case 6: return "tCard";
+    case 14: return "fCard";
+    case 15: return byNumber === "SI10" || byNumber === "SI11" ? byNumber : "SIAC";
+    default: return "Unknown";
+  }
+}
+
+/**
+ * Card type from the number alone, for lists that have nothing else. A live
+ * read is typed by the station's detection message (`parseCardDetection`).
+ */
 export function getCardType(cardNumber: number): SICardType {
   if (cardNumber < 1) return "Unknown";
   if (cardNumber <= 499999) return "SI5";
@@ -138,19 +177,17 @@ export function getCardType(cardNumber: number): SICardType {
   if (cardNumber <= 1999999) return "SI9";
   // SI6 special range must be checked before SI8
   if (cardNumber >= 2003001 && cardNumber <= 2003400) return "SI6";
-  if (cardNumber >= 2000001 && cardNumber <= 2999999) return "SI8";
+  if (cardNumber >= 2800000 && cardNumber <= 2999999) return "ComCard";
+  if (cardNumber >= 2000001 && cardNumber <= 2799999) return "SI8";
   if (cardNumber >= 4000000 && cardNumber <= 4999999) return "pCard";
   if (cardNumber >= 6000001 && cardNumber <= 6999999) return "tCard";
   if (cardNumber >= 7000001 && cardNumber <= 7999999) return "SI10";
   if (cardNumber >= 8000001 && cardNumber <= 8999999) return "SIAC";
-  if (cardNumber >= 9000001 && cardNumber <= 9999999) return "SIAC";
-  if (cardNumber >= 14000001 && cardNumber <= 16999999) return "SIAC";
+  if (cardNumber >= 9000001 && cardNumber <= 9999999) return "SI11";
+  if (cardNumber >= 14000001 && cardNumber <= 14999999) return "fCard";
+  // SI-Card6* (the 192-punch card) is numbered from 0xFF0000 up
+  if (cardNumber >= 16711680 && cardNumber <= 16777215) return "SI6";
   return "Unknown";
-}
-
-/** Can we do a full block readout for this card type? */
-export function supportsFullReadout(cardType: SICardType): boolean {
-  return cardType in BLOCKS_TO_READ;
 }
 
 // ─── CRC ───────────────────────────────────────────────────
@@ -336,10 +373,23 @@ export function extractFrame(
 export interface SICardDetection {
   cardNumber: number;
   cardType: SICardType;
+  /** How the card is read; from the message, so a number outside the known ranges still reads. */
+  family: SICardFamily;
+  /** Series byte of an 0xE8 message (cards from SI8 up). */
+  series?: number;
 }
 
 /**
- * Parse a card detection event from its command + data.
+ * An SI5 number from its 16-bit part and series byte: series 0 and 1 mean the
+ * plain number, any other is the hundred-thousands.
+ */
+function si5CardNumber(series: number, raw: number): number {
+  return series <= 1 ? raw : series * 100000 + raw;
+}
+
+/**
+ * Parse a card detection event from its command + data. The command says which
+ * kind of card it is (0xE5 SI5, 0xE6 SI6, 0xE8 all later ones).
  */
 export function parseCardDetection(
   cmd: number,
@@ -368,12 +418,7 @@ function parseSI5Detection(data: Uint8Array): SICardDetection | null {
     cardNumber = (data[0] << 8) | data[1];
     series = 0;
   }
-  // Series 2-4 encode high card numbers (200000+)
-  // Series 0 or 1 means use the raw 16-bit number
-  if (series >= 2 && series <= 4) {
-    cardNumber = series * 100000 + cardNumber;
-  }
-  return { cardNumber, cardType: getCardType(cardNumber) };
+  return { cardNumber: si5CardNumber(series, cardNumber), cardType: "SI5", family: "si5" };
 }
 
 function parseSI6Detection(data: Uint8Array): SICardDetection | null {
@@ -386,19 +431,21 @@ function parseSI6Detection(data: Uint8Array): SICardDetection | null {
   } else {
     cardNumber = (data[1] << 16) | (data[2] << 8) | data[3];
   }
-  return { cardNumber, cardType: getCardType(cardNumber) };
+  return { cardNumber, cardType: "SI6", family: "si6" };
 }
 
 function parseSI8Detection(data: Uint8Array): SICardDetection | null {
   if (data.length < 4) return null;
-  let cardNumber: number;
-  if (data.length >= 6) {
-    // stationCode(2) + seriesByte(1) + cardNumber(3)
-    cardNumber = (data[3] << 16) | (data[4] << 8) | data[5];
-  } else {
-    cardNumber = (data[1] << 16) | (data[2] << 8) | data[3];
-  }
-  return { cardNumber, cardType: getCardType(cardNumber) };
+  // stationCode(2, extended protocol only) + seriesByte(1) + cardNumber(3)
+  const at = data.length >= 6 ? 2 : 0;
+  const series = data[at];
+  const cardNumber = (data[at + 1] << 16) | (data[at + 2] << 8) | data[at + 3];
+  return {
+    cardNumber,
+    cardType: cardTypeOfSeries(series, cardNumber),
+    family: familyOfSeries(series, cardNumber),
+    series,
+  };
 }
 
 // ─── Punch parsing ─────────────────────────────────────────
@@ -637,8 +684,8 @@ export function parseSI10PersonalData(
 export interface SICardMetadata {
   /** Battery date (when battery was inserted) */
   batteryDate?: string; // ISO date YYYY-MM-DD
-  /** Production date */
-  productionDate?: string; // ISO date YYYY-MM-DD
+  /** Production month YYYY-MM (a Reader BT may report the full date) */
+  productionDate?: string;
   /** Hardware version (e.g. "3.12") */
   hardwareVersion?: string;
   /** Software version (e.g. "6.22") */
@@ -647,12 +694,28 @@ export interface SICardMetadata {
   clearCount?: number;
 }
 
+/** Block 3 of a card with a battery carries this mark ("siac") at offset 112. */
+const SIAC_MARK_OFFSET = 112;
+const SIAC_MARK = [0x73, 0x69, 0x61, 0x63];
+
+function hasSiacMark(block3: Uint8Array | undefined): boolean {
+  return !!block3 && SIAC_MARK.every((b, i) => block3[SIAC_MARK_OFFSET + i] === b);
+}
+
+/** Production month of a SIAC: block 0 byte 28 month, byte 29 year. */
+function parseProductionMonth(b0: Uint8Array): string | undefined {
+  const month = b0[28];
+  const year = b0[29];
+  if (month < 1 || month > 12 || year > 99) return undefined;
+  return `${2000 + year}-${String(month).padStart(2, "0")}`;
+}
+
 /**
- * Parse SIAC/SI10 metadata from block 3.
+ * Parse SIAC/SI10 metadata from block 3. The production date is not here but in
+ * block 0 (`parseProductionMonth`).
  * Layout (from sportident-python si_read_card.py):
  *   - Offset 48:     sentinel (0xEE = no data)
  *   - Offset 60-62:  Battery date (YY, MM, DD)
- *   - Offset 63:     Production day (same year/month as battery)
  *   - Offset 64-65:  Hardware version (major.minor)
  *   - Offset 66-67:  Software version (major.minor)
  *   - Offset 71:     Battery voltage raw byte
@@ -672,12 +735,6 @@ export function parseSI10Metadata(block3: Uint8Array): SICardMetadata | null {
   const batDay = block3[62];
   if (batMonth >= 1 && batMonth <= 12 && batDay >= 1 && batDay <= 31) {
     meta.batteryDate = `${batYear}-${String(batMonth).padStart(2, "0")}-${String(batDay).padStart(2, "0")}`;
-  }
-
-  // Production date (offset 63 = day, same year/month as battery)
-  const prodDay = block3[63];
-  if (prodDay >= 1 && prodDay <= 31 && batMonth >= 1 && batMonth <= 12) {
-    meta.productionDate = `${batYear}-${String(batMonth).padStart(2, "0")}-${String(prodDay).padStart(2, "0")}`;
   }
 
   // Hardware version (offset 64-65)
@@ -702,6 +759,22 @@ export function parseSI10Metadata(block3: Uint8Array): SICardMetadata | null {
 
 // ─── SI8+ card data parsing ────────────────────────────────
 
+/**
+ * Something odd in the card's memory. The card is still used; the warning is
+ * stored with the readout and shown on the Cards page.
+ */
+export type SICardReadWarning =
+  /** SI5: the punch pointer is erased (00, EE or FF); no punches are read. */
+  | "pointer-erased"
+  /** SI5: the punch pointer is above its maximum; all 36 slots are read. */
+  | "pointer-out-of-range"
+  /** The reserve punch pointer does not match the pointer. */
+  | "reserve-pointer"
+  /** Unknown series byte; the layout was taken from the card number. */
+  | "series-unknown"
+  /** A punch has bit 7 set in its flags: read as a control code above 511. */
+  | "code-above-511";
+
 export interface SICardReadout {
   cardNumber: number;
   cardType: SICardType;
@@ -709,6 +782,10 @@ export interface SICardReadout {
   startTime: number | null;
   finishTime: number | null;
   clearTime: number | null;
+  /** Fraction of the start second in 1/256 s, when the station stored one. The time itself stays whole. */
+  startSubSecond?: number;
+  /** Fraction of the finish second in 1/256 s, as for the start. */
+  finishSubSecond?: number;
   /** Day-of-week of finish punch (1=Mon..7=Sun), null if no finish */
   finishDayOfWeek?: number | null;
   /** Day-of-week of check punch (1=Mon..7=Sun), null if no check */
@@ -721,14 +798,41 @@ export interface SICardReadout {
   batteryVoltage?: number | null;
   /** Card metadata: battery date, production date, HW/SW version, etc. */
   metadata?: SICardMetadata | null;
+  /** Oddities found in the card's memory; absent when there are none. */
+  warnings?: SICardReadWarning[];
 }
 
 /**
- * Check if a card type uses the "large card" memory layout
- * (SI10/SI11/SIAC: personal data in blocks 0-3, punches in blocks 4-7).
+ * The header fields that every card from SI8 up stores in the same place
+ * (block 0). In check, start and finish records flag bit 7 means that the code
+ * byte holds the fraction of the second, in 1/256 s.
  */
-export function isLargeCardType(cardType: SICardType): boolean {
-  return cardType === "SI10" || cardType === "SI11" || cardType === "SIAC";
+function parseCardHeader(b0: Uint8Array) {
+  // The readout backup writes EA over the clear record: no time there.
+  const clearOverwritten = b0[4] === 0xea && b0[5] === 0xea && b0[6] === 0xea && b0[7] === 0xea;
+  const checkTime = parsePunchTime(b0, 10);
+  const startTime = parsePunchTime(b0, 14);
+  const finishTime = parsePunchTime(b0, 18);
+  return {
+    clearOverwritten,
+    clearTime: clearOverwritten ? null : parsePunchTime(b0, 6),
+    checkTime,
+    startTime,
+    finishTime,
+    ...(startTime !== null && b0[12] & 0x80 ? { startSubSecond: b0[13] } : {}),
+    ...(finishTime !== null && b0[16] & 0x80 ? { finishSubSecond: b0[17] } : {}),
+    // The PTD byte is two before the time
+    checkDayOfWeek: checkTime != null ? parseDayOfWeek(b0[8]) : null,
+    finishDayOfWeek: finishTime != null ? parseDayOfWeek(b0[16]) : null,
+  };
+}
+
+/** Warnings common to all cards from SI8 up. */
+function cardWarnings(b0: Uint8Array, punches: SIPunch[]): SICardReadWarning[] {
+  const warnings: SICardReadWarning[] = [];
+  if (!KNOWN_SERIES.has(b0[24] & 0x0f)) warnings.push("series-unknown");
+  if (punches.some((p) => p.controlCode > 511)) warnings.push("code-above-511");
+  return warnings;
 }
 
 /**
@@ -742,6 +846,9 @@ function parseSI5Time(data: Uint8Array, offset: number): number | null {
   if (raw === NO_TIME) return null;
   return raw;
 }
+
+/** 30 punches with time and 6 with only a code. */
+const SI5_MAX_PUNCHES = 36;
 
 /**
  * Parse SI5 card data from a single 128-byte readout block.
@@ -770,25 +877,26 @@ export function parseSI5CardData(
 
   // Card number
   const rawCn = (d[4] << 8) | d[5];
-  const series = d[6];
-  let cardNumber: number;
-  if (series === 1 || series === 0) {
-    cardNumber = rawCn;
-  } else {
-    cardNumber = series * 100000 + rawCn;
-  }
+  const cardNumber = si5CardNumber(d[6], rawCn);
   if (cardNumber === 0) return null;
-
-  const cardType = getCardType(cardNumber);
 
   // Timing
   const startTime = parseSI5Time(d, 19);
   const finishTime = parseSI5Time(d, 21);
   const checkTime = parseSI5Time(d, 25);
 
-  // Punch count: stored as next-index, so actual = value - 1
+  // Punch count: stored as next-index, so actual = value - 1. An erased
+  // pointer says nothing about the slots: no punches, never the maximum.
   const rc = d[23];
-  const punchCount = rc > 0 ? rc - 1 : 0;
+  const warnings: SICardReadWarning[] = [];
+  let punchCount = rc - 1;
+  if (rc === 0x00 || rc === 0xee || rc === 0xff) {
+    punchCount = 0;
+    warnings.push("pointer-erased");
+  } else if (punchCount > SI5_MAX_PUNCHES) {
+    punchCount = SI5_MAX_PUNCHES;
+    warnings.push("pointer-out-of-range");
+  }
 
   // Parse punches (max 30 with time)
   const punches: SIPunch[] = [];
@@ -819,13 +927,14 @@ export function parseSI5CardData(
 
   const readout: SICardReadout = {
     cardNumber,
-    cardType,
+    cardType: "SI5",
     checkTime,
     startTime,
     finishTime,
     clearTime: null,
     punches,
     punchCount,
+    ...(warnings.length > 0 ? { warnings } : {}),
   };
 
   resolveSI5Times(readout, now);
@@ -920,22 +1029,12 @@ export function parseSI8CardData(blocks: Uint8Array[]): SICardReadout | null {
     if (cn === 0) return null;
   }
 
-  const layout = resolveCardLayout(b0, cn);
   // Large cards need eight blocks and go through parseSI10CardData.
-  if (!layout || layout.firstPunch + layout.maxPunches * layout.recordSize > 256) return null;
+  if (familyOfSeries(b0[24], cn) !== "small") return null;
+  const layout = SI_CARD_LAYOUT[resolveSeries(b0[24], cn)!];
 
-  const cardType = getCardType(cn);
   const punchCount = b0[22];
-
-  const clearTime = parsePunchTime(b0, 6);
-  const checkTime = parsePunchTime(b0, 10);
-  const startTime = parsePunchTime(b0, 14);
-  const finishTime = parsePunchTime(b0, 18);
-
-  // Extract day-of-week from PTD bytes (byte before station byte, 2 before time)
-  // Check PTD at offset 8, Finish PTD at offset 16
-  const checkDayOfWeek = checkTime != null ? parseDayOfWeek(b0[8]) : null;
-  const finishDayOfWeek = finishTime != null ? parseDayOfWeek(b0[16]) : null;
+  const { clearOverwritten: _, ...header } = parseCardHeader(b0);
 
   const image = new Uint8Array(256);
   image.set(b0.subarray(0, 128), 0);
@@ -946,18 +1045,15 @@ export function parseSI8CardData(blocks: Uint8Array[]): SICardReadout | null {
     const punch = parsePunchSlot(image, layout.firstPunch + k * layout.recordSize);
     if (punch) punches.push(punch);
   }
+  const warnings = cardWarnings(b0, punches);
 
   return {
     cardNumber: cn,
-    cardType,
-    checkTime,
-    startTime,
-    finishTime,
-    clearTime,
-    finishDayOfWeek,
-    checkDayOfWeek,
+    cardType: cardTypeOfSeries(b0[24], cn),
+    ...header,
     punches,
     punchCount,
+    ...(warnings.length > 0 ? { warnings } : {}),
   };
 }
 
@@ -985,17 +1081,8 @@ export function parseSI10CardData(
     if (cn === 0) return null;
   }
 
-  const cardType = getCardType(cn);
   const punchCount = b0[22];
-
-  const clearTime = parsePunchTime(b0, 6);
-  const checkTime = parsePunchTime(b0, 10);
-  const startTime = parsePunchTime(b0, 14);
-  const finishTime = parsePunchTime(b0, 18);
-
-  // Extract day-of-week from PTD bytes (same layout as SI8)
-  const checkDayOfWeek = checkTime != null ? parseDayOfWeek(b0[8]) : null;
-  const finishDayOfWeek = finishTime != null ? parseDayOfWeek(b0[16]) : null;
+  const { clearOverwritten, ...header } = parseCardHeader(b0);
 
   // Parse personal data from blocks 0-3
   const personalBlocks = allBlocks.slice(0, Math.min(allBlocks.length, 4));
@@ -1015,35 +1102,37 @@ export function parseSI10CardData(
     if (punch) punches.push(punch);
   }
 
-  // Extract battery voltage from block 3, offset 71 (SIAC only).
-  // This may be from a previous measurement; 0xEE = no data.
-  // The raw byte encodes voltage as: V = 1.9 + raw * 0.09
+  const warnings = cardWarnings(b0, punches);
+  // The reserve pointer (byte 20) trails the pointer by one.
+  if (punchCount > 0 && b0[20] !== punchCount - 1) warnings.push("reserve-pointer");
+
+  // Battery voltage from block 3, offset 71, on cards with the battery mark.
+  // This may be from a previous measurement; 0xEE = no data. The raw byte
+  // (0-15) encodes voltage as: V = 1.9 + raw * 0.09
   let batteryVoltage: number | null = null;
   let metadata: SICardMetadata | null = null;
-  if (allBlocks.length >= 4) {
-    const b3 = allBlocks[3];
-    const rawVolt = b3[71];
-    if (rawVolt > 0 && rawVolt !== 0xee && rawVolt < 0xff) {
-      batteryVoltage = 1.9 + rawVolt * 0.09;
-      if (batteryVoltage > 5.0) batteryVoltage = null; // invalid
-    }
+  const b3 = allBlocks[3];
+  if (b3) {
     metadata = parseSI10Metadata(b3);
+    if (hasSiacMark(b3)) {
+      if (b3[71] <= 15) batteryVoltage = 1.9 + b3[71] * 0.09;
+      const productionDate = parseProductionMonth(b0);
+      if (productionDate) metadata = { ...metadata, productionDate };
+      // Its clear record is kept in block 3 as well (bytes 56-59).
+      if (clearOverwritten) header.clearTime = parsePunchTime(b3, 58);
+    }
   }
 
   return {
     cardNumber: cn,
-    cardType,
-    checkTime,
-    startTime,
-    finishTime,
-    clearTime,
-    finishDayOfWeek,
-    checkDayOfWeek,
+    cardType: cardTypeOfSeries(b0[24], cn),
+    ...header,
     punches,
     punchCount,
     ownerData,
     batteryVoltage,
     metadata,
+    ...(warnings.length > 0 ? { warnings } : {}),
   };
 }
 
@@ -1780,15 +1869,15 @@ function bytesToHex(b: Uint8Array): string {
  *
  *   - SI5: 1 block (0x80 bytes). No marker. Card image at slot offset 0.
  *   - SI8 / SI9: 2 blocks (0x100 bytes). Marker `ea ea ea ea` at slot bytes 4-7
- *     overwrites the card's clear-time field; we patch those bytes to 0xEE so
- *     `parseSI8CardData()` returns `clearTime = null` instead of garbage.
- *   - SI10 / SI11 / SIAC: 8 blocks (0x400 bytes). Same marker, same patch.
+ *     overwrites the card's clear record, which the card parsers know: `clearTime`
+ *     is null, or a SIAC's second copy of it from block 3.
+ *   - SI10 / SI11 / SIAC: 8 blocks (0x400 bytes). Same marker.
  *
  * Walker steps 0x80 bytes at a time so we hit every possible slot start.
  * For each candidate offset:
  *   - All `ee` → empty slot, skip 0x80.
  *   - Marker `ea ea ea ea` at bytes 4-7 → SI8+ slot. Peek SIID at bytes 25-27,
- *     compute card type, slot size = `BLOCKS_TO_READ[cardType] * 128`. Slice
+ *     resolve the card family, slot size = `readPlanOf(family).length * 128`. Slice
  *     and dispatch to `parseSI10CardData` (SI10/SI11/SIAC) or `parseSI8CardData`.
  *     Advance by `slotSize`.
  *   - Otherwise → candidate SI5 slot. Try `parseSI5CardData()` on the 128-byte
@@ -1847,8 +1936,10 @@ export function parseReadoutBackupBufferDetailed(
         off += STEP;
         continue;
       }
-      const cardType = getCardType(cn);
-      const slotBlocks = BLOCKS_TO_READ[cardType] ?? 8;
+      const cardType = cardTypeOfSeries(chunk[24], cn);
+      const family = familyOfSeries(chunk[24], cn);
+      // A card without a known layout: tCard has two blocks, for the rest assume the largest slot.
+      const slotBlocks = readPlanOf(family).length || (cardType === "tCard" ? 2 : 8);
       const slotSize = slotBlocks * 128;
       if (off + slotSize > buf.length) {
         console.warn(`[SI] ReadoutBackup @0x${(baseAddr + off).toString(16)}: slot would overrun buffer (need ${slotSize}, have ${buf.length - off}), skipping`);
@@ -1857,17 +1948,11 @@ export function parseReadoutBackupBufferDetailed(
         continue;
       }
       const slot = buf.subarray(off, off + slotSize);
-      // Patch the 4-byte marker so the existing parser reads clearTime as
-      // NO_TIME instead of decoding `ea ea` as a real time. We need to clear
-      // both the time bytes (6,7) AND the PTD byte (4) so the PM bit is 0.
-      const patched = new Uint8Array(slot);
-      patched[4] = 0xee; patched[5] = 0xee;
-      patched[6] = 0xee; patched[7] = 0xee;
       const blocks: Uint8Array[] = [];
       for (let b = 0; b < slotBlocks; b++) {
-        blocks.push(patched.subarray(b * 128, (b + 1) * 128));
+        blocks.push(slot.subarray(b * 128, (b + 1) * 128));
       }
-      const card = isLargeCardType(cardType)
+      const card = family === "large"
         ? parseSI10CardData(blocks)
         : parseSI8CardData(blocks);
       if (card) {
@@ -1895,7 +1980,7 @@ export function parseReadoutBackupBufferDetailed(
         continue;
       }
       const card = parseSI5CardData([chunk], now);
-      if (card && card.cardNumber > 0 && card.cardType === "SI5") {
+      if (card && getCardType(card.cardNumber) === "SI5") {
         records.push({
           slotAddress: baseAddr + off,
           readAtRaw: new Uint8Array(chunk.subarray(0, 4)),

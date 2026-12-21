@@ -59,6 +59,26 @@ describe("toOfflineCardReadPayload", () => {
     expect(payload.batteryVoltage).toBe(2.91);
   });
 
+  it("sends card metadata, second fractions and warnings; nothing when there is none", () => {
+    expect(toOfflineCardReadPayload(readout(), true).metadata).toBeUndefined();
+    const payload = toOfflineCardReadPayload(
+      readout({
+        metadata: { productionDate: "2024-02", clearCount: 0 },
+        startSubSecond: 0,
+        finishSubSecond: 156,
+        warnings: ["reserve-pointer", "code-above-511"],
+      }),
+      true,
+    );
+    expect(payload.metadata).toEqual({
+      productionDate: "2024-02",
+      clearCount: 0,
+      startSubSecond: 0,
+      finishSubSecond: 156,
+      readWarnings: "reserve-pointer;code-above-511",
+    });
+  });
+
   it("passes owner data through when present", () => {
     const payload = toOfflineCardReadPayload(
       readout({ ownerData: { firstName: "Anna", lastName: "K", club: "OK Test" } }),

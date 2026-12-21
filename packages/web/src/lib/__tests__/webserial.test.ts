@@ -498,18 +498,51 @@ describe("card readout through the serial reader", () => {
     expect(h.port.ackCount()).toBe(0);
   });
 
-  it("a card of a layout that cannot be decoded (tCard) fails the read as parse", async () => {
-    const blocks = SI8_2220164();
-    blocks[0][24] = 0x06;
-    blocks[0][25] = (6123456 >> 16) & 0xff;
-    blocks[0][26] = (6123456 >> 8) & 0xff;
-    blocks[0][27] = 6123456 & 0xff;
-    const h = await makeReader((p) => serveCard(p, blocks));
-    h.port.push(det8(6123456, 0x06));
+  it.each([
+    ["tCard", 6123456, 0x06],
+    ["fCard", 14000123, 0x0e],
+    ["Unknown", 3000000, 0x09],
+  ])("a %s is refused: nothing is read, no ACK, the failure names the type", async (cardType, cn, series) => {
+    const h = await makeReader();
+    const before = h.port.writes.length;
+    h.port.push(det8(cn, series));
     await settle();
-    expect(h.failures.map((f) => f.reason)).toEqual(["parse"]);
+    expect(h.failures).toEqual([
+      { cardNumber: cn, cardType, reason: "unsupported", blocksReceived: 0, blocksExpected: 0 },
+    ]);
     expect(h.readouts).toEqual([]);
-    expect(h.port.ackCount()).toBe(0);
+    expect(h.port.writes.length).toBe(before);
+  });
+
+  it("a card number outside every range is read by its series", async () => {
+    const blocks = SI8_2220164();
+    const cn = 5000000;
+    blocks[0].set([(cn >> 16) & 0xff, (cn >> 8) & 0xff, cn & 0xff], 25);
+    const h = await makeReader((p) => serveCard(p, blocks));
+    h.port.push(det8(cn, 0x02));
+    await settle();
+    expect(h.readouts).toHaveLength(1);
+    expect(h.readouts[0]).toMatchObject({ cardNumber: cn, cardType: "SI8" });
+    expect(h.readouts[0].punches).toHaveLength(10);
+    expect(h.port.ackCount()).toBe(1);
+  });
+
+  it("a block 0 of another series is asked for once more, then the read succeeds", async () => {
+    const blocks = SI8_2220164();
+    const other = blocks[0].slice();
+    other[24] = 0x01;
+    const h = await makeReader((p) =>
+      serveCard(p, blocks, {
+        block: (bn, attempt) =>
+          bn === 0 && attempt === 1
+            ? buildCommand(CMD.SI8_READ, [0x00, 0x7d, 0, ...other], true)
+            : undefined,
+      }),
+    );
+    h.port.push(det8(2220164, 0x02));
+    await settle();
+    expect(h.port.blockRequests()).toEqual([0, 0, 1]);
+    expect(h.readouts).toHaveLength(1);
   });
 
   it("a block 0 of another card is asked for once more, then the read succeeds", async () => {

@@ -80,6 +80,9 @@ Notes whose code no longer exists (mostly the raster tile pipeline, deleted in s
 
 | Note | Added |
 | --- | --- |
+| [Card types were guessed from the number](fcard-read-as-siac.md) | 2026-12-22 |
+| [An SI5 with an erased punch pointer read as 36 punches](si5-erased-punch-pointer.md) | 2026-12-22 |
+| [A SIAC's production date was its battery date with another day](siac-production-date.md) | 2026-12-22 |
 | [Reading a unit's backup twice doubled its punches](backup-punch-reimport-duplicates.md) | 2026-12-22 |
 | [Ties got different places; the receipt, offline readout and Eventor upload disagreed with the result list](results-and-lists.md) | 2026-11-26 |
 | [Results and lists: what package 13 left out](results-and-lists-followups.md) | 2026-11-26 |

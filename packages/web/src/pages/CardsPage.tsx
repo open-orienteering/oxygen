@@ -277,6 +277,23 @@ export function CardsPage() {
   );
 }
 
+// ─── Read warnings (odd card memory, per readout) ───────────
+
+function ReadWarnings({ warnings }: { warnings?: string }) {
+  const { t } = useTranslation("devices");
+  if (!warnings) return null;
+  return (
+    <div className="mt-2 text-xs text-amber-700" data-testid="card-read-warnings">
+      <span className="font-medium">{t("readWarnings")}:</span>
+      <ul className="list-disc pl-5">
+        {warnings.split(";").map((w) => (
+          <li key={w}>{t(`readWarning_${w}`, { defaultValue: w })}</li>
+        ))}
+      </ul>
+    </div>
+  );
+}
+
 // ─── Battery Detail Block (for detail panel) ────────────────
 
 interface BatteryDetailProps {
@@ -899,8 +916,10 @@ function ReadoutHistorySection({ history }: { history: HistoryEntry[] }) {
                     </table>
                   )}
 
+                  <ReadWarnings warnings={h.metadata?.readWarnings} />
+
                   {/* Metadata for this readout */}
-                  {h.metadata && (
+                  {h.metadata && Object.keys(h.metadata).some((k) => !["readWarnings", "startSubSecond", "finishSubSecond"].includes(k)) && (
                     <div className="mt-2 pt-2 border-t border-slate-100 flex flex-wrap gap-x-4 gap-y-1 text-[10px] text-slate-400">
                       {h.metadata.batteryDate && (
                         <span>{t("batteryDateLabel", { date: h.metadata.batteryDate })}</span>

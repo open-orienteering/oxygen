@@ -6,3 +6,6 @@ Part of the vector map pipeline's decision log; the index and the rules for addi
 |------|-------|----------|-----------|
 | 2026-12-21 | Scope | **The user: "I want to fix all issues that we found. And implement support for all card types as well."** The issues are eight gaps found by comparing Oxygen with observed Config+ behaviour, plus what planning found on the way | Three of them can lose data when a unit is cleared after reading |
 | 2026-12-22 | R1: no unique index for backup punches | The import compares before it inserts; existing duplicates stay | Existing events hold duplicates, so an index migration would fail; the key has nullable columns |
+| 2026-12-22 | Branch | **The user: "merge all 9 PRs into one feature branch instead, without asking."** Branch `slice-r/si-card-reading` | One review and one release of the slice |
+| 2026-12-22 | R5: codes above 511 | A punch with flag bit 7 keeps its code (`+512`) and gets a warning; observed Config+ behaviour reads the bit as a fraction | Oxygen can program such codes, and a silent change would lose them |
+| 2026-12-22 | R5: fractions | Start and finish stay whole seconds; the fraction is stored beside them | Results in tenths are a separate decision |

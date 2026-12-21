@@ -39,7 +39,7 @@ import { canApplyResults, findDuplicate, isLatestCard, nextCurrentCard, readouts
 import { KioskChannel, recentCardToKioskMessage } from "../lib/kiosk-channel";
 import { RunnerStatus, meosFromVolts, runnerStatusLabel, type RunnerStatusValue } from "@oxygen/shared";
 import { emitEvent } from "../lib/offline/events";
-import { toOfflineCardReadPayload } from "../lib/offline/card-read-payload";
+import { cardReadMetadata, toOfflineCardReadPayload } from "../lib/offline/card-read-payload";
 import { computeCardReadout, lookupRunnerByCard } from "../lib/offline/local-readout";
 import { useQueryClient } from "@tanstack/react-query";
 
@@ -142,6 +142,8 @@ interface DeviceManagerState {
     seq: number;
     cardNumber: number;
     reason: string;
+    /** Set when Oxygen cannot read this kind of card at all (reason `unsupported`). */
+    unsupportedType?: string;
     readerId?: string;
     /** False when another reader than the current detection's failed. */
     concernsCurrentDetection: boolean;
@@ -463,15 +465,7 @@ export function DeviceManagerProvider({ children }: { children: ReactNode }) {
                       country: readout.ownerData.country,
                     }
                   : undefined,
-                metadata: readout.metadata
-                  ? {
-                      batteryDate: readout.metadata.batteryDate,
-                      productionDate: readout.metadata.productionDate,
-                      hardwareVersion: readout.metadata.hardwareVersion,
-                      softwareVersion: readout.metadata.softwareVersion,
-                      clearCount: readout.metadata.clearCount,
-                    }
-                  : undefined,
+                metadata: cardReadMetadata(readout),
               }),
               STORE_TIMEOUT_MS,
             );
@@ -847,9 +841,12 @@ export function DeviceManagerProvider({ children }: { children: ReactNode }) {
     const onCardReadFailed = (e: Event) => {
       const failure = (e as CustomEvent).detail as {
         cardNumber: number;
+        cardType?: string;
         reason: string;
         readerId?: string;
       };
+      const unsupportedType =
+        failure.reason === "unsupported" ? (failure.cardType ?? "Unknown") : undefined;
       // Not a read card: no Recent Cards row, nothing sent to the server. The
       // operator banner and the kiosk tell the runner to insert the card again.
       // With several readers, a failure on another reader than the one that
@@ -860,6 +857,7 @@ export function DeviceManagerProvider({ children }: { children: ReactNode }) {
         seq: ++readFailureSeqRef.current,
         cardNumber: failure.cardNumber,
         reason: failure.reason,
+        unsupportedType,
         readerId: failure.readerId,
         concernsCurrentDetection: concerns,
       });
@@ -871,6 +869,7 @@ export function DeviceManagerProvider({ children }: { children: ReactNode }) {
         kioskChannelRef.current.send({
           type: "card-read-failed",
           cardNumber: failure.cardNumber,
+          unsupportedType,
         });
       }
     };

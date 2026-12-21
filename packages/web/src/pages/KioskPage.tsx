@@ -50,7 +50,7 @@ const WATCHDOG_MS = Number(localStorage.getItem("oxygenKioskWatchdogMs") ?? 15_0
 type KioskScreen =
   | { mode: "idle" }
   | { mode: "reading"; cardNumber: number }
-  | { mode: "read-failed"; cardNumber: number }
+  | { mode: "read-failed"; cardNumber: number; unsupportedType?: string }
   | { mode: "card-done"; cardNumber: number; next: KioskScreen }
   | { mode: "readout"; card: KioskCardReadoutMessage["card"] }
   | { mode: "pre-start"; card: KioskCardReadoutMessage["card"] }
@@ -276,7 +276,7 @@ function KioskPageBody() {
           // Only the reading/idle screens give way: a result or a
           // registration in progress is not disturbed by a failed read.
           if (screenRef.current.mode === "reading" || screenRef.current.mode === "idle") {
-            setScreen({ mode: "read-failed", cardNumber: msg.cardNumber });
+            setScreen({ mode: "read-failed", cardNumber: msg.cardNumber, unsupportedType: msg.unsupportedType });
             scheduleReset(READ_FAILED_SECONDS);
           }
           break;
@@ -395,7 +395,11 @@ function KioskPageBody() {
     // lastDetectedCardNo is the committed detection of the same render, so a
     // detection of another card in the same tick wins over the failure.
     if (shouldShowStandaloneReadFailure(lastReadFailure, lastDetectedCardNo, screenRef.current.mode)) {
-      setScreen({ mode: "read-failed", cardNumber: lastReadFailure.cardNumber });
+      setScreen({
+        mode: "read-failed",
+        cardNumber: lastReadFailure.cardNumber,
+        unsupportedType: lastReadFailure.unsupportedType,
+      });
       scheduleReset(READ_FAILED_SECONDS);
     }
   }, [lastReadFailure, lastDetectedCardNo, settings.standalone, scheduleReset]);
@@ -611,7 +615,7 @@ function KioskPageBody() {
             <div className="min-h-[220px]">
               {screen.mode === "idle" && <IdleContent />}
               {screen.mode === "reading" && <ReadingContent cardNumber={screen.cardNumber} />}
-              {screen.mode === "read-failed" && <ReadFailedContent cardNumber={screen.cardNumber} />}
+              {screen.mode === "read-failed" && <ReadFailedContent cardNumber={screen.cardNumber} unsupported={screen.unsupportedType !== undefined} />}
               {screen.mode === "card-done" && <CardDoneContent cardNumber={screen.cardNumber} />}
             </div>
           </div>
@@ -785,7 +789,7 @@ function ReadingContent({ cardNumber }: { cardNumber: number }) {
 
 // ─── Read Failed Content (the card could not be read, SI-05) ─
 
-function ReadFailedContent({ cardNumber }: { cardNumber: number }) {
+function ReadFailedContent({ cardNumber, unsupported }: { cardNumber: number; unsupported: boolean }) {
   const { t } = useTranslation("kiosk");
   return (
     <div data-testid="kiosk-read-failed">
@@ -797,7 +801,7 @@ function ReadFailedContent({ cardNumber }: { cardNumber: number }) {
         </div>
         <h1 className="text-4xl font-black text-red-400">{t("cardNotRead")}</h1>
       </div>
-      <p className="text-2xl text-white mb-4">{t("cardNotReadHint")}</p>
+      <p className="text-2xl text-white mb-4">{t(unsupported ? "cardNotSupportedHint" : "cardNotReadHint")}</p>
       <div className="text-xl text-slate-400 font-mono">
         {t("cardNumber", { number: cardNumber })}
       </div>
