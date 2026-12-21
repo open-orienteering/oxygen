@@ -1,0 +1,8 @@
+# Decision log: Slice R — Reading every SI card, and safe backup reads
+
+Part of the vector map pipeline's decision log; the index and the rules for adding rows are in [../README.md](../README.md#decision-log). Rows are in the order they were recorded.
+
+| Date | Topic | Decision | Rationale |
+|------|-------|----------|-----------|
+| 2026-12-21 | Scope | **The user: "I want to fix all issues that we found. And implement support for all card types as well."** The issues are eight gaps found by comparing Oxygen with observed Config+ behaviour, plus what planning found on the way | Three of them can lose data when a unit is cleared after reading |
+| 2026-12-22 | R1: no unique index for backup punches | The import compares before it inserts; existing duplicates stay | Existing events hold duplicates, so an index migration would fail; the key has nullable columns |

@@ -67,7 +67,7 @@ Punches are matched in the order the card lists them, so a control punched by a 
 
 ## Backup punches
 
-SI backup-memory punches (the unit's local fallback when the chip read failed) land in a dedicated reconciliation view. Each backup punch is matched to a registered card/runner; unmatched rows are highlighted, and a one-click action pushes the reconciled punch into the `punches` table for the result engine to pick up. An imported backup punch counts for nothing until it is pushed: the readout, the Eventor upload and LiveResults only see pushed punches.
+SI backup-memory punches (the unit's local fallback when the chip read failed) land in a dedicated reconciliation view. Each backup punch is matched to a registered card/runner; unmatched rows are highlighted, and a one-click action pushes the reconciled punch into the `punches` table for the result engine to pick up. An imported backup punch counts for nothing until it is pushed: the readout, the Eventor upload and LiveResults only see pushed punches. Reading the same unit again adds only the punches that are new.
 
 ![Backup-punch reconciliation](../screenshots/backup-punches.png)
 
