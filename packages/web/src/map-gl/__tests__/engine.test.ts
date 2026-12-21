@@ -12,7 +12,7 @@ import type { MeshAtlas } from "../mesh-atlas";
 import { documentBytes, indexOf, request } from "./course-fixture";
 import { vi } from "vitest";
 import type { HeightField } from "@oxygen/shared/src/terrain/field/read.js";
-import { DRAPE_ARRIVAL_MS, DRAPE_SETTLE_MS } from "../engine";
+import { DRAPE_ARRIVAL_MS, DRAPE_BUDGET_SHARE, DRAPE_MAX_TEXELS, DRAPE_SCREEN_FACTOR, DRAPE_SETTLE_MS } from "../engine";
 import { aboveZoomGate } from "../buckets";
 import { drapeTextureBytes } from "../renderer";
 import type { GraphicTextures } from "../../lib/graphic-textures";
@@ -20,7 +20,7 @@ import { assembleTerrainMesh, type TerrainMesh } from "../terrain/mesh";
 import type { PreparedField, TerrainFrame } from "../terrain/program";
 import type { TerrainLine } from "../terrain/lines";
 import type { TerrainLinesPass } from "../renderer";
-import { DRAPE_TEXEL_BYTES } from "../terrain/footprint";
+import { DRAPE_MAX_SIDE, DRAPE_TEXEL_BYTES } from "../terrain/footprint";
 import { distanceForPxPerUm, type TerrainCamera } from "../terrain/camera";
 import { fieldFromGrid } from "../terrain/synthetic";
 import { viewMatrix as twoDMatrix } from "../view";
@@ -131,8 +131,14 @@ class FakeRenderer {
       this.fieldNow = this.meshNow = null;
     },
   };
+  /** Texels per layer above which the fake GPU is out of memory (issue 363). */
+  oomAbove = Infinity;
   renderDrape(slot: number, view: ViewRect, opts: DocumentRenderOptions) {
     this.log.push(`drape${slot}`);
+    if (view.widthPx * view.heightPx > this.oomAbove) {
+      this.drapeSizes[slot] = undefined;
+      return { drawCalls: 0, tiles: 0, cpuMs: 0, outOfMemory: true };
+    }
     this.drapeRenders.push({ slot, view, opts });
     this.drapeSizes[slot] = { w: view.widthPx, h: view.heightPx };
     return { drawCalls: 3, tiles: 1, cpuMs: 0 };
@@ -1072,18 +1078,100 @@ describe("MapGlEngine terrain (docs/map-rendering.md §5.6 \"Engine API\", \"Set
     }
   });
 
-  it("counts the field and the drape in the budget, the drape at most a third", async () => {
+  it("sizes the drape's allowance from the screen, at least the budget's third, at most DRAPE_MAX_TEXELS (issue 363)", async () => {
+    const event = 30 * 1024 * 1024, club = 150 * 1024 * 1024;
+    const third = (b: number) => Math.floor((b * DRAPE_BUDGET_SHARE) / DRAPE_TEXEL_BYTES);
+    const small = { widthPx: 897, heightPx: 1146 }, wide = { widthPx: 3439, heightPx: 1439 }, wide2 = { widthPx: 6878, heightPx: 2878 };
+    const e = (await loaded(event)).engine, c = (await loaded(club)).engine;
+    // a small window: 3 × its pixels (3.08 M) is more than an event map's third (1.97 M)…
+    expect(third(event)).toBe(1_966_080);
+    expect(e.drapeLimits(small).maxPixels).toBe(3_083_886);
+    // …and less than a club map's (9.83 M), which is the floor
+    expect(c.drapeLimits(small).maxPixels).toBe(9_830_400);
+    // the reporter's ultrawide at 1×: three texels per pixel, whatever the map's budget
+    expect(DRAPE_SCREEN_FACTOR).toBe(3);
+    expect(e.drapeLimits(wide).maxPixels).toBe(14_846_163);
+    expect(c.drapeLimits(wide).maxPixels).toBe(14_846_163);
+    // at 2× the ceiling holds
+    expect(DRAPE_MAX_TEXELS).toBe(16_000_000);
+    expect(e.drapeLimits(wide2).maxPixels).toBe(DRAPE_MAX_TEXELS);
+    // no screen, or a size that is not a number: the third, as before
+    expect(e.drapeLimits().maxPixels).toBe(third(event));
+    expect(e.drapeLimits({ widthPx: Number.NaN, heightPx: 600 }).maxPixels).toBe(third(event));
+    expect(e.drapeLimits({ widthPx: 0, heightPx: 0 }).maxPixels).toBe(third(event));
+    // the side cap, lowered to MAX_TEXTURE_SIZE (the fake renderer's 4096)
+    expect(e.drapeLimits(wide).maxSide).toBe(Math.min(DRAPE_MAX_SIDE, 4096));
+  });
+
+  it("draws the reporter's ultrawide at an event map's budget at what the screen needs (issue 363)", async () => {
+    const budget = 30 * 1024 * 1024;
+    const { engine, renderer, cam } = await withTerrain(budget);
+    Object.defineProperty(renderer, "maxTextureSize", { value: 16384 });
+    engine.renderTerrain({ camera: cam(125_000, 125_000, { widthPx: 3439, heightPx: 1439 }), exaggeration: 1 }, opts);
+    const t = engine.stats().terrain!;
+    expect(t.layers).toHaveLength(1);
+    expect(t.layers[0].ratio).toBeCloseTo(1, 9);
+    // before issue 363 the third (1.97 M texels) held it to 0.57
+    const texels = t.layers.reduce((n, l) => n + l.widthPx * l.heightPx, 0);
+    expect(texels).toBeGreaterThan(budget / 3 / DRAPE_TEXEL_BYTES);
+  });
+
+  it("counts the field and the drape in the budget, the drape only up to a third", async () => {
     const budget = 2 * 1024 * 1024;
     const { engine, renderer, cam } = await withTerrain(budget);
+    const before = engine.stats().residentBytes;
     engine.renderTerrain({ camera: cam(125_000, 125_000, { widthPx: 1600, heightPx: 1200 }), exaggeration: 1 }, opts);
     const t = engine.stats().terrain!;
     expect(t.fieldBytes).toBe(126 * 126 * 5);
     expect(t.drapeBytes).toBe(renderer.drapeBytes);
-    expect(t.drapeBytes).toBeGreaterThan(0);
+    // the screen's allowance, not the 2 MB budget's: the drape is as sharp as the screen
     const texels = t.layers.reduce((n, l) => n + l.widthPx * l.heightPx, 0);
-    expect(texels).toBeLessThanOrEqual(budget / 3 / DRAPE_TEXEL_BYTES);
-    expect(t.layers[0].ratio).toBeLessThan(1); // the cap bit: coarser than the screen
-    expect(engine.stats().residentBytes).toBeGreaterThanOrEqual(t.fieldBytes + t.drapeBytes);
+    expect(texels).toBeLessThanOrEqual(DRAPE_SCREEN_FACTOR * 1600 * 1200);
+    expect(t.layers[0].ratio).toBeCloseTo(1, 9);
+    expect(t.drapeBytes).toBeGreaterThan(budget / 3);
+    // the budget counts the drape's third (the field was in `before`), not the rest of the drape
+    expect(engine.stats().residentBytes - before).toBe(Math.min(t.drapeBytes, Math.floor(budget / 3)));
+  });
+
+  it("frees the old layers before making new ones of another size (issue 363)", async () => {
+    const { engine, renderer, cam } = await withTerrain();
+    vi.useFakeTimers({ toFake: ["setTimeout", "clearTimeout", "performance"] });
+    try {
+      engine.renderTerrain({ camera: cam(125_000, 125_000), exaggeration: 1 }, opts);
+      renderer.log.length = 0;
+      // a bigger canvas, settled: the layer is remade, the old one freed first
+      const bigger = cam(125_000, 125_000, { widthPx: 900, heightPx: 700 });
+      engine.renderTerrain({ camera: bigger, exaggeration: 1 }, opts);
+      vi.advanceTimersByTime(DRAPE_SETTLE_MS);
+      engine.renderTerrain({ camera: bigger, exaggeration: 1 }, opts);
+      const at = renderer.log.indexOf("drape0");
+      expect(at).toBeGreaterThan(0);
+      expect(renderer.log.slice(0, at)).toContain("release0");
+    } finally {
+      vi.useRealTimers();
+    }
+  });
+
+  it("halves the allowance when the GPU cannot hold the layers, not below the budget's third (issue 363)", async () => {
+    const budget = 30 * 1024 * 1024;
+    const { engine, renderer, cam } = await withTerrain(budget);
+    Object.defineProperty(renderer, "maxTextureSize", { value: 16384 });
+    renderer.oomAbove = 2_000_000;
+    const camera = cam(125_000, 125_000, { widthPx: 3439, heightPx: 1439 });
+    const changes = vi.fn();
+    engine.onChange = changes;
+    let t: ReturnType<MapGlEngine["renderTerrain"]> | undefined;
+    for (let i = 0; i < 4; i++) {
+      t = engine.renderTerrain({ camera, exaggeration: 1 }, opts);
+      await Promise.resolve();
+    }
+    expect(changes).toHaveBeenCalled();
+    const layers = engine.stats().terrain!.layers;
+    const texels = layers.reduce((n, l) => n + l.widthPx * l.heightPx, 0);
+    expect(texels).toBeLessThanOrEqual(2_000_000);
+    expect(texels).toBeGreaterThan(1_900_000); // the third (1.97 M), as before issue 363
+    expect(renderer.drape(0)).toBeDefined();
+    expect(t?.mesh).not.toBeNull();
   });
 
   it("drops the field and the drape with setTerrain(null); a 2D render draws the 2D view again", async () => {

@@ -184,8 +184,18 @@ export const DRAPE_SETTLE_MS = 150;
 export const DRAPE_ARRIVAL_MS = 500;
 export const DRAPE_ARRIVAL_FACTOR = 4;
 
-/** The drape layers' share of the residency budget (§5.6 decision 5). */
+/**
+ * The drape layers' share of the residency budget (§5.6 decision 5): the texels every screen may
+ * have, and the most of the drape's bytes the budget counts.
+ */
 export const DRAPE_BUDGET_SHARE = 1 / 3;
+/**
+ * Drape texels per canvas device pixel (§5.6 decision 5 as amended, issue 363): room for a tilted
+ * view's near and far layers at the density the screen needs, not only pitch 0's 1.21×.
+ */
+export const DRAPE_SCREEN_FACTOR = 3;
+/** The most drape texels any screen gets (≈ 85 MB with mip chains): a 5K screen at 2× stays a little soft. */
+export const DRAPE_MAX_TEXELS = 16_000_000;
 
 const viewKey = (v: ViewRect) => `${v.centreX},${v.centreY},${v.pxPerUm},${v.widthPx},${v.heightPx},${v.rotationDeg ?? 0}`;
 
@@ -240,6 +250,8 @@ export class MapGlEngine {
   private terrainUploadMs: number | undefined;
   /** The drape layers last rendered (priority order) and the views they were selected for. */
   private drapeLayersDrawn: DrapeLayer[] = [];
+  /** The drape texels this GPU could hold: lowered when a layer's allocation ran out of memory (issue 363). */
+  private drapeTexelCeiling = DRAPE_MAX_TEXELS;
   private drapeKey = "";
   private drapeStale = true;
   private cameraKey = "";
@@ -588,7 +600,7 @@ export class MapGlEngine {
     const s = this.summary;
     if (!s) return;
     this.fixedBytes = s.bytes.base + s.bytes.large + this.atlasBytes + this.renderer.textAtlasBytes + (this.course?.part.gpuBytes ?? 0) + (this.page?.part.gpuBytes ?? 0) + (this.edit?.part.gpuBytes ?? 0) +
-      this.fieldBytes() + (this.mesh ? this.renderer.drapeBytes : 0);
+      this.fieldBytes() + this.countedDrapeBytes();
     this.lru.fixedBytes = this.fixedBytes;
   }
 
@@ -969,15 +981,31 @@ export class MapGlEngine {
     }
   }
 
+  /**
+   * The drape's bytes the budget counts (§5.6 "Budget"): up to its third. What a large screen's
+   * drape takes beyond that is the screen's memory, as the canvas's own buffers are, and does not
+   * evict detail.
+   */
+  private countedDrapeBytes(): number {
+    return this.mesh ? Math.min(this.renderer.drapeBytes, Math.floor(this.opts.budgetBytes * DRAPE_BUDGET_SHARE)) : 0;
+  }
+
   private fieldBytes(): number {
     return this.mesh ? fieldTextureBytes(this.mesh.width, this.mesh.height) : 0;
   }
 
-  /** The drape's texel limits: a third of the budget (mip chains included), `DRAPE_MAX_SIDE` per side (§5.6 decision 5). */
-  drapeLimits(): { maxSide: number; maxPixels: number } {
+  /**
+   * The drape's texel limits (§5.6 decision 5 as amended, issue 363): `DRAPE_SCREEN_FACTOR` × the
+   * canvas's device pixels, at most `DRAPE_MAX_TEXELS`, never less than a third of the budget (mip
+   * chains included); `DRAPE_MAX_SIDE` per side, lowered to `MAX_TEXTURE_SIZE`.
+   */
+  drapeLimits(screen?: { widthPx: number; heightPx: number }): { maxSide: number; maxPixels: number } {
+    const share = Math.floor((this.opts.budgetBytes * DRAPE_BUDGET_SHARE) / DRAPE_TEXEL_BYTES);
+    const px = screen ? screen.widthPx * screen.heightPx : 0;
+    const forScreen = Number.isFinite(px) && px > 0 ? Math.min(this.drapeTexelCeiling, Math.floor(DRAPE_SCREEN_FACTOR * px)) : 0;
     return {
       maxSide: Math.min(DRAPE_MAX_SIDE, this.renderer.maxTextureSize),
-      maxPixels: Math.floor((this.opts.budgetBytes * DRAPE_BUDGET_SHARE) / DRAPE_TEXEL_BYTES),
+      maxPixels: Math.max(share, forScreen),
     };
   }
 
@@ -1012,7 +1040,7 @@ export class MapGlEngine {
     const first = this.selection !== "3d" || this.drapeKey === "";
     let layers = this.drapeLayersDrawn;
     if (first || t0 - this.lastMoveAt >= DRAPE_SETTLE_MS) {
-      const next = drapeLayers(cam, meshBox(mesh, e), mesh.originUm, this.drapeLimits());
+      const next = drapeLayers(cam, meshBox(mesh, e), mesh.originUm, this.drapeLimits(cam));
       const key = next.map((l) => viewKey(l.view)).join(";") || "none";
       if (first || key !== this.drapeKey) {
         layers = next;
@@ -1035,12 +1063,29 @@ export class MapGlEngine {
     } else if (this.rebuild(t0)) this.drapeStale = true;
     if (this.drapeStale && !(this.dirty && this.arrivalOnly)) {
       const d = { drawCalls: 0, tiles: 0, cpuMs: 0, layers: layers.length };
+      // Free every layer before the new ones are made when any size changes: a remade slot 0 beside
+      // the old slot 1 would hold up to twice a screen-sized allowance for a moment (issue 363).
+      const old = this.drapeLayersDrawn;
+      const resized = layers.length !== old.length || layers.some((l, i) => l.view.widthPx !== old[i].view.widthPx || l.view.heightPx !== old[i].view.heightPx);
+      this.renderer.releaseDrapes(resized ? 0 : layers.length);
+      let outOfMemory = false;
       layers.forEach((l, i) => {
         const r = this.renderer.renderDrape(i, l.view, hopts);
         d.drawCalls += r.drawCalls;
         d.tiles += r.tiles;
+        outOfMemory ||= !!r.outOfMemory;
       });
-      this.renderer.releaseDrapes(layers.length);
+      if (outOfMemory) {
+        // The GPU could not hold these layers: halve the allowance (not below the budget's third, which
+        // fitted before issue 363) and select again at the next frame.
+        const texels = layers.reduce((n, l) => n + l.view.widthPx * l.view.heightPx, 0);
+        const share = Math.floor((this.opts.budgetBytes * DRAPE_BUDGET_SHARE) / DRAPE_TEXEL_BYTES);
+        if (texels > share) {
+          this.drapeTexelCeiling = Math.max(share, Math.floor(texels / 2));
+          this.drapeKey = "";
+          queueMicrotask(() => this.onChange?.());
+        }
+      }
       d.cpuMs = performance.now() - t0;
       drape = d;
       this.drapeLayersDrawn = layers;

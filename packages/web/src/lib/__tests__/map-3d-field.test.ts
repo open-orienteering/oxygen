@@ -1,6 +1,7 @@
 import { describe, expect, it } from "vitest";
 import { HEIGHT_NO_DATA, isConfident, sampleHeight } from "@oxygen/shared/src/terrain/field/read.js";
-import { coarsenFactor, coarsenField, padFieldToBounds, viewerField } from "../map-3d-field";
+import { FIELD_MAX_SIDE, coarsenFactor, coarsenField, padFieldToBounds, viewerField } from "../map-3d-field";
+import { DRAPE_MAX_SIDE } from "../../map-gl/terrain/footprint";
 import { coneField, fieldFromGrid, CONE } from "../../map-gl/terrain/synthetic";
 
 describe("padFieldToBounds (map-rendering.md §5.4 \"3D mode\" decision 2)", () => {
@@ -89,5 +90,15 @@ describe("viewerField: within a third of the budget and the texture limit", () =
     // a 2048-texel device
     const phone = viewerField(small, bounds, 150 * 1024 * 1024, 1024);
     expect(Math.max(phone.header.width, phone.header.height)).toBeLessThanOrEqual(1024);
+  });
+
+  it("keeps the field at 4096 a side on a GPU that allows more, though the drape may take 8192 (issue 363)", () => {
+    expect(FIELD_MAX_SIDE).toBe(4096);
+    expect(DRAPE_MAX_SIDE).toBe(8192);
+    // 6000 × 100 cells, a budget with room: only the side limit coarsens it
+    expect(coarsenFactor(6000, 100, 1e12, Math.min(FIELD_MAX_SIDE, 16384))).toBe(2);
+    const wide = fieldFromGrid(6000, 4, () => 5, { cellMm: 0.1 });
+    const f = viewerField(wide, null, 1 << 40, 16384);
+    expect(Math.max(f.header.width, f.header.height)).toBeLessThanOrEqual(FIELD_MAX_SIDE);
   });
 });

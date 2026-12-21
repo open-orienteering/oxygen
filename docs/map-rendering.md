@@ -2311,12 +2311,15 @@ Research 10 §5 step 3, §8; slice H answers 6 and 7.
 3. **The field's share of the budget** (§5.6 decision 5 counts it, sets no
    limit): the viewer **coarsens** the padded field by the smallest whole
    factor `f` for which `W · H · 5 ≤ budget / 3` and both sides ≤
-   `min(4096, MAX_TEXTURE_SIZE)` — a cell of the result is the mean of the
+   `min(FIELD_MAX_SIDE = 4096, MAX_TEXTURE_SIZE)` (the field's own
+   constant since issue 363 raised the drape's side cap) — a cell of the result is the mean of the
    data cells of its `f × f` block, no-data when more than half of the
    block is no-data, confident when most of its data cells are. A club
    map's 150 MB never coarsens a corpus field; an event map's 30 MB takes
-   a sprint's 0.2 mm cells to 0.4 mm. The drape keeps its own third
-   (decision 5), so field + drape stay within two thirds.
+   a sprint's 0.2 mm cells to 0.4 mm. The budget counts at most a third
+   for the drape (§5.6 decision 5), so field + drape stay within two
+   thirds of it; what a large screen's drape takes beyond that third is
+   the screen's memory (issue 363).
 
 **Decided with the user (H11, 2026-11-15)** — choosing the surface; the
 rules are in "Surface (H11)" below.
@@ -2903,14 +2906,25 @@ and `worker.ts` (the field's CPU preparation).
    not drawn in 3D by the engine. The viewer pads the field with no-data
    cells to the document's bounds before it gets there (H7, §5.4 "3D
    mode" decision 2), so the sheet is drawn at the edge's heights.
-5. **The cap is inside the residency budget.** The height and normal
-   textures and the drape layers count against the existing budget
-   (30 MB event maps, 150 MB club maps; `budgetBytes()`); the drape
-   layers together may take at most a third of it (10 / 50 MB, mip chain
-   included) and at most 4096 texels per side. On a phone at an event
-   map that is ≈ 1.9 M drape texels against a 2.6 M-pixel canvas (0.85×
-   linear at pitch 0). Revisited only if the measurements or the H-gate
-   show it.
+5. **The cap follows the screen** (amended 2026-12-21, issue 363). As
+   first decided the drape layers took at most a third of the residency
+   budget (30 MB event maps, 150 MB club maps; `budgetBytes()`), 4096
+   texels per side, and the decision said it would be revisited if it
+   showed: it did — an event map on a 3439 × 1439 screen was drawn at
+   0.57× (each texel over 1.75 pixels), "pixelated" full screen. The
+   residency budgets size the map's own geometry by the document's
+   provenance (01 §9); what the drape needs is set by the screen. Now
+   the layers together may take `DRAPE_SCREEN_FACTOR` (3) texels per
+   canvas device pixel — room for a tilted view's near and far layers —
+   at most `DRAPE_MAX_TEXELS` (16 M, ≈ 85 MB with mips) and never less
+   than the budget's third, at most `DRAPE_MAX_SIDE` (8192) per side.
+   The budget counts the height and normal textures and the drape up to
+   its third; the rest is the screen's memory, like the canvas's own
+   buffers. **Decided by the user** (2026-12-21): sharp when tilted too
+   (factor 3, not 1.5), the same rule on phones (≈ 40 MB on a 2.6
+   M-pixel phone canvas, what a club map already used there), the 16 M
+   ceiling (a 4K or 5K screen at 2× stays a little soft), and the longer
+   drape re-render on a large screen accepted, measured.
 
 #### Input
 
@@ -3228,8 +3242,9 @@ role: "near" | "far", view: ViewRect, needPxPerUm }`, priority order:
   its minimum is at a vertex). At pitch 0 every point is at the same
   depth and `need = focalPx / distanceUm` — the 2D `pxPerUm`
   (`distanceForPxPerUm`'s inverse).
-- **Cap** (decision 5): the density is lowered until the layer's sides
-  are at most `limits.maxSide` and its texels at most `limits.maxPixels`.
+- **Cap** (decision 5 as amended): the density is lowered until the layer's sides
+  are at most `limits.maxSide` and its texels at most `limits.maxPixels`
+  (the engine's `drapeLimits(camera)`, "Budget" below).
   The rectangle's edges are snapped outward to the screen's pixel grid
   at pitch 0 (`u = u_t + (k − width / 2) / ρ` about the target, k
   whole), so at pitch 0 the texel centres fall on the pixel centres —
@@ -3324,15 +3339,30 @@ shows changes** — never per camera frame:
 #### Budget (H6, decision 5)
 
 - The field's textures (`W · H · 5` bytes: R16I and RGB8_SNORM) and the
-  drape layers' (`drapeBytes`, mips included) join the engine's fixed
-  bytes, so the LRU evicts detail around them as it does around the
-  course part.
-- `drapeLimits()`: `maxSide = min(DRAPE_MAX_SIDE = 4096,
-  MAX_TEXTURE_SIZE)`, `maxPixels = budget · DRAPE_BUDGET_SHARE (⅓) /
-  DRAPE_TEXEL_BYTES (16 / 3)` — 1.97 M texels at an event map's 30 MB,
-  9.8 M at a club map's 150 MB.
+  drape layers' (`drapeBytes`, mips included) **up to
+  `budget · DRAPE_BUDGET_SHARE` (⅓)** join the engine's fixed bytes, so
+  the LRU evicts detail around them as it does around the course part.
+- `drapeLimits(camera)` (issue 363): `maxSide = min(DRAPE_MAX_SIDE =
+  8192, MAX_TEXTURE_SIZE)`, `maxPixels = max(third, min(DRAPE_MAX_TEXELS
+  = 16 M, DRAPE_SCREEN_FACTOR (3) · widthPx · heightPx))` with `third =
+  budget · ⅓ / DRAPE_TEXEL_BYTES (16 / 3)` — 1.97 M texels at an event
+  map's 30 MB, 9.8 M at a club map's 150 MB. The reporter's 3439 × 1439
+  screen gets 14.8 M (≈ 79 MB); an 897 × 1146 window 3.1 M; a 2.6 M-pixel
+  phone canvas 7.8 M (≈ 42 MB); 3439 × 1439 at 2× the 16 M ceiling.
+  Without a camera (or with a size that is not a positive number), the
+  third.
+- **A GPU that cannot hold it** (issue 363): `renderDrape` checks
+  `OUT_OF_MEMORY` after the layer's `texStorage2D` and reports
+  `outOfMemory` with the slot left empty; the engine then lowers its
+  ceiling to half the layers' texels (never below the third, which
+  fitted before) and selects again at the next frame. When any layer's
+  size changes, every old layer is freed before the new ones are made,
+  so a remade layer never sits beside an old one of the full allowance.
 - Not counted: the tile target (as the canvas's own MSAA buffers and the
-  loupe's target are not) — reported in the stats.
+  loupe's target are not) — reported in the stats — and the drape's
+  bytes beyond the third: they scale with the screen, not the map, and
+  evicting the map's detail for them would leave the drape without the
+  detail it is drawn from.
 - A drape re-render is not a frame for 04 §9's "≤ 300 draws": its draws
   and time are reported apart ("Measurements (H6)"); mesh frames are held
   to the frame budget.
@@ -3345,7 +3375,7 @@ engine.terrainMesh / engine.terrainField;           // for H7's pick and camera 
 engine.renderTerrain(frame: { camera; exaggeration; lodPx?; level?; lines?; pxRatio? }, opts: DocumentRenderOptions, target?): TerrainFrameStats;
                                                     // lines: TerrainLine[] (H8, "Lines"), drawn after the mesh; stats.lines
 engine.invalidateDrape(): void;
-engine.drapeLimits(): { maxSide; maxPixels };
+engine.drapeLimits(screen?: { widthPx; heightPx }): { maxSide; maxPixels };   // "Budget" (issue 363)
 engine.stats().terrain  // fieldBytes, drapeBytes, scratchBytes, layers (role, size, pxPerUm, ratio = density / need),
                         // drapeRenders, lastDrapeMs / Draws / Tiles, the worker's prepareMs, uploadMs
 ```
@@ -3508,12 +3538,12 @@ Mesh frames (p50 / p95 ms) and drape re-renders:
 | `map-gl/terrain/__tests__/pick.test.ts` | the analytic cone met within half a cell at pitch 0, 60 (exaggeration 1, 3) and grazing; surface point → project → `screenRay` → pick within half a cell; `heightM` = `sampleHeight` within one unit at two exaggerations; `data` false on the margin; misses |
 | `map-gl/terrain/__tests__/lines.test.ts` (H8) | `liftPolyline`: origin removed, height units above `zMin`; densified to the cell with the original points kept; every vertex on the drawn surface and `sampleHeight` within one unit; a chord across the cone's apex goes over it; the filled height on the no-data margin; broken off the mesh, single points and empty input dropped, a repeated fix skipped; another `surface` sampled (H11's seam). `lineInstances`: one instance per segment, one range per line, none across a gap, the step doubled to fit `MAX_LINE_SEGMENTS`. `lineVertex`: tilted (45°–70°, three exaggerations) the vertex projects its half width + ½ px (plus the lift) above its ground point and in front of it; the bias moves it along its ray only; looking straight down it is on its ground point under the eye and the rise capped |
 | `map-gl/terrain/__tests__/shade.test.ts` | flat = 1; sin θ + cos θ facing the light, cos θ − sin θ away, cos θ across; the clamps; exaggeration in the shader = `heightNormals(field, e)`; the colour product; the GLSL's constants |
-| `map-gl/terrain/__tests__/footprint.test.ts` (H6) | footprint → view: the screen rectangle at pitch 0, the analytic trapezoid tilted, every on-screen surface point of 40 random cameras inside the footprint and a layer, the box clip, empty when looking away; the pitch-0 layer is the 2D view grown by the margin (same pixel offsets, screen parity) at any bearing; limits never exceeded over 60 random cameras; split by need on a wide depth range — each layer at its need when the cap allows, the far one at the split depth's, fewer texels than one layer, the near one inside the far one and over the ground beyond the screen's bottom edge, every on-screen ground point at least at its need; both scaled together under the cap; one layer on a narrow depth range and at pitch 0 when capped; a tiny texel allowance terminates; at pitch 0 the texels lie on the pixels even where the screen crosses the field's edge; tiles partition the layer and draw every texel where its matrix puts it |
+| `map-gl/terrain/__tests__/footprint.test.ts` (H6) | footprint → view: the screen rectangle at pitch 0, the analytic trapezoid tilted, every on-screen surface point of 40 random cameras inside the footprint and a layer, the box clip, empty when looking away; the pitch-0 layer is the 2D view grown by the margin (same pixel offsets, screen parity) at any bearing; limits never exceeded over 60 random cameras; split by need on a wide depth range — each layer at its need when the cap allows, the far one at the split depth's, fewer texels than one layer, the near one inside the far one and over the ground beyond the screen's bottom edge, every on-screen ground point at least at its need; both scaled together under the cap; one layer on a narrow depth range and at pitch 0 when capped; a tiny texel allowance terminates; at pitch 0 the texels lie on the pixels even where the screen crosses the field's edge; tiles partition the layer and draw every texel where its matrix puts it; a 2×-ultrawide layer wider than 4096 at its need under `DRAPE_MAX_SIDE` 8192 (issue 363) |
 | `map-gl/__tests__/worker-terrain.test.ts` (H6) | the `terrain` request's prepared mesh and normals equal `buildTerrainMesh` and `heightNormals` on a cone and a noise field, without a document; the two arrays transferred; an error names its generation |
-| `map-gl/__tests__/engine.test.ts` "terrain" (H6) | the field prepared in the worker and uploaded at the document's origin; drape before mesh, the layer's matrix = `viewMatrix` of its view, the hand-over view at pitch 0; mesh only while the camera moves, the settle timer's `onChange`, one re-render after it and none for the same camera; a content change and `invalidateDrape` re-render at once over the same layers; the layers' cells requested and drawn, detail arrivals re-render, gated per layer; the field and drape in `residentBytes`, the drape ≤ ⅓ of a small budget; `setTerrain(null)` drops both; a 2D render after a 3D frame draws the 2D view's cells; a superseded `setTerrain` rejects; arrivals held to `DRAPE_ARRIVAL_MS` and the last at once; a near layer above the gate and a far one below (detail drawn and requested for the near one's cells only, `whenComplete` on them); a load moves the mesh to the new origin and re-selects; a worker failure rejects and keeps the field and mesh; `dispose` rejects a request in flight; a camera that sees no mesh renders no drape |
-| `e2e/map-terrain.spec.ts` | §5.6 (H6, H8) |
+| `map-gl/__tests__/engine.test.ts` "terrain" (H6) | the field prepared in the worker and uploaded at the document's origin; drape before mesh, the layer's matrix = `viewMatrix` of its view, the hand-over view at pitch 0; mesh only while the camera moves, the settle timer's `onChange`, one re-render after it and none for the same camera; a content change and `invalidateDrape` re-render at once over the same layers; the layers' cells requested and drawn, detail arrivals re-render, gated per layer; `drapeLimits` from the screen (3 texels per pixel, at least the budget's third, at most 16 M; the side lowered to `MAX_TEXTURE_SIZE`), the reporter's 3439 × 1439 at an event budget drawn at ratio 1, the field and the drape's third in `residentBytes`, the rest of a large screen's drape not (issue 363); `setTerrain(null)` drops both; a 2D render after a 3D frame draws the 2D view's cells; a superseded `setTerrain` rejects; arrivals held to `DRAPE_ARRIVAL_MS` and the last at once; a near layer above the gate and a far one below (detail drawn and requested for the near one's cells only, `whenComplete` on them); a load moves the mesh to the new origin and re-selects; a worker failure rejects and keeps the field and mesh; `dispose` rejects a request in flight; a camera that sees no mesh renders no drape |
+| `e2e/map-terrain.spec.ts` | §5.6 (H6, H8); issue 363: a 3439 × 1439 canvas at an event budget drawn at ratio 1 with the 3D frame equal to the 2D frame, and a 2 MB budget's tilted close-up given 3 texels per canvas pixel (more than the budget's third) |
 | `e2e/map-terrain.spec.ts` "lines on the terrain" (H8) | `doc=course&field=cone&line=…`: two opaque 8 px lines across the cone, 8 mm south and north of the apex. From above both are drawn; ≤ 7 mesh draws, 2 lines in 4 draws. 20° above the horizon at 5× the near one is drawn on its flank and the far one is hidden — no line colour where it would be, and the pick there meets the cone in front of it; at 1× the far flank faces the camera and the same line is drawn to its full width (≥ 6 of the 8 px rows in the column through it: the shader's half-width rise — centred on the ground line the terrain would swallow half). An X at half opacity on the flat field, from above: at the crossing and on a single stretch the colour is one blend of the line over the frame without it (± 8 levels; twice would be three quarters) — and on flat ground at the box's top, so it is in front of the near plane (`NEAR_HEADROOM`) |
-| `e2e/map-gl-doc.spec.ts` "terrain=1" (H6) | the 3D bench on `e2e/test.ocd` at the event budget: the field prepared in the worker, 240 frames per scenario, drape re-renders only at the start and after the pauses, ≤ 7 mesh draws, drape ≤ 10 MB |
+| `e2e/map-gl-doc.spec.ts` "terrain=1" (H6) | the 3D bench on `e2e/test.ocd` at the event budget: the field prepared in the worker, 240 frames per scenario, drape re-renders only at the start and after the pauses, ≤ 7 mesh draws, the drape within its allowance (`max(⅓ budget, min(16 M, 3 · w · h) texels)`, issue 363) |
 
 ### 5.3 PDF (shared/print)
 
@@ -4795,6 +4825,16 @@ The shared module is exported as a namespace: `import { render } from
 
 ## 8. Pending in this chapter
 
+- **The drape on a large screen, measured on a GPU** (issue 363, §5.6
+  decision 5 as amended). The screen-sized allowance is covered by unit
+  and E2E tests (SwiftShader); its re-render time on settle at 3440 ×
+  1440 (≈ 15 M texels, about 20 tiles) and the drape's MB on a real
+  phone are not yet in "Measurements (H6)", nor is residency on a real
+  event map at 3440 × 1440: a drape at ratio 1 is above the zoom gate
+  where the old 0.57× one often was not, so 3D on an event map requests
+  detail cells into the room the field and the drape's third leave, and
+  may report `overBudget` (§5.2: the drawn cells are kept). If the hitch
+  shows, the remedy is to spread the tiles over several frames.
 - **Alpha** (§3.9). The stream, the reference raster and the PDF carry
   opacity and Multiply since J1, the WebGL2 arena path since J3 (§5.2
   "Alpha layers", the §6.2 alpha tier); the per-pass path refuses them.

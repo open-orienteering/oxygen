@@ -2,7 +2,7 @@ import { describe, expect, it } from "vitest";
 import { viewMatrix } from "../../view";
 import { cameraFrame, distanceForPxPerUm, type Box3, type TerrainCamera } from "../camera";
 import { transform } from "../mat4";
-import { DRAPE_MARGIN, DRAPE_SPLIT_RATIO, drapeLayers, drapeTexels, drapeTiles, groundFootprint, type Pt } from "../footprint";
+import { DRAPE_MARGIN, DRAPE_MAX_SIDE, DRAPE_SPLIT_RATIO, drapeLayers, drapeTexels, drapeTiles, groundFootprint, type Pt } from "../footprint";
 import { seededRandom } from "../synthetic";
 
 const ORIGIN = { x: 1_000_000, y: -200_000 };
@@ -145,6 +145,20 @@ describe("drapeLayers (map-rendering.md §5.6 \"Drape layers\")", () => {
         expect(view.pxPerUm).toBeLessThanOrEqual(layers[0].needPxPerUm * (1 + 1e-12));
       }
     }
+  });
+
+  it("draws an ultrawide screen wider than 4096 texels at what it needs (issue 363)", () => {
+    expect(DRAPE_MAX_SIDE).toBe(8192);
+    // 3439 × 1439 at 2×: 6878 device px across, under a side cap of 8192
+    const cam = camera({ widthPx: 6878, heightPx: 2878 });
+    const layers = drapeLayers(cam, big, ORIGIN, { maxSide: DRAPE_MAX_SIDE, maxPixels: 1e9 });
+    expect(layers).toHaveLength(1);
+    expect(layers[0].view.widthPx).toBeGreaterThan(4096);
+    expect(layers[0].view.widthPx).toBeLessThanOrEqual(DRAPE_MAX_SIDE);
+    expect(layers[0].view.pxPerUm / layers[0].needPxPerUm).toBeCloseTo(1, 12);
+    // the old 4096 cap would have halved it
+    const old = drapeLayers(cam, big, ORIGIN, { maxSide: 4096, maxPixels: 1e9 });
+    expect(old[0].view.pxPerUm / old[0].needPxPerUm).toBeLessThan(0.6);
   });
 
   it("splits a wide depth range by need: a near layer at the nearest point's density, the far one at the split depth's", () => {

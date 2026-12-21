@@ -170,7 +170,7 @@ test.describe("WebGL2 map backend — whole document", () => {
 
   test("terrain=1: the 3D bench drapes the document over a field, re-rendering only when the camera settles (§5.6, H6)", async ({ page }, testInfo) => {
     test.setTimeout(180_000); // 480 software-rendered 3D frames
-    // the event budget: the drape may take a third of it
+    // the event budget: the drape may take a third of it, or more on a large canvas (issue 363)
     await page.goto("/dev/map-gl-doc?mode=envelope&terrain=1&budget=30");
     await page.getByTestId("map-gl-doc-file").setInputFiles("e2e/test.ocd");
     const canvas = page.getByTestId("map-gl-doc-canvas");
@@ -178,6 +178,7 @@ test.describe("WebGL2 map backend — whole document", () => {
     await page.getByTestId("map-gl-doc-bench").click();
     await expect(canvas).toHaveAttribute("data-bench", "done", { timeout: 120_000 });
     const t = await page.evaluate(() => (window as unknown as DocWindow).__mapGlDoc?.terrainBench);
+    const size = await canvas.evaluate((c) => ({ w: (c as HTMLCanvasElement).width, h: (c as HTMLCanvasElement).height }));
     expect(t).toBeDefined();
     if (!t) return;
     testInfo.annotations.push({ type: "map-gl-doc-terrain-bench", description: JSON.stringify(t) });
@@ -193,8 +194,10 @@ test.describe("WebGL2 map backend — whole document", () => {
       expect(sc.maxMeshDraws).toBeGreaterThan(0);
       expect(sc.maxMeshDraws).toBeLessThanOrEqual(7);
       expect(sc.layers.length).toBeGreaterThan(0);
-      expect(sc.drapeBytes).toBeLessThanOrEqual((30 * 1024 * 1024) / 3);
-      expect(sc.maxResidentBytes).toBeGreaterThan(sc.drapeBytes);
+      // the drape's allowance: 3 texels per canvas pixel (at most 16 M), at least the budget's third (issue 363)
+      expect(sc.drapeBytes).toBeLessThanOrEqual(Math.max((30 * 1024 * 1024) / 3, Math.min(16_000_000, 3 * size.w * size.h) * (16 / 3)));
+      // the budget counts the drape only up to its third (issue 363)
+      expect(sc.maxResidentBytes).toBeGreaterThan(Math.min(sc.drapeBytes, (30 * 1024 * 1024) / 3));
     }
     await expect(page.getByTestId("map-gl-doc-terrain-bench-result")).toContainText("bench 3D orbit");
   });
