@@ -43,8 +43,8 @@ function batteryBgColor(volts: number): string {
 
 function BatteryCell({ voltage, cardType }: { voltage: number | null; cardType: string }) {
   const { t } = useTranslation("devices");
-  const isSIAC = cardType === "SIAC";
-  if (!isSIAC) return <span className="text-slate-200">—</span>;
+  // Only a card with a battery has a voltage, so a measured one shows whatever the card's name.
+  if (cardType !== "SIAC" && !(voltage && voltage > 0)) return <span className="text-slate-200">—</span>;
   if (voltage == null || voltage <= 0) {
     return (
       <span className="text-slate-300 text-xs italic" title={t("notMeasured")}>
@@ -436,7 +436,7 @@ function CardDetailPanel({ cardNo, onReturnToggled }: { cardNo: number; onReturn
 
   const d = detail.data;
   const cardType = d.cardType || (d.cardNo > 0 ? getCardType(d.cardNo) : "Unknown");
-  const isSIAC = cardType === "SIAC";
+  const hasBattery = cardType === "SIAC" || (d.batteryVoltage ?? 0) > 0;
   // Narrow the JSONB `metadata` value to the shape the battery block
   // consumes. The widening through `unknown` is needed because Prisma
   // emits `JsonValue` here, which trips TS2589 if compared against the
@@ -677,7 +677,7 @@ function CardDetailPanel({ cardNo, onReturnToggled }: { cardNo: number; onReturn
       )}
 
       {/* Battery & Card Info (SIAC only) */}
-      {isSIAC && (
+      {hasBattery && (
         <BatteryDetailBlock
           batteryVoltage={d.batteryVoltage}
           metadata={metadataForBattery ?? undefined}

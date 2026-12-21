@@ -132,6 +132,8 @@ describe("toSICardReadout — card type, battery, owner", () => {
 
   it("names a 9xxxxxx card SI11", () => {
     expect(toSICardReadout(card([], { cardNumber: 9000123, family: 15 })).cardType).toBe("SI11");
+    // A number range of another kind of card does not override family 15.
+    expect(toSICardReadout(card([], { cardNumber: 14000123, family: 15 })).cardType).toBe("SIAC");
   });
 
   it("lets the number range win when it disagrees with the family", () => {

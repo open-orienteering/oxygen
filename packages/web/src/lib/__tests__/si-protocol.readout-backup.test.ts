@@ -318,6 +318,17 @@ describe("parseReadoutBackupBuffer (M_READOUT slot layout)", () => {
       );
     });
 
+    it("an fCard slot is skipped with all its bytes, never read as a SIAC", () => {
+      const at = 0x600 - READOUT_BACKUP_FIXTURE_BASE_ADDR;
+      const img = Uint8Array.from(READOUT_BACKUP_FIXTURE.subarray(at, at + 0x400));
+      img[24] = 0x0e;
+      const { records, skipped } = parseReadoutBackupBufferDetailed(img, 0x600);
+      expect(records).toEqual([]);
+      expect(skipped).toHaveLength(1);
+      expect(skipped[0]).toMatchObject({ slotAddress: 0x600, reason: "parse-failed" });
+      expect(skipped[0].rawBytesHex).toHaveLength(0x400 * 2);
+    });
+
     it("an SI5-range chunk with an implausible punch pointer is reported as skipped", () => {
       const sl = Uint8Array.from(READOUT_BACKUP_FIXTURE.slice(0xd00, 0xd80));
       sl[23] = 0x80;

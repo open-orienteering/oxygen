@@ -170,7 +170,6 @@ A unit's backup is read whole or says why not, failed punches are shown, and eve
 
 | Id | Sub-slice | Status |
 |----|-----------|--------|
-| R1 | Control backup import makes no duplicates | in review (branch `claude/project-thread-ii5rpq`) |
 | R2 | Backup read plan (full units), failed punches shown, clear gate, raw copy | blocked: N10, N2 |
 | R3 | Readout backup cut by marks, not by a fixed length | blocked: R2 |
 | R4 | Backup reads kept on the server | blocked: R2 |

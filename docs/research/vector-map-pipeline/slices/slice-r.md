@@ -10,7 +10,7 @@ A unit's backup is read whole or the operator is told what is missing; a unit is
 
 | Id | Sub-slice | Depends on | Area | Status |
 |----|-----------|------------|------|--------|
-| R1 | **Control backup import makes no duplicates.** `importBackupPunches` inserts only records the event lacks and answers `inserted` and `duplicates`. Unit and integration tests; bugfix note | — | `api/{backupPunchDedupe,routers/control}.ts` | in review |
+| R1 | **Control backup import makes no duplicates.** `importBackupPunches` inserts only records the event lacks and answers `inserted` and `duplicates`. Unit and integration tests; bugfix note | — | `api/{backupPunchDedupe,routers/control}.ts` | done (PR 367) |
 | R2 | **Backup read plan.** The full flag (`0x3D`), the memory size and the pointer decide what is read; a unit that has started over is read as a ring. Failed punches (time high byte `F0` or more), records without a time and undecodable records are shown, never imported as punches. Automatic clear runs only when nothing was left out. The raw copy can be downloaded | N10, N2, R1 | `web/lib/{si-backup,webserial,backup-readout}.ts`, `web/pages/ControlsPage.tsx` | blocked: N10, N2 |
 | R3 | **Readout backup cut by marks.** A card runs from its start block to the next start block instead of taking a fixed eight blocks; a doubtful slot is reported with its bytes | R2 | `web/lib/{si-backup,si-protocol}.ts` | blocked: R2 |
 | R4 | **Backup reads kept on the server.** One new table with the raw bytes and findings of each read; failed punches listed on Backup Punches. They never enter `punches`, whose readers would count them | R2 | `api/prisma`, `api/routers/control.ts`, backup, restore, checkout, `web/pages/BackupPunchesPage.tsx` | blocked: R2 |

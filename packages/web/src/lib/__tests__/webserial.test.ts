@@ -545,6 +545,17 @@ describe("card readout through the serial reader", () => {
     expect(h.readouts).toHaveLength(1);
   });
 
+  it("a block 0 of another series twice fails the read", async () => {
+    const blocks = SI8_2220164();
+    blocks[0][24] = 0x01;
+    const h = await makeReader((p) => serveCard(p, blocks));
+    h.port.push(det8(2220164, 0x02));
+    await settle();
+    expect(h.port.blockRequests()).toEqual([0, 0]);
+    expect(h.failures.map((f) => f.reason)).toEqual(["bad-block"]);
+    expect(h.port.ackCount()).toBe(0);
+  });
+
   it("a block 0 of another card is asked for once more, then the read succeeds", async () => {
     const blocks = SI8_2220164();
     const other = blocks[0].slice();
