@@ -13,9 +13,8 @@ import { useState } from "react";
 import { useTranslation } from "react-i18next";
 import type { PrintQuality } from "@oxygen/shared/print";
 import { trpc } from "../lib/trpc";
+import { PRINT_QUALITIES } from "../lib/editor/export-menu";
 
-/** `PRINT_QUALITIES` in the shared print module, listed here so the page does not load that module (pdf-lib) up front. */
-const PRINT_QUALITIES: readonly PrintQuality[] = ["draft", "high", "original"];
 
 const LABEL = { draft: "printQualityDraft", high: "printQualityHigh", original: "printQualityOriginal" } as const satisfies Record<PrintQuality, string>;
 
@@ -37,6 +36,8 @@ export function PrintExportSettings({ ns, testIdPrefix, canEdit, flatten, onFlat
   /** The pick shown at once while it saves (a controlled radio otherwise snaps back until the answer). */
   const [picked, setPicked] = useState<PrintQuality | null>(null);
   const save = trpc.course.setPrintQuality.useMutation({
+    // Offline the pick fails on the error line at once, never waits to be sent later (CompetitionShell's note).
+    networkMode: "always",
     onSuccess: (_data, input) => utils.course.getPrintQuality.setData(undefined, { quality: input.quality }),
     onError: (err) => onError(err.message),
     onSettled: () => {
@@ -47,7 +48,7 @@ export function PrintExportSettings({ ns, testIdPrefix, canEdit, flatten, onFlat
   const current = picked ?? quality.data?.quality;
 
   return (
-    <div className="border-b border-slate-100 px-3 py-2 text-xs text-slate-700" data-testid={`${testIdPrefix}-settings`}>
+    <div role="group" aria-label={t("printQuality")} className="border-b border-slate-100 px-3 py-2 text-xs text-slate-700" data-testid={`${testIdPrefix}-settings`}>
       <div role="radiogroup" aria-label={t("printQuality")} className="flex items-center gap-2" title={t("printQualityHint")}>
         <span className="text-slate-500">{t("printQuality")}</span>
         {PRINT_QUALITIES.map((q) => (

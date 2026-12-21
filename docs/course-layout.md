@@ -1948,8 +1948,8 @@ menu (`course-export-…`): the event's quality, three radios
 (`editor-export-quality-draft|high|original`; `course.getPrintQuality`,
 a pick saved at once with `course.setPrintQuality`, read-only without
 `courses.edit`), and *Flatten transparency (recommended for club
-printers)* (`editor-export-flatten`), the page's state only, off on every
-load. While ticked, each `maps.pdf` entry's URL gains `flatten=1`
+printers)* (`editor-export-flatten`), the page's state only, off each
+time the page opens. While ticked, each `maps.pdf` entry's URL gains `flatten=1`
 (`withExportOptions`) and the server prints it (§8.6 step 0); the Courses
 page's tick does the same for its row buttons and menu entries. The
 quality is never put on a URL: the job carries the event's.

@@ -13,7 +13,11 @@
  */
 
 import type { DescriptionCopies, DescriptionSheetCell } from "@oxygen/shared";
+import type { PrintQuality } from "@oxygen/shared/print";
 import { normaliseQuery } from "../../print/offline-store";
+
+/** `PRINT_QUALITIES` of the shared print module, in its order, listed here so the page does not load that module (pdf-lib) up front (a test keeps them equal; M5a). */
+export const PRINT_QUALITIES: readonly PrintQuality[] = ["draft", "high", "original"];
 
 export type ExportId = "sheet" | "course" | "variant" | "allVariations" | "courseRunners" | "class" | "all" | "allControls" | "setter" | "offline" | "descriptions" | "iofxml" | "ppen";
 
@@ -203,7 +207,12 @@ export function withExportOptions(url: string, o: ExportOptions): string {
   const q = url.indexOf("?");
   const path = q < 0 ? url : url.slice(0, q);
   if (!/\/maps\.pdf$/.test(path)) return url;
-  const params = new URLSearchParams(q < 0 ? "" : url.slice(q + 1));
+  return path + withFlattenQuery(q < 0 ? "" : url.slice(q));
+}
+
+/** A `maps.pdf` query (`""` or `?…`) with `flatten=1`, its other parameters kept (M5a; the Courses page's exports). */
+export function withFlattenQuery(query: string): string {
+  const params = new URLSearchParams(query.startsWith("?") ? query.slice(1) : query);
   params.set("flatten", "1");
-  return `${path}?${params}`;
+  return `?${params}`;
 }

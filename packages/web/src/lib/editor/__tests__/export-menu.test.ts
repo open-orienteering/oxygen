@@ -1,5 +1,6 @@
 import { describe, expect, it } from "vitest";
-import { descriptionSheetsUrl, exportEntries, offlineMapQueries, withExportOptions } from "../export-menu";
+import { descriptionSheetsUrl, exportEntries, offlineMapQueries, PRINT_QUALITIES, withExportOptions, withFlattenQuery } from "../export-menu";
+import { PRINT_QUALITIES as SHARED_QUALITIES } from "@oxygen/shared/print";
 
 const base = { nameId: "my event", courseSeq: 3, sheetSeq: null, canEdit: true };
 const classes = [{ seq: 9, name: "H21" }, { seq: 4, name: "D21" }];
@@ -169,5 +170,21 @@ describe("withExportOptions (M5a, course-print.md §6.3 \"Flatten transparency\"
     const q = offlineMapQueries({ nameId: "e", courses: [{ seq: 2, parentSeq: null }], variants: new Map(), classes: [{ seq: 5, courseSeq: 2 }], sheetSeqs: [1] });
     expect(q.length).toBeGreaterThan(0);
     expect(q.some((x) => /flatten|quality/.test(x))).toBe(false);
+  });
+});
+
+describe("withFlattenQuery (M5a, the Courses page's exports)", () => {
+  it("adds flatten=1 to an empty query, one with and without '?', once", () => {
+    expect(withFlattenQuery("")).toBe("?flatten=1");
+    expect(withFlattenQuery("?courses=3")).toBe("?courses=3&flatten=1");
+    expect(withFlattenQuery("allControls=1")).toBe("?allControls=1&flatten=1");
+    expect(withFlattenQuery("?flatten=1&maps=2")).toBe("?flatten=1&maps=2");
+    expect(withFlattenQuery(`?${new URLSearchParams({ variants: "4:AB" })}`)).toBe("?variants=4%3AAB&flatten=1");
+  });
+});
+
+describe("PrintExportSettings' quality list", () => {
+  it("is the shared print module's, in its order", () => {
+    expect([...PRINT_QUALITIES]).toEqual([...SHARED_QUALITIES]);
   });
 });

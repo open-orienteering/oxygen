@@ -909,6 +909,15 @@ test.describe("the Courses page and Layout mode (E-pages)", () => {
 
 test.describe("auto templates (docs/course-layout.md §5–§7)", () => {
   test.beforeAll(seedBaseMap);
+  // M5a stores Draft on the shared event mid-test: put High back even when an assertion failed in between.
+  test.afterEach(async () => {
+    const res = await fetch(`${API_BASE}/trpc/course.setPrintQuality`, {
+      method: "POST",
+      headers: { "x-competition-id": "itest", "x-forwarded-email": "e2e-admin@oxygen.test", "content-type": "application/json" },
+      body: JSON.stringify({ quality: "high" }),
+    });
+    expect(res.ok, await res.clone().text()).toBe(true);
+  });
 
   test("export a course that has no map yet", async ({ page }) => {
     test.setTimeout(120_000);

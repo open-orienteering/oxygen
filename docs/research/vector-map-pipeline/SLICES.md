@@ -161,7 +161,7 @@ A `maps.pdf` a club printer can take: images capped by their resolution on paper
 | M3 | Encoding by content (JPEG for photographic images, no `/SMask` when opaque) | done (PR 359; the offline canvas copy, PR 360) |
 | M4 | Flatten transparency | done (PR 361) |
 | M5a | The quality and the Flatten tick in both export menus | in review (branch `claude/project-thread-wlh1qi`) |
-| M5b | The estimated size and the 30 MB warning | waits on the user (two cards, 2026-12-21) |
+| M5b | The estimated size and the 30 MB warning | planned (cards answered 2026-12-21) |
 | M6 | An opaque backdrop drawn first in Normal | deferred (user 2026-12-12) |
 | M-gate | The club printer prints a Lusseloppet-like sheet at High without stalling | manual |
 

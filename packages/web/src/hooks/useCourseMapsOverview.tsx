@@ -13,6 +13,7 @@ import { useTranslation } from "react-i18next";
 import { trpc } from "../lib/trpc";
 import { downloadMapsPdf } from "../lib/download-api";
 import { ensureSheetsBestEffort } from "../lib/trpc-links";
+import { withFlattenQuery } from "../lib/editor/export-menu";
 import type { CoursePrintStatus } from "../lib/structured-search/anchors/course-anchors";
 import { formatStoredAt, isOfflinePrepareError, offlinePrintErrorCode, useOfflinePrintProgress, useStoreMapsOffline } from "./useOfflineMaps";
 
@@ -37,13 +38,6 @@ export function layoutLabel(
 ): string {
   const paper = l.paper === "custom" ? `${Math.round(l.paperWidthMm ?? 0)}×${Math.round(l.paperHeightMm ?? 0)} mm` : l.paper;
   return `${paper} · ${orientation(l.orientation === "landscape" ? "landscape" : "portrait")} · 1:${l.printScale}`;
-}
-
-/** `?…` with `flatten=1` (M5a): the other parameters stay as they are. */
-function withFlatten(query: string): string {
-  const q = new URLSearchParams(query.startsWith("?") ? query.slice(1) : query);
-  q.set("flatten", "1");
-  return `?${q}`;
 }
 
 export function useCourseMapsOverview(nameId: string, canEdit: boolean) {
@@ -112,7 +106,7 @@ export function useCourseMapsOverview(nameId: string, canEdit: boolean) {
   // maps.pdf, composed on the device when it can, else by the server (course-print.md §8.6).
   // Offline from the job stored on the device (G17): the notice says when it was stored.
   const download = async (query: string) => {
-    const out = await downloadMapsPdf(nameId, flatten ? withFlatten(query) : query);
+    const out = await downloadMapsPdf(nameId, flatten ? withFlattenQuery(query) : query);
     if (out.storedAt) setNotice({ text: t("exportPrintedStored", { time: formatStoredAt(out.storedAt, i18n.language) }), storedAt: out.storedAt });
   };
 
