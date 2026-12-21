@@ -11,6 +11,7 @@ export interface Si6Spec {
   /** Defaults to pointer + 1. */
   reserve?: number;
   /** Seconds since midnight. */
+  clear?: number;
   check?: number;
   start?: number;
   finish?: number;
@@ -38,6 +39,7 @@ export function si6Blocks(spec: Si6Spec): Map<number, Uint8Array> {
   if (spec.finish !== undefined) b0.set(record(2, spec.finish), 20);
   if (spec.start !== undefined) b0.set(record(3, spec.start), 24);
   if (spec.check !== undefined) b0.set(record(4, spec.check), 28);
+  if (spec.clear !== undefined) b0.set(record(1, spec.clear), 32);
   spec.punches.forEach((p, k) => {
     if (p) blocks.get(SI6_BLOCKS_IN_PUNCH_ORDER[k >> 5])!.set(record(p.code, p.time), (k & 31) * 4);
   });

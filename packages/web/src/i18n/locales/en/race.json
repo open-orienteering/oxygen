@@ -106,7 +106,7 @@
   "replaceFinish": "Replace finish {{time}} with now",
   "applyHoldReason": "see the runner",
   "notifReadFailed": "Card {{number}} was not read: insert it again",
-  "notifReadFailedSi6": "Card {{number}} (SI6) has more than 64 punches: turn on the 192-punch setting on the station",
+  "notifReadFailedSi6": "Card {{number}} (SI6) was not read past punch 64: check that the station has the 192-punch setting on",
   "notifCardUnsupported": "Card {{number}} ({{type}}) cannot be read by Oxygen",
   "cardTypeUnknown": "unknown card type",
   "notifDismiss": "Dismiss"

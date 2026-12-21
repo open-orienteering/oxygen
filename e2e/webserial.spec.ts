@@ -144,17 +144,17 @@ test.describe("WebSerial SI Reader", () => {
     await expect(page.getByTestId("card-notification")).toContainText("209604");
   });
 
-  test("an SI6 with more than 64 punches on a station without the 192 setting says so", async ({ page }) => {
+  test("an SI6 with more than 64 punches that stops at punch 64 points at the 192 setting", async ({ page }) => {
     await selectCompetition(page);
     await connectMockSerialReader(page, 5000);
     const punches = Array.from({ length: 70 }, (_, k) => ({ controlCode: 31 + k, time: 36360 + k * 10 }));
-    // Such a station never sends block 2.
+    // Block 2, the first above punch 64, never comes.
     await page.evaluate((p) => window.__siMock.insertCard(501900, p, { silentBlocks: [2] }), punches);
     const banner = page.getByTestId("card-read-failed-banner");
     await expect(banner).toBeVisible({ timeout: 10000 });
     await expect(banner).toContainText("192-punch setting");
 
-    // With the setting on, all 70 are read.
+    // When it comes, all 70 are read.
     await page.evaluate(() => window.__siMock.removeCard());
     const stored = page.waitForRequest((r) => r.url().includes("cardReadout.storeReadout"));
     await page.evaluate((p) => window.__siMock.insertCard(501900, p), punches);

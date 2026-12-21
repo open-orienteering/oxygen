@@ -383,6 +383,25 @@ describe("card readout through the serial reader", () => {
       expect(h.port.ackCount()).toBe(1);
     });
 
+    it("a late repeat of an earlier block is ignored, though the blocks are not in number order", async () => {
+      const blocks = card(501438, 65);
+      const h = await makeReader((p) => {
+        serve(p, blocks);
+        const answer = p.responder;
+        p.responder = (frame, port) => {
+          // Before block 2, block 7 comes once more.
+          if (frame.cmd === CMD.SI6_READ && frame.data[0] === 2) {
+            port.reply(CMD.SI6_READ, [0x00, 0x7d, 7, ...blocks.get(7)!]);
+          }
+          return answer(frame, port);
+        };
+      });
+      h.port.push(det6(501438));
+      await settle();
+      expect(h.port.blockRequests(CMD.SI6_READ)).toEqual([0, 6, 7, 2]);
+      expect(h.readouts[0].punches).toHaveLength(65);
+    });
+
     it("block 0 of another card twice fails the read", async () => {
       const h = await makeReader((p) => serve(p, card(501439, 1)));
       h.port.push(det6(501438));
@@ -394,6 +413,7 @@ describe("card readout through the serial reader", () => {
 
     it.each([
       [65, [2], 3, true],
+      [100, [3], 4, undefined], // block 2 came, so the setting is on
       [33, [7], 2, undefined],
     ])("%i punches, blocks %j silent: no partial card", async (n, silent, received, si6Setting) => {
       const h = await makeReader((p) => serve(p, card(501438, n), silent));

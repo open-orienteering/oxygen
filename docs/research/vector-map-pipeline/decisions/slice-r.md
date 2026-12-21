@@ -12,3 +12,5 @@ Part of the vector map pipeline's decision log; the index and the rules for addi
 | 2026-12-22 | R5: series check | Block 0 is refused only when both its series and the message's are known and differ | An unknown byte must not make a card unreadable that reads today |
 | 2026-12-22 | R5: 15.0-16.7M | No longer named SIAC by number; with an unknown series too, such a card is refused | No card is known in that range. With series 15 it still reads as a SIAC |
 | 2026-12-22 | R5: SI5 number in a control's backup | Left to N2 (slice N), which already changes that rule | Two PRs changing the same lines |
+| 2026-12-22 | R8: empty records | A header record of four zero bytes names no weekday, instead of Sunday | It was never written; calling it Sunday would ask about cards for no reason |
+| 2026-12-22 | R6: the 192-punch setting | Suggested in the message only when block 2 is what did not come (`si6Setting` on the failure) | No station has been tried; when block 2 came, the setting is not the cause |

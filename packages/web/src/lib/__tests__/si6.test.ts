@@ -40,6 +40,7 @@ describe("parseSI6CardData", () => {
       si6Blocks({
         cardNumber: 501438,
         punches: [{ code: 31, time: T(12, 5, 0) }],
+        clear: T(11, 54, 30),
         check: T(11, 55, 0),
         start: T(12, 0, 0),
         finish: T(18, 30, 15),
@@ -47,12 +48,26 @@ describe("parseSI6CardData", () => {
       }),
     )!;
     expect(card).toMatchObject({
+      clearTime: T(11, 54, 30),
       checkTime: T(11, 55, 0),
       startTime: T(12, 0, 0),
       finishTime: T(18, 30, 15),
       checkDayOfWeek: 6,
       finishDayOfWeek: 6,
       punches: [{ controlCode: 31, time: T(12, 5, 0) }],
+    });
+  });
+
+  it("keeps the fraction of the start and finish second apart", () => {
+    const blocks = si6Blocks({ cardNumber: 501438, punches: [], start: T(10, 0, 0), finish: T(11, 0, 0) });
+    const b0 = blocks.get(0)!;
+    b0.set([b0[20] | 0x80, 0x9c], 20);
+    b0.set([b0[24] | 0x80, 0xe4], 24);
+    expect(parseSI6CardData(blocks)).toMatchObject({
+      startTime: T(10, 0, 0),
+      startSubSecond: 0xe4,
+      finishTime: T(11, 0, 0),
+      finishSubSecond: 0x9c,
     });
   });
 

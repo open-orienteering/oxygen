@@ -129,7 +129,7 @@ interface SICardReadout {
 - A frame is used only when its CRC is valid. A block must be 131 bytes (`0xEF`, SI6 `0xE1`) with `data[2]` equal to the block asked for, and block 0 must carry the number the station announced, and not another known series. A damaged or wrong block, or one that does not arrive within 2 s, is asked for once more; the second failure of the same block fails the read. A repeat of a block already taken is ignored.
 - The card is parsed only when every block arrived and the parse is not null. Only then is the ACK sent and `si:card-readout` emitted.
 - A fatal stream error (reader unplugged) fails the open read, rejects the pending command, releases the port and leaves the status `error`; the port can be attached again when the browser reports it (`navigator.serial` `connect` event). A recoverable stream error goes back to `reading`.
-- An SI6 with more than 64 punches needs the station's 192-punch setting. Without it the later blocks never come: the read fails as `timeout` with `si6Setting: true`, and the operator banner names the setting.
+- When the first SI6 block above punch 64 does not come, the read fails as `timeout` with `si6Setting: true`, and the operator banner suggests checking the station's 192-punch setting (likely cause, not tried on a station).
 - The Reader BT sends the same event when it gives up on a card (it already sent Feedback "error").
 
 Card memory layouts and the blank-slot rule are in [`docs/si-protocol/card-layouts.md`](../si-protocol/card-layouts.md).

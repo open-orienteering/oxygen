@@ -118,8 +118,8 @@ export interface SICardReadFailure {
   blocksReceived: number;
   blocksExpected: number;
   /**
-   * The station did not send an SI6 block above punch 64: it serves those only
-   * with its 192-punch setting on.
+   * The station did not send the first SI6 block above punch 64. The likely
+   * cause is that its 192-punch setting is off.
    */
   si6Setting?: true;
 }
@@ -739,7 +739,7 @@ export class SIReaderConnection extends EventTarget implements SIReader {
       reason,
       blocksReceived: this.pendingBlocks.length,
       blocksExpected: this.pendingPlan.length,
-      ...(this.pendingFamily === "si6" && reason === "timeout" && this.pendingBlocks.length > 2
+      ...(this.pendingFamily === "si6" && reason === "timeout" && this.pendingBlocks.length === 3
         ? { si6Setting: true as const }
         : {}),
     };
