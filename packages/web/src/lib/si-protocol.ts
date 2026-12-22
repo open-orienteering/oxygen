@@ -460,11 +460,12 @@ export interface SIPunch {
 
 /**
  * Extract day-of-week from a PTD byte (bits 1-3).
- * Returns 1=Mon..7=Sun, or null if invalid/zero.
+ * Returns 1=Mon..7=Sun. Stations write Sunday as 0. A 7 is Sunday as well:
+ * Oxygen has set station clocks with it. Only meaningful for a record that
+ * has a time; the callers ask for nothing else.
  */
-export function parseDayOfWeek(ptdByte: number): number | null {
-  const dow = (ptdByte >> 1) & 0x07;
-  return dow >= 1 && dow <= 7 ? dow : null;
+export function parseDayOfWeek(ptdByte: number): number {
+  return ((ptdByte >> 1) & 0x07) || 7;
 }
 
 /**
@@ -813,6 +814,9 @@ function parseCardHeader(b0: Uint8Array) {
   const checkTime = parsePunchTime(b0, 10);
   const startTime = parsePunchTime(b0, 14);
   const finishTime = parsePunchTime(b0, 18);
+  // A record of four zero bytes was never written: it names no day, not Sunday.
+  const weekdayAt = (at: number) =>
+    b0.subarray(at, at + 4).some((b) => b !== 0) ? parseDayOfWeek(b0[at]) : null;
   return {
     clearOverwritten,
     clearTime: clearOverwritten ? null : parsePunchTime(b0, 6),
@@ -821,9 +825,8 @@ function parseCardHeader(b0: Uint8Array) {
     finishTime,
     ...(startTime !== null && b0[12] & 0x80 ? { startSubSecond: b0[13] } : {}),
     ...(finishTime !== null && b0[16] & 0x80 ? { finishSubSecond: b0[17] } : {}),
-    // The PTD byte is two before the time
-    checkDayOfWeek: checkTime != null ? parseDayOfWeek(b0[8]) : null,
-    finishDayOfWeek: finishTime != null ? parseDayOfWeek(b0[16]) : null,
+    checkDayOfWeek: checkTime != null ? weekdayAt(8) : null,
+    finishDayOfWeek: finishTime != null ? weekdayAt(16) : null,
   };
 }
 

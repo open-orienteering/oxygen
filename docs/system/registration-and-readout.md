@@ -155,7 +155,7 @@ A read whose store or queue write is still in flight (`saveState: "saving"`) als
 function isPunchDataFresh(readout: SICardReadout): boolean
 ```
 
-SI cards retain punches from previous races until explicitly cleared. The day-of-week (DOW) byte in the card's PTD field encodes which day the punches were recorded. If the finish or check DOW doesn't match today, the data is stale.
+SI cards retain punches from previous races until explicitly cleared. The day-of-week (DOW) byte in the card's PTD field encodes which day the punches were recorded. A station writes Sunday as 0, which `parseDayOfWeek` returns as 7. If the finish or check DOW doesn't match today, the data is stale.
 
 - Extracts DOW from `finishDayOfWeek` or `checkDayOfWeek` (SI format: 1=Mon..7=Sun)
 - Compares against today's DOW (converted from JS format: 0=Sun..6=Sat)
