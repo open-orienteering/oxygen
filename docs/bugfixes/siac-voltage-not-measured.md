@@ -8,6 +8,6 @@
 
 **Not changed.** Readouts stored earlier keep their voltage and are judged by the voltage alone. The Reader BT is not asked to measure.
 
-**Not tried on a real card.** The request comes from observed Config+ behaviour. It must be checked on a real SIAC before a release (hardware check H7).
+**Not tried on a real card.** The request comes from observed Config+ behaviour. It must be checked on a real SIAC before a release (row R-hw of [slice R](../research/vector-map-pipeline/slices/slice-r.md)).
 
 Tests: `webserial.test.ts` (measurement and its failure cases), `voltage.test.ts` (the rule), `readout-apply.test.ts` (the stored verdict), `e2e/webserial.spec.ts`.

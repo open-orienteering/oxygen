@@ -12,6 +12,7 @@ import {
   extractFrame,
   parseCardDetection,
   buildSiacMeasure,
+  getCardType,
   isSiacMeasureReply,
   parseSI5CardData,
   parseSI6CardData,
@@ -248,7 +249,9 @@ export class SIReaderConnection extends EventTarget implements SIReader {
   private measureTimeoutId: ReturnType<typeof setTimeout> | null = null;
   /** Set once this read has asked the card to measure. */
   private measureSent = false;
-  /** When the card confirmed, or null. */
+  /** Set once the card has confirmed: the voltage in block 3 is from this read. */
+  private measured = false;
+  /** When it confirmed; null again once it has had its time. */
   private measuredAt: number | null = null;
   /** Cards whose last read failed after a measurement was asked for, until when. */
   private measurePausedUntil = new Map<number, number>();
@@ -728,6 +731,9 @@ export class SIReaderConnection extends EventTarget implements SIReader {
   private retryOrFail(reason: SICardReadFailureReason): void {
     const cardType = this.pendingCardType;
     if (!cardType) return;
+    // While the card measures, no block is being waited on: the measurement
+    // asks for the next one itself. A stray frame must not cut that short.
+    if (this.measureTimeoutId) return;
     if (this.pendingBlockRetries >= 1) {
       this.failReadout(reason);
       return;
@@ -750,6 +756,7 @@ export class SIReaderConnection extends EventTarget implements SIReader {
     }
     this.pendingMeasure = null;
     this.measureSent = false;
+    this.measured = false;
     this.measuredAt = null;
     if (this.blockTimeoutId) {
       clearTimeout(this.blockTimeoutId);
@@ -889,11 +896,16 @@ export class SIReaderConnection extends EventTarget implements SIReader {
     if (this.pendingBlockIndex < this.pendingPlan.length) {
       const block = this.pendingPlan[this.pendingBlockIndex];
       if (block === 3 && this.measuredAt !== null) {
-        const wait = this.measuredAt + SIAC_MEASURE_SETTLE_MS - Date.now();
+        // Capped, in case the computer's clock was set back meanwhile.
+        const wait = Math.min(
+          this.measuredAt + SIAC_MEASURE_SETTLE_MS - Date.now(),
+          SIAC_MEASURE_SETTLE_MS,
+        );
         if (wait > 0) {
           this.stopBlockTimeout();
           this.measureTimeoutId = setTimeout(() => {
             this.measureTimeoutId = null;
+            this.measuredAt = null;
             this.resumeReadout();
           }, wait);
           return;
@@ -914,7 +926,10 @@ export class SIReaderConnection extends EventTarget implements SIReader {
   }
 
   private shouldMeasure(): boolean {
-    if (this.pendingCardType !== "SIAC" || !getSiacMeasure()) return false;
+    // "SIAC" is also the name of a series 15 card with an unknown number, so the
+    // number must be a SIAC's too: nothing is written to any other card.
+    if (this.pendingCardType !== "SIAC" || getCardType(this.pendingCardNumber) !== "SIAC") return false;
+    if (!getSiacMeasure()) return false;
     const until = this.measurePausedUntil.get(this.pendingCardNumber);
     if (until === undefined) return true;
     if (Date.now() < until) return false;
@@ -930,8 +945,10 @@ export class SIReaderConnection extends EventTarget implements SIReader {
       if (this.measureTimeoutId) clearTimeout(this.measureTimeoutId);
       this.measureTimeoutId = null;
       this.pendingMeasure = null;
-      if (measured) this.measuredAt = Date.now();
-      else siLog("Battery measurement not confirmed, reading on");
+      if (measured) {
+        this.measured = true;
+        this.measuredAt = Date.now();
+      } else siLog("Battery measurement not confirmed, reading on");
       this.resumeReadout();
     };
     this.pendingMeasure = goOn;
@@ -970,7 +987,7 @@ export class SIReaderConnection extends EventTarget implements SIReader {
     }
 
     if (cardType === "SIAC" && readout.batteryVoltage != null) {
-      readout.metadata = { ...readout.metadata, voltageMeasured: this.measuredAt !== null };
+      readout.metadata = { ...readout.metadata, voltageMeasured: this.measured };
     }
 
     const cardNumber = this.pendingCardNumber;

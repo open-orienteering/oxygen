@@ -232,10 +232,44 @@ describe("SIAC battery verdict", () => {
     ["no voltage", 0, undefined, null],
   ])("%s", async (_name, voltageMv, metadata, low) => {
     const f = await build("battery");
-    await f.caller.cardReadout.storeReadout({ ...goodRead(f.cardNo), voltageMv, metadata });
-    const list = await f.caller.cardReadout.cardList();
-    expect(list.find((c) => c.cardNo === f.cardNo)?.batteryLow).toBe(low);
-    expect((await f.caller.cardReadout.cardDetail({ cardNo: f.cardNo })).batteryLow).toBe(low);
+    try {
+      await f.caller.cardReadout.storeReadout({ ...goodRead(f.cardNo), voltageMv, metadata });
+      const list = await f.caller.cardReadout.cardList();
+      expect(list.find((c) => c.cardNo === f.cardNo)?.batteryLow).toBe(low);
+      expect((await f.caller.cardReadout.cardDetail({ cardNo: f.cardNo })).batteryLow).toBe(low);
+    } finally {
+      await f.ctx.cleanup();
+    }
+  });
+});
+
+describe("SIAC battery verdict on the other paths", () => {
+  it("a queued card.read keeps the card's own flag", async () => {
+    const f = await build("battery-queue");
+    try {
+      const res = await f.caller.events.push({
+        events: [
+          {
+            id: randomUUID(),
+            type: "card.read" as never,
+            competitionId: f.ctx.event.nameId,
+            stationId: "station-A",
+            timestamp: 1_700_000_000_000,
+            payload: {
+              ...goodRead(f.cardNo),
+              batteryVoltage: 2.98,
+              metadata: { batteryFlagOk: 0, batteryThreshold: 2.44 },
+            },
+          },
+        ],
+      });
+      expect(res.failed).toHaveLength(0);
+      const detail = await f.caller.cardReadout.cardDetail({ cardNo: f.cardNo });
+      expect(detail.voltageMv).toBe(2980);
+      expect(detail.batteryLow).toBe(true);
+    } finally {
+      await f.ctx.cleanup();
+    }
   });
 });
 
@@ -283,6 +317,8 @@ describe("backup push applies a result (SI-11)", () => {
       const push = await f.caller.cardReadout.pushReadoutBackup({ backupId: b.id });
       expect(push.alreadyPushed).toBe(false);
       expect(push.apply?.outcome).toBe("applied");
+      // A backup push carries no voltage, so there is no verdict.
+      expect((await f.caller.cardReadout.cardDetail({ cardNo: f.cardNo })).batteryLow).toBeNull();
       const row = await f.row();
       expect(row.status).toBe("ok");
       expect(row.finishTime).toBeGreaterThan(0);

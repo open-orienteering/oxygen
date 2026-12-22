@@ -442,6 +442,50 @@ describe("card readout through the serial reader", () => {
       expect(measures(h)).toHaveLength(2);
     });
 
+    it("a damaged frame during the wait or before block 3 changes nothing", async () => {
+      const { h } = await siac(20);
+      const short = buildCommand(CMD.SI8_READ, [0x00, 0x7d, 0x01, 0x02], true);
+      h.port.push(det8(8007045, 0x0f));
+      await vi.advanceTimersByTimeAsync(12);
+      expect(measures(h)).toHaveLength(1);
+      h.port.push(short);
+      await vi.advanceTimersByTimeAsync(5);
+      expect(h.port.blockRequests()).toEqual([0]);
+      await vi.advanceTimersByTimeAsync(50);
+      expect(h.port.blockRequests()).toEqual([0, 1, 2]);
+      h.port.push(short);
+      await vi.advanceTimersByTimeAsync(5);
+      expect(h.port.blockRequests()).toEqual([0, 1, 2]);
+      await vi.advanceTimersByTimeAsync(400);
+      expect(h.port.blockRequests()).toEqual([0, 1, 2, 3, 4]);
+      expect(h.readouts).toHaveLength(1);
+      expect(h.readouts[0].metadata?.voltageMeasured).toBe(true);
+    });
+
+    it("a clock set back during the read does not hold it up", async () => {
+      const { h } = await siac(5);
+      h.port.push(det8(8007045, 0x0f));
+      await vi.advanceTimersByTimeAsync(30);
+      expect(h.port.blockRequests()).toContain(1);
+      vi.setSystemTime(Date.now() - 3_600_000);
+      await vi.advanceTimersByTimeAsync(400);
+      expect(h.readouts).toHaveLength(1);
+    });
+
+    it.each([
+      ["SI10", 7_000_123],
+      ["SI11", 9_000_123],
+      ["an unknown number of series 15", 3_000_000],
+    ])("%s: nothing is written to the card", async (_name, cardNo) => {
+      const blocks = SIAC_8007045();
+      blocks[0].set([(cardNo >> 16) & 0xff, (cardNo >> 8) & 0xff, cardNo & 0xff], 25);
+      const h = await makeReader((p) => serveCard(p, blocks));
+      h.port.push(det8(cardNo, 0x0f));
+      await vi.advanceTimersByTimeAsync(400);
+      expect(h.readouts).toHaveLength(1);
+      expect(measures(h)).toEqual([]);
+    });
+
     it("switched off, or a card that is no SIAC: nothing is written to the card", async () => {
       vi.stubGlobal("localStorage", { getItem: () => "0", setItem: () => {} });
       const { h } = await siac(5);
