@@ -17,6 +17,6 @@ A unit's backup is read whole or the operator is told what is missing; a unit is
 | R5 | **Card type from the station's message** instead of the number; SI11 and ComCard named; fCard refused clearly; SI5 with an erased punch pointer; SIAC production date; fractions in start and finish records | — | `web/lib/{si-protocol,webserial}.ts`, `web/lib/reader-bt/protocol.ts`, badges, search anchors | in review |
 | R6 | **SI-Card6** read in full, up to 192 punches, live and in a readout backup | R5; R3 for the backup half | `web/lib/{si-protocol,webserial}.ts` | blocked: R5 |
 | R7 | **SIAC voltage measured at readout** by a trigger that changes nothing else on the card and can never fail a read; one low-battery rule | R5 | `web/lib/{si-protocol,webserial}.ts`, `shared`, `web/pages/CardsPage.tsx` | blocked: R5 |
-| R8 | **Sunday is weekday 0** on the card, so a card last used on a Sunday is recognised as old | R5 | `web/lib/si-protocol.ts`, mock | blocked: R5 |
+| R8 | **Sunday is weekday 0** on the card, so a card last used on a Sunday is recognised as old | R5 | `web/lib/si-protocol.ts`, mock | in review |
 | R9 | **tCard**: 25 records of 8 bytes with date, time and unit serial | R5 | `web/lib/{si-protocol,webserial}.ts` | blocked: R5 |
 | R-hw | **Hardware checks**: a unit that has started over, short SIAC slots, failed punches, clear on a full unit, a Sunday punch, the battery trigger, and any card type not yet read on a real card | R2, R3, R7 | — | manual |

@@ -98,6 +98,9 @@ export function getMockWebSerialScript(): string {
     return { first: 136, max: 30 };
   }
 
+  // Flags of a morning record made today: weekday in bits 1-3, Sunday is 0.
+  function todayFlags() { return new Date().getDay() << 1; }
+
   function buildReadoutBlock(cardNumber, punches, blockNum, hasFinish) {
     const block = new Uint8Array(128);
     // Fill with 0xEE (no-data sentinel) to properly mark unused areas
@@ -116,6 +119,7 @@ export function getMockWebSerialScript(): string {
       image[26] = (cardNumber >> 8) & 0xFF;
       image[27] = cardNumber & 0xFF;
       image[22] = punches.length;
+      image[8] = todayFlags();
       image[10] = (36000 >> 8) & 0xFF; // check 10:00:00
       image[11] = 36000 & 0xFF;
       if (punches.length > 0 || hasFinish) {
@@ -126,6 +130,7 @@ export function getMockWebSerialScript(): string {
         image[15] = 0xEE;
       }
       if (hasFinish) {
+        image[16] = todayFlags();
         image[18] = (38700 >> 8) & 0xFF; // finish 10:45:00
         image[19] = 38700 & 0xFF;
       } else {
@@ -157,6 +162,7 @@ export function getMockWebSerialScript(): string {
       block[22] = punches.length;
       block[20] = Math.max(0, punches.length - 1); // reserve pointer
       // Check time at offset 10-11 (10:00:00 = 36000s)
+      block[8] = todayFlags();
       block[10] = (36000 >> 8) & 0xFF;
       block[11] = 36000 & 0xFF;
       if (punches.length > 0 || hasFinish) {
@@ -169,6 +175,7 @@ export function getMockWebSerialScript(): string {
       }
       if (hasFinish) {
         // Finish time at offset 18-19 (10:45:00 = 38700s)
+        block[16] = todayFlags();
         block[18] = (38700 >> 8) & 0xFF;
         block[19] = 38700 & 0xFF;
       } else {

@@ -1,6 +1,7 @@
 import { describe, it, expect, vi, afterEach } from "vitest";
 import { RBT_MSG, decodeCardData, toSICardReadout, type RbtCardData } from "../reader-bt";
 import { isPunchDataFresh } from "../../context/DeviceManager";
+import { parseSI8CardData } from "../si-protocol";
 import { SIAC_CARD, SI8_CARD, cardPayload, message, weekMs, type CardSpec } from "./fixtures/reader-bt";
 
 const decode = (spec: CardSpec, id: number = RBT_MSG.CARD_DATA_COMPLETE): RbtCardData =>
@@ -180,6 +181,31 @@ describe("toSICardReadout — card type, battery, owner", () => {
   it("has no owner data for a minimal readout", () => {
     const r = toSICardReadout(decode(SI8_CARD, RBT_MSG.CARD_DATA_MINIMAL));
     expect(r.ownerData).toBeNull();
+  });
+});
+
+describe("isPunchDataFresh with the weekday of a USB read", () => {
+  afterEach(() => vi.useRealTimers());
+
+  // An SI8 finished at 10:00 with the given weekday bits (Sunday is 0).
+  const finishedOn = (weekday: number) => {
+    const blocks = [new Uint8Array(128), new Uint8Array(128)];
+    blocks[0].set([weekday << 1, 1, 0x8c, 0xa0], 16);
+    blocks[0].set([1, 0, 2, 0x21, 0xe0, 0x84], 22); // one punch, SI8 2220164
+    blocks[1].set([weekday << 1, 31, 0x8c, 0x00], 8);
+    return parseSI8CardData(blocks)!;
+  };
+
+  it.each([
+    ["Wednesday", 23, false],
+    ["Sunday", 27, true],
+    ["Monday (night event)", 28, true],
+  ])("a card last used on a Sunday, read on a %s", (_day, date, fresh) => {
+    vi.useFakeTimers({ now: new Date(2026, 11, date, 12, 0, 0) });
+    const card = finishedOn(0);
+    expect(card.finishDayOfWeek).toBe(7);
+    expect(card.punches).toHaveLength(1);
+    expect(isPunchDataFresh(card)).toBe(fresh);
   });
 });
 
