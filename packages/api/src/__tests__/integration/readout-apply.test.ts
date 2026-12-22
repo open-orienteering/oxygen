@@ -224,6 +224,21 @@ describe("guarded readout apply", () => {
   });
 });
 
+describe("SIAC battery verdict", () => {
+  it.each([
+    ["the card's own flag", 2980, { batteryFlagOk: 0, batteryThreshold: 2.44 }, true],
+    ["at the card's own threshold", 2620, { batteryFlagOk: 1, batteryThreshold: 2.62 }, true],
+    ["a good battery", 2980, { batteryFlagOk: 1, batteryThreshold: 2.44 }, false],
+    ["no voltage", 0, undefined, null],
+  ])("%s", async (_name, voltageMv, metadata, low) => {
+    const f = await build("battery");
+    await f.caller.cardReadout.storeReadout({ ...goodRead(f.cardNo), voltageMv, metadata });
+    const list = await f.caller.cardReadout.cardList();
+    expect(list.find((c) => c.cardNo === f.cardNo)?.batteryLow).toBe(low);
+    expect((await f.caller.cardReadout.cardDetail({ cardNo: f.cardNo })).batteryLow).toBe(low);
+  });
+});
+
 describe("recordFinish overwrite (WEB-53)", () => {
   it("refuses a different finish without allowOverwrite, accepts it with", async () => {
     const f = await build("ra-finish-overwrite");

@@ -10,6 +10,7 @@ import { ClubLogo } from "../components/ClubLogo";
 import { useSort } from "../hooks/useSort";
 import { useNumericSearchParam } from "../hooks/useSearchParam";
 import { getCardType } from "../lib/si-protocol";
+import { siacBatteryState, type SiacBatteryState } from "@oxygen/shared";
 import { CardTypeBadge } from "../components/CardTypeBadge";
 import { StructuredSearchBar } from "../components/structured-search/StructuredSearchBar";
 import { useStructuredSearch } from "../hooks/useStructuredSearch";
@@ -17,31 +18,32 @@ import { createCardAnchors, type CardListItem } from "../lib/structured-search/a
 import { CardMapPreview } from "../components/CardMapPreview";
 import { useDefaultMapCourseNames } from "../hooks/useDefaultMapCourseNames";
 
-// ─── Battery voltage thresholds (from sportident-python) ────
-const BATTERY_LOW = 2.5; // RED — replace battery!
-const BATTERY_WARN = 2.7; // YELLOW — getting low
+// ─── Battery state (rule in @oxygen/shared) ─────────────────
 
-function batteryColor(volts: number): string {
-  if (volts < BATTERY_LOW) return "text-red-600 font-bold";
-  if (volts < BATTERY_WARN) return "text-amber-600 font-semibold";
-  return "text-emerald-600";
+/** `low` is the stored verdict, which knows the card's own threshold and flag. */
+function batteryState(volts: number, low?: boolean | null): SiacBatteryState {
+  return low ? "low" : siacBatteryState({ volts });
 }
 
-function batteryLabelKey(volts: number): "batteryLowReplace" | "batteryGettingLow" | "batteryOk" {
-  if (volts < BATTERY_LOW) return "batteryLowReplace";
-  if (volts < BATTERY_WARN) return "batteryGettingLow";
-  return "batteryOk";
-}
+const BATTERY_TEXT = {
+  low: "text-red-600 font-bold",
+  warn: "text-amber-600 font-semibold",
+  ok: "text-emerald-600",
+  unknown: "text-slate-400",
+} as const;
 
-function batteryBgColor(volts: number): string {
-  if (volts < BATTERY_LOW) return "bg-red-50";
-  if (volts < BATTERY_WARN) return "bg-amber-50";
-  return "bg-emerald-50";
-}
+const BATTERY_BG = { low: "bg-red-50", warn: "bg-amber-50", ok: "bg-emerald-50", unknown: "" } as const;
+
+const BATTERY_LABEL = {
+  low: "batteryLowReplace",
+  warn: "batteryGettingLow",
+  ok: "batteryOk",
+  unknown: "notMeasured",
+} as const;
 
 // ─── Battery Cell (for table column) ────────────────────────
 
-function BatteryCell({ voltage, cardType }: { voltage: number | null; cardType: string }) {
+function BatteryCell({ voltage, low, cardType }: { voltage: number | null; low: boolean | null; cardType: string }) {
   const { t } = useTranslation("devices");
   // Only a card with a battery has a voltage, so a measured one shows whatever the card's name.
   if (cardType !== "SIAC" && !(voltage && voltage > 0)) return <span className="text-slate-200">—</span>;
@@ -53,10 +55,11 @@ function BatteryCell({ voltage, cardType }: { voltage: number | null; cardType: 
     );
   }
 
+  const state = batteryState(voltage, low);
   return (
     <span
-      className={`font-mono text-xs ${batteryColor(voltage)}`}
-      title={`${voltage.toFixed(2)}V — ${t(batteryLabelKey(voltage))}`}
+      className={`font-mono text-xs ${BATTERY_TEXT[state]}`}
+      title={`${voltage.toFixed(2)}V — ${t(BATTERY_LABEL[state])}`}
     >
       {voltage.toFixed(2)}V
     </span>
@@ -189,6 +192,7 @@ export function CardsPage() {
                     <td className="px-4 py-3">
                       <BatteryCell
                         voltage={card.batteryVoltage}
+                        low={card.batteryLow}
                         cardType={card.cardType || getCardType(card.cardNo)}
                       />
                     </td>
@@ -299,18 +303,21 @@ function ReadWarnings({ warnings }: { warnings?: string }) {
 interface BatteryDetailProps {
   /** Battery voltage in volts, or null when not measured. */
   batteryVoltage: number | null;
+  low: boolean | null;
   metadata?: {
     batteryDate?: string;
     productionDate?: string;
     hardwareVersion?: string;
     softwareVersion?: string;
     clearCount?: number;
+    voltageMeasured?: number;
   } | null;
 }
 
-function BatteryDetailBlock({ batteryVoltage, metadata }: BatteryDetailProps) {
+function BatteryDetailBlock({ batteryVoltage, low, metadata }: BatteryDetailProps) {
   const { t } = useTranslation("devices");
   const volts = batteryVoltage != null && batteryVoltage > 0 ? batteryVoltage : 0;
+  const state = batteryState(volts, low);
 
   return (
     <div>
@@ -324,14 +331,19 @@ function BatteryDetailBlock({ batteryVoltage, metadata }: BatteryDetailProps) {
           <dd>
             {volts > 0 ? (
               <span className="inline-flex items-center gap-2">
-                <span className={`font-mono font-medium ${batteryColor(volts)}`}>
+                <span className={`font-mono font-medium ${BATTERY_TEXT[state]}`}>
                   {volts.toFixed(2)}V
                 </span>
                 <span
-                  className={`text-xs px-1.5 py-0.5 rounded ${batteryBgColor(volts)} ${batteryColor(volts)}`}
+                  className={`text-xs px-1.5 py-0.5 rounded ${BATTERY_BG[state]} ${BATTERY_TEXT[state]}`}
                 >
-                  {t(batteryLabelKey(volts))}
+                  {t(BATTERY_LABEL[state])}
                 </span>
+                {metadata?.voltageMeasured !== undefined && (
+                  <span className="text-xs text-slate-500" data-testid="battery-measured">
+                    {t(metadata.voltageMeasured ? "voltageMeasuredNow" : "voltageStored")}
+                  </span>
+                )}
               </span>
             ) : (
               <span className="text-slate-400 text-xs italic">
@@ -442,9 +454,9 @@ function CardDetailPanel({ cardNo, onReturnToggled }: { cardNo: number; onReturn
   // emits `JsonValue` here, which trips TS2589 if compared against the
   // nested optional-prop type directly. Reading via a `.metadata as
   // unknown` cast first avoids the deep-instantiation explosion.
-  const metadataForBattery: { batteryDate?: string; productionDate?: string } | null =
+  const metadataForBattery: { batteryDate?: string; productionDate?: string; voltageMeasured?: number } | null =
     (d as { metadata: unknown }).metadata as
-      | { batteryDate?: string; productionDate?: string }
+      | { batteryDate?: string; productionDate?: string; voltageMeasured?: number }
       | null;
   // Same dance for the readout's free-form ownerData JSONB.
   const ownerData = (d as { ownerData: unknown }).ownerData as
@@ -680,6 +692,7 @@ function CardDetailPanel({ cardNo, onReturnToggled }: { cardNo: number; onReturn
       {hasBattery && (
         <BatteryDetailBlock
           batteryVoltage={d.batteryVoltage}
+          low={d.batteryLow}
           metadata={metadataForBattery ?? undefined}
         />
       )}
@@ -768,15 +781,15 @@ function CardDetailPanel({ cardNo, onReturnToggled }: { cardNo: number; onReturn
 type HistoryEntry =
   inferRouterOutputs<AppRouter>["cardReadout"]["readoutHistory"][number];
 
-function HistoryBatteryIndicator({ batteryVoltage }: { batteryVoltage: number | null }) {
+function HistoryBatteryIndicator({ batteryVoltage, low }: { batteryVoltage: number | null; low: boolean | null }) {
   const { t } = useTranslation("devices");
   if (batteryVoltage == null || batteryVoltage <= 0) return null;
   const volts = batteryVoltage;
 
   return (
     <span
-      className={`text-[10px] font-mono ${batteryColor(volts)}`}
-      title={`${t("battery")}: ${volts.toFixed(2)}V — ${t(batteryLabelKey(volts))}`}
+      className={`text-[10px] font-mono ${BATTERY_TEXT[batteryState(volts, low)]}`}
+      title={`${t("battery")}: ${volts.toFixed(2)}V — ${t(BATTERY_LABEL[batteryState(volts, low)])}`}
     >
       {volts.toFixed(2)}V
     </span>
@@ -844,7 +857,7 @@ function ReadoutHistorySection({ history }: { history: HistoryEntry[] }) {
                     {t("punchesLabel", { count: controlPunches.length })}
                   </span>
                   {h.batteryVoltage != null && h.batteryVoltage > 0 && (
-                    <HistoryBatteryIndicator batteryVoltage={h.batteryVoltage} />
+                    <HistoryBatteryIndicator batteryVoltage={h.batteryVoltage} low={h.batteryLow} />
                   )}
                   {h.ownerData &&
                     (h.ownerData.firstName || h.ownerData.lastName) && (

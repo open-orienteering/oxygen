@@ -170,6 +170,25 @@ const SI8_2164102 = () => cardBlocks(0x100, 0x100);
 const SIAC_8007045 = () => cardBlocks(0x600, 0x400);
 const SI5_452242 = () => cardBlocks(0xe00, 0x80, false);
 
+/**
+ * Answers the battery measurement of a SIAC the way the card does: confirm, and
+ * from then on block 3 holds the new voltage. `delay` null never answers.
+ */
+function answerMeasure(port: FakeSerialPort, blocks: Uint8Array[], delay: number | null, raw = 9): void {
+  const previous = port.responder;
+  port.responder = (frame, p) => {
+    if (previous(frame, p)) return true;
+    if (frame.cmd !== CMD.SI9_WRITE) return false;
+    if (delay !== null) {
+      setTimeout(() => {
+        blocks[3][71] = raw;
+        p.reply(CMD.SI9_WRITE, [0x00, 0x7d, 0x7e]);
+      }, delay);
+    }
+    return true;
+  };
+}
+
 /** Serve a card's blocks for 0xEF (SI8 and up) and 0xB1 (SI5) read commands. */
 function serveCard(
   port: FakeSerialPort,
@@ -323,7 +342,7 @@ describe("card readout through the serial reader", () => {
   it("reads SIAC 8007045: owner and 18 punches from blocks 0-4, one ACK", async () => {
     const h = await makeReader((p) => serveCard(p, SIAC_8007045()));
     h.port.push(det8(8007045, 0x0f));
-    await settle();
+    await vi.advanceTimersByTimeAsync(400);
     expect(h.readouts).toHaveLength(1);
     const r = h.readouts[0];
     expect(r.punches).toHaveLength(18);
@@ -332,6 +351,112 @@ describe("card readout through the serial reader", () => {
     expect(r.ownerData?.lastName).toBe("Kempe");
     expect(h.port.blockRequests()).toEqual([0, 1, 2, 3, 4]);
     expect(h.port.ackCount()).toBe(1);
+  });
+
+  describe("SIAC battery measurement", () => {
+    const measures = (h: Harness) => h.port.commands().filter((c) => c.cmd === CMD.SI9_WRITE);
+    afterEach(() => vi.unstubAllGlobals());
+
+    async function siac(delay: number | null, raw?: number) {
+      const blocks = SIAC_8007045();
+      const h = await makeReader((p) => {
+        serveCard(p, blocks);
+        answerMeasure(p, blocks, delay, raw);
+      });
+      return { h, blocks };
+    }
+
+    it("asks once, right after block 0, and reports the new voltage", async () => {
+      const { h } = await siac(5);
+      h.port.push(det8(8007045, 0x0f));
+      await vi.advanceTimersByTimeAsync(400);
+      expect(h.readouts).toHaveLength(1);
+      expect(h.readouts[0].batteryVoltage).toBeCloseTo(2.71, 5);
+      expect(h.readouts[0].metadata).toMatchObject({ voltageMeasured: true, batteryFlagOk: true });
+      expect(h.readouts[0].metadata?.batteryThreshold).toBeCloseTo(2.44, 5);
+      expect(measures(h).map((c) => Array.from(c.data))).toEqual([[0x7e, 5, 5, 5, 5]]);
+      const order = h.port.commands().map((c) => c.cmd).filter((c) => c === CMD.SI8_READ || c === CMD.SI9_WRITE);
+      expect(order.slice(0, 3)).toEqual([CMD.SI8_READ, CMD.SI9_WRITE, CMD.SI8_READ]);
+      expect(h.port.blockRequests()).toEqual([0, 1, 2, 3, 4]);
+      expect(h.port.ackCount()).toBe(1);
+    });
+
+    it("gives the card 100 ms from its answer before block 3 is asked for", async () => {
+      const { h } = await siac(5);
+      h.port.push(det8(8007045, 0x0f));
+      await vi.advanceTimersByTimeAsync(80);
+      expect(h.port.blockRequests()).toEqual([0, 1, 2]);
+      await vi.advanceTimersByTimeAsync(60);
+      expect(h.port.blockRequests()).toContain(3);
+    });
+
+    it.each([
+      ["no answer", null],
+      ["an answer after the wait", 303],
+    ])("%s: the read goes on with the stored voltage, no retry", async (_name, delay) => {
+      const { h } = await siac(delay);
+      h.port.push(det8(8007045, 0x0f));
+      await vi.advanceTimersByTimeAsync(600);
+      expect(h.failures).toEqual([]);
+      expect(h.readouts).toHaveLength(1);
+      expect(h.readouts[0].punches).toHaveLength(18);
+      expect(h.readouts[0].metadata?.voltageMeasured).toBe(false);
+      expect(measures(h)).toHaveLength(1);
+      expect(h.port.blockRequests()).toEqual([0, 1, 2, 3, 4]);
+      expect(h.port.ackCount()).toBe(1);
+    });
+
+    it("a NAK does not fail the read", async () => {
+      const { h } = await siac(null);
+      const previous = h.port.responder;
+      h.port.responder = (frame, p) => {
+        if (frame.cmd === CMD.SI9_WRITE) p.push(new Uint8Array([0x15]));
+        return previous(frame, p);
+      };
+      h.port.push(det8(8007045, 0x0f));
+      await vi.advanceTimersByTimeAsync(600);
+      expect(h.readouts).toHaveLength(1);
+      expect(h.failures).toEqual([]);
+    });
+
+    it("a card taken out during the wait fails once, and its next read asks for no measurement for 10 minutes", async () => {
+      const { h, blocks } = await siac(null);
+      h.port.push(det8(8007045, 0x0f));
+      await vi.advanceTimersByTimeAsync(50);
+      h.port.push(removedFrame());
+      await vi.advanceTimersByTimeAsync(3000);
+      expect(h.failures).toHaveLength(1);
+      expect(h.port.blockRequests()).toEqual([0]);
+      expect(measures(h)).toHaveLength(1);
+
+      answerMeasure(h.port, blocks, 5);
+      h.port.push(det8(8007045, 0x0f));
+      await vi.advanceTimersByTimeAsync(600);
+      expect(h.readouts).toHaveLength(1);
+      expect(h.readouts[0].metadata?.voltageMeasured).toBe(false);
+      expect(measures(h)).toHaveLength(1);
+
+      await vi.advanceTimersByTimeAsync(10 * 60 * 1000);
+      h.port.push(det8(8007045, 0x0f));
+      await vi.advanceTimersByTimeAsync(600);
+      expect(measures(h)).toHaveLength(2);
+    });
+
+    it("switched off, or a card that is no SIAC: nothing is written to the card", async () => {
+      vi.stubGlobal("localStorage", { getItem: () => "0", setItem: () => {} });
+      const { h } = await siac(5);
+      h.port.push(det8(8007045, 0x0f));
+      await vi.advanceTimersByTimeAsync(400);
+      expect(h.readouts[0].metadata?.voltageMeasured).toBe(false);
+      expect(measures(h)).toEqual([]);
+
+      vi.unstubAllGlobals();
+      const si8 = await makeReader((p) => serveCard(p, SI8_2220164()));
+      si8.port.push(det8(2220164, 0x02));
+      await vi.advanceTimersByTimeAsync(400);
+      expect(si8.readouts).toHaveLength(1);
+      expect(measures(si8)).toEqual([]);
+    });
   });
 
   it("reads SI5 452242 through the 0xB1 frame (130 bytes)", async () => {
@@ -695,7 +820,7 @@ describe("card readout through the serial reader", () => {
     }
     const h = await makeReader((p) => serveCard(p, blocks));
     h.port.push(det8(8007045, 0x0f));
-    await settle();
+    await vi.advanceTimersByTimeAsync(400);
     expect(h.port.blockRequests()).toEqual([0, 1, 2, 3, 4, 5]);
     expect(h.failures).toEqual([]);
     expect(h.readouts).toHaveLength(1);

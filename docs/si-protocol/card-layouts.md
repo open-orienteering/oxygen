@@ -48,6 +48,12 @@ Offsets are within the block. The battery mark `73 69 61 63` at 112-115 tells su
 | 64-65, 66-67 | hardware and software version |
 | 71 | battery voltage, raw 0-15: `1.9 + raw x 0.09` V; anything else means none |
 | 72-73 | clear counter |
+| 84 | the card's own low-battery threshold, same scale as byte 71 (normally 2.44 V) |
+| 85 | battery flag: `AA` is good, anything else means the card reports a bad battery |
+
+### Making a SIAC measure its battery
+
+Byte 71 holds the card's latest measurement, which can be old. The write `EA` with data `7E 05 05 05 05` (the word address, then a fixed pattern) makes a SIAC measure and store a new value; the station answers `EA`. Observed Config+ behaviour, not yet tried by Oxygen on a real card. Oxygen writes nothing else to a card.
 
 ## Punch area per series
 

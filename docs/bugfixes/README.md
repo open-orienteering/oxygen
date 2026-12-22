@@ -80,6 +80,7 @@ Notes whose code no longer exists (mostly the raster tile pipeline, deleted in s
 
 | Note | Added |
 | --- | --- |
+| [The SIAC battery voltage could be an old one](siac-voltage-not-measured.md) | 2026-12-22 |
 | [An SI6 gave its number but no punches](si6-not-read.md) | 2026-12-22 |
 | [A card last used on a Sunday was never seen as old](sunday-weekday-read-as-unknown.md) | 2026-12-22 |
 | [Card types were guessed from the number](fcard-read-as-siac.md) | 2026-12-22 |

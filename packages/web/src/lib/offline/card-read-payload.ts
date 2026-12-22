@@ -13,12 +13,20 @@ export function cardReadMetadata(readout: SICardReadout): CardReadPayload["metad
     hardwareVersion: readout.metadata?.hardwareVersion,
     softwareVersion: readout.metadata?.softwareVersion,
     clearCount: readout.metadata?.clearCount,
+    batteryThreshold: readout.metadata?.batteryThreshold,
+    // 0 / 1: the stored metadata holds only text and numbers.
+    batteryFlagOk: asNumber(readout.metadata?.batteryFlagOk),
+    voltageMeasured: asNumber(readout.metadata?.voltageMeasured),
     startSubSecond: readout.startSubSecond,
     finishSubSecond: readout.finishSubSecond,
     readWarnings: readout.warnings?.join(";"),
   };
   const set = Object.fromEntries(Object.entries(all).filter(([, v]) => v !== undefined));
   return Object.keys(set).length > 0 ? set : undefined;
+}
+
+function asNumber(flag: boolean | undefined): number | undefined {
+  return flag === undefined ? undefined : flag ? 1 : 0;
 }
 
 /**

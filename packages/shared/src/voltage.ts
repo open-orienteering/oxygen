@@ -59,3 +59,32 @@ export function legacyHundredthsToMillivolts(raw: number): number {
   if (raw <= 0 || raw >= 1000) return raw;
   return raw * 10;
 }
+
+// ─── SIAC battery state ─────────────────────────────────────
+
+/** Below this a SIAC's battery should be replaced, whatever the card's own threshold. */
+export const SIAC_BATTERY_LOW_VOLTS = 2.5;
+/** Below this it is getting low. */
+export const SIAC_BATTERY_WARN_VOLTS = 2.7;
+
+export type SiacBatteryState = "low" | "warn" | "ok" | "unknown";
+
+/**
+ * The one rule for a SIAC's battery. Low when the card says so itself
+ * (`flagOk` false), when the voltage is at or below the card's own threshold,
+ * or below 2.5 V. Unknown without a voltage.
+ */
+export function siacBatteryState(battery: {
+  volts: number | null | undefined;
+  /** The threshold stored on the card, in volts. */
+  threshold?: number | null;
+  /** The card's own battery flag; false means that the card reports a bad battery. */
+  flagOk?: boolean | null;
+}): SiacBatteryState {
+  const { volts, threshold, flagOk } = battery;
+  if (volts == null || !Number.isFinite(volts) || volts <= 0) return "unknown";
+  if (flagOk === false || volts < SIAC_BATTERY_LOW_VOLTS) return "low";
+  // Both come from steps of 0.09 V, stored in whole millivolts.
+  if (threshold != null && volts <= threshold + 0.001) return "low";
+  return volts < SIAC_BATTERY_WARN_VOLTS ? "warn" : "ok";
+}

@@ -207,6 +207,42 @@ test.describe("WebSerial SI Reader", () => {
     await expect(page.getByTestId("card-read-warnings")).toContainText("control code above 511");
   });
 
+  test("a SIAC measures its battery at readout, unless switched off in the reader dialog", async ({ page }) => {
+    const measureWrites = () =>
+      page.evaluate(
+        () =>
+          window.__siMock
+            .getWrittenData()
+            .filter((w) => Array.from(w).some((b, i) => b === 0x02 && w[i + 1] === 0xea)).length,
+      );
+    const read = async () => {
+      const stored = page.waitForResponse((r) => r.url().includes("cardReadout.storeReadout") && r.ok());
+      await page.evaluate(() => window.__siMock.insertCard(8123456, [{ controlCode: 31, time: 36360 }]));
+      await stored;
+      await page.evaluate(() => window.__siMock.removeCard());
+    };
+    const cardPage = () => new URL(page.url()).pathname.split("/").slice(0, 2).join("/") + "/cards?card=8123456";
+
+    await selectCompetition(page);
+    await connectMockSerialReader(page, 5000);
+    await read();
+    expect(await measureWrites()).toBe(1);
+    await page.goto(cardPage());
+    await expect(page.getByTestId("battery-measured")).toHaveText("measured at this read");
+    await expect(page.getByText("2.98V").first()).toBeVisible();
+
+    await connectMockSerialReader(page, 5000);
+    await page.getByTestId("reader-status").click();
+    await page.getByTestId("siac-measure").uncheck();
+    await page.keyboard.press("Escape");
+    const before = await measureWrites();
+    await read();
+    expect(await measureWrites()).toBe(before);
+    await page.goto(cardPage());
+    await expect(page.getByTestId("battery-measured")).toHaveText("stored on the card earlier");
+    await expect(page.getByText("2.71V").first()).toBeVisible();
+  });
+
   test("readout notification navigates to card readout", async ({ page }) => {
     await selectCompetition(page);
 
