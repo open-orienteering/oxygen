@@ -314,7 +314,7 @@ describe("parseReadoutBackupBuffer (M_READOUT slot layout)", () => {
         [0x100, "tCard", 6144832],
         [0x200, "SI8", 2220164],
       ]);
-      expect(records[0].card.punches).toEqual([{ controlCode: 31, time: 36000, unit: 0x23909b >> 6 }]);
+      expect(records[0].card.punches).toEqual([{ controlCode: 31, time: 36000, unit: 36418 }]);
     });
 
     it("an fCard slot is skipped with all its bytes, never read as a SIAC", () => {

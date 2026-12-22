@@ -1221,6 +1221,19 @@ describe("tCard", () => {
     expect(card.punches.at(-1)).toEqual({ controlCode: 55, time: 11 * 3600 + 24 * 60, unit: 145678 });
   });
 
+  it("warns about punches more than a day apart, and keeps them", () => {
+    const on = (day: number, code: number) => record(code, 7, new Date(2026, 11, day, 10, 0, 0), 0);
+    const night = parseSI8CardData(makeTCard([on(22, 31), on(23, 32)]))!;
+    expect(night.warnings).toBeUndefined();
+    const stale = parseSI8CardData(makeTCard([on(23, 31), on(16, 32)]))!;
+    expect(stale.warnings).toEqual(["mixed-dates"]);
+    expect(stale.punches).toHaveLength(2);
+  });
+
+  it("a slot of FF is not a punch", () => {
+    expect(parseSI8CardData(makeTCard([new Array(8).fill(0xff)]))!.punches).toEqual([]);
+  });
+
   it("keeps a code without a time at time 0; zeroed slots are blank", () => {
     const noTime = record(31, 7, new Date(2026, 11, 23, 10, 0, 0), 0);
     noTime[5] = noTime[6] = 0xee;

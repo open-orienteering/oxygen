@@ -79,7 +79,7 @@ The SI5 has one block: punch pointer at byte 23 (count plus one, at most 37). `0
 | 5-6 | seconds since midnight or noon |
 | 7 | 1/256 s |
 
-No punch counter is known for this card, so all 25 slots are read and the blank ones left out. A record left over from an earlier race would therefore count as a punch; whether a clear wipes them is not checked on a card. The unit serial and the fraction are stored with the punch. The date is not used.
+No punch counter is known for this card, so all 25 slots are read and the blank ones left out. A record left over from an earlier race would therefore count as a punch; whether a clear wipes them is not checked on a card. Punches more than a day apart give the warning `mixed-dates`; none is dropped, because a unit with a wrong clock would then lose a real punch. A live read stores the unit serial and the fraction with the punch; an imported readout backup does not.
 
 ## SI6
 
