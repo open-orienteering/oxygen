@@ -234,13 +234,35 @@ export function getMockWebSerialScript(): string {
     return d;
   }
 
-  function buildReadoutResponseFrame(blockData, blockNum) {
+  // SI6: block 0 is the header, punches 1-64 in blocks 6-7, 65-192 in 2-5.
+  function buildSI6Block(cardNumber, punches, blockNum, hasFinish) {
+    const d = new Uint8Array(128).fill(0xEE);
+    const record = (at, code, sec) => {
+      const t = sec % 43200;
+      d[at] = todayFlags() | (sec >= 43200 ? 1 : 0) | ((code >> 2) & 0xC0);
+      d[at + 1] = code & 0xFF; d[at + 2] = (t >> 8) & 0xFF; d[at + 3] = t & 0xFF;
+    };
+    if (blockNum === 0) {
+      for (let i = 4; i < 8; i++) d[i] = 0xED;
+      d[11] = (cardNumber >> 16) & 0xFF; d[12] = (cardNumber >> 8) & 0xFF; d[13] = cardNumber & 0xFF;
+      d[18] = punches.length; d[19] = punches.length + 1;
+      if (hasFinish) record(20, 2, 38700);
+      if (punches.length > 0 || hasFinish) record(24, 1, 36300);
+      record(28, 3, 36000);
+      return d;
+    }
+    const first = [6, 7, 2, 3, 4, 5].indexOf(blockNum) * 32;
+    if (first >= 0) punches.slice(first, first + 32).forEach((p, k) => record(k * 4, p.controlCode, p.time));
+    return d;
+  }
+
+  function buildReadoutResponseFrame(blockData, blockNum, cmd) {
     // Station code (2 bytes) + block number (1 byte) + block data (128 bytes) = 131 bytes
     const data = new Uint8Array(131);
     data[0] = 0x00; data[1] = 0x7D; // station code
     data[2] = blockNum || 0; // block number
     data.set(blockData, 3);
-    return buildFrame(0xEF, Array.from(data));
+    return buildFrame(cmd || 0xEF, Array.from(data));
   }
 
   // ── Mock state ──
@@ -344,15 +366,24 @@ export function getMockWebSerialScript(): string {
           // Check if this is a read command (0xEF) and respond
           // Frame sent by client: WAKEUP + STX + CMD(0xEF) + LEN(1) + BLOCK_NUM + CRC(2) + ETX
           for (let i = 0; i < bytes.length; i++) {
-            if (bytes[i] === 0x02 && bytes[i + 1] === 0xB1 && cardInserted) {
+            if (bytes[i] === 0x02 && bytes[i + 1] === 0xB1 && cardInserted && isSI5(currentCardNumber)) {
               setTimeout(() => {
                 const block = buildSI5Block(currentCardNumber, currentPunches, currentHasFinish);
                 enqueueBytes(buildFrame(0xB1, [0x00, 0x7D, ...block]));
               }, 10);
             }
-            if (bytes[i] === 0xEF && cardInserted && i + 2 < bytes.length) {
-              // LEN byte is at i+1, BLOCK_NUM at i+2
-              const blockNum = bytes[i + 2];
+            if (bytes[i] === 0x02 && bytes[i + 1] === 0xE1 && cardInserted && isSI6(currentCardNumber)) {
+              const blockNum = bytes[i + 3];
+              if (currentSilentBlocks.indexOf(blockNum) !== -1) continue;
+              setTimeout(() => {
+                const block = buildSI6Block(currentCardNumber, currentPunches, blockNum, currentHasFinish);
+                enqueueBytes(buildReadoutResponseFrame(block, blockNum, 0xE1));
+              }, 10);
+              continue;
+            }
+            if (bytes[i] === 0x02 && bytes[i + 1] === 0xEF && cardInserted && !isSI5(currentCardNumber) && !isSI6(currentCardNumber)) {
+              // LEN byte is at i+2, BLOCK_NUM at i+3
+              const blockNum = bytes[i + 3];
               if (currentSilentBlocks.indexOf(blockNum) !== -1) continue;
               setTimeout(() => {
                 const blockData = buildReadoutBlock(currentCardNumber, currentPunches, blockNum, currentHasFinish);

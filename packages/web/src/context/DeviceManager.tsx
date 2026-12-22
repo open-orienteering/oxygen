@@ -144,6 +144,8 @@ interface DeviceManagerState {
     reason: string;
     /** Set when Oxygen cannot read this kind of card at all (reason `unsupported`). */
     unsupportedType?: string;
+    /** An SI6 with more than 64 punches on a station without the 192-punch setting. */
+    si6Setting?: boolean;
     readerId?: string;
     /** False when another reader than the current detection's failed. */
     concernsCurrentDetection: boolean;
@@ -843,6 +845,7 @@ export function DeviceManagerProvider({ children }: { children: ReactNode }) {
         cardNumber: number;
         cardType?: string;
         reason: string;
+        si6Setting?: boolean;
         readerId?: string;
       };
       const unsupportedType =
@@ -858,6 +861,7 @@ export function DeviceManagerProvider({ children }: { children: ReactNode }) {
         cardNumber: failure.cardNumber,
         reason: failure.reason,
         unsupportedType,
+        si6Setting: failure.si6Setting,
         readerId: failure.readerId,
         concernsCurrentDetection: concerns,
       });

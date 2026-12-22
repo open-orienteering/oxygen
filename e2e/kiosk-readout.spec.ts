@@ -7,9 +7,6 @@
  * Two test modes:
  * - Paired mode: admin page has mock-webserial, kiosk page receives via BroadcastChannel
  * - Standalone mode: kiosk page has mock-webserial directly (no admin page)
- *
- * IMPORTANT: Uses SI8 card numbers (2000000+) because an SI6 only gets a
- * minimal readout (card number only) from the WebSerial parser — no punch data.
  */
 
 import { test, expect, type Page, type BrowserContext } from "@playwright/test";

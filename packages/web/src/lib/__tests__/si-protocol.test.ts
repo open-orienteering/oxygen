@@ -118,6 +118,7 @@ describe("getCardType", () => {
 describe("readPlanOf", () => {
   it("lists the blocks each card family is read in", () => {
     expect(readPlanOf("si5")).toEqual([0]);
+    expect(readPlanOf("si6")).toEqual([0, 6, 7, 2, 3, 4, 5]);
     expect(readPlanOf("small")).toEqual([0, 1]);
     expect(readPlanOf("large")).toEqual([0, 1, 2, 3, 4, 5, 6, 7]);
     expect(readPlanOf("unsupported")).toEqual([]);
