@@ -75,6 +75,7 @@
   "readWarning_pointer-out-of-range": "Stämplingsräknaren är för hög: alla platser lästes",
   "readWarning_reserve-pointer": "Stämplingsräknaren och dess reserv skiljer sig: kontrollera stämplingarna",
   "readWarning_series-unknown": "Okänd brickserie: läst enligt brickans nummer",
+  "readWarning_mixed-dates": "Stämplingar från olika dagar: några kan vara från en tidigare tävling",
   "readWarning_code-above-511": "En stämpling har kontrollkod över 511: kontrollera att kontrollen finns",
   "rentalCard": "Hyrbricka",
   "rentalCards": "Hyrbrickor",

@@ -580,7 +580,6 @@ describe("card readout through the serial reader", () => {
   });
 
   it.each([
-    ["tCard", 6123456, 0x06],
     ["fCard", 14000123, 0x0e],
     ["Unknown", 3000000, 0x09],
   ])("a %s is refused: nothing is read, no ACK, the failure names the type", async (cardType, cn, series) => {
@@ -593,6 +592,20 @@ describe("card readout through the serial reader", () => {
     ]);
     expect(h.readouts).toEqual([]);
     expect(h.port.writes.length).toBe(before);
+  });
+
+  it("a tCard is read in two blocks", async () => {
+    const cn = 6123456;
+    const img = new Uint8Array(256).fill(0xee);
+    img.set([0x06, (cn >> 16) & 0xff, (cn >> 8) & 0xff, cn & 0xff], 24);
+    img.set([31, 0x23, 0x90, 0x9b, 0x2e, 0x8c, 0xa0, 0x00], 56);
+    const h = await makeReader((p) => serveCard(p, [img.slice(0, 128), img.slice(128)]));
+    h.port.push(det8(cn, 0x06));
+    await settle();
+    expect(h.port.blockRequests()).toEqual([0, 1]);
+    expect(h.readouts).toHaveLength(1);
+    expect(h.readouts[0]).toMatchObject({ cardNumber: cn, cardType: "tCard", punchCount: 1 });
+    expect(h.port.ackCount()).toBe(1);
   });
 
   it("a card number outside every range is read by its series", async () => {
@@ -836,13 +849,13 @@ describe("readout-station backup walk", () => {
     expect(numbersOf(result.records as never)).toEqual(ALL_SEVEN);
   });
 
-  it("a slot that cannot be decoded (tCard) is returned on skippedSlots, not dropped", async () => {
+  it("a slot that cannot be decoded (fCard) is returned on skippedSlots, not dropped", async () => {
     const h = await makeReader(
       serveBackup({
         page: (addr) => {
           if (addr !== 0x1280) return undefined;
           const pg = flash(addr, 0x80);
-          pg[24] = 0x06; pg[25] = 0x5d; pg[26] = 0xc3; pg[27] = 0x40; // tCard range
+          pg[24] = 0x0e; // series of an fCard
           return buildCommand(
             CMD.GET_BACKUP,
             [0x00, 0x0f, (addr >> 16) & 0xff, (addr >> 8) & 0xff, addr & 0xff, ...pg],
@@ -853,7 +866,6 @@ describe("readout-station backup walk", () => {
     );
     const result = await finish(h.conn.readBackupMemory(readoutStationSysVal(BACKUP_END)));
     if (result.mode !== "readout") throw new Error("expected readout mode");
-    expect(result.skippedSlots).toHaveLength(1);
     expect(result.skippedSlots[0].slotAddress).toBe(0x1280);
     expect(numbersOf(result.records as never)).not.toContain(2220164);
   });

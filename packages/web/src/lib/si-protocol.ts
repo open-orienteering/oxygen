@@ -5,7 +5,7 @@ import { DAY_DS } from "@oxygen/shared";
  * Pure TypeScript implementation of the SI protocol for WebSerial communication.
  * Ported from start-helper/js/si-protocol.js and sportident-python/sireader2.py.
  *
- * Reads in full: SI5, SI6, SI8, SI9, SI10, SI11, SIAC, pCard, ComCard.
+ * Reads in full: SI5, SI6, SI8, SI9, SI10, SI11, SIAC, pCard, tCard, ComCard.
  */
 
 // ─── Debug logging ─────────────────────────────────────────
@@ -125,6 +125,7 @@ export const SI_CARD_LAYOUT: Record<number, SICardLayout> = {
   1: { firstPunch: 56, recordSize: 4, maxPunches: 50 }, // SI9
   2: { firstPunch: 136, recordSize: 4, maxPunches: 30 }, // SI8
   4: { firstPunch: 176, recordSize: 4, maxPunches: 20 }, // pCard
+  6: { firstPunch: 56, recordSize: 8, maxPunches: 25 }, // tCard
   15: { firstPunch: 512, recordSize: 4, maxPunches: 128 }, // SI10 / SI11 / SIAC
 };
 
@@ -468,8 +469,10 @@ export interface SIPunch {
   controlCode: number;
   /** Seconds since midnight */
   time: number;
-  /** Fraction of the second in 1/256 s, when the reader reports it (Reader BT) */
+  /** Fraction of the second in 1/256 s, when known (Reader BT, tCard) */
   subSecond?: number;
+  /** Serial number of the unit that made the punch, when the card stores it (tCard) */
+  unit?: number;
 }
 
 /**
@@ -560,6 +563,37 @@ export function parsePunchSlot(data: Uint8Array, offset: number): SIPunch | null
   if (controlCode === 0) return null;
   const time = parsePunchTime(data, offset + 2);
   return { controlCode, time: time ?? 0 };
+}
+
+/**
+ * Decode one 8-byte punch slot of a tCard: code, the unit's serial number (18
+ * bits), date, PM flag, 12-hour seconds and 1/256 s (docs/si-protocol/card-layouts.md).
+ * Blank slots, code 0 and a time that cannot be (12 hours or more) give null;
+ * a code without a time is kept at time 0, as on the other cards. `day` is the
+ * date as a day count, null when it is no date.
+ */
+export function parseTCardPunch(
+  data: Uint8Array,
+  offset: number,
+): { punch: SIPunch; day: number | null } | null {
+  if (offset + 8 > data.length) return null;
+  const rec = data.subarray(offset, offset + 8);
+  if (rec.every((b) => b === 0xee) || rec[0] === 0) return null;
+  const unit = ((rec[1] << 16) | (rec[2] << 8) | rec[3]) >> 6;
+  const raw = (rec[5] << 8) | rec[6];
+  const date = (rec[3] << 8) | rec[4];
+  const year = (date >> 10) & 0x0f; // modulo 16
+  const month = (date >> 6) & 0x0f;
+  const dayOfMonth = (date >> 1) & 0x1f;
+  const day =
+    month >= 1 && month <= 12 && dayOfMonth >= 1
+      ? Date.UTC(2016 + year, month - 1, dayOfMonth) / 86_400_000
+      : null;
+  if (raw === NO_TIME) return { punch: { controlCode: rec[0], time: 0, unit }, day };
+  if (raw >= 43200) return null;
+  const time = rec[4] & 0x01 ? raw + 43200 : raw;
+  const subSecond = rec[7] > 0 ? { subSecond: rec[7] } : {};
+  return { punch: { controlCode: rec[0], time, ...subSecond, unit }, day };
 }
 
 // ─── CP850 decoding ────────────────────────────────────────
@@ -788,7 +822,9 @@ export type SICardReadWarning =
   /** Unknown series byte; the layout was taken from the card number. */
   | "series-unknown"
   /** A punch has bit 7 set in its flags: read as a control code above 511. */
-  | "code-above-511";
+  | "code-above-511"
+  /** tCard: punches more than a day apart. All are kept; some may be from an earlier race. */
+  | "mixed-dates";
 
 export interface SICardReadout {
   cardNumber: number;
@@ -1088,7 +1124,7 @@ export function parseSI6CardData(blocks: ReadonlyMap<number, Uint8Array>): SICar
 }
 
 /**
- * Parse SI8/SI9/pCard card data from two readout blocks (256 bytes).
+ * Parse SI8/SI9/pCard/tCard card data from two readout blocks (256 bytes).
  *
  * Block 0 header (all card series from SI8 up):
  *   [4-7]   Clear station + time
@@ -1103,8 +1139,8 @@ export function parseSI6CardData(blocks: ReadonlyMap<number, Uint8Array>): SICar
  * Punch slots are 4 bytes each, starting at a series-specific offset into the
  * concatenated image (SI_CARD_LAYOUT): SI9 56, SI8 136, pCard 176. The reader
  * transfers the card in 128-byte blocks, so blocks 0 and 1 are joined first.
- * tCard (series 6) is not decoded; the result is null so the caller reports a
- * failed read instead of wrong punches.
+ * A tCard has 8-byte slots from 56 and no known punch counter: all 25 slots
+ * are read and the blank ones left out.
  */
 export function parseSI8CardData(blocks: Uint8Array[]): SICardReadout | null {
   if (blocks.length < 2 || blocks[0].length < 128 || blocks[1].length < 128) return null;
@@ -1122,26 +1158,37 @@ export function parseSI8CardData(blocks: Uint8Array[]): SICardReadout | null {
   if (familyOfSeries(b0[24], cn) !== "small") return null;
   const layout = SI_CARD_LAYOUT[resolveSeries(b0[24], cn)!];
 
-  const punchCount = b0[22];
+  const isTCard = layout.recordSize === 8;
   const { clearOverwritten: _, ...header } = parseCardHeader(b0, SI8_HEADER);
 
   const image = new Uint8Array(256);
   image.set(b0.subarray(0, 128), 0);
   image.set(blocks[1].subarray(0, 128), 128);
-  const slots = Math.min(punchCount, layout.maxPunches);
+  const slots = isTCard ? layout.maxPunches : Math.min(b0[22], layout.maxPunches);
   const punches: SIPunch[] = [];
+  const days: number[] = [];
   for (let k = 0; k < slots; k++) {
-    const punch = parsePunchSlot(image, layout.firstPunch + k * layout.recordSize);
-    if (punch) punches.push(punch);
+    const at = layout.firstPunch + k * layout.recordSize;
+    if (isTCard) {
+      const slot = parseTCardPunch(image, at);
+      if (!slot) continue;
+      punches.push(slot.punch);
+      if (slot.day !== null) days.push(slot.day);
+    } else {
+      const punch = parsePunchSlot(image, at);
+      if (punch) punches.push(punch);
+    }
   }
   const warnings = cardWarnings(b0, punches);
+  // A run can cross midnight, but not two.
+  if (days.length > 0 && Math.max(...days) - Math.min(...days) > 1) warnings.push("mixed-dates");
 
   return {
     cardNumber: cn,
     cardType: cardTypeOfSeries(b0[24], cn),
     ...header,
     punches,
-    punchCount,
+    punchCount: isTCard ? punches.length : b0[22],
     ...(warnings.length > 0 ? { warnings } : {}),
   };
 }
@@ -2027,8 +2074,8 @@ export function parseReadoutBackupBufferDetailed(
       }
       const cardType = cardTypeOfSeries(chunk[24], cn);
       const family = familyOfSeries(chunk[24], cn);
-      // A card without a known layout: tCard has two blocks, for the rest assume the largest slot.
-      const slotBlocks = readPlanOf(family).length || (cardType === "tCard" ? 2 : 8);
+      // A card without a known layout: assume the largest slot.
+      const slotBlocks = readPlanOf(family).length || 8;
       const slotSize = slotBlocks * 128;
       if (off + slotSize > buf.length) {
         console.warn(`[SI] ReadoutBackup @0x${(baseAddr + off).toString(16)}: slot would overrun buffer (need ${slotSize}, have ${buf.length - off}), skipping`);

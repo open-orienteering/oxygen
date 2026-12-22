@@ -829,7 +829,7 @@ export class SIReaderConnection extends EventTarget implements SIReader {
     if (this.pendingBlockIndex === 1 && this.pendingFamily === "si6") {
       this.pendingPlan = si6ReadPlan(si6PunchPointer(blockData));
     }
-    // SI8/SI9/pCard: the punch area spans blocks 0 and 1 whatever the counter
+    // SI8/SI9/pCard/tCard: the punch area spans blocks 0 and 1 whatever the counter
     // says (slots start at image byte 56/136/176), so both blocks are always
     // read.
 

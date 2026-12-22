@@ -75,6 +75,7 @@
   "readWarning_pointer-out-of-range": "Punch counter is out of range: all slots were read",
   "readWarning_reserve-pointer": "Punch counter and its reserve differ: check the punches",
   "readWarning_series-unknown": "Unknown card series: read as its number suggests",
+  "readWarning_mixed-dates": "Punches from different days: some may be from an earlier race",
   "readWarning_code-above-511": "A punch has a control code above 511: check that the control exists",
   "rentalCard": "Rental card",
   "rentalCards": "Rental cards",

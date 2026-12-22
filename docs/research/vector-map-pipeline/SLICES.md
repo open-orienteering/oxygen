@@ -177,7 +177,7 @@ A unit's backup is read whole or says why not, failed punches are shown, and eve
 | R6 | SI-Card6, live and in a readout backup | live in review; backup blocked: R3 |
 | R7 | SIAC voltage measured at readout; low-battery rule | blocked: R5 |
 | R8 | Sunday is weekday 0 | in review |
-| R9 | tCard | blocked: R5 |
+| R9 | tCard | in review |
 | R-hw | Hardware checks | manual |
 
 ## General — outside the map pipeline

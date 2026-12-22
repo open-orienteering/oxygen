@@ -144,6 +144,22 @@ test.describe("WebSerial SI Reader", () => {
     await expect(page.getByTestId("card-notification")).toContainText("209604");
   });
 
+  test("a tCard is read with its punches and the units that made them", async ({ page }) => {
+    await selectCompetition(page);
+    await connectMockSerialReader(page, 5000);
+    const stored = page.waitForResponse((r) => r.url().includes("cardReadout.storeReadout") && r.ok());
+    await page.evaluate(() =>
+      window.__siMock.insertCard(6123456, [
+        { controlCode: 31, time: 36360 },
+        { controlCode: 32, time: 36420 },
+      ]),
+    );
+    const body = (await stored).request().postData() ?? "";
+    expect(body).toContain('"cardType":"tCard"');
+    expect(body).toContain('"punches":[{"controlCode":31,"time":363600,"unit":145678},{"controlCode":32,"time":364200,"unit":145678}]');
+    await expect(page.getByTestId("card-notification")).toContainText("6123456");
+  });
+
   test("an SI6 with more than 64 punches that stops at punch 64 points at the 192 setting", async ({ page }) => {
     await selectCompetition(page);
     await connectMockSerialReader(page, 5000);

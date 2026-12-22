@@ -95,6 +95,7 @@ export function getMockWebSerialScript(): string {
     const series = seriesOf(cardNumber);
     if (series === 0x01) return { first: 56, max: 50 };
     if (series === 0x04) return { first: 176, max: 20 };
+    if (series === 0x06) return { first: 56, max: 25, tCard: true };
     return { first: 136, max: 30 };
   }
 
@@ -140,6 +141,17 @@ export function getMockWebSerialScript(): string {
       const layout = smallLayout(cardNumber);
       for (let i = 0; i < Math.min(punches.length, layout.max); i++) {
         const p = punches[i];
+        if (layout.tCard) {
+          // 8 bytes: code, unit serial (18 bits), date with PM flag, time, 1/256 s
+          const now = new Date();
+          const date = ((now.getFullYear() % 16) << 10) | ((now.getMonth() + 1) << 6) | (now.getDate() << 1)
+            | (p.time >= 43200 ? 1 : 0);
+          const serial = 145678;
+          const t = p.time % 43200;
+          image.set([p.controlCode, (serial >> 10) & 0xFF, (serial >> 2) & 0xFF, ((serial & 3) << 6) | (date >> 8),
+            date & 0xFF, (t >> 8) & 0xFF, t & 0xFF, 0], layout.first + i * 8);
+          continue;
+        }
         const off = layout.first + i * 4;
         image[off] = (p.controlCode >> 2) & 0xC0; // PTD: high bits of the code
         image[off + 1] = p.controlCode & 0xFF;

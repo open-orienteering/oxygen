@@ -59,6 +59,22 @@ describe("toOfflineCardReadPayload", () => {
     expect(payload.batteryVoltage).toBe(2.91);
   });
 
+  it("keeps a punch's fraction and unit serial, when it has them", () => {
+    const payload = toOfflineCardReadPayload(
+      readout({
+        punches: [
+          { controlCode: 31, time: 36360, subSecond: 128, unit: 145678 },
+          { controlCode: 32, time: 36420 },
+        ],
+      }),
+      true,
+    );
+    expect(payload.punches).toEqual([
+      { controlCode: 31, time: 363600, subSecond: 128, unit: 145678 },
+      { controlCode: 32, time: 364200 },
+    ]);
+  });
+
   it("sends card metadata, second fractions and warnings; nothing when there is none", () => {
     expect(toOfflineCardReadPayload(readout(), true).metadata).toBeUndefined();
     const payload = toOfflineCardReadPayload(
