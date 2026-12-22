@@ -43,7 +43,7 @@ const BATTERY_LABEL = {
 
 // ─── Battery Cell (for table column) ────────────────────────
 
-function BatteryCell({ voltage, low, cardType }: { voltage: number | null; low: boolean | null; cardType: string }) {
+function BatteryCell({ voltage, low, cardType }: { voltage: number | null; low?: boolean | null; cardType: string }) {
   const { t } = useTranslation("devices");
   // Only a card with a battery has a voltage, so a measured one shows whatever the card's name.
   if (cardType !== "SIAC" && !(voltage && voltage > 0)) return <span className="text-slate-200">—</span>;
