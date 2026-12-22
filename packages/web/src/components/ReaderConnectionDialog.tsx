@@ -9,6 +9,7 @@ import { useEffect, useRef, useState } from "react";
 import { useTranslation } from "react-i18next";
 import { useDeviceManager } from "../context/DeviceManager";
 import type { ReaderInfo } from "../lib/reader-hub";
+import { getSiacMeasure, setSiacMeasure } from "../lib/siac-measure";
 
 const isLive = (r: ReaderInfo) => r.status === "connected" || r.status === "reading";
 
@@ -26,6 +27,7 @@ export function ReaderConnectionDialog({ onClose }: { onClose: () => void }) {
   } = useDeviceManager();
   const [error, setError] = useState<string | null>(null);
   const [busy, setBusy] = useState(false);
+  const [measure, setMeasure] = useState(getSiacMeasure);
 
   // An unconnected USB station with no history is just the placeholder
   // ControlsPage keeps for station programming; it is not worth a row. A
@@ -151,6 +153,25 @@ export function ReaderConnectionDialog({ onClose }: { onClose: () => void }) {
               </button>
             </div>
           </section>
+
+          {serialSupported && (
+            <label className="flex items-start gap-2 text-sm text-slate-700">
+              <input
+                type="checkbox"
+                className="mt-0.5"
+                checked={measure}
+                onChange={(e) => {
+                  setSiacMeasure(e.target.checked);
+                  setMeasure(e.target.checked);
+                }}
+                data-testid="siac-measure"
+              />
+              <span>
+                <span className="block font-medium">{t("siacMeasure")}</span>
+                <span className="block text-xs text-slate-500">{t("siacMeasureHint")}</span>
+              </span>
+            </label>
+          )}
 
           <details className="text-sm text-slate-600" data-testid="reader-bt-help">
             <summary className="cursor-pointer font-medium text-slate-700">{t("btHelpTitle")}</summary>

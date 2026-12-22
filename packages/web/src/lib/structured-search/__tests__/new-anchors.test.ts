@@ -437,6 +437,14 @@ describe("card anchors", () => {
     expect(applyFilters(cards, tokens, anchors).map((c) => c.id)).toEqual([1]);
   });
 
+  it("a card stored as low is low at any voltage, and not ok", () => {
+    const flagged = cards.map((c) => (c.id === 3 ? { ...c, batteryVoltage: 2.98, batteryLow: true } : c));
+    const by = (value: string) =>
+      applyFilters(flagged, [{ id: "1", anchor: "battery", operator: "eq" as const, value }], anchors).map((c) => c.id);
+    expect(by("low")).toEqual([1, 3]);
+    expect(by("ok")).toEqual([]);
+  });
+
   it("filters by battery missing", () => {
     const tokens = [{ id: "1", anchor: "battery", operator: "eq" as const, value: "missing" }];
     expect(applyFilters(cards, tokens, anchors).map((c) => c.id)).toEqual([2, 3]);

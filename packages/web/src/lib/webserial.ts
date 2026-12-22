@@ -11,6 +11,9 @@
 import {
   extractFrame,
   parseCardDetection,
+  buildSiacMeasure,
+  getCardType,
+  isSiacMeasureReply,
   parseSI5CardData,
   parseSI6CardData,
   si6CardNumber,
@@ -59,6 +62,7 @@ import {
   type ReadoutBackupRecord,
   type SkippedBackupSlot,
 } from "./si-protocol";
+import { getSiacMeasure } from "./siac-measure";
 import type {
   SIReader,
   SIReaderDeviceInfo,
@@ -180,6 +184,13 @@ const SERIAL_OPTIONS: SerialOptionsLike = {
 /** Timeout waiting for a single block response */
 const BLOCK_TIMEOUT_MS = 2000;
 
+/** How long to wait for a SIAC to confirm the battery measurement. No retry. */
+const SIAC_MEASURE_TIMEOUT_MS = 300;
+/** The card needs this long after the confirmation before block 3 holds the new voltage. */
+const SIAC_MEASURE_SETTLE_MS = 100;
+/** After a failed read of a card that was asked to measure, read it without asking for this long. */
+const SIAC_MEASURE_PAUSE_MS = 10 * 60 * 1000;
+
 /** A readout block frame: station code (2) + block number (1) + 128 data bytes. */
 const READOUT_BLOCK_FRAME_LEN = 131;
 /** SI5 readout frame (0xB1): station code (2) + 128 data bytes, no block number. */
@@ -231,6 +242,20 @@ export class SIReaderConnection extends EventTarget implements SIReader {
   private pendingPlan: number[] = [];
   /** Index into `pendingPlan` of the block being waited on. */
   private pendingBlockIndex = 0;
+  // Battery measurement of a SIAC, between block 0 and block 1. It never fails
+  // a read: whatever happens, the next block is asked for.
+  /** Waiting for the card to confirm; holds what to do then. */
+  private pendingMeasure: ((measured: boolean) => void) | null = null;
+  private measureTimeoutId: ReturnType<typeof setTimeout> | null = null;
+  /** Set once this read has asked the card to measure. */
+  private measureSent = false;
+  /** Set once the card has confirmed: the voltage in block 3 is from this read. */
+  private measured = false;
+  /** When it confirmed; null again once it has had its time. */
+  private measuredAt: number | null = null;
+  /** Cards whose last read failed after a measurement was asked for, until when. */
+  private measurePausedUntil = new Map<number, number>();
+
   /** Re-requests used for the block being waited on (one allowed). */
   private pendingBlockRetries = 0;
   private blockTimeoutId: ReturnType<typeof setTimeout> | null = null;
@@ -622,6 +647,12 @@ export class SIReaderConnection extends EventTarget implements SIReader {
       return;
     }
 
+    // The card confirms a battery measurement. A late one is ignored.
+    if (isSiacMeasureReply(frame)) {
+      this.pendingMeasure?.(true);
+      return;
+    }
+
     // Readout response
     if (isReadoutResponse(frame.cmd)) {
       this.handleReadoutBlock(frame).catch((err) => {
@@ -679,6 +710,11 @@ export class SIReaderConnection extends EventTarget implements SIReader {
     await this.requestBlock(cardType, this.pendingPlan[0]);
   }
 
+  private stopBlockTimeout(): void {
+    if (this.blockTimeoutId) clearTimeout(this.blockTimeoutId);
+    this.blockTimeoutId = null;
+  }
+
   /** Timer for the block being waited on: ask once more, then give up. */
   private resetBlockTimeout(): void {
     if (this.blockTimeoutId) clearTimeout(this.blockTimeoutId);
@@ -695,6 +731,9 @@ export class SIReaderConnection extends EventTarget implements SIReader {
   private retryOrFail(reason: SICardReadFailureReason): void {
     const cardType = this.pendingCardType;
     if (!cardType) return;
+    // While the card measures, no block is being waited on: the measurement
+    // asks for the next one itself. A stray frame must not cut that short.
+    if (this.measureTimeoutId) return;
     if (this.pendingBlockRetries >= 1) {
       this.failReadout(reason);
       return;
@@ -711,6 +750,14 @@ export class SIReaderConnection extends EventTarget implements SIReader {
   }
 
   private clearReadoutState(): void {
+    if (this.measureTimeoutId) {
+      clearTimeout(this.measureTimeoutId);
+      this.measureTimeoutId = null;
+    }
+    this.pendingMeasure = null;
+    this.measureSent = false;
+    this.measured = false;
+    this.measuredAt = null;
     if (this.blockTimeoutId) {
       clearTimeout(this.blockTimeoutId);
       this.blockTimeoutId = null;
@@ -747,6 +794,9 @@ export class SIReaderConnection extends EventTarget implements SIReader {
       `Card ${detail.cardNumber} (${cardType}) not read: ${reason}, ` +
         `${detail.blocksReceived}/${detail.blocksExpected} blocks`,
     );
+    if (this.measureSent) {
+      this.measurePausedUntil.set(detail.cardNumber, Date.now() + SIAC_MEASURE_PAUSE_MS);
+    }
     this.clearReadoutState();
     this.dispatchEvent(new CustomEvent("si:card-read-failed", { detail }));
   }
@@ -833,12 +883,80 @@ export class SIReaderConnection extends EventTarget implements SIReader {
     // says (slots start at image byte 56/136/176), so both blocks are always
     // read.
 
+    if (this.pendingBlockIndex === 1 && this.shouldMeasure()) {
+      this.startMeasure();
+      return;
+    }
+    await this.requestNextBlock();
+  }
+
+  /** Ask for the next block of the plan, or finish when all are here. */
+  private async requestNextBlock(): Promise<void> {
+    if (!this.pendingCardType) return;
     if (this.pendingBlockIndex < this.pendingPlan.length) {
+      const block = this.pendingPlan[this.pendingBlockIndex];
+      if (block === 3 && this.measuredAt !== null) {
+        // Capped, in case the computer's clock was set back meanwhile.
+        const wait = Math.min(
+          this.measuredAt + SIAC_MEASURE_SETTLE_MS - Date.now(),
+          SIAC_MEASURE_SETTLE_MS,
+        );
+        if (wait > 0) {
+          this.stopBlockTimeout();
+          this.measureTimeoutId = setTimeout(() => {
+            this.measureTimeoutId = null;
+            this.measuredAt = null;
+            this.resumeReadout();
+          }, wait);
+          return;
+        }
+      }
       this.resetBlockTimeout();
-      await this.requestBlock(this.pendingCardType, this.pendingPlan[this.pendingBlockIndex]);
+      await this.requestBlock(this.pendingCardType, block);
     } else {
       this.finalizeReadout();
     }
+  }
+
+  private resumeReadout(): void {
+    this.requestNextBlock().catch((err) => {
+      siWarn("Readout request failed:", err);
+      this.failReadout("bad-block");
+    });
+  }
+
+  private shouldMeasure(): boolean {
+    // "SIAC" is also the name of a series 15 card with an unknown number, so the
+    // number must be a SIAC's too: nothing is written to any other card.
+    if (this.pendingCardType !== "SIAC" || getCardType(this.pendingCardNumber) !== "SIAC") return false;
+    if (!getSiacMeasure()) return false;
+    const until = this.measurePausedUntil.get(this.pendingCardNumber);
+    if (until === undefined) return true;
+    if (Date.now() < until) return false;
+    this.measurePausedUntil.delete(this.pendingCardNumber);
+    return true;
+  }
+
+  /** Ask the SIAC to measure its battery, then read on: at its answer or after the timeout. */
+  private startMeasure(): void {
+    this.stopBlockTimeout();
+    this.measureSent = true;
+    const goOn = (measured: boolean) => {
+      if (this.measureTimeoutId) clearTimeout(this.measureTimeoutId);
+      this.measureTimeoutId = null;
+      this.pendingMeasure = null;
+      if (measured) {
+        this.measured = true;
+        this.measuredAt = Date.now();
+      } else siLog("Battery measurement not confirmed, reading on");
+      this.resumeReadout();
+    };
+    this.pendingMeasure = goOn;
+    this.measureTimeoutId = setTimeout(() => goOn(false), SIAC_MEASURE_TIMEOUT_MS);
+    this.write(buildSiacMeasure()).catch((err) => {
+      siWarn("Battery measurement could not be sent:", err);
+      if (this.pendingMeasure === goOn) goOn(false);
+    });
   }
 
   private finalizeReadout(): void {
@@ -866,6 +984,10 @@ export class SIReaderConnection extends EventTarget implements SIReader {
     if (!readout) {
       this.failReadout("parse");
       return;
+    }
+
+    if (cardType === "SIAC" && readout.batteryVoltage != null) {
+      readout.metadata = { ...readout.metadata, voltageMeasured: this.measured };
     }
 
     const cardNumber = this.pendingCardNumber;

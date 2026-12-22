@@ -211,6 +211,13 @@ export function getMockWebSerialScript(): string {
       for (let i = 0; i < 128 && blockStart + i < remaining.length; i++) {
         block[i] = remaining[blockStart + i];
       }
+      if (blockNum === 3 && isSiac(cardNumber)) {
+        // Battery: date, voltage (stored 2.71 V, measured 2.98 V), threshold 2.44 V, flag, mark
+        block[60] = 24; block[61] = 5; block[62] = 1;
+        block[71] = batteryMeasured ? 12 : 9;
+        block[84] = 6; block[85] = 0xAA;
+        block[112] = 0x73; block[113] = 0x69; block[114] = 0x61; block[115] = 0x63;
+      }
     } else if (blockNum >= 4) {
       // === SI10 Blocks 4-7: Punches ===
       const punchBlockIdx = blockNum - 4; // 0-3
@@ -290,10 +297,16 @@ export function getMockWebSerialScript(): string {
   // Block numbers the mock never answers (a card that cannot be read completely)
   let currentSilentBlocks = [];
   let pendingBlockRequests = [];
+  // Set when the host has asked the SIAC to measure its battery (EA 7E ...)
+  let batteryMeasured = false;
 
   // Check if a card number corresponds to an SI10/SI11/SIAC card
   function isLargeCard(cn) {
     return cn >= 7000001 && cn <= 9999999;
+  }
+
+  function isSiac(cn) {
+    return cn >= 8000001 && cn <= 8999999;
   }
 
   // Encode a string to CP850 bytes (simplified: ASCII + Scandinavian chars)
@@ -393,6 +406,11 @@ export function getMockWebSerialScript(): string {
               }, 10);
               continue;
             }
+            if (bytes[i] === 0x02 && bytes[i + 1] === 0xEA && bytes[i + 3] === 0x7E && cardInserted && isSiac(currentCardNumber)) {
+              batteryMeasured = true;
+              setTimeout(() => enqueueBytes(buildFrame(0xEA, [0x00, 0x7D, 0x7E])), 10);
+              continue;
+            }
             if (bytes[i] === 0x02 && bytes[i + 1] === 0xEF && cardInserted && !isSI5(currentCardNumber) && !isSI6(currentCardNumber)) {
               // LEN byte is at i+2, BLOCK_NUM at i+3
               const blockNum = bytes[i + 3];
@@ -441,6 +459,7 @@ export function getMockWebSerialScript(): string {
   window.__siMock = {
     insertCard: function(cardNumber, punches, options) {
       cardInserted = true;
+      batteryMeasured = false;
       currentCardNumber = cardNumber;
       currentPunches = punches || [];
       currentHasFinish = options && options.hasFinish === false ? false : true;

@@ -741,6 +741,12 @@ export interface SICardMetadata {
   softwareVersion?: string;
   /** Total number of card clears */
   clearCount?: number;
+  /** SIAC: the voltage at which the card itself calls its battery low */
+  batteryThreshold?: number;
+  /** SIAC: the card's own battery flag; false when it reports a bad battery */
+  batteryFlagOk?: boolean;
+  /** SIAC over USB: true when the voltage was measured at this read, false when it is the stored one */
+  voltageMeasured?: boolean;
 }
 
 /** Block 3 of a card with a battery carries this mark ("siac") at offset 112. */
@@ -749,6 +755,27 @@ const SIAC_MARK = [0x73, 0x69, 0x61, 0x63];
 
 function hasSiacMark(block3: Uint8Array | undefined): boolean {
   return !!block3 && SIAC_MARK.every((b, i) => block3[SIAC_MARK_OFFSET + i] === b);
+}
+
+/** Voltage of a raw SIAC byte: 0-15 are values, anything else means none. */
+function siacVolts(raw: number): number | null {
+  return raw <= 15 ? 1.9 + raw * 0.09 : null;
+}
+
+/** Word address and data that make a SIAC measure its battery and store the voltage in block 3. */
+const SIAC_MEASURE_WORD = 0x7e;
+
+/**
+ * The write that makes a SIAC in the station measure its battery. It changes
+ * nothing else on the card. The answer is `isSiacMeasureReply`.
+ */
+export function buildSiacMeasure(): Uint8Array {
+  return buildCommand(CMD.SI9_WRITE, [SIAC_MEASURE_WORD, 0x05, 0x05, 0x05, 0x05]);
+}
+
+/** True for the station's answer to `buildSiacMeasure`: station code (2), then the word address. */
+export function isSiacMeasureReply(frame: SIParsedFrame): boolean {
+  return frame.cmd === CMD.SI9_WRITE && frame.data[2] === SIAC_MEASURE_WORD;
 }
 
 /** Production month of a SIAC: block 0 byte 28 month, byte 29 year. */
@@ -1242,16 +1269,22 @@ export function parseSI10CardData(
   // The reserve pointer (byte 20) trails the pointer by one.
   if (punchCount > 0 && b0[20] !== punchCount - 1) warnings.push("reserve-pointer");
 
-  // Battery voltage from block 3, offset 71, on cards with the battery mark.
-  // This may be from a previous measurement; 0xEE = no data. The raw byte
-  // (0-15) encodes voltage as: V = 1.9 + raw * 0.09
+  // Battery values from block 3, on cards with the battery mark: voltage (71),
+  // the card's own low threshold (84) and flag (85). The voltage is from the
+  // card's latest measurement, which may be an earlier one (buildSiacMeasure).
   let batteryVoltage: number | null = null;
   let metadata: SICardMetadata | null = null;
   const b3 = allBlocks[3];
   if (b3) {
     metadata = parseSI10Metadata(b3);
     if (hasSiacMark(b3)) {
-      if (b3[71] <= 15) batteryVoltage = 1.9 + b3[71] * 0.09;
+      batteryVoltage = siacVolts(b3[71]);
+      const threshold = siacVolts(b3[84]);
+      metadata = {
+        ...metadata,
+        ...(threshold !== null ? { batteryThreshold: threshold } : {}),
+        batteryFlagOk: b3[85] === 0xaa,
+      };
       const productionDate = parseProductionMonth(b0);
       if (productionDate) metadata = { ...metadata, productionDate };
       // Its clear record is kept in block 3 as well (bytes 56-59).
@@ -1318,6 +1351,7 @@ export const VALID_COMMANDS = new Set([
   CMD.SI5_READ,
   CMD.SI6_READ,
   CMD.SI8_READ,
+  CMD.SI9_WRITE,
   CMD.SI5_DETECTED,
   CMD.SI6_DETECTED,
   CMD.CARD_REMOVED,

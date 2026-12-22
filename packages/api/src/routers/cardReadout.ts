@@ -28,6 +28,7 @@ import {
   hasStoredResult,
   type ReadoutGuardReason,
   voltsFromMeos,
+  siacBatteryState,
   RunnerStatus,
   type OtherVariantMatch,
   type VariantCandidate,
@@ -484,6 +485,12 @@ type ReadoutHistoryMetadata = {
   hardwareVersion?: string;
   softwareVersion?: string;
   clearCount?: number;
+  /** The voltage at which the card calls its battery low. */
+  batteryThreshold?: number;
+  /** 1 when the card's own battery flag is good, 0 when not. */
+  batteryFlagOk?: number;
+  /** 1 when the voltage was measured at this read, 0 when it is the one stored on the card. */
+  voltageMeasured?: number;
   /** Oddities in the card memory, joined with ";" (`SICardReadWarning` in the web client). */
   readWarnings?: string;
 };
@@ -504,6 +511,10 @@ export function computePunchesHash(
   );
   const payload = `${cardNo}|${sorted.map((p) => `${p.controlCode}:${p.time}`).join(";")}`;
   return createHash("sha256").update(payload).digest("hex");
+}
+
+function numberOrNull(value: unknown): number | null {
+  return typeof value === "number" && Number.isFinite(value) ? value : null;
 }
 
 // ─── Helpers used by the router ────────────────────────────
@@ -549,6 +560,14 @@ export async function storeReadoutImpl(
   input: StoreReadoutInput,
 ) {
   const voltageMv = input.batteryVoltage ?? input.voltageMv;
+  // The card's own threshold and flag come in the metadata, on every path
+  // (online, offline queue, journal).
+  const battery = siacBatteryState({
+    volts: voltsFromMeos(voltageMv),
+    threshold: numberOrNull(input.metadata?.batteryThreshold),
+    flagOk: input.metadata?.batteryFlagOk !== 0,
+  });
+  const batteryLow = input.batteryLow ?? (battery === "unknown" ? null : battery === "low");
 
   // 1. Immutable raw readout log row. `readAt` is supplied by backup
   //    imports so replayed readouts keep their original timestamp.
@@ -559,7 +578,7 @@ export async function storeReadoutImpl(
       cardType: input.cardType,
       punches: input.punches as never,
       voltageMv,
-      batteryLow: input.batteryLow ?? null,
+      batteryLow,
       ownerData: (input.ownerData ?? undefined) as never,
       metadata: (input.metadata ?? undefined) as never,
       stationId: input.stationId,
@@ -1193,6 +1212,7 @@ export const cardReadoutRouter = router({
             cardNo: true,
             cardType: true,
             voltageMv: true,
+            batteryLow: true,
             readAt: true,
             punches: true,
           },
@@ -1215,6 +1235,7 @@ export const cardReadoutRouter = router({
         cardNo: c.cardNo,
         cardType: latest?.cardType ?? "",
         batteryVoltage,
+        batteryLow: latest?.batteryLow ?? null,
         voltageMv,
         readCount: c.readCount,
         punchCount,
@@ -1309,6 +1330,7 @@ export const cardReadoutRouter = router({
         id: card?.seq ?? 0,
         cardType: latestReadout?.cardType ?? "",
         batteryVoltage,
+        batteryLow: latestReadout?.batteryLow ?? null,
         voltageMv,
         ownerData: latestReadout?.ownerData ?? null,
         metadata: latestReadout?.metadata ?? null,

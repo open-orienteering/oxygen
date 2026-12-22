@@ -1,8 +1,7 @@
+import { siacBatteryState } from "@oxygen/shared";
 import { getCardType, type SICardType } from "../../si-protocol";
 import type { AnchorDef, FilterOperator } from "../types";
 
-const BATTERY_LOW = 2.5;
-const BATTERY_WARN = 2.7;
 
 /** Shape of a row from `trpc.cardReadout.cardList` (kept minimal — we only filter on these fields). */
 export interface CardListItem {
@@ -10,6 +9,8 @@ export interface CardListItem {
   cardNo: number;
   cardType: string;
   batteryVoltage: number | null;
+  /** The stored verdict, which knows the card's own threshold and flag. */
+  batteryLow?: boolean | null;
   punchCount: number;
   hasPunches: boolean;
   modified: string;
@@ -207,13 +208,9 @@ export function createCardAnchors(
       ],
       match: (item, _op, value) => {
         const v = value.toLowerCase();
-        const volts = item.batteryVoltage;
-        if (v === "missing") return volts == null || volts <= 0;
-        if (volts == null || volts <= 0) return false;
-        if (v === "low") return volts < BATTERY_LOW;
-        if (v === "warn") return volts >= BATTERY_LOW && volts < BATTERY_WARN;
-        if (v === "ok") return volts >= BATTERY_WARN;
-        return false;
+        const byVolts = siacBatteryState({ volts: item.batteryVoltage });
+        const state = item.batteryLow && byVolts !== "unknown" ? "low" : byVolts;
+        return v === (state === "unknown" ? "missing" : state);
       },
     },
     {
