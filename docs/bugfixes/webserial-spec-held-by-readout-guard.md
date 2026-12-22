@@ -15,6 +15,6 @@ The weekday in the PTD bytes was never involved: the mock writes PTD 0, which `p
 
 Test-only. The guard behaved correctly. The two specs now give the runner an SI8-range card the mock reader reads in full (`setRunnerCardNo` in `e2e/helpers/runner-result.ts`, 501438 to 2401438), so the read carries punches and a finish and applies without a hold; the file reseeds afterwards. Date independence follows from the mock's PTD 0 (day of week unknown, always fresh).
 
-Not changed: an SI6 read of a runner with a stored result is held by the guard in the real app too. That is the guard working as designed (a detection-only read cannot confirm a finish).
+Not changed (true until 2026-12-22, see below): an SI6 read of a runner with a stored result is held by the guard in the real app too. That is the guard working as designed (a detection-only read cannot confirm a finish).
 
-2026-12-22: weekday 0 now means Sunday ([note](sunday-weekday-read-as-unknown.md)), so the mock writes today's weekday into every card.
+2026-12-22: weekday 0 now means Sunday ([note](sunday-weekday-read-as-unknown.md)), so the mock writes today's weekday into every card. SI6 cards are read in full since the same day ([note](si6-not-read.md)), so the specs use the seed's own SI6 card again and `setRunnerCardNo` is gone.

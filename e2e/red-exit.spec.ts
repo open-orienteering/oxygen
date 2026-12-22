@@ -6,9 +6,6 @@
  * B's punches: the kiosk shows MP and points to the desk; the readout-station
  * page and the Runners page show "Punches match variant B"; the official's
  * Accept variant B makes the run OK on B, and the start list shows B.
- *
- * Uses an SI8 card number (2000000+): an SI6 carries no punch data
- * through the WebSerial parser.
  */
 
 import { test, expect, type Page } from "@playwright/test";
