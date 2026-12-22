@@ -106,5 +106,7 @@
   "replaceFinish": "Replace finish {{time}} with now",
   "applyHoldReason": "see the runner",
   "notifReadFailed": "Card {{number}} was not read: insert it again",
+  "notifCardUnsupported": "Card {{number}} ({{type}}) cannot be read by Oxygen",
+  "cardTypeUnknown": "unknown card type",
   "notifDismiss": "Dismiss"
 }

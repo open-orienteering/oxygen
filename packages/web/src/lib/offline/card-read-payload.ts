@@ -2,6 +2,26 @@ import { cardSecondsToDs, type SICardReadout } from "../si-protocol";
 import type { CardReadPayload } from "./db";
 
 /**
+ * The readout's `metadata` as it is stored: what a card with a battery tells
+ * about itself, the fractions of the start and finish seconds (1/256 s) and
+ * the warnings about odd card memory, joined with ";". Undefined when empty.
+ */
+export function cardReadMetadata(readout: SICardReadout): CardReadPayload["metadata"] {
+  const all: NonNullable<CardReadPayload["metadata"]> = {
+    batteryDate: readout.metadata?.batteryDate,
+    productionDate: readout.metadata?.productionDate,
+    hardwareVersion: readout.metadata?.hardwareVersion,
+    softwareVersion: readout.metadata?.softwareVersion,
+    clearCount: readout.metadata?.clearCount,
+    startSubSecond: readout.startSubSecond,
+    finishSubSecond: readout.finishSubSecond,
+    readWarnings: readout.warnings?.join(";"),
+  };
+  const set = Object.fromEntries(Object.entries(all).filter(([, v]) => v !== undefined));
+  return Object.keys(set).length > 0 ? set : undefined;
+}
+
+/**
  * Build the offline `card.read` outbox payload from a WebSerial readout.
  *
  * SI hardware speaks **seconds since midnight**; the API contract (and the
@@ -41,5 +61,6 @@ export function toOfflineCardReadPayload(
           country: readout.ownerData.country,
         }
       : undefined,
+    metadata: cardReadMetadata(readout),
   };
 }

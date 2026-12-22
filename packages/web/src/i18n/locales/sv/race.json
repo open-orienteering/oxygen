@@ -106,5 +106,7 @@
   "replaceFinish": "Ersätt måltid {{time}} med nu",
   "applyHoldReason": "se löparen",
   "notifReadFailed": "Bricka {{number}} lästes inte: sätt i den igen",
+  "notifCardUnsupported": "Bricka {{number}} ({{type}}) kan inte läsas av Oxygen",
+  "cardTypeUnknown": "okänd bricktyp",
   "notifDismiss": "Stäng"
 }

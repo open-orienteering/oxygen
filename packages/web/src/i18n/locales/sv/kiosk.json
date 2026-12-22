@@ -80,5 +80,6 @@
   "noCompetition": "Ingen tävling vald, så kortet kunde inte sparas.",
   "cardNotRead": "Brickan lästes inte",
   "cardNotReadHint": "Sätt i brickan igen och vänta på pipet.",
+  "cardNotSupportedHint": "Den här typen av bricka kan inte läsas här. Fråga arrangören.",
   "readerDisconnected": "Läsaren är frånkopplad"
 }

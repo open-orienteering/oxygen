@@ -12,6 +12,7 @@
 import {
   PERSONAL_FIELDS,
   decodeCp850,
+  cardTypeOfSeries,
   getCardType,
   type SICardMetadata,
   type SICardOwnerData,
@@ -567,7 +568,12 @@ export function toSICardReadout(d: RbtCardData): SICardReadout {
       return punch;
     });
 
-  const byNumber = getCardType(d.cardNumber);
+  // Family 15 is the series of SI10, SI11 and SIAC, as on a USB station; for the
+  // other families the number range wins, their codes are not documented.
+  const byNumber =
+    d.cardFamily === SIAC_FAMILY
+      ? cardTypeOfSeries(d.cardFamily, d.cardNumber)
+      : getCardType(d.cardNumber);
   const cardType = byNumber !== "Unknown" ? byNumber : (RBT_CARD_FAMILY[d.cardFamily] ?? "Unknown");
 
   let metadata: SICardMetadata | null = null;

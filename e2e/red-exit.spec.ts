@@ -7,7 +7,7 @@
  * page and the Runners page show "Punches match variant B"; the official's
  * Accept variant B makes the run OK on B, and the start list shows B.
  *
- * Uses an SI8 card number (2000000+): SI5/SI6 cards carry no punch data
+ * Uses an SI8 card number (2000000+): an SI6 carries no punch data
  * through the WebSerial parser.
  */
 

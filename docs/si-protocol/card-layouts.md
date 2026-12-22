@@ -2,6 +2,23 @@
 
 How Oxygen decodes the memory image of an SI card (`parseSI8CardData`, `parseSI10CardData` in `packages/web/src/lib/si-protocol.ts`; table in `SI_CARD_LAYOUT`). There is no vendor specification in the repository: every row says where its offset comes from. The punch area, not the header, is what differs between series.
 
+## Which card is it
+
+The station's detection message decides how a card is read (`parseCardDetection`), not the card number:
+
+| Message | Series nibble | Read as | Name |
+| --- | --- | --- | --- |
+| `E5` | | SI5, one block | SI5 |
+| `E6` | | SI6 (only the card number so far) | SI6, whatever the number |
+| `E8` | 1 / 2 / 4 | small, two blocks | SI9 / SI8 (ComCard for 2,800,000-2,999,999) / pCard |
+| `E8` | 15 | large, up to eight blocks | SI10 for 7M, SI11 for 9M, otherwise SIAC |
+| `E8` | 6 / 14 | refused (`unsupported`) | tCard / fCard |
+| `E8` | other | as the number range suggests, warning `series-unknown`; refused when that says nothing | |
+
+Series 14, the ComCard range and 9M as SI11 are observed Config+ behaviour, not tried on a card. `getCardType(number)` is for lists that have only a number. It adds fCard for 14.0-14.99M and SI6 for 16,711,680-16,777,215.
+
+An SI5 number is the 16-bit value when the series byte is 0 or 1, otherwise series x 100,000 plus that value.
+
 ## Header (block 0, all cards from SI8 up)
 
 | Bytes | Field | Evidence |
@@ -10,11 +27,27 @@ How Oxygen decodes the memory image of an SI card (`parseSI8CardData`, `parseSI1
 | 8-11 | check: PTD, code, time (2) | capture: SI8 2220164 check `2 Sa 10:20:12` |
 | 12-15 | start | capture |
 | 16-19 | finish | capture: 2164102 finish `11 Sa 11:37:35` |
+| 20 | reserve punch pointer, SI10 / SI11 / SIAC: byte 22 minus 1. A mismatch gives the warning `reserve-pointer` | capture (four SIACs) |
 | 22 | punch counter (**can include blank slots**) | capture: 2164102 counter 27, records 1-5 blank |
 | 24 | series, low nibble (`& 0x0f`) | capture: SI8 `02`, SIAC `0f`; MeOS `getCard9Data` |
 | 25-27 | card number, big-endian | capture |
+| 28-29 | production month and year, only on a card with the battery mark | capture (four SIACs) |
 
-PTD byte: bit 0 = PM (+12 h), bits 1-3 day of week, bits 6-7 high bits of the control code (`code = ((PTD & 0xC0) << 2) | CN`). MeOS takes only bit 6 for the code; Oxygen uses bits 6-7 (unverified difference, no card in the capture has either bit).
+PTD byte: bit 0 = PM (+12 h), bits 1-3 day of week, bits 6-7 high bits of the control code (`code = ((PTD & 0xC0) << 2) | CN`). In check, start and finish records bit 7 instead means that the code byte is the fraction of the second in 1/256 s (capture: 8506707 start `87 e4 5c 58`, finish `87 9c 5f a3`). Oxygen keeps the time in whole seconds and stores the fraction as `startSubSecond` / `finishSubSecond`.
+
+In a punch record MeOS takes only bit 6 for the code. Oxygen uses bits 6-7, because it can itself program codes above 511; a punch with bit 7 gives the warning `code-above-511`.
+
+## Block 3 of a card with a battery (SIAC)
+
+Offsets are within the block. The battery mark `73 69 61 63` at 112-115 tells such a card; without it there is no voltage and no production date.
+
+| Bytes | Field |
+| --- | --- |
+| 56-59 | second copy of the clear record; used when bytes 4-7 of block 0 are `ea ea ea ea` |
+| 60-62 | battery date: year, month, day |
+| 64-65, 66-67 | hardware and software version |
+| 71 | battery voltage, raw 0-15: `1.9 + raw x 0.09` V; anything else means none |
+| 72-73 | clear counter |
 
 ## Punch area per series
 
@@ -25,12 +58,14 @@ Offsets are into the concatenated image (block 0 at 0, block 1 at 128, ...).
 | 1 | SI9 | 56 | 4 B | 50 | 0-1 | MeOS `getCard9Data` only, not captured |
 | 2 | SI8 | 136 | 4 B | 30 | 0-1 | capture, two cards: 2220164 first punch (48 @ 10:27:46) at image byte 136, owner text `2220164;SPORTident Swede;` at 32; 2164102 first slot at 136, record 6 (72 @ 11:27:37) at 156. MeOS agrees |
 | 4 | pCard | 176 | 4 B | 20 | 0-1 | MeOS only, not captured |
-| 6 | tCard | not decoded | | | | no layout known: the read fails with `card-read-failed` (reason `parse`) instead of guessing |
+| 6 | tCard | not decoded yet | | | | refused: `card-read-failed`, reason `unsupported` |
 | 15 | SI10 / SI11 / SIAC | 512 (block 4, byte 0) | 4 B | 128 | 0-3 personal data + 4..7 punches | capture (three SIACs) and MeOS |
 
 Each small layout ends inside the 256-byte image (`56 + 50*4 = 256`, `136 + 30*4 = 256`, `176 + 20*4 = 256`). For a large card slot k is at block `4 + floor(k/32)`, byte `(k % 32) * 4`.
 
-The series byte decides the layout; an unknown series falls back to the card-number range (`getCardType`). Series 14 (fCard) and the `getCardType` ranges for 9M and 14M-16M are untouched.
+The series byte decides the layout; an unknown series falls back to the card-number range (`getCardType`).
+
+The SI5 has one block: punch pointer at byte 23 (count plus one, at most 37). `00`, `EE` or `FF` is an erased pointer: no punches, warning `pointer-erased`. Above 37 all 36 slots are read, warning `pointer-out-of-range`.
 
 ## Reading the slots
 
@@ -41,7 +76,7 @@ The series byte decides the layout; an unknown series falls back to the card-num
 
 ## Not verified
 
-- Clear time on a live read (bytes 4-7); the capture is a backup.
+- Clear time on a live read (bytes 4-7); the capture is a backup. A SIAC's copy in block 3 is (8007045: cleared 18:40:31, checked 18:40:34).
 - SI9 and pCard offsets and capacities (MeOS only), tCard format, owner data of SI8/SI9/pCard (the SI8 text in the capture sits in 32..135).
-- PTD bit 7 for control codes above 511.
+- PTD bit 7 in a punch record: a control code above 511, or a fraction as in start and finish.
 - Midnight: a card that crosses midnight lists its punches in card order with times that wrap. Matching keeps the card order (SI-09); unwrapping times to the event day is a follow-up.

@@ -18,14 +18,13 @@ import {
   buildReadCommand,
   isDetectionCommand,
   isReadoutResponse,
-  isLargeCardType,
+  readPlanOf,
   CMD,
   ACK,
   SYSVAL,
   STATION_MODE,
   resolveProgrammingMode,
-  supportsFullReadout,
-  BLOCKS_TO_READ,
+  seriesConflict,
   buildCommand,
   buildSetSysVal,
   buildSetDirectMode,
@@ -49,6 +48,7 @@ import {
   type SICardReadout,
   type SITransmitPunch,
   type SICardType,
+  type SICardFamily,
   type SIParsedFrame,
   type StationInfo,
   type BackupRecord,
@@ -106,7 +106,7 @@ export interface SICardReadoutEvent extends CustomEvent {
 export interface SITransmitPunchEvent extends CustomEvent {
   detail: SITransmitPunch;
 }
-export type SICardReadFailureReason = "timeout" | "removed" | "bad-block" | "parse";
+export type SICardReadFailureReason = "timeout" | "removed" | "bad-block" | "parse" | "unsupported";
 export interface SICardReadFailure {
   cardNumber: number;
   cardType: SICardType;
@@ -213,10 +213,15 @@ export class SIReaderConnection extends EventTarget implements SIReader {
 
   // Readout state machine
   private pendingCardType: SICardType | null = null;
+  private pendingFamily: SICardFamily = "unsupported";
+  /** Series byte of the detection message (cards from SI8 up). */
+  private pendingSeries: number | undefined;
   private pendingCardNumber = 0;
   private pendingBlocks: Uint8Array[] = [];
+  /** Block numbers to read, in order. */
+  private pendingPlan: number[] = [];
+  /** Index into `pendingPlan` of the block being waited on. */
   private pendingBlockIndex = 0;
-  private pendingTotalBlocks = 0;
   /** Re-requests used for the block being waited on (one allowed). */
   private pendingBlockRetries = 0;
   private blockTimeoutId: ReturnType<typeof setTimeout> | null = null;
@@ -631,6 +636,16 @@ export class SIReaderConnection extends EventTarget implements SIReader {
   // ── Readout state machine ──────────────────────────────
 
   private async initiateReadout(detection: SICardDetection): Promise<void> {
+    const { cardNumber, cardType, family } = detection;
+
+    if (family === "unsupported") {
+      // Nothing is asked of the card and no ACK is sent; the UI names the card type.
+      this.pendingCardType = cardType;
+      this.pendingCardNumber = cardNumber;
+      this.failReadout("unsupported");
+      return;
+    }
+
     // Auto-restore direct mode if stuck in remote (e.g. after programming/readout)
     if (this._inRemoteMode) {
       try {
@@ -640,13 +655,11 @@ export class SIReaderConnection extends EventTarget implements SIReader {
       }
     }
 
-    const { cardType } = detection;
-
-    if (!supportsFullReadout(cardType)) {
+    if (family === "si6") {
       // SI6 detection only — emit a minimal readout with just the card number
       const partial: SICardReadout = {
-        cardNumber: detection.cardNumber,
-        cardType: detection.cardType,
+        cardNumber,
+        cardType,
         checkTime: null,
         startTime: null,
         finishTime: null,
@@ -661,16 +674,18 @@ export class SIReaderConnection extends EventTarget implements SIReader {
     }
 
     this.pendingCardType = cardType;
-    this.pendingCardNumber = detection.cardNumber;
+    this.pendingFamily = family;
+    this.pendingSeries = detection.series;
+    this.pendingCardNumber = cardNumber;
     this.pendingBlocks = [];
     this.pendingBlockIndex = 0;
     this.pendingBlockRetries = 0;
-    // Small cards: BLOCKS_TO_READ blocks (SI5 1, SI8/SI9/pCard 2). Large cards
-    // start at the full 8 and shrink after block 0 reveals the punch count.
-    this.pendingTotalBlocks = BLOCKS_TO_READ[cardType] ?? 1;
+    // Large cards start at the full 8 blocks and shrink after block 0 reveals
+    // the punch count.
+    this.pendingPlan = readPlanOf(family);
 
     this.resetBlockTimeout();
-    await this.requestBlock(cardType, 0);
+    await this.requestBlock(cardType, this.pendingPlan[0]);
   }
 
   /** Timer for the block being waited on: ask once more, then give up. */
@@ -695,10 +710,10 @@ export class SIReaderConnection extends EventTarget implements SIReader {
     }
     this.pendingBlockRetries++;
     siWarn(
-      `Readout block ${this.pendingBlockIndex} of card ${this.pendingCardNumber}: ${reason}, asking again`,
+      `Readout block ${this.pendingPlan[this.pendingBlockIndex]} of card ${this.pendingCardNumber}: ${reason}, asking again`,
     );
     this.resetBlockTimeout();
-    this.requestBlock(cardType, this.pendingBlockIndex).catch((err) => {
+    this.requestBlock(cardType, this.pendingPlan[this.pendingBlockIndex]).catch((err) => {
       siWarn("Readout re-request failed:", err);
       this.failReadout("bad-block");
     });
@@ -713,7 +728,9 @@ export class SIReaderConnection extends EventTarget implements SIReader {
     this.pendingCardNumber = 0;
     this.pendingBlocks = [];
     this.pendingBlockIndex = 0;
-    this.pendingTotalBlocks = 0;
+    this.pendingFamily = "unsupported";
+    this.pendingSeries = undefined;
+    this.pendingPlan = [];
     this.pendingBlockRetries = 0;
   }
 
@@ -730,7 +747,7 @@ export class SIReaderConnection extends EventTarget implements SIReader {
       cardType,
       reason,
       blocksReceived: this.pendingBlocks.length,
-      blocksExpected: this.pendingTotalBlocks,
+      blocksExpected: this.pendingPlan.length,
     };
     siWarn(
       `Card ${detail.cardNumber} (${cardType}) not read: ${reason}, ` +
@@ -760,7 +777,7 @@ export class SIReaderConnection extends EventTarget implements SIReader {
     //   SI5  (0xB1): StationCode(2) + BlockData(128)                   = 130 bytes
     // Anything else is not a block of this card: drop it and ask again.
     let blockData: Uint8Array;
-    if (this.pendingCardType === "SI5") {
+    if (this.pendingFamily === "si5") {
       if (frame.cmd !== CMD.SI5_READ || frame.data.length !== SI5_READOUT_FRAME_LEN) {
         this.retryOrFail("bad-block");
         return;
@@ -773,19 +790,21 @@ export class SIReaderConnection extends EventTarget implements SIReader {
       }
       const blockNumber = frame.data[2];
       // A repeat of a block already taken (late answer to a re-request): ignore.
-      if (blockNumber < this.pendingBlockIndex) return;
-      if (blockNumber !== this.pendingBlockIndex) {
+      if (this.pendingPlan.slice(0, this.pendingBlockIndex).includes(blockNumber)) return;
+      if (blockNumber !== this.pendingPlan[this.pendingBlockIndex]) {
         this.retryOrFail("bad-block");
         return;
       }
       blockData = frame.data.slice(3);
-      // Block 0 carries the card number (bytes 25-27, 3 bytes big-endian). A
-      // block of another card (swapped in mid-read) must not be mixed in.
+      // Block 0 carries the series (byte 24) and the card number (bytes 25-27,
+      // 3 bytes big-endian). A block of another card (swapped in mid-read)
+      // must not be mixed in.
       if (
         blockNumber === 0 &&
-        this.pendingCardNumber > 0 &&
-        ((blockData[25] << 16) | (blockData[26] << 8) | blockData[27]) !==
-          (this.pendingCardNumber & 0xffffff)
+        ((this.pendingSeries !== undefined && seriesConflict(this.pendingSeries, blockData[24])) ||
+          (this.pendingCardNumber > 0 &&
+            ((blockData[25] << 16) | (blockData[26] << 8) | blockData[27]) !==
+              (this.pendingCardNumber & 0xffffff)))
       ) {
         this.retryOrFail("bad-block");
         return;
@@ -800,22 +819,22 @@ export class SIReaderConnection extends EventTarget implements SIReader {
     // follow: blocks 0-3 are header + personal data, blocks 4.. hold 32 slots each.
     if (
       this.pendingBlockIndex === 1 &&
-      isLargeCardType(this.pendingCardType)
+      this.pendingFamily === "large"
     ) {
       const punchCount = blockData[22];
       const punchBlocksNeeded = Math.min(
         4,
         Math.max(1, Math.ceil(punchCount / 32)),
       );
-      this.pendingTotalBlocks = 4 + punchBlocksNeeded;
+      this.pendingPlan = this.pendingPlan.slice(0, 4 + punchBlocksNeeded);
     }
     // SI8/SI9/pCard: the punch area spans blocks 0 and 1 whatever the counter
     // says (slots start at image byte 56/136/176), so both blocks are always
-    // read; pendingTotalBlocks was set from BLOCKS_TO_READ.
+    // read.
 
-    if (this.pendingBlockIndex < this.pendingTotalBlocks) {
+    if (this.pendingBlockIndex < this.pendingPlan.length) {
       this.resetBlockTimeout();
-      await this.requestBlock(this.pendingCardType, this.pendingBlockIndex);
+      await this.requestBlock(this.pendingCardType, this.pendingPlan[this.pendingBlockIndex]);
     } else {
       this.finalizeReadout();
     }
@@ -827,15 +846,15 @@ export class SIReaderConnection extends EventTarget implements SIReader {
 
     // Never parse a partial card: a half-read SI8 would look like a card with
     // fewer punches and be filed as a (wrong) result.
-    if (this.pendingBlocks.length !== this.pendingTotalBlocks) {
+    if (this.pendingBlocks.length !== this.pendingPlan.length) {
       this.failReadout("bad-block");
       return;
     }
 
     let readout;
-    if (cardType === "SI5") {
+    if (this.pendingFamily === "si5") {
       readout = parseSI5CardData(this.pendingBlocks);
-    } else if (isLargeCardType(cardType)) {
+    } else if (this.pendingFamily === "large") {
       readout = parseSI10CardData(this.pendingBlocks);
     } else {
       readout = parseSI8CardData(this.pendingBlocks);

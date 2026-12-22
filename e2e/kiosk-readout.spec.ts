@@ -8,7 +8,7 @@
  * - Paired mode: admin page has mock-webserial, kiosk page receives via BroadcastChannel
  * - Standalone mode: kiosk page has mock-webserial directly (no admin page)
  *
- * IMPORTANT: Uses SI8 card numbers (2000000+) because SI5/SI6 cards only get
+ * IMPORTANT: Uses SI8 card numbers (2000000+) because an SI6 only gets a
  * minimal readout (card number only) from the WebSerial parser — no punch data.
  */
 
@@ -137,6 +137,16 @@ test.describe("Kiosk Readout Station Flow", () => {
       "Insert your card again and wait for the beep.",
     );
     await expect(adminPage.getByTestId("card-read-failed-banner")).toBeVisible();
+  });
+
+  test("a card type that cannot be read sends the runner to the organisers", async ({ context }) => {
+    const { adminPage, kioskPage } = await setupAdminAndKiosk(context);
+    await adminPage.evaluate(() => window.__siMock.insertCard(14000123, []));
+    const failed = kioskPage.getByTestId("kiosk-read-failed");
+    await expect(failed).toBeVisible({ timeout: 10000 });
+    await expect(failed).toContainText("14000123");
+    await expect(failed).toContainText("cannot be read here");
+    await expect(failed).not.toContainText("Insert your card again");
   });
 
   test("OK readout updates kiosk and persists runner status to DB", async ({ context, request }) => {

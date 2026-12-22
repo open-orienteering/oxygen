@@ -107,14 +107,68 @@ describe("parseReadoutBackupBuffer (M_READOUT slot layout)", () => {
     }
   });
 
-  it("clears the SI8+ marker so clearTime parses as null (not garbage)", () => {
-    // Card 3 has Clear reserve filled, but the backup format overwrites
-    // the primary Clear field with the marker. Parser must report null,
-    // not a decoded `ea ea` time.
-    const rec = findBySIID(records, 8007045);
-    expect(rec).toBeDefined();
-    if (!rec) return;
+  it("reads no clear time from the marker, but a SIAC's from its copy in block 3", () => {
+    // The backup overwrites the clear record with `ea ea ea ea`.
+    expect(findBySIID(records, 2220164)!.card.clearTime).toBeNull();
+    // SIAC: cleared Tu 18:40:31, checked 18:40:34.
+    const siac = findBySIID(records, 8007045)!.card;
+    expect(siac.clearTime).toBe(18 * 3600 + 40 * 60 + 31);
+    expect(siac.checkTime).toBe(18 * 3600 + 40 * 60 + 34);
+  });
+
+  it("SIACs give their production month, voltage and no warnings", () => {
+    const siacs = records.filter((r) => r.card.cardType === "SIAC").map((r) => r.card);
+    expect(siacs.map((c) => [c.cardNumber, c.metadata?.productionDate, c.metadata?.batteryDate])).toEqual([
+      [8506707, "2023-05", "2023-05-30"],
+      [8007045, "2024-02", "2024-02-12"],
+      [8408405, "2026-03", "2026-03-26"],
+      [8060780, "2026-03", "2026-03-26"],
+    ]);
+    for (const c of siacs) {
+      expect(c.batteryVoltage).toBeCloseTo(2.98, 5);
+      expect(c.warnings).toBeUndefined();
+    }
+  });
+
+  it("SIAC 8506707: start and finish keep whole seconds and carry the fraction apart", () => {
+    const c = findBySIID(records, 8506707)!.card;
+    // 87 e4 5c 58 and 87 9c 5f a3: flag bit 7 makes the code byte 1/256 s.
+    expect(c.startTime).toBe(0x5c58 + 43200);
+    expect(c.startSubSecond).toBe(0xe4); // .890
+    expect(c.finishTime).toBe(0x5fa3 + 43200);
+    expect(c.finishSubSecond).toBe(0x9c); // .609
+    // The next card's finish has no such bit.
+    const other = findBySIID(records, 2164102)!.card;
+    expect(other.finishTime).not.toBeNull();
+    expect(other.finishSubSecond).toBeUndefined();
+  });
+
+  it("a reserve pointer that does not trail the punch pointer is a warning, the card still reads", () => {
+    const at = 0x600 - READOUT_BACKUP_FIXTURE_BASE_ADDR;
+    const img = Uint8Array.from(READOUT_BACKUP_FIXTURE.subarray(at, at + 0x400));
+    img[20] = 3;
+    const [rec] = parseReadoutBackupBuffer(img, 0x600, FIXED_NOW);
+    expect(rec.card.warnings).toEqual(["reserve-pointer"]);
+    expect(rec.card.punches).toHaveLength(18);
+  });
+
+  it("without the battery mark in block 3 there is no voltage and no production month", () => {
+    const at = 0x600 - READOUT_BACKUP_FIXTURE_BASE_ADDR;
+    const img = Uint8Array.from(READOUT_BACKUP_FIXTURE.subarray(at, at + 0x400));
+    img[3 * 128 + 112] = 0;
+    const [rec] = parseReadoutBackupBuffer(img, 0x600, FIXED_NOW);
+    expect(rec.card.batteryVoltage).toBeNull();
+    expect(rec.card.metadata?.productionDate).toBeUndefined();
     expect(rec.card.clearTime).toBeNull();
+  });
+
+  it.each([[0, 1.9], [15, 3.25], [16, null], [0xee, null]])("raw voltage %i is %s V", (raw, volts) => {
+    const at = 0x600 - READOUT_BACKUP_FIXTURE_BASE_ADDR;
+    const img = Uint8Array.from(READOUT_BACKUP_FIXTURE.subarray(at, at + 0x400));
+    img[3 * 128 + 71] = raw;
+    const got = parseReadoutBackupBuffer(img, 0x600, FIXED_NOW)[0].card.batteryVoltage;
+    if (volts === null) expect(got).toBeNull();
+    else expect(got).toBeCloseTo(volts, 5);
   });
 
   it("captures the 4-byte slot header for forensics", () => {
@@ -262,6 +316,17 @@ describe("parseReadoutBackupBuffer (M_READOUT slot layout)", () => {
       expect(skipped[0].rawBytesHex).toBe(
         Array.from(tcard).map((b) => b.toString(16).padStart(2, "0")).join(""),
       );
+    });
+
+    it("an fCard slot is skipped with all its bytes, never read as a SIAC", () => {
+      const at = 0x600 - READOUT_BACKUP_FIXTURE_BASE_ADDR;
+      const img = Uint8Array.from(READOUT_BACKUP_FIXTURE.subarray(at, at + 0x400));
+      img[24] = 0x0e;
+      const { records, skipped } = parseReadoutBackupBufferDetailed(img, 0x600);
+      expect(records).toEqual([]);
+      expect(skipped).toHaveLength(1);
+      expect(skipped[0]).toMatchObject({ slotAddress: 0x600, reason: "parse-failed" });
+      expect(skipped[0].rawBytesHex).toHaveLength(0x400 * 2);
     });
 
     it("an SI5-range chunk with an implausible punch pointer is reported as skipped", () => {

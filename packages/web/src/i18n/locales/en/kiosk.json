@@ -80,5 +80,6 @@
   "noCompetition": "No event selected, so the card could not be saved.",
   "cardNotRead": "Card not read",
   "cardNotReadHint": "Insert your card again and wait for the beep.",
+  "cardNotSupportedHint": "This type of card cannot be read here. Ask the organisers.",
   "readerDisconnected": "Reader disconnected"
 }

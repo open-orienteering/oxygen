@@ -170,11 +170,10 @@ A unit's backup is read whole or says why not, failed punches are shown, and eve
 
 | Id | Sub-slice | Status |
 |----|-----------|--------|
-| R1 | Control backup import makes no duplicates | in review (branch `claude/project-thread-ii5rpq`) |
 | R2 | Backup read plan (full units), failed punches shown, clear gate, raw copy | blocked: N10, N2 |
 | R3 | Readout backup cut by marks, not by a fixed length | blocked: R2 |
 | R4 | Backup reads kept on the server | blocked: R2 |
-| R5 | Card type from the station's message; SI11, ComCard; small parser fixes | ready |
+| R5 | Card type from the station's message; SI11, ComCard; small parser fixes | in review |
 | R6 | SI-Card6, live and in a readout backup | blocked: R5 (live), R3 (backup) |
 | R7 | SIAC voltage measured at readout; low-battery rule | blocked: R5 |
 | R8 | Sunday is weekday 0 | blocked: R5 |

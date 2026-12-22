@@ -8,6 +8,8 @@ const TYPE_COLORS: Record<string, string> = {
   SIAC: "bg-emerald-100 text-emerald-700",
   pCard: "bg-amber-100 text-amber-700",
   tCard: "bg-amber-100 text-amber-700",
+  fCard: "bg-red-100 text-red-700",
+  ComCard: "bg-blue-100 text-blue-700",
 };
 
 export function CardTypeBadge({ type }: { type: string }) {

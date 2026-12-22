@@ -134,7 +134,12 @@ export function CardNotification() {
       >
         <div className="max-w-7xl mx-auto flex items-center justify-between gap-4">
           <div className="text-sm">
-            {t("notifReadFailed", { number: lastReadFailure.cardNumber })}
+            {lastReadFailure.unsupportedType === undefined
+              ? t("notifReadFailed", { number: lastReadFailure.cardNumber })
+              : t("notifCardUnsupported", {
+                  number: lastReadFailure.cardNumber,
+                  type: lastReadFailure.unsupportedType === "Unknown" ? t("cardTypeUnknown") : lastReadFailure.unsupportedType,
+                })}
           </div>
           <button
             onClick={() => setFailureSeq(null)}
