@@ -42,6 +42,8 @@ export function toOfflineCardReadPayload(
     punches: readout.punches.map((p) => ({
       controlCode: p.controlCode,
       time: cardSecondsToDs(p.time),
+      ...(p.subSecond != null ? { subSecond: p.subSecond } : {}),
+      ...(p.unit != null ? { unit: p.unit } : {}),
     })),
     checkTime: toDeciseconds(readout.checkTime),
     startTime: toDeciseconds(readout.startTime),

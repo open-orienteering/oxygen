@@ -438,6 +438,7 @@ export function DeviceManagerProvider({ children }: { children: ReactNode }) {
                   controlCode: p.controlCode,
                   time: cardSecondsToDs(p.time),
                   ...(p.subSecond != null ? { subSecond: p.subSecond } : {}),
+                  ...(p.unit != null ? { unit: p.unit } : {}),
                 })),
                 checkTime:
                   readout.checkTime !== null && readout.checkTime !== undefined

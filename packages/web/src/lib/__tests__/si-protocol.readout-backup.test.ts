@@ -300,22 +300,21 @@ describe("parseReadoutBackupBuffer (M_READOUT slot layout)", () => {
     // Slot at 0x1280 (SI8 2220164) from the capture, still carrying the marker.
     const si8 = READOUT_BACKUP_FIXTURE.slice(0x1180, 0x1280);
 
-    it("a tCard slot before a real SI8 slot is skipped with its address and raw bytes", () => {
-      const tcard = Uint8Array.from(si8);
-      tcard[24] = 0x06; // series 6: no decoder, fails safe
-      tcard[25] = 0x5d; tcard[26] = 0xc3; tcard[27] = 0x40; // 6144832: tCard range
+    it("a tCard slot takes two blocks, and the SI8 after it is found", () => {
+      const tcard = new Uint8Array(0x100).fill(0xee);
+      tcard.set([0xea, 0xea, 0xea, 0xea], 4);
+      tcard.set([0x06, 0x5d, 0xc3, 0x40], 24); // 6144832
+      tcard.set([31, 0x23, 0x90, 0x9b, 0x2e, 0x8c, 0xa0, 0x00], 56);
       const buf = new Uint8Array(0x200);
       buf.set(tcard, 0);
       buf.set(si8, 0x100);
       const { records, skipped } = parseReadoutBackupBufferDetailed(buf, 0x100);
-      expect(records.map((r) => r.card.cardNumber)).toEqual([2220164]);
-      expect(records[0].slotAddress).toBe(0x200);
-      expect(skipped).toHaveLength(1);
-      expect(skipped[0].slotAddress).toBe(0x100);
-      expect(skipped[0].reason).toBe("parse-failed");
-      expect(skipped[0].rawBytesHex).toBe(
-        Array.from(tcard).map((b) => b.toString(16).padStart(2, "0")).join(""),
-      );
+      expect(skipped).toEqual([]);
+      expect(records.map((r) => [r.slotAddress, r.card.cardType, r.card.cardNumber])).toEqual([
+        [0x100, "tCard", 6144832],
+        [0x200, "SI8", 2220164],
+      ]);
+      expect(records[0].card.punches).toEqual([{ controlCode: 31, time: 36000, unit: 0x23909b >> 6 }]);
     });
 
     it("an fCard slot is skipped with all its bytes, never read as a SIAC", () => {

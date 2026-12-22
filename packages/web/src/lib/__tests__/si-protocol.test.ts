@@ -498,7 +498,7 @@ describe("parseCardDetection", () => {
     [2, 2850000, "ComCard", "small"],
     [2, 5000000, "SI8", "small"], // number outside every range: the series decides
     [4, 4123456, "pCard", "small"],
-    [6, 6123456, "tCard", "unsupported"],
+    [6, 6123456, "tCard", "small"],
     [14, 14000123, "fCard", "unsupported"],
     [15, 7123456, "SI10", "large"],
     [15, 8506707, "SIAC", "large"],
@@ -976,8 +976,9 @@ describe("SI_CARD_LAYOUT", () => {
     expect(SI_CARD_LAYOUT[2]).toEqual({ firstPunch: 136, recordSize: 4, maxPunches: 30 });
     expect(SI_CARD_LAYOUT[4]).toEqual({ firstPunch: 176, recordSize: 4, maxPunches: 20 });
     expect(SI_CARD_LAYOUT[15]).toEqual({ firstPunch: 512, recordSize: 4, maxPunches: 128 });
+    expect(SI_CARD_LAYOUT[6]).toEqual({ firstPunch: 56, recordSize: 8, maxPunches: 25 });
     // Each small layout ends exactly at the 256-byte image.
-    for (const s of [1, 2, 4]) {
+    for (const s of [1, 2, 4, 6]) {
       const l = SI_CARD_LAYOUT[s];
       expect(l.firstPunch + l.maxPunches * l.recordSize).toBeLessThanOrEqual(256);
     }
@@ -1138,16 +1139,6 @@ describe("parseSI8CardData", () => {
     expect(result.punches).toEqual([{ controlCode: 0x12c, time: T(15, 0, 0) }]);
   });
 
-  it("tCard (series 6) fails safe: parse returns null", () => {
-    const blocks = makeCardImage({ counter: 1, slots: [{ cn: 31, time: 60 }] });
-    blocks[0][24] = 0x06;
-    const cn = 6123456;
-    blocks[0][25] = (cn >> 16) & 0xff;
-    blocks[0][26] = (cn >> 8) & 0xff;
-    blocks[0][27] = cn & 0xff;
-    expect(parseSI8CardData(blocks)).toBeNull();
-  });
-
   it("unknown series falls back to the card-number range", () => {
     const blocks = makeCardImage({ counter: 1, slots: [{ cn: 31, time: 60 }] });
     blocks[0][24] = 0x00;
@@ -1171,6 +1162,72 @@ describe("parseSI8CardData", () => {
 });
 
 // ─── Transmit Record Parsing ───────────────────────────────
+
+describe("tCard", () => {
+  // Built from the documented layout; no tCard has been captured.
+  const record = (code: number, unit: number, at: Date, sub: number) => {
+    const seconds = at.getHours() * 3600 + at.getMinutes() * 60 + at.getSeconds();
+    const date =
+      ((at.getFullYear() % 16) << 10) | ((at.getMonth() + 1) << 6) | (at.getDate() << 1) | (seconds >= 43200 ? 1 : 0);
+    const t = seconds % 43200;
+    return [
+      code,
+      (unit >> 10) & 0xff,
+      (unit >> 2) & 0xff,
+      ((unit & 0x03) << 6) | (date >> 8),
+      date & 0xff,
+      t >> 8,
+      t & 0xff,
+      sub,
+    ];
+  };
+  const cn = 6123456;
+  const makeTCard = (slots: Array<number[] | null>) => {
+    const img = new Uint8Array(256).fill(0xee);
+    img.set([0x06, 0x02, 0x8c, 0xa0], 12); // start Wed 10:00:00
+    img.set([0x07, 0x03, 0x00, 0x3c], 16); // finish Wed 12:01:00
+    img.set([0x06, (cn >> 16) & 0xff, (cn >> 8) & 0xff, cn & 0xff], 24);
+    slots.forEach((s, k) => s && img.set(s, 56 + k * 8));
+    return [img.slice(0, 128), img.slice(128)];
+  };
+
+  it("reads code, time, fraction and unit; the counter byte is not used", () => {
+    const blocks = makeTCard([
+      record(31, 262143, new Date(2026, 11, 23, 10, 5, 7), 128),
+      record(100, 1, new Date(2026, 11, 23, 12, 0, 30), 0),
+    ]);
+    expect(parseSI8CardData(blocks)).toMatchObject({
+      cardNumber: cn,
+      cardType: "tCard",
+      startTime: 36000,
+      finishTime: 43260,
+      finishDayOfWeek: 3,
+      punchCount: 2,
+      punches: [
+        { controlCode: 31, time: 36307, subSecond: 128, unit: 262143 },
+        { controlCode: 100, time: 43230, unit: 1 },
+      ],
+    });
+  });
+
+  it("reads all 25 slots, over the block boundary, and leaves blank ones out", () => {
+    const day = (k: number) => new Date(2026, 11, 23, 11, k, 0);
+    const slots = Array.from({ length: 25 }, (_, k) => (k === 3 ? null : record(31 + k, 145678, day(k), 0)));
+    const card = parseSI8CardData(makeTCard(slots))!;
+    expect(card.punchCount).toBe(24);
+    expect(card.punches.map((p) => p.controlCode)).toEqual(
+      Array.from({ length: 25 }, (_, k) => 31 + k).filter((c) => c !== 34),
+    );
+    expect(card.punches.at(-1)).toEqual({ controlCode: 55, time: 11 * 3600 + 24 * 60, unit: 145678 });
+  });
+
+  it("keeps a code without a time at time 0; zeroed slots are blank", () => {
+    const noTime = record(31, 7, new Date(2026, 11, 23, 10, 0, 0), 0);
+    noTime[5] = noTime[6] = 0xee;
+    const card = parseSI8CardData(makeTCard([noTime, new Array(8).fill(0)]))!;
+    expect(card.punches).toEqual([{ controlCode: 31, time: 0, unit: 7 }]);
+  });
+});
 
 describe("parseTransmitRecord", () => {
   it("parses a transmit record", () => {

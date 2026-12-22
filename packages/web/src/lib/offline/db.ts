@@ -15,7 +15,7 @@ export type EventType =
 
 export interface CardReadPayload {
   cardNo: number;
-  punches: Array<{ controlCode: number; time: number }>;
+  punches: Array<{ controlCode: number; time: number; subSecond?: number; unit?: number }>;
   checkTime?: number;
   startTime?: number;
   finishTime?: number;
