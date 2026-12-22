@@ -108,7 +108,7 @@ interface SICardReadout {
   clearTime?: number;           // seconds since midnight
   finishDayOfWeek?: number;     // 1=Mon..7=Sun (from PTD byte)
   checkDayOfWeek?: number;      // 1=Mon..7=Sun
-  punches: { controlCode: number; time: number }[];
+  punches: { controlCode: number; time: number; subSecond?: number; unit?: number }[]; // unit: tCard only
   punchCount: number;
   ownerData?: { firstName, lastName, sex, dateOfBirth, club, phone, email, country };
   batteryVoltage?: number;      // volts (SIAC only)
@@ -125,7 +125,7 @@ interface SICardReadout {
 **How the serial reader reads a card** (`webserial.ts`, SI-04/05/13):
 
 - The station's detection message decides how a card is read, not its number (table in [card-layouts.md](../si-protocol/card-layouts.md#which-card-is-it)). A card with no known layout is refused at once with reason `unsupported`; the operator banner and the kiosk then say so instead of asking for the card again.
-- A card is read in the blocks of its family (`readPlanOf`): SI5 1 (`0xB1`, frame of 130 bytes: station code + 128), SI8/SI9/pCard always 2, SI6 block 0 and then only the punch blocks its pointer calls for (`0xE1`, `si6ReadPlan`), large cards 4 + the punch blocks the counter calls for (up to 8). The old "block 0 is enough up to 24 punches" shortcut is gone: the punch slots of an SI8 start at image byte 136, in block 1.
+- A card is read in the blocks of its family (`readPlanOf`): SI5 1 (`0xB1`, frame of 130 bytes: station code + 128), SI8/SI9/pCard/tCard always 2, SI6 block 0 and then only the punch blocks its pointer calls for (`0xE1`, `si6ReadPlan`), large cards 4 + the punch blocks the counter calls for (up to 8). The old "block 0 is enough up to 24 punches" shortcut is gone: the punch slots of an SI8 start at image byte 136, in block 1.
 - A frame is used only when its CRC is valid. A block must be 131 bytes (`0xEF`, SI6 `0xE1`) with `data[2]` equal to the block asked for, and block 0 must carry the number the station announced, and not another known series. A damaged or wrong block, or one that does not arrive within 2 s, is asked for once more; the second failure of the same block fails the read. A repeat of a block already taken is ignored.
 - The card is parsed only when every block arrived and the parse is not null. Only then is the ACK sent and `si:card-readout` emitted.
 - A fatal stream error (reader unplugged) fails the open read, rejects the pending command, releases the port and leaves the status `error`; the port can be attached again when the browser reports it (`navigator.serial` `connect` event). A recoverable stream error goes back to `reading`.
@@ -136,7 +136,7 @@ Card memory layouts and the blank-slot rule are in [`docs/si-protocol/card-layou
 
 The start and finish fractions and the warnings are stored in the readout's `metadata` (`startSubSecond`, `finishSubSecond`, `readWarnings` joined with `;`), online and through the offline queue. The Cards page shows the warnings in the readout history.
 
-Read in full: SI5, SI6, SI8, SI9, SI10, SI11, SIAC, pCard, ComCard. tCard and fCard are refused.
+Read in full: SI5, SI6, SI8, SI9, SI10, SI11, SIAC, pCard, tCard, ComCard. An fCard is refused.
 
 ---
 

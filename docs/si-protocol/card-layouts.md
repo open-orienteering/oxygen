@@ -10,9 +10,9 @@ The station's detection message decides how a card is read (`parseCardDetection`
 | --- | --- | --- | --- |
 | `E5` | | SI5, one block | SI5 |
 | `E6` | | SI6, one to seven blocks | SI6, whatever the number |
-| `E8` | 1 / 2 / 4 | small, two blocks | SI9 / SI8 (ComCard for 2,800,000-2,999,999) / pCard |
+| `E8` | 1 / 2 / 4 / 6 | small, two blocks | SI9 / SI8 (ComCard for 2,800,000-2,999,999) / pCard / tCard |
 | `E8` | 15 | large, up to eight blocks | SI10 for 7M, SI11 for 9M, otherwise SIAC |
-| `E8` | 6 / 14 | refused (`unsupported`) | tCard / fCard |
+| `E8` | 14 | refused (`unsupported`): no layout is known | fCard |
 | `E8` | other | as the number range suggests, warning `series-unknown`; refused when that says nothing | |
 
 Series 14, the ComCard range and 9M as SI11 are observed Config+ behaviour, not tried on a card. `getCardType(number)` is for lists that have only a number. It adds fCard for 14.0-14.99M and SI6 for 16,711,680-16,777,215.
@@ -58,14 +58,28 @@ Offsets are into the concatenated image (block 0 at 0, block 1 at 128, ...).
 | 1 | SI9 | 56 | 4 B | 50 | 0-1 | MeOS `getCard9Data` only, not captured |
 | 2 | SI8 | 136 | 4 B | 30 | 0-1 | capture, two cards: 2220164 first punch (48 @ 10:27:46) at image byte 136, owner text `2220164;SPORTident Swede;` at 32; 2164102 first slot at 136, record 6 (72 @ 11:27:37) at 156. MeOS agrees |
 | 4 | pCard | 176 | 4 B | 20 | 0-1 | MeOS only, not captured |
-| 6 | tCard | not decoded yet | | | | refused: `card-read-failed`, reason `unsupported` |
+| 6 | tCard | 56 | 8 B | 25 | 0-1 | observed Config+ behaviour only, not captured |
 | 15 | SI10 / SI11 / SIAC | 512 (block 4, byte 0) | 4 B | 128 | 0-3 personal data + 4..7 punches | capture (three SIACs) and MeOS |
 
-Each small layout ends inside the 256-byte image (`56 + 50*4 = 256`, `136 + 30*4 = 256`, `176 + 20*4 = 256`). For a large card slot k is at block `4 + floor(k/32)`, byte `(k % 32) * 4`.
+Each small layout ends inside the 256-byte image (`56 + 50*4 = 256`, `136 + 30*4 = 256`, `176 + 20*4 = 256`, `56 + 25*8 = 256`). For a large card slot k is at block `4 + floor(k/32)`, byte `(k % 32) * 4`.
 
 The series byte decides the layout; an unknown series falls back to the card-number range (`getCardType`).
 
 The SI5 has one block: punch pointer at byte 23 (count plus one, at most 37). `00`, `EE` or `FF` is an erased pointer: no punches, warning `pointer-erased`. Above 37 all 36 slots are read, warning `pointer-out-of-range`.
+
+## tCard
+
+**From observed Config+ behaviour only: no tCard has been captured or tried.** The header is an SI8's. A punch has 8 bytes (`parseTCardPunch`):
+
+| Byte | Field |
+| --- | --- |
+| 0 | control code (0: no punch) |
+| 1-3 | bits 23-6, big-endian: serial number of the unit |
+| 3-4 | bits 13-10 year (modulo 16), 9-6 month, 5-1 day, 0 PM |
+| 5-6 | seconds since midnight or noon |
+| 7 | 1/256 s |
+
+No punch counter is known for this card, so all 25 slots are read and the blank ones left out. A record left over from an earlier race would therefore count as a punch; whether a clear wipes them is not checked on a card. Punches more than a day apart give the warning `mixed-dates`; none is dropped, because a unit with a wrong clock would then lose a real punch. A live read stores the unit serial and the fraction with the punch; an imported readout backup does not.
 
 ## SI6
 
@@ -95,6 +109,6 @@ SI6 cards in a readout station's backup are not decoded yet; they are reported a
 ## Not verified
 
 - Clear time on a live read (bytes 4-7); the capture is a backup. A SIAC's copy in block 3 is (8007045: cleared 18:40:31, checked 18:40:34).
-- SI9 and pCard offsets and capacities (MeOS only), tCard format, owner data of SI8/SI9/pCard (the SI8 text in the capture sits in 32..135).
+- SI9 and pCard offsets and capacities (MeOS only), all of tCard and SI6, owner data of SI8/SI9/pCard (the SI8 text in the capture sits in 32..135).
 - PTD bit 7 in a punch record: a control code above 511, or a fraction as in start and finish.
 - Midnight: a card that crosses midnight lists its punches in card order with times that wrap. Matching keeps the card order (SI-09); unwrapping times to the event day is a follow-up.

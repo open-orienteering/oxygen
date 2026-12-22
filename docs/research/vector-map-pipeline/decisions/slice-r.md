@@ -14,3 +14,4 @@ Part of the vector map pipeline's decision log; the index and the rules for addi
 | 2026-12-22 | R5: SI5 number in a control's backup | Left to N2 (slice N), which already changes that rule | Two PRs changing the same lines |
 | 2026-12-22 | R8: empty records | A header record of four zero bytes names no weekday, instead of Sunday | It was never written; calling it Sunday would ask about cards for no reason |
 | 2026-12-22 | R6: the 192-punch setting | Suggested in the message only when block 2 is what did not come (`si6Setting` on the failure) | No station has been tried; when block 2 came, the setting is not the cause |
+| 2026-12-22 | R9: built without a real card | The record layout is now known from observed Config+ behaviour, bit by bit, so the row the plan held back is built. All 25 slots are read; punches more than a day apart give a warning and are kept | The user asked for every card type; no punch counter is known for a tCard |
