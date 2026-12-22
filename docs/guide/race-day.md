@@ -99,7 +99,7 @@ Live results update as cards are processed — OK, mispunch, DNF, over max time,
 
 ## Cards
 
-Every readout lands here — card type, battery, owner, current punches, and status. Click a row to expand the full punch timeline with splits, cumulative times, and OK/extra/miss badges per control.
+Every readout lands here — card type, battery, owner, current punches, and status. For a SIAC read at a USB station, Oxygen asks the card to measure its battery during the read, and the card's details say whether the voltage was measured at this read or stored on the card earlier. The switch **Measure SIAC battery at readout** in the reader dialog turns this off. A battery is shown as low when the card itself says so, or below 2.5 V. Click a row to expand the full punch timeline with splits, cumulative times, and OK/extra/miss badges per control.
 
 ![Cards page with punch detail](../screenshots/cards.png)
 

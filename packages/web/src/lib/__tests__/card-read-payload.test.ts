@@ -75,6 +75,14 @@ describe("toOfflineCardReadPayload", () => {
     ]);
   });
 
+  it("sends the SIAC battery facts as numbers", () => {
+    const payload = toOfflineCardReadPayload(
+      readout({ metadata: { batteryThreshold: 2.44, batteryFlagOk: false, voltageMeasured: true } }),
+      true,
+    );
+    expect(payload.metadata).toEqual({ batteryThreshold: 2.44, batteryFlagOk: 0, voltageMeasured: 1 });
+  });
+
   it("sends card metadata, second fractions and warnings; nothing when there is none", () => {
     expect(toOfflineCardReadPayload(readout(), true).metadata).toBeUndefined();
     const payload = toOfflineCardReadPayload(

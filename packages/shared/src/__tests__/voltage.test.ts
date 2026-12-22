@@ -4,6 +4,7 @@ import {
   meosFromVolts,
   legacyRawByteToMillivolts,
   legacyHundredthsToMillivolts,
+  siacBatteryState,
 } from "../voltage.js";
 
 describe("voltsFromMeos", () => {
@@ -75,5 +76,36 @@ describe("legacyHundredthsToMillivolts", () => {
     expect(legacyHundredthsToMillivolts(2980)).toBe(2980);
     expect(legacyHundredthsToMillivolts(1000)).toBe(1000);
     expect(legacyHundredthsToMillivolts(0)).toBe(0);
+  });
+});
+
+describe("siacBatteryState", () => {
+  const raw = (n: number) => 1.9 + n * 0.09;
+
+  it.each([
+    [5, "low"],
+    [6, "low"],
+    [7, "warn"],
+    [8, "warn"],
+    [9, "ok"],
+    [12, "ok"],
+  ])("raw %i with the standard threshold is %s", (n, state) => {
+    expect(siacBatteryState({ volts: raw(n), threshold: raw(6), flagOk: true })).toBe(state);
+    expect(siacBatteryState({ volts: raw(n) })).toBe(state);
+  });
+
+  it("is low at the card's own threshold, also after storage in whole millivolts", () => {
+    expect(siacBatteryState({ volts: 2.53, threshold: raw(7) })).toBe("low");
+    expect(siacBatteryState({ volts: 2.62, threshold: raw(7) })).toBe("warn");
+  });
+
+  it("is low when the card's flag says so, whatever the voltage", () => {
+    expect(siacBatteryState({ volts: 2.98, flagOk: false })).toBe("low");
+  });
+
+  it("is unknown without a voltage", () => {
+    for (const volts of [null, undefined, 0, NaN]) {
+      expect(siacBatteryState({ volts, flagOk: false })).toBe("unknown");
+    }
   });
 });
