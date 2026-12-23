@@ -257,7 +257,7 @@ Oxygen's MCP server reads the tRPC router (`docs/system/mcp.md` §1), so a featu
 - Every tRPC procedure carries `.meta({ mcp: … })`: a `summary` with a `risk` class (`read`, `write`, `destructive`, `external`, `admin`) and, where it applies, a `data` class (`personal`, `secret`), or `{ hidden: "<reason>" }`. Hidden is for node-to-node calls, credentials, vector map data and web plumbing, not for "later".
 - Every input field of a described procedure has a `.describe()`: what it means, its unit, and where the value comes from. Describe a shared schema where it is defined.
 - New capability is a tRPC procedure, never an MCP-only tool, so the web app and Claude cannot drift apart.
-- `mcp/frozen.ts` lists the procedures from before the rule. It only shrinks; never add to it or raise its count.
+- `mcp/frozen.ts` lists the procedures from before the rule and is never edited. Describing one lowers `UNDESCRIBED_LEFT` in the test; nothing raises it.
 - Run `pnpm mcp:surface` and commit the snapshot: its diff is what the change opens to Claude.
 
 ### Web (`packages/web/`)

@@ -25,9 +25,6 @@
     "event.select": {
       "hidden": "The web client's event picker check; an MCP call names its event itself."
     },
-    "eventor.getKey": {
-      "hidden": "Returns the club's Eventor API key."
-    },
     "events.ackShipped": {
       "hidden": "Node-to-node journal shipping, authenticated by the node secret."
     },

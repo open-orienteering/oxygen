@@ -44,6 +44,15 @@ describe("undescribedFields", () => {
       z.object({ kind: z.literal("line"), length: z.number().describe("mm") }),
     ]);
     expect(missing(z.object({ shape: shape.describe("Shape") }))).toEqual(["shape.radius"]);
+    expect(
+      missing(
+        z.object({
+          confirm: z.literal(true),
+          mode: z.union([z.literal("fit"), z.literal("fill")]),
+          alone: z.literal("x").nullable(),
+        }),
+      ),
+    ).toEqual(["confirm", "mode", "alone"]);
   });
 
   it("ends on a recursive schema", () => {
@@ -65,10 +74,11 @@ describe("looseLeaves", () => {
         z.object({
           props: z.record(z.string(), z.unknown()).describe("Props"),
           any: z.any().optional().describe("Any"),
+          noted: z.unknown().meta({ examples: [1] }),
           typed: z.string(),
         }),
       ),
-    ).toEqual(["props.*", "any"]);
+    ).toEqual(["props.*", "any", "noted"]);
     expect(loose(z.object({ typed: z.union([z.string(), z.null()]) }))).toEqual([]);
   });
 });
@@ -90,6 +100,9 @@ describe("schemaHash", () => {
     expect(hash(z.object({ a: z.number().int().describe("A2"), b: z.string().describe("B").optional() }))).not.toBe(h);
     expect(schemaHash(inputJsonSchema(base), true)).not.toBe(h);
     expect(schemaHash(null, true)).toBeNull();
+    expect(hash(z.object({ n: z.number().multipleOf(5) }))).not.toBe(hash(z.object({ n: z.number() })));
+    const keyed = (keys: [string, ...string[]]) => hash(z.object({ r: z.partialRecord(z.enum(keys), z.string()) }));
+    expect(keyed(["a", "b"])).not.toBe(keyed(["a", "c"]));
   });
 
   // A zod release that changes what it emits for these fails here, before it moves every line of the snapshot.
@@ -99,17 +112,115 @@ describe("schemaHash", () => {
         id: z.number().int().positive().describe("Number"),
         email: z.email().describe("Address"),
         kind: z.enum(["a", "b"]).default("a").describe("Kind"),
+        name: z.string().max(9).nullable().describe("Name"),
+        either: z.union([z.object({ x: z.number() }), z.string()]).describe("Either"),
+        byKey: z.record(z.string(), z.number()).describe("By key"),
+        pair: z.tuple([z.number(), z.number()]).describe("Pair"),
+        both: z.intersection(z.object({ p: z.string() }), z.object({ q: z.string() })).describe("Both"),
       }),
     );
-    expect(surfaceProjection(schema)).toEqual({
-      properties: {
-        email: { description: "Address", type: "string" },
-        id: { description: "Number", exclusiveMinimum: 0, type: "integer" },
-        kind: { description: "Kind", enum: ["a", "b"], type: "string" },
-      },
-      required: ["email", "id"],
-      type: "object",
-    });
-    expect(schemaHash(schema, false)).toMatchInlineSnapshot(`"515ea767462fe648"`);
+    expect(surfaceProjection(schema)).toMatchInlineSnapshot(`
+      {
+        "properties": {
+          "both": {
+            "description": "Both",
+            "properties": {
+              "p": {
+                "type": "string",
+              },
+              "q": {
+                "type": "string",
+              },
+            },
+            "required": [
+              "p",
+              "q",
+            ],
+            "type": "object",
+          },
+          "byKey": {
+            "additionalProperties": {
+              "type": "number",
+            },
+            "description": "By key",
+            "type": "object",
+          },
+          "either": {
+            "anyOf": [
+              {
+                "properties": {
+                  "x": {
+                    "type": "number",
+                  },
+                },
+                "required": [
+                  "x",
+                ],
+                "type": "object",
+              },
+              {
+                "type": "string",
+              },
+            ],
+            "description": "Either",
+          },
+          "email": {
+            "description": "Address",
+            "type": "string",
+          },
+          "id": {
+            "description": "Number",
+            "exclusiveMinimum": 0,
+            "type": "integer",
+          },
+          "kind": {
+            "description": "Kind",
+            "enum": [
+              "a",
+              "b",
+            ],
+            "type": "string",
+          },
+          "name": {
+            "anyOf": [
+              {
+                "maxLength": 9,
+                "type": "string",
+              },
+              {
+                "type": "null",
+              },
+            ],
+            "description": "Name",
+          },
+          "pair": {
+            "description": "Pair",
+            "items": false,
+            "maxItems": 2,
+            "minItems": 2,
+            "prefixItems": [
+              {
+                "type": "number",
+              },
+              {
+                "type": "number",
+              },
+            ],
+            "type": "array",
+          },
+        },
+        "required": [
+          "both",
+          "byKey",
+          "either",
+          "email",
+          "id",
+          "name",
+          "pair",
+        ],
+        "type": "object",
+      }
+    `);
+    expect(schemaHash(schema, false)).toMatchInlineSnapshot(`"95243e1923041f1c"`);
   });
 });

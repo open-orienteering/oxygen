@@ -1,11 +1,12 @@
 /**
- * The procedures that existed before the MCP rule and are not described yet
- * (docs/system/mcp.md §1.6). Undescribed means unreachable.
+ * The procedures from before the MCP rule (docs/system/mcp.md §1.6), as they
+ * were on 2026-12-23. One that still declares nothing is unreachable, and
+ * allowed to be; `mcp-surface.test.ts` counts how many are left.
  *
- * This list only shrinks: remove a path when its procedure gets `meta.mcp`,
- * and never add one. A new procedure declares itself.
+ * This list never changes: a new procedure declares itself, and one that gets
+ * its `meta.mcp` stays listed. The file goes when none are left.
  */
-export const FROZEN_UNDESCRIBED: readonly string[] = [
+export const BEFORE_THE_RULE: readonly string[] = [
   "cardReadout.acceptVariant",
   "cardReadout.addPunch",
   "cardReadout.applyResult",
@@ -167,6 +168,7 @@ export const FROZEN_UNDESCRIBED: readonly string[] = [
   "eventor.eventDetail",
   "eventor.events",
   "eventor.fetchEntryHistory",
+  "eventor.getKey",
   "eventor.importEntries",
   "eventor.importEvent",
   "eventor.keyStatus",

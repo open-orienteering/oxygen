@@ -43,7 +43,7 @@ interface ProcedureDef {
 }
 
 export interface WalkableRouter {
-  _def: { procedures: Record<string, unknown> };
+  _def: { procedures: Record<string, unknown>; lazy?: Record<string, unknown> };
 }
 
 function defOf(procedure: unknown): ProcedureDef {
@@ -58,9 +58,17 @@ export function buildRegistry(router: WalkableRouter): Registry {
   const aliases = new Map<string, string>();
   const problems: string[] = [];
   const summaries = new Map<string, string>();
+  for (const name of Object.keys(router._def.lazy ?? {})) {
+    problems.push(`${name}: a lazy router cannot be walked; import it`);
+  }
 
   for (const path of Object.keys(procedures).sort()) {
-    const area = path.slice(0, path.indexOf("."));
+    const dot = path.indexOf(".");
+    if (dot < 0) {
+      problems.push(`${path}: a procedure outside a router has no area`);
+      continue;
+    }
+    const area = path.slice(0, dot);
     const target = ALIAS_ROUTERS[area];
     if (target !== undefined) {
       const real = `${target}${path.slice(area.length)}`;
@@ -107,8 +115,7 @@ export function buildRegistry(router: WalkableRouter): Registry {
     if (mcp.example !== undefined && !(parser ? parser.safeParse(mcp.example).success : false)) {
       problems.push(`${path}: the example does not parse`);
     }
-    // zod drops an optional root from the JSON Schema, so ask the parser.
-    const inputOptional = parser ? parser.safeParse(undefined).success : true;
+    const inputOptional = parser ? acceptsNothing(parser) : true;
     operations.set(path, {
       path,
       area,
@@ -120,6 +127,15 @@ export function buildRegistry(router: WalkableRouter): Registry {
     });
   }
   return { operations, hidden, undescribed, aliases, problems };
+}
+
+/** zod drops an optional root from the JSON Schema, so ask the parser. */
+function acceptsNothing(parser: z.ZodType): boolean {
+  try {
+    return parser.safeParse(undefined).success;
+  } catch {
+    return false; // a preprocess step that reads its argument
+  }
 }
 
 function inputProblems(path: string, input: JsonSchema, meta: McpDescribed): string[] {

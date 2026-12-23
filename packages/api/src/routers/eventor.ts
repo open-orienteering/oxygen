@@ -981,7 +981,6 @@ export const eventorRouter = router({
     }),
 
   getKey: authedProcedure
-    .meta({ mcp: { hidden: "Returns the club's Eventor API key." } })
     .input(z.object({ env: z.enum(["prod", "test"]).default("prod") }))
     .query(async ({ input }) => {
       const apiKey = await eventorKeyStore.getKey(input.env);

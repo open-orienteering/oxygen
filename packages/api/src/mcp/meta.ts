@@ -66,7 +66,8 @@ export function metaProblems(path: string, type: ProcedureType, meta: McpMeta): 
     }
     return problems;
   }
-  const { summary, risk } = meta;
+  const { risk } = meta;
+  const summary = meta.summary.trim();
   if (summary.length < SUMMARY_MIN || summary.length > SUMMARY_MAX) {
     problems.push(`${path}: the summary has ${summary.length} characters, not ${SUMMARY_MIN} to ${SUMMARY_MAX}`);
   }

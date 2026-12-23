@@ -54,7 +54,7 @@ A query is `read`, `external` or `admin`.
 ### 1.3 The input
 
 - A described procedure has at most one `.input()`, and it converts with `z.toJSONSchema(input, { io: "input" })`.
-- Every field at any depth has a description, inside arrays, records and unions as well. The tag of a discriminated union says itself and is exempt; a union without a description of its own is described when every branch is. A schema from `packages/shared` is described where it is defined.
+- Every field at any depth has a description, inside arrays, records and unions as well. The literal that tells the branches of a union apart (`kind: "circle"`) says itself and is exempt, a literal anywhere else is not; a union without a description of its own is described when every branch is. A schema from `packages/shared` is described where it is defined.
 - An untyped part needs `looseInput`.
 
 ### 1.4 What is hidden
@@ -65,7 +65,7 @@ A query is `read`, `external` or `admin`.
 | `events.push` | Journal ingestion from stations and nodes |
 | `users.me`, `event.select` | The web client's own start-up calls |
 | `mapImport.review`, `mapImport.exportCrt` | Decide access by map document or kiosk key, not by the caller's role |
-| `eventor.getKey`, `event.getKioskKey`, `event.regenerateKioskKey`, `event.getGoogleSheetsConfig` | Answer with a credential |
+| `event.getKioskKey`, `event.regenerateKioskKey`, `event.getGoogleSheetsConfig` | Answer with a credential |
 | `course.downloadMap`, `clubMap.download`, `mapPatch.get`, `applyChange`, `attachUnresolved`, `setEnabled` | Answer with vector map data, which never leaves through MCP |
 | `testLab.*` | Fills a test event with synthetic data |
 | `club.create`, `club.update` | Dead stubs that always refuse |
@@ -74,17 +74,17 @@ A query is `read`, `external` or `admin`.
 
 ### 1.5 The registry
 
-`buildRegistry(appRouter)` (`packages/api/src/mcp/registry.ts`) walks the router once and sorts every path into described operations with their JSON Schema, hidden ones with their reason, and undeclared ones. It is the only code that reads tRPC's internals. `competition.*` is the same router as `event.*`, kept for old web bundles; it stays off the surface.
+`buildRegistry(appRouter)` (`packages/api/src/mcp/registry.ts`) walks the router once and sorts every path into described operations with their JSON Schema, hidden ones with their reason, and undeclared ones. It is the only code that reads tRPC's internals. What it cannot walk is a problem the test reports: a lazy router, a subscription, a procedure outside a router. `competition.*` is the same router as `event.*`, kept for old web bundles; it stays off the surface.
 
 ### 1.6 Procedures from before the rule
 
-`packages/api/src/mcp/frozen.ts` lists the procedures that existed on 2026-12-23 and are not described yet. Undescribed means unreachable. The list only shrinks: a path leaves it with the commit that describes or hides the procedure, the count in `mcp-surface.test.ts` goes down with it, and nothing is ever added. When it is empty, the file and its test go.
+`packages/api/src/mcp/frozen.ts` lists the 292 procedures that existed on 2026-12-23 without a declaration. One that still declares nothing is allowed to, and is unreachable. The list never changes: the test holds its digest, so a new procedure cannot be slipped onto it, not even in exchange for an old one. The test also holds how many are left, a number that goes down with each commit that describes or hides one. At zero the file and its test go.
 
 ### 1.7 The snapshot
 
 `packages/api/src/mcp/surface.snapshot.json` is the surface as a file: per operation its type, risk, data class, summary and a hash of the input, or the hidden reason. The test compares it with the router, so what a pull request opens to Claude stands in its diff. `pnpm mcp:surface` rewrites it.
 
-The hash covers what a caller may send and what it is told: types, fields, bounds, enums and descriptions. It leaves out `pattern`, `format`, `default` and the safe-integer bounds, where a zod patch release may change its output although no input changed; one fixed schema in `mcp-schema.test.ts` catches such a release before 300 lines of the snapshot move.
+The hash covers what a caller may send and what it is told: types, fields, bounds, enums, record keys and descriptions. It leaves out `pattern`, `format`, `default`, the safe-integer bounds and other annotations, where a zod patch release may change its output although no input changed; one fixed schema in `mcp-schema.test.ts` catches such a release before 300 lines of the snapshot move.
 
 ## Tests
 
@@ -92,7 +92,7 @@ The hash covers what a caller may send and what it is told: types, fields, bound
 |---|---|
 | Declarations, field descriptions, loose parts, the hash | `packages/api/src/__tests__/mcp-meta.test.ts`, `mcp-schema.test.ts` |
 | The registry on a small router: alias, optional root, every kind of problem | `mcp-registry.test.ts` |
-| The rule on Oxygen's own router: undeclared, frozen, snapshot | `mcp-surface.test.ts` |
+| The rule on Oxygen's own router: undeclared, the list from before it, snapshot | `mcp-surface.test.ts` |
 | Peer and self-deciding procedures are hidden, admin operations say `admin` | `router-auth-sweep.test.ts` |
 
 ## Pending

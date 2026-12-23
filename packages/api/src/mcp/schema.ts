@@ -26,14 +26,18 @@ interface Child {
   schema: JsonSchema;
   /** A named field, which the rule wants described; the others are the containers in between. */
   field: boolean;
+  /** The object is one branch of a union. */
+  branch?: boolean;
+  /** A literal field of such a branch: it tells the branches apart and says itself. */
+  tag?: boolean;
 }
 
-function childrenOf(schema: JsonSchema, path: string): Child[] {
+function childrenOf(schema: JsonSchema, path: string, branch: boolean): Child[] {
   const children: Child[] = [];
   const at = (part: string) => (path ? `${path}.${part}` : part);
   if (isSchema(schema.properties)) {
     for (const [name, value] of Object.entries(schema.properties)) {
-      if (isSchema(value)) children.push({ path: at(name), schema: value, field: true });
+      if (isSchema(value)) children.push({ path: at(name), schema: value, field: true, tag: branch && "const" in value });
     }
   }
   if (isSchema(schema.items)) children.push({ path: at("[]"), schema: schema.items, field: false });
@@ -48,7 +52,7 @@ function childrenOf(schema: JsonSchema, path: string): Child[] {
   for (const key of UNIONS) {
     const branches = schema[key];
     if (Array.isArray(branches)) {
-      for (const value of branches) if (isSchema(value)) children.push({ path, schema: value, field: false });
+      for (const value of branches) if (isSchema(value)) children.push({ path, schema: value, field: false, branch: key !== "allOf" });
     }
   }
   return children;
@@ -61,7 +65,7 @@ function visit(root: JsonSchema, each: (child: Child, resolved: JsonSchema) => v
     each(child, resolved);
     if (seen.has(resolved)) return;
     seen.add(resolved);
-    for (const next of childrenOf(resolved, child.path)) walk(next);
+    for (const next of childrenOf(resolved, child.path, child.branch ?? false)) walk(next);
   };
   walk({ path: "", schema: root, field: false });
 }
@@ -80,8 +84,6 @@ function resolveRef(schema: JsonSchema, root: JsonSchema): JsonSchema {
 
 function isDescribed(schema: JsonSchema): boolean {
   if (typeof schema.description === "string" && schema.description.trim() !== "") return true;
-  // The tag of a discriminated union says itself.
-  if ("const" in schema) return true;
   const branches = schema.anyOf ?? schema.oneOf;
   if (!Array.isArray(branches)) return false;
   const real = branches.filter((b): b is JsonSchema => isSchema(b) && b.type !== "null");
@@ -91,34 +93,36 @@ function isDescribed(schema: JsonSchema): boolean {
 /** The fields at any depth that carry no description, as dot paths. */
 export function undescribedFields(schema: JsonSchema): string[] {
   const missing = new Set<string>();
-  visit(schema, ({ path, schema: own, field }, resolved) => {
-    if (field && !isDescribed(own) && !isDescribed(resolved)) missing.add(path);
+  visit(schema, ({ path, schema: own, field, tag }, resolved) => {
+    if (field && !tag && !isDescribed(own) && !isDescribed(resolved)) missing.add(path);
   });
   return [...missing];
 }
 
-const ANNOTATIONS: ReadonlySet<string> = new Set(["description", "title", "default"]);
+/** The keywords that narrow what a schema accepts, as far as zod writes them. */
+const CONSTRAINTS = [
+  "type", "properties", "required", "items", "prefixItems", "anyOf", "oneOf", "allOf", "not", "enum", "const",
+  "additionalProperties", "propertyNames", "$ref", "multipleOf",
+  "minimum", "maximum", "exclusiveMinimum", "exclusiveMaximum",
+  "minLength", "maxLength", "minItems", "maxItems",
+] as const;
+const CONSTRAINING: ReadonlySet<string> = new Set([...CONSTRAINTS, "pattern", "format"]);
 
 /** The parts that accept anything at all (`z.unknown()`, `z.any()`), as dot paths. */
 export function looseLeaves(schema: JsonSchema): string[] {
   const loose = new Set<string>();
-  visit(schema, ({ path, schema: own }) => {
-    if (Object.keys(own).every((key) => ANNOTATIONS.has(key))) loose.add(path);
+  visit(schema, ({ path }, resolved) => {
+    if (!Object.keys(resolved).some((key) => CONSTRAINING.has(key))) loose.add(path);
   });
   return [...loose];
 }
 
 /**
  * The keywords the hash covers: what a caller may send, and what it is told.
- * `pattern`, `format`, `default` and the like are left out: they are where a zod
- * patch release changes its output without the input having changed.
+ * `pattern`, `format` and `default` are left out: they are where a zod patch
+ * release changes its output without the input having changed.
  */
-const HASHED: ReadonlySet<string> = new Set([
-  "type", "required", "items", "prefixItems", "anyOf", "oneOf", "allOf", "enum", "const",
-  "additionalProperties", "$ref", "description",
-  "minimum", "maximum", "exclusiveMinimum", "exclusiveMaximum",
-  "minLength", "maxLength", "minItems", "maxItems",
-]);
+const HASHED: ReadonlySet<string> = new Set([...CONSTRAINTS, "description"]);
 const NAMED_SCHEMAS: ReadonlySet<string> = new Set(["properties", "$defs"]);
 
 /** `schema` cut down to the hashed keywords, with sorted keys and `required`. */
@@ -135,6 +139,8 @@ export function surfaceProjection(schema: JsonSchema): unknown {
     } else if (HASHED.has(key)) {
       // `.int()` writes the safe integer range out as bounds; it says nothing.
       if (typeof value === "number" && Math.abs(value) === Number.MAX_SAFE_INTEGER) continue;
+      // Every record with plain string keys has these; only other keys say something.
+      if (key === "propertyNames" && isSchema(value) && Object.keys(value).join() === "type") continue;
       out[key] = key === "enum" || key === "const" ? value : projectValue(value);
     }
   }

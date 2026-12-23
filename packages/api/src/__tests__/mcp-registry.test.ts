@@ -1,4 +1,4 @@
-import { initTRPC } from "@trpc/server";
+import { initTRPC, lazy } from "@trpc/server";
 import { describe, expect, it } from "vitest";
 import { z } from "zod";
 import type { OxygenMeta } from "../mcp/meta.js";
@@ -63,6 +63,18 @@ describe("buildRegistry", () => {
     expect(problemsOf({ a: p.meta(read("A date JSON cannot carry")).input(z.object({ d: z.date().describe("D") })).query(() => 1) })[0]).toMatch(
       /^x\.a: the input has no JSON Schema/,
     );
+  });
+
+  it("reports what it cannot walk", () => {
+    async function* ticks() {
+      yield 1;
+    }
+    expect(problemsOf({ a: p.subscription(ticks) })).toEqual(["x.a: a subscription has no MCP form"]);
+    expect(buildRegistry(t.router({ top: p.query(() => 1) })).problems).toEqual([
+      "top: a procedure outside a router has no area",
+    ]);
+    const later = lazy(() => Promise.resolve(t.router({ a: p.query(() => 1) })));
+    expect(buildRegistry(t.router({ later })).problems).toEqual(["later: a lazy router cannot be walked; import it"]);
   });
 
   it("reports an alias that has drifted from its router", () => {
