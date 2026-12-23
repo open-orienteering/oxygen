@@ -34,6 +34,7 @@ services:
       MCP_ENABLED: "${MCP_ENABLED:-1}"
       MCP_LOCAL_PEOPLE: "${MCP_LOCAL_PEOPLE:-0}"
       MCP_ALLOWED_ORIGINS: "${MCP_ALLOWED_ORIGINS:-}"
+      MCP_RENDER_MAX_DPI: "${MCP_RENDER_MAX_DPI:-300}"
       # This stack shares the dev database with `pnpm dev` (AGENTS.md §3).
       # Its own lease scope keeps the two from stealing each other's
       # background timers — they are separate deployments, not peers.

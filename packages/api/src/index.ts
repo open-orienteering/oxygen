@@ -30,6 +30,7 @@ import { registerMapUploadRoutes } from "./map-store/upload-routes.js";
 import { startImportJobEngine } from "./map-store/jobs.js";
 import { installDemConfigSource } from "./map-store/dem-settings-store.js";
 import { startDemJobEngine } from "./map-store/dem-jobs.js";
+import { registerRenderRoute } from "./course-maps/render-route.js";
 import { registerCourseMapRoutes } from "./course-maps/routes.js";
 import { registerStaticServe } from "./staticServe.js";
 import { registerMcp } from "./mcp/http.js";
@@ -143,6 +144,7 @@ async function main() {
   installDemConfigSource(process.env);
   startDemJobEngine(prisma());
   registerCourseMapRoutes(server);
+  registerRenderRoute(server);
 
   // Single-container deployments (Cloud Run) serve the web bundle from the
   // API itself; compose deployments keep nginx and leave this unset.

@@ -123,11 +123,11 @@ The class holds for whole operations. One that is not marked must not name a per
 
 ### 3.2 Map data
 
-No operation answers with vector map data. `course.mapMetadata` gives scale, bounds, calibration and the document's hash; the downloads behind the hash are REST routes, which MCP does not call. Nor does one answer what the map shows at a point: a sweep of such questions is the map again.
+Map content leaves in one form: a picture from `oxygen_render`, at most 2,000 pixels on its long side (section 4.6). No operation answers with vector map data. `course.mapMetadata` gives scale, bounds, calibration and the document's hash; the downloads behind the hash are REST routes, which MCP does not call. Nor does one answer what the map shows at a point: a sweep of such questions is the map again.
 
 ## 4. The tools
 
-The list is fixed: it does not grow with the router, so a client's prompt stays small and cached. Now there are four, all annotated `readOnlyHint`:
+The list is fixed: it does not grow with the router, so a client's prompt stays small and cached. Now there are five, all annotated `readOnlyHint`:
 
 | Tool | Input | Answer |
 |---|---|---|
@@ -135,6 +135,7 @@ The list is fixed: it does not grow with the router, so a client's prompt stays 
 | `oxygen_find` | `query?`, `area?`, `limit` (20) | Operations that match, one line each with risk and data class; the areas when neither is given or nothing matched |
 | `oxygen_describe` | `ops` or `area` | Per operation what it does and the JSON Schema of its input |
 | `oxygen_read` | `event?`, `calls` (1 to 20) | One answer per call, in order |
+| `oxygen_render` | `event`, `sheet`, `variant?`, `region?`, `dpi?` | A picture of a printed map, and what it shows |
 
 The server's `instructions` say in under 4,096 characters how to work and what the domain's words and units mean. A tool's name, input and order are part of the interface: changing one is a change to this section.
 
@@ -152,11 +153,17 @@ The reads of `event`, `course`, `control`, `courseMap`, `courseObject`, `pageObj
 
 ### 4.4 Errors
 
-An error is `{ code, message, issues?, data? }`. Oxygen's own refusals keep tRPC's code and message; input that does not fit has `issues` with path and message; a stale `baseVersion` has the server's row in `data`. Beside tRPC's codes there are `UNKNOWN_EVENT`, `UNKNOWN_OPERATION`, `NOT_OFFERED` (hidden, with the reason, or not described yet), `NOT_A_READ` and `PERSONAL_DATA`. An unexpected error is "Internal error": SQL, paths and stack traces stay in the server's log.
+An error is `{ code, message, issues?, data? }`. Oxygen's own refusals keep tRPC's code and message; input that does not fit has `issues` with path and message; a stale `baseVersion` has the server's row in `data`. Beside tRPC's codes there are `UNKNOWN_EVENT`, `UNKNOWN_OPERATION`, `NOT_OFFERED` (hidden, with the reason, or not described yet), `NOT_A_READ`, `PERSONAL_DATA`, `BUSY` (a full picture queue: come back later) and `RENDER_FAILED`. An unexpected error is "Internal error": SQL, paths and stack traces stay in the server's log.
 
 ### 4.5 Long answers
 
 A tool result holds at most about 60,000 characters. When several calls share it, the short answers get what they need and the long ones an equal share of the rest. A list that is too long is cut after a whole item, with `truncated`, `returned` and `total`; anything else is replaced by its outline (names, types, lengths), so that the caller can ask for `fields`; the outline is as deep as there is room for. A list of events or descriptions is cut the same way and says how to narrow it. An error names at most 20 issues, in at most 400 characters each.
+
+### 4.6 `oxygen_render`
+
+A picture of one printed map as it prints, or of a rectangle of its paper: `{ event, sheet, variant?, region?: { x, y, width, height }, dpi? }`. `sheet` is `seq` from `courseMap.list`; `region` is in millimetres from the paper's top left corner, y down, as a map's frame and page objects are. A map of a course with variations prints once per variant, so it needs `variant`; the refusal names the keys. The answer is an `image/png` and a text with `sheet`, `regionMm`, `dpi`, `widthPx`, `heightPx`, `bytes` and `notes`, which say what was lowered or cut.
+
+It is the one tool that no procedure serves. The picture is binary, so its twin is the REST route `render.png` beside `maps.pdf`, and both answer the bytes of `renderSheetPicture`; limits, queue and deadlines are in [course-print.md](../course-print.md) §8.8. The route checks `courses.view` in `assertRestAccess`, the tool runs `permission.myCapabilities` through the router and looks for the same right, so the course embargo holds for both.
 
 ## 5. Settings
 
@@ -165,6 +172,7 @@ A tool result holds at most about 60,000 characters. When several calls share it
 | `MCP_ENABLED` | on | `0` turns the endpoint off |
 | `MCP_LOCAL_PEOPLE` | off | `1` lets a connection without a sign-in read about people |
 | `MCP_ALLOWED_ORIGINS` | empty | Hostnames of web pages that may call the endpoint |
+| `MCP_RENDER_MAX_DPI` | 300 | Lowers the resolution of pictures, for the tool and the route; `0` turns them off |
 
 How to connect a client is in the [guide](../guide/mcp.md).
 
@@ -181,12 +189,13 @@ How to connect a client is in the [guide](../guide/mcp.md).
 | The endpoint with the SDK's own client in both protocol forms; body limit, `Origin`, off | `mcp-http.test.ts` |
 | Reads against a database: same answers as the router, forged headers, embargo, refusals, no person in an answer that is not marked `personal` | `integration/mcp-read.test.ts` |
 | Off behind a login proxy, on the built stack | `e2e/mcp.spec.ts` |
+| `oxygen_render` and its route: the same bytes, refusals, a full queue, embargo and headers | `integration/render-picture.test.ts` |
 
 ## Pending
 
 | Part | Row |
 |---|---|
-| `oxygen_render` | Q3 |
+| A scope and a rate for pictures | Q6a, Q6b |
 | Writes: `oxygen_write`, `oxygen_danger`, batches, the call log, race-day confirmation | Q4 |
 | Open tabs follow outside edits to objects, sheets, page objects and graphics | Q5 |
 | Connections, scopes, OAuth, the MCP-only service | Q6a to Q6g (waits for the user) |

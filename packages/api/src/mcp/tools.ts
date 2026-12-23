@@ -2,6 +2,9 @@
 import type { CallToolResult, Tool } from "@modelcontextprotocol/server";
 import { TRPCError } from "@trpc/server";
 import { z } from "zod";
+import { type RenderAsk, renderAskSchema, RenderInputError } from "../course-maps/render-limits.js";
+import { PicturesOffError, RenderBusyError, renderSheetPicture } from "../course-maps/render-picture.js";
+import { prisma } from "../db.js";
 import { buildMcpContext, UnknownEventError, type McpPrincipal } from "./context.js";
 import { lookUp, refusalFor, runOperation } from "./dispatch.js";
 import { issuesOf, toToolError, type ToolError } from "./errors.js";
@@ -27,6 +30,8 @@ interface ToolDefinition<Input> {
 
 interface ToolAnswer {
   value: unknown;
+  /** Goes before the value, as a picture. The only bytes a tool answers with. */
+  png?: Uint8Array;
   failed?: boolean;
 }
 
@@ -224,8 +229,39 @@ const read: ToolDefinition<{ event?: string; calls: ReadCall[] }> = {
   },
 };
 
+const render: ToolDefinition<{ event: string } & RenderAsk> = {
+  name: "oxygen_render",
+  title: "Picture of a printed map",
+  description:
+    "Shows a printed map as it prints, or a part of it larger: the map, the course, the texts and the description. " +
+    "Look before and after a change of layout. A region is in millimetres on the paper, like mapFrame and the page objects of courseMap.get.",
+  annotations: READ_ONLY,
+  input: renderAskSchema.extend({ event: eventField }).strict(),
+  async run({ event, ...ask }, ctx) {
+    const may = (await own(ctx, "permission.myCapabilities", event)) as string[];
+    if (!may.includes("courses.view")) {
+      return { value: { error: { code: "FORBIDDEN", message: "You may not see the courses of this event, or not yet." } }, failed: true };
+    }
+    try {
+      const { png, ...facts } = await renderSheetPicture(prisma(), event, ask);
+      return { png, value: { ...facts, bytes: png.byteLength } };
+    } catch (err) {
+      const refusal = renderRefusal(err);
+      if (!refusal) console.error("[MCP ERROR]", err);
+      return { value: { error: refusal ?? { code: "RENDER_FAILED", message: "The map could not be drawn. The server's log has the details." } }, failed: true };
+    }
+  },
+};
+
+function renderRefusal(err: unknown): ToolError | null {
+  if (err instanceof RenderBusyError) return { code: "BUSY", message: err.message };
+  if (err instanceof PicturesOffError) return { code: "NOT_OFFERED", message: err.message };
+  if (err instanceof RenderInputError) return { code: "BAD_REQUEST", message: err.message };
+  return null;
+}
+
 /** In the order a client lists them; the order never changes between calls. */
-const TOOLS: readonly ToolDefinition<never>[] = [events, find, describe, read] as never;
+const TOOLS: readonly ToolDefinition<never>[] = [events, find, describe, read, render] as never;
 
 export const TOOL_LIST: Tool[] = TOOLS.map(({ name, title, description, annotations, input }) => ({
   name,
@@ -242,8 +278,10 @@ function errorOf(err: unknown): ToolError {
   return toToolError(err);
 }
 
-function resultOf({ value, failed }: ToolAnswer): CallToolResult {
-  return { content: [{ type: "text", text: JSON.stringify(value) }], ...(failed ? { isError: true } : {}) };
+function resultOf({ value, png, failed }: ToolAnswer): CallToolResult {
+  const content: CallToolResult["content"] = [{ type: "text", text: JSON.stringify(value) }];
+  if (png) content.unshift({ type: "image", mimeType: "image/png", data: Buffer.from(png).toString("base64") });
+  return { content, ...(failed ? { isError: true } : {}) };
 }
 
 /** Null when there is no such tool. Never throws: the SDK would send the message to the client. */

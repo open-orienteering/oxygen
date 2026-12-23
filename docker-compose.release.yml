@@ -70,6 +70,7 @@ services:
       MCP_ENABLED: "${MCP_ENABLED:-1}"
       MCP_LOCAL_PEOPLE: "${MCP_LOCAL_PEOPLE:-0}"
       MCP_ALLOWED_ORIGINS: "${MCP_ALLOWED_ORIGINS:-}"
+      MCP_RENDER_MAX_DPI: "${MCP_RENDER_MAX_DPI:-300}"
       OXYGEN_DEPLOY_REF: "${OXYGEN_DEPLOY_REF:-${OXYGEN_IMAGE:-ghcr.io/open-orienteering/oxygen:stable}}"
     healthcheck:
       test:

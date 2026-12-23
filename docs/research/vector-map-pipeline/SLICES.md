@@ -173,7 +173,7 @@ Claude can do what the web app can, through an MCP server inside the API process
 | Q0 | Answers to section 15 recorded | in review |
 | Q1 | The rule. `.meta<>()` in `trpc.ts`, registry, frozen list, surface sweep, snapshot, hidden set, AGENTS.md rule | in review |
 | Q2 | Local, read-only endpoint. SDK dependencies (own commit), `/api/mcp`, context builder, four read tools, Origin check | in review |
-| Q3 | Render. `oxygen_render` and its REST twin | ready |
+| Q3 | Render. `oxygen_render` and its REST twin | in review |
 | Q4 | Local writes. `oxygen_write`, `oxygen_danger`, `baseVersion` rule, references in batches, `mcp_calls`, `course.restore` | ready |
 | Q5 | Live refresh. Watermarks, invalidation, the editor's outside-change handling for objects, sheets, page objects | ready |
 | Q6a | Server profiles and the exposure test. `buildServer(profile)` out of `main()` | blocked: user (prod access waits for the user's word) |
