@@ -164,6 +164,33 @@ A `maps.pdf` a club printer can take: images capped by their resolution on paper
 | M6 | An opaque backdrop drawn first in Normal | deferred (user 2026-12-12) |
 | M-gate | The club printer prints a Lusseloppet-like sheet at High without stalling | manual |
 
+## Slice Q — MCP built into Oxygen (user 2026-12-21)
+
+Claude can do what the web app can, through an MCP server inside the API process that reads the tRPC router; every procedure written from Q1 on is covered from its first commit. Building the local stack's rows since 2026-12-23; prod access (Q6) waits for the user. Normative text: [docs/system/mcp.md](../../system/mcp.md). Rows, areas and order: [slices/slice-q.md](slices/slice-q.md).
+
+| Id | Sub-slice | Status |
+|----|-----------|--------|
+| Q0 | Answers to section 15 recorded | in review |
+| Q1 | The rule. `.meta<>()` in `trpc.ts`, registry, frozen list, surface sweep, snapshot, hidden set, AGENTS.md rule | in progress: MCP thread |
+| Q2 | Local, read-only endpoint. SDK dependencies (own PR, AGENTS.md section 14), `/api/mcp`, context builder, four read tools, Origin check | blocked: Q1 |
+| Q3 | Render. `oxygen_render` and its REST twin | blocked: Q2 |
+| Q4 | Local writes. `oxygen_write`, `oxygen_danger`, `baseVersion` rule, references in batches, `mcp_calls`, `course.restore` | blocked: Q2 |
+| Q5 | Live refresh. Watermarks, invalidation, the editor's outside-change handling for objects, sheets, page objects | ready |
+| Q6a | Server profiles and the exposure test. `buildServer(profile)` out of `main()` | blocked: user (prod access waits for the user's word) |
+| Q6b | Connections and scopes. Tables `mcp_grants`, `mcp_tokens`, `mcp_auth_codes` | blocked: user (prod access waits for the user's word) |
+| Q6c | Authorization server endpoints. Server metadata | blocked: user (prod access waits for the user's word) |
+| Q6d | Approval page and Connected apps. Client document fetch and trust list | blocked: user (prod access waits for the user's word) |
+| Q6e | Security review. The threat list in the spec checked line by line against Q6a to Q6d | blocked: user (prod access waits for the user's word) |
+| Q6f | The MCP-only service. `provision.sh` (service account, access to one secret) | blocked: user (prod access waits for the user's word) |
+| Q6g | Prod check. The manual list of section 12 | manual |
+| Q7 | Files. Upload slots, download links, `graphics.usage`, checked delete | blocked: Q4 |
+| Q8 | Restore points. In-process restore, table, automatic points, list in event settings | blocked: Q4 |
+| Q9 | Gaps. `course.clone` with sheets and objects | blocked: Q4 |
+| Q10a-e | Backfill, one row each: people (runner, class, club, draw, lists) | blocked: Q4 |
+| Q11 | Venue box. MCP on `NODE_ROLE=venue` in `off` or `dev` mode, cloud-owned refusal | deferred |
+| Q12 | Personal access tokens (optional). A token made in Settings for a client that cannot do OAuth | not planned: no such client is known; build it when one appears |
+| Q-gate | The Lusseloppet tasks redone on a copy of the event, local then prod | manual |
+
 ## General — outside the map pipeline
 
 | Id | Sub-slice | Spec home | Research | Depends on | Area (files a session may touch) | Status |
