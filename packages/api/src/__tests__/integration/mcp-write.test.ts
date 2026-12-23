@@ -96,7 +96,7 @@ describe("a batch", () => {
       [{ op: "course.clone", input: { id: 1, name: "x", baseVersion: "1" } }, "BAD_REQUEST"],
       [{ op: "course.list" }, "NOT_A_WRITE"],
       [{ op: "course.delete", input: { id: 1 } }, "NOT_A_WRITE"],
-      [{ op: "course.applyUploadedMap" }, "NOT_OFFERED"],
+      [{ op: "course.downloadMap" }, "NOT_OFFERED"],
       [{ op: "nope.nope" }, "UNKNOWN_OPERATION"],
       [{ op: "course.create", input: { name: { $ref: "later.name" } } }, "BAD_REFERENCE"],
     ];

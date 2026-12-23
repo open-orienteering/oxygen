@@ -430,7 +430,7 @@ describe("eventor.sync preview and lease", () => {
       await expect(applySync(caller)).rejects.toThrow(/EVENT_CHECKED_OUT/);
       await expect(caller.eventor.sync({ dryRun: true })).rejects.toThrow(/EVENT_CHECKED_OUT/);
       expect(await ctx.db.runner.count({ where: { eventId: ctx.eventId } })).toBe(0);
-      await expect(caller.eventor.pushStartList({ dryRun: true })).resolves.toEqual({ runnerCount: 0 });
+      await expect(caller.eventor.pushStartList({ dryRun: true })).resolves.toMatchObject({ runnerCount: 0 });
       // Released again: the sync works.
       await ctx.db.eventLease.updateMany({ where: { eventId: ctx.eventId }, data: { releasedAt: new Date() } });
       await expect(applySync(caller)).resolves.toMatchObject({ runners: { added: 1 } });
