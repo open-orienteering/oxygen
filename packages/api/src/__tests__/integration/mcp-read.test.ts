@@ -45,6 +45,7 @@ afterEach(async () => {
 
 afterAll(async () => {
   await ctx.db.user.deleteMany({ where: { email: { endsWith: "@mcp-test.example" } } });
+  await ctx.db.eventorEventMeta.deleteMany({ where: { eventorEventId: 99_420 } });
   await ctx.cleanup();
   await disconnect();
 });
@@ -165,6 +166,8 @@ describe("oxygen_read", () => {
     const point = await api.restorePoint.create();
     const runner = await ctx.db.runner.findFirstOrThrow({ where: { eventId: ctx.eventId }, include: { class: true } });
 
+    const meta = await ctx.db.eventorEventMeta.create({ data: { eventorEventId: 99_420, name: "Another", startDate: new Date("2026-05-01"), fetchedAt: new Date() } });
+
     const inputs: Record<string, unknown> = {
       "course.detail": { id: course.id },
       "course.variantList": { courseId: course.id },
@@ -182,6 +185,10 @@ describe("oxygen_read", () => {
       },
       "class.deletePreview": { id: runner.class!.seq },
       "club.searchDirectory": { query: "OK" },
+      "eventor.keyStatus": {},
+      "registrationTrends.lookupEventorEvent": { eventIdOrUrl: String(meta.eventorEventId) },
+      "registrationTrends.fetchComparison": { eventIds: [meta.eventorEventId] },
+      "registrationTrends.entryHistory": { eventorEventId: meta.eventorEventId },
     };
     const client = await connect();
     const calls = [...appRegistry().operations.values()]

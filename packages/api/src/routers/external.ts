@@ -10,7 +10,8 @@ import { router, viewProcedure } from "../trpc.js";
 
 export const externalRouter = router({
   /** Public event metadata. */
-  event: viewProcedure.query(async ({ ctx }) => {
+  event: viewProcedure
+    .meta({ mcp: { hidden: "Overlaps event.dashboard; it serves start screens." } }).query(async ({ ctx }) => {
     const e = await ctx.db.event.findUnique({ where: { id: ctx.event.id } });
     if (!e) return null;
     return {
@@ -22,7 +23,8 @@ export const externalRouter = router({
   }),
 
   /** Public class roster (id + name). */
-  classes: viewProcedure.query(async ({ ctx }) => {
+  classes: viewProcedure
+    .meta({ mcp: { hidden: "Overlaps class.list; it serves start screens." } }).query(async ({ ctx }) => {
     const classes = await ctx.db.class.findMany({
       where: { eventId: ctx.event.id, removed: false },
       orderBy: { sortIndex: "asc" },
@@ -33,6 +35,7 @@ export const externalRouter = router({
 
   /** Public start list (sorted by start time / start no). */
   startList: viewProcedure
+    .meta({ mcp: { hidden: "Overlaps lists.startList; it serves start screens." } })
     .input(z.object({ classId: z.number().int().optional() }).optional())
     .query(async ({ ctx, input }) => {
       const where: Record<string, unknown> = {

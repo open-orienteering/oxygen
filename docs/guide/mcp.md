@@ -54,6 +54,12 @@ A draw is made first and shown to you, then saved exactly as shown, after your y
 
 On the event's date every edit is asked about first, also the small ones. A result that somebody set by hand, and a disqualification, stay whatever a read-out says. The sets of control units belong to the club and not to an event, so changing them always asks.
 
+## Eventor, live results and radio controls
+
+"Import our autumn event from Eventor." "Bring the entries up to date, and tell me who has withdrawn before you change anything." "Send the start list." "Switch live results on, not listed publicly." "Is the radio at 45 sending?"
+
+Whatever reaches outside Oxygen is asked about first, every time. A sync shows whom it would withdraw, and withdraws nobody else; an upload says how many runners it holds. The keys to Eventor and other services are typed in under Settings: do not paste them to Claude, there is nowhere it could put them.
+
 ## Settings
 
 Set these where you set Oxygen's other environment variables (for Docker, in `.env` beside the compose file or in front of the command):

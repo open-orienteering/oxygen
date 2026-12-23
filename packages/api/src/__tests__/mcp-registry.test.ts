@@ -105,6 +105,15 @@ describe("buildRegistry", () => {
     expect(problemsOf({ query })).toEqual(["x.query: eventField is for a mutation; a read is made in no event or in the call's"]);
   });
 
+  it("takes a dry run for the preview, and reports one that is none", () => {
+    const input = z.object({ dryRun: z.boolean().default(false).describe("Only say"), id: z.string().describe("Id").optional() });
+    const op = (meta: object) => problemsOf({ a: p.meta({ mcp: { summary: "Sends all of it out there", risk: "destructive", dryRun: "dryRun", ...meta } }).input(input).mutation(() => 1) });
+    expect(op({})).toEqual([]);
+    expect(op({ dryRun: "id" })).toEqual(["x.a: dryRun names id, which is no boolean of the input"]);
+    expect(op({ risk: "write" })).toEqual(["x.a: dryRun is for a mutation that is confirmed"]);
+    expect(op({ preview: { op: "x.a" } })).toContain("x.a: a dry run is the preview; name no other");
+  });
+
   it("reports what it cannot walk", () => {
     async function* ticks() {
       yield 1;

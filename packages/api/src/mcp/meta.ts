@@ -43,6 +43,11 @@ export interface McpDescribed {
    * user confirms it: it takes the same input, as far as it has the fields.
    */
   preview?: { op: string; fields?: readonly string[] };
+  /**
+   * The field of a mutation's input that, when true, makes it only say what it would do. Such a call needs no
+   * confirmation, and it is what the user is shown before the real one: there is no other `preview`.
+   */
+  dryRun?: string;
   /** The field of a mutation's input with the nameId of the event it is about, when it is not the event the call is made in. */
   eventField?: string;
   /** The fields of the input that hold a file, which a call names as `{ "$file": id }`. */
@@ -96,6 +101,8 @@ export function metaProblems(path: string, type: ProcedureType, meta: McpMeta): 
   if (summary.includes(path)) problems.push(`${path}: the summary repeats the path`);
   if (type === "mutation" && risk === "read" && !meta.readsOnly) problems.push(`${path}: a mutation of risk "read" says in readsOnly why it is one`);
   if (meta.readsOnly && !(type === "mutation" && risk === "read")) problems.push(`${path}: readsOnly is for a mutation of risk "read"`);
+  if (meta.dryRun && (type === "query" || risk === "read" || risk === "write")) problems.push(`${path}: dryRun is for a mutation that is confirmed`);
+  if (meta.dryRun && meta.preview) problems.push(`${path}: a dry run is the preview; name no other`);
   if (meta.eventField && type === "query") problems.push(`${path}: eventField is for a mutation; a read is made in no event or in the call's`);
   if (type === "query" && !QUERY_RISKS.has(risk)) problems.push(`${path}: a query is never risk "${risk}"`);
   return problems;

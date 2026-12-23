@@ -192,8 +192,8 @@ Claude can do what the web app can, through an MCP server inside the API process
 | Q9 | Gaps. `course.clone` with sheets and objects | in review |
 | Q10a | Backfill, people: runner, class, class presets, club, draw, lists | in review |
 | Q10b | Backfill, race: card read-out, race, control units and series, tracks | in review |
-| Q10c | Backfill, outside systems: Eventor, live results, online input, entry trends | in progress |
-| Q10d | Backfill, maps: map file, club map library, height data, tracks, templates, leg routes, field marks | next |
+| Q10c | Backfill, outside systems: Eventor, live results, online input, entry trends | in review |
+| Q10d | Backfill, maps: map file, club map library, height data, tracks, templates, leg routes, field marks | in progress |
 | Q10e | Backfill, administration: rights, users, event lifecycle, lease; the list from before the rule goes | next |
 | Q11 | Venue box. MCP on `NODE_ROLE=venue` in `off` or `dev` mode, cloud-owned refusal | deferred |
 | Q12 | Personal access tokens (optional). A token made in Settings for a client that cannot do OAuth | not planned: no such client is known; build it when one appears |

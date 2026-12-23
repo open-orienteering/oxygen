@@ -141,7 +141,7 @@ export function buildRegistry(router: WalkableRouter): Registry {
 
 /** A preview reads, may be shown to whoever may run the operation, and has all it needs in the input it is given. */
 function previewProblems({ path, meta, input }: Operation, operations: ReadonlyMap<string, Operation>): string[] {
-  if (!meta.preview) return meta.risk === "destructive" ? [`${path}: a destructive operation names the read that shows what it takes along (preview)`] : [];
+  if (!meta.preview) return meta.risk === "destructive" && !meta.dryRun ? [`${path}: a destructive operation names the read that shows what it takes along (preview)`] : [];
   const read = operations.get(meta.preview.op);
   const shows = read?.meta.risk === "read" || (read?.type === "query" && read.meta.risk === "admin" && meta.risk === "admin");
   if (!read || !shows) return [`${path}: the preview ${meta.preview.op} is not a described read`];
@@ -168,6 +168,7 @@ function inputProblems(path: string, input: JsonSchema, meta: McpDescribed): str
   }
   if (loose.length === 0 && meta.looseInput) problems.push(`${path}: looseInput is set but every part is typed`);
   problems.push(...fileProblems(path, input, meta));
+  if (meta.dryRun && ((input.properties ?? {}) as Record<string, JsonSchema>)[meta.dryRun]?.type !== "boolean") problems.push(`${path}: dryRun names ${meta.dryRun}, which is no boolean of the input`);
   if (meta.eventField && !isRequiredText(input, meta.eventField)) problems.push(`${path}: eventField names ${meta.eventField}, which is no required string of the input`);
   return problems;
 }

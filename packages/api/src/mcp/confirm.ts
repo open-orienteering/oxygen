@@ -65,6 +65,9 @@ const DANGER: BatchTool = {
 };
 
 const isEdit = (op: Operation | null) => op?.meta.risk === "write";
+/** Changes nothing that could be shown first: the client's own prompt is the yes. */
+const onlyTells = ({ op, call }: CheckedBatch["calls"][number]) =>
+  op?.type === "query" || (op?.meta.dryRun !== undefined && (call.input as Record<string, unknown> | undefined)?.[op.meta.dryRun] === true);
 
 export async function runDanger(
   ctx: ToolContext,
@@ -80,8 +83,7 @@ export async function runDanger(
   if (edits < calls.length && calls.length > 1) {
     await refuseAll(batch, refusal("ONE_AT_A_TIME", "An operation that is not an ordinary edit is previewed and confirmed by itself: send one call."));
   }
-  // A query changes nothing that could be shown first: the client's own prompt is the yes.
-  if (batch.calls[0].op?.type === "query") return runCalls(batch);
+  if (onlyTells(batch.calls[0])) return runCalls(batch);
   await refuseWhileHeldElsewhere(batch);
   if (confirm) return redeem(batch, confirm);
 
@@ -145,22 +147,22 @@ function previewEntry(batch: CheckedBatch) {
 }
 
 /**
- * What each operation is about to change, by the read it names; null where it names none the connection may run,
- * and for an input whose references have no value yet.
+ * What each operation is about to change, by its own dry run or the read it names; null where it has neither, or
+ * the connection may not run the read, and for an input whose references have no value yet.
  */
 async function affectedBy(batch: CheckedBatch): Promise<unknown[]> {
   const { registry, principal } = batch.ctx;
   const out: unknown[] = [];
   for (const { call, op } of batch.calls) {
-    const { preview: shown } = op!.meta;
-    const read = shown && registry.operations.get(shown.op);
+    const { preview: shown, dryRun } = op!.meta;
+    const read = dryRun ? op : shown && registry.operations.get(shown.op);
     if (!read || refusalFor(read, principal) || labelsIn(call.input).length > 0) {
       out.push(null);
       continue;
     }
     try {
-      const value = await runOperation(batch.trpc, read, await loadFiles(prisma(), batch.trpc, op!, call.input));
-      out.push(shown.fields ? project(value, shown.fields) : value);
+      const value = await runOperation(batch.trpc, read, await loadFiles(prisma(), batch.trpc, op!, dryRun ? { ...(call.input as object), [dryRun]: true } : call.input));
+      out.push(shown?.fields ? project(value, shown.fields) : value);
     } catch (err) {
       // What cannot be shown is not there, or not the caller's to see: so says the read, in its own words.
       await refuseAll(batch, errorOf(err));

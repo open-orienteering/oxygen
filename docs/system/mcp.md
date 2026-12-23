@@ -30,6 +30,7 @@ The types are in `packages/api/src/mcp/meta.ts`; `trpc.ts` gives the tRPC instan
 | `data` | Section 1.2. Optional |
 | `looseInput` | Set exactly when a part of the input is untyped (`z.unknown()`): why, and where its shape is written down |
 | `preview` | For an operation that is confirmed (section 6.6): `{ op, fields? }`, the read that shows what it is about to change. It gets the operation's own input, and the registry checks that this has what the read needs. A `destructive` operation must have one. The read is of risk `read`; an `admin` operation may name an `admin` query. One that is `personal` makes the operation `personal` too, so that nobody confirms what could not be shown |
+| `dryRun` | Of a mutation that is confirmed: the boolean input field that makes it only say what it would do (`eventor.sync`). It takes the place of `preview`: the user is shown what the operation itself says, and a call with the field true is answered without a code |
 | `eventField` | Of a mutation: the input field with the nameId of the event the operation is about, for one that names it there instead of running in it (`event.delete`). Its date, its lease and the log go by that event; the call's own `event` may be left out, and may not be another |
 | `files` | The fields of the input that hold a file: what kinds each takes and how it holds it (section 6.7). A described string field named `…Base64` or `…Content` must be here |
 | `readsOnly` | Why something that only reads is a mutation. It is what lets a mutation be of risk `read` |
@@ -74,7 +75,10 @@ A query is `read`, `external` or `admin`.
 | `testLab.*` | Fills a test event with synthetic data |
 | `club.create`, `club.update`, `club.delete` | Dead stubs that always refuse |
 | `event.current`, `changeWatermarks`, `counterState`, `dbStatus` | The web client's own state and change polls |
-| `course.getById`, `control.getById`, `class.getById`, `club.detail`, `runner.findByCard`, `lists.classesWithCounts` | Overlap `course.detail`, `control.list` and `control.detail`, `class.detail`, `club.getById`, `race.lookupByCard` and `class.list` |
+| `course.getById`, `control.getById`, `class.getById`, `club.detail`, `runner.findByCard`, `lists.classesWithCounts`, `eventor.getKey`, `onlineInput.setConfig`, `external.*` | Overlap `course.detail`, `control.list` and `control.detail`, `class.detail`, `club.getById`, `race.lookupByCard`, `class.list`, `eventor.keyStatus`, `onlineInput.saveConfig`, and the event's own lists |
+| `eventor.setKey`, `eventor.validateKey` | Take a credential, which is typed in Settings and never goes through Claude |
+| `eventor.runnerDbDump` | The whole register of runners at once; `eventor.searchRunnerDb` looks one up |
+| `eventor.importEntries` | A dead stub |
 | `club.logoMap` | Tells the web client which logos it can load |
 | `control.serverTime`, `race.serverTime` | Station programming, where every call asks an NTP server; the clock that stations tick from |
 | `control.suggestDescription` | Answers which map symbol lies where; asked point by point it would give the vector map away |
@@ -167,6 +171,8 @@ The people of an event: classes with their course, fee and settings, one by one,
 
 The race: a card's punches against its runner's course, with splits and what is missing; punches added, moved in time and removed by hand; a read-out's result saved, under the same guard as at a reader (`protected`, `needsConfirmation`); a finish time set by hand; cards given to runners; read-outs and punches out of readers' and units' memory, taken in and taken over; receipts; runners' GPS routes. All of it is `personal`, a card's number included. What a unit is (radio, AIR+, who stands where, that it was programmed) is an ordinary edit; the club's own units (`controlSeries`) are every event's, so their edits are confirmed. Claude programs no unit and reads no card: that needs the hardware.
 
+What is outside the instance: Eventor, LiveResults and the service that radio punches come from. All of it that reaches out is `external` and goes through `oxygen_danger`: a search among the club's events in Eventor is answered at once, the rest is confirmed. `eventor.sync` runs twice, first with `dryRun` for what it would add, change and withdraw, then with the runners who may be withdrawn; the dry run is shown again with the code, and a code is void when Eventor's answer has changed meanwhile. An upload of start list or results says first how many runners it holds. The address of the punch service is `external` too, because the server fetches from it and stores what it answers. The register of runners and the entries to other events are read from what was fetched before, without asking Eventor. The key to Eventor can be removed but not set.
+
 The event's map settings are not described yet (Pending). The snapshot (section 1.7) is the full list.
 
 ### 4.4 Errors
@@ -243,7 +249,7 @@ An edit runs as the connection's user, so the journal, presence and "changed by"
 
 `oxygen_danger` runs one operation of risk `destructive`, `external` or `admin`, or, while edits need a confirmation (section 6.3), a batch of ordinary ones. An ordinary edit at any other time is `NOT_DANGEROUS`; a dangerous operation among others is `ONE_AT_A_TIME`.
 
-A query of risk `external` or `admin` is answered by the first call, without a code: it changes nothing, and the client's prompt is the yes to asking Eventor. `limit` and `offset` page its answer as in `oxygen_read`. What follows is about the rest.
+A query of risk `external` or `admin`, or a dry run (`dryRun`, section 1.1), is answered by the first call, without a code: it changes nothing, and the client's prompt is the yes to asking Eventor. `limit` and `offset` page its answer as in `oxygen_read`. What follows is about the rest.
 
 **The first call runs nothing.** It checks the calls as `oxygen_write` does and answers `{ status: "preview", event, why, calls: [{ op, as?, summary, risk, affected?, truncated? }], confirm, expiresAt, next }`. `affected` is what the operation's `preview` reads (section 1.1): the course with its classes, or the courses that lose a control, as part of the sequence, start, finish or crossing point. An error of that read is the answer, since there is nothing to confirm. An ordinary edit has no `affected`: the client has just written what it changes, and `baseVersion` guards it where there is one.
 
@@ -308,6 +314,7 @@ Before the first edit of a session, a large batch or a destructive operation, a 
 | What a file is by its content, files in an input, tokens; `PUT` with a wrong address, from a web page, when MCP is off | `mcp-files.test.ts`, `mcp-http.test.ts` |
 | Classes, runners, clubs, the draw and the lists: from presets to results, a stale draw, club presets, a connection without personal data, the event's date | `integration/mcp-people.test.ts` |
 | Read-outs, punches by hand, finishes, memories, the club's units, GPS routes; what is asked before a result is replaced | `integration/mcp-race.test.ts` |
+| Eventor (search, import, sync, upload), live results and radio punches, with what is outside mocked: nothing is sent before the yes | `integration/mcp-outside.test.ts` |
 | Files against a database: 24 images and their objects in one batch, two at the same moment, every refusal, time, limit, trail; a course import from preview to confirmation; addresses out | `integration/mcp-files.test.ts` |
 | `oxygen_render` and its route: the same bytes, refusals, a full queue, embargo and headers | `integration/render-picture.test.ts` |
 

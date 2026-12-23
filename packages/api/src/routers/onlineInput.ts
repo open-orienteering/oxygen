@@ -108,9 +108,22 @@ async function updateConfig(
 }
 
 export const onlineInputRouter = router({
-  getConfig: raceOperateProcedure.query(async ({ ctx }) => loadConfig(ctx.event.id)),
+  getConfig: raceOperateProcedure
+    .meta({
+      mcp: {
+        summary: "Where punches from radio controls are fetched, and which codes mean start, finish or check",
+        description: "mapping has raw code to 1 start, 2 finish, 3 check. lastId is the last punch that was taken in. Only the ROC protocol is built; sicenter is fetched as ROC.",
+        risk: "read",
+      },
+    }).query(async ({ ctx }) => loadConfig(ctx.event.id)),
 
-  getStatus: raceOperateProcedure.query(async ({ ctx }) => {
+  getStatus: raceOperateProcedure
+    .meta({
+      mcp: {
+        summary: "How the fetching of radio punches goes: the last time, how many punches, the last error",
+        risk: "read",
+      },
+    }).query(async ({ ctx }) => {
     const cfg = await loadConfig(ctx.event.id);
     const lastPolledRaw = await getSetting(
       settingKey(ctx.event.id, "last_polled"),
@@ -144,12 +157,20 @@ export const onlineInputRouter = router({
    * so the EventPage toggle is unambiguous.
    */
   saveConfig: raceOperateProcedure
+    .meta({
+      mcp: {
+        summary: "Changes the address that radio punches are fetched from, the unit and how often",
+        description: "Fields left out keep their value. While fetching is on the server uses the new address at once, and what the address answers is stored as punches.",
+        risk: "external",
+        preview: { op: "onlineInput.getConfig", fields: ["unitId", "endpointUrl", "intervalSeconds", "mapping"] },
+      },
+    })
     .input(
       z.object({
-        protocol: z.enum(["roc", "sicenter"]).optional(),
-        unitId: z.string().optional(),
-        endpointUrl: z.string().optional(),
-        intervalSeconds: z.number().int().positive().optional(),
+        protocol: z.enum(["roc", "sicenter"]).describe("Only roc is built; sicenter is fetched as roc").optional(),
+        unitId: z.string().describe("The ROC account, or the hardware address of one radio").optional(),
+        endpointUrl: z.string().describe("The address to fetch from, such as http://roc.olresultat.se/getpunches.asp").optional(),
+        intervalSeconds: z.number().int().positive().describe("Seconds between two fetches").optional(),
       }),
     )
     .mutation(async ({ ctx, input }) => {
@@ -164,6 +185,7 @@ export const onlineInputRouter = router({
     }),
 
   setConfig: raceOperateProcedure
+    .meta({ mcp: { hidden: "Overlaps onlineInput.saveConfig, enable and disable." } })
     .input(
       z.object({
         enabled: z.boolean(),
@@ -181,7 +203,15 @@ export const onlineInputRouter = router({
       return { ok: true as const };
     }),
 
-  enable: raceOperateProcedure.mutation(async ({ ctx }) => {
+  enable: raceOperateProcedure
+    .meta({
+      mcp: {
+        summary: "Switches the fetching of radio punches on",
+        description: "The server asks the address in the settings for new punches at the chosen interval, until it is switched off.",
+        risk: "external",
+        preview: { op: "onlineInput.getConfig", fields: ["unitId", "endpointUrl", "intervalSeconds", "mapping"] },
+      },
+    }).mutation(async ({ ctx }) => {
     await updateConfig(ctx.event.id, (cfg) => {
       cfg.enabled = true;
     });
@@ -189,7 +219,13 @@ export const onlineInputRouter = router({
     return { ok: true as const };
   }),
 
-  disable: raceOperateProcedure.mutation(async ({ ctx }) => {
+  disable: raceOperateProcedure
+    .meta({
+      mcp: {
+        summary: "Switches the fetching of radio punches off; punches taken in stay",
+        risk: "write",
+      },
+    }).mutation(async ({ ctx }) => {
     await updateConfig(ctx.event.id, (cfg) => {
       cfg.enabled = false;
     });
@@ -201,7 +237,15 @@ export const onlineInputRouter = router({
    * One-shot poll. Runs synchronously and returns whatever the puller
    * managed to ingest. The interval poller keeps running independently.
    */
-  pollNow: raceOperateProcedure.mutation(async ({ ctx }) => {
+  pollNow: raceOperateProcedure
+    .meta({
+      mcp: {
+        summary: "Fetches radio punches once, now",
+        description: "Works with the fetching switched off too, and then leaves it off. ok says that the address was asked, not that it answered: onlineInput.getStatus has the error.",
+        risk: "external",
+        preview: { op: "onlineInput.getConfig", fields: ["unitId", "endpointUrl", "intervalSeconds", "mapping"] },
+      },
+    }).mutation(async ({ ctx }) => {
     const cfg = await loadConfig(ctx.event.id);
     if (!cfg.endpointUrl || !cfg.unitId) {
       return {
@@ -236,7 +280,14 @@ export const onlineInputRouter = router({
    * Safe mid-event: punches already stored are skipped by the puller's
    * conflict-skipping insert, so only the missing ones are added.
    */
-  clearLastId: raceOperateProcedure.mutation(async ({ ctx }) => {
+  clearLastId: raceOperateProcedure
+    .meta({
+      mcp: {
+        summary: "Makes the next fetch ask for all radio punches again, from the first",
+        description: "Punches that are stored already do not come twice; missing ones are filled in.",
+        risk: "write",
+      },
+    }).mutation(async ({ ctx }) => {
     await updateConfig(ctx.event.id, (cfg) => {
       cfg.lastId = 0;
     });
@@ -249,10 +300,17 @@ export const onlineInputRouter = router({
    * for the canonical names.
    */
   addMapping: raceOperateProcedure
+    .meta({
+      mcp: {
+        summary: "Says that a radio's code means start, finish or check",
+        description: "It replaces what the code meant. Only punches fetched from now on follow it.",
+        risk: "write",
+      },
+    })
     .input(
       z.object({
-        rawCode: z.number().int().positive(),
-        target: z.union([z.literal(1), z.literal(2), z.literal(3)]),
+        rawCode: z.number().int().positive().describe("The code the radio sends"),
+        target: z.union([z.literal(1), z.literal(2), z.literal(3)]).describe("1 start, 2 finish, 3 check"),
       }),
     )
     .mutation(async ({ ctx, input }) => {
@@ -263,7 +321,14 @@ export const onlineInputRouter = router({
     }),
 
   removeMapping: raceOperateProcedure
-    .input(z.object({ rawCode: z.number().int().positive() }))
+    .meta({
+      mcp: {
+        summary: "Lets a radio's code be an ordinary control again",
+        description: "Only punches fetched from now on follow it.",
+        risk: "write",
+      },
+    })
+    .input(z.object({ rawCode: z.number().int().positive().describe("The code the radio sends") }))
     .mutation(async ({ ctx, input }) => {
       await updateConfig(ctx.event.id, (cfg) => {
         delete cfg.mapping[input.rawCode];

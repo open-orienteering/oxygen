@@ -466,7 +466,7 @@ const danger: ToolDefinition<{ event?: string; calls: WriteCall[]; confirm?: str
   title: "Edit that needs a yes",
   description:
     "For one operation of risk \"destructive\", \"external\" or \"admin\", and for ordinary edits while oxygen_events says that edits need a confirmation. " +
-    "A query of such a risk is answered at once. For the rest the first call runs nothing: it checks the calls, shows what a deletion takes along, and gives a code that holds for five minutes. " +
+    "A query of such a risk, and a dry run, is answered at once. For the rest the first call runs nothing: it checks the calls, shows what a deletion takes along, and gives a code that holds for five minutes. " +
     "Tell the user what will happen, and only when they agree send the same event and calls again with the code in `confirm`. Never confirm on your own.",
   annotations: { readOnlyHint: false, destructiveHint: true, idempotentHint: false, openWorldHint: true },
   // Claude Code asks the user on every call of the tool, also when it asks for nothing else.

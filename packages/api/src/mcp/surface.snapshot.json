@@ -778,6 +778,133 @@
       "summary": "The runners with their start times, as the start screen shows them",
       "input": "a4be784b98df0ae0"
     },
+    "eventor.clearKey": {
+      "type": "mutation",
+      "risk": "admin",
+      "summary": "Removes the club's Eventor key, which cuts the instance off from Eventor",
+      "input": "f8148d24933a1397"
+    },
+    "eventor.clubMembers": {
+      "type": "query",
+      "risk": "external",
+      "data": "personal",
+      "summary": "The members of a club, asked of Eventor, with their birth years and cards",
+      "input": "1b1f2cb2508ec6dd"
+    },
+    "eventor.eventDetail": {
+      "type": "query",
+      "risk": "external",
+      "summary": "Classes of an Eventor event, with how many have entered each",
+      "input": "ddf356ae75db32c7"
+    },
+    "eventor.events": {
+      "type": "query",
+      "risk": "external",
+      "summary": "Lists the club's own events in Eventor",
+      "input": "6e8fb4f5ef9c87bb"
+    },
+    "eventor.fetchEntryHistory": {
+      "type": "mutation",
+      "risk": "external",
+      "summary": "Fetches from Eventor when the entries to other events were made, to compare with",
+      "input": "c603e8ec45a38ec7"
+    },
+    "eventor.getKey": {
+      "hidden": "Overlaps eventor.keyStatus, which also names the organisation."
+    },
+    "eventor.importEntries": {
+      "hidden": "A dead stub that always refuses and names eventor.sync instead."
+    },
+    "eventor.importEvent": {
+      "type": "mutation",
+      "risk": "external",
+      "summary": "Makes an Oxygen event of an Eventor event, with its classes, clubs and entries",
+      "input": "446ae6b611c23a7d"
+    },
+    "eventor.keyStatus": {
+      "type": "query",
+      "risk": "read",
+      "summary": "Whether the instance has a key to Eventor",
+      "input": "f8148d24933a1397"
+    },
+    "eventor.lookupByCardNo": {
+      "type": "query",
+      "risk": "read",
+      "data": "personal",
+      "summary": "Whose card this is, by the register fetched from Eventor",
+      "input": "3d66c5794cd79a07"
+    },
+    "eventor.pushResults": {
+      "type": "mutation",
+      "risk": "external",
+      "summary": "Publishes the event's results in Eventor, over those that are there",
+      "input": "fca8dc6fb2cc2142"
+    },
+    "eventor.pushStartList": {
+      "type": "mutation",
+      "risk": "external",
+      "summary": "Publishes the event's start list in Eventor, over the one that is there",
+      "input": "fca8dc6fb2cc2142"
+    },
+    "eventor.runnerDbDump": {
+      "hidden": "Hands out the whole register of runners; eventor.searchRunnerDb looks one up."
+    },
+    "eventor.runnerDbStatus": {
+      "type": "query",
+      "risk": "read",
+      "summary": "When the register of runners was last fetched from Eventor, and how much it holds",
+      "input": null
+    },
+    "eventor.searchEvents": {
+      "type": "query",
+      "risk": "external",
+      "summary": "Finds one of the club's own events in Eventor by its name",
+      "input": "6ab686af4e9aefca"
+    },
+    "eventor.searchRunnerDb": {
+      "type": "query",
+      "risk": "read",
+      "data": "personal",
+      "summary": "Finds a runner in the register fetched from Eventor, by name or card number",
+      "input": "d91017e5cb6423af"
+    },
+    "eventor.setEventEnv": {
+      "type": "mutation",
+      "risk": "write",
+      "summary": "Chooses whether the event works against the real Eventor or its test instance",
+      "input": "7c7e217e8d351eab"
+    },
+    "eventor.setKey": {
+      "hidden": "Takes a credential, which is typed in Settings and never goes through Claude."
+    },
+    "eventor.sync": {
+      "type": "mutation",
+      "risk": "external",
+      "data": "personal",
+      "summary": "Brings the event's classes, clubs and entries up to date from Eventor",
+      "input": "6feeca8ed897b44a"
+    },
+    "eventor.syncClubs": {
+      "type": "mutation",
+      "risk": "external",
+      "summary": "Fetches Eventor's list of clubs, with their addresses, into the instance",
+      "input": "6a296c0436073d17"
+    },
+    "eventor.syncRunnerDb": {
+      "type": "mutation",
+      "risk": "external",
+      "summary": "Fetches Eventor's whole register of runners and clubs into the instance",
+      "input": "f8148d24933a1397"
+    },
+    "eventor.syncStatus": {
+      "type": "query",
+      "risk": "read",
+      "summary": "Whether the event is linked to an Eventor event, and when it was last brought up to date",
+      "input": null
+    },
+    "eventor.validateKey": {
+      "hidden": "Takes a credential, which is typed in Settings and never goes through Claude."
+    },
     "events.ackShipped": {
       "hidden": "Node-to-node journal shipping, authenticated by the node secret."
     },
@@ -789,6 +916,15 @@
     },
     "events.unshipped": {
       "hidden": "Node-to-node journal shipping, authenticated by the node secret."
+    },
+    "external.classes": {
+      "hidden": "Overlaps class.list; it serves start screens."
+    },
+    "external.event": {
+      "hidden": "Overlaps event.dashboard; it serves start screens."
+    },
+    "external.startList": {
+      "hidden": "Overlaps lists.startList; it serves start screens."
     },
     "graphics.delete": {
       "type": "mutation",
@@ -915,6 +1051,42 @@
       "summary": "The start list, by start time: runners with class, club, SI card and start number",
       "input": "97c0bdf0d603d916"
     },
+    "liveresults.disable": {
+      "type": "mutation",
+      "risk": "external",
+      "summary": "Switches live results off; what was sent stays on LiveResults",
+      "input": null
+    },
+    "liveresults.enable": {
+      "type": "mutation",
+      "risk": "external",
+      "summary": "Switches live results on: from now on names, times and results go to LiveResults",
+      "input": null
+    },
+    "liveresults.getConfig": {
+      "type": "query",
+      "risk": "read",
+      "summary": "How the event's live results are set up, and whether they are on",
+      "input": null
+    },
+    "liveresults.getStatus": {
+      "type": "query",
+      "risk": "read",
+      "summary": "How the sending of live results goes: the last time, how many times, the last error",
+      "input": null
+    },
+    "liveresults.pushNow": {
+      "type": "mutation",
+      "risk": "external",
+      "summary": "Sends the results to LiveResults once, now",
+      "input": null
+    },
+    "liveresults.saveConfig": {
+      "type": "mutation",
+      "risk": "write",
+      "summary": "Changes how live results are sent: how often, for which country, whether listed publicly",
+      "input": "b0a589eea1fa4118"
+    },
     "mapImport.exportCrt": {
       "hidden": "Decides access by map document or kiosk key, not by the caller's event role."
     },
@@ -932,6 +1104,63 @@
     },
     "mapPatch.setEnabled": {
       "hidden": "Answers with the event's map patch, which is vector map data."
+    },
+    "onlineInput.addMapping": {
+      "type": "mutation",
+      "risk": "write",
+      "summary": "Says that a radio's code means start, finish or check",
+      "input": "f829b933f64289a7"
+    },
+    "onlineInput.clearLastId": {
+      "type": "mutation",
+      "risk": "write",
+      "summary": "Makes the next fetch ask for all radio punches again, from the first",
+      "input": null
+    },
+    "onlineInput.disable": {
+      "type": "mutation",
+      "risk": "write",
+      "summary": "Switches the fetching of radio punches off; punches taken in stay",
+      "input": null
+    },
+    "onlineInput.enable": {
+      "type": "mutation",
+      "risk": "external",
+      "summary": "Switches the fetching of radio punches on",
+      "input": null
+    },
+    "onlineInput.getConfig": {
+      "type": "query",
+      "risk": "read",
+      "summary": "Where punches from radio controls are fetched, and which codes mean start, finish or check",
+      "input": null
+    },
+    "onlineInput.getStatus": {
+      "type": "query",
+      "risk": "read",
+      "summary": "How the fetching of radio punches goes: the last time, how many punches, the last error",
+      "input": null
+    },
+    "onlineInput.pollNow": {
+      "type": "mutation",
+      "risk": "external",
+      "summary": "Fetches radio punches once, now",
+      "input": null
+    },
+    "onlineInput.removeMapping": {
+      "type": "mutation",
+      "risk": "write",
+      "summary": "Lets a radio's code be an ordinary control again",
+      "input": "a1bd3803d3be2d8b"
+    },
+    "onlineInput.saveConfig": {
+      "type": "mutation",
+      "risk": "external",
+      "summary": "Changes the address that radio punches are fetched from, the unit and how often",
+      "input": "7a24c3f6ef364ec1"
+    },
+    "onlineInput.setConfig": {
+      "hidden": "Overlaps onlineInput.saveConfig, enable and disable."
     },
     "pageObject.create": {
       "type": "mutation",
@@ -1023,6 +1252,42 @@
     },
     "race.serverTime": {
       "hidden": "The clock that stations tick from; the answer is old before a client reads it."
+    },
+    "registrationTrends.entryHistory": {
+      "type": "query",
+      "risk": "read",
+      "summary": "Every stored entry to one Eventor event: when it was made and for which class",
+      "input": "27f7f506aeb5dc75"
+    },
+    "registrationTrends.fetchComparison": {
+      "type": "mutation",
+      "risk": "read",
+      "summary": "When the entries to other Eventor events were made, to compare with the event's own",
+      "input": "fb86e0a87d3a367a"
+    },
+    "registrationTrends.findComparableEvents": {
+      "type": "query",
+      "risk": "read",
+      "summary": "Lists Eventor events to compare the entries with, by date and kind, among those fetched before",
+      "input": "aff2287b96617d0c"
+    },
+    "registrationTrends.listCachedEvents": {
+      "type": "query",
+      "risk": "read",
+      "summary": "Lists every Eventor event whose entries were fetched before",
+      "input": null
+    },
+    "registrationTrends.lookupEventorEvent": {
+      "type": "mutation",
+      "risk": "read",
+      "summary": "Finds another Eventor event by its number or address, among those fetched before",
+      "input": "d40559ed4a38c388"
+    },
+    "registrationTrends.ownTimeline": {
+      "type": "query",
+      "risk": "read",
+      "summary": "When the event's entries were made, one time per entry with its class",
+      "input": null
     },
     "restorePoint.create": {
       "type": "mutation",
