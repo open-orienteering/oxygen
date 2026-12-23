@@ -33,7 +33,14 @@ export const usersRouter = router({
       : null,
   })),
 
-  list: adminProcedure.query(async () => {
+  list: adminProcedure
+    .meta({
+      mcp: {
+        summary: "Lists Oxygen's users: address, name, whether admin or active, when last seen, their groups",
+        risk: "admin",
+        data: "personal",
+      },
+    }).query(async () => {
     const rows = await prisma().user.findMany({
       orderBy: { email: "asc" },
       select: {
@@ -57,11 +64,20 @@ export const usersRouter = router({
   }),
 
   invite: adminProcedure
+    .meta({
+      mcp: {
+        summary: "Lets somebody into Oxygen, by the address they sign in with",
+        description: "No message goes out: tell them yourself. An instance admin manages every event and all settings. permission.grant gives a role in one event.",
+        risk: "admin",
+        data: "personal",
+        preview: { op: "users.list", fields: ["id", "email", "displayName", "isAdmin", "active"] },
+      },
+    })
     .input(
       z.object({
-        email: z.string().email(),
-        displayName: z.string().optional(),
-        isAdmin: z.boolean().optional(),
+        email: z.string().email().describe("The address they sign in with"),
+        displayName: z.string().describe("Their name; made of the address when left out").optional(),
+        isAdmin: z.boolean().describe("Instance admin").optional(),
       }),
     )
     .mutation(async ({ input }) => {
@@ -90,14 +106,23 @@ export const usersRouter = router({
     }),
 
   update: adminProcedure
+    .meta({
+      mcp: {
+        summary: "Renames a user, makes them admin or not, or shuts them out",
+        description: "Nobody can take these from themselves.",
+        risk: "admin",
+        data: "personal",
+        preview: { op: "users.list", fields: ["id", "email", "displayName", "isAdmin", "active"] },
+      },
+    })
     .input(
       z.object({
-        id: z.string().uuid(),
+        id: z.string().uuid().describe("The user, by id in users.list"),
         // Trimmed and non-empty: a blank rename would leave the Users
         // table with an unidentifiable row.
-        displayName: z.string().trim().min(1).max(200).optional(),
-        isAdmin: z.boolean().optional(),
-        active: z.boolean().optional(),
+        displayName: z.string().trim().min(1).max(200).describe("Their new name").optional(),
+        isAdmin: z.boolean().describe("Instance admin").optional(),
+        active: z.boolean().describe("false shuts them out; their roles stay for when they are let in again").optional(),
       }),
     )
     .mutation(async ({ ctx, input }) => {

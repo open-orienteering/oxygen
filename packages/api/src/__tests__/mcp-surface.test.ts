@@ -3,19 +3,12 @@
  * AGENTS.md §8): every tRPC procedure declares `meta.mcp`, described or hidden
  * with a reason. A new procedure without it fails here.
  */
-import { createHash } from "node:crypto";
 import { readdirSync, readFileSync } from "node:fs";
 import { beforeAll, describe, expect, it } from "vitest";
-import { BEFORE_THE_RULE } from "../mcp/frozen.js";
 import type { Registry } from "../mcp/registry.js";
 import { serializeSurface, surfaceOf } from "../mcp/surface.js";
 
 process.env.DATABASE_URL = "postgresql://nobody:nobody@127.0.0.1:1/none";
-
-/** The list of the procedures from before the rule never changes, and so neither does this. */
-const BEFORE_THE_RULE_DIGEST = "5eeba301e4225a72";
-/** How many of them still declare nothing. It only goes down, with the commit that describes one. */
-const UNDESCRIBED_LEFT = 74;
 
 describe("MCP surface", () => {
   let registry: Registry;
@@ -23,16 +16,8 @@ describe("MCP surface", () => {
     registry = (await import("../mcp/app.js")).appRegistry();
   });
 
-  it("every procedure declares meta.mcp, unless it is from before the rule", () => {
-    const old = new Set(BEFORE_THE_RULE);
-    const undeclared = registry.undescribed.filter((path) => !old.has(path));
-    expect(undeclared, "give each of these .meta({ mcp: … }), see docs/system/mcp.md §1").toEqual([]);
-  });
-
-  it("the list from before the rule is as it was, and what is left of it only shrinks", () => {
-    const digest = createHash("sha256").update(BEFORE_THE_RULE.join("\n")).digest("hex").slice(0, 16);
-    expect(digest, "mcp/frozen.ts is never edited").toBe(BEFORE_THE_RULE_DIGEST);
-    expect(registry.undescribed.length, "lower UNDESCRIBED_LEFT, never raise it").toBe(UNDESCRIBED_LEFT);
+  it("every procedure declares meta.mcp", () => {
+    expect(registry.undescribed, "give each of these .meta({ mcp: … }), see docs/system/mcp.md §1").toEqual([]);
   });
 
   it("every declaration follows the rule", () => {

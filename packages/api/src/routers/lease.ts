@@ -158,7 +158,14 @@ async function assertCheckoutMayReplace(
 
 export const leaseRouter = router({
   /** Lease + shipping state for the shell badge and the EventPage panel. */
-  status: viewProcedure.query(async ({ ctx }) => {
+  status: viewProcedure
+    .meta({
+      mcp: {
+        summary: "Whether the event is checked out to a venue's box, to which one and since when",
+        description: "While it is, results are taken there, and most race edits here are refused.",
+        risk: "read",
+      },
+    }).query(async ({ ctx }) => {
     const lease = await getActiveLease(ctx.db, ctx.event.id);
     const peerUrl = syncPeerUrl();
     const shipping = peerUrl
@@ -267,6 +274,7 @@ export const leaseRouter = router({
    * `PATCH_STALE` does, so the web can offer the matching confirmation.
    */
   checkout: authedProcedure
+    .meta({ mcp: { hidden: "Done on the venue's own box, where MCP is off." } })
     .input(
       z.object({
         nameId: z.string().min(1),
@@ -423,7 +431,8 @@ export const leaseRouter = router({
    * peer that already lets go (a takeover, or a lost reply) does not strand
    * the box.
    */
-  checkin: manageProcedure.mutation(async ({ ctx }) => {
+  checkin: manageProcedure
+    .meta({ mcp: { hidden: "Done on the venue's own box, where MCP is off." } }).mutation(async ({ ctx }) => {
     const { peerUrl, secret } = requirePeer();
     const lease = await getActiveLease(ctx.db, ctx.event.id);
     if (!lease) {
@@ -526,7 +535,15 @@ export const leaseRouter = router({
    * entries drain later through `events.push` (loud, logged).
    */
   forceTakeover: manageProcedure
-    .input(z.object({ confirm: z.literal(true) }))
+    .meta({
+      mcp: {
+        summary: "Takes a checked-out event back without the venue's box, for when that has died",
+        description: "What the box has not sent yet is missing until it comes to life again. If the box is only out of reach and still in use, two copies of the race go apart: check the event in on the box in that case.",
+        risk: "destructive",
+        preview: { op: "lease.status" },
+      },
+    })
+    .input(z.object({ confirm: z.literal(true).describe("true, to say that it is meant") }))
     .mutation(async ({ ctx }) => {
       const lease = await getActiveLease(ctx.db, ctx.event.id);
       if (!lease) {

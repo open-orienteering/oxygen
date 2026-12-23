@@ -11,6 +11,7 @@ import { callTool, connectMcp } from "../helpers/mcp-client.js";
 import { createTestEvent, disconnect, type TestEventContext } from "../helpers/test-db.js";
 
 const suffix = randomBytes(4).toString("hex");
+const hash = randomBytes(32).toString("hex");
 const devEmail = `mcp-dev-${suffix}@mcp-test.example`;
 
 let ctx: TestEventContext;
@@ -46,7 +47,9 @@ afterEach(async () => {
 afterAll(async () => {
   await ctx.db.user.deleteMany({ where: { email: { endsWith: "@mcp-test.example" } } });
   await ctx.db.eventorEventMeta.deleteMany({ where: { eventorEventId: 99_420 } });
+  await ctx.db.clubMap.deleteMany({ where: { name: `Forest ${suffix}` } });
   await ctx.cleanup();
+  await ctx.db.mapSource.deleteMany({ where: { fileHash: hash } });
   await disconnect();
 });
 
@@ -168,7 +171,13 @@ describe("oxygen_read", () => {
 
     const meta = await ctx.db.eventorEventMeta.create({ data: { eventorEventId: 99_420, name: "Another", startDate: new Date("2026-05-01"), fetchedAt: new Date() } });
 
+    const source = await ctx.db.mapSource.create({ data: { fileHash: hash, kind: "ocad", bytes: new Uint8Array([0xad, 0x0c]), sizeBytes: 2, fileName: "map.ocd", uploadedBy: setter.id } });
+    const job = await ctx.db.mapImportJob.create({ data: { eventId: ctx.eventId, sourceHash: source.fileHash, state: "failed", startedBy: setter.id } });
+    const club = await ctx.db.clubMap.create({ data: { name: `Forest ${suffix}`, createdBy: setter.id } });
+
     const inputs: Record<string, unknown> = {
+      "clubMap.usage": { id: club.id },
+      "event.deletePreview": { nameId: ctx.event.nameId },
       "course.detail": { id: course.id },
       "course.variantList": { courseId: course.id },
       "course.checks": { courseId: course.id },
@@ -186,6 +195,7 @@ describe("oxygen_read", () => {
       "class.deletePreview": { id: runner.class!.seq },
       "club.searchDirectory": { query: "OK" },
       "eventor.keyStatus": {},
+      "mapImport.status": { jobId: job.id },
       "registrationTrends.lookupEventorEvent": { eventIdOrUrl: String(meta.eventorEventId) },
       "registrationTrends.fetchComparison": { eventIds: [meta.eventorEventId] },
       "registrationTrends.entryHistory": { eventorEventId: meta.eventorEventId },

@@ -6,14 +6,13 @@
 import { randomUUID } from "node:crypto";
 import type { FastifyInstance, FastifyReply, FastifyRequest } from "fastify";
 import { prisma } from "../db.js";
-import { fillSlot, slotOf, type StoredFile } from "./file-store.js";
+import { fillSlot, slotOf, type Slot, type StoredFile } from "./file-store.js";
 import { isToken, MAX_FILE_BYTES, PURPOSES, UPLOAD_PATH } from "./files.js";
 import { logCall } from "./log.js";
 import { fromUserAgent } from "./server.js";
 import { originRefusal } from "./transport.js";
 
 type Put = { Params: { token: string } };
-type Slot = NonNullable<Awaited<ReturnType<typeof slotOf>>>;
 
 const NO_PLACE = { error: "There is no place for a file here, or its ten minutes are over. Ask oxygen_file for a new one." };
 const TAKEN = { error: "A file was sent here already. Ask oxygen_file for a new address." };

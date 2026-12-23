@@ -57,6 +57,7 @@ export const mapPatchRouter = router({
    * next version's layer; they leave the event's patch when the import finishes. `courses.edit` and signed in (answer 9).
    */
   promote: coursesEditProcedure
+    .meta(PATCH_DATA)
     .input(z.object({ label: z.string().trim().min(1).max(PROMOTE_LABEL_MAX) }))
     .mutation(({ ctx, input }): Promise<PromoteResult> => {
       if (ctx.authEnabled && !ctx.user && !ctx.nodeForward) throw new TRPCError({ code: "UNAUTHORIZED", message: "Sign in to save corrections to the club map" });
@@ -64,7 +65,14 @@ export const mapPatchRouter = router({
     }),
 
   /** The event's newest promote job (§5 answer 4: Map mode is read-only while it is queued or running), or null. */
-  promoteStatus: coursesViewProcedure.query(({ ctx }): Promise<PromoteJobView | null> => promoteStatus(ctx.db, ctx.event.id)),
+  promoteStatus: coursesViewProcedure
+    .meta({
+      mcp: {
+        summary: "How far the saving of the event's map corrections to the club's map is",
+        description: "null when none was started. The corrections themselves are made and saved in the app.",
+        risk: "read",
+      },
+    }).query(({ ctx }): Promise<PromoteJobView | null> => promoteStatus(ctx.db, ctx.event.id)),
 
   /** The toggle (§1.4): false = every consumer draws the pinned document. */
   setEnabled: coursesEditProcedure

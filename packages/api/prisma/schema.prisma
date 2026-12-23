@@ -1912,7 +1912,7 @@ model McpUpload {
   userId     String?   @map("user_id") @db.Uuid
   /// The connection, once connections are rows (row Q6b).
   grantId    String?   @map("grant_id") @db.Uuid
-  /// 'graphic' or 'courses'.
+  /// 'graphic', 'courses' or 'map'.
   purpose    String
   name       String    @default("")
   createdAt  DateTime  @default(now()) @map("created_at") @db.Timestamptz(6)
@@ -1920,10 +1920,11 @@ model McpUpload {
   expiresAt  DateTime  @map("expires_at") @db.Timestamptz(6)
   uploadedAt DateTime? @map("uploaded_at") @db.Timestamptz(6)
   usedAt     DateTime? @map("used_at") @db.Timestamptz(6)
-  /// 'png', 'svg', 'xml' or 'ocd', by content.
+  /// 'png', 'svg', 'xml', 'ocd' or 'omap', by content.
   type       String?
   sizeBytes  Int?      @map("size_bytes")
   sha256     String?
+  /// Null for a map file: that one goes to `map_sources`, under `sha256`.
   bytes      Bytes?
 
   event Event @relation(fields: [eventId], references: [id], onDelete: Cascade)

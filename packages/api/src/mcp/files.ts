@@ -4,6 +4,7 @@
  */
 import { createHash, randomBytes } from "node:crypto";
 import { MAX_GRAPHIC_UPLOAD_BYTES } from "../course-maps/graphics.js";
+import { MAX_UPLOAD_BYTES, sniffMapKind } from "../map-store/uploads.js";
 import type { FileField, FileType, McpDescribed } from "./meta.js";
 import { isObject } from "./refs.js";
 
@@ -13,6 +14,7 @@ export const UPLOAD_PATH = "/api/mcp/files/up";
 export const PURPOSES = {
   graphic: { takes: ["svg", "png"], maxBytes: MAX_GRAPHIC_UPLOAD_BYTES },
   courses: { takes: ["xml", "ocd"], maxBytes: 30 * 1024 * 1024 },
+  map: { takes: ["ocd", "omap"], maxBytes: MAX_UPLOAD_BYTES },
 } as const satisfies Record<string, { takes: readonly FileType[]; maxBytes: number }>;
 
 export type FilePurpose = keyof typeof PURPOSES;
@@ -30,6 +32,7 @@ export function sniffFile(bytes: Uint8Array): FileType | null {
   const file = Buffer.from(bytes.buffer, bytes.byteOffset, bytes.byteLength);
   if (file.subarray(0, PNG_MAGIC.length).equals(PNG_MAGIC)) return "png";
   if (file.subarray(0, OCD_MAGIC.length).equals(OCD_MAGIC)) return "ocd";
+  if (sniffMapKind(file) === "omap") return "omap";
   const root = rootElement(textOf(file.subarray(0, HEAD_BYTES)));
   if (root === "svg") return "svg";
   return root === "CourseData" || root === "course-scribe-event" ? "xml" : null;
@@ -99,10 +102,13 @@ export function filesIn(input: unknown, fields: McpDescribed["files"] = {}): Fil
   return uses;
 }
 
+/** Has the form of the content, for a check that reads no file. */
+const standIn = ({ takes }: FileUse) => (takes?.as === "mapSource" ? "0".repeat(64) : "-");
+
 /** The input with its files put in, or with a stand-in for each while only its form is checked. */
-export function withFiles(input: unknown, uses: readonly FileUse[], contentOf: (use: FileUse) => string = () => "-"): unknown {
+export function withFiles(input: unknown, uses: readonly FileUse[], contentOf: (use: FileUse) => string = standIn): unknown {
   if (uses.length === 0) return input;
   return { ...(input as Record<string, unknown>), ...Object.fromEntries(uses.map((use) => [use.field, contentOf(use)])) };
 }
 
-export const encoded = (bytes: Uint8Array, as: FileField["as"]) => (as === "text" ? textOf(bytes) : Buffer.from(bytes).toString("base64"));
+export const encoded = (bytes: Uint8Array, as: "base64" | "text") => (as === "text" ? textOf(bytes) : Buffer.from(bytes).toString("base64"));

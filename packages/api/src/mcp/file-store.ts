@@ -6,6 +6,7 @@
  */
 import { createHash } from "node:crypto";
 import type { PrismaClient } from "../db.js";
+import { storeMapSource } from "../map-store/source-possession.js";
 import type { Context } from "../trpc.js";
 import type { ToolError } from "./errors.js";
 import { encoded, filesIn, hashOfToken, mintToken, PURPOSES, sniffFile, withFiles, type FilePurpose, type FileUse } from "./files.js";
@@ -16,6 +17,8 @@ export const SLOT_MS = 10 * 60_000;
 export const FILE_MS = 60 * 60_000;
 /** Slots and files of one event at a time. */
 export const MAX_LIVE = 100;
+/** A course file of 30 MB goes in by one statement. */
+const STORE_TX = { timeout: 60_000, maxWait: 10_000 } as const;
 
 /** A refusal in place of an answer. */
 export class FileError extends Error {
@@ -59,23 +62,40 @@ export async function openSlots(db: PrismaClient, owner: Owner, purpose: FilePur
 export async function slotOf(db: PrismaClient, token: string, now = new Date()) {
   const slot = await db.mcpUpload.findUnique({
     where: { tokenHash: hashOfToken(token) },
-    select: { id: true, purpose: true, userId: true, expiresAt: true, uploadedAt: true, event: { select: { nameId: true } } },
+    select: { id: true, purpose: true, name: true, eventId: true, userId: true, expiresAt: true, uploadedAt: true, event: { select: { nameId: true } } },
   });
   return slot && slot.expiresAt > now ? { ...slot, purpose: slot.purpose as FilePurpose } : null;
 }
 
+export type Slot = NonNullable<Awaited<ReturnType<typeof slotOf>>>;
+
 export type StoredFile = { file: string; type: FileType; bytes: number; sha256: string };
 
-/** Puts the bytes in a slot; the reason when they are not what it takes, "taken" when another `PUT` came first. */
-export async function fillSlot(db: PrismaClient, slot: { id: string; purpose: FilePurpose }, bytes: Uint8Array, now = new Date()): Promise<StoredFile | "wrong" | "taken"> {
+/**
+ * Puts the bytes in a slot, or a map file where the web app's upload puts one (docs/map-storage.md §5), as an
+ * upload of whoever opened the slot; the reason when they are not what it takes, "taken"
+ * when another `PUT` came first.
+ */
+export async function fillSlot(db: PrismaClient, slot: Pick<Slot, "id" | "purpose" | "name" | "eventId" | "userId">, bytes: Uint8Array, now = new Date()): Promise<StoredFile | "wrong" | "taken"> {
   const type = sniffFile(bytes);
   if (!type || !(PURPOSES[slot.purpose].takes as readonly FileType[]).includes(type)) return "wrong";
   const sha256 = createHash("sha256").update(bytes).digest("hex");
-  const { count } = await db.mcpUpload.updateMany({
-    where: { id: slot.id, uploadedAt: null, expiresAt: { gt: now } },
-    data: { uploadedAt: now, expiresAt: new Date(now.getTime() + FILE_MS), type, sizeBytes: bytes.byteLength, sha256, bytes: Uint8Array.from(bytes) },
-  });
-  return count === 1 ? { file: slot.id, type, bytes: bytes.byteLength, sha256 } : "taken";
+  const kind = slot.purpose === "map" ? (type === "ocd" ? "ocad" : "omap") : null;
+  if (kind) await storeMapSource(db, { fileHash: sha256, kind, bytes, fileName: slot.name, uploadedBy: slot.userId });
+  const filled = await db.$transaction(async (tx) => {
+    const { count } = await tx.mcpUpload.updateMany({
+      where: { id: slot.id, uploadedAt: null, expiresAt: { gt: now } },
+      data: { uploadedAt: now, expiresAt: new Date(now.getTime() + FILE_MS), type, sizeBytes: bytes.byteLength, sha256, bytes: kind ? null : Uint8Array.from(bytes) },
+    });
+    if (count === 1 && kind) {
+      const { byteLength } = bytes;
+      await tx.mapUpload.create({
+        data: { eventId: slot.eventId, fileName: slot.name, kind, declaredBytes: byteLength, chunkBytes: byteLength, uploadedBy: slot.userId, finalisedHash: sha256 },
+      });
+    }
+    return count === 1;
+  }, STORE_TX);
+  return filled ? { file: slot.id, type, bytes: bytes.byteLength, sha256 } : "taken";
 }
 
 const UUID = /^[0-9a-f]{8}(-[0-9a-f]{4}){3}-[0-9a-f]{12}$/i;
@@ -117,9 +137,11 @@ export async function loadFiles(db: PrismaClient, ctx: Context, op: Operation, i
   const contents = new Map<FileUse, string>();
   for (const use of uses) {
     const id = await usable(db, ctx, op, use, now);
-    const row = await db.mcpUpload.findUnique({ where: { id }, select: { bytes: true } });
-    if (!row?.bytes) throw refused("FILE_USED", `The file ${id} has been used by an edit. Upload it again for another.`);
-    contents.set(use, encoded(row.bytes, use.takes!.as));
+    const { as } = use.takes!;
+    const row = await db.mcpUpload.findUnique({ where: { id }, select: { bytes: as !== "mapSource", sha256: true } });
+    const content = as === "mapSource" ? row?.sha256 : row?.bytes && encoded(row.bytes, as);
+    if (!content) throw refused("FILE_USED", `The file ${id} has been used by an edit. Upload it again for another.`);
+    contents.set(use, content);
   }
   return withFiles(input, uses, (use) => contents.get(use)!);
 }

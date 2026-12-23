@@ -114,3 +114,11 @@ Part of the decision log; the index and the rules for adding rows are in [../REA
 | 2026-12-23 | Q10c: `dryRun` in `meta.mcp` | An operation that can say itself what it would do is its own preview; a call that asks only for that needs no code | The plan had it as each router's own matter. Without it a sync would have been confirmed twice, the first time for nothing |
 | 2026-12-23 | Q10c: switching live results off is `external`, switching the fetching of radio punches off is an ordinary edit | Taken for the user's review: the first changes what the public sees, the second only stops the server from asking | |
 | 2026-12-23 | Q10c: Eventor's key can be removed over MCP but not set | A credential never goes through a model | As decided for all credentials (plan) |
+| 2026-12-23 | Q10d: a map file goes to the map store at the `PUT`, and the call gets its hash | One way in for map files, with the rule about who may use one | Not a second copy in `mcp_uploads` |
+| 2026-12-23 | Q10d: new read `clubMap.usage` is what a change of a club map is asked about by | `clubMap.list` names who uploaded each map. As the preview it would have made renaming a map personal | The plan named `clubMap.list` |
+| 2026-12-23 | Q10d: `mapPatch.promote` hidden as map data, the symbol review hidden as the app's | The first answers with the corrections; the second needs eyes on the map | As planned |
+| 2026-12-23 | Q10d: `mapTrack.update` and `split` take an optional `baseVersion` | An edit over MCP names the version it was made from | The web app sends none, and the last writer wins there as before |
+| 2026-12-23 | Q10e: new reads `event.deletePreview` and `event.deleted` | What a deletion and an erasing are asked about by | As planned |
+| 2026-12-23 | Q10e: giving and taking a role is confirmed, and `permission.grantSelfCourseSetter` is hidden | Taken for the user's review: the first changes who sees the courses, the second would lift the embargo for the model itself | |
+| 2026-12-23 | Q10e: the settings of on-site registration are confirmed | They hold the number people pay to | The plan had them as ordinary |
+| 2026-12-23 | Q10e: `oxygen_find` puts reads first where two operations match alike | With 263 operations, "maps" found the edits of the library before the map | |

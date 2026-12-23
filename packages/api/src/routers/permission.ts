@@ -7,7 +7,13 @@ import { SYSTEM_GROUP_IDS, type Capability } from "@oxygen/shared";
 
 export const permissionRouter = router({
   /** Capability roles (system permission groups). UI label: "Role". */
-  groups: authedProcedure.query(async () => {
+  groups: authedProcedure
+    .meta({
+      mcp: {
+        summary: "The roles that can be given in an event, with what each may do",
+        risk: "read",
+      },
+    }).query(async () => {
     const rows = await prisma().permissionGroup.findMany({
       orderBy: { name: "asc" },
     });
@@ -25,7 +31,15 @@ export const permissionRouter = router({
   // only. Reads are open to any authed user (the grant form needs the
   // list, and the library page shows it).
 
-  clubGroups: authedProcedure.query(async () => {
+  clubGroups: authedProcedure
+    .meta({
+      mcp: {
+        summary: "The club's groups of users, with their members",
+        description: "A group is given a role in an event as one, with permission.grant.",
+        risk: "read",
+        data: "personal",
+      },
+    }).query(async () => {
     const rows = await prisma().clubUserGroup.findMany({
       orderBy: { name: "asc" },
       include: {
@@ -47,7 +61,10 @@ export const permissionRouter = router({
   }),
 
   createClubGroup: adminProcedure
-    .input(z.object({ name: z.string().trim().min(1).max(100) }))
+    .meta({
+      mcp: { summary: "Makes a new, empty group of users", risk: "admin" },
+    })
+    .input(z.object({ name: z.string().trim().min(1).max(100).describe("Its name; no two are the same") }))
     .mutation(async ({ input }) => {
       const existing = await prisma().clubUserGroup.findUnique({
         where: { name: input.name },
@@ -65,7 +82,10 @@ export const permissionRouter = router({
     }),
 
   renameClubGroup: adminProcedure
-    .input(z.object({ id: z.string().uuid(), name: z.string().trim().min(1).max(100) }))
+    .meta({
+      mcp: { summary: "Renames a group of users", risk: "admin" },
+    })
+    .input(z.object({ id: z.string().uuid().describe("The group, by id in permission.clubGroups"), name: z.string().trim().min(1).max(100).describe("Its new name") }))
     .mutation(async ({ input }) => {
       try {
         await prisma().clubUserGroup.update({
@@ -79,7 +99,16 @@ export const permissionRouter = router({
     }),
 
   deleteClubGroup: adminProcedure
-    .input(z.object({ id: z.string().uuid() }))
+    .meta({
+      mcp: {
+        summary: "Deletes a group of users, and with it every role the group has in any event",
+        description: "The users stay.",
+        risk: "admin",
+        data: "personal",
+        preview: { op: "permission.clubGroups", fields: ["id", "name", "members"] },
+      },
+    })
+    .input(z.object({ id: z.string().uuid().describe("The group, by id in permission.clubGroups") }))
     .mutation(async ({ input }) => {
       // Grants referencing the group cascade away with it.
       const deleted = await prisma().clubUserGroup.deleteMany({
@@ -92,7 +121,15 @@ export const permissionRouter = router({
     }),
 
   addClubGroupMember: adminProcedure
-    .input(z.object({ groupId: z.string().uuid(), userEmail: z.string().email() }))
+    .meta({
+      mcp: {
+        summary: "Puts a user in a group, which gives them the group's role in every event it has one in",
+        risk: "admin",
+        data: "personal",
+        preview: { op: "permission.clubGroups", fields: ["id", "name", "members"] },
+      },
+    })
+    .input(z.object({ groupId: z.string().uuid().describe("The group, by id in permission.clubGroups"), userEmail: z.string().email().describe("The user's address, as in users.list") }))
     .mutation(async ({ input }) => {
       const email = input.userEmail.trim().toLowerCase();
       const user = await prisma().user.findUnique({ where: { email } });
@@ -117,7 +154,15 @@ export const permissionRouter = router({
     }),
 
   removeClubGroupMember: adminProcedure
-    .input(z.object({ groupId: z.string().uuid(), userId: z.string().uuid() }))
+    .meta({
+      mcp: {
+        summary: "Takes a user out of a group, and so the roles they had through it",
+        risk: "admin",
+        data: "personal",
+        preview: { op: "permission.clubGroups", fields: ["id", "name", "members"] },
+      },
+    })
+    .input(z.object({ groupId: z.string().uuid().describe("The group, by id in permission.clubGroups"), userId: z.string().uuid().describe("The member, by userId there") }))
     .mutation(async ({ input }) => {
       await prisma().clubUserGroupMember.deleteMany({
         where: { groupId: input.groupId, userId: input.userId },
@@ -127,7 +172,14 @@ export const permissionRouter = router({
 
   // ─── Per-event grants ─────────────────────────────────────────────
 
-  listGrants: manageProcedure.query(async ({ ctx }) => {
+  listGrants: manageProcedure
+    .meta({
+      mcp: {
+        summary: "Who has which role in the event, users and groups",
+        risk: "read",
+        data: "personal",
+      },
+    }).query(async ({ ctx }) => {
     const rows = await ctx.db.eventPermission.findMany({
       where: { eventId: ctx.event.id },
       include: {
@@ -155,12 +207,21 @@ export const permissionRouter = router({
   }),
 
   grant: manageProcedure
+    .meta({
+      mcp: {
+        summary: "Gives a user or a group a role in the event",
+        description: "The roles are in permission.groups. Course setter and Event admin see the courses before they are released. The user must have been invited to Oxygen (users.invite).",
+        risk: "destructive",
+        data: "personal",
+        preview: { op: "permission.listGrants" },
+      },
+    })
     .input(
       z
         .object({
-          groupId: z.string().uuid(),
-          userEmail: z.string().email().optional(),
-          clubGroupId: z.string().uuid().optional(),
+          groupId: z.string().uuid().describe("The role, by id in permission.groups"),
+          userEmail: z.string().email().describe("The user's address; or say clubGroupId").optional(),
+          clubGroupId: z.string().uuid().describe("The group of users, by id in permission.clubGroups; or say userEmail").optional(),
         })
         .refine((v) => (v.userEmail === undefined) !== (v.clubGroupId === undefined), {
           message: "Provide exactly one of userEmail / clubGroupId",
@@ -219,7 +280,15 @@ export const permissionRouter = router({
     }),
 
   revoke: manageProcedure
-    .input(z.object({ grantId: z.string().uuid() }))
+    .meta({
+      mcp: {
+        summary: "Takes a role in the event away from a user or a group",
+        risk: "destructive",
+        data: "personal",
+        preview: { op: "permission.listGrants" },
+      },
+    })
+    .input(z.object({ grantId: z.string().uuid().describe("What to take away, by id in permission.listGrants") }))
     .mutation(async ({ ctx, input }) => {
       const deleted = await ctx.db.eventPermission.deleteMany({
         where: { id: input.grantId, eventId: ctx.event.id },
@@ -260,7 +329,8 @@ export const permissionRouter = router({
    * that opens the courses before release (an instance admin has
    * `event.manage` but no course access until then). Recorded like any grant.
    */
-  grantSelfCourseSetter: manageProcedure.mutation(async ({ ctx }) => {
+  grantSelfCourseSetter: manageProcedure
+    .meta({ mcp: { hidden: "Opens unreleased courses to whoever asks, which a person does in the app." } }).mutation(async ({ ctx }) => {
     if (!ctx.user) {
       throw new TRPCError({ code: "BAD_REQUEST", message: "Sign in to grant yourself a role" });
     }

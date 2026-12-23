@@ -1,6 +1,6 @@
 /**
  * The MCP surface as a file in the repository: a change to what Claude can
- * reach shows up in the diff of the pull request (docs/system/mcp.md §1.7).
+ * reach shows up in the diff of the pull request (docs/system/mcp.md §1.6).
  */
 import type { McpDataClass, McpRisk, ProcedureType } from "./meta.js";
 import type { Registry } from "./registry.js";

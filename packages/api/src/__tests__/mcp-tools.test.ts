@@ -67,7 +67,7 @@ describe("scopes", () => {
     ["oxygen_file", { event: "x", link: { file: "maps.pdf" } }, "read", "SCOPE"],
     ["oxygen_file", { event: "x", link: { file: "render.png", sheet: 1 } }, "read", "SCOPE"],
     ["oxygen_file", { event: "x", link: { file: "render.png", sheet: 1 } }, "render", "SCOPE"],
-    ["oxygen_write", { calls: [{ op: "course.applyUploadedMap" }] }, "none", "NOT_OFFERED"],
+    ["oxygen_write", { calls: [{ op: "course.downloadMap" }] }, "none", "NOT_OFFERED"],
     ["oxygen_danger", { calls: [{ op: "course.delete", input: { id: 1 } }] }, "danger", "SCOPE"],
   ])("%s with %j needs the scope %s", async (tool, input, scope, code) => {
     const before = ctx;

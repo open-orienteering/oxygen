@@ -12,7 +12,7 @@ export interface RoutePoint { x: number; y: number }
 
 /** A route's interior vertices, paper mm: the ends are the controls' own centres and follow them. */
 export const LEG_ROUTE_MAX_POINTS = 2000;
-export const legRoutePointsSchema = z.array(z.object({ x: z.number().finite(), y: z.number().finite() }).strict()).min(1).max(LEG_ROUTE_MAX_POINTS);
+export const legRoutePointsSchema = z.array(z.object({ x: z.number().finite().describe("To the east, in millimetres on the map's paper"), y: z.number().finite().describe("To the north, likewise") }).strict()).min(1).max(LEG_ROUTE_MAX_POINTS);
 
 /** The expected winner pace of a course, seconds per km: 2:00 to 30:00 (§7.8). */
 export const WINNER_PACE_MIN_S = 120;

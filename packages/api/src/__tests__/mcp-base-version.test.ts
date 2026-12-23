@@ -60,6 +60,8 @@ it("finds the version fields of the operations", async () => {
     "courseObject.update": ["baseVersion"],
     "layout.recalculateSheet": ["baseVersion"],
     "layout.loadTemplate": ["target.mapBaseVersion beside map"],
+    "mapTrack.split": ["baseVersion"],
+    "mapTrack.update": ["baseVersion"],
     "pageObject.moveBack": ["objects.[].baseVersion"],
     "pageObject.moveToPaper": ["objects.[].baseVersion"],
     "pageObject.remove": ["baseVersion"],

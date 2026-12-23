@@ -1,5 +1,5 @@
 /**
- * Writes the committed MCP surface (docs/system/mcp.md §1.7) from the router:
+ * Writes the committed MCP surface (docs/system/mcp.md §1.6) from the router:
  *
  *   pnpm mcp:surface
  *

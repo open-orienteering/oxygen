@@ -262,7 +262,6 @@ Oxygen's MCP server reads the tRPC router (`docs/system/mcp.md` §1), so a featu
 - Every input field of a described procedure has a `.describe()`: what it means, its unit, and where the value comes from. Describe a shared schema where it is defined.
 - New capability is a tRPC procedure, never an MCP-only tool, so the web app and Claude cannot drift apart.
 - A field that holds a file is named under `files` in the declaration (`docs/system/mcp.md` §6.7), so that an MCP client can send the file beside its call. A mutation that changes nothing says so in `readsOnly`.
-- `mcp/frozen.ts` lists the procedures from before the rule and is never edited. Describing one lowers `UNDESCRIBED_LEFT` in the test; nothing raises it.
 - Run `pnpm mcp:surface` and commit the snapshot: its diff is what the change opens to Claude.
 
 ### Web (`packages/web/`)

@@ -1658,7 +1658,15 @@ export const courseRouter = router({
    * its own row. The computed climbs of every event on the map are cleared and computed again.
    */
   setContourInterval: coursesEditProcedure
-    .input(z.object({ intervalM: z.number().nullable() }))
+    .meta({
+      mcp: {
+        summary: "Confirms the contour interval of the event's map, or clears it again",
+        description: "Climbs are counted from it, so those of every course on the map are worked out again. A map from the club's library keeps it there, and then it holds for every event that uses the map. course.mapMetadata says what is assumed and whose the confirmed one is.",
+        risk: "destructive",
+        preview: { op: "course.mapMetadata", fields: ["contourInterval"] },
+      },
+    })
+    .input(z.object({ intervalM: z.number().nullable().describe("In metres, above 0 and at most 100; null to go back to the assumed one") }))
     .mutation(async ({ ctx, input }) => {
       if (input.intervalM !== null && !validContourInterval(input.intervalM)) {
         throw new TRPCError({ code: "BAD_REQUEST", message: "The contour interval is above 0 and at most 100 m, with at most two decimals" });
@@ -1971,10 +1979,20 @@ export const courseRouter = router({
    * `map_sources` under `fileHash`; make it the event map.
    */
   applyUploadedMap: coursesEditProcedure
+    .meta({
+      mcp: {
+        summary: "Makes an uploaded map file the event's map, in place of the one it has",
+        description:
+          "Send the file with oxygen_file (purpose map) and name it as {\"$file\": id}. Controls and courses keep their place in the terrain and move on the paper when the new map is cut otherwise. No restore point brings the old map back. The import goes on after the answer: mapImport.latestForEvent says how far it is.",
+        risk: "destructive",
+        files: { fileHash: { takes: ["ocd", "omap"], as: "mapSource" } },
+        preview: { op: "course.mapFileInfo" },
+      },
+    })
     .input(z.object({
-      fileHash: z.string().regex(/^[0-9a-f]{64}$/),
+      fileHash: z.string().regex(/^[0-9a-f]{64}$/).describe("The uploaded file"),
       /** The name the user uploaded under; the source row keeps the first-ever name for these bytes. */
-      fileName: z.string().min(1).max(512).optional(),
+      fileName: z.string().min(1).max(512).describe("The name to show, such as forest.ocd. Without it, the name this same file first came under").optional(),
     }))
     .mutation(async ({ ctx, input }) => {
       const source = await ctx.db.mapSource.findUnique({
@@ -2004,9 +2022,16 @@ export const courseRouter = router({
    * coordinates and clears tile caches.
    */
   setMapRotation: coursesEditProcedure
+    .meta({
+      mcp: {
+        summary: "Turns the event's map against north, for a file whose own georeference is wrong",
+        description: "Rarely right: a wrong file is put right in OCAD and sent again. The controls' coordinates are worked out anew.",
+        risk: "write",
+      },
+    })
     .input(
       z.object({
-        degrees: z.number().min(-180).max(180),
+        degrees: z.number().min(-180).max(180).describe("Clockwise; 0 for none"),
       }),
     )
     .mutation(async ({ ctx, input }) => {
@@ -2032,7 +2057,15 @@ export const courseRouter = router({
    * (docs/map-storage.md §6.5). Later library edits do not affect the event.
    */
   useClubMap: coursesEditProcedure
-    .input(z.object({ clubMapId: z.string().uuid() }))
+    .meta({
+      mcp: {
+        summary: "Makes a map from the club's library the event's map, in place of the one it has",
+        description: "The event gets the map's latest version as it is now; later changes in the library do not reach it. No restore point brings the old map back. mapImport.latestForEvent says how far the import is.",
+        risk: "destructive",
+        preview: { op: "course.mapFileInfo" },
+      },
+    })
+    .input(z.object({ clubMapId: z.string().uuid().describe("The club map, by id in clubMap.usage") }))
     .mutation(async ({ ctx, input }) => {
       const series = await ctx.db.clubMap.findUnique({
         where: { id: input.clubMapId },

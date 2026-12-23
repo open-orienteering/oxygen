@@ -18,7 +18,7 @@ import { validContourInterval } from "../map-store/contour-interval.js";
 import { enqueueContourInterval, eventsOnClubMap, requireMayChangeClubMapInterval } from "../map-store/contour-interval-apply.js";
 import { meridianStalenessFromDetection } from "../map-north.js";
 
-const clubMapId = z.string().uuid();
+const clubMapId = z.string().uuid().describe("The club map, by id in clubMap.usage");
 
 const PERSON = { select: { email: true, displayName: true } } as const;
 
@@ -106,7 +106,15 @@ export const clubMapRouter = router({
    * The library: one row per `club_maps` series (§6.5). Nothing here
    * starts an import.
    */
-  list: authedProcedure.query(async ({ ctx }) => {
+  list: authedProcedure
+    .meta({
+      mcp: {
+        summary: "Lists the maps of the club's library, with file, scale, versions and who uploaded them",
+        description: "clubMap.usage has the same maps without the people, and how many events use each.",
+        risk: "read",
+        data: "personal",
+      },
+    }).query(async ({ ctx }) => {
     const series = await prisma().clubMap.findMany({
       orderBy: { createdAt: "desc" },
       include: SERIES_INCLUDE,
@@ -124,18 +132,59 @@ export const clubMapRouter = router({
     })));
   }),
 
+  /** What a change of a club map is asked about first: no people, and the events only as a number. */
+  usage: authedProcedure
+    .meta({
+      mcp: {
+        summary: "The maps of the club's library by name, with their latest version and how many events use them",
+        risk: "read",
+      },
+    })
+    .input(z.object({ id: clubMapId.optional() }).optional())
+    .query(async ({ input }) => {
+      const series = await prisma().clubMap.findMany({
+        where: { id: input?.id },
+        orderBy: { createdAt: "desc" },
+        include: SERIES_INCLUDE,
+      });
+      if (input?.id && series.length === 0) throw notFound(input.id);
+      return Promise.all(series.map(async (s) => {
+        const row = await projectClubMapRow({ series: s, version: s.versions[0] ?? null, versionCount: s._count.versions, job: s.importJobs[0] ?? null });
+        return {
+          id: row.id,
+          name: row.name,
+          fileName: row.fileName,
+          scale: row.scale,
+          rotationCorrection: row.rotationCorrection,
+          contourIntervalM: row.contourIntervalM,
+          version: row.version && { id: row.version.id, seq: row.version.seq, label: row.version.label, ofCorrections: row.version.layers > 0 },
+          versionCount: row.versionCount,
+          events: (await eventsOnClubMap(prisma(), s.id)).length,
+        };
+      }));
+    }),
+
   /**
    * Second half of the chunked upload (docs/map-storage.md §5), the only
    * way into the library: the file already sits in `map_sources` under
    * `fileHash` (an OCAD or Mapper file); create the library entry from it.
    */
   addFromSource: authedProcedure
+    .meta({
+      mcp: {
+        summary: "Adds an uploaded map file to the club's library, for every event to use",
+        description: "Send the file with oxygen_file (purpose map) in any event you may set courses in, name that event in the call, and write {\"$file\": id}. The import goes on after the answer: mapImport.status says how far the job is.",
+        risk: "destructive",
+        files: { fileHash: { takes: ["ocd", "omap"], as: "mapSource" } },
+        preview: { op: "clubMap.usage", fields: ["id", "name"] },
+      },
+    })
     .input(
       z.object({
-        fileHash: z.string().regex(/^[0-9a-f]{64}$/),
+        fileHash: z.string().regex(/^[0-9a-f]{64}$/).describe("The uploaded file"),
         /** The name the user uploaded under; the source row keeps the first-ever name for these bytes. */
-        fileName: z.string().min(1).max(512).optional(),
-        name: z.string().min(1).optional(),
+        fileName: z.string().min(1).max(512).describe("The name to show, such as forest.ocd. Without it, the name this same file first came under").optional(),
+        name: z.string().min(1).describe("The map's name in the library; the file's when left out").optional(),
       }),
     )
     .mutation(async ({ ctx, input }) => {
@@ -158,10 +207,18 @@ export const clubMapRouter = router({
    * re-copied.
    */
   setRotation: authedProcedure
+    .meta({
+      mcp: {
+        summary: "Turns a map of the club's library against north, for a file whose own georeference is wrong",
+        description: "Rarely right: a wrong file is put right in OCAD and added anew. Events that use the map already keep theirs.",
+        risk: "destructive",
+        preview: { op: "clubMap.usage" },
+      },
+    })
     .input(
       z.object({
         id: clubMapId,
-        degrees: z.number().min(-180).max(180),
+        degrees: z.number().min(-180).max(180).describe("Clockwise; 0 for none"),
       }),
     )
     .mutation(async ({ input }) => {
@@ -171,7 +228,14 @@ export const clubMapRouter = router({
     }),
 
   rename: authedProcedure
-    .input(z.object({ id: clubMapId, name: z.string().min(1) }))
+    .meta({
+      mcp: {
+        summary: "Renames a map of the club's library",
+        risk: "destructive",
+        preview: { op: "clubMap.usage" },
+      },
+    })
+    .input(z.object({ id: clubMapId, name: z.string().min(1).describe("The new name") }))
     .mutation(async ({ input }) => {
       await requireSeries(input.id);
       await prisma().clubMap.update({ where: { id: input.id }, data: { name: input.name.trim() } });
@@ -183,7 +247,15 @@ export const clubMapRouter = router({
    * uses the map: their computed climbs are cleared and computed again. Only who may delete the map (its uploader or an admin: it changes every event's climbs); the climbs are computed in the background.
    */
   setContourInterval: authedProcedure
-    .input(z.object({ id: clubMapId, intervalM: z.number().nullable() }))
+    .meta({
+      mcp: {
+        summary: "Confirms the contour interval of a map of the club's library, or clears it again",
+        description: "Climbs are counted from it, so those of every course in every event on the map are worked out again.",
+        risk: "destructive",
+        preview: { op: "clubMap.usage" },
+      },
+    })
+    .input(z.object({ id: clubMapId, intervalM: z.number().nullable().describe("In metres, above 0 and at most 100; null to go back to the assumed one") }))
     .mutation(async ({ ctx, input }) => {
       if (input.intervalM !== null && !validContourInterval(input.intervalM)) {
         throw new TRPCError({ code: "BAD_REQUEST", message: "The contour interval is above 0 and at most 100 m, with at most two decimals" });
@@ -203,6 +275,14 @@ export const clubMapRouter = router({
    * GC (§8).
    */
   remove: authedProcedure
+    .meta({
+      mcp: {
+        summary: "Deletes a map from the club's library with all its versions",
+        description: "Events that use it keep their map. Nothing brings the library's back but the file.",
+        risk: "destructive",
+        preview: { op: "clubMap.usage" },
+      },
+    })
     .input(z.object({ id: clubMapId }))
     .mutation(async ({ ctx, input }) => {
       const series = await prisma().clubMap.findUnique({
@@ -232,7 +312,15 @@ export const clubMapRouter = router({
    * admin. Events on it keep their document (`club_map_version_id` set null); version 1 goes with the series.
    */
   removeVersion: authedProcedure
-    .input(z.object({ id: clubMapId, versionId: z.string().uuid() }))
+    .meta({
+      mcp: {
+        summary: "Deletes the latest version of a club map, when it was made of an event's corrections",
+        description: "Only the latest, and only one made of corrections. Events on it keep their map.",
+        risk: "destructive",
+        preview: { op: "clubMap.usage" },
+      },
+    })
+    .input(z.object({ id: clubMapId, versionId: z.string().uuid().describe("The latest version, by its id") }))
     .mutation(async ({ ctx, input }) => {
       return prisma().$transaction(async (db) => {
         // The series locked, as promote locks it: no promote from this version starts in between.

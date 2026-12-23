@@ -38,16 +38,21 @@ import {
  */
 export const pageTemplateSchema = z
   .object({
-    paper: paperSizeSchema,
-    paperWidthMm: z.number().finite().positive().max(2_000).optional(),
-    paperHeightMm: z.number().finite().positive().max(2_000).optional(),
-    orientation: paperOrientationSchema,
-    objects: z.array(courseMapObjectSchema),
+    paper: paperSizeSchema.describe("Its paper; custom needs both sizes below"),
+    paperWidthMm: z.number().finite().positive().max(2_000).describe("Of custom paper, held upright").optional(),
+    paperHeightMm: z.number().finite().positive().max(2_000).describe("Of custom paper, held upright").optional(),
+    orientation: paperOrientationSchema.describe("How the paper is held"),
+    objects: z.array(courseMapObjectSchema).describe("What lies on the page beside the map"),
     description: z
-      .object({ x: z.number().finite(), y: z.number().finite(), cellSizeMm: z.number().finite().min(3).max(15).optional() })
+      .object({
+        x: z.number().finite().describe("Its left edge, mm from the paper's left"),
+        y: z.number().finite().describe("Its top edge, mm from the paper's top"),
+        cellSizeMm: z.number().finite().min(3).max(15).describe("Side of a cell, mm").optional(),
+      })
+      .describe("Where the control descriptions stand")
       .optional(),
-    mapFrame: rectSchema.optional(),
-    printMarginMm: z.number().finite().min(0).max(50).optional(),
+    mapFrame: rectSchema.describe("The rectangle that the map fills, mm from the paper's top left corner").optional(),
+    printMarginMm: z.number().finite().min(0).max(50).describe("The edge the printer leaves empty, mm").optional(),
   })
   .superRefine(customPaperNeedsSize);
 export type PageTemplate = z.infer<typeof pageTemplateSchema>;

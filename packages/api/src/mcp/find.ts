@@ -41,7 +41,9 @@ export function foundOf({ path, meta }: Operation): Found {
   return { op: path, summary: meta.summary, risk: meta.risk, ...(meta.data ? { data: meta.data } : {}) };
 }
 
-/** The best matches first; every operation of the area when there is no query. A query without a word matches nothing. */
+const isRead = ({ meta }: Operation) => meta.risk === "read";
+
+/** The best matches first, reads before the rest where they are equal; every operation of the area when there is no query. A query without a word matches nothing. */
 export function findOperations(registry: Registry, query: string | undefined, area: string | undefined, limit: number) {
   const wanted = words(query ?? "");
   const pool = [...registry.operations.values()].filter((op) => !area || op.area === area);
@@ -49,7 +51,7 @@ export function findOperations(registry: Registry, query: string | undefined, ar
     ? pool
         .map((op) => ({ op, score: score(op, wanted) }))
         .filter((hit) => hit.score > 0)
-        .sort((a, b) => b.score - a.score || a.op.path.localeCompare(b.op.path))
+        .sort((a, b) => b.score - a.score || Number(isRead(b.op)) - Number(isRead(a.op)) || a.op.path.localeCompare(b.op.path))
         .map((hit) => hit.op)
     : pool;
   return { total: hits.length, operations: hits.slice(0, limit).map(foundOf) };

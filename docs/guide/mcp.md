@@ -6,7 +6,7 @@ Or let it do the work: "add these nine controls and make a course of them", "ren
 
 **What Claude can read.** The event, its map's facts (scale, bounds, contour interval), controls, courses and their checks, printed maps with their layout, course objects and graphics. With `MCP_LOCAL_PEOPLE=1` also the runners, start list and results. It can also look at a printed map as a picture, whole or a part of it larger, so you can ask "does the description cover anything important?" It cannot reach the map drawing itself: no map files, and not what lies at a point of the map either.
 
-**What Claude can change.** So far controls and courses: create, move, describe and check controls, build and change courses with their variations, move numbers, set the event's overprint sizes, delete a course or a control and bring it back. Also printed maps: make them for every course, set paper, scale, frame and the control description, put texts, lines and images on the page or on the map, make a picture fill the map frame, share page objects between maps, copy a course with its maps and everything on them, load and save the club's templates, make the setter maps. It can add images from your disk, import a course file (IOF XML, Purple Pen, OCAD) and give you the address of the maps as a PDF. And the entries: make the classes from your club's presets, give them courses and fees, enter and change runners, draw the start times. On the race day: look into a missing punch, add one by hand, save the result, set a finish time, take over what a unit had in its memory. It cannot program a unit or read a card, which needs the hardware, and it cannot talk to Eventor yet.
+**What Claude can change.** Controls and courses: create, move, describe and check controls, build and change courses with their variations, move numbers, set the event's overprint sizes, delete a course or a control and bring it back. Also printed maps: make them for every course, set paper, scale, frame and the control description, put texts, lines and images on the page or on the map, make a picture fill the map frame, share page objects between maps, copy a course with its maps and everything on them, load and save the club's templates, make the setter maps. It can add images from your disk, import a course file (IOF XML, Purple Pen, OCAD) and give you the address of the maps as a PDF. And the entries: make the classes from your club's presets, give them courses and fees, enter and change runners, draw the start times. On the race day: look into a missing punch, add one by hand, save the result, set a finish time, take over what a unit had in its memory. It cannot program a unit or read a card, which needs the hardware.
 
 ## Connect
 
@@ -59,6 +59,18 @@ On the event's date every edit is asked about first, also the small ones. A resu
 "Import our autumn event from Eventor." "Bring the entries up to date, and tell me who has withdrawn before you change anything." "Send the start list." "Switch live results on, not listed publicly." "Is the radio at 45 sending?"
 
 Whatever reaches outside Oxygen is asked about first, every time. A sync shows whom it would withdraw, and withdraws nobody else; an upload says how many runners it holds. The keys to Eventor and other services are typed in under Settings: do not paste them to Claude, there is nowhere it could put them.
+
+## Maps
+
+"Here is the new map file: use it in this event." "Put it in the club's library as well, and tell me when the import is done." "Which maps in the library have no confirmed contour interval?" "Which controls are still out in the forest?"
+
+Another map under the courses is asked about first, as is every change in the club's library, which all events share. Claude does not see the map as anything but a picture, so corrections of the map and the review of its symbols are done in the app.
+
+## Events, rights and users
+
+"Make an event for the spring training on 12 April, first start 18:00." "Give Anna the course setter's role in it." "Who can see the courses before the race?" "Delete the test events from last week."
+
+Giving and taking a role asks first, and so does everything about Oxygen's users. Deleting an event shows what it holds. Oxygen does not send a mail to someone you let in: tell them yourself.
 
 ## Settings
 

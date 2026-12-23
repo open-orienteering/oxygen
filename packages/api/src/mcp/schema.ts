@@ -1,7 +1,7 @@
 /**
  * The input of a procedure as JSON Schema, and what the MCP rule asks of it:
  * every field described, every untyped part owned up to, and a hash that moves
- * when the input does (docs/system/mcp.md §1.3, §1.7).
+ * when the input does (docs/system/mcp.md §1.3, §1.6).
  */
 import { createHash } from "node:crypto";
 import { z } from "zod";

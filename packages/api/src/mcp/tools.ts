@@ -322,7 +322,7 @@ const file: ToolDefinition<{ event: string; upload?: { purpose: FilePurpose; nam
   description:
     "Files do not go through a tool call. `upload` opens a place for each file and gives an address: send the file there with your shell " +
     "(curl -sS -T title.svg '<put>'), then write {\"$file\": \"<file>\"} in the input of the operation that takes it, " +
-    "such as graphics.upload or course.importCourses; oxygen_describe lists those fields under files. " +
+    "such as graphics.upload, course.importCourses or course.applyUploadedMap; oxygen_describe lists those fields under files. " +
     "`link` gives the address of a printed map as a PDF, for the user to open, or of a picture as oxygen_render makes it, to save as a file.",
   annotations: { readOnlyHint: false, destructiveHint: false, idempotentHint: false, openWorldHint: false },
   input: z
@@ -330,7 +330,7 @@ const file: ToolDefinition<{ event: string; upload?: { purpose: FilePurpose; nam
       event: eventField,
       upload: z
         .object({
-          purpose: z.enum(["graphic", "courses"]).describe("graphic: an SVG or PNG image. courses: courses from another program, as IOF XML, Purple Pen or OCAD"),
+          purpose: z.enum(["graphic", "courses", "map"]).describe("graphic: an SVG or PNG image. courses: courses from another program, as IOF XML, Purple Pen or OCAD. map: a map file, OCAD or OpenOrienteering Mapper"),
           names: z.array(z.string().trim().min(1).max(120)).min(1).max(50).describe("The files' names, one place for each"),
         })
         .strict()

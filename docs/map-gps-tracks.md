@@ -75,8 +75,8 @@ version (string) }`.
 | `mapTrack.list` | — | `{ tracks: TrackMeta[] }` in list order; never reads `points` |
 | `mapTrack.get` | `{ id }` | `TrackMeta & { points }` |
 | `mapTrack.import` | `{ tracks: [{ id?, name, sourceName, points, derivedFrom?, singlePass? }] }` (1–200) | `{ tracks: TrackMeta[] }` in input order |
-| `mapTrack.update` | `{ id, name?, trim? }` (one at least) | `TrackMeta` |
-| `mapTrack.split` | `{ id, index, ids?: [uuid, uuid] }` | `{ tracks: [TrackMeta, TrackMeta] }` |
+| `mapTrack.update` | `{ id, name?, trim?, baseVersion? }` (`name` or `trim`) | `TrackMeta` |
+| `mapTrack.split` | `{ id, index, ids?: [uuid, uuid], baseVersion? }` | `{ tracks: [TrackMeta, TrackMeta] }` |
 | `mapTrack.remove` | `{ ids }` (1–200) | `{ removed }` |
 | `mapTrack.markConverted` | `{ marks: [{ id, opId: string \| null }] }` (1–200) | `{ tracks: TrackMeta[] }` |
 

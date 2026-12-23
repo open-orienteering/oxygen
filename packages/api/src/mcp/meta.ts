@@ -21,12 +21,12 @@ export type McpRisk = "read" | "write" | "destructive" | "external" | "admin";
 export type McpDataClass = "personal" | "secret";
 
 /** What a file is, told from its bytes. */
-export type FileType = "png" | "svg" | "xml" | "ocd";
+export type FileType = "png" | "svg" | "xml" | "ocd" | "omap";
 
 export interface FileField {
   takes: readonly FileType[];
-  /** How the field holds it. */
-  as: "base64" | "text";
+  /** How the field holds it; `mapSource` is the hash of a map file, which lies in the map store. */
+  as: "base64" | "text" | "mapSource";
 }
 
 export interface McpDescribed {
