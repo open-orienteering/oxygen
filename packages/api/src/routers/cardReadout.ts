@@ -19,6 +19,9 @@ import { router, raceOperateProcedure, raceOperateRaceProcedure, kioskOrRaceOper
 import type { Prisma, PrismaClient } from "../generated/prisma/client.js";
 import {
   parsePunches,
+  PUNCH_START,
+  PUNCH_FINISH,
+  PUNCH_CHECK,
   mergePunchesInCardOrder,
   matchPunchesToCourse,
   computeStatus,
@@ -1279,25 +1282,14 @@ export const cardReadoutRouter = router({
 
       if (!card && !latestReadout) return null;
 
-      // Parsed punches from the latest readout. The readout `punches`
-      // column is JSONB matching the legacy
-      //   { type: number, time: number, ... } shape.
-      type Punch = { type: number; time: number };
-      const parsedPunches: Punch[] = Array.isArray(latestReadout?.punches)
-        ? (latestReadout!.punches as unknown as Punch[])
-        : [];
-      const PUNCH_START = 1;
-      const PUNCH_FINISH = 2;
-      const PUNCH_CHECK = 3;
-      const startPunch = parsedPunches.find((p) => p.type === PUNCH_START);
-      const finishPunch = parsedPunches.find((p) => p.type === PUNCH_FINISH);
-      const checkPunch = parsedPunches.find((p) => p.type === PUNCH_CHECK);
-      const controlPunches = parsedPunches.filter(
-        (p) =>
-          p.type !== PUNCH_START &&
-          p.type !== PUNCH_FINISH &&
-          p.type !== PUNCH_CHECK,
-      );
+      // What the card holds now: the row's own punches, which carry the start,
+      // finish and check times too and which a held read does not replace
+      // (RES-01). The readout log has the control punches only.
+      const { zeroTime } = ctx.event;
+      const punches = card?.punchesRaw
+        ? parsePunches(card.punchesRaw).map((p) => ({ controlCode: p.type, time: toAbsolute(p.time, zeroTime) }))
+        : ((latestReadout?.punches ?? []) as unknown as ReadoutHistoryPunch[]).map((p) => ({ controlCode: p.controlCode, time: p.time }));
+      const headerTime = (code: number) => punches.find((p) => p.controlCode === code)?.time ?? null;
 
       const voltageMv = latestReadout?.voltageMv ?? card?.voltageMv ?? 0;
       const batteryVoltage = voltageMv > 0 ? voltageMv / 1000 : null;
@@ -1322,13 +1314,10 @@ export const cardReadoutRouter = router({
               cardReturned: runner.cardReturned,
             }
           : null,
-        checkTime: checkPunch?.time ?? null,
-        startTime: startPunch?.time ?? null,
-        finishTime: finishPunch?.time ?? null,
-        punches: controlPunches.map((p) => ({
-          controlCode: p.type,
-          time: p.time,
-        })),
+        checkTime: headerTime(PUNCH_CHECK),
+        startTime: headerTime(PUNCH_START),
+        finishTime: headerTime(PUNCH_FINISH),
+        punches: punches.filter((p) => ![PUNCH_START, PUNCH_FINISH, PUNCH_CHECK].includes(p.controlCode)),
         modified: (latestReadout?.readAt ?? card?.updatedAt ?? new Date()).toISOString(),
       };
     }),

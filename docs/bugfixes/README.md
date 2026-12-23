@@ -80,6 +80,7 @@ Notes whose code no longer exists (mostly the raster tile pipeline, deleted in s
 
 | Note | Added |
 | --- | --- |
+| [The card panel showed punches without control codes](card-panel-without-codes.md) | 2026-12-23 |
 | [Ties got different places; the receipt, offline readout and Eventor upload disagreed with the result list](results-and-lists.md) | 2026-11-26 |
 | [Results and lists: what package 13 left out](results-and-lists-followups.md) | 2026-11-26 |
 | [ROC radio intake stalled after a reset, and the control mapping was never applied](roc-radio-intake.md) | 2026-11-26 |
@@ -113,6 +114,7 @@ Notes whose code no longer exists (mostly the raster tile pipeline, deleted in s
 
 | Note | Added |
 | --- | --- |
+| [A GPS route could be deleted from another event](delete-route-of-another-event.md) | 2026-12-23 |
 | [A class's first start was shown relative to the zero time](class-first-start-relative.md) | 2026-12-23 |
 | [Courses opened to every user on the first finish, and to instance admins before the race](course-embargo-until-day-after.md) | 2026-11-29 |
 | [Proxy-mode authorisation gaps (runner directory, map sources, venue forwarding) and stored XSS through SVG graphics](proxy-auth-and-svg-xss.md) (follow-ups: [proxy-auth-followups.md](proxy-auth-followups.md)) | 2026-11-27 |

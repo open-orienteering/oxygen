@@ -78,7 +78,8 @@ export const tracksRouter = router({
   deleteRoute: manageProcedure
     .input(z.object({ routeId: z.number().int() }))
     .mutation(async ({ ctx, input }) => {
-      await ctx.db.route.delete({ where: { id: BigInt(input.routeId) } });
+      const { count } = await ctx.db.route.deleteMany({ where: { id: BigInt(input.routeId), eventId: ctx.event.id } });
+      if (count === 0) throw new TRPCError({ code: "NOT_FOUND", message: `Route ${input.routeId} not found` });
       return { ok: true as const };
     }),
 

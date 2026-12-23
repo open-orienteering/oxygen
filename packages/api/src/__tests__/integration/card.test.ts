@@ -35,6 +35,20 @@ afterAll(async () => {
   await disconnect();
 });
 
+describe("cardReadout.cardDetail", () => {
+  it("answers the card's punches with their codes, and its check, start and finish", async () => {
+    const punches = [{ controlCode: 31, time: 361_000 }, { controlCode: 32, time: 362_000 }];
+    await caller.cardReadout.storeReadout({ cardNo: 100500, punches, checkTime: 359_000, startTime: 360_000, finishTime: 363_000 });
+    const card = { punches, checkTime: 359_000, startTime: 360_000, finishTime: 363_000 };
+    expect(await caller.cardReadout.cardDetail({ cardNo: 100500 })).toMatchObject(card);
+
+    // A cleared card read afterwards does not replace the punches of a result (RES-01), nor what is shown.
+    await ctx.db.runner.create({ data: { eventId: ctx.eventId, name: "Finished", cardNo: 100500, status: "ok", finishTime: 36_000 } });
+    expect(await caller.cardReadout.storeReadout({ cardNo: 100500, punches: [] })).toMatchObject({ cardHeld: true });
+    expect(await caller.cardReadout.cardDetail({ cardNo: 100500 })).toMatchObject(card);
+  });
+});
+
 describe("cardReadout.storeReadout", () => {
   it("creates a CardReadout + Card row and returns the new ids", async () => {
     const res = await caller.cardReadout.storeReadout({
