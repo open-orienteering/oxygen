@@ -65,6 +65,18 @@ describe("buildRegistry", () => {
     );
   });
 
+  it("reports a preview that cannot show anything", () => {
+    const id = z.object({ id: z.number().describe("Id") });
+    const show = p.meta(read("Shows one of the things")).input(id).query(() => 1);
+    const remove = (op: string, input: z.ZodType) =>
+      p.meta({ mcp: { summary: "Removes one of the things", risk: "destructive", preview: { op } } }).input(input).mutation(() => 1);
+    const edit = p.meta({ mcp: { summary: "Changes one of the things", risk: "write" } }).input(id).mutation(() => 1);
+    expect(problemsOf({ show, remove: remove("x.show", id) })).toEqual([]);
+    expect(problemsOf({ show, remove: remove("x.nope", id) })).toEqual(["x.remove: the preview x.nope is not a described read"]);
+    expect(problemsOf({ edit, remove: remove("x.edit", id) })).toEqual(["x.remove: the preview x.edit is not a described read"]);
+    expect(problemsOf({ show, remove: remove("x.show", z.object({ seq: z.number().describe("Seq") })) })).toEqual(["x.remove: the preview x.show needs id"]);
+  });
+
   it("reports what it cannot walk", () => {
     async function* ticks() {
       yield 1;

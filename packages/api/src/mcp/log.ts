@@ -29,6 +29,8 @@ export interface CallEntry {
   /** What the operation says about its data decides how much of `args` is kept. */
   data?: McpDataClass;
   args?: unknown;
+  /** The preview this run was confirmed from. */
+  confirmsId?: string;
 }
 
 export type CallOutcome = "ok" | "error" | "refused";
@@ -101,6 +103,7 @@ function rowOf(entry: CallEntry) {
     eventNameId: entry.event?.slice(0, 200),
     risk: entry.risk,
     args: args == null ? undefined : (args as Prisma.InputJsonValue),
+    confirmsId: entry.confirmsId,
     // The digest of a short name or number would give it away.
     argsDigest: args == null || entry.data ? undefined : digestOf(entry.args),
   };
@@ -110,6 +113,18 @@ function rowOf(entry: CallEntry) {
 export async function openCall(db: PrismaClient, entry: CallEntry): Promise<string> {
   const { id } = await db.mcpCall.create({ data: { ...rowOf(entry), outcome: "started" }, select: { id: true } });
   return id;
+}
+
+/** What a preview showed, and the hash of the code that confirms it. */
+export interface Preview {
+  confirmHash: string;
+  argsDigest: string;
+  stateDigest: string;
+  expiresAt: Date;
+}
+
+export async function logPreview(db: PrismaClient, entry: CallEntry, preview: Preview): Promise<void> {
+  await db.mcpCall.create({ data: { ...rowOf(entry), ...preview, outcome: "preview" }, select: { id: true } });
 }
 
 /** After it ran. The edit is done by now, so a failure here only reaches the server's log. */

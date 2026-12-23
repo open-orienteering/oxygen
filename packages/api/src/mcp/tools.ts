@@ -6,6 +6,7 @@ import { type RenderAsk, renderAskSchema, RenderInputError } from "../course-map
 import { PicturesOffError, RenderBusyError, renderSheetPicture } from "../course-maps/render-picture.js";
 import { prisma } from "../db.js";
 import { runBatch, BatchRefusedError, type WriteCall } from "./batch.js";
+import { CONFIRM_CODE, runDanger } from "./confirm.js";
 import { buildMcpContext, callerId, type McpPrincipal } from "./context.js";
 import { isRefusal, lookUp, refusalFor, runOperation, unknownFieldsRefusal } from "./dispatch.js";
 import { errorOf, issuesOf, type ToolError } from "./errors.js";
@@ -29,6 +30,7 @@ interface ToolDefinition<Input> {
   title: string;
   description: string;
   annotations: Tool["annotations"];
+  meta?: Tool["_meta"];
   input: z.ZodType<Input>;
   /** Writes its own rows in the call log, one per operation. */
   logsItself?: true;
@@ -210,7 +212,7 @@ const read: ToolDefinition<{ event?: string; calls: ReadCall[] }> = {
       const refused = isRefusal(op)
         ? op
         : op.type !== "query" || op.meta.risk !== "read"
-          ? { code: "NOT_A_READ", message: `${op.path} is not a read operation.` }
+          ? { code: "NOT_A_READ", message: `${op.path} is not a read operation: ${op.meta.risk === "write" ? "oxygen_write" : "oxygen_danger"} runs it.` }
           : (refusalFor(op, ctx.principal) ?? unknownFieldsRefusal(op, call.input));
       const log = async (userId: string | null, error?: ToolError) =>
         logCall(
@@ -293,6 +295,19 @@ function renderRefusal(err: unknown): ToolError | null {
   return null;
 }
 
+const batchCall = z
+  .object({
+    op: z.string().max(100).describe("The operation, such as control.create"),
+    input: z.unknown().describe("Its input, as oxygen_describe shows it").optional(),
+    as: z
+      .string()
+      .regex(/^[a-z][A-Za-z0-9_]{0,31}$/)
+      .describe("A label, so that later calls can refer to this one's answer")
+      .optional(),
+    fields: z.array(z.string().min(1)).min(1).max(50).describe("Only these fields of the answer, as dot paths").optional(),
+  })
+  .strict();
+
 const write: ToolDefinition<{ event?: string; calls: WriteCall[]; validateOnly: boolean }> = {
   name: "oxygen_write",
   title: "Edit",
@@ -307,20 +322,7 @@ const write: ToolDefinition<{ event?: string; calls: WriteCall[]; validateOnly: 
     .object({
       event: eventField.optional(),
       calls: z
-        .array(
-          z
-            .object({
-              op: z.string().max(100).describe("The operation, such as control.create"),
-              input: z.unknown().describe("Its input, as oxygen_describe shows it").optional(),
-              as: z
-                .string()
-                .regex(/^[a-z][A-Za-z0-9_]{0,31}$/)
-                .describe("A label, so that later calls can refer to this one's answer")
-                .optional(),
-              fields: z.array(z.string().min(1)).min(1).max(50).describe("Only these fields of the answer, as dot paths").optional(),
-            })
-            .strict(),
-        )
+        .array(batchCall)
         .min(1)
         .max(50)
         .describe("The edits, in the order they are to run"),
@@ -334,15 +336,40 @@ const write: ToolDefinition<{ event?: string; calls: WriteCall[]; validateOnly: 
   },
 };
 
-/** In the order a client lists them; the order never changes between calls. */
-const TOOLS: readonly ToolDefinition<never>[] = [events, find, describe, read, render, write] as never;
+const danger: ToolDefinition<{ event?: string; calls: WriteCall[]; confirm?: string }> = {
+  name: "oxygen_danger",
+  title: "Edit that needs a yes",
+  description:
+    "For one operation of risk \"destructive\", \"external\" or \"admin\", and for ordinary edits while oxygen_events says that edits need a confirmation. " +
+    "The first call runs nothing: it answers with what would change and a code that holds for five minutes. " +
+    "Tell the user what will happen, and only when they agree send the same event and calls again with the code in `confirm`. Never confirm on your own.",
+  annotations: { readOnlyHint: false, destructiveHint: true, idempotentHint: false, openWorldHint: true },
+  // Claude Code asks the user on every call of the tool, also when it asks for nothing else.
+  meta: { "anthropic/requiresUserInteraction": true },
+  input: z
+    .object({
+      event: eventField.optional(),
+      calls: z.array(batchCall).min(1).max(50).describe("One operation, or several ordinary edits in the order they are to run"),
+      confirm: z.string().regex(CONFIRM_CODE).describe("The code of the preview, once the user has agreed").optional(),
+    })
+    .strict(),
+  logsItself: true,
+  async run({ event, calls, confirm }, ctx) {
+    const value = await runDanger(ctx, event ?? null, calls, confirm);
+    return { value, failed: "failed" in value && value.failed > 0 };
+  },
+};
 
-export const TOOL_LIST: Tool[] = TOOLS.map(({ name, title, description, annotations, input }) => ({
+/** In the order a client lists them; the order never changes between calls. */
+const TOOLS: readonly ToolDefinition<never>[] = [events, find, describe, read, render, write, danger] as never;
+
+export const TOOL_LIST: Tool[] = TOOLS.map(({ name, title, description, annotations, meta, input }) => ({
   name,
   title,
   description,
   annotations,
   inputSchema: inputJsonSchema(input) as Tool["inputSchema"],
+  ...(meta ? { _meta: meta } : {}),
 }));
 
 function resultOf({ value, png, failed }: ToolAnswer): CallToolResult {

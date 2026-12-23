@@ -1484,7 +1484,16 @@ export const courseRouter = router({
   }),
 
   delete: coursesEditRaceProcedure
-    .input(z.object({ id: z.number().int() }))
+    .meta({
+      mcp: {
+        summary: "Deletes a course, with its variants; its classes are left without one",
+        description:
+          "The runners of a course with variations lose their variant. course.restore undoes it: its classes, printed maps and course objects are kept for it.",
+        risk: "destructive",
+        preview: { op: "course.detail", fields: ["name", "version", "length", "controlCodes.code", "classes", "variantKey"] },
+      },
+    })
+    .input(z.object({ id: z.number().int().describe("The course's number") }))
     .mutation(async ({ ctx, input }) => {
       const c = await getCourseBySeq(ctx.db, ctx.event.id, input.id);
       assertNotVariant(c);

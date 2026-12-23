@@ -22,6 +22,12 @@
       "summary": "Creates a control, start, finish or crossing point at a position on the map",
       "input": "9e3c507e282d3e12"
     },
+    "control.delete": {
+      "type": "mutation",
+      "risk": "destructive",
+      "summary": "Deletes a control and takes it out of every course",
+      "input": "5e0f1dbe9458f413"
+    },
     "control.detail": {
       "type": "query",
       "risk": "read",
@@ -110,6 +116,12 @@
       "risk": "write",
       "summary": "Creates a course from controls in order",
       "input": "b029a6234565473e"
+    },
+    "course.delete": {
+      "type": "mutation",
+      "risk": "destructive",
+      "summary": "Deletes a course, with its variants; its classes are left without one",
+      "input": "a78f36770b5dde92"
     },
     "course.detail": {
       "type": "query",

@@ -1161,7 +1161,16 @@ export const controlRouter = router({
     }),
 
   delete: coursesEditRaceProcedure
-    .input(z.object({ id: z.number().int() }))
+    .meta({
+      mcp: {
+        summary: "Deletes a control and takes it out of every course",
+        description:
+          "Deleted courses lose it too. control.restore brings the control back, but not into the courses. To take it out of one course only, use course.update.",
+        risk: "destructive",
+        preview: { op: "control.detail", fields: ["codes", "name", "status", "courses", "units.stationSerial"] },
+      },
+    })
+    .input(z.object({ id: z.number().int().describe("The control's id: its punch code, or its number when it has none") }))
     .mutation(async ({ ctx, input }) => {
       const c = await getControlByCode(ctx.db, ctx.event.id, input.id);
       const courseVersions = await ctx.db.$transaction(async (tx) => {

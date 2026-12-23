@@ -132,7 +132,18 @@ export function buildRegistry(router: WalkableRouter): Registry {
       versionFields: input ? versionFields(input) : [],
     });
   }
+  for (const op of operations.values()) problems.push(...previewProblems(op, operations));
   return { operations, hidden, undescribed, aliases, problems };
+}
+
+/** A preview reads, and everything it must have is in the input it is given. */
+function previewProblems({ path, meta, input }: Operation, operations: ReadonlyMap<string, Operation>): string[] {
+  if (!meta.preview) return [];
+  const read = operations.get(meta.preview.op);
+  if (!read || read.type !== "query" || read.meta.risk !== "read") return [`${path}: the preview ${meta.preview.op} is not a described read`];
+  const has = Object.keys((input?.properties ?? {}) as object);
+  const lacks = ((read.input?.required ?? []) as string[]).filter((field) => !has.includes(field));
+  return lacks.length > 0 ? [`${path}: the preview ${read.path} needs ${lacks.join(", ")}`] : [];
 }
 
 /** zod drops an optional root from the JSON Schema, so ask the parser. */

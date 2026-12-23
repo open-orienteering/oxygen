@@ -12,6 +12,7 @@ How to work:
 3. oxygen_read runs one or several read operations in one call. Ask for the fields you need.
 4. oxygen_render shows a printed map as a picture.
 5. oxygen_write runs edits, in order, each saved at once. Look before you edit, say what you are about to do, and look again after.
+6. oxygen_danger does what the user must agree to first: it shows what would change, and runs it when you call again with the code.
 
 What the words mean:
 - A control has a code (31 and up, what is punched), a kind and a position; a course is a start, controls in order, and a finish. Controls belong to the event and are shared between courses.

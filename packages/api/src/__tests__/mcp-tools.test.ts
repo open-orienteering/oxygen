@@ -12,7 +12,7 @@ let call: (name: string, args: unknown) => Promise<{ text: string; value: any; i
 beforeAll(async () => {
   const { appRegistry } = await import("../mcp/app.js");
   const { callTool } = await import("../mcp/tools.js");
-  ctx = { registry: appRegistry(), principal: { kind: "local", scopes: new Set(["read", "render", "write"]) }, version: "test", client: { name: "test", version: "0" } };
+  ctx = { registry: appRegistry(), principal: { kind: "local", scopes: new Set(["read", "render", "write", "danger"]) }, version: "test", client: { name: "test", version: "0" } };
   call = async (name, args) => {
     const result = await callTool(name, args, ctx);
     const [{ text }] = result!.content as { text: string }[];
@@ -61,7 +61,8 @@ describe("scopes", () => {
     ["oxygen_read", { calls: [{ op: "course.list" }] }, "read", "SCOPE"],
     ["oxygen_write", { calls: [{ op: "course.create", input: { name: "x" } }] }, "write", "SCOPE"],
     ["oxygen_render", { event: "x", sheet: 1 }, "render", "SCOPE"],
-    ["oxygen_write", { calls: [{ op: "course.delete" }] }, "none", "NOT_OFFERED"],
+    ["oxygen_write", { calls: [{ op: "course.importCourses" }] }, "none", "NOT_OFFERED"],
+    ["oxygen_danger", { calls: [{ op: "course.delete", input: { id: 1 } }] }, "danger", "SCOPE"],
   ])("%s with %j needs the scope %s", async (tool, input, scope, code) => {
     const before = ctx;
     ctx = { ...ctx, principal: { kind: "local", scopes: new Set([...ctx.principal.scopes].filter((s) => s !== scope)) } };

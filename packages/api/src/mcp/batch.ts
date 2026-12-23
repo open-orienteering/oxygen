@@ -5,7 +5,9 @@
  */
 import { randomUUID } from "node:crypto";
 import { prisma } from "../db.js";
+import { Prisma } from "../generated/prisma/client.js";
 import { recordStamps } from "../serverClock.js";
+import type { Context } from "../trpc.js";
 import { missingVersions } from "./base-version.js";
 import { writesOn } from "./config.js";
 import { buildMcpContext } from "./context.js";
@@ -14,7 +16,7 @@ import { errorOf, issuesOf, type ToolError } from "./errors.js";
 import { closeCall, logCall, openCall, type CallEntry } from "./log.js";
 import { confirmationReasons, REASON_TEXT } from "./race-day.js";
 import { BadReferenceError, labelsIn, resolveRefs } from "./refs.js";
-import type { Operation, Registry } from "./registry.js";
+import type { Operation } from "./registry.js";
 import type { ToolContext } from "./tools.js";
 import { fit, MAX_RESULT_CHARS, project, shares, sizeOf } from "./trim.js";
 
@@ -43,7 +45,11 @@ export interface BatchAnswer {
   note?: string;
 }
 
-const refusal = (code: string, message: string, more: Partial<ToolError> = {}): ToolError => ({ code, message, ...more });
+export const refusal = (code: string, message: string, more: Partial<ToolError> = {}): ToolError => ({ code, message, ...more });
+
+export const CONFIRM_USED = refusal("CONFIRM_USED", "This confirmation was used already. Read what the first run did before you ask for another.");
+
+const isUniqueViolation = (err: unknown) => err instanceof Prisma.PrismaClientKnownRequestError && err.code === "P2002";
 
 /** Why a whole batch is refused, before a single call is looked at. */
 export class BatchRefusedError extends Error {
@@ -55,15 +61,6 @@ export class BatchRefusedError extends Error {
     super(error.message);
     this.name = "BatchRefusedError";
   }
-}
-
-/** The operation when `oxygen_write` may run it, or why not. */
-function writeOperation(registry: Registry, principal: ToolContext["principal"], name: string): Operation | ToolError {
-  const op = lookUp(registry, name);
-  if (isRefusal(op)) return op;
-  if (op.type === "query") return refusal("NOT_A_WRITE", `${op.path} reads; run it with oxygen_read.`);
-  if (op.meta.risk !== "write") return refusal("NOT_A_WRITE", `${op.path} is a ${op.meta.risk} operation, which oxygen_write does not run.`);
-  return refusalFor(op, principal) ?? op;
 }
 
 /** The refusal of references to calls that do not come before, or null. */
@@ -91,7 +88,32 @@ function problemOf(op: Operation, input: unknown): ToolError | null {
     : refusal("BAD_REQUEST", "The input does not fit. oxygen_describe shows what this operation takes.", { issues: issuesOf(parsed.error) });
 }
 
-export async function runBatch(ctx: ToolContext, event: string | null, calls: readonly WriteCall[], validateOnly: boolean): Promise<BatchAnswer> {
+interface CheckedCall {
+  call: WriteCall;
+  /** Null when there is none, or not for this tool. */
+  op: Operation | null;
+  error: ToolError | null;
+}
+
+export interface CheckedBatch {
+  ctx: ToolContext;
+  tool: string;
+  event: string | null;
+  trpc: Context;
+  calls: readonly CheckedCall[];
+  /** The log row of a call, as far as it is known before it runs. */
+  entryOf(index: number): CallEntry;
+}
+
+/** What makes a tool of a batch: its name, and which operations it runs. */
+export interface BatchTool {
+  name: string;
+  /** Why the tool does not run an operation the connection has, or null. */
+  objection(op: Operation): ToolError | null;
+}
+
+/** Looks up and checks every call; runs nothing. */
+export async function checkBatch(ctx: ToolContext, tool: BatchTool, event: string | null, calls: readonly WriteCall[]): Promise<CheckedBatch> {
   if (!writesOn()) throw new BatchRefusedError(refusal("WRITES_OFF", "This Oxygen does not take edits over MCP (MCP_WRITES=off)."));
   const labels = new Set<string>();
   for (const { as } of calls) {
@@ -101,8 +123,9 @@ export async function runBatch(ctx: ToolContext, event: string | null, calls: re
   const trpc = await buildMcpContext(ctx.principal, event);
 
   const earlier = new Set<string>();
-  const checked = calls.map((call) => {
-    const op = writeOperation(ctx.registry, ctx.principal, call.op);
+  const checked = calls.map((call): CheckedCall => {
+    const found = lookUp(ctx.registry, call.op);
+    const op = isRefusal(found) ? found : (tool.objection(found) ?? refusalFor(found, ctx.principal) ?? found);
     const error = isRefusal(op) ? op : (strayReferences(call.input, earlier) ?? problemOf(op, call.input));
     if (call.as) earlier.add(call.as);
     return { call, op: isRefusal(op) ? null : op, error };
@@ -112,7 +135,7 @@ export async function runBatch(ctx: ToolContext, event: string | null, calls: re
   const entryOf = (index: number): CallEntry => {
     const { call, op } = checked[index];
     return {
-      tool: "oxygen_write",
+      tool: tool.name,
       client: ctx.client,
       userId: trpc.user?.id ?? null,
       batchId,
@@ -125,42 +148,55 @@ export async function runBatch(ctx: ToolContext, event: string | null, calls: re
       args: op ? call.input : undefined,
     };
   };
-  const named = ({ op, as }: WriteCall) => ({ op, ...(as ? { as } : {}) });
+  return { ctx, tool: tool.name, event, trpc, calls: checked, entryOf };
+}
 
-  if (checked.some(({ error }) => error) || validateOnly) {
-    for (const [index, { error }] of checked.entries()) {
-      if (error) await logCall(entryOf(index), { outcome: "refused", errorCode: error.code });
-    }
-    const results = checked.map(({ call, error }): CallResult => {
-      if (error) return { ...named(call), status: validateOnly ? "invalid" : "failed", error };
-      if (!validateOnly) return { ...named(call), status: "notRun" };
-      return { ...named(call), status: labelsIn(call.input).length > 0 ? "unchecked" : "valid" };
-    });
-    const note = validateOnly
-      ? "Nothing was run. Only the form of each input was checked, not your rights or what is in the event."
-      : "Nothing was run: correct the calls that failed and send all of them again.";
-    return answerOf(calls, results, note);
+const named = ({ op, as }: WriteCall) => ({ op, ...(as ? { as } : {}) });
+
+/** The answer when nothing is to run: a call did not pass, or checking was all that was asked. Null when the batch may run. */
+export async function stoppedByChecks(batch: CheckedBatch, validateOnly = false): Promise<BatchAnswer | null> {
+  const { calls, entryOf } = batch;
+  if (!validateOnly && !calls.some(({ error }) => error)) return null;
+  for (const [index, { error }] of calls.entries()) {
+    if (error) await logCall(entryOf(index), { outcome: "refused", errorCode: error.code });
   }
+  const results = calls.map(({ call, error }): CallResult => {
+    if (error) return { ...named(call), status: validateOnly ? "invalid" : "failed", error };
+    if (!validateOnly) return { ...named(call), status: "notRun" };
+    return { ...named(call), status: labelsIn(call.input).length > 0 ? "unchecked" : "valid" };
+  });
+  const note = validateOnly
+    ? "Nothing was run. Only the form of each input was checked, not your rights or what is in the event."
+    : "Nothing was run: correct the calls that failed and send all of them again.";
+  return answerOf(calls, results, note);
+}
 
-  const why = trpc.event ? await confirmationReasons(prisma(), trpc.event) : [];
-  if (why.length > 0) {
-    for (const index of checked.keys()) await logCall(entryOf(index), { outcome: "refused", errorCode: "NEEDS_CONFIRMATION" });
-    const reasons = why.map((reason) => REASON_TEXT[reason]).join(" and ");
-    throw new BatchRefusedError(
-      refusal("NEEDS_CONFIRMATION", `Edits need the user's confirmation because ${reasons}, and MCP has no way to ask for it yet. Make the edit in Oxygen.`),
-      true,
-    );
-  }
+/** Why the edits of a batch need the user's confirmation, in words; empty when they do not. */
+export async function confirmationNeeded({ trpc }: CheckedBatch): Promise<string[]> {
+  return trpc.event ? (await confirmationReasons(prisma(), trpc.event)).map((reason) => REASON_TEXT[reason]) : [];
+}
 
+/** Refuses the whole batch, with a row in the log per call. */
+export async function refuseAll({ calls, entryOf }: CheckedBatch, error: ToolError): Promise<never> {
+  for (const index of calls.keys()) await logCall(entryOf(index), { outcome: "refused", errorCode: error.code });
+  throw new BatchRefusedError(error, true);
+}
+
+/**
+ * Runs a batch that passed its checks. `confirmsId` is the preview it was
+ * confirmed from: the first row takes it, and as it is unique, only one run does.
+ */
+export async function runCalls(batch: CheckedBatch, confirmsId?: string): Promise<BatchAnswer> {
   const answers = new Map<string, unknown>();
   const results: CallResult[] = [];
   let stopped = false;
-  for (const [index, { call, op }] of checked.entries()) {
+  for (const [index, { call, op }] of batch.calls.entries()) {
     if (stopped || !op) {
       results.push({ ...named(call), status: "notRun" });
       continue;
     }
-    const outcome = await runOne(ctx, event, op, call.input, answers, entryOf(index));
+    const entry = { ...batch.entryOf(index), ...(index === 0 ? { confirmsId } : {}) };
+    const outcome = await runOne(batch.ctx, batch.event, op, call.input, answers, entry);
     if ("error" in outcome) {
       stopped = true;
       results.push({ ...named(call), status: "failed", error: outcome.error });
@@ -169,7 +205,29 @@ export async function runBatch(ctx: ToolContext, event: string | null, calls: re
       results.push({ ...named(call), status: "applied", result: outcome.value });
     }
   }
-  return answerOf(calls, results, stopped ? "The batch stopped at the call that failed. The calls before it are done and stay done. Read what the failed one was about before you send it again." : undefined);
+  const note = "The batch stopped at the call that failed. The calls before it are done and stay done. Read what the failed one was about before you send it again.";
+  return answerOf(batch.calls, results, stopped ? note : undefined);
+}
+
+/** `oxygen_write`: mutations of risk `write`. */
+const WRITE: BatchTool = {
+  name: "oxygen_write",
+  objection(op) {
+    if (op.type === "query" && op.meta.risk === "read") return refusal("NOT_A_WRITE", `${op.path} reads; run it with oxygen_read.`);
+    return op.meta.risk === "write" ? null : refusal("NOT_A_WRITE", `${op.path} is a ${op.meta.risk} operation; run it with oxygen_danger.`);
+  },
+};
+
+export async function runBatch(ctx: ToolContext, event: string | null, calls: readonly WriteCall[], validateOnly: boolean): Promise<BatchAnswer> {
+  const batch = await checkBatch(ctx, WRITE, event, calls);
+  const stopped = await stoppedByChecks(batch, validateOnly);
+  if (stopped) return stopped;
+  const why = await confirmationNeeded(batch);
+  if (why.length > 0) {
+    const message = `Edits need the user's confirmation because ${why.join(" and ")}. Send the same calls to oxygen_danger, which shows what they do and asks for it.`;
+    return refuseAll(batch, refusal("NEEDS_CONFIRMATION", message));
+  }
+  return runCalls(batch);
 }
 
 async function runOne(
@@ -199,6 +257,7 @@ async function runOne(
   try {
     row = await openCall(db, { ...entry, args: input });
   } catch (err) {
+    if (entry.confirmsId && isUniqueViolation(err)) return { error: CONFIRM_USED };
     console.error("[MCP LOG]", err);
     return { error: refusal("LOG_UNAVAILABLE", "The call log could not be written, and nothing is changed without it. The server's log has the details.") };
   }
@@ -222,10 +281,10 @@ async function runOne(
 }
 
 /** Counts the calls and cuts their answers to size. */
-function answerOf(calls: readonly WriteCall[], results: CallResult[], note?: string): BatchAnswer {
+function answerOf(calls: readonly CheckedCall[], results: CallResult[], note?: string): BatchAnswer {
   const count = (...statuses: CallStatus[]) => results.filter(({ status }) => statuses.includes(status)).length;
   for (const { error } of results) if (error?.data !== undefined) error.data = fit(error.data, 8_000).value;
-  const values = results.map(({ result }, i) => (calls[i].fields ? project(result, calls[i].fields) : result));
+  const values = results.map(({ result }, i) => (calls[i].call.fields ? project(result, calls[i].call.fields) : result));
   const errors = sizeOf(results.map(({ error }) => error));
   const room = shares(values.map(sizeOf), Math.max(0, MAX_RESULT_CHARS - errors - 10_000));
   return {

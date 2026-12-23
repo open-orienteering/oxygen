@@ -175,7 +175,7 @@ Claude can do what the web app can, through an MCP server inside the API process
 | Q2 | Local, read-only endpoint. SDK dependencies (own commit), `/api/mcp`, context builder, four read tools, Origin check | in review |
 | Q3 | Render. `oxygen_render` and its REST twin | in review |
 | Q4a | Direct edits. `oxygen_write`, `baseVersion` rule, references in batches, `mcp_calls`, `course.restore`; course and control mutations | in review |
-| Q4b | Confirmed edits. `oxygen_danger`, preview and code, race day; deleting a course or a control | ready |
+| Q4b | Confirmed edits. `oxygen_danger`, preview and code, race day; deleting a course or a control | in review |
 | Q4c | Sheets and objects. The mutations of courseMap, courseObject, pageObject, graphics and layout | ready |
 | Q5 | Live refresh. Watermarks, invalidation, the editor's outside-change handling for objects, sheets, page objects | ready |
 | Q6a | Server profiles and the exposure test. `buildServer(profile)` out of `main()` | blocked: user (prod access waits for the user's word) |

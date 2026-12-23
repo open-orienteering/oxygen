@@ -29,6 +29,7 @@ The types are in `packages/api/src/mcp/meta.ts`; `trpc.ts` gives the tRPC instan
 | `risk` | Section 1.2 |
 | `data` | Section 1.2. Optional |
 | `looseInput` | Set exactly when a part of the input is untyped (`z.unknown()`): why, and where its shape is written down |
+| `preview` | For an operation that is confirmed (section 6.6): `{ op, fields? }`, the read that shows what it is about to change. It gets the operation's own input, and the registry checks that this has what the read needs. Optional |
 | `example` | An input that parses. Optional |
 | `hidden` | Instead of all of the above: the reason, as a sentence |
 
@@ -40,7 +41,7 @@ A base procedure (`viewProcedure`, …) declares nothing. tRPC keeps the last `.
 |---|---|
 | `read` | A query with no effect outside the instance. A mutation is never `read` |
 | `write` | An ordinary edit, which can be undone by hand or from a restore point. Deleting one course object, page object or sheet is `write` |
-| `destructive` | Deletes a course, series, class, runner or event, or something the club shares |
+| `destructive` | Deletes a control, course, series, class, runner or event, or something the club shares |
 | `external` | Reaches a system outside the instance: Eventor, LiveResults, Sheets |
 | `admin` | Needs an instance admin. Every described `adminProcedure` is `admin` |
 
@@ -129,7 +130,7 @@ Map content leaves in one form: a picture from `oxygen_render`, at most 2,000 pi
 
 ## 4. The tools
 
-The list is fixed: it does not grow with the router, so a client's prompt stays small and cached. Now there are six; all but `oxygen_write` are annotated `readOnlyHint`:
+The list is fixed: it does not grow with the router, so a client's prompt stays small and cached. There are seven; all but `oxygen_write` and `oxygen_danger` are annotated `readOnlyHint`:
 
 | Tool | Input | Answer |
 |---|---|---|
@@ -139,6 +140,7 @@ The list is fixed: it does not grow with the router, so a client's prompt stays 
 | `oxygen_read` | `event?`, `calls` (1 to 20) | One answer per call, in order |
 | `oxygen_render` | `event`, `sheet`, `variant?`, `region?`, `dpi?` | A picture of a printed map, and what it shows |
 | `oxygen_write` | `event?`, `calls` (1 to 50), `validateOnly` (false) | How many edits were applied, failed and not run, and one answer per call (section 6) |
+| `oxygen_danger` | `event?`, `calls` (1 to 50), `confirm?` | Without `confirm` what the calls would change and a code; with it, as `oxygen_write` (section 6.6) |
 
 The server's `instructions` say in under 4,096 characters how to work and what the domain's words and units mean. A tool's name, input and order are part of the interface: changing one is a change to this section.
 
@@ -152,7 +154,7 @@ Every word of the query is looked for in the operation's name (5 points), its su
 
 ### 4.3 What is described
 
-The reads of `event`, `course`, `control`, `courseMap`, `courseObject`, `pageObject` and `graphics`, with `permission.myCapabilities` and `permission.courseRelease`. The edits, so far of courses and controls: create, clone, change and restore a course, its variations, number positions and overprint settings; create, change, check and restore a control. Deleting either, course import, the event's map settings and station programming are not described yet (Pending). The snapshot (section 1.7) is the full list.
+The reads of `event`, `course`, `control`, `courseMap`, `courseObject`, `pageObject` and `graphics`, with `permission.myCapabilities` and `permission.courseRelease`. The edits, so far of courses and controls: create, clone, change and restore a course, its variations, number positions and overprint settings; create, change, check and restore a control; with a confirmation, delete a course or a control. Course import, the event's map settings and station programming are not described yet (Pending). The snapshot (section 1.7) is the full list.
 
 ### 4.4 Errors
 
@@ -201,19 +203,31 @@ The routers let a client leave out `baseVersion`, and then the last writer wins.
 
 ### 6.3 When an edit needs a confirmation
 
-On the event's date at the venue, and while the event is checked out to another node (`confirmationReasons` in `race-day.ts`), edits need the user's confirmation. Test events are no exception. Until the confirmation is built (Q4b) such an edit is refused with `NEEDS_CONFIRMATION`. `oxygen_events` says beforehand, under `confirmEdits`.
+On the event's date at the venue, and while the event is checked out to another node (`confirmationReasons` in `race-day.ts`), edits need the user's confirmation. Test events are no exception. `oxygen_write` refuses with `NEEDS_CONFIRMATION`, and the same batch goes to `oxygen_danger`, which previews and confirms it as one. `oxygen_events` says beforehand, under `confirmEdits`. The lease guard holds as ever: what a venue box owns while it has the event is refused, confirmed or not.
 
 ### 6.4 Refusals
 
-`WRITES_OFF`, `NOT_A_WRITE`, `BASE_VERSION_REQUIRED`, `BAD_REFERENCE`, `NEEDS_CONFIRMATION`, `LOG_UNAVAILABLE` (section 7).
+`WRITES_OFF`, `NOT_A_WRITE`, `BASE_VERSION_REQUIRED`, `BAD_REFERENCE`, `NEEDS_CONFIRMATION`, `LOG_UNAVAILABLE` (section 7); from `oxygen_danger` also `NOT_DANGEROUS`, `ONE_AT_A_TIME`, `CONFIRM_MISMATCH`, `CONFIRM_EXPIRED`, `CONFIRM_USED` and `CHANGED_SINCE_PREVIEW`.
 
 ### 6.5 Who made an edit
 
 An edit runs as the connection's user, so the journal, presence and "changed by" name that person as for an edit in the app. That it came from an MCP client stands in the call log.
 
+### 6.6 Confirmed operations
+
+`oxygen_danger` runs one operation of risk `destructive`, `external` or `admin`, or, while edits need a confirmation (section 6.3), a batch of ordinary ones. An ordinary edit at any other time is `NOT_DANGEROUS`; a dangerous operation among others is `ONE_AT_A_TIME`.
+
+**The first call runs nothing.** It checks the calls as `oxygen_write` does, reads what each is about to change (`preview`, section 1.1; an error of that read is the answer, since there is nothing to confirm), and answers `{ status: "preview", why, calls: [{ op, summary, risk, affected? }], confirm, expiresAt, next }`.
+
+**The second call**, with the same event and calls and `confirm`, runs them. The code is random, holds for five minutes and works once. It is bound to who asked, the event, the calls with their inputs, and what the preview read: if that has changed meanwhile, `CHANGED_SINCE_PREVIEW`. A code is spent by the run it starts, also when that run fails.
+
+The log keeps the code's hash, and of the calls and the preview only a hash keyed by the code, so neither can be guessed from the log. The run's row names the preview's in `confirms_id`, which is unique: two runs with one code cannot both start.
+
+**What this protects against.** The two steps stop a mistake and an edit on stale knowledge. They do not stop a client, or a model misled by text it read, that means to go on by itself: it holds the code. The gate that a person holds is the client's own prompt, and the tool asks for one on every call (`destructiveHint`, and `anthropic/requiresUserInteraction` in its `_meta`, which Claude Code follows even where the user has allowed tools for good). Whether prod needs a yes that Oxygen itself sees is decided before the MCP-only service opens (Q6e).
+
 ## 7. The call log
 
-`mcp_calls` has a row per operation that `oxygen_read` or `oxygen_write` ran or refused, and a row per call of the other tools. A call that was not run because of another has none, nor has one that `validateOnly` found in order; a batch refused as a whole has one row. A row holds when, who, which client (its own name, or the start of the `User-Agent` for a 2025 client), tool, operation, event, risk, the input, the outcome (`ok`, `error`, `refused`), the error's code and how long it took. An answer or an error's message is never stored.
+`mcp_calls` has a row per operation that `oxygen_read`, `oxygen_write` or `oxygen_danger` ran or refused, a row per preview, and a row per call of the other tools. A call that was not run because of another has none, nor has one that `validateOnly` found in order; a batch refused as a whole has one row. A row holds when, who, which client (its own name, or the start of the `User-Agent` for a 2025 client), tool, operation, event, risk, the input, the outcome (`ok`, `error`, `refused`, `preview`), the error's code and how long it took. An answer or an error's message is never stored.
 
 - **An edit is logged before it runs** as `started`, and completed after. If the row cannot be written, the edit does not run (`LOG_UNAVAILABLE`). A row still `started` is an edit whose end was not recorded: the process died, or the database did not take the outcome. Look at what it was about to see whether it was made. A read is answered whether or not it can be logged.
 - **The input** is kept when it is small: strings over 256 characters and file contents become their length, and one over 4,096 characters becomes its outline. Of an operation marked `personal` only the outline is kept, of one marked `secret` nothing. `args_digest` is a hash of the whole input, for unmarked operations only.
@@ -235,6 +249,7 @@ An edit runs as the connection's user, so the journal, presence and "changed by"
 | Reads against a database: same answers as the router, forged headers, embargo, refusals, no person in an answer that is not marked `personal` | `integration/mcp-read.test.ts` |
 | References, versions, race day, what the log keeps | `mcp-refs.test.ts`, `mcp-base-version.test.ts`, `mcp-race-day.test.ts`, `mcp-log.test.ts` |
 | Edits against a database: a batch with references, where it stops, every refusal, event date, attribution, the log | `integration/mcp-write.test.ts` |
+| Previews and codes: once, for the same calls and person, unchanged, in time; race day | `integration/mcp-danger.test.ts` |
 | Off behind a login proxy, on the built stack | `e2e/mcp.spec.ts` |
 | `oxygen_render` and its route: the same bytes, refusals, a full queue, embargo and headers | `integration/render-picture.test.ts` |
 
@@ -243,7 +258,6 @@ An edit runs as the connection's user, so the journal, presence and "changed by"
 | Part | Row |
 |---|---|
 | A scope and a rate for pictures | Q6a, Q6b |
-| `oxygen_danger`, the confirmation, edits on race day; deleting a course or a control | Q4b |
 | Edits of sheets, layout, course objects, page objects and graphics | Q4c |
 | Course import (`course.previewImport`, `importCourses`), which takes a file | Q7 |
 | `control.setAirPlusConfig`, `upsertConfig`, `recordProgramming`, `pushBackupPunch`, `importBackupPunches` | Q10b |

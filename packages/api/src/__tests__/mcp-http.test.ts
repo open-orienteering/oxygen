@@ -45,9 +45,9 @@ describe("/api/mcp", () => {
     expect(client.getInstructions()!.length).toBeLessThan(4096);
 
     const { tools } = await client.listTools();
-    expect(tools.map((tool) => tool.name)).toEqual(["oxygen_events", "oxygen_find", "oxygen_describe", "oxygen_read", "oxygen_render", "oxygen_write"]);
+    expect(tools.map((tool) => tool.name)).toEqual(["oxygen_events", "oxygen_find", "oxygen_describe", "oxygen_read", "oxygen_render", "oxygen_write", "oxygen_danger"]);
     for (const tool of tools) {
-      expect(tool.annotations?.readOnlyHint, tool.name).toBe(tool.name !== "oxygen_write");
+      expect(tool.annotations?.readOnlyHint, tool.name).toBe(!["oxygen_write", "oxygen_danger"].includes(tool.name));
       expect(tool.inputSchema.type, tool.name).toBe("object");
     }
 

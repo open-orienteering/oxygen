@@ -29,6 +29,11 @@ export interface McpDescribed {
   data?: McpDataClass;
   /** Why a part of the input is untyped, and where its shape is written down. */
   looseInput?: string;
+  /**
+   * The read that shows what the operation is about to change, before the
+   * user confirms it: it takes the same input, as far as it has the fields.
+   */
+  preview?: { op: string; fields?: readonly string[] };
   /** An input that parses. */
   example?: unknown;
 }

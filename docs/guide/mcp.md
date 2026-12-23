@@ -6,7 +6,7 @@ Or let it do the work: "add these nine controls and make a course of them", "ren
 
 **What Claude can read.** The event, its map's facts (scale, bounds, contour interval), controls, courses and their checks, printed maps with their layout, course objects and graphics. It can also look at a printed map as a picture, whole or a part of it larger, so you can ask "does the description cover anything important?" It cannot reach the map drawing itself: no map files, and not what lies at a point of the map either.
 
-**What Claude can change.** So far controls and courses: create, move, describe and check controls, build and change courses with their variations, move numbers, set the event's overprint sizes, bring back a deleted course or control. It cannot delete a course or a control yet, nor change sheets, classes or runners.
+**What Claude can change.** So far controls and courses: create, move, describe and check controls, build and change courses with their variations, move numbers, set the event's overprint sizes, delete a course or a control and bring it back. It cannot change sheets, classes or runners yet.
 
 ## Connect
 
@@ -25,10 +25,10 @@ The address answers "MCP is off" with the reason when it is not available: behin
 - **An edit is saved at once**, as if you had made it in Oxygen, under your name. An open Oxygen page shows it when it next refreshes, and you can change it back there; Undo in the course editor covers only what you did in that editor.
 - **Nobody's work is overwritten unseen.** Claude has to say which version of a course or control it changes. If somebody changed it in the meantime, the edit is refused and Claude has to read it again. Changing several courses at once, and settings of the whole event, have no such check.
 - **Several edits go in one step.** They run in order. If one fails the rest are not run, and Claude is told which are done.
-- **On the event's date**, and while the event is checked out to a venue box, Claude cannot edit.
+- **Deleting asks first.** Before Claude deletes a course or a control, Oxygen shows what goes with it (which classes, which courses) and gives a code that holds for five minutes. Claude tells you, and deletes only with the code. On the event's date, and while the event is checked out to a venue box, every edit goes this way.
 - **Everything is written down.** Oxygen keeps a log of what Claude ran, for 180 days, in the database table `mcp_calls`.
 
-Claude Code asks before it uses a tool, unless you have allowed it. `oxygen_write` is the one that changes things: allow the others for good if you like, and that one when you trust the task.
+Claude Code asks before it uses a tool, unless you have allowed it. `oxygen_write` changes things: allow it for good when you trust the task. `oxygen_danger` deletes; Claude Code asks about it every time, and that question is your real protection, so read it before you say yes. The others only read.
 
 ## What Claude sees
 
