@@ -4,7 +4,7 @@ import { TRPCError } from "@trpc/server";
 import { z } from "zod";
 import { buildMcpContext, UnknownEventError, type McpPrincipal } from "./context.js";
 import { lookUp, refusalFor, runOperation } from "./dispatch.js";
-import { toToolError, type ToolError } from "./errors.js";
+import { issuesOf, toToolError, type ToolError } from "./errors.js";
 import { areasOf, findOperations } from "./find.js";
 import type { Operation, Registry } from "./registry.js";
 import { inputJsonSchema } from "./schema.js";
@@ -43,21 +43,34 @@ async function own(ctx: ToolContext, path: string, event: string | null, input?:
   return runOperation(await buildMcpContext(ctx.principal, event), op, input);
 }
 
-const events: ToolDefinition<{ event?: string }> = {
+/** The list of events leaves room for what else oxygen_events says. */
+const EVENTS_ROOM = MAX_RESULT_CHARS - 10_000;
+
+const events: ToolDefinition<{ event?: string; query?: string }> = {
   name: "oxygen_events",
   title: "Events",
   description:
     "Start here. Lists the events on this Oxygen instance and says what this connection may do. " +
     "With `event`, also what you may do in that event and whether its courses are released.",
   annotations: READ_ONLY,
-  input: z.object({ event: eventField.optional() }).strict(),
-  async run({ event }, ctx) {
-    const list = (await own(ctx, "event.list", null)) as Record<string, unknown>[];
+  input: z
+    .object({
+      event: eventField.optional(),
+      query: z.string().max(100).describe("Only events with this in their name or date (2026-05)").optional(),
+    })
+    .strict(),
+  async run({ event, query }, ctx) {
+    const all = (await own(ctx, "event.list", null)) as Record<string, unknown>[];
+    const wanted = query?.trim().toLowerCase();
+    const list = wanted ? all.filter((e) => `${String(e.name)} ${String(e.date)}`.toLowerCase().includes(wanted)) : all;
+    // The owner is a person; event.list has the name for a connection that may read it.
+    const { value: shown, truncated } = fit(list.map(({ owner: _owner, ...rest }) => rest), EVENTS_ROOM);
     const value: Record<string, unknown> = {
       instance: { name: "Oxygen", version: ctx.version },
       connection: { mode: "read-only", personalData: ctx.principal.people },
-      // The owner is a person; event.list has the name for a connection that may read it.
-      events: list.map(({ owner: _owner, ...rest }) => rest),
+      total: list.length,
+      events: shown,
+      ...(truncated ? { truncated, hint: "Too many to list. Name a part of the event's name or date in query." } : {}),
     };
     if (event) {
       value.event = {
@@ -101,7 +114,7 @@ const describe: ToolDefinition<{ ops?: string[]; area?: string }> = {
   annotations: READ_ONLY,
   input: z
     .object({
-      ops: z.array(z.string()).min(1).max(30).describe("Names of operations, such as course.detail").optional(),
+      ops: z.array(z.string().max(100)).min(1).max(30).describe("Names of operations, such as course.detail").optional(),
       area: z.string().max(50).describe("All operations of this area").optional(),
     })
     .strict()
@@ -126,7 +139,9 @@ const describe: ToolDefinition<{ ops?: string[]; area?: string }> = {
         example,
       };
     });
-    return { value: { operations: described }, failed: described.every((d) => "error" in d) };
+    const { value: shown, truncated, returned } = fit(described, MAX_RESULT_CHARS - 2_000);
+    const cut = truncated ? { truncated, returned, hint: "Too long. Name fewer operations at a time." } : {};
+    return { value: { operations: shown, ...cut }, failed: described.every((d) => "error" in d) };
   },
 };
 
@@ -153,7 +168,7 @@ const read: ToolDefinition<{ event?: string; calls: ReadCall[] }> = {
         .array(
           z
             .object({
-              op: z.string().describe("The operation, such as course.list"),
+              op: z.string().max(100).describe("The operation, such as course.list"),
               input: z.unknown().describe("Its input; leave it out when it takes none").optional(),
               event: eventField.describe("Another event than the one above").optional(),
               fields: z
@@ -193,8 +208,13 @@ const read: ToolDefinition<{ event?: string; calls: ReadCall[] }> = {
         answers.push({ op: op.path, error: errorOf(err) });
       }
     }
-    const sizes = answers.map((answer) => JSON.stringify(answer.value)?.length ?? 0);
-    const room = shares(sizes, MAX_RESULT_CHARS - 2_000);
+    const sizeOf = (value: unknown) => JSON.stringify(value)?.length ?? 0;
+    if (sizeOf(answers.map(({ error }) => error)) > MAX_RESULT_CHARS / 3) {
+      for (const { error } of answers) if (error?.issues) error.issues = error.issues.slice(0, 2);
+    }
+    const errors = sizeOf(answers.map(({ error }) => error));
+    // The rest is for the frame around the answers.
+    const room = shares(answers.map(({ value }) => sizeOf(value)), Math.max(0, MAX_RESULT_CHARS - errors - 6_000));
     const results = answers.map(({ op, error, value, total, offset }, i) => {
       if (error) return { op, error };
       const { value: result, ...cut } = fit(value, room[i]);
@@ -232,8 +252,8 @@ export async function callTool(name: string, args: unknown, ctx: ToolContext): P
   if (!tool) return null;
   const parsed = tool.input.safeParse(args ?? {});
   if (!parsed.success) {
-    const issues = parsed.error.issues.map((issue) => ({ path: issue.path.join("."), message: issue.message }));
-    return resultOf({ value: { error: { code: "BAD_REQUEST", message: `The input of ${name} does not fit.`, issues } }, failed: true });
+    const error = { code: "BAD_REQUEST", message: `The input of ${name} does not fit.`, issues: issuesOf(parsed.error) };
+    return resultOf({ value: { error }, failed: true });
   }
   try {
     return resultOf(await tool.run(parsed.data, ctx));

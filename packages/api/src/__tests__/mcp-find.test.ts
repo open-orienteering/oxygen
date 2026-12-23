@@ -16,6 +16,8 @@ describe("findOperations on Oxygen's own operations", () => {
     ["list the courses", "course.list"],
     ["controls of the event", "control.list"],
     ["printed maps", "courseMap.list"],
+    ["maps", "course.mapMetadata"],
+    ["position of controls", "course.controlCoordinates"],
     ["uploaded images", "graphics.list"],
     ["start times of runners", "event.startScreen"],
     ["scale of the map", "course.mapMetadata"],
@@ -32,7 +34,9 @@ describe("findOperations on Oxygen's own operations", () => {
     const some = findOperations(registry, "course", undefined, 2);
     expect(some.operations).toHaveLength(2);
     expect(some.total).toBeGreaterThan(2);
-    expect(findOperations(registry, "xyzzy", undefined, 5)).toEqual({ total: 0, operations: [] });
+    for (const nonsense of ["xyzzy", "?", "x y"]) {
+      expect(findOperations(registry, nonsense, undefined, 5)).toEqual({ total: 0, operations: [] });
+    }
   });
 
   it("counts the areas", () => {

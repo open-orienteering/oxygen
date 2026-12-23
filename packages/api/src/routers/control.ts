@@ -586,8 +586,9 @@ export const controlRouter = router({
   list: coursesViewProcedure
     .meta({
       mcp: {
-        summary: "Lists the controls with codes, name, status, position, description and SI units",
-        description: "`id` is the punch code, or a number of its own for a start or finish. Positions are millimetres on the map's paper.",
+        summary: "Lists the event's controls with codes, name, kind, status, description, notes and SI units",
+        description:
+          "`id` is the first punch code, or the control's own number when it has no code. Where the controls are is in course.controlCoordinates.",
         risk: "read",
       },
     })
@@ -1293,7 +1294,8 @@ export const controlRouter = router({
   detail: coursesViewProcedure
     .meta({
       mcp: {
-        summary: "One control in full: position, description, SI units and the courses that use it",
+        summary: "One control with its description, its SI units and the courses that use it",
+        description: "Its kind, notes and version token are in control.list, its place in course.controlCoordinates.",
         risk: "read",
       },
     })
@@ -1408,18 +1410,12 @@ export const controlRouter = router({
    * extra.
    */
   suggestDescription: coursesViewProcedure
-    .meta({
-      mcp: {
-        summary: "Suggests control descriptions for a point, from the map features around it",
-        description: "Up to three candidates, nearest first. Empty when the map has nothing it recognises there.",
-        risk: "read",
-      },
-    })
+    .meta({ mcp: { hidden: "Answers which map symbol lies where; asked point by point it would give the vector map away." } })
     .input(
       z.object({
-        x: z.number().finite().describe("Millimetres on the map's paper, as a control's xpos"),
-        y: z.number().finite().describe("Millimetres on the map's paper, as a control's ypos"),
-        radiusMm: z.number().positive().max(20).describe("How far around the point to look, in millimetres on the map").optional(),
+        x: z.number().finite(),
+        y: z.number().finite(),
+        radiusMm: z.number().positive().max(20).optional(),
       }),
     )
     .query(async ({ ctx, input }) => {

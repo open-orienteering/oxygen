@@ -1353,7 +1353,13 @@ export const eventRouter = router({
   // ─── Rental card fee ────────────────────────────────────
 
   getCardFee: viewProcedure
-    .meta({ mcp: { summary: "The fee for a rented SI card, as the registration settings show it", risk: "read" } })
+    .meta({
+      mcp: {
+        summary: "The fee for a rented SI card, as the registration settings show it",
+        description: "A whole amount in the event's currency (25 is 25 kr), not hundredths.",
+        risk: "read",
+      },
+    })
     .query(async ({ ctx }) => {
     const event = await ctx.db.event.findUnique({
       where: { id: ctx.event.id },

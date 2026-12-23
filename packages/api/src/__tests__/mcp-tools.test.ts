@@ -1,0 +1,87 @@
+/** The tools without a database: what they refuse, and that an answer stays short (docs/system/mcp.md §4). */
+import { beforeAll, describe, expect, it } from "vitest";
+import type { Operation, Registry } from "../mcp/registry.js";
+import type { ToolContext } from "../mcp/tools.js";
+import { MAX_RESULT_CHARS } from "../mcp/trim.js";
+
+process.env.DATABASE_URL = "postgresql://nobody:nobody@127.0.0.1:1/none";
+
+let ctx: ToolContext;
+let call: (name: string, args: unknown) => Promise<{ text: string; value: any; isError: boolean }>;
+
+beforeAll(async () => {
+  const { appRegistry } = await import("../mcp/app.js");
+  const { callTool } = await import("../mcp/tools.js");
+  ctx = { registry: appRegistry(), principal: { kind: "local", people: false }, version: "test" };
+  call = async (name, args) => {
+    const result = await callTool(name, args, ctx);
+    const [{ text }] = result!.content as { text: string }[];
+    return { text, value: JSON.parse(text), isError: result!.isError ?? false };
+  };
+}, 30_000);
+
+describe("oxygen_read", () => {
+  /** The real registry with one operation declared differently. */
+  const withOperation = (path: string, change: Partial<Operation>, risk: Operation["meta"]["risk"]): Registry => {
+    const list = ctx.registry.operations.get("course.list")!;
+    const operations = new Map(ctx.registry.operations);
+    operations.set(path, { ...list, path, ...change, meta: { ...list.meta, risk } });
+    return { ...ctx.registry, operations };
+  };
+
+  it.each([
+    ["course.create", { type: "mutation" }, "write"],
+    ["eventor.events", { type: "query" }, "external"],
+    ["users.list", { type: "query" }, "admin"],
+  ] as const)("does not run %s, which is no read", async (path, change, risk) => {
+    const before = ctx;
+    ctx = { ...ctx, registry: withOperation(path, change, risk) };
+    try {
+      expect((await call("oxygen_read", { calls: [{ op: path }] })).value.results).toMatchObject([{ error: { code: "NOT_A_READ" } }]);
+    } finally {
+      ctx = before;
+    }
+  });
+
+  it("takes at most 20 calls", async () => {
+    const calls = Array.from({ length: 21 }, () => ({ op: "course.list" }));
+    expect((await call("oxygen_read", { calls })).value.error).toMatchObject({ code: "BAD_REQUEST", issues: [{ path: "calls" }] });
+  });
+
+  it("answers a flood of wrong input within the limit", async () => {
+    const flood = Object.fromEntries(Array.from({ length: 20_000 }, (_, i) => [`key${i}`, i]));
+    expect((await call("oxygen_read", flood)).text.length).toBeLessThan(2_000);
+    const calls = Array.from({ length: 20 }, (_, i) => ({ op: "nope.nope", input: i, fields: [""] }));
+    expect((await call("oxygen_read", { calls })).text.length).toBeLessThan(MAX_RESULT_CHARS);
+  });
+});
+
+describe("oxygen_find", () => {
+  it("names the areas when nothing was asked or nothing matches", async () => {
+    expect((await call("oxygen_find", {})).value).toEqual({ areas: expect.objectContaining({ courseMap: 3 }) });
+    expect((await call("oxygen_find", { query: "xyzzy" })).value).toMatchObject({ total: 0, areas: { courseMap: 3 } });
+  });
+});
+
+describe("oxygen_describe", () => {
+  it("describes a whole area, and says so when there is none", async () => {
+    const { value } = await call("oxygen_describe", { area: "courseMap" });
+    expect(value.operations.map((o: { op: string }) => o.op)).toEqual(["courseMap.get", "courseMap.list", "courseMap.resolveSheet"]);
+    expect(await call("oxygen_describe", { area: "nope" })).toMatchObject({ isError: true, value: { areas: { courseMap: 3 } } });
+  });
+
+  it("gives the reason for a hidden operation beside the others", async () => {
+    const { value, isError } = await call("oxygen_describe", { ops: ["course.downloadMap", "course.list"] });
+    expect(isError).toBe(false);
+    expect(value.operations).toMatchObject([
+      { error: { code: "NOT_OFFERED", message: expect.stringContaining("vector map data") } },
+      { op: "course.list", risk: "read", input: "none" },
+    ]);
+  });
+
+  it("everything at once stays within the limit", async () => {
+    for (const area of new Set([...ctx.registry.operations.values()].map((op) => op.area))) {
+      expect((await call("oxygen_describe", { area })).text.length, area).toBeLessThan(MAX_RESULT_CHARS);
+    }
+  });
+});

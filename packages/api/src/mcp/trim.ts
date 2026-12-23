@@ -70,19 +70,21 @@ export function fit(value: Json, max: number): Fitted {
       };
     }
   }
+  // As deep as there is room for; one line always fits.
+  const outlines = [2, 1, 0].map((depth) => outline(value, depth));
   return {
-    value: outline(value),
+    value: outlines.find((candidate) => size(candidate) <= max) ?? `${typeName(value).slice(0, 200)}…`,
     truncated: true,
     hint: "Too long. This is only its outline: ask for the parts you need with fields.",
   };
 }
 
-/** Names, types and lengths two levels down, so that the caller can pick `fields`. */
-function outline(value: Json, depth = 0): Json {
+/** Names, types and lengths, some levels down, so that the caller can pick `fields`. */
+function outline(value: Json, depth: number): Json {
   if (Array.isArray(value)) return `list of ${value.length}${value.length > 0 ? `, each ${typeName(value[0])}` : ""}`;
-  if (!isObject(value) || depth === 2) return typeName(value);
+  if (!isObject(value) || depth === 0) return typeName(value);
   const entries = Object.entries(value);
-  const shown = entries.slice(0, 60).map(([key, inner]) => [key, outline(inner, depth + 1)] as const);
+  const shown = entries.slice(0, 60).map(([key, inner]) => [key, outline(inner, depth - 1)] as const);
   if (entries.length > shown.length) shown.push(["…", `${entries.length - shown.length} more`]);
   return Object.fromEntries(shown);
 }

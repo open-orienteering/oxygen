@@ -2,7 +2,7 @@
 
 Ask Claude about an event instead of clicking through it: "which courses use control 45?", "is every sheet of the long course on A4?", "what is left to check before we print?" Claude reads Oxygen through MCP, the protocol AI clients use to reach other programs. This page is the detail behind it; how it works inside is in [system/mcp.md](../system/mcp.md).
 
-**So far Claude can read, not change anything.** It reaches the event, its map's facts (scale, bounds, contour interval), controls, courses and their checks, printed maps with their layout, course objects and graphics. It cannot reach the map drawing itself: no symbols, no map files.
+**So far Claude can read, not change anything.** It reaches the event, its map's facts (scale, bounds, contour interval), controls, courses and their checks, printed maps with their layout, course objects and graphics. It cannot reach the map drawing itself: no map files, and not what lies at a point of the map either.
 
 ## Connect
 

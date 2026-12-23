@@ -8,16 +8,19 @@ export interface Found {
   data?: string;
 }
 
+/** Words that say nothing about an operation. */
+const EMPTY = new Set(["a", "an", "and", "by", "for", "in", "is", "my", "of", "on", "or", "the", "to", "what", "which", "with"]);
+
 const words = (text: string): string[] =>
   text
     .replace(/([a-z])([A-Z])/g, "$1 $2")
     .toLowerCase()
     .split(/[^\p{L}\p{N}]+/u)
-    .filter((word) => word.length > 1);
+    .filter((word) => word.length > 1 && !EMPTY.has(word));
 
 /** A word matches its plural and its other endings: "courses" finds "course". */
 const matches = (have: string, want: string) => {
-  const stem = want.length > 4 ? want.replace(/(ies|es|s)$/, "") : want;
+  const stem = want.length > 4 ? want.replace(/(ies|es|s)$/, "") : want.length === 4 ? want.replace(/s$/, "") : want;
   return have.startsWith(stem);
 };
 
@@ -38,11 +41,11 @@ export function foundOf({ path, meta }: Operation): Found {
   return { op: path, summary: meta.summary, risk: meta.risk, ...(meta.data ? { data: meta.data } : {}) };
 }
 
-/** The best matches first; every operation of the area when there is no query. */
+/** The best matches first; every operation of the area when there is no query. A query without a word matches nothing. */
 export function findOperations(registry: Registry, query: string | undefined, area: string | undefined, limit: number) {
   const wanted = words(query ?? "");
   const pool = [...registry.operations.values()].filter((op) => !area || op.area === area);
-  const hits = wanted.length
+  const hits = query?.trim()
     ? pool
         .map((op) => ({ op, score: score(op, wanted) }))
         .filter((hit) => hit.score > 0)

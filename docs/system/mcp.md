@@ -72,6 +72,7 @@ A query is `read`, `external` or `admin`.
 | `event.current`, `changeWatermarks`, `counterState`, `dbStatus` | The web client's own state and change polls |
 | `course.getById`, `control.getById` | Overlap `course.detail`, `control.list` and `control.detail` |
 | `control.serverTime` | Station programming; every call asks an NTP server |
+| `control.suggestDescription` | Answers which map symbol lies where; asked point by point it would give the vector map away |
 
 `router-auth-sweep.test.ts` holds two lines of this: every procedure an anonymous caller may reach, and every one that asks for the node secret, is hidden. Procedures that also answer a kiosk key (`course.list`, `event.dashboard`) are not hidden: a kiosk is one more caller of them, and an MCP call never carries its key.
 
@@ -122,7 +123,7 @@ The class holds for whole operations. One that is not marked must not name a per
 
 ### 3.2 Map data
 
-No operation answers with vector map data. `course.mapMetadata` gives scale, bounds, calibration and the document's hash; the downloads behind the hash are REST routes, which MCP does not call.
+No operation answers with vector map data. `course.mapMetadata` gives scale, bounds, calibration and the document's hash; the downloads behind the hash are REST routes, which MCP does not call. Nor does one answer what the map shows at a point: a sweep of such questions is the map again.
 
 ## 4. The tools
 
@@ -130,7 +131,7 @@ The list is fixed: it does not grow with the router, so a client's prompt stays 
 
 | Tool | Input | Answer |
 |---|---|---|
-| `oxygen_events` | `event?` | The instance, what the connection may do, the events. With `event`, also the caller's capabilities in it and whether its courses are released |
+| `oxygen_events` | `event?`, `query?` | The instance, what the connection may do, the events, or those with the query in their name or date. With `event`, also the caller's capabilities in it and whether its courses are released |
 | `oxygen_find` | `query?`, `area?`, `limit` (20) | Operations that match, one line each with risk and data class; the areas when neither is given or nothing matched |
 | `oxygen_describe` | `ops` or `area` | Per operation what it does and the JSON Schema of its input |
 | `oxygen_read` | `event?`, `calls` (1 to 20) | One answer per call, in order |
@@ -143,7 +144,7 @@ A call is `{ op, input?, event?, fields?, limit?, offset? }`. It runs queries of
 
 ### 4.2 `oxygen_find`
 
-Every word of the query is looked for in the operation's name (5 points), its summary (3) and its description (1), at the start of a word and without its plural ending. Best first, then by name.
+Every word of the query is looked for in the operation's name (5 points), its summary (3) and its description (1), at the start of a word and without its plural ending; words such as "of" and "the" do not count. Best first, then by name. A query without a word matches nothing.
 
 ### 4.3 What is described
 
@@ -155,7 +156,7 @@ An error is `{ code, message, issues?, data? }`. Oxygen's own refusals keep tRPC
 
 ### 4.5 Long answers
 
-A tool result holds at most about 60,000 characters. When several calls share it, the short answers get what they need and the long ones an equal share of the rest. A list that is too long is cut after a whole item, with `truncated`, `returned` and `total`; anything else is replaced by its outline (names, types, lengths), so that the caller can ask for `fields`.
+A tool result holds at most about 60,000 characters. When several calls share it, the short answers get what they need and the long ones an equal share of the rest. A list that is too long is cut after a whole item, with `truncated`, `returned` and `total`; anything else is replaced by its outline (names, types, lengths), so that the caller can ask for `fields`; the outline is as deep as there is room for. A list of events or descriptions is cut the same way and says how to narrow it. An error names at most 20 issues, in at most 400 characters each.
 
 ## 5. Settings
 
@@ -176,8 +177,9 @@ How to connect a client is in the [guide](../guide/mcp.md).
 | The rule on Oxygen's own router: undeclared, the list from before it, snapshot | `mcp-surface.test.ts` |
 | Peer and self-deciding procedures are hidden, admin operations say `admin` | `router-auth-sweep.test.ts` |
 | When it is on; search; errors; paging and trimming | `mcp-config.test.ts`, `mcp-find.test.ts`, `mcp-errors.test.ts`, `mcp-trim.test.ts` |
+| What the tools refuse, `NOT_A_READ` among it; answers within the limit | `mcp-tools.test.ts` |
 | The endpoint with the SDK's own client in both protocol forms; body limit, `Origin`, off | `mcp-http.test.ts` |
-| Reads against a database: same answers as the router, forged headers, embargo, refusals | `integration/mcp-read.test.ts` |
+| Reads against a database: same answers as the router, forged headers, embargo, refusals, no person in an answer that is not marked `personal` | `integration/mcp-read.test.ts` |
 | Off behind a login proxy, on the built stack | `e2e/mcp.spec.ts` |
 
 ## Pending

@@ -13,7 +13,7 @@
     "control.detail": {
       "type": "query",
       "risk": "read",
-      "summary": "One control in full: position, description, SI units and the courses that use it",
+      "summary": "One control with its description, its SI units and the courses that use it",
       "input": "5e0f1dbe9458f413"
     },
     "control.getAirPlusConfig": {
@@ -35,7 +35,7 @@
     "control.list": {
       "type": "query",
       "risk": "read",
-      "summary": "Lists the controls with codes, name, status, position, description and SI units",
+      "summary": "Lists the event's controls with codes, name, kind, status, description, notes and SI units",
       "input": null
     },
     "control.listAllBackupPunches": {
@@ -49,10 +49,7 @@
       "hidden": "Station-programming clock check that probes an NTP server on each call."
     },
     "control.suggestDescription": {
-      "type": "query",
-      "risk": "read",
-      "summary": "Suggests control descriptions for a point, from the map features around it",
-      "input": "63c986bc70b80904"
+      "hidden": "Answers which map symbol lies where; asked point by point it would give the vector map away."
     },
     "course.checks": {
       "type": "query",

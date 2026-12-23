@@ -61,6 +61,14 @@ describe("oxygen_events", () => {
     expect(value.event.courseRelease).toHaveProperty("released");
   });
 
+  it("finds an event by a part of its name", async () => {
+    const client = await connect();
+    const { value: all } = await callTool(client, "oxygen_events");
+    const { name } = all.events.find((e: { nameId: string }) => e.nameId === ctx.event.nameId);
+    const { value } = await callTool(client, "oxygen_events", { query: name.toUpperCase() });
+    expect(value).toMatchObject({ total: 1, events: [{ nameId: ctx.event.nameId }] });
+  });
+
   it("says so when there is no such event", async () => {
     expect(await callTool(await connect(), "oxygen_events", { event: "no-such-event" })).toMatchObject({
       isError: true,
@@ -139,15 +147,35 @@ describe("oxygen_read", () => {
     expect(open.value.results[0].result).toMatchObject([{ name: "Anna Secret" }]);
   });
 
-  it("no described read that is not marked personal names the runner", async () => {
+  it("no described read that is not marked personal names a person", async () => {
+    // A user who set the courses and checked a control, an organiser's contact, and the runner of the fixture.
+    const setter = await ctx.db.user.create({
+      data: { email: `setter-${suffix}@mcp-test.example`, displayName: "Sven Secret", isAdmin: true, active: true },
+    });
+    const api = makeCaller(ctx.event, { user: setter, authMode: "dev" } as never);
+    const [course] = await api.course.list();
+    await api.course.update({ id: course.id, name: "Long", baseVersion: course.version });
+    await api.control.check({ controlId: 31, checked: true });
+    const sheet = await api.courseMap.create({ name: "Long A4", kind: "course", courseId: course.id });
+    await ctx.db.event.update({ where: { id: ctx.eventId }, data: { email: "Olga.Secret@example.com", phone: "Secret-070" } });
+
+    const inputs: Record<string, unknown> = {
+      "course.detail": { id: course.id },
+      "course.variantList": { courseId: course.id },
+      "course.checks": { courseId: course.id },
+      "control.detail": { id: 31 },
+      "courseMap.get": { seq: sheet.seq },
+      "courseMap.resolveSheet": { seq: sheet.seq },
+    };
     const client = await connect();
     const calls = [...appRegistry().operations.values()]
-      .filter((op) => op.type === "query" && op.meta.risk === "read" && op.meta.data !== "personal" && op.inputOptional)
-      .map((op) => ({ op: op.path }));
+      .filter((op) => op.type === "query" && op.meta.risk === "read" && op.meta.data !== "personal")
+      .map((op) => ({ op: op.path, input: inputs[op.path] }));
     for (let i = 0; i < calls.length; i += 20) {
       const { value } = await callTool(client, "oxygen_read", { event: ctx.event.nameId, calls: calls.slice(i, i + 20) });
       for (const result of value.results) expect(result, result.op).not.toHaveProperty("error");
-      expect(JSON.stringify(value)).not.toContain("Anna");
+      expect(JSON.stringify(value)).not.toMatch(/secret/i);
+      expect(JSON.stringify(value)).not.toContain(setter.id);
     }
   });
 

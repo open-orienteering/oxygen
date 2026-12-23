@@ -48,6 +48,11 @@ describe("fit", () => {
     });
     expect(fit([long], 300).value).toBe("list of 1, each { name, points, meta, none }");
   });
+  it("makes the outline shallower until it fits as well", () => {
+    const wide = (depth: number): unknown =>
+      depth === 0 ? "x" : Object.fromEntries(Array.from({ length: 40 }, (_, i) => [`key${i}`, wide(depth - 1)]));
+    for (const max of [300, 3_000, 30_000]) expect(JSON.stringify(fit(wide(3), max).value).length).toBeLessThanOrEqual(max);
+  });
 });
 
 it("shares the room: short answers whole, long ones equal parts of the rest", () => {

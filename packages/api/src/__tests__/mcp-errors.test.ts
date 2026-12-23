@@ -1,7 +1,7 @@
 import { TRPCError } from "@trpc/server";
 import { expect, it } from "vitest";
 import { z } from "zod";
-import { toToolError } from "../mcp/errors.js";
+import { issuesOf, toToolError } from "../mcp/errors.js";
 import { versionConflict } from "../version-conflict.js";
 
 it("passes a refusal on", () => {
@@ -38,4 +38,13 @@ it("keeps the detail of an unexpected error", () => {
   ]) {
     expect(JSON.stringify(toToolError(err))).not.toContain("secret");
   }
+});
+
+it("stays short whatever was sent", () => {
+  const strict = z.object({ id: z.number() }).strict();
+  const keys = strict.safeParse({ id: 1, ...Object.fromEntries(Array.from({ length: 5_000 }, (_, i) => [`key${i}`, i])) }).error!;
+  const items = z.array(z.number()).safeParse(Array.from({ length: 5_000 }, () => "x")).error!;
+  expect(JSON.stringify(issuesOf(keys)).length).toBeLessThan(600);
+  expect(issuesOf(items)).toHaveLength(21);
+  expect(issuesOf(items).at(-1)).toEqual({ path: "", message: "4980 more" });
 });
