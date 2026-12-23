@@ -89,7 +89,10 @@ export async function restorePoint(db: PrismaClient, eventId: bigint, id: string
         }
         const diff = diffOf(point.content, now);
         const savedAs = await storePoint(tx, eventId, now, { kind: "restore", createdBy: by.userId, via: by.via, keep: [id] });
-        if (!diff.empty) await write(tx, eventId, point.content, diff);
+        if (!diff.empty) {
+          await write(tx, eventId, point.content, diff);
+          await tx.restorePoint.update({ where: { id }, data: { restoredAt: new Date() }, select: { id: true } });
+        }
         return { savedAs, diff };
       },
       { timeout: 60_000, maxWait: 10_000 },

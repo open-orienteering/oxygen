@@ -22,6 +22,8 @@ CREATE TABLE "oxygen"."restore_points" (
     "graphic_hashes" TEXT[] NOT NULL,
     "size_bytes" INTEGER NOT NULL,
     "data" BYTEA NOT NULL,
+    -- When the event last went back to it; open tabs watch the newest.
+    "restored_at" TIMESTAMPTZ(6),
 
     CONSTRAINT "restore_points_pkey" PRIMARY KEY ("id"),
     CONSTRAINT "restore_points_kind_check" CHECK ("kind" IN ('manual', 'auto', 'restore')),

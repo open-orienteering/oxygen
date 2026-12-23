@@ -94,6 +94,12 @@ Only what differs. A row that is back has its old id and number, so links, addre
 
 Points are the cloud's: a venue box forwards `create` and `restore` (`cloud-ownership.ts`), has none of its own, and does not offer them in the app. A point cannot be deleted by hand.
 
+## 6. In the app
+
+The section is at the end of the Event page, for who has `courses.edit`, and not on a venue box. It lists the points with time, name, kind and how much they hold, and makes one. *Compare…* opens under a point what going back would change (section 3); the button that does it is there for who has `event.manage`, and sends the `state` that was compared as `expect`. When the event has changed meanwhile, the comparison is read again and says so.
+
+`event.counterState`, which every open tab polls ([course-layer.md](../course-layer.md) §7), has two more keys: `restorePoints` moves with the list, and `restored` is when the event last went back (`restored_at` of the point it went back to). When `restored` moves, a tab reads everything again that a point holds, and `RestoredBanner` says on top that the event went back to an earlier state, until it is closed. The tab that did it shows the same line. An edit begun on the earlier state is refused as any stale one (section 4.2).
+
 ## Tests
 
 | What | Where |
@@ -102,11 +108,11 @@ Points are the cloud's: a venue box forwards `create` and `restore` (`cloud-owne
 | What a point holds; images stored once; going back with ids and numbers, versions, journal, names that changed places, routes, variants, the controllers' marks left alone; every refusal; a failure half way | `integration/restore-point.test.ts` |
 | When an automatic one is due, and before which operations | `mcp-auto-point.test.ts`, `integration/mcp-restore-point.test.ts` |
 | A new rotation of the map in between | `integration/map-rotation.test.ts` |
+| The Event page and other open tabs | `e2e/restore-points.spec.ts`; `packages/web/src/lib/__tests__/external-changes.test.ts` |
 | From an MCP client: shown, confirmed, and not when something has changed | `integration/mcp-danger.test.ts` |
 
 ## Pending
 
 | Part | Row |
 |---|---|
-| The section on the Event page; other tabs told of a restore | Q8c |
 | Going back across a change of map | Q10d |

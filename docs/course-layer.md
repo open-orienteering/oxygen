@@ -1442,8 +1442,9 @@ string: only "the same as before" means anything.
 | `pageObjects` | the event's `page_objects` | `pageObject`, `courseMap` |
 | `graphics` | the event's images and the club's | `graphics` |
 | `mapPatch` | the correction's document, version and on/off; empty without one | `course.mapMetadata`, whose `patchVersion` makes the client ask for the correction (`map-patches.md` §3.3) |
+| `restorePoints`, `restored` | the list of restore points; when the event last went back to one | `restorePoint`; everything a point holds ([system/restore-points.md](system/restore-points.md) §6) |
 
-`mapPatch` hashes its row. The other four hash the number of rows and the
+`mapPatch` hashes its row. The four above it hash the number of rows and the
 sum of their `updated_at`, so a deleted row moves them whatever its age (these tables
 delete rows for good), and so does a write whose transaction began before
 another's that is already in: a newest-time watermark would miss both.

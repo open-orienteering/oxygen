@@ -1036,7 +1036,8 @@ export const eventRouter = router({
    * The layout's tables (docs/course-layer.md §7) delete rows for good, which
    * a maximum does not see, and a long transaction commits rows older than the
    * newest: their marks hash the count and the sum of `updated_at`. Opaque;
-   * '' for no map correction.
+   * '' for no map correction. `restored` is when the event last went back to a
+   * restore point (docs/system/restore-points.md §6).
    */
   counterState: viewProcedure
     .meta(WEB_POLL)
@@ -1066,12 +1067,14 @@ export const eventRouter = router({
          ${mark("course_maps")}    AS "courseMaps",
          ${mark("page_objects")}   AS "pageObjects",
          ${mark("graphics", "event_id = $1 OR event_id IS NULL")} AS "graphics",
-         (SELECT md5(document_hash || ':' || version::text || ':' || enabled::text) FROM oxygen.map_patches WHERE event_id = $1) AS "mapPatch"`,
+         (SELECT md5(document_hash || ':' || version::text || ':' || enabled::text) FROM oxygen.map_patches WHERE event_id = $1) AS "mapPatch",
+         (SELECT md5(COUNT(*)::text || ':' || MAX(created_at)::text) FROM oxygen.restore_points WHERE event_id = $1) AS "restorePoints",
+         ${ms("restored_at", "restore_points")} AS "restored"`,
       eventId,
     );
     const row = rows[0] ?? {};
     const out: Record<string, number | string> = {};
-    for (const key of ["courseObjects", "courseMaps", "pageObjects", "graphics", "mapPatch"]) out[key] = String(row[key] ?? "");
+    for (const key of ["courseObjects", "courseMaps", "pageObjects", "graphics", "mapPatch", "restorePoints"]) out[key] = String(row[key] ?? "");
     for (const key of [
       "oRunner",
       "oClass",
@@ -1082,6 +1085,7 @@ export const eventRouter = router({
       "oPunch",
       "oEvent",
       "oClub",
+      "restored",
     ]) {
       out[key] = Math.floor(Number(row[key]) || 0);
     }

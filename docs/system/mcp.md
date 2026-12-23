@@ -311,7 +311,6 @@ Before the first edit of a session, a large batch or a destructive operation, a 
 | The list of REST routes with what serves each, and its test (needs the server builder) | Q6a |
 | Addresses on the MCP-only service: bound to a connection, for pictures only, fetched a few times | Q6a, Q6b |
 | Sending a map file, for `course.applyUploadedMap` | Q10d |
-| Restore points in the app, and the line in other tabs | Q8c |
 | Cloning a course with its sheets, fitting an image to the frame | Q9 |
 | Descriptions for the remaining routers | Q10a to Q10e |
 | A venue box as an MCP server | Q11 (deferred) |

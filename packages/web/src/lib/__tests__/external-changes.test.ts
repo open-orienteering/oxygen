@@ -20,6 +20,8 @@ describe("targetsOf", () => {
     expect(moved({ pageObjects: "b" })).toEqual(["courseMap", "pageObject"]);
     expect(moved({ graphics: "b" })).toEqual(["graphics"]);
     expect(moved({ mapPatch: "b" })).toEqual(["course.mapMetadata"]);
+    expect(targetsOf({ restorePoints: "a" }, { restorePoints: "b" })).toEqual(["restorePoint"]);
+    expect(targetsOf({ restored: 0 }, { restored: 5 })).toEqual(expect.arrayContaining(["courseMap", "legRoute", "restorePoint"]));
   });
 
   it("reads the printed maps again when what they draw moved", () => {
@@ -49,15 +51,15 @@ describe("follow", () => {
     const last = { ...base, courseObjects: "c", graphics: "b" };
     at = follow(at, last, false, (t) => read.push(t));
     expect(read.sort()).toEqual(["courseMap", "courseObject", "graphics"]);
-    at = follow(at, last, false, (t) => read.push(t));
+    follow(at, last, false, (t) => read.push(t));
     expect(read).toHaveLength(3);
   });
 
   it("a first answer that comes during a hold is the baseline: what moves before the release is still read", () => {
     const read: string[] = [];
     const at = follow(null, base, true, (t) => read.push(t));
-    follow(at, { ...base, graphics: "b" }, false, (t) => read.push(t));
+    const after = follow(at, { ...base, graphics: "b" }, false, (t) => read.push(t));
     expect(read).toEqual(["graphics"]);
-    expect(at?.graphics).toBe("b");
+    expect(after?.graphics).toBe("b");
   });
 });

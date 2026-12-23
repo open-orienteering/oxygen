@@ -147,8 +147,14 @@ describe("going back", () => {
         images: { names: { back: ["logo"], away: ["new"] } },
       },
     });
+    const polled = await api.event.counterState();
     const { savedAs, changed } = await api.restorePoint.restore({ id, expect: preview.state });
     expect(changed).toBe(true);
+    // What open tabs watch.
+    const told = await api.event.counterState();
+    expect(polled.restored).toBe(0);
+    expect(Math.abs(Number(told.restored) - Date.now())).toBeLessThan(60_000);
+    expect(told.restorePoints).not.toBe(polled.restorePoints);
     expect(await layoutState()).toEqual(before);
     expect(await raceState()).toEqual(race);
     expect((await api.restorePoint.preview({ id })).same).toBe(true);
@@ -168,6 +174,7 @@ describe("going back", () => {
     const id = await point();
     const entries = await ctx.db.journalEntry.count({ where: { eventId: ctx.eventId } });
     expect(await api.restorePoint.restore({ id })).toMatchObject({ changed: false, savedAs: { id } });
+    expect((await api.event.counterState()).restored).toBe(0);
     expect(await ctx.db.journalEntry.count({ where: { eventId: ctx.eventId } })).toBe(entries);
   });
 

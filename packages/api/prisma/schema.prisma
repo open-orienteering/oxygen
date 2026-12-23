@@ -185,20 +185,20 @@ model Event {
   entryExtra  Json?  @map("entry_extra")
   splitPrint  String @default("") @map("split_print")
 
-  removed   Boolean  @default(false)
+  removed           Boolean  @default(false)
   /// Device token for kiosk / start-screen URLs when AUTH_MODE is on.
-  kioskKey  String?  @map("kiosk_key")
+  kioskKey          String?  @map("kiosk_key")
   /// When true, the course layer inserts automatic circle slits and leg
   /// gaps around compact knoll / rock point features (docs/course-layer.md §4.3).
-  autoOverprintCuts Boolean @default(true) @map("auto_overprint_cuts")
+  autoOverprintCuts Boolean  @default(true) @map("auto_overprint_cuts")
   /// The event's overprint sizes (slice K, K13; docs/course-layout.md §10): multipliers of the IOF dimensions,
   /// `{ circle?, line?, number? }`; `{}` = follow IOF. A map with sizes of its own keeps those.
-  overprint Json @default("{}")
+  overprint         Json     @default("{}")
   /// The event's export quality (slice M, M2b; docs/course-print.md §6.3): "draft", "high" or "original"
   /// (CHECK in the migration). Every export point uses it; a `quality=` query overrides it.
-  printQuality String @default("high") @map("print_quality")
-  createdAt DateTime @default(now()) @map("created_at") @db.Timestamptz(6)
-  updatedAt DateTime @default(now()) @map("updated_at") @db.Timestamptz(6)
+  printQuality      String   @default("high") @map("print_quality")
+  createdAt         DateTime @default(now()) @map("created_at") @db.Timestamptz(6)
+  updatedAt         DateTime @default(now()) @map("updated_at") @db.Timestamptz(6)
 
   controls           Control[]
   courses            Course[]
@@ -305,10 +305,10 @@ model User {
   mapImportJobs        MapImportJob[]
   symbolDecisions      ClubSymbolDecision[]
   mapColourSettings    MapColourSetting[]
+  mapGpsTracks         MapGpsTrack[]
 
   @@map("users")
   @@schema("oxygen")
-  mapGpsTracks         MapGpsTrack[]
 }
 
 model PermissionGroup {
@@ -444,57 +444,57 @@ model EventorEntryHistory {
 // ─── Per-event entities ────────────────────────────────────
 
 model Control {
-  id           String        @id @default(dbgenerated("uuidv7()")) @db.Uuid
-  eventId      BigInt        @map("event_id")
-  seq          Int           @default(0)
-  name         String        @default("")
+  id                String        @id @default(dbgenerated("uuidv7()")) @db.Uuid
+  eventId           BigInt        @map("event_id")
+  seq               Int           @default(0)
+  name              String        @default("")
   /// ';'-separated list of accepted punch codes (multi-code controls).
-  codes        String        @default("")
-  status       ControlStatus @default(ok)
-  timeAdjust   Int           @default(0) @map("time_adjust")
-  minTime      Int           @default(0) @map("min_time")
+  codes             String        @default("")
+  status            ControlStatus @default(ok)
+  timeAdjust        Int           @default(0) @map("time_adjust")
+  minTime           Int           @default(0) @map("min_time")
   /// OCD map X coordinate (real decimal value).
-  xpos         Float         @default(0) @db.DoublePrecision
-  ypos         Float         @default(0) @db.DoublePrecision
+  xpos              Float         @default(0) @db.DoublePrecision
+  ypos              Float         @default(0) @db.DoublePrecision
   /// WGS84 latitude (real decimal value). NULL until coords are imported.
-  lat          Float?        @db.DoublePrecision
-  lng          Float?        @db.DoublePrecision
-  radioType    String        @default("normal") @map("radio_type")
-  airPlus      String        @default("default") @map("air_plus")
+  lat               Float?        @db.DoublePrecision
+  lng               Float?        @db.DoublePrecision
+  radioType         String        @default("normal") @map("radio_type")
+  airPlus           String        @default("default") @map("air_plus")
   /// AIR+ autosend override. One of 'last' (only most recent unsent
   /// punch), 'unsent' (every never-sent punch), 'all' (resend
   /// everything every connection). Default 'last' matches stock SI
   /// firmware behaviour and what the operator picks 95% of the time.
-  autosendMode String        @default("last") @map("autosend_mode")
+  autosendMode      String        @default("last") @map("autosend_mode")
   /// IOF control description ({ c?, d?, e?, g?, s?, f?, h? } — OCAD text encoding).
   /// The description belongs to the control site, not to any course.
-  description  Json?
+  description       Json?
   /// Who wrote `description`: 'auto' (autodetect), 'manual' (an explicit edit), NULL unknown / none (docs/course-layer.md §6.3).
-  descriptionSource String? @map("description_source")
+  descriptionSource String?       @map("description_source")
   /// Site kind (docs/course-layer.md §6); `start` / `finish` mirror `status`.
-  kind         ControlKind   @default(control)
+  kind              ControlKind   @default(control)
   /// Manual circle gaps, compass degrees: [{ start, end }].
-  circleGaps   Json?         @map("circle_gaps")
+  circleGaps        Json?         @map("circle_gaps")
   /// Setter / controller notes (writing them needs `courses.review`).
-  notes        String        @default("")
+  notes             String        @default("")
   /// Field-mode check-off (`control.check`). `checkedBy` is a user id, no FK
   /// (the row is journaled to nodes without the users).
-  checkedAt    DateTime?     @map("checked_at") @db.Timestamptz(6)
-  checkedBy    String?       @map("checked_by") @db.Uuid
+  checkedAt         DateTime?     @map("checked_at") @db.Timestamptz(6)
+  checkedBy         String?       @map("checked_by") @db.Uuid
   /// Concurrency token: HLC of the `control.upserted` entry that last wrote
   /// the row, 0 before D0 (docs/course-layer.md §7).
-  version      BigInt        @default(0)
-  removed      Boolean       @default(false)
-  createdAt    DateTime      @default(now()) @map("created_at") @db.Timestamptz(6)
-  updatedAt    DateTime      @default(now()) @map("updated_at") @db.Timestamptz(6)
+  version           BigInt        @default(0)
+  removed           Boolean       @default(false)
+  createdAt         DateTime      @default(now()) @map("created_at") @db.Timestamptz(6)
+  updatedAt         DateTime      @default(now()) @map("updated_at") @db.Timestamptz(6)
 
-  event           Event           @relation(fields: [eventId], references: [id], onDelete: Cascade)
-  finishOfCourses Course[]        @relation("CourseFinishControl")
+  event           Event              @relation(fields: [eventId], references: [id], onDelete: Cascade)
+  finishOfCourses Course[]           @relation("CourseFinishControl")
   courseControls  CourseControl[]
   punches         Punch[]
   controlUnits    ControlUnit[]
-  legRoutesFrom   LegRoute[]      @relation("LegRouteFrom")
-  legRoutesTo     LegRoute[]      @relation("LegRouteTo")
+  legRoutesFrom   LegRoute[]         @relation("LegRouteFrom")
+  legRoutesTo     LegRoute[]         @relation("LegRouteTo")
   fieldMarks      ControlFieldMark[]
 
   @@unique([eventId, seq])
@@ -504,43 +504,43 @@ model Control {
 }
 
 model Course {
-  id              String   @id @default(dbgenerated("uuidv7()")) @db.Uuid
-  eventId         BigInt   @map("event_id")
-  seq             Int      @default(0)
-  name            String   @default("")
-  lengthM         Int      @default(0) @map("length_m")
-  climbM          Int      @default(0) @map("climb_m")
-  numberOfMaps    Int      @default(0) @map("number_of_maps")
-  startName       String   @default("") @map("start_name")
-  legs            String   @default("")
-  firstAsStart    Boolean  @default(false) @map("first_as_start")
-  lastAsFinish    Boolean  @default(false) @map("last_as_finish")
-  finishControlId String?  @map("finish_control_id") @db.Uuid
-  shorten         Int      @default(0)
+  id                      String          @id @default(dbgenerated("uuidv7()")) @db.Uuid
+  eventId                 BigInt          @map("event_id")
+  seq                     Int             @default(0)
+  name                    String          @default("")
+  lengthM                 Int             @default(0) @map("length_m")
+  climbM                  Int             @default(0) @map("climb_m")
+  numberOfMaps            Int             @default(0) @map("number_of_maps")
+  startName               String          @default("") @map("start_name")
+  legs                    String          @default("")
+  firstAsStart            Boolean         @default(false) @map("first_as_start")
+  lastAsFinish            Boolean         @default(false) @map("last_as_finish")
+  finishControlId         String?         @map("finish_control_id") @db.Uuid
+  shorten                 Int             @default(0)
   /// Where `lengthM` comes from: 'file' (an imported file's published length; Eventor may overwrite it), 'derived' (edited in Oxygen: derived from the controls, recomputed at export, never overwritten by Eventor), NULL (neither) (E6; course-controls-and-matching.md "Course length").
-  lengthSource    String?  @map("length_source")
+  lengthSource            String?         @map("length_source")
   /// Where `climbM` comes from: 'manual' (typed), 'file' (an imported file), 'computed' (from the map's height field along the course; reset by every geometry rebuild), NULL (no climb; with a climb: typed, written before the column) (docs/course-elevation.md §6).
-  climbSource     String?  @map("climb_source")
+  climbSource             String?         @map("climb_source")
   /// The expected winner pace, seconds per km (docs/course-elevation.md §7.8); NULL: none typed.
-  winnerPaceSPerKm Int?    @map("winner_pace_s_per_km")
+  winnerPaceSPerKm        Int?            @map("winner_pace_s_per_km")
   /// Course-level description-sheet instructions (special rows + finish variant).
   /// Shape: { specials?: [{afterControlId, kind, lengthM?}], finish?: {kind, lengthM?} }.
-  descriptionInstructions Json? @map("description_instructions")
+  descriptionInstructions Json?           @map("description_instructions")
   /// Visit order: `ordered` (default) or `free_order` (any order, no leg lines).
-  orderMode       CourseOrderMode @default(ordered) @map("order_mode")
+  orderMode               CourseOrderMode @default(ordered) @map("order_mode")
   /// Stored course structure (`CourseStructure` v1, docs/course-layer.md §6).
   /// NULL = not written yet: readers fall back to `course_controls`.
-  structure       Json?
+  structure               Json?
   /// Concurrency token: HLC of the `course.upserted` entry that last wrote
   /// the course itself, 0 before D0 (docs/course-layer.md §7).
-  version         BigInt   @default(0)
+  version                 BigInt          @default(0)
   /// The root course this row is a materialised variant of (F6; docs/course-layer.md §12). NULL for every other course.
-  parentCourseId  String?  @map("parent_course_id") @db.Uuid
+  parentCourseId          String?         @map("parent_course_id") @db.Uuid
   /// The variant's key ("AC", "BA"); set exactly when `parentCourseId` is.
-  variantKey      String?  @map("variant_key")
-  removed         Boolean  @default(false)
-  createdAt       DateTime @default(now()) @map("created_at") @db.Timestamptz(6)
-  updatedAt       DateTime @default(now()) @map("updated_at") @db.Timestamptz(6)
+  variantKey              String?         @map("variant_key")
+  removed                 Boolean         @default(false)
+  createdAt               DateTime        @default(now()) @map("created_at") @db.Timestamptz(6)
+  updatedAt               DateTime        @default(now()) @map("updated_at") @db.Timestamptz(6)
 
   event          Event             @relation(fields: [eventId], references: [id], onDelete: Cascade)
   parent         Course?           @relation("CourseVariants", fields: [parentCourseId], references: [id], onDelete: Cascade)
@@ -563,13 +563,13 @@ model Course {
 
 /// Normalised replacement for oCourse.Controls "123;456;789".
 model CourseControl {
-  courseId  String @map("course_id") @db.Uuid
-  position  Int
-  controlId String @map("control_id") @db.Uuid
+  courseId     String  @map("course_id") @db.Uuid
+  position     Int
+  controlId    String  @map("control_id") @db.Uuid
   /// Manual control-number offset from the control centre, map millimetres.
   /// Null = auto-placed. Both set together; never one without the other.
-  labelDx Float? @map("label_dx") @db.DoublePrecision
-  labelDy Float? @map("label_dy") @db.DoublePrecision
+  labelDx      Float?  @map("label_dx") @db.DoublePrecision
+  labelDy      Float?  @map("label_dy") @db.DoublePrecision
   /// Hide this visit's number (08 §4.2).
   numberHidden Boolean @default(false) @map("number_hidden")
 
@@ -606,9 +606,9 @@ model MapTemplate {
   createdAt     DateTime @default(now()) @map("created_at") @db.Timestamptz(6)
   updatedAt     DateTime @default(now()) @updatedAt @map("updated_at") @db.Timestamptz(6)
 
-  event        Event       @relation(fields: [eventId], references: [id], onDelete: Cascade)
-  maps         CourseMap[]
-  classSheets  Class[]
+  event       Event       @relation(fields: [eventId], references: [id], onDelete: Cascade)
+  maps        CourseMap[]
+  classSheets Class[]
 
   @@unique([eventId, seq])
   @@unique([eventId, name])
@@ -758,17 +758,17 @@ model CoursePresence {
 }
 
 model Class {
-  id        String  @id @default(dbgenerated("uuidv7()")) @db.Uuid
-  eventId   BigInt  @map("event_id")
-  seq       Int     @default(0)
-  name      String  @default("")
-  longName  String  @default("") @map("long_name")
-  courseId  String? @map("course_id") @db.Uuid
-  eventorId BigInt? @map("eventor_id")
+  id              String  @id @default(dbgenerated("uuidv7()")) @db.Uuid
+  eventId         BigInt  @map("event_id")
+  seq             Int     @default(0)
+  name            String  @default("")
+  longName        String  @default("") @map("long_name")
+  courseId        String? @map("course_id") @db.Uuid
+  eventorId       BigInt? @map("eventor_id")
   /// What the last Eventor import/sync stored for this class (name, sex, age
   /// limits, no_timing, sort_index, class_type); NULL before the first sync
   /// after the snapshot was introduced. docs/system/eventor-sync.md.
-  eventorSnapshot Json? @map("eventor_snapshot")
+  eventorSnapshot Json?   @map("eventor_snapshot")
 
   lowAge    Int    @default(0) @map("low_age") @db.SmallInt
   highAge   Int    @default(0) @map("high_age") @db.SmallInt
@@ -795,19 +795,19 @@ model Class {
   firstStart    Int     @default(0) @map("first_start")
   startInterval Int     @default(0) @map("start_interval")
 
-  sortIndex     Int     @default(0) @map("sort_index")
-  maxTime       Int     @default(0) @map("max_time")
+  sortIndex       Int     @default(0) @map("sort_index")
+  maxTime         Int     @default(0) @map("max_time")
   /// Free-form MeOS tournament-status code (typically empty; values like "Q","F1","F2" for qualifying schemes).
-  status        String  @default("")
-  directResult  Boolean @default(false) @map("direct_result")
-  bib           String  @default("")
-  bibMode       String  @default("") @map("bib_mode")
-  unordered     Boolean @default(false)
-  numberMaps    Int     @default(0) @map("number_maps")
-  result        String  @default("")
-  legMethod     String  @default("") @map("leg_method")
-  qualification Json?
-  transferFlags Int     @default(0) @map("transfer_flags")
+  status          String  @default("")
+  directResult    Boolean @default(false) @map("direct_result")
+  bib             String  @default("")
+  bibMode         String  @default("") @map("bib_mode")
+  unordered       Boolean @default(false)
+  numberMaps      Int     @default(0) @map("number_maps")
+  result          String  @default("")
+  legMethod       String  @default("") @map("leg_method")
+  qualification   Json?
+  transferFlags   Int     @default(0) @map("transfer_flags")
   /// Print overrides (docs/course-layout.md §6; 08 §4.4): the class prints its course at this scale / on this template. Layout data, not journaled.
   printScale      Int?    @map("print_scale")
   sheetTemplateId String? @map("sheet_template_id") @db.Uuid
@@ -816,14 +816,14 @@ model Class {
   createdAt DateTime @default(now()) @map("created_at") @db.Timestamptz(6)
   updatedAt DateTime @default(now()) @map("updated_at") @db.Timestamptz(6)
 
-  event       Event             @relation(fields: [eventId], references: [id], onDelete: Cascade)
-  course      Course?           @relation(fields: [courseId], references: [id], onDelete: SetNull)
-  sheetTemplate MapTemplate?    @relation(fields: [sheetTemplateId], references: [id], onDelete: SetNull)
-  sheets      CourseMap[]
-  runners     Runner[]
-  teams       Team[]
-  routes      Route[]
-  coursePools ClassCoursePool[]
+  event         Event             @relation(fields: [eventId], references: [id], onDelete: Cascade)
+  course        Course?           @relation(fields: [courseId], references: [id], onDelete: SetNull)
+  sheetTemplate MapTemplate?      @relation(fields: [sheetTemplateId], references: [id], onDelete: SetNull)
+  sheets        CourseMap[]
+  runners       Runner[]
+  teams         Team[]
+  routes        Route[]
+  coursePools   ClassCoursePool[]
 
   @@unique([eventId, seq])
   @@index([eventId, removed])
@@ -1158,24 +1158,24 @@ model Punch {
 /// each entry has its own UUID id and an HLC sort key. See
 /// docs/system/offline-architecture.md.
 model JournalEntry {
-  id              String   @id @default(dbgenerated("uuidv7()")) @db.Uuid
-  eventId         BigInt   @map("event_id")
+  id              String    @id @default(dbgenerated("uuidv7()")) @db.Uuid
+  eventId         BigInt    @map("event_id")
   type            String
-  stationId       String   @map("station_id")
+  stationId       String    @map("station_id")
   /// Verifiable "who did this" attribution. NULL for background jobs,
   /// pullers, and peer ingest; tRPC mutations stamp the authenticated user.
-  actorId         String?  @map("actor_id") @db.Uuid
+  actorId         String?   @map("actor_id") @db.Uuid
   /// Encoded hybrid logical clock (physical_ms << 16 | logical), the journal's
   /// canonical total-order sort key. Synthesised from clientTimestamp for
   /// legacy clients that predate HLC.
-  hlc             BigInt   @default(0)
-  schemaVersion   Int      @default(1) @map("schema_version")
-  clientTimestamp DateTime @map("client_timestamp") @db.Timestamptz(6)
+  hlc             BigInt    @default(0)
+  schemaVersion   Int       @default(1) @map("schema_version")
+  clientTimestamp DateTime  @map("client_timestamp") @db.Timestamptz(6)
   payload         Json
-  receivedAt      DateTime @default(now()) @map("received_at") @db.Timestamptz(6)
+  receivedAt      DateTime  @default(now()) @map("received_at") @db.Timestamptz(6)
   /// Local arrival order (BIGSERIAL). The shipper walks unshipped rows in
   /// this order; the HLC order is for applying, not for delivery.
-  ingestSeq       BigInt   @default(autoincrement()) @map("ingest_seq")
+  ingestSeq       BigInt    @default(autoincrement()) @map("ingest_seq")
   /// When the other node last acknowledged this entry (or it came from
   /// there). NULL = not yet delivered. The partial index
   /// `journal_unshipped_idx (event_id, ingest_seq) WHERE pushed_at IS NULL`
@@ -1413,12 +1413,12 @@ model MapSource {
   uploadedBy String?  @map("uploaded_by") @db.Uuid
   createdAt  DateTime @default(now()) @map("created_at") @db.Timestamptz(6)
 
-  uploader  User?            @relation(fields: [uploadedBy], references: [id], onDelete: SetNull)
-  documents MapDocument[]
-  mapFiles  MapFile[]
-  versions  ClubMapVersion[]
-  uploads   MapUpload[]
-  jobs      MapImportJob[]
+  uploader       User?              @relation(fields: [uploadedBy], references: [id], onDelete: SetNull)
+  documents      MapDocument[]
+  mapFiles       MapFile[]
+  versions       ClubMapVersion[]
+  uploads        MapUpload[]
+  jobs           MapImportJob[]
   colourSettings MapColourSetting[]
 
   @@map("map_sources")
@@ -1446,14 +1446,14 @@ model MapDocument {
   /// The version patch (layers) the document was baked with; null = none (docs/map-patches.md §5, row G12a).
   patch            Json?
 
-  source   MapSource        @relation(fields: [sourceHash], references: [fileHash], onDelete: Restrict)
-  previews MapPreview[]
-  heightfields MapHeightfield[]
-  demJobs      MapDemJob[]
-  mapFiles MapFile[]
-  versions ClubMapVersion[]
-  jobs     MapImportJob[]
-  patches  MapPatch[]
+  source         MapSource                  @relation(fields: [sourceHash], references: [fileHash], onDelete: Restrict)
+  previews       MapPreview[]
+  heightfields   MapHeightfield[]
+  demJobs        MapDemJob[]
+  mapFiles       MapFile[]
+  versions       ClubMapVersion[]
+  jobs           MapImportJob[]
+  patches        MapPatch[]
   colourSettings MapDocumentColourSetting[]
 
   @@index([sourceHash])
@@ -1637,9 +1637,9 @@ model ClubMap {
   createdAt          DateTime @default(now()) @map("created_at") @db.Timestamptz(6)
   updatedAt          DateTime @default(now()) @updatedAt @map("updated_at") @db.Timestamptz(6)
 
-  creator    User?            @relation(fields: [createdBy], references: [id], onDelete: SetNull)
-  versions   ClubMapVersion[]
-  importJobs MapImportJob[]
+  creator       User?             @relation(fields: [createdBy], references: [id], onDelete: SetNull)
+  versions      ClubMapVersion[]
+  importJobs    MapImportJob[]
   colourSetting MapColourSetting?
 
   @@map("club_maps")
@@ -1675,17 +1675,17 @@ model ClubMapVersion {
 /// Chunked upload staging (docs/map-storage.md §5). Deleted once finalised
 /// into map_sources, or by the GC after 24 h.
 model MapUpload {
-  id            String    @id @default(dbgenerated("uuidv7()")) @db.Uuid
+  id            String   @id @default(dbgenerated("uuidv7()")) @db.Uuid
   /// NULL for club-library uploads.
-  eventId       BigInt?   @map("event_id")
-  fileName      String    @map("file_name")
+  eventId       BigInt?  @map("event_id")
+  fileName      String   @map("file_name")
   /// Sniffed from the first chunk: "ocad" | "omap".
   kind          String?
-  declaredBytes Int       @map("declared_bytes")
-  chunkBytes    Int       @map("chunk_bytes")
-  uploadedBy    String?   @map("uploaded_by") @db.Uuid
-  createdAt     DateTime  @default(now()) @map("created_at") @db.Timestamptz(6)
-  finalisedHash String?   @map("finalised_hash")
+  declaredBytes Int      @map("declared_bytes")
+  chunkBytes    Int      @map("chunk_bytes")
+  uploadedBy    String?  @map("uploaded_by") @db.Uuid
+  createdAt     DateTime @default(now()) @map("created_at") @db.Timestamptz(6)
+  finalisedHash String?  @map("finalised_hash")
 
   event     Event?           @relation(fields: [eventId], references: [id], onDelete: Cascade)
   uploader  User?            @relation(fields: [uploadedBy], references: [id], onDelete: SetNull)
@@ -1738,11 +1738,11 @@ model MapImportJob {
   createdAt    DateTime  @default(now()) @map("created_at") @db.Timestamptz(6)
   updatedAt    DateTime  @default(now()) @updatedAt @map("updated_at") @db.Timestamptz(6)
 
-  event     Event?       @relation(fields: [eventId], references: [id], onDelete: Cascade)
-  clubMap   ClubMap?     @relation(fields: [clubMapId], references: [id], onDelete: Cascade)
-  source    MapSource    @relation(fields: [sourceHash], references: [fileHash], onDelete: Cascade)
-  document  MapDocument? @relation(fields: [documentHash], references: [hash], onDelete: SetNull)
-  starter   User?        @relation(fields: [startedBy], references: [id], onDelete: SetNull)
+  event    Event?       @relation(fields: [eventId], references: [id], onDelete: Cascade)
+  clubMap  ClubMap?     @relation(fields: [clubMapId], references: [id], onDelete: Cascade)
+  source   MapSource    @relation(fields: [sourceHash], references: [fileHash], onDelete: Cascade)
+  document MapDocument? @relation(fields: [documentHash], references: [hash], onDelete: SetNull)
+  starter  User?        @relation(fields: [startedBy], references: [id], onDelete: SetNull)
 
   @@index([state, heartbeatAt], map: "map_import_jobs_state_heartbeat_idx")
   @@index([eventId, createdAt])
@@ -1859,39 +1859,39 @@ model MapDocumentColourSetting {
 /// The MCP call log (docs/system/mcp.md §7; slice Q, row Q4a): what an MCP client ran, previewed or was
 /// refused. Keyed by the event's name id as text, so the trail outlives the event; not in the per-event dump.
 model McpCall {
-  id            String    @id @default(dbgenerated("uuidv7()")) @db.Uuid
-  at            DateTime  @default(now()) @db.Timestamptz(6)
+  id             String    @id @default(dbgenerated("uuidv7()")) @db.Uuid
+  at             DateTime  @default(now()) @db.Timestamptz(6)
   /// A user id, no FK (as `journal.actor_id`).
-  userId        String?   @map("user_id") @db.Uuid
+  userId         String?   @map("user_id") @db.Uuid
   /// The connection, once connections are rows (row Q6b).
-  grantId       String?   @map("grant_id") @db.Uuid
-  clientName    String    @default("") @map("client_name")
-  clientVersion String    @default("") @map("client_version")
-  tool          String
-  op            String?
-  eventNameId   String?   @map("event_name_id")
-  risk          String?
+  grantId        String?   @map("grant_id") @db.Uuid
+  clientName     String    @default("") @map("client_name")
+  clientVersion  String    @default("") @map("client_version")
+  tool           String
+  op             String?
+  eventNameId    String?   @map("event_name_id")
+  risk           String?
   /// The operations of one tool call.
-  batchId       String    @map("batch_id") @db.Uuid
-  batchIndex    Int       @default(0) @map("batch_index")
+  batchId        String    @map("batch_id") @db.Uuid
+  batchIndex     Int       @default(0) @map("batch_index")
   /// The input, shortened; an outline when it names people, nothing when it holds a credential.
-  args          Json?
-  argsDigest    String?   @map("args_digest")
+  args           Json?
+  argsDigest     String?   @map("args_digest")
   /// 'started', 'ok', 'error', 'refused' or 'preview'.
-  outcome       String
-  errorCode     String?   @map("error_code")
-  durationMs    Int?      @map("duration_ms")
+  outcome        String
+  errorCode      String?   @map("error_code")
+  durationMs     Int?      @map("duration_ms")
   /// The first and last version token the operation minted.
-  tokenFirst    BigInt?   @map("token_first")
-  tokenLast     BigInt?   @map("token_last")
+  tokenFirst     BigInt?   @map("token_first")
+  tokenLast      BigInt?   @map("token_last")
   /// A preview: the hash of its confirmation code, what it showed, how long it holds.
-  confirmHash   String?   @unique @map("confirm_hash")
-  stateDigest   String?   @map("state_digest")
-  expiresAt     DateTime? @map("expires_at") @db.Timestamptz(6)
+  confirmHash    String?   @unique @map("confirm_hash")
+  stateDigest    String?   @map("state_digest")
+  expiresAt      DateTime? @map("expires_at") @db.Timestamptz(6)
   /// The run a preview led to names the preview; unique, so a code works once.
-  confirmsId    String?   @unique @map("confirms_id") @db.Uuid
+  confirmsId     String?   @unique @map("confirms_id") @db.Uuid
   /// The restore point made before this edit's batch, when one was due; no FK, the log outlives it.
-  restorePointId String?  @map("restore_point_id") @db.Uuid
+  restorePointId String?   @map("restore_point_id") @db.Uuid
 
   @@index([eventNameId, at(sort: Desc)])
   @@index([at])
@@ -1936,28 +1936,30 @@ model McpUpload {
 
 /// An event's course setting and layout as they were (docs/system/restore-points.md).
 model RestorePoint {
-  id            String   @id @default(dbgenerated("uuidv7()")) @db.Uuid
-  eventId       BigInt   @map("event_id")
-  createdAt     DateTime @default(now()) @map("created_at") @db.Timestamptz(6)
+  id            String    @id @default(dbgenerated("uuidv7()")) @db.Uuid
+  eventId       BigInt    @map("event_id")
+  createdAt     DateTime  @default(now()) @map("created_at") @db.Timestamptz(6)
   /// 'manual', 'auto' or 'restore' (the state before a restore).
   kind          String
-  label         String   @default("")
+  label         String    @default("")
   /// A user id, no FK (as `journal.actor_id`).
-  createdBy     String?  @map("created_by") @db.Uuid
+  createdBy     String?   @map("created_by") @db.Uuid
   /// 'web' or 'mcp'.
   via           String
   /// The journal's head when it was made: a race entry after it blocks a restore.
-  journalSeq    BigInt   @map("journal_seq")
+  journalSeq    BigInt    @map("journal_seq")
   format        Int
   /// sha256 of the content: the same state is not stored twice in a row.
   digest        String
   /// The map the positions belong to; no reference that keeps the document.
-  documentHash  String?  @map("document_hash")
+  documentHash  String?   @map("document_hash")
   counts        Json
-  graphicHashes String[] @map("graphic_hashes")
-  sizeBytes     Int      @map("size_bytes")
+  graphicHashes String[]  @map("graphic_hashes")
+  sizeBytes     Int       @map("size_bytes")
   /// gzip of the content (`restore-points/format.ts`).
   data          Bytes
+  /// When the event last went back to it.
+  restoredAt    DateTime? @map("restored_at") @db.Timestamptz(6)
 
   event Event @relation(fields: [eventId], references: [id], onDelete: Cascade)
 

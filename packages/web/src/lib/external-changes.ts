@@ -26,6 +26,9 @@ export const TARGETS: Record<string, readonly string[]> = {
   graphics: ["graphics"],
   // The metadata carries the correction's version, which is part of the map's own queries.
   mapPatch: ["course.mapMetadata"],
+  restorePoints: ["restorePoint"],
+  // Most of it moves a counter of its own; the routes somebody drew do not.
+  restored: ["control", "course", "courseMap", "courseObject", "pageObject", "graphics", "layout", "class", "legRoute", "restorePoint"],
 };
 
 /** What to read again between two answers, each target once. The first answer is the baseline: nothing. */
