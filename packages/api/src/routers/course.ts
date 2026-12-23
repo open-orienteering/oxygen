@@ -234,6 +234,11 @@ export function deriveClassAssignments(parsed: {
   };
 }
 
+/** A course file as an MCP call gives it (docs/system/mcp.md §6.7). */
+const COURSE_FILES = { xmlContent: { takes: ["xml"], as: "text" }, ocdBase64: { takes: ["ocd"], as: "base64" } } as const;
+const importXmlField = z.string().optional().describe("The file when it is IOF XML 3.0 or Purple Pen (.ppen), as text");
+const importOcdField = z.string().optional().describe("The file when it is OCAD (.ocd), in base64");
+
 /**
  * Parse IOF XML, Purple Pen `.ppen`, or OCAD OCD into the unified
  * ParsedCourseData. XML payloads are sniffed by root element so the
@@ -2148,10 +2153,21 @@ export const courseRouter = router({
    * course preview without writing anything.
    */
   previewImport: coursesEditProcedure
+    .meta({
+      mcp: {
+        summary: "Shows what importing a course file would do, without importing it",
+        description:
+          "Takes the same file as course.importCourses. Per course its length, number of controls and the event's classes that seem to run it (preselect: a sure match); " +
+          "consequences and blockers for a merge and for replaceAll, where a blocker stops the import; coordinateAlignment, how the file's positions fit the event's map; dbClasses, the event's classes with their ids.",
+        risk: "read",
+        readsOnly: "A course file is too long for a query's address.",
+        files: COURSE_FILES,
+      },
+    })
     .input(
       z.object({
-        xmlContent: z.string().optional(),
-        ocdBase64: z.string().optional(),
+        xmlContent: importXmlField,
+        ocdBase64: importOcdField,
       }),
     )
     .mutation(async ({ ctx, input }) => {
@@ -2264,21 +2280,33 @@ export const courseRouter = router({
    * course lose it. One transaction (course-layer.md §6.4 "Import semantics").
    */
   importCourses: coursesEditRaceProcedure
+    .meta({
+      mcp: {
+        summary: "Imports courses and controls from IOF XML, Purple Pen or OCAD",
+        description:
+          "Send the file with oxygen_file (purpose courses) and give it as xmlContent (IOF XML or Purple Pen) or ocdBase64 (OCAD). Read course.previewImport first. " +
+          "A course with the same name and a control with the same code are overwritten; the others stay, unless replaceAll.",
+        risk: "destructive",
+        preview: { op: "course.previewImport" },
+        files: COURSE_FILES,
+      },
+    })
     .input(
       z.object({
-        xmlContent: z.string().optional(),
-        ocdBase64: z.string().optional(),
+        xmlContent: importXmlField,
+        ocdBase64: importOcdField,
         classMapping: z
-          .record(z.string(), z.array(z.number().int()))
+          .record(z.string().describe("The course's name in the file"), z.array(z.number().int().describe("Class id, from dbClasses of the preview")))
+          .describe("Which classes run each course. A class can be on one course; courses left out keep their classes")
           .optional(),
-        replaceAll: z.boolean().optional().default(false),
+        replaceAll: z.boolean().optional().default(false).describe("Also remove every course and control of the event that the file does not have"),
         /**
          * Import courses and controls without their coordinates. The
          * escape hatch for a Purple Pen file whose map Oxygen does not
          * have: codes, sequences and leg lengths are still correct, and
          * the controls can be placed in the course editor afterwards.
          */
-        skipPositions: z.boolean().optional().default(false),
+        skipPositions: z.boolean().optional().default(false).describe("Leave out the positions, for a file made on another map than the event's: codes, order and lengths are still right"),
       }),
     )
     .mutation(inImportTransaction(prepareCourseImport, async ({ ctx, input, prepared }) => {

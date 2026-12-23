@@ -2,15 +2,19 @@
 import { randomUUID } from "node:crypto";
 import type { CallToolResult, Tool } from "@modelcontextprotocol/server";
 import { z } from "zod";
-import { type RenderAsk, renderAskSchema, RenderInputError } from "../course-maps/render-limits.js";
+import { type RenderAsk, renderAskSchema, RenderInputError, renderMaxDpi } from "../course-maps/render-limits.js";
 import { PicturesOffError, RenderBusyError, renderSheetPicture } from "../course-maps/render-picture.js";
 import { prisma } from "../db.js";
+import { selectPrintPages } from "../course-maps/routes.js";
 import { runBatch, BatchRefusedError, type WriteCall } from "./batch.js";
 import { CONFIRM_CODE, runDanger } from "./confirm.js";
+import { writesOn } from "./config.js";
 import { buildMcpContext, callerId, type McpPrincipal } from "./context.js";
-import { isRefusal, lookUp, refusalFor, runOperation, unknownFieldsRefusal } from "./dispatch.js";
+import { isRefusal, lookUp, refusalFor, runOperation, unknownFieldsRefusal, WRITES_OFF } from "./dispatch.js";
 import { errorOf, issuesOf, type ToolError } from "./errors.js";
 import { areasOf, findOperations } from "./find.js";
+import { FileError, loadFiles, openSlots, SLOT_MS } from "./file-store.js";
+import { PURPOSES, UPLOAD_PATH, type FilePurpose } from "./files.js";
 import { logCall, type McpClientInfo } from "./log.js";
 import { confirmationReasons, REASON_TEXT } from "./race-day.js";
 import type { Registry } from "./registry.js";
@@ -23,6 +27,8 @@ export interface ToolContext {
   /** Oxygen's own version. */
   version: string;
   client: McpClientInfo;
+  /** `http://host:port`, as the client reached this server. */
+  origin: string;
 }
 
 interface ToolDefinition<Input> {
@@ -140,10 +146,10 @@ const describe: ToolDefinition<{ ops?: string[]; area?: string }> = {
     const described = names.map((name) => {
       const op = lookUp(registry, name);
       if (isRefusal(op)) return { op: name, error: op };
-      const { summary, description, risk, data, looseInput, example } = op.meta;
+      const { summary, description, risk, data, looseInput, files, example } = op.meta;
       return {
         op: op.path,
-        kind: op.type === "query" ? "read" : "edit",
+        kind: op.type === "query" || risk === "read" ? "read" : "edit",
         risk,
         data,
         summary,
@@ -151,6 +157,8 @@ const describe: ToolDefinition<{ ops?: string[]; area?: string }> = {
         input: op.input ?? "none",
         inputOptional: op.input && op.inputOptional ? true : undefined,
         untyped: looseInput,
+        // Each may be {"$file": id} instead of its content (oxygen_file).
+        files: files && Object.fromEntries(Object.entries(files).map(([field, { takes }]) => [field, takes])),
         example,
       };
     });
@@ -211,7 +219,7 @@ const read: ToolDefinition<{ event?: string; calls: ReadCall[] }> = {
       const op = lookUp(ctx.registry, call.op);
       const refused = isRefusal(op)
         ? op
-        : op.type !== "query" || op.meta.risk !== "read"
+        : op.meta.risk !== "read"
           ? { code: "NOT_A_READ", message: `${op.path} is not a read operation: ${op.meta.risk === "write" ? "oxygen_write" : "oxygen_danger"} runs it.` }
           : (refusalFor(op, ctx.principal) ?? unknownFieldsRefusal(op, call.input));
       const log = async (userId: string | null, error?: ToolError) =>
@@ -237,7 +245,7 @@ const read: ToolDefinition<{ event?: string; calls: ReadCall[] }> = {
       try {
         const trpc = await buildMcpContext(ctx.principal, call.event ?? event ?? null);
         userId = trpc.user?.id ?? null;
-        const paged = page(await runOperation(trpc, op, call.input), call.limit, call.offset);
+        const paged = page(await runOperation(trpc, op, await loadFiles(prisma(), trpc, op, call.input)), call.limit, call.offset);
         answers.push({ op: op.path, ...paged, value: call.fields ? project(paged.value, call.fields) : paged.value });
         await log(userId);
       } catch (err) {
@@ -293,6 +301,113 @@ function renderRefusal(err: unknown): ToolError | null {
   if (err instanceof PicturesOffError) return { code: "NOT_OFFERED", message: err.message };
   if (err instanceof RenderInputError) return { code: "BAD_REQUEST", message: err.message };
   return null;
+}
+
+interface PdfAsk {
+  file: "maps.pdf";
+  maps?: number[];
+  courses?: number[];
+  classes?: number[];
+}
+type LinkAsk = PdfAsk | ({ file: "render.png" } & RenderAsk);
+
+const seqs = (what: string) => z.array(z.number().int().positive()).min(1).max(200).describe(what).optional();
+
+const file: ToolDefinition<{ event: string; upload?: { purpose: FilePurpose; names: string[] }; link?: LinkAsk }> = {
+  name: "oxygen_file",
+  title: "Files in and out",
+  description:
+    "Files do not go through a tool call. `upload` opens a place for each file and gives an address: send the file there with your shell " +
+    "(curl -sS -T title.svg '<put>'), then write {\"$file\": \"<file>\"} in the input of the operation that takes it, " +
+    "such as graphics.upload or course.importCourses; oxygen_describe lists those fields under files. " +
+    "`link` gives the address of a printed map as a PDF, for the user to open, or of a picture as oxygen_render makes it, to save as a file.",
+  annotations: { readOnlyHint: false, destructiveHint: false, idempotentHint: false, openWorldHint: false },
+  input: z
+    .object({
+      event: eventField,
+      upload: z
+        .object({
+          purpose: z.enum(["graphic", "courses"]).describe("graphic: an SVG or PNG image. courses: courses from another program, as IOF XML, Purple Pen or OCAD"),
+          names: z.array(z.string().trim().min(1).max(120)).min(1).max(50).describe("The files' names, one place for each"),
+        })
+        .strict()
+        .describe("Files to send")
+        .optional(),
+      link: z
+        .discriminatedUnion("file", [
+          z
+            .object({
+              file: z.literal("maps.pdf"),
+              maps: seqs("Printed maps, by seq in courseMap.list"),
+              courses: seqs("All printed maps of these courses"),
+              classes: seqs("The printed maps of these classes"),
+            })
+            .strict(),
+          renderAskSchema.extend({ file: z.literal("render.png") }).strict(),
+        ])
+        .describe("A file to fetch")
+        .optional(),
+    })
+    .strict()
+    .refine((input) => !input.upload !== !input.link, { message: "Give upload or link, one of them" }),
+  async run({ event, upload, link }, ctx) {
+    const needs = upload ? "write" : link!.file === "render.png" ? "render" : "read";
+    if (!ctx.principal.scopes.has(needs)) {
+      const error = upload && !writesOn() ? WRITES_OFF : { code: "SCOPE", message: `This connection may not do that: it lacks ${needs}.` };
+      return { value: { error }, failed: true };
+    }
+    const trpc = await buildMcpContext(ctx.principal, event);
+    const may = (await own(ctx, "permission.myCapabilities", event)) as string[];
+    const right = upload ? "courses.edit" : "courses.view";
+    if (!may.includes(right)) {
+      return { value: { error: { code: "FORBIDDEN", message: `You may not ${upload ? "edit" : "see"} the courses of this event, or not yet.` } }, failed: true };
+    }
+    if (link) return { value: await linkTo(ctx.origin, event, trpc.event!.id, link) };
+
+    const { purpose, names } = upload!;
+    const { takes, maxBytes } = PURPOSES[purpose];
+    const slots = await openSlots(prisma(), { eventId: trpc.event!.id, userId: trpc.user?.id ?? null }, purpose, names);
+    return {
+      value: {
+        uploads: slots.map(({ id, name, token }) => ({ file: id, name, put: `${ctx.origin}${UPLOAD_PATH}/${token}` })),
+        takes,
+        maxBytes,
+        expiresAt: slots[0].expiresAt.toISOString(),
+        next: `Send each file to its own address: curl -sS -T '<name>' '<put>'. It works once, within ${SLOT_MS / 60_000} minutes. Then use {"$file": "<file>"} within an hour; an edit that succeeds uses the file up.`,
+      },
+    };
+  },
+};
+
+/** The address the web app itself opens, once it is known that it answers. */
+async function linkTo(origin: string, event: string, eventId: bigint, { file: name, ...ask }: LinkAsk): Promise<unknown> {
+  const query = new URLSearchParams();
+  const add = (key: string, value: unknown) => value !== undefined && query.set(key, String(value));
+  if (name === "render.png") {
+    const { sheet, variant, region, dpi } = ask as RenderAsk;
+    if (renderMaxDpi() === 0) throw new FileError({ code: "NOT_OFFERED", message: new PicturesOffError().message });
+    add("sheet", sheet);
+    add("variant", variant);
+    if (region) add("region", [region.x, region.y, region.width, region.height].join(","));
+    add("dpi", dpi);
+  } else {
+    const { maps, courses, classes } = ask as PdfAsk;
+    add("maps", maps);
+    add("courses", courses);
+    add("classes", classes);
+    try {
+      const pages = await selectPrintPages(prisma(), eventId, Object.fromEntries(query));
+      if (pages.length === 0) throw new Error("There is no printed map in that selection");
+    } catch (err) {
+      // A plain Error is a word to the caller, as in the route; a database's is not.
+      if ((err as Error).constructor !== Error) throw err;
+      throw new FileError({ code: "BAD_REQUEST", message: (err as Error).message });
+    }
+  }
+  const url = `${origin}/api/maps/${encodeURIComponent(event)}/${name}${query.size > 0 ? `?${query}` : ""}`;
+  return name === "maps.pdf"
+    ? { url, for: "the user", note: "Give the user this address to open in the browser. Do not fetch it yourself: the PDF holds the map as vectors, which stay here." }
+    : { url, for: "your shell", note: "The same picture as oxygen_render shows. curl -sS -o map.png '<url>' saves it." };
 }
 
 const batchCall = z
@@ -361,7 +476,7 @@ const danger: ToolDefinition<{ event?: string; calls: WriteCall[]; confirm?: str
 };
 
 /** In the order a client lists them; the order never changes between calls. */
-const TOOLS: readonly ToolDefinition<never>[] = [events, find, describe, read, render, write, danger] as never;
+const TOOLS: readonly ToolDefinition<never>[] = [events, find, describe, read, render, write, danger, file] as never;
 
 export const TOOL_LIST: Tool[] = TOOLS.map(({ name, title, description, annotations, meta, input }) => ({
   name,

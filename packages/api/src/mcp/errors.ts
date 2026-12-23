@@ -3,6 +3,7 @@ import { TRPCError } from "@trpc/server";
 import { ZodError } from "zod";
 import { VersionConflictError } from "../version-conflict.js";
 import { UnknownEventError } from "./context.js";
+import { FileError } from "./file-store.js";
 
 export interface ToolError {
   code: string;
@@ -33,6 +34,7 @@ const INTERNAL: ToolError = { code: "INTERNAL_SERVER_ERROR", message: "Internal 
  * paths or somebody's data.
  */
 export function toToolError(err: unknown): ToolError {
+  if (err instanceof FileError) return err.error;
   if (err instanceof UnknownEventError) return { code: "UNKNOWN_EVENT", message: err.message };
   if (!(err instanceof TRPCError) || err.code === "INTERNAL_SERVER_ERROR") return INTERNAL;
   if (err.cause instanceof ZodError) {
@@ -53,6 +55,6 @@ export function toToolError(err: unknown): ToolError {
 /** The same for an error just caught: one that nothing has logged yet goes to the server's log. */
 export function errorOf(err: unknown): ToolError {
   // tRPC's own middleware has logged a TRPCError already.
-  if (!(err instanceof TRPCError) && !(err instanceof UnknownEventError)) console.error("[MCP ERROR]", err);
+  if (!(err instanceof TRPCError) && !(err instanceof UnknownEventError) && !(err instanceof FileError)) console.error("[MCP ERROR]", err);
   return toToolError(err);
 }

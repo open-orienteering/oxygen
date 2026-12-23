@@ -6,7 +6,7 @@ Or let it do the work: "add these nine controls and make a course of them", "ren
 
 **What Claude can read.** The event, its map's facts (scale, bounds, contour interval), controls, courses and their checks, printed maps with their layout, course objects and graphics. It can also look at a printed map as a picture, whole or a part of it larger, so you can ask "does the description cover anything important?" It cannot reach the map drawing itself: no map files, and not what lies at a point of the map either.
 
-**What Claude can change.** So far controls and courses: create, move, describe and check controls, build and change courses with their variations, move numbers, set the event's overprint sizes, delete a course or a control and bring it back. Also printed maps: make them for every course, set paper, scale, frame and the control description, put texts, lines and images on the page or on the map, share page objects between maps, load and save the club's templates, make the setter maps. Images must be in Oxygen already: Claude cannot upload yet, and it cannot change classes or runners.
+**What Claude can change.** So far controls and courses: create, move, describe and check controls, build and change courses with their variations, move numbers, set the event's overprint sizes, delete a course or a control and bring it back. Also printed maps: make them for every course, set paper, scale, frame and the control description, put texts, lines and images on the page or on the map, share page objects between maps, load and save the club's templates, make the setter maps. It can add images from your disk, import a course file (IOF XML, Purple Pen, OCAD) and give you the address of the maps as a PDF. It cannot change classes or runners yet.
 
 ## Connect
 
@@ -28,7 +28,9 @@ The address answers "MCP is off" with the reason when it is not available: behin
 - **Deleting asks first.** Before Claude deletes a course or a control, Oxygen shows what goes with it (which classes, which courses) and gives a code that holds for five minutes. Claude tells you, and deletes only with the code. On the event's date every edit goes this way, though there Oxygen only checks the edits and Claude tells you what they are. While the event is checked out to a venue box, Claude cannot change its courses and controls, just as the app cannot.
 - **Everything is written down.** Oxygen keeps a log of what Claude ran, for 180 days, in the database table `mcp_calls`.
 
-Claude Code asks before it uses a tool, unless you have allowed it. `oxygen_write` changes things: allow it for good when you trust the task. `oxygen_danger` deletes; Claude Code asks about it every time, and that question is your real protection, so read it before you say yes. The others only read.
+- **Files go beside the conversation.** To add an image or import courses, name the file: "put the images in ~/advent on the map, one per control". Claude gets an address from Oxygen and sends the file there with `curl`, so this needs a client with a shell, such as Claude Code. A course import shows first what it would add, change and, if you asked for it, remove. A PDF is an address you open yourself: Claude is told not to fetch it, because it holds the map.
+
+Claude Code asks before it uses a tool, unless you have allowed it. `oxygen_write` changes things, and `oxygen_file` only makes room for files and gives addresses: allow it for good when you trust the task. `oxygen_danger` deletes; Claude Code asks about it every time, and that question is your real protection, so read it before you say yes. The others only read.
 
 ## What Claude sees
 

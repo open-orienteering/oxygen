@@ -12,8 +12,10 @@ import type { Context } from "../trpc.js";
 import { missingVersions } from "./base-version.js";
 import { writesOn } from "./config.js";
 import { buildMcpContext } from "./context.js";
-import { isRefusal, lookUp, refusalFor, runOperation, unknownFieldsRefusal } from "./dispatch.js";
+import { isRefusal, lookUp, refusalFor, runOperation, unknownFieldsRefusal, WRITES_OFF } from "./dispatch.js";
 import { errorOf, issuesOf, type ToolError } from "./errors.js";
+import { FileError, fileProblem, loadFiles, useUpFiles } from "./file-store.js";
+import { filesIn, withFiles } from "./files.js";
 import { closeCall, logCall, openCall, type CallEntry } from "./log.js";
 import { confirmationReasons, REASON_TEXT } from "./race-day.js";
 import { BadReferenceError, labelsIn, resolveRefs } from "./refs.js";
@@ -71,6 +73,15 @@ function strayReferences(input: unknown, earlier: ReadonlySet<string>): ToolErro
   return refusal("BAD_REFERENCE", `No earlier call in this batch is labelled ${stray.map((label) => `"${label.slice(0, 40)}"`).join(", ")}.`);
 }
 
+/** The refusal of a file that an earlier edit of the batch will have used up, or null. */
+function takenFile(op: Operation, input: unknown, taken: Set<string>): ToolError | null {
+  const ids = filesIn(input, op.meta.files).map(({ id }) => id);
+  const twice = ids.find((id, i) => taken.has(id) || ids.indexOf(id) < i);
+  if (twice) return refusal("BAD_FILE", `Two edits of this batch use the file ${twice.slice(0, 40)}. An edit uses a file up: upload it twice.`);
+  for (const id of ids) taken.add(id);
+  return null;
+}
+
 /** What is wrong with an input, or null. While it holds references, only what they do not decide. */
 function problemOf(op: Operation, input: unknown): ToolError | null {
   const missing = missingVersions(op.versionFields, input);
@@ -83,7 +94,7 @@ function problemOf(op: Operation, input: unknown): ToolError | null {
   }
   const unknown = unknownFieldsRefusal(op, input);
   if (unknown || !op.parser || labelsIn(input).length > 0) return unknown;
-  const parsed = op.parser.safeParse(input);
+  const parsed = op.parser.safeParse(withFiles(input, filesIn(input, op.meta.files)));
   return parsed.success
     ? null
     : refusal("BAD_REQUEST", "The input does not fit. oxygen_describe shows what this operation takes.", { issues: issuesOf(parsed.error) });
@@ -115,7 +126,7 @@ export interface BatchTool {
 
 /** Looks up and checks every call; runs nothing. */
 export async function checkBatch(ctx: ToolContext, tool: BatchTool, event: string | null, calls: readonly WriteCall[]): Promise<CheckedBatch> {
-  if (!writesOn()) throw new BatchRefusedError(refusal("WRITES_OFF", "This Oxygen does not take edits over MCP (MCP_WRITES=off)."));
+  if (!writesOn()) throw new BatchRefusedError(WRITES_OFF);
   const labels = new Set<string>();
   for (const { as } of calls) {
     if (as && labels.has(as)) throw new BatchRefusedError(refusal("BAD_REQUEST", `Two calls are labelled "${as}".`));
@@ -124,13 +135,15 @@ export async function checkBatch(ctx: ToolContext, tool: BatchTool, event: strin
   const trpc = await buildMcpContext(ctx.principal, event);
 
   const earlier = new Set<string>();
-  const checked = calls.map((call): CheckedCall => {
+  const taken = new Set<string>();
+  const checked: CheckedCall[] = [];
+  for (const call of calls) {
     const found = lookUp(ctx.registry, call.op);
     const op = isRefusal(found) ? found : (tool.objection(found) ?? refusalFor(found, ctx.principal) ?? found);
-    const error = isRefusal(op) ? op : (strayReferences(call.input, earlier) ?? problemOf(op, call.input));
+    const error = isRefusal(op) ? op : (strayReferences(call.input, earlier) ?? takenFile(op, call.input, taken) ?? (await fileProblem(prisma(), trpc, op, call.input)) ?? problemOf(op, call.input));
     if (call.as) earlier.add(call.as);
-    return { call, op: isRefusal(op) ? null : op, error };
-  });
+    checked.push({ call, op: isRefusal(op) ? null : op, error });
+  }
 
   const batchId = randomUUID();
   const entryOf = (index: number): CallEntry => {
@@ -233,7 +246,7 @@ export const RISK_TEXT: Readonly<Record<Operation["meta"]["risk"], string>> = {
 const WRITE: BatchTool = {
   name: "oxygen_write",
   objection(op) {
-    if (op.type === "query" && op.meta.risk === "read") return refusal("NOT_A_WRITE", `${op.path} reads; run it with oxygen_read.`);
+    if (op.meta.risk === "read") return refusal("NOT_A_WRITE", `${op.path} reads; run it with oxygen_read.`);
     return op.meta.risk === "write" ? null : refusal("NOT_A_WRITE", `${op.path} is ${RISK_TEXT[op.meta.risk]}; run it with oxygen_danger.`);
   },
 };
@@ -274,6 +287,14 @@ async function runOne(
     return { error: problem };
   }
   const db = prisma();
+  let whole: unknown;
+  try {
+    whole = await loadFiles(db, await buildMcpContext(ctx.principal, event), op, input);
+  } catch (err) {
+    if (!(err instanceof FileError)) throw err;
+    await logCall({ ...entry, args: input }, { outcome: "refused", errorCode: err.error.code });
+    return { error: err.error };
+  }
   let row: string;
   try {
     row = await openCall(db, { ...entry, args: input });
@@ -288,12 +309,13 @@ async function runOne(
   const started = Date.now();
   const { value, first, last } = await recordStamps(async (): Promise<{ value: unknown } | { error: ToolError }> => {
     try {
-      return { value: await runOperation(await buildMcpContext(ctx.principal, event), op, input) };
+      return { value: await runOperation(await buildMcpContext(ctx.principal, event), op, whole) };
     } catch (err) {
       return { error: errorOf(err) };
     }
   });
   const failed = "error" in value ? value.error.code : undefined;
+  if (!failed) await useUpFiles(db, op, input);
   await closeCall(db, row, {
     outcome: failed ? "error" : "ok",
     errorCode: failed,

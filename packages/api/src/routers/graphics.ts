@@ -142,16 +142,26 @@ export const graphicsRouter = router({
   }),
 
   upload: coursesEditProcedure
+    .meta({
+      mcp: {
+        summary: "Adds an SVG or PNG image to the event, or to the club library",
+        description:
+          "Send the file with oxygen_file (purpose graphic) and name it here. An SVG may hold no scripts, outside links or embedded fonts; a large PNG is made smaller. " +
+          "The answer's id goes into the image objects of courseObject and courseMap.",
+        risk: "write",
+        files: { fileDataBase64: { takes: ["svg", "png"], as: "base64" } },
+      },
+    })
     .input(
       z.object({
-        name: z.string().trim().min(1).max(120),
-        /** "club" stores the graphic in the shared club library. */
-        scope: z.enum(["event", "club"]).default("event"),
+        name: z.string().trim().min(1).max(120).describe("What the image is called in the lists"),
+        scope: z.enum(["event", "club"]).default("event").describe("event: for this event alone. club: in the shared library, for every event"),
         fileDataBase64: z
           .string()
           .min(1)
           // Base64 inflates ~4/3, so cap the encoded payload accordingly.
-          .max(Math.ceil((MAX_GRAPHIC_UPLOAD_BYTES * 4) / 3) + 1024),
+          .max(Math.ceil((MAX_GRAPHIC_UPLOAD_BYTES * 4) / 3) + 1024)
+          .describe("The image, SVG or PNG, at most 16 MB, in base64"),
       }),
     )
     .mutation(async ({ ctx, input }) => {

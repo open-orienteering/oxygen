@@ -45,14 +45,14 @@ describe("/api/mcp", () => {
     expect(client.getInstructions()!.length).toBeLessThan(4096);
 
     const { tools } = await client.listTools();
-    expect(tools.map((tool) => tool.name)).toEqual(["oxygen_events", "oxygen_find", "oxygen_describe", "oxygen_read", "oxygen_render", "oxygen_write", "oxygen_danger"]);
+    expect(tools.map((tool) => tool.name)).toEqual(["oxygen_events", "oxygen_find", "oxygen_describe", "oxygen_read", "oxygen_render", "oxygen_write", "oxygen_danger", "oxygen_file"]);
     for (const tool of tools) {
-      expect(tool.annotations?.readOnlyHint, tool.name).toBe(!["oxygen_write", "oxygen_danger"].includes(tool.name));
+      expect(tool.annotations?.readOnlyHint, tool.name).toBe(!["oxygen_write", "oxygen_danger", "oxygen_file"].includes(tool.name));
       expect(tool.inputSchema.type, tool.name).toBe("object");
     }
 
     // What makes the client ask the user, on every call.
-    expect(tools.at(-1)).toMatchObject({ annotations: { destructiveHint: true }, _meta: { "anthropic/requiresUserInteraction": true } });
+    expect(tools.find((tool) => tool.name === "oxygen_danger")).toMatchObject({ annotations: { destructiveHint: true }, _meta: { "anthropic/requiresUserInteraction": true } });
 
     const { value } = await callTool(client, "oxygen_describe", { ops: ["course.detail"] });
     expect(value.operations[0]).toMatchObject({
@@ -85,6 +85,9 @@ describe("/api/mcp", () => {
         expect(res.statusCode).toBe(404);
         expect(res.json()).toMatchObject({ error: "MCP is off", reason: expect.stringContaining(reason) });
       }
+      const res = await server.inject({ method: "PUT", url: "/api/mcp/files/up/x" });
+      expect(res.statusCode).toBe(404);
+      expect(res.json()).toMatchObject({ error: "MCP is off" });
     }
   });
 
@@ -96,6 +99,15 @@ describe("/api/mcp", () => {
     const open = await start({ MCP_ALLOWED_ORIGINS: "localhost" });
     expect((await post(open, LIST, { origin: "http://localhost:6274" })).statusCode).toBe(200);
     expect((await post(open, LIST, { origin: "https://evil.example" })).statusCode).toBe(403);
+  });
+
+  it("takes a file at no address it did not give out, and none from a web page", async () => {
+    const server = await start();
+    const put = (token: string, headers = {}) => server.inject({ method: "PUT", url: `/api/mcp/files/up/${token}`, headers, payload: "x" });
+    const res = await put("guess");
+    expect([res.statusCode, res.json().error]).toEqual([404, expect.stringContaining("oxygen_file")]);
+    expect((await put("guess", { origin: "https://evil.example" })).statusCode).toBe(403);
+    expect((await server.inject({ method: "GET", url: "/api/mcp/files/up/guess" })).statusCode).toBe(404);
   });
 
   it("takes small JSON posts only", async () => {

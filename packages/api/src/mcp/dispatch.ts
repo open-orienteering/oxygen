@@ -9,6 +9,7 @@ import { createCallerFactory, type Context } from "../trpc.js";
 import { writesOn } from "./config.js";
 import type { McpPrincipal, McpScope } from "./context.js";
 import type { ToolError } from "./errors.js";
+import { isFile } from "./files.js";
 import type { McpRisk } from "./meta.js";
 import { isReference } from "./refs.js";
 import type { Operation, Registry } from "./registry.js";
@@ -39,11 +40,13 @@ const SCOPE_OF: Readonly<Record<McpRisk, McpScope>> = {
   admin: "admin",
 };
 
+export const WRITES_OFF: ToolError = { code: "WRITES_OFF", message: "This Oxygen does not take edits over MCP (MCP_WRITES=off)." };
+
 /** Why this connection may not run the operation, or null. The one gate for scopes. */
 export function refusalFor(op: Operation, principal: McpPrincipal): ToolError | null {
   if (!principal.scopes.has(SCOPE_OF[op.meta.risk])) {
     return op.type === "mutation" && !writesOn()
-      ? { code: "WRITES_OFF", message: "This Oxygen does not take edits over MCP (MCP_WRITES=off)." }
+      ? WRITES_OFF
       : { code: "SCOPE", message: `This connection may not run ${op.meta.risk} operations.` };
   }
   if (op.meta.data === "personal" && !principal.scopes.has("people")) {
@@ -60,7 +63,7 @@ export function refusalFor(op: Operation, principal: McpPrincipal): ToolError | 
 /** The refusal of an input with fields the operation does not have, or null. */
 export function unknownFieldsRefusal(op: Operation, input: unknown): ToolError | null {
   if (!op.input) return null;
-  const unknown = unknownFields(op.input, input, isReference);
+  const unknown = unknownFields(op.input, input, (value) => isReference(value) || isFile(value));
   if (unknown.length === 0) return null;
   const takesNoVersion = unknown.includes("baseVersion") ? ` ${op.path} does not check versions.` : "";
   return {

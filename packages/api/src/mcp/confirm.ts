@@ -27,6 +27,7 @@ import {
 } from "./batch.js";
 import { refusalFor, runOperation } from "./dispatch.js";
 import { errorOf } from "./errors.js";
+import { loadFiles } from "./file-store.js";
 import { canonical, logPreview } from "./log.js";
 import { labelsIn } from "./refs.js";
 import type { Operation } from "./registry.js";
@@ -60,7 +61,7 @@ const NEXT =
 
 const DANGER: BatchTool = {
   name: "oxygen_danger",
-  objection: (op) => (op.type === "query" && op.meta.risk === "read" ? refusal("NOT_DANGEROUS", `${op.path} reads; run it with oxygen_read.`) : null),
+  objection: (op) => (op.meta.risk === "read" ? refusal("NOT_DANGEROUS", `${op.path} reads; run it with oxygen_read.`) : null),
 };
 
 const isEdit = (op: Operation | null) => op?.meta.risk === "write";
@@ -156,7 +157,7 @@ async function affectedBy(batch: CheckedBatch): Promise<unknown[]> {
       continue;
     }
     try {
-      const value = await runOperation(batch.trpc, read, call.input);
+      const value = await runOperation(batch.trpc, read, await loadFiles(prisma(), batch.trpc, op!, call.input));
       out.push(shown.fields ? project(value, shown.fields) : value);
     } catch (err) {
       // What cannot be shown is not there, or not the caller's to see: so says the read, in its own words.

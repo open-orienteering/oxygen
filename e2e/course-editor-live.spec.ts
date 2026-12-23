@@ -8,7 +8,7 @@
 import { expect, test, type Page } from "@playwright/test";
 import { PNG } from "pngjs";
 import { reseed } from "./helpers/reseed";
-import { cleanup, clickMap, clickTab, drag, dragHold, editorReady, emptyPoint, geometryOf, nameIdOf, objectRow, openEditor, pageToPaperOf, pressOnEdge, probeTemplate, selectCompetition, toPage, toPaper, trpcCall, viewSettled, type Frame } from "./helpers/editor";
+import { cleanup, clickMap, clickTab, drag, dragHold, ensureCoursesAndMap, editorReady, emptyPoint, geometryOf, nameIdOf, objectRow, openEditor, pageToPaperOf, pressOnEdge, probeTemplate, selectCompetition, toPage, toPaper, trpcCall, viewSettled, type Frame } from "./helpers/editor";
 import { trpcProcedures, waitForTrpc } from "./helpers/trpc";
 import { type Pt, desktopOnly, dropSelection, rootCourses } from "./helpers/course-editor-spec";
 
@@ -429,6 +429,7 @@ test.describe("Pages outside the editor follow others' changes", () => {
 
   test("the map on the Courses page reads the objects again; the Event page shows the event's overprint sizes", async ({ page }) => {
     await selectCompetition(page);
+    await ensureCoursesAndMap(page);
     await clickTab(page, "Courses");
     await expect(page.getByTestId("map-vector-layer")).toHaveAttribute("data-ready", "true", { timeout: 60_000 });
     let id: number | null = null;
@@ -437,7 +438,7 @@ test.describe("Pages outside the editor follow others' changes", () => {
       id = (await trpcCall<{ id: number }>("courseObject.create", { kind: "text", geometry: [{ x: 0, y: 0 }], props: { text: "Outside", fontSizeMm: 4 }, scope: { all: true } })).id;
       await read;
 
-      await clickTab(page, "Event");
+      await page.goto(`/${nameIdOf(page)}/event`);
       const sizes = page.getByTestId("event-overprint-summary");
       await expect(sizes).toHaveText("IOF standard", { timeout: 15_000 });
       await trpcCall("course.setOverprint", { overprint: { circle: 1.3 } });

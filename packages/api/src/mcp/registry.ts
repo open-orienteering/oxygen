@@ -143,7 +143,7 @@ export function buildRegistry(router: WalkableRouter): Registry {
 function previewProblems({ path, meta, input }: Operation, operations: ReadonlyMap<string, Operation>): string[] {
   if (!meta.preview) return meta.risk === "destructive" ? [`${path}: a destructive operation names the read that shows what it takes along (preview)`] : [];
   const read = operations.get(meta.preview.op);
-  if (!read || read.type !== "query" || read.meta.risk !== "read") return [`${path}: the preview ${meta.preview.op} is not a described read`];
+  if (!read || read.meta.risk !== "read") return [`${path}: the preview ${meta.preview.op} is not a described read`];
   const has = Object.keys((input?.properties ?? {}) as object);
   const lacks = ((read.input?.required ?? []) as string[]).filter((field) => !has.includes(field));
   return lacks.length > 0 ? [`${path}: the preview ${read.path} needs ${lacks.join(", ")}`] : [];
@@ -165,5 +165,16 @@ function inputProblems(path: string, input: JsonSchema, meta: McpDescribed): str
     problems.push(`${path}: ${loose.join(", ") || "the input"} takes anything; say why in looseInput`);
   }
   if (loose.length === 0 && meta.looseInput) problems.push(`${path}: looseInput is set but every part is typed`);
+  problems.push(...fileProblems(path, input, meta));
   return problems;
+}
+
+/** A string named as content is a file, and says so; what says so is a string. */
+function fileProblems(path: string, input: JsonSchema, { files = {} }: McpDescribed): string[] {
+  const fields = (input.properties ?? {}) as Record<string, JsonSchema>;
+  const isText = (field: string) => fields[field]?.type === "string";
+  return [
+    ...Object.keys(fields).filter((field) => /(Base64|Content)$/.test(field) && isText(field) && !Object.hasOwn(files, field)).map((field) => `${path}: ${field} holds a file; say in files what it takes`),
+    ...Object.keys(files).filter((field) => !isText(field)).map((field) => `${path}: files names ${field}, which is no string of the input`),
+  ];
 }

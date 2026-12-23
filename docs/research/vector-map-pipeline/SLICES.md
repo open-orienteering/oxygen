@@ -185,8 +185,10 @@ Claude can do what the web app can, through an MCP server inside the API process
 | Q6e | Security review. The threat list in the spec checked line by line against Q6a to Q6d | blocked: user (prod access waits for the user's word) |
 | Q6f | The MCP-only service. `provision.sh` (service account, access to one secret) | blocked: user (prod access waits for the user's word) |
 | Q6g | Prod check. The manual list of section 12 | manual |
-| Q7 | Files. Upload slots, download links (`graphics.usage` came with Q4c) | blocked: Q4b |
-| Q8 | Restore points. In-process restore, table, automatic points, list in event settings | blocked: Q4b |
+| Q7 | Files. Upload slots, download links (`graphics.usage` came with Q4c) | in review |
+| Q8a | Restore points: tables, make, list, preview, restore | open |
+| Q8b | Automatic restore points before an MCP client's edits | blocked: Q8a |
+| Q8c | Restore points on the Event page, and the line in other tabs | blocked: Q8a |
 | Q9 | Gaps. `course.clone` with sheets and objects | blocked: Q4b |
 | Q10a-e | Backfill, one row each: people (runner, class, club, draw, lists) | blocked: Q4b |
 | Q11 | Venue box. MCP on `NODE_ROLE=venue` in `off` or `dev` mode, cloud-owned refusal | deferred |

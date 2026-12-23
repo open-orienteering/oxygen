@@ -215,6 +215,7 @@ model Event {
   leases             EventLease[]
   mapFiles           MapFile[]
   mapUploads         MapUpload[]
+  mcpUploads         McpUpload[]
   mapImportJobs      MapImportJob[]
   mapTemplates       MapTemplate[]
   courseMaps         CourseMap[]
@@ -1892,5 +1893,39 @@ model McpCall {
   @@index([at])
   @@index([eventNameId, tokenLast])
   @@map("mcp_calls")
+  @@schema("oxygen")
+}
+
+/// A file on its way into an MCP call: the slot, then the bytes until an edit
+/// has used them (docs/system/mcp.md §6.7).
+model McpUpload {
+  /// What an input names as {"$file": id}. No credential.
+  id         String    @id @default(dbgenerated("uuidv7()")) @db.Uuid
+  eventId    BigInt    @map("event_id")
+  /// sha256 of the token in the PUT address.
+  tokenHash  String    @unique @map("token_hash")
+  /// A user id, no FK (as `McpCall.userId`).
+  userId     String?   @map("user_id") @db.Uuid
+  /// The connection, once connections are rows (row Q6b).
+  grantId    String?   @map("grant_id") @db.Uuid
+  /// 'graphic' or 'courses'.
+  purpose    String
+  name       String    @default("")
+  createdAt  DateTime  @default(now()) @map("created_at") @db.Timestamptz(6)
+  /// Until when the slot takes a file; after the PUT, until when the file holds.
+  expiresAt  DateTime  @map("expires_at") @db.Timestamptz(6)
+  uploadedAt DateTime? @map("uploaded_at") @db.Timestamptz(6)
+  usedAt     DateTime? @map("used_at") @db.Timestamptz(6)
+  /// 'png', 'svg', 'xml' or 'ocd', by content.
+  type       String?
+  sizeBytes  Int?      @map("size_bytes")
+  sha256     String?
+  bytes      Bytes?
+
+  event Event @relation(fields: [eventId], references: [id], onDelete: Cascade)
+
+  @@index([eventId])
+  @@index([expiresAt])
+  @@map("mcp_uploads")
   @@schema("oxygen")
 }

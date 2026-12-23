@@ -17,8 +17,13 @@ describe("metaProblems", () => {
     ]);
   });
 
-  it("never lets a mutation pass as a read, or a query as a write", () => {
-    expect(metaProblems("a.b", "mutation", good)).toEqual(['a.b: a mutation is never risk "read"']);
+  it("lets a mutation pass as a read only with the reason, and never a query as a write", () => {
+    expect(metaProblems("a.b", "mutation", good)).toEqual(['a.b: a mutation of risk "read" says in readsOnly why it is one']);
+    const readsOnly = "Its input is too long for an address.";
+    expect(metaProblems("a.b", "mutation", { ...good, readsOnly })).toEqual([]);
+    for (const [type, risk] of [["mutation", "write"], ["query", "read"]] as const) {
+      expect(metaProblems("a.b", type, { ...good, risk, readsOnly })).toEqual(['a.b: readsOnly is for a mutation of risk "read"']);
+    }
     for (const risk of ["write", "destructive"] as const) {
       expect(metaProblems("a.b", "query", { ...good, risk })).toEqual([`a.b: a query is never risk "${risk}"`]);
     }

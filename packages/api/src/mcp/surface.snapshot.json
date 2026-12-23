@@ -165,6 +165,12 @@
       "summary": "The quality the event's maps are exported at: draft, high or original",
       "input": null
     },
+    "course.importCourses": {
+      "type": "mutation",
+      "risk": "destructive",
+      "summary": "Imports courses and controls from IOF XML, Purple Pen or OCAD",
+      "input": "701f04fe18cb8e80"
+    },
     "course.lastChange": {
       "type": "query",
       "risk": "read",
@@ -192,6 +198,12 @@
     },
     "course.presence": {
       "hidden": "Tells other people which course an open editor shows; an MCP client has none open."
+    },
+    "course.previewImport": {
+      "type": "mutation",
+      "risk": "read",
+      "summary": "Shows what importing a course file would do, without importing it",
+      "input": "81200c1596589bc6"
     },
     "course.refreshClimbs": {
       "type": "mutation",
@@ -448,6 +460,12 @@
       "risk": "write",
       "summary": "Copies an image of the event into the club's library, for all its events",
       "input": "71c1bcbe9175d420"
+    },
+    "graphics.upload": {
+      "type": "mutation",
+      "risk": "write",
+      "summary": "Adds an SVG or PNG image to the event, or to the club library",
+      "input": "8943e78fe3caddf7"
     },
     "graphics.usage": {
       "type": "query",

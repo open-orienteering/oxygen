@@ -238,6 +238,7 @@ export const BACKUP_EXCLUDED: Readonly<Record<string, string>> = {
   map_uploads: "transient upload plumbing (chunks of an unfinished upload)",
   map_import_jobs: "transient import jobs; the restored document is already imported",
   mcp_calls: "this instance's trail of MCP calls; it outlives the event and says nothing about another instance",
+  mcp_uploads: "transient upload plumbing (files on their way into an MCP call, an hour at most)",
 };
 
 /** The event's map documents: pinned by `map_files` or patched by `map_patches`. */

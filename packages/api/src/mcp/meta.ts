@@ -5,7 +5,7 @@
  */
 
 /**
- * - `read`: a query without effects outside the instance.
+ * - `read`: changes nothing, in the instance or outside. A query, or a mutation that says why it is one.
  * - `write`: an ordinary edit, undone by hand or by a restore point.
  * - `destructive`: removes something other data hangs on, or something shared.
  * - `external`: reaches a system outside the instance (Eventor, LiveResults, Sheets).
@@ -19,6 +19,15 @@ export type McpRisk = "read" | "write" | "destructive" | "external" | "admin";
  * - `secret`: the input carries a credential. A procedure that answers with one is hidden.
  */
 export type McpDataClass = "personal" | "secret";
+
+/** What a file is, told from its bytes. */
+export type FileType = "png" | "svg" | "xml" | "ocd";
+
+export interface FileField {
+  takes: readonly FileType[];
+  /** How the field holds it. */
+  as: "base64" | "text";
+}
 
 export interface McpDescribed {
   /** One line, 20 to 160 characters: what the search shows. */
@@ -34,6 +43,10 @@ export interface McpDescribed {
    * user confirms it: it takes the same input, as far as it has the fields.
    */
   preview?: { op: string; fields?: readonly string[] };
+  /** The fields of the input that hold a file, which a call names as `{ "$file": id }`. */
+  files?: Readonly<Record<string, FileField>>;
+  /** Why something that only reads is a mutation: it may then be of risk `read`. */
+  readsOnly?: string;
   /** An input that parses. */
   example?: unknown;
 }
@@ -79,7 +92,8 @@ export function metaProblems(path: string, type: ProcedureType, meta: McpMeta): 
     problems.push(`${path}: the summary has ${summary.length} characters, not ${SUMMARY_MIN} to ${SUMMARY_MAX}`);
   }
   if (summary.includes(path)) problems.push(`${path}: the summary repeats the path`);
-  if (type === "mutation" && risk === "read") problems.push(`${path}: a mutation is never risk "read"`);
+  if (type === "mutation" && risk === "read" && !meta.readsOnly) problems.push(`${path}: a mutation of risk "read" says in readsOnly why it is one`);
+  if (meta.readsOnly && !(type === "mutation" && risk === "read")) problems.push(`${path}: readsOnly is for a mutation of risk "read"`);
   if (type === "query" && !QUERY_RISKS.has(risk)) problems.push(`${path}: a query is never risk "${risk}"`);
   return problems;
 }

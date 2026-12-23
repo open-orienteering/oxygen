@@ -79,6 +79,15 @@ describe("buildRegistry", () => {
     expect(problemsOf({ bare })).toEqual(["x.bare: a destructive operation names the read that shows what it takes along (preview)"]);
   });
 
+  it("reports a file that is not declared, and a declaration without its field", () => {
+    const input = z.object({ dataBase64: z.string().describe("Data").optional(), maxContent: z.number().describe("Most").optional() });
+    const files = { dataBase64: { takes: ["png"], as: "base64" } } as const;
+    const op = (meta: object) => problemsOf({ a: p.meta({ mcp: { ...read("Takes a file of some kind").mcp!, ...meta } }).input(input).query(() => 1) });
+    expect(op({ files })).toEqual([]);
+    expect(op({})).toEqual(["x.a: dataBase64 holds a file; say in files what it takes"]);
+    expect(op({ files: { ...files, maxContent: files.dataBase64 } })).toEqual(["x.a: files names maxContent, which is no string of the input"]);
+  });
+
   it("reports what it cannot walk", () => {
     async function* ticks() {
       yield 1;
