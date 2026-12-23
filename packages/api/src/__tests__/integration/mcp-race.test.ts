@@ -151,8 +151,14 @@ describe("what units and readers kept in their memory", () => {
     expect(await missing()).toEqual([31, 32, 33]);
     const kept = (await read("control.listAllBackupPunches")).find((p: { cardNo: number }) => p.cardNo === cardNo);
     expect(kept).toMatchObject({ controlCodes: "31", pushedToPunch: false, runnerName: "Bo Backup" });
-    await write("control.pushBackupPunch", { punchId: kept.id });
+    expect(await write("control.pushBackupPunch", { punchId: kept.id })).toEqual({ success: true, alreadyPushed: false });
     expect(await missing()).toEqual([32, 33]);
+    // Sent again, it does not count twice; and what it added is no backup punch itself.
+    expect(await write("control.pushBackupPunch", { punchId: kept.id })).toEqual({ success: true, alreadyPushed: true });
+    const stored = await ctx.db.punch.findMany({ where: { eventId: ctx.eventId, cardNo, source: "manual" } });
+    expect(stored).toHaveLength(1);
+    const wrong = await tool("oxygen_write", { calls: [{ op: "control.pushBackupPunch", input: { punchId: stored[0].id } }] });
+    expect(wrong.value.results[0].error.code).toBe("NOT_FOUND");
 
     const record = { slotAddress: 256, cardNo, punches: punches(31, 32, 33), finishTime: 10 * H + 25 * MIN };
     expect(await write("cardReadout.importReadoutBackups", { records: [record] })).toMatchObject({ inserted: 1 });
@@ -206,7 +212,8 @@ describe("GPS routes", () => {
     expect(route).not.toHaveProperty("waypoints");
     expect(await read("tracks.getRoutePreview", { routeId: route.id })).toMatchObject({ waypoints });
     expect(await read("tracks.routeByRunner", { runnerId: id })).toMatchObject({ id: route.id });
-    await write("tracks.deleteRoute", { routeId: route.id });
+    const { affected } = await confirmed("tracks.deleteRoute", { routeId: route.id });
+    expect(affected).toEqual({ id: route.id, runnerName: "Rut Route", courseName: "" });
     expect(await read("tracks.getClassRoutes", {})).toEqual([]);
   });
 });

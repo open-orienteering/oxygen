@@ -1595,7 +1595,7 @@ export const controlRouter = router({
          * panel needs to read it back.
          */
         autosendMode: z.enum(["last", "unsent", "all"]).optional().describe("What a radio unit sends of a card: the last punch, those not sent yet, or all"),
-        stationSerial: z.number().int().nullable().optional().describe("Serial number of the unit that stands there; null for none. For one control only"),
+        stationSerial: z.number().int().nullable().optional().describe("Serial number of the unit that stands there, for one control only. null removes the unit from the event, with the battery and firmware that were noted"),
       }),
     )
     .mutation(async ({ ctx, input }) => {
@@ -1936,10 +1936,10 @@ export const controlRouter = router({
         data: "personal",
       },
     })
-    .input(z.object({ punchId: z.string().uuid().describe("`id` in control.listAllBackupPunches; one with `pushedToPunch` counts already") }))
+    .input(z.object({ punchId: z.string().uuid().describe("`id` in control.listAllBackupPunches; one with `pushedToPunch` counts already and is left as it is") }))
     .mutation(async ({ ctx, input }) => {
       const bp = await ctx.db.punch.findUnique({ where: { id: input.punchId } });
-      if (!bp || bp.eventId !== ctx.event.id) {
+      if (!bp || bp.eventId !== ctx.event.id || bp.source !== "backup_memory") {
         throw new TRPCError({
           code: "NOT_FOUND",
           message: `Backup punch ${input.punchId} not found`,
@@ -1949,7 +1949,10 @@ export const controlRouter = router({
       // roll back together. The minted id travels in the payload so every
       // node stores the mirror under the same UUID.
       const mirrorId = uuidv7();
-      await ctx.db.$transaction(async (tx) => {
+      const alreadyPushed = await ctx.db.$transaction(async (tx) => {
+        // The flag is taken first: of two pushes at once only one adds the punch.
+        const taken = await tx.punch.updateMany({ where: { id: bp.id, isOriginal: true }, data: { isOriginal: false } });
+        if (taken.count === 0) return true;
         await tx.punch.create({
           data: {
             id: mirrorId,
@@ -1963,10 +1966,6 @@ export const controlRouter = router({
             subSecond: bp.subSecond,
             source: "manual",
           },
-        });
-        await tx.punch.update({
-          where: { id: bp.id },
-          data: { isOriginal: false },
         });
         await appendJournal(tx, {
           eventId: ctx.event.id,
@@ -1982,8 +1981,9 @@ export const controlRouter = router({
             pushedFrom: bp.id,
           },
         });
+        return false;
       });
-      return { success: true as const };
+      return { success: true as const, alreadyPushed };
     }),
 
   /**

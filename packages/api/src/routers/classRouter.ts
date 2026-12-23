@@ -115,7 +115,7 @@ const CLASS_SAYS = {
   noTiming: "Results without times and places",
   freeStart: "The runners start when they like, without a drawn start time",
   allowQuickEntry: "Entries on the day are open for the class",
-  firstStart: "The class's first start, in tenths of a second since midnight; 0 for none. Runners' own start times stay: a draw sets both",
+  firstStart: "The class's first start, in tenths of a second since midnight; 0 for none, and never the event's zero time itself. Runners' own start times stay: a draw sets both",
   startInterval: "Between two starts, in tenths of a second",
   maxTime: "Maximum running time in tenths of a second; 0 for none",
 } as const;
@@ -126,7 +126,7 @@ export const classRouter = router({
     .meta({
       mcp: {
         summary: "Lists the classes with their course, number of runners, ages, fee and settings",
-        description: "`id` is the class's number, which other operations take. `runnerCount` is without cancelled runners and those who did not start. `maxTime` is tenths of a second, `classFee` whole kronor.",
+        description: "`id` is the class's number, which other operations take. `runnerCount` is without cancelled runners. `maxTime` is tenths of a second, `classFee` whole kronor.",
         risk: "read",
       },
     })
@@ -412,7 +412,7 @@ export const classRouter = router({
     .meta({
       mcp: {
         summary: "Gives several classes the same course, fee, maximum time or settings",
-        description: "Only the fields given are changed. When the new course has variations its variants are dealt to the runners.",
+        description: "Only the fields given are changed. A number the event does not have is skipped; `count` is how many were found. When the new course has variations its variants are dealt to the runners.",
         risk: "write",
         example: { ids: [4, 5], courseId: 3 },
       },
@@ -552,8 +552,8 @@ export const classRouter = router({
   delete: manageRaceProcedure
     .meta({
       mcp: {
-        summary: "Deletes a class; its runners stay in the event without one",
-        description: "Move the runners to another class first (runner.bulkUpdate): afterwards they stand in a class that no list of classes shows. The course stays.",
+        summary: "Deletes a class; its runners stay in the event, still in the deleted class",
+        description: "Move the runners to another class first (runner.bulkUpdate): afterwards no list of classes shows theirs. The course stays.",
         risk: "destructive",
         preview: { op: "class.deletePreview" },
       },

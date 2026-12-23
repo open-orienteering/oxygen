@@ -80,6 +80,8 @@ export async function runDanger(
   if (edits < calls.length && calls.length > 1) {
     await refuseAll(batch, refusal("ONE_AT_A_TIME", "An operation that is not an ordinary edit is previewed and confirmed by itself: send one call."));
   }
+  // A query changes nothing that could be shown first: the client's own prompt is the yes.
+  if (batch.calls[0].op?.type === "query") return runCalls(batch);
   await refuseWhileHeldElsewhere(batch);
   if (confirm) return redeem(batch, confirm);
 

@@ -96,11 +96,13 @@ describe("buildRegistry", () => {
   });
 
   it("reports an event field that is not a required string", () => {
-    const op = (input: z.ZodType) => problemsOf({ a: p.meta({ mcp: { ...read("About an event it names").mcp!, eventField: "nameId" } as never }).input(input).query(() => 1) });
+    const op = (input: z.ZodType) => problemsOf({ a: p.meta({ mcp: { summary: "About an event it names", risk: "write", eventField: "nameId" } }).input(input).mutation(() => 1) });
     expect(op(z.object({ nameId: z.string().describe("Which") }))).toEqual([]);
     const wrong = ["x.a: eventField names nameId, which is no required string of the input"];
     expect(op(z.object({ nameId: z.string().describe("Which").optional() }))).toEqual(wrong);
     expect(op(z.object({ id: z.number().describe("Id") }))).toEqual(wrong);
+    const query = p.meta({ mcp: { summary: "Reads an event it names", risk: "read", eventField: "nameId" } }).input(z.object({ nameId: z.string().describe("Which") })).query(() => 1);
+    expect(problemsOf({ query })).toEqual(["x.query: eventField is for a mutation; a read is made in no event or in the call's"]);
   });
 
   it("reports what it cannot walk", () => {

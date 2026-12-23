@@ -95,9 +95,10 @@ export const tracksRouter = router({
     .meta({
       mcp: {
         summary: "Deletes one runner's GPS route from the event",
-        description: "It has to be taken in again to come back.",
-        risk: "write",
+        description: "Nothing brings it back but taking it in again.",
+        risk: "destructive",
         data: "personal",
+        preview: { op: "tracks.getRoutePreview", fields: ["id", "runnerName", "courseName"] },
       },
     })
     .input(z.object({ routeId: z.number().int().describe("The route's number, `id` in tracks.listRoutes") }))
@@ -115,7 +116,7 @@ export const tracksRouter = router({
     .meta({
       mcp: {
         summary: "One GPS route with all its positions",
-        description: "Long: thousands of positions. Positions are latitude and longitude.",
+        description: "Long: thousands of positions, in latitude and longitude. `courseName` is the class's name.",
         risk: "read",
         data: "personal",
       },

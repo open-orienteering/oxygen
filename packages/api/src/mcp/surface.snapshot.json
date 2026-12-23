@@ -68,7 +68,7 @@
       "type": "mutation",
       "risk": "write",
       "data": "personal",
-      "summary": "Takes over a read-out from a reader's memory, as if the card were read now",
+      "summary": "Takes over a read-out from a reader's memory, with the time it was read then",
       "input": "4fefd0c3b641bec2"
     },
     "cardReadout.readout": {
@@ -124,13 +124,13 @@
       "type": "mutation",
       "risk": "write",
       "summary": "Gives several classes the same course, fee, maximum time or settings",
-      "input": "4a6296db87e04bd4"
+      "input": "98325201ba24b22b"
     },
     "class.create": {
       "type": "mutation",
       "risk": "write",
       "summary": "Creates a class, with the course it runs, ages, fee and settings",
-      "input": "a78f76a7bd99f05e"
+      "input": "5db0a497170cb141"
     },
     "class.createFromPresets": {
       "type": "mutation",
@@ -141,7 +141,7 @@
     "class.delete": {
       "type": "mutation",
       "risk": "destructive",
-      "summary": "Deletes a class; its runners stay in the event without one",
+      "summary": "Deletes a class; its runners stay in the event, still in the deleted class",
       "input": "88c1a886d0fb8f3b"
     },
     "class.deletePreview": {
@@ -182,7 +182,7 @@
       "type": "mutation",
       "risk": "write",
       "summary": "Changes a class: its name, course, ages, fee, maximum time or settings",
-      "input": "2e388a55f4a65ef8"
+      "input": "c8e3bc1cd7db952d"
     },
     "classPreset.create": {
       "type": "mutation",
@@ -322,7 +322,7 @@
       "risk": "write",
       "data": "personal",
       "summary": "Lets a punch from a control unit's memory count for its card",
-      "input": "a6c23ada735193ae"
+      "input": "62eec835e0257ef3"
     },
     "control.recordProgramming": {
       "type": "mutation",
@@ -358,7 +358,7 @@
       "type": "mutation",
       "risk": "write",
       "summary": "Sets what controls' units are: radio, AIR+ and which unit stands there",
-      "input": "9c7d3f565da01c63"
+      "input": "95f2a22a70ae9a84"
     },
     "controlSeries.addControls": {
       "type": "mutation",
@@ -376,7 +376,7 @@
       "type": "mutation",
       "risk": "destructive",
       "summary": "Adds a set of control units to the club's",
-      "input": "d92d0ddce2f95c0f"
+      "input": "1b51161aaa085426"
     },
     "controlSeries.deleteControl": {
       "type": "mutation",
@@ -412,7 +412,7 @@
       "type": "mutation",
       "risk": "destructive",
       "summary": "Changes the name, owner or notes of one of the club's sets of control units",
-      "input": "87f629fd4854bdbe"
+      "input": "fa3a043e75301ab1"
     },
     "course.bulkUpdate": {
       "type": "mutation",
@@ -1060,14 +1060,14 @@
       "risk": "write",
       "data": "personal",
       "summary": "Gives several runners the same class, club, status or start time",
-      "input": "318eb8107a04fc48"
+      "input": "7afa6ce6b89f2413"
     },
     "runner.create": {
       "type": "mutation",
       "risk": "write",
       "data": "personal",
       "summary": "Enters a runner in a class, with club, SI card, start time and fee",
-      "input": "a7ae8a97877cd81c"
+      "input": "bc1f4b958e4b2683"
     },
     "runner.delete": {
       "type": "mutation",
@@ -1105,7 +1105,7 @@
       "risk": "write",
       "data": "personal",
       "summary": "Changes a runner: name, club, class, SI card, times, status, start number or fees",
-      "input": "db1308a6bc750edd"
+      "input": "e70b91635774341c"
     },
     "runner.useEventorValue": {
       "type": "mutation",
@@ -1161,7 +1161,7 @@
     },
     "tracks.deleteRoute": {
       "type": "mutation",
-      "risk": "write",
+      "risk": "destructive",
       "data": "personal",
       "summary": "Deletes one runner's GPS route from the event",
       "input": "d9e1ee778488f63c"

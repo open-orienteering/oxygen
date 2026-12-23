@@ -311,7 +311,7 @@ export const raceRouter = router({
       mcp: {
         summary: "Sets a runner's finish time by hand, as the finish station does",
         description:
-          "A runner with another finish time already is refused with FINISH_EXISTS: ask the user, then send allowOverwrite. A later card read-out without a finish punch keeps this time.",
+          "A runner with another finish time already is refused with FINISH_EXISTS: ask the user, then send allowOverwrite. A later card read-out without a finish punch keeps this time. `status` in the answer is what the punches give; it is saved only when you send it, or with cardReadout.applyResult.",
         risk: "write",
         data: "personal",
         example: { runnerId: 12, finishTimeAbsolute: 402000 },

@@ -27,7 +27,7 @@ export const clubRouter = router({
     .meta({
       mcp: {
         summary: "Lists the clubs that have runners in the event, with how many",
-        description: "`id` is the club's Eventor id, 0 for a club that is only a name. Cancelled runners and those who did not start do not count.",
+        description: "`id` is the club's Eventor id, 0 for a club that is only a name. Cancelled runners do not count.",
         risk: "read",
       },
     })

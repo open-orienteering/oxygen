@@ -30,7 +30,7 @@ The types are in `packages/api/src/mcp/meta.ts`; `trpc.ts` gives the tRPC instan
 | `data` | Section 1.2. Optional |
 | `looseInput` | Set exactly when a part of the input is untyped (`z.unknown()`): why, and where its shape is written down |
 | `preview` | For an operation that is confirmed (section 6.6): `{ op, fields? }`, the read that shows what it is about to change. It gets the operation's own input, and the registry checks that this has what the read needs. A `destructive` operation must have one. The read is of risk `read`; an `admin` operation may name an `admin` query. One that is `personal` makes the operation `personal` too, so that nobody confirms what could not be shown |
-| `eventField` | The input field with the nameId of the event the operation is about, for one that names it there instead of running in it (`event.delete`). Its date, its lease and the log go by that event; the call's own `event` may be left out, and may not be another |
+| `eventField` | Of a mutation: the input field with the nameId of the event the operation is about, for one that names it there instead of running in it (`event.delete`). Its date, its lease and the log go by that event; the call's own `event` may be left out, and may not be another |
 | `files` | The fields of the input that hold a file: what kinds each takes and how it holds it (section 6.7). A described string field named `…Base64` or `…Content` must be here |
 | `readsOnly` | Why something that only reads is a mutation. It is what lets a mutation be of risk `read` |
 | `example` | An input that parses. Optional |
@@ -44,8 +44,8 @@ A base procedure (`viewProcedure`, …) declares nothing. tRPC keeps the last `.
 |---|---|
 | `read` | Changes nothing, in the instance or outside. A query, or a mutation with `readsOnly`: `course.previewImport` is one because a course file is too long for a query's address |
 | `write` | An ordinary edit, which can be undone by hand or from a restore point. Deleting one course object, page object or sheet is `write` |
-| `destructive` | Deletes a control, course, series, class, runner, event or image, puts a course file or a restore point over what is there, or changes something the club shares: a club template, saved new or over an old one |
-| `external` | Reaches a system outside the instance: Eventor, LiveResults, Sheets |
+| `destructive` | Deletes a control, course, series, class, runner, event or image, puts a course file or a restore point over what is there, deletes a runner's GPS route, or changes something the club shares: a club template (saved new or over an old one), a class preset, the club's control units |
+| `external` | Reaches a system outside the instance: Eventor, LiveResults, an online punch service, or an address the user names. What the event sends on by itself, as the user has set it up, does not make an edit `external`: a read-out that is stored goes to the event's Google Sheet wherever it came from, and a result to LiveResults |
 | `admin` | Needs an instance admin. Every described `adminProcedure` is `admin` |
 
 A query is `read`, `external` or `admin`.
@@ -243,7 +243,9 @@ An edit runs as the connection's user, so the journal, presence and "changed by"
 
 `oxygen_danger` runs one operation of risk `destructive`, `external` or `admin`, or, while edits need a confirmation (section 6.3), a batch of ordinary ones. An ordinary edit at any other time is `NOT_DANGEROUS`; a dangerous operation among others is `ONE_AT_A_TIME`.
 
-**The first call runs nothing.** It checks the calls as `oxygen_write` does and answers `{ status: "preview", event, why, calls: [{ op, as?, summary, risk, affected?, truncated? }], confirm, expiresAt, next }`. `affected` is what the operation's `preview` reads (section 1.1): the course with its classes, or the courses that lose a control, as part of the sequence, start, finish or crossing point. An error of that read is the answer, since there is nothing to confirm. A query of risk `external` or `admin` runs here too, and its answer can be paged with `limit` and `offset` as in `oxygen_read`. An ordinary edit has no `affected`: the client has just written what it changes, and `baseVersion` guards it where there is one.
+A query of risk `external` or `admin` is answered by the first call, without a code: it changes nothing, and the client's prompt is the yes to asking Eventor. `limit` and `offset` page its answer as in `oxygen_read`. What follows is about the rest.
+
+**The first call runs nothing.** It checks the calls as `oxygen_write` does and answers `{ status: "preview", event, why, calls: [{ op, as?, summary, risk, affected?, truncated? }], confirm, expiresAt, next }`. `affected` is what the operation's `preview` reads (section 1.1): the course with its classes, or the courses that lose a control, as part of the sequence, start, finish or crossing point. An error of that read is the answer, since there is nothing to confirm. An ordinary edit has no `affected`: the client has just written what it changes, and `baseVersion` guards it where there is one.
 
 **The second call**, with the same event and calls and `confirm`, runs them. The code is random, holds for five minutes and works once. It is bound to who asked, the event, the calls with their inputs, and what `affected` showed: if that has changed meanwhile, `CHANGED_SINCE_PREVIEW`. A code is spent by the run it starts, also when that run fails.
 

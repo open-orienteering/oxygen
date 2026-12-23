@@ -145,7 +145,7 @@ function previewProblems({ path, meta, input }: Operation, operations: ReadonlyM
   const read = operations.get(meta.preview.op);
   const shows = read?.meta.risk === "read" || (read?.type === "query" && read.meta.risk === "admin" && meta.risk === "admin");
   if (!read || !shows) return [`${path}: the preview ${meta.preview.op} is not a described read`];
-  if (read.meta.data && !meta.data) return [`${path}: the preview ${read.path} is ${read.meta.data}, so this is too`];
+  if (read.meta.data === "personal" && meta.data !== "personal") return [`${path}: the preview ${read.path} is personal, so this is too`];
   const has = Object.keys((input?.properties ?? {}) as object);
   const lacks = ((read.input?.required ?? []) as string[]).filter((field) => !has.includes(field));
   return lacks.length > 0 ? [`${path}: the preview ${read.path} needs ${lacks.join(", ")}`] : [];

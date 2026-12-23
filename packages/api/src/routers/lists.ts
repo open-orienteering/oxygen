@@ -75,7 +75,7 @@ export const listsRouter = router({
     .meta({
       mcp: {
         summary: "The results by class: place, running time, time behind and status",
-        description: "`startTime` and `finishTime` are tenths of a second since midnight, `runningTime` and `timeBehind` tenths of a second. `status` is a number, see runner.update. Runners without a result are on it too.",
+        description: "`startTime` and `finishTime` are tenths of a second since midnight, `runningTime` and `timeBehind` tenths of a second. `status` is a number, see runner.update. Runners without a result are on it too, cancelled ones are not.",
         risk: "read",
         data: "personal",
       },

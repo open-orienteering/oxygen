@@ -984,7 +984,7 @@ export const cardReadoutRouter = router({
       mcp: {
         summary: "Checks a runner's punches against their course: splits, missing controls, time",
         description:
-          "Times are tenths of a second since midnight, running times and splits tenths of a second. `controls` is the course with the punch for each control, `missingControls` what is missing, `extraPunches` the rest. `timing.status` is what the punches give and `runner.dbStatus` what is saved. Punches added by hand or from a radio have a `freePunchId`.",
+          "Times are tenths of a second since midnight, running times and splits tenths of a second. `controls` is the course with the punch for each control, `missingControls` what is missing, `extraPunches` the rest. `timing.status` is what the punches give and `runner.dbStatus` what is saved. null for a runner the event does not have. Punches added by hand or from a radio have a `freePunchId`.",
         risk: "read",
         data: "personal",
       },
@@ -1318,9 +1318,8 @@ export const cardReadoutRouter = router({
               clubId: r.eventorClubId ? Number(r.eventorClubId) : 0,
               className: r.class?.name ?? "",
               status: runnerStatusToValue(r.status),
-              // Rental cards are flagged with a non-zero cardFee
-              // (matches the legacy MeOS convention).
-              isRentalCard: r.cardFeeCents > 0,
+              // A rented card has a fee; below 0 it is the event's (the MeOS convention).
+              isRentalCard: r.cardFeeCents !== 0,
               cardReturned: r.cardReturned,
             }
           : null,
@@ -1403,7 +1402,7 @@ export const cardReadoutRouter = router({
               clubName: runner.clubName,
               clubId: runner.eventorClubId ? Number(runner.eventorClubId) : 0,
               status: runnerStatusToValue(runner.status),
-              isRentalCard: runner.cardFeeCents > 0,
+              isRentalCard: runner.cardFeeCents !== 0,
               cardReturned: runner.cardReturned,
             }
           : null,
@@ -1790,7 +1789,7 @@ export const cardReadoutRouter = router({
     .meta({
       mcp: {
         summary: "Lists the read-outs taken in from readers' memories, with runner and what became of them",
-        description: "`matchStatus`: pending can be taken over, pushed already is, no_runner has a card nobody has.",
+        description: "`matchStatus`: pending can be taken over, pushed already is, no_runner has a card nobody has, and gives nobody a result when it is taken over.",
         risk: "read",
         data: "personal",
       },
@@ -1885,9 +1884,9 @@ export const cardReadoutRouter = router({
   pushReadoutBackup: raceOperateRaceProcedure
     .meta({
       mcp: {
-        summary: "Takes over a read-out from a reader's memory, as if the card were read now",
+        summary: "Takes over a read-out from a reader's memory, with the time it was read then",
         description:
-          "The runner gets the result, unless what is saved is protected or needs a yes: `apply.outcome` says which, as for cardReadout.applyResult. With a Google Sheet set up for the event a line goes there too.",
+          "The runner gets the result, unless what is saved is protected or needs a yes: `apply.outcome` says which, and cardReadout.applyResult with confirmed is the way after the yes. `apply` is null when nobody has the card or its punches do not fit the course. With a Google Sheet set up for the event a line goes there too.",
         risk: "write",
         data: "personal",
       },

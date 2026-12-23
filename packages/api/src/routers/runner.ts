@@ -241,15 +241,15 @@ const RUNNER_SAYS = {
   eventorClubId: "The club's Eventor id, from club.searchDirectory or club.list",
   classId: "The class's number, `id` in class.list",
   startNo: "Start number (bib order); 0 for none",
-  startTime: "Tenths of a second since midnight; 0 for none",
+  startTime: "Tenths of a second since midnight; 0 for none, and never the event's zero time itself",
   birthYear: "Year with four digits; 0 when not known",
   sex: '"M", "F" or empty',
   nationality: "Country code with three letters, such as SWE; may be empty",
   phone: "Phone number",
   bib: "Text on the bib, when it is not the start number",
   status:
-    "0 none yet, 1 OK, 2 no timing, 3 missing punch, 4 did not finish, 5 disqualified, 6 over the maximum time, 15 out of competition, 20 did not start, 21 cancelled, 99 not competing. One set here is not changed by a later card read-out; 0 lets the read-out decide again",
-  finishTime: "Tenths of a second since midnight; 0 for none. One set here is not changed by a later card read-out",
+    "0 none yet, 1 OK, 2 no timing, 3 missing punch, 4 did not finish, 5 disqualified, 6 over the maximum time, 15 out of competition, 20 did not start, 21 cancelled, 99 not competing",
+  finishTime: "Tenths of a second since midnight; 0 for none",
   fee: "Entry fee in whole kronor",
   paid: "Paid so far, in whole kronor",
   payMode: "0 not said, 1 invoice, 2 on site, 3 card, 4 Swish, 5 cash",
@@ -578,7 +578,7 @@ export const runnerRouter = router({
         summary: "Lists the runners with class, club, SI card, start and finish time, status and fees",
         description:
           "By class, then start number. `id` is the runner's number, which other operations take. Times are tenths of a second since midnight, 0 for none. " +
-          "`differsFromEventor` and `goneFromEventor` say that the entry in Eventor is another, or is gone. A large event has thousands: use the filters, `fields` and `limit`.",
+          "`cardFee` below 0 is the event's card fee. `differsFromEventor` and `goneFromEventor` say that the entry in Eventor is another, or is gone. A large event has thousands: use the filters, `fields` and `limit`.",
         risk: "read",
         data: "personal",
       },
@@ -827,7 +827,8 @@ export const runnerRouter = router({
       mcp: {
         summary: "Changes a runner: name, club, class, SI card, times, status, start number or fees",
         description:
-          "Only the fields given are changed. A runner moved to a class whose course has variations gets one of its variants. " +
+          "Only the fields given are changed. A status or finish time set here is by hand: a later card read-out keeps it, but asks at the reader for 20, 21 and 99. Status 0 lets the read-out decide again. " +
+          "A runner moved to a class whose course has variations gets one of its variants. " +
           "To change many alike, use runner.bulkUpdate. A later Eventor sync leaves alone what was changed here.",
         risk: "write",
         data: "personal",

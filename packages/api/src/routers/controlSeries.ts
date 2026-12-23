@@ -13,7 +13,7 @@ export const controlSeriesRouter = router({
       mcp: {
         summary: "Lists the club's sets of control units, with every unit's code, type and state",
         description:
-          "They are shared by all events. In order of priority: an event takes its codes from the first set first.",
+          "They are shared by all events. `ownerName` is the club that owns a borrowed set. In order of priority: an event takes its codes from the first set first.",
         risk: "read",
       },
     })
@@ -60,7 +60,7 @@ export const controlSeriesRouter = router({
     .input(
       z.object({
         name: z.string().min(1).describe("What the set is called"),
-        ownerName: z.string().optional().describe("Whose it is, when it is borrowed"),
+        ownerName: z.string().optional().describe("The club it is borrowed from"),
         borrowed: z.boolean().optional().describe("Borrowed from another club"),
         notes: z.string().optional().describe("Notes"),
       }),
@@ -94,7 +94,7 @@ export const controlSeriesRouter = router({
       z.object({
         id: uuid.describe("The set's id, from controlSeries.list"),
         name: z.string().min(1).optional().describe("What the set is called"),
-        ownerName: z.string().optional().describe("Whose it is, when it is borrowed"),
+        ownerName: z.string().optional().describe("The club it is borrowed from"),
         borrowed: z.boolean().optional().describe("Borrowed from another club"),
         notes: z.string().optional().describe("Notes"),
       }),

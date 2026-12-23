@@ -10,6 +10,8 @@ On the Cards page an opened card listed its punches with a time and no control c
 
 `cardDetail` answers what the card's row holds (`cards.punches_raw`), which has all of them. After a read that is held, such as a hire card that was cleared after the finish, that is still the run the result came from; the read itself is in the panel's history. A card without punches on its row answers the last readout's.
 
+The same list and panel marked a card as rented only when its fee was above 0. A card rented at the event's own fee has a fee below 0 (the MeOS convention) and is marked now, as it is at the reader.
+
 ## Test
 
 `card.test.ts`, "cardReadout.cardDetail".

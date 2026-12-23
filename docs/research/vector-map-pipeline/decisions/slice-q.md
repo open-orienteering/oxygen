@@ -108,3 +108,6 @@ Part of the decision log; the index and the rules for adding rows are in [../REA
 | 2026-12-23 | Q10b: a read-out stored through Claude goes to the event's Google Sheet as any other | Still `write`: the sheet is the event's own copy, set up by the user | |
 | 2026-12-23 | Q10b: edits of the club's control units are confirmed | As for class presets and club templates | |
 | 2026-12-23 | Q10b: two bugs found while describing | `card-panel-without-codes.md`, `delete-route-of-another-event.md` | |
+| 2026-12-23 | Q10a and Q10b review: a query that reaches outside, or is for admins, is answered at once in `oxygen_danger` | Taken for the user's review: no preview and no code, because it changes nothing and the client asks before every call of the tool | A code works once, so each page of a list would have cost a new yes |
+| 2026-12-23 | Q10b review: deleting a GPS route is `destructive` | It was `write`; nothing brings it back | Found by the review |
+| 2026-12-23 | Q10b review: a backup punch is taken over once | `control.pushBackupPunch` answers `alreadyPushed` instead of adding the punch again, and takes punches from a unit's memory only | A client that repeats a call after a timeout would double the punch |
