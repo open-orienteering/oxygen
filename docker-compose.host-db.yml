@@ -30,6 +30,13 @@ services:
       AUTH_HEADER: "${AUTH_HEADER:-x-forwarded-email}"
       AUTH_DEV_EMAIL: "${AUTH_DEV_EMAIL:-dev@localhost}"
       OXYGEN_ADMIN_EMAILS: "${OXYGEN_ADMIN_EMAILS:-}"
+      # MCP for Claude (docs/guide/mcp.md); off by itself when AUTH_MODE=proxy.
+      MCP_ENABLED: "${MCP_ENABLED:-1}"
+      MCP_LOCAL_PEOPLE: "${MCP_LOCAL_PEOPLE:-0}"
+      MCP_ALLOWED_ORIGINS: "${MCP_ALLOWED_ORIGINS:-}"
+      MCP_RENDER_MAX_DPI: "${MCP_RENDER_MAX_DPI:-300}"
+      MCP_WRITES: "${MCP_WRITES:-on}"
+      MCP_LOG_DAYS: "${MCP_LOG_DAYS:-180}"
       # This stack shares the dev database with `pnpm dev` (AGENTS.md §3).
       # Its own lease scope keeps the two from stealing each other's
       # background timers — they are separate deployments, not peers.

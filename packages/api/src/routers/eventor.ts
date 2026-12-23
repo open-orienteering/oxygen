@@ -923,6 +923,20 @@ export async function withPushGuard<T>(key: string, fn: () => Promise<T>): Promi
   }
 }
 
+/** Shared by the two uploads. */
+const includeCourse = z.boolean().default(true).describe("Send each class's course length and climb along");
+const dryRun = z.boolean().describe("Only say how many runners would be sent, and to which event of which Eventor").optional();
+
+/** What an upload to Eventor sent, or with `dryRun` would send, and where. */
+export interface Pushed {
+  runnerCount: number;
+  env: EventorEnvironment;
+  eventorEventId: number;
+}
+
+const eventorInstance = z.enum(["prod", "test"]).describe("Which Eventor: the real one, or its test instance");
+const envField = eventorInstance.default("prod");
+
 export const eventorRouter = router({
   // ───────────── Key management ─────────────
   //
@@ -933,10 +947,11 @@ export const eventorRouter = router({
   // UI on it. With AUTH_MODE=off both collapse to "anyone".
 
   validateKey: adminProcedure
+    .meta({ mcp: { hidden: "Takes a credential, which is typed in Settings and never goes through Claude." } })
     .input(
       z.object({
         apiKey: z.string().min(1),
-        env: z.enum(["prod", "test"]).default("prod"),
+        env: envField,
       }),
     )
     .mutation(async ({ input }) => {
@@ -958,14 +973,29 @@ export const eventorRouter = router({
     }),
 
   clearKey: adminProcedure
-    .input(z.object({ env: z.enum(["prod", "test"]).default("prod") }))
+    .meta({
+      mcp: {
+        summary: "Removes the club's Eventor key, which cuts the instance off from Eventor",
+        description: "Nothing in the instance has the key afterwards: it is typed in again under Settings, Eventor.",
+        risk: "admin",
+        preview: { op: "eventor.keyStatus", fields: ["connected"] },
+      },
+    })
+    .input(z.object({ env: envField }))
     .mutation(async ({ input }) => {
       await eventorKeyStore.clearKey(input.env);
       return { success: true as const };
     }),
 
   keyStatus: authedProcedure
-    .input(z.object({ env: z.enum(["prod", "test"]).default("prod") }))
+    .meta({
+      mcp: {
+        summary: "Whether the instance has a key to Eventor",
+        description: "connected says that a key is kept, not that Eventor still takes it. The organisation is named only once the key has been used since the server started.",
+        risk: "read",
+      },
+    })
+    .input(z.object({ env: envField }))
     .query(async ({ input }) => {
       const apiKey = await eventorKeyStore.getKey(input.env);
       if (!apiKey) return { connected: false as const };
@@ -981,16 +1011,18 @@ export const eventorRouter = router({
     }),
 
   getKey: authedProcedure
-    .input(z.object({ env: z.enum(["prod", "test"]).default("prod") }))
+    .meta({ mcp: { hidden: "Overlaps eventor.keyStatus, which also names the organisation." } })
+    .input(z.object({ env: envField }))
     .query(async ({ input }) => {
       const apiKey = await eventorKeyStore.getKey(input.env);
       return { hasKey: !!apiKey, env: input.env };
     }),
 
   setKey: adminProcedure
+    .meta({ mcp: { hidden: "Takes a credential, which is typed in Settings and never goes through Claude." } })
     .input(
       z.object({
-        env: z.enum(["prod", "test"]).default("prod"),
+        env: envField,
         apiKey: z.string().min(1),
       }),
     )
@@ -1000,7 +1032,14 @@ export const eventorRouter = router({
     }),
 
   setEventEnv: manageProcedure
-    .input(z.object({ env: z.enum(["prod", "test"]) }))
+    .meta({
+      mcp: {
+        summary: "Chooses whether the event works against the real Eventor or its test instance",
+        description: "It moves nothing. eventor.sync, pushResults and pushStartList go there from now on, with the event's Eventor id as it is, and each instance has a key of its own.",
+        risk: "write",
+      },
+    })
+    .input(z.object({ env: z.enum(["prod", "test"]).describe("The real Eventor, or its test instance") }))
     .mutation(async ({ ctx, input }) => {
       await ctx.db.event.update({
         where: { id: ctx.event.id },
@@ -1012,12 +1051,19 @@ export const eventorRouter = router({
   // ───────────── Browse events ─────────────
 
   events: authedProcedure
+    .meta({
+      mcp: {
+        summary: "Lists the club's own events in Eventor",
+        description: "Those organised by the organisation of the key, six months back and six months ahead unless told otherwise. eventor.importEvent takes its fields from here.",
+        risk: "external",
+      },
+    })
     .input(
       z
         .object({
-          fromDate: z.string().optional(),
-          toDate: z.string().optional(),
-          env: z.enum(["prod", "test"]).default("prod"),
+          fromDate: z.string().describe("First day, YYYY-MM-DD").optional(),
+          toDate: z.string().describe("Last day, YYYY-MM-DD").optional(),
+          env: envField,
         })
         .optional(),
     )
@@ -1034,10 +1080,17 @@ export const eventorRouter = router({
     }),
 
   searchEvents: authedProcedure
+    .meta({
+      mcp: {
+        summary: "Finds one of the club's own events in Eventor by its name",
+        description: "Looks a year back and six months ahead. An empty query lists them all.",
+        risk: "external",
+      },
+    })
     .input(
       z.object({
-        query: z.string(),
-        env: z.enum(["prod", "test"]).default("prod"),
+        query: z.string().describe("Part of the name"),
+        env: envField,
       }),
     )
     .query(async ({ input }) => {
@@ -1060,10 +1113,16 @@ export const eventorRouter = router({
     }),
 
   eventDetail: authedProcedure
+    .meta({
+      mcp: {
+        summary: "Classes of an Eventor event, with how many have entered each",
+        risk: "external",
+      },
+    })
     .input(
       z.object({
-        eventId: z.number().int().positive(),
-        env: z.enum(["prod", "test"]).default("prod"),
+        eventId: z.number().int().positive().describe("The event's id in Eventor"),
+        env: envField,
       }),
     )
     .query(async ({ input }) => {
@@ -1097,15 +1156,23 @@ export const eventorRouter = router({
    * failure half way leaves no event behind (review MC-13, EVT-09).
    */
   importEvent: authedProcedure
+    .meta({
+      mcp: {
+        summary: "Makes an Oxygen event of an Eventor event, with its classes, clubs and entries",
+        description:
+          "All or nothing. The fields are those that eventor.events answered. An event that is imported already is refused; bring that one up to date with eventor.sync. Where results are published they come along. The answer has the new event's nameId, which later calls name as their event.",
+        risk: "external",
+      },
+    })
     .input(
       z.object({
-        eventId: z.number().int().positive(),
-        eventName: z.string().min(1),
-        eventDate: z.string().min(1),
-        classificationId: z.number().int().nonnegative(),
-        organiserName: z.string().optional(),
-        organiserId: z.number().int().optional(),
-        env: z.enum(["prod", "test"]).default("prod"),
+        eventId: z.number().int().positive().describe("The event's id in Eventor"),
+        eventName: z.string().min(1).describe("Its name; the nameId is made of it"),
+        eventDate: z.string().min(1).describe("Its first day, YYYY-MM-DD"),
+        classificationId: z.number().int().nonnegative().describe("Eventor's classification: 1 championship, 2 national, 3 district, 4 local, 5 club, 6 international"),
+        organiserName: z.string().describe("The organising club").optional(),
+        organiserId: z.number().int().describe("The organising club's id in Eventor").optional(),
+        env: envField,
       }),
     )
     .mutation(async ({ ctx, input }) => {
@@ -1249,7 +1316,13 @@ export const eventorRouter = router({
 
   // ───────────── Per-event sync ─────────────
 
-  syncStatus: manageProcedure.query(async ({ ctx }) => {
+  syncStatus: manageProcedure
+    .meta({
+      mcp: {
+        summary: "Whether the event is linked to an Eventor event, and when it was last brought up to date",
+        risk: "read",
+      },
+    }).query(async ({ ctx }) => {
     const event = await ctx.db.event.findUnique({
       where: { id: ctx.event.id },
       select: {
@@ -1294,16 +1367,27 @@ export const eventorRouter = router({
    * venue: the cloud is then not the writer and the sync is not journaled.
    */
   sync: manageProcedure
+    .meta({
+      race: true,
+      mcp: {
+        summary: "Brings the event's classes, clubs and entries up to date from Eventor",
+        description:
+          "First with dryRun true, which writes nothing and says what would be added, changed and withdrawn; then with the cancelIds of that answer in confirmCancelIds, and it refuses to withdraw anyone else. What was changed by hand is kept, times, status and start numbers are never touched, and a runner who is gone from Eventor is withdrawn only where nothing has been done to them here.",
+        risk: "external",
+        data: "personal",
+        dryRun: "dryRun",
+      },
+    })
     .input(
       z
         .object({
-          dryRun: z.boolean().default(false),
+          dryRun: z.boolean().default(false).describe("Only say what the sync would do"),
           /**
            * The runners the operator saw in the preview as "will be marked as
            * withdrawn". The apply may cancel fewer, never one that is not in
            * this list (EVENTOR_PREVIEW_CHANGED).
            */
-          confirmCancelIds: z.array(z.string()).optional(),
+          confirmCancelIds: z.array(z.string().describe("Runner id")).describe("The cancelIds of the dry run: the runners who may be withdrawn. Empty when it names none").optional(),
         })
         .default({ dryRun: false }),
     )
@@ -1440,7 +1524,14 @@ export const eventorRouter = router({
    * logo fetch for clubs that lack one.
    */
   syncRunnerDb: manageProcedure
-    .input(z.object({ env: z.enum(["prod", "test"]).default("prod") }))
+    .meta({
+      mcp: {
+        summary: "Fetches Eventor's whole register of runners and clubs into the instance",
+        description: "All of the country's runners with their cards, for the search at registration. It takes a few minutes and is shared by every event. Missing club logos follow in the background.",
+        risk: "external",
+      },
+    })
+    .input(z.object({ env: envField }))
     .mutation(async ({ input }) => {
       if (runnerDbSyncRunning) {
         throw new TRPCError({
@@ -1461,7 +1552,14 @@ export const eventorRouter = router({
    * Used by the in-app Club page.
    */
   syncClubs: manageProcedure
-    .input(z.object({ env: z.enum(["prod", "test"]).default("prod") }).optional())
+    .meta({
+      mcp: {
+        summary: "Fetches Eventor's list of clubs, with their addresses, into the instance",
+        description: "Shared by every event. Without env it asks the Eventor that the event works against.",
+        risk: "external",
+      },
+    })
+    .input(z.object({ env: eventorInstance.optional() }).optional())
     .mutation(async ({ ctx, input }) => {
       const event = await ctx.db.event.findUnique({
         where: { id: ctx.event.id },
@@ -1478,7 +1576,13 @@ export const eventorRouter = router({
 
   // ───────────── Lookups ─────────────
 
-  runnerDbStatus: manageProcedure.query(async () => {
+  runnerDbStatus: manageProcedure
+    .meta({
+      mcp: {
+        summary: "When the register of runners was last fetched from Eventor, and how much it holds",
+        risk: "read",
+      },
+    }).query(async () => {
     const [last, runners, clubs] = await Promise.all([
       getSetting("runnerdb_last_sync"),
       getSetting("runnerdb_runner_count"),
@@ -1492,7 +1596,15 @@ export const eventorRouter = router({
   }),
 
   searchRunnerDb: raceOperateProcedure
-    .input(z.object({ query: z.string().min(2) }))
+    .meta({
+      mcp: {
+        summary: "Finds a runner in the register fetched from Eventor, by name or card number",
+        description: "At most 30. A query of only digits is a card number. The names are written as Eventor has them, family name first.",
+        risk: "read",
+        data: "personal",
+      },
+    })
+    .input(z.object({ query: z.string().min(2).describe("Part of the name, or a card number") }))
     .query(async ({ input }) => {
       const db = prisma();
       // Try card number first if query is numeric.
@@ -1537,7 +1649,15 @@ export const eventorRouter = router({
     }),
 
   lookupByCardNo: raceOperateProcedure
-    .input(z.object({ cardNo: z.number().int().positive() }))
+    .meta({
+      mcp: {
+        summary: "Whose card this is, by the register fetched from Eventor",
+        description: "null when the register does not have the card. race.lookupByCard says who has it in this event.",
+        risk: "read",
+        data: "personal",
+      },
+    })
+    .input(z.object({ cardNo: z.number().int().positive().describe("The card's number") }))
     .query(async ({ input }) => {
       const db = prisma();
       const r = await db.runnerDirectory.findFirst({
@@ -1563,10 +1683,17 @@ export const eventorRouter = router({
     }),
 
   clubMembers: raceOperateProcedure
+    .meta({
+      mcp: {
+        summary: "The members of a club, asked of Eventor, with their birth years and cards",
+        risk: "external",
+        data: "personal",
+      },
+    })
     .input(
       z.object({
-        organisationId: z.number().int().positive(),
-        env: z.enum(["prod", "test"]).default("prod"),
+        organisationId: z.number().int().positive().describe("The club's id in Eventor"),
+        env: envField,
       }),
     )
     .query(async ({ input }) => {
@@ -1589,7 +1716,8 @@ export const eventorRouter = router({
    * Compact dump of the full runner directory + club name lookup.
    * Used by RegistrationDialog for offline client-side search.
    */
-  runnerDbDump: raceOperateProcedure.query(async () => {
+  runnerDbDump: raceOperateProcedure
+    .meta({ mcp: { hidden: "Hands out the whole register of runners; eventor.searchRunnerDb looks one up." } }).query(async () => {
     const db = prisma();
     const [runners, clubs] = await Promise.all([
       db.runnerDirectory.findMany({
@@ -1639,11 +1767,19 @@ export const eventorRouter = router({
    *   5. Map the result rows into `ResultForUpload[]` and POST the
    *      zipped IOF v3 ResultList XML.
    *
-   * Returns `{ runnerCount }` for the UI status line.
+   * Returns how many runners went, and to which event of which Eventor.
    */
   pushResults: manageProcedure
-    .input(z.object({ dryRun: z.boolean().optional(), includeCourse: z.boolean().default(true) }).optional())
-    .mutation(async ({ ctx, input }): Promise<{ runnerCount: number }> => {
+    .meta({
+      mcp: {
+        summary: "Publishes the event's results in Eventor, over those that are there",
+        description: "All runners with places, split times and fees, as the result list has them now. Eventor shows them to everyone.",
+        risk: "external",
+        dryRun: "dryRun",
+      },
+    })
+    .input(z.object({ dryRun, includeCourse }).optional())
+    .mutation(async ({ ctx, input }): Promise<Pushed> => {
       const event = await ctx.db.event.findUnique({
         where: { id: ctx.event.id },
         select: {
@@ -1913,9 +2049,8 @@ export const eventorRouter = router({
         };
       });
 
-      if (input?.dryRun) {
-        return { runnerCount: uploadData.length };
-      }
+      const pushed: Pushed = { runnerCount: uploadData.length, env, eventorEventId: Number(event.eventorEventId) };
+      if (input?.dryRun) return pushed;
 
       const eventorEventId = event.eventorEventId.toString();
       await withPushGuard(`${ctx.event.id}:results`, async () => {
@@ -1931,7 +2066,7 @@ export const eventorRouter = router({
         );
       });
 
-      return { runnerCount: uploadData.length };
+      return pushed;
     }),
 
   /**
@@ -1940,8 +2075,16 @@ export const eventorRouter = router({
    * pass.
    */
   pushStartList: manageProcedure
-    .input(z.object({ dryRun: z.boolean().optional(), includeCourse: z.boolean().default(true) }).optional())
-    .mutation(async ({ ctx, input }): Promise<{ runnerCount: number }> => {
+    .meta({
+      mcp: {
+        summary: "Publishes the event's start list in Eventor, over the one that is there",
+        description: "All runners with start times and cards, as drawn now. Eventor shows it to everyone.",
+        risk: "external",
+        dryRun: "dryRun",
+      },
+    })
+    .input(z.object({ dryRun, includeCourse }).optional())
+    .mutation(async ({ ctx, input }): Promise<Pushed> => {
       const event = await ctx.db.event.findUnique({
         where: { id: ctx.event.id },
         select: {
@@ -1999,9 +2142,8 @@ export const eventorRouter = router({
         };
       });
 
-      if (input?.dryRun) {
-        return { runnerCount: uploadData.length };
-      }
+      const pushed: Pushed = { runnerCount: uploadData.length, env, eventorEventId: Number(event.eventorEventId) };
+      if (input?.dryRun) return pushed;
 
       const eventorEventId = event.eventorEventId.toString();
       await withPushGuard(`${ctx.event.id}:startlist`, async () => {
@@ -2015,7 +2157,7 @@ export const eventorRouter = router({
         );
       });
 
-      return { runnerCount: uploadData.length };
+      return pushed;
     }),
 
   /**
@@ -2025,7 +2167,8 @@ export const eventorRouter = router({
    * working — the body delegates to a fresh sync against the configured
    * Eventor environment.
    */
-  importEntries: manageProcedure.mutation(async () => {
+  importEntries: manageProcedure
+    .meta({ mcp: { hidden: "A dead stub that always refuses and names eventor.sync instead." } }).mutation(async () => {
     throw new TRPCError({
       code: "PRECONDITION_FAILED",
       message:
@@ -2053,12 +2196,19 @@ export const eventorRouter = router({
    * UI can show inline.
    */
   fetchEntryHistory: authedProcedure
+    .meta({
+      mcp: {
+        summary: "Fetches from Eventor when the entries to other events were made, to compare with",
+        description: "What was fetched in the last 24 hours is not asked for again. Each event has a status of its own in the answer; one that fails stops no other. registrationTrends.fetchComparison then reads the entries.",
+        risk: "external",
+      },
+    })
     .input(
       z.object({
-        eventIds: z.array(z.number().int().positive()).min(1).max(20),
-        env: z.enum(["prod", "test"]).optional(),
+        eventIds: z.array(z.number().int().positive().describe("An event's id in Eventor")).min(1).max(20).describe("The events to compare with"),
+        env: envField.unwrap().describe("Which Eventor; the real one when left out").optional(),
         /** Bypass the cache freshness check and re-fetch every id. */
-        force: z.boolean().optional(),
+        force: z.boolean().describe("Ask again also for what was fetched in the last 24 hours").optional(),
       }),
     )
     .mutation(async ({ input }) => {

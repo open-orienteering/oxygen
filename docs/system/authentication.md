@@ -74,6 +74,10 @@ Always resolve `AUTH_DEV_EMAIL` (default `dev@localhost`) and create that row
 as an admin if missing. Convenient for `pnpm dev` without a proxy. Do not use
 in production.
 
+## MCP
+
+`/api/mcp` ([mcp.md](mcp.md)) follows these modes: in `off` and `dev` it answers without a sign-in, as the web app does, and in `proxy` it is off. It never reads `AUTH_HEADER` or any other header for an identity, and an MCP call passes tRPC middleware but not Fastify hooks: a new guard written as a hook needs its twin there (mcp.md section 3).
+
 ## Proxy snippets
 
 ### oauth2-proxy

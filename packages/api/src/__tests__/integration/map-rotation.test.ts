@@ -39,6 +39,22 @@ afterAll(async () => {
 });
 
 describe("course.setMapRotation", () => {
+  it("is no difference to a restore point, and a control that goes back gets its place under the new rotation", async () => {
+    const { id } = await caller.control.create({ codes: "77", xpos: 10, ypos: 20 });
+    const point = await caller.restorePoint.create();
+    await caller.course.setMapRotation({ degrees: 5 });
+    expect((await caller.restorePoint.preview({ id: point.id })).same).toBe(true);
+    await caller.control.update({ id, xpos: 30, ypos: 40 });
+    await caller.restorePoint.restore({ id: point.id });
+    const row = await ctx.db.control.findFirstOrThrow({ where: { eventId: ctx.eventId, codes: "77" } });
+    const expected = mapMmToWgs84(10, 20, (await loadEventCrs(ctx.db, ctx.eventId))!)!;
+    expect(row.xpos).toBe(10);
+    expect(row.lat).toBeCloseTo(expected.lat, 8);
+    expect(row.lng).toBeCloseTo(expected.lng, 8);
+    await ctx.db.control.delete({ where: { id: row.id } });
+    await caller.course.setMapRotation({ degrees: 0 });
+  });
+
   it("stores the correction and re-derives metadata and control coordinates", async () => {
     const control = await ctx.db.control.create({
       data: {

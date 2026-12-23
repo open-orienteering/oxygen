@@ -13,6 +13,8 @@ import { TRPCError } from "@trpc/server";
 import { z } from "zod";
 import { course } from "@oxygen/shared";
 import { Prisma } from "../generated/prisma/client.js";
+import { mapWindowOf } from "../course-maps/sheet-window.js";
+import { inOneSnapshot } from "../page-objects.js";
 import { coursesEditProcedure, kioskOrCoursesViewProcedure, router } from "../trpc.js";
 import { baseVersionSchema, lockCourseObjectVersion, versionConflict } from "../version-conflict.js";
 import {
@@ -30,8 +32,11 @@ import {
 } from "../course-objects.js";
 
 const scopeWireSchema = course.courseObjectScopeSchemaOf(z.number().int());
-const zSchema = z.number().int().min(-1_000_000).max(1_000_000);
+const zSchema = z.number().int().min(-1_000_000).max(1_000_000).describe("Its place in the drawing order: higher is on top. A new object without it gets 0");
 const attachWireSchema = course.courseObjectAttachSchemaOf(z.number().int());
+const scopeText = "Which maps it is on. Look before you give it to all: a white area hides what is below it on every one";
+const attachText = "The control it follows when that is moved, and is only shown with";
+const objectVersionText = "The object's version as you read it";
 const json = (v: unknown) => v as Prisma.InputJsonValue;
 
 type Db = Parameters<typeof loadCourseObjects>[0];
@@ -54,13 +59,39 @@ async function assertObjectVersion(db: Db, eventId: bigint, o: StoredCourseObjec
 
 export const courseObjectRouter = router({
   /** The event's objects in draw order (`z`, then `seq`). */
-  list: kioskOrCoursesViewProcedure.query(async ({ ctx }): Promise<course.CourseObject[]> => {
+  list: kioskOrCoursesViewProcedure
+    .meta({
+      mcp: {
+        summary: "Lists the objects on the event's maps: lines, areas, symbols, texts, images and filters",
+        description: "In draw order. `scope` says which courses or maps an object is on; `version` is its token for a later edit. One with `attach` is drawn moved by as much as its control has moved since `attach.at`; its geometry is where it was then.",
+        risk: "read",
+      },
+    })
+    .query(async ({ ctx }): Promise<course.CourseObject[]> => {
     const [objects, w] = await Promise.all([loadCourseObjects(ctx.db, ctx.event.id), loadWireContext(ctx.db, ctx.event.id)]);
     return objects.map((o) => toWire(o, w));
   }),
 
   create: coursesEditProcedure
-    .input(course.courseObjectBodySchema.and(z.object({ scope: scopeWireSchema, z: zSchema.optional(), attach: attachWireSchema.nullable().optional() })))
+    .meta({
+      mcp: {
+        summary: "Puts an object on the map: a line, area, text, image, white-out or filter",
+        description:
+          "It lies on the terrain and moves with it, on every map in its scope. Something that belongs to the page, such as a title or a logo in a corner, goes in courseMap.saveLayout or pageObject.",
+        risk: "write",
+        example: {
+          kind: "oob_area",
+          geometry: [{ x: 10, y: 10 }, { x: 30, y: 10 }, { x: 20, y: 25 }],
+          props: { border: "solid" },
+          scope: { all: true },
+        },
+      },
+    })
+    .input(course.courseObjectBodySchema.and(z.object({
+      scope: scopeWireSchema.describe(scopeText),
+      z: zSchema.optional(),
+      attach: attachWireSchema.nullable().describe(attachText).optional(),
+    })))
     .mutation(async ({ ctx, input }): Promise<course.CourseObject> => {
       const { scope, z: zIndex, attach, ...body } = input;
       const w = await loadWireContext(ctx.db, ctx.event.id);
@@ -74,16 +105,25 @@ export const courseObjectRouter = router({
 
   /** Replace geometry, props, scope or `z`; the kind is fixed. */
   update: coursesEditProcedure
+    .meta({
+      mcp: {
+        summary: "Changes an object on the map: its shape, look, maps or place in the order",
+        description:
+          "What you leave out stays. Its kind cannot change. When you change the geometry of an attached object, send `attach` too, with the control's position now: the geometry then means what it says.",
+        risk: "write",
+        looseInput: "geometry and props have the form that courseObject.create gives them for the object's kind, each of them whole.",
+      },
+    })
     .input(
       z.object({
-        id: z.number().int(),
-        baseVersion: baseVersionSchema.optional(),
-        geometry: z.unknown().optional(),
-        props: z.unknown().optional(),
-        scope: scopeWireSchema.optional(),
+        id: z.number().int().describe("The object's id"),
+        baseVersion: baseVersionSchema.describe(objectVersionText).optional(),
+        geometry: z.unknown().describe("All its points, as courseObject.create takes them").optional(),
+        props: z.unknown().describe("All its props, as courseObject.create takes them").optional(),
+        scope: scopeWireSchema.describe(scopeText).optional(),
         z: zSchema.optional(),
         /** J10: the control it follows and where it was (absent keeps, `null` detaches). */
-        attach: attachWireSchema.nullable().optional(),
+        attach: attachWireSchema.nullable().describe(`${attachText}; null lets go of it`).optional(),
       }),
     )
     .mutation(async ({ ctx, input }): Promise<course.CourseObject> => {
@@ -127,8 +167,65 @@ export const courseObjectRouter = router({
       });
     }),
 
+  /**
+   * J23 without the editor (docs/course-editor.md §7 "Fit to the map frame"): the image's box and turn that fill a
+   * printed map's frame, by the same rule (`course.fitPatch`). One that fills it already is not written.
+   */
+  fitToFrame: coursesEditProcedure
+    .meta({
+      mcp: {
+        summary: "Makes an image on the map fill the map frame of one printed map exactly",
+        description:
+          "For a background or a picture over the whole map. It is stretched to the frame's shape and stands upright on the page. When that map's scale, frame or place changes, fit it again.",
+        risk: "write",
+      },
+    })
+    .input(
+      z.object({
+        id: z.number().int().describe("The image's id"),
+        baseVersion: baseVersionSchema.describe(objectVersionText).optional(),
+        map: z.number().int().positive().describe("The number of the printed map whose frame it fills; the image must be on it"),
+      }),
+    )
+    .mutation(async ({ ctx, input }): Promise<course.CourseObject> => {
+      // Before the write's transaction: it reads the whole event.
+      const { window, objectIds } = await inOneSnapshot(ctx.db, (tx) => mapWindowOf(tx, ctx.event.id, input.map));
+      const w = await loadWireContext(ctx.db, ctx.event.id);
+      return ctx.db.$transaction(async (tx) => {
+        const o = await findObject(tx, ctx.event.id, input.id);
+        await assertObjectVersion(tx, ctx.event.id, o, w, input.baseVersion);
+        if (o.kind !== "image") throw new TRPCError({ code: "BAD_REQUEST", message: "Only an image can be fitted to the map frame" });
+        if (!objectIds.has(o.seq)) throw new TRPCError({ code: "BAD_REQUEST", message: `Map ${input.map} does not show object ${o.seq}` });
+        // An attached image is drawn moved by as much as its control has moved since `at`: fit what is drawn, and say
+        // from now on that it was placed with the control where it is.
+        const c = o.attach ? w.controls.get(o.attach.controlId) : undefined;
+        const at = c && { x: c.x, y: c.y };
+        const drawn = o.attach && at ? course.translateGeometry(o.geometry, at.x - o.attach.at.x, at.y - o.attach.at.y) : o.geometry;
+        const fitted = course.fitPatch({ geometry: drawn, props: o.props }, window);
+        if (!fitted) return toWire(o, w);
+        const row = await tx.courseObject.update({
+          where: { id: o.id },
+          data: {
+            geometry: json(fitted.geometry),
+            props: json(fitted.props),
+            ...(o.attach && at ? { attach: { controlId: o.attach.controlId, at } } : {}),
+            version: nextObjectVersion(),
+          },
+        });
+        return toWire(storedObjectOf(row)!, w);
+      });
+    }),
+
   delete: coursesEditProcedure
-    .input(z.object({ id: z.number().int(), baseVersion: baseVersionSchema.optional() }))
+    .meta({
+      mcp: {
+        summary: "Deletes an object from the map, on every map that shows it",
+        description:
+          "It cannot be brought back. To take it off one course only, change its scope.",
+        risk: "write",
+      },
+    })
+    .input(z.object({ id: z.number().int().describe("The object's id"), baseVersion: baseVersionSchema.describe(objectVersionText).optional() }))
     .mutation(async ({ ctx, input }): Promise<{ id: number }> => {
       const w = await loadWireContext(ctx.db, ctx.event.id);
       await ctx.db.$transaction(async (tx) => {
@@ -144,7 +241,8 @@ export const courseObjectRouter = router({
    * and advances no token — the order is not an edit two users race on.
    */
   reorder: coursesEditProcedure
-    .input(z.object({ ids: z.array(z.number().int()).min(1) }))
+    .meta({ mcp: { summary: "Sets the drawing order of objects on the map", risk: "write" } })
+    .input(z.object({ ids: z.array(z.number().int()).min(1).describe("All the objects' ids, the lowest first") }))
     .mutation(async ({ ctx, input }): Promise<course.CourseObject[]> => {
       if (new Set(input.ids).size !== input.ids.length) throw new TRPCError({ code: "BAD_REQUEST", message: "Duplicate ids" });
       await ctx.db.$transaction(async (tx) => {

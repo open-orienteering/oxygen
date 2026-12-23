@@ -29,6 +29,10 @@ test.describe("Eventor push timeout", () => {
       env: "prod",
     })).nameId;
   });
+  // Else eventor-sync.spec.ts, which imports the same event, fails when it runs after this one.
+  test.afterAll(async () => {
+    if (nameId) await trpcCall("event.delete", { nameId });
+  });
 
   test("a stalled upload shows the outcome-unknown notice and re-enables the button", async ({ page }) => {
     try {

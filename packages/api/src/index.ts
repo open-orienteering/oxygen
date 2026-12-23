@@ -30,11 +30,14 @@ import { registerMapUploadRoutes } from "./map-store/upload-routes.js";
 import { startImportJobEngine } from "./map-store/jobs.js";
 import { installDemConfigSource } from "./map-store/dem-settings-store.js";
 import { startDemJobEngine } from "./map-store/dem-jobs.js";
+import { registerRenderRoute } from "./course-maps/render-route.js";
 import { registerCourseMapRoutes } from "./course-maps/routes.js";
 import { registerStaticServe } from "./staticServe.js";
+import { registerMcp } from "./mcp/http.js";
 import { registerReadyRoute } from "./ready.js";
 import { describeSyncAuth } from "./sync/googleIdToken.js";
 import { nodeRole } from "./sync/nodeIdentity.js";
+import { requestForLog } from "./request-log.js";
 import { registerSecurityHeaders } from "./securityHeaders.js";
 import "dotenv/config";
 
@@ -46,6 +49,7 @@ async function main() {
   const server = Fastify({
     logger: {
       level: "info",
+      serializers: { req: requestForLog },
       transport: {
         target: "pino-pretty",
         options: { translateTime: "HH:MM:ss Z", ignore: "pid,hostname" },
@@ -95,6 +99,8 @@ async function main() {
     } satisfies FastifyTRPCPluginOptions<AppRouter>["trpcOptions"],
   });
 
+  registerMcp(server);
+
   const SERVER_START = new Date().toISOString();
   // Baked in at image build time (Dockerfile ARG BUILD_ID). Gives the web
   // client a version identity that survives process restarts — on Cloud Run
@@ -140,6 +146,7 @@ async function main() {
   installDemConfigSource(process.env);
   startDemJobEngine(prisma());
   registerCourseMapRoutes(server);
+  registerRenderRoute(server);
 
   // Single-container deployments (Cloud Run) serve the web bundle from the
   // API itself; compose deployments keep nginx and leave this unset.

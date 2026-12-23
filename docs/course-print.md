@@ -1870,6 +1870,57 @@ document comes from the box as well (`venueAwareFetch`, `map-storage.md`
 with the uplink down; if the device cannot read the document, it falls
 back to the box's `maps.pdf`.
 
+### 8.8 A picture of a sheet (`render.png`)
+
+`GET /api/maps/:nameId/render.png?sheet=&variant=&region=x,y,width,height&dpi=`
+answers one printed map, or a rectangle of its paper, as a PNG
+(`courses.view`, no kiosk key; `Cache-Control: no-store`; the resolution in
+`X-Render-Dpi`). The MCP tool `oxygen_render` answers the same bytes
+([system/mcp.md](system/mcp.md) §4.6). `sheet` is the map's `seq`;
+`variant` is needed for a course with variations and refused otherwise;
+`region` is in millimetres from the paper's top left, cut at its edge.
+
+**How.** `renderSheetPicture` (`course-maps/render-picture.ts`) builds the
+print job of that one page (`buildPrintJob` with `pick`), composes it in the
+print worker in `rgb` at Draft, and rasterises the box with `pdftocairo` in a
+child process, through the TIFF of "Flatten transparency" (§6.3). The one-page
+PDF is vector map data and never leaves the server.
+
+**Limits.**
+
+| | |
+|---|---|
+| Resolution | 150 dpi by default; at most 150 for a whole sheet and 300 for a region; `MCP_RENDER_MAX_DPI` lowers both, `0` turns pictures off (`404`) |
+| Size | At most 2,000 px on the long side: the dpi is lowered to fit (A3 comes at 120) |
+| Bytes | At most 1.5 MB: a larger picture gets a palette of 256 colours, then steps of 0.8 in size |
+
+A picture over a limit comes smaller, and the tool's `notes` say why. Refused
+(`400`) are a dpi under 25, a region with a side under 5 mm or that starts
+outside the paper, and an unknown map or variant. An `MCP_RENDER_MAX_DPI` that
+is no number counts as `0`, because it says what may leave the instance. Measured on the demo map: A4 at 150 dpi is 1.4 MB and takes
+2.2 s with a cold worker, 0.8 s for a region at 300 dpi after it.
+
+**The queue.** A picture takes a gate of its own first (one at a time, four
+waiting), then `printGate` and the render permit as `maps.pdf` does, so a
+print never waits for more than the one picture being drawn. The job is built
+inside that gate as well, so a picture that is turned away has read nothing.
+Beyond the four, after 20 s of waiting, and when its page takes more than 30 s
+to compose, a picture answers `429` with `Retry-After`. One that gave up while
+it waited is not drawn; one that gave up while it was composed is finished by
+the worker without its caller, because terminating the worker would throw the
+prepared map away, and the next try finds it ready. A caller that disconnects
+is not noticed: its picture is drawn. The raster runs outside the print
+gate, with 30 s of its own.
+
+A bad request, an event without a map and a map that cannot be printed
+(`CourseStackError`) are a `400` with the reason; a fault is a `500` without
+detail, logged.
+
+Tests: `render-limits.test.ts` (sizes, query), `render-queue.test.ts`,
+`render-picture.test.ts` (poppler, the byte limit),
+`integration/render-picture.test.ts` (route and tool against a database), and
+the built stack in `e2e/course-maps.spec.ts`.
+
 ## 9. Tests and CI
 
 ### 9.1 Tests

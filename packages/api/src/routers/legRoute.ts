@@ -71,11 +71,18 @@ async function oneChoice<T>(write: () => Promise<T>): Promise<T> {
   }
 }
 
-const idInput = z.object({ id: z.string().uuid() });
+const idInput = z.object({ id: z.string().uuid().describe("The route, by id in legRoute.list") });
 
 export const legRouteRouter = router({
   /** Every route of the event between live controls, a pair's routes together, oldest first. */
-  list: coursesViewProcedure.query(async ({ ctx }): Promise<LegRouteWire[]> => {
+  list: coursesViewProcedure
+    .meta({
+      mcp: {
+        summary: "Lists the routes drawn or computed between controls, which climbs are counted along",
+        description: "points are the bends between the two controls; an automatic route without points is the straight line. A leg with no chosen route is counted along the line that is drawn on the map.",
+        risk: "read",
+      },
+    }).query(async ({ ctx }): Promise<LegRouteWire[]> => {
     const rows = await ctx.db.legRoute.findMany({
       where: { eventId: ctx.event.id, from: { removed: false }, to: { removed: false } },
       select: ROW,
@@ -90,14 +97,21 @@ export const legRouteRouter = router({
    * choice from the pair's other routes.
    */
   save: coursesEditRaceProcedure
+    .meta({
+      mcp: {
+        summary: "Stores a route between two controls, or new points for one",
+        description: "It counts for every course that runs the leg that way, and changes no line on the map: only the climb and the profile. Automatic routes are not edited.",
+        risk: "write",
+      },
+    })
     .input(z.object({
-      id: z.string().uuid().optional(),
-      fromControlId: z.number().int(),
-      toControlId: z.number().int(),
-      points: course.legRoutePointsSchema,
-      source: z.enum(course.LEG_ROUTE_SOURCES).default("drawn"),
-      model: z.string().min(1).max(64).nullable().optional(),
-      chosen: z.boolean().optional(),
+      id: z.string().uuid().describe("The route to give new points; a new one when left out").optional(),
+      fromControlId: z.number().int().describe("The control the leg starts at, by id in control.list"),
+      toControlId: z.number().int().describe("The control it ends at"),
+      points: course.legRoutePointsSchema.describe("The bends in between, in the order they are run"),
+      source: z.enum(course.LEG_ROUTE_SOURCES).default("drawn").describe("drawn by hand, or computed by the app's route finder"),
+      model: z.string().min(1).max(64).nullable().describe("Of a computed route: the route finder's name").optional(),
+      chosen: z.boolean().describe("Whether the climb is counted along it; true for a new one").optional(),
     }))
     .mutation(async ({ ctx, input }): Promise<LegRouteWire> => {
       const eventId = ctx.event.id;
@@ -121,7 +135,13 @@ export const legRouteRouter = router({
 
   /** Choose the route for its pair (the pair's other routes are not), or take the choice away: the pair is read along its drawn line again. */
   choose: coursesEditRaceProcedure
-    .input(idInput.extend({ chosen: z.boolean() }))
+    .meta({
+      mcp: {
+        summary: "Chooses which route a leg's climb is counted along, or goes back to the drawn line",
+        risk: "write",
+      },
+    })
+    .input(idInput.extend({ chosen: z.boolean().describe("false goes back to the drawn line") }))
     .mutation(async ({ ctx, input }): Promise<LegRouteWire> => {
       const eventId = ctx.event.id;
       return oneChoice(() => ctx.db.$transaction(async (tx) => {
@@ -135,6 +155,13 @@ export const legRouteRouter = router({
     }),
 
   delete: coursesEditRaceProcedure
+    .meta({
+      mcp: {
+        summary: "Deletes a stored route between two controls",
+        description: "If it was the chosen one, the climb is counted along the drawn line again. An automatic route stays.",
+        risk: "write",
+      },
+    })
     .input(idInput)
     .mutation(async ({ ctx, input }): Promise<{ id: string }> => {
       const eventId = ctx.event.id;

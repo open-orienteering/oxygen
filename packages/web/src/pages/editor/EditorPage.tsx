@@ -28,7 +28,7 @@ import { useParams, useSearchParams } from "react-router-dom";
 import { useTranslation } from "react-i18next";
 import { course as courseShared, type ControlDescription, type ControlKind, type course } from "@oxygen/shared";
 import { trpc, trpcClientForEvent } from "../../lib/trpc";
-import { defaultSheetFor, fitPatch } from "../../lib/editor/frame-fit";
+import { defaultSheetFor } from "../../lib/editor/frame-fit";
 import { geometryOf, snapshotOf } from "./layout/model";
 import { MapPanel } from "../../components/MapPanel";
 import { ControlDescriptionEditor } from "../../components/ControlDescriptionEditor";
@@ -46,6 +46,8 @@ import { PLACEMENT_LOUPE_KEY } from "../../lib/editor/touch";
 import { transformVertices } from "../../lib/editor/transform-gestures";
 import { courseEntry, duplicateBody, pasteAt, pasteOnSite, pasteScope, readClipboard, refusal, writeClipboard, type Refusal } from "../../lib/editor/clipboard";
 import { applyPropsDiff, propsDiff, stylePatch, type StyleValue } from "../../lib/editor/style-fields";
+import { draftsAfterList } from "../../lib/editor/object-drafts";
+import { isExternalHeld, useEditHold } from "../../lib/external-hold";
 import { nearestSite, objectCentre, shownObject, shownObjects, attachPatch, centrePatch, detachPatch } from "../../lib/editor/attach";
 import { useOnlineStatus } from "../../hooks/useOnlineStatus";
 import { useCapabilities } from "../../context/CapabilitiesContext";
@@ -90,7 +92,7 @@ import { afterPlaced, afterUndo, armPlacement, endsChain, ghostInfo, isVisitTool
 import { step as polygonStep, type AreaKind } from "./tools/polygon";
 import { TONER_MARGIN_MM, tonerSaverGeometry } from "./tools/toner-saver";
 import { mergeCircleGaps, mergeLegGaps, type AngularGap, type FractionGap } from "./tools/gaps";
-import { areaBinding, gapBinding, imageBinding, pickSymbolBinding, placeBinding, selectBinding, textBinding, withCorridorGuides, type CorridorGuide, type GapTarget, type Gesture } from "./tools/bindings";
+import { areaBinding, gapBinding, imageBinding, pickSymbolBinding, placeBinding, selectBinding, textBinding, withCorridorGuides, withPress, type CorridorGuide, type GapTarget, type Gesture } from "./tools/bindings";
 import { imageAt, imageBoxAt } from "../../lib/editor/image-box";
 import { ObjectMultiSection, ObjectSection } from "./modes/ObjectSection";
 import { sameScope } from "../../lib/editor/multi-scope";
@@ -582,6 +584,8 @@ export function EditorPage() {
   const forget = useCallback((drop: (entry: object) => boolean) => {
     if (undoStack.remove(drop) > 0) bumpHistory();
   }, [undoStack, bumpHistory]);
+  // While someone drags, types or a write is on its way, what others changed waits (§11).
+  useEditHold(pendingOps > 0);
   const mapMode = useMapMode({ enabled: state.mode === "map", nameId: nameId ?? "", mapDoc, patch: mapPatch, canEdit, writes, run, record, forget });
   // A root's variants as stored, with their runners (F6b): Export ▾'s variant entries (F8).
   const variantList = trpc.course.variantList.useQuery({ courseId: selectedCourse?.id ?? 1 }, { enabled: !!selectedCourse && hasGroups });
@@ -1373,11 +1377,18 @@ export function EditorPage() {
   const fitSeq = fitWanted ? defaultSheetFor(fitSheets.data ?? [], { view: state.view, courseId: selectedCourse?.id ?? null }) : null;
   const fitSheet = trpc.courseMap.resolveSheet.useQuery({ seq: fitSeq ?? 1 }, { enabled: fitWanted && fitSeq !== null });
   const fitWindow = useMemo(() => (fitSeq !== null && fitSheet.data ? geometryOf(fitSheet.data, snapshotOf(fitSheet.data)).window : null), [fitSeq, fitSheet.data]);
-  const selectedHidden = rawSelectedObject !== null && selectedObject === null;
+  // So does one no longer in the list (deleted by an undo or by somebody else), but not one this page just made,
+  // before the refetch brings it (`awaited`).
+  // `run` asked for the list again before the id is put here, so an answer newer than it that lacks the object means
+  // it is gone (undone or deleted meanwhile).
+  const awaited = useRef(new Map<number, number>());
+  const listedAt = objectList.dataUpdatedAt;
+  const isAwaited = useCallback((id: number) => listedAt <= (awaited.current.get(id) ?? -1), [listedAt]);
+  const selectedHidden = rawSelectedObject !== null ? selectedObject === null
+    : state.selectedObjectId !== null && objectList.data !== undefined && !isAwaited(state.selectedObjectId);
   useEffect(() => { if (selectedHidden) dispatch({ type: "select-object", id: null }); }, [selectedHidden]);
   // J16: the object multi-selection as drawn. A member not drawn in the view leaves it, as above, and so does one no
-  // longer in the list (deleted: an undo, another editor) — except a duplicate's copies before the refetch (`pendingCopies`).
-  const pendingCopies = useRef(new Set<number>());
+  // longer in the list — except a duplicate's copies before the refetch (`awaited`).
   const multiObjects = useMemo(() => state.objectMulti.flatMap((id) => {
     const raw = objects.find((x) => x.id === id);
     const shown = raw ? shownObject(raw, sitePos) : null;
@@ -1385,12 +1396,9 @@ export function EditorPage() {
   }), [state.objectMulti, objects, sitePos]);
   const multiHidden = useMemo(() => state.objectMulti.filter((id) => {
     const raw = objects.find((x) => x.id === id);
-    if (raw === undefined) return !pendingCopies.current.has(id);
+    if (raw === undefined) return !isAwaited(id);
     return shownObject(raw, sitePos) === null;
-  }), [state.objectMulti, objects, sitePos]);
-  useEffect(() => {
-    for (const id of pendingCopies.current) if (objects.some((x) => x.id === id)) pendingCopies.current.delete(id);
-  }, [objects]);
+  }), [state.objectMulti, objects, sitePos, isAwaited]);
   /** The multi-selection as shown now: a drag's or style edit's drafts, else the props last sent (as `selectedObject`'s keys). */
   const shownMulti = () => multiObjects.map((o) => ({
     ...o, geometry: drafts.get(o.id) ?? o.geometry, props: propDrafts.get(o.id) ?? sentProps.current.get(o.id) ?? o.props,
@@ -1405,8 +1413,11 @@ export function EditorPage() {
   /** Bumped when an inspector write failed: its optimistic values go (`ObjectSection.resetKey`). */
   const [styleReset, setStyleReset] = useState(0);
   useEffect(() => {
-    setDrafts((d) => (d.size ? new Map() : d));
-    setPropDrafts((d) => (d.size ? new Map() : d));
+    // A gesture that ended without its last call leaves an entry: with no pointer down it is over.
+    if (!isExternalHeld()) { gestureBefore.current.clear(); styleBefore.current.clear(); }
+    const dragging = (id: number) => gestureBefore.current.has(id) || styleBefore.current.has(id);
+    setDrafts((d) => draftsAfterList(d, dragging));
+    setPropDrafts((d) => draftsAfterList(d, dragging));
     sentProps.current.clear();
   }, [objectList.data]);
   /** The selected object's focused vertex (a click on its handle): `Delete` removes it (§7 "Editing geometry"). */
@@ -1417,12 +1428,12 @@ export function EditorPage() {
   const setFocusedVertex = (index: number | null) =>
     setFocus(index === null || selectedObjectId === null ? null : { objectId: selectedObjectId, index });
   /** Per object, the geometry shown when the gesture in progress drew its first draft (`onObjectDraft`). */
-  const gestureBefore = useRef(new Map<number, CourseObject["geometry"]>());
+  const gestureBefore = useRef(new Map<number, { geometry: CourseObject["geometry"]; version?: string }>());
   /**
    * Per object, the drafts a knob or crop drag found (J11): a cancel puts back only drafts that were there before it
    * (an earlier gesture's, still waiting for the list), never its own (J11 review (2)).
    */
-  const styleBefore = useRef(new Map<number, { geometry?: CourseObject["geometry"]; props?: CourseObject["props"] }>());
+  const styleBefore = useRef(new Map<number, { version: string; geometry?: CourseObject["geometry"]; props?: CourseObject["props"] }>());
   /**
    * Per object, the props of the last write sent (an inspector edit committed on blur, during a canvas press included),
    * until the list catches up: a knob or crop drag applies its change to these, so it never sends older props (J11 review (1)).
@@ -1443,12 +1454,33 @@ export function EditorPage() {
       return next;
     });
   }, []);
+  /** The object list when the pointer went down: a drag's edit is made on what it showed. */
+  const pressedOn = useRef<readonly CourseObject[]>([]);
+  const versionPressed = (id: number) => pressedOn.current.find((o) => o.id === id)?.version;
+  /** A drag's first draft: what was shown before it (J10: an attached object's drawn place), and the row it is drawn from. */
+  const startGesture = (id: number, geometry: CourseObject["geometry"]) => {
+    const o = shownById(id);
+    gestureBefore.current.set(id, { geometry: drafts.get(id) ?? o?.geometry ?? geometry, version: versionPressed(id) ?? o?.version });
+  };
+  /**
+   * A drag's end: the object the write starts from, null when it is gone. The shown object (J10), so an attached one
+   * is written with its drawn `at`; the geometry is what the gesture started from, for its undo (a previous gesture's
+   * draft while the list catches up); so is the token, for a row somebody changed while it was dragged.
+   */
+  const endGesture = (id: number): CourseObject | null => {
+    const o = shownById(id);
+    const start = gestureBefore.current.get(id);
+    gestureBefore.current.delete(id);
+    return o ? ({ ...o, version: start?.version ?? o.version, geometry: start?.geometry ?? drafts.get(id) ?? o.geometry } as CourseObject) : null;
+  };
 
   /** Create an object: one undo entry (undo deletes it; redo creates it again, under a new id). */
   const createObject = useCallback(async (body: Pick<CourseObject, "kind" | "geometry" | "props" | "scope"> & { attach?: CourseObject["attach"] }): Promise<number | null> => {
     const first = () => writes.createObject(body);
     const made = await run(first);
     if (!made) return null;
+    // Its caller selects it before the list has it.
+    awaited.current.set(made.id, Date.now());
     const box = { id: made.id };
     record(
       () => writes.deleteObject(box.id),
@@ -1465,7 +1497,7 @@ export function EditorPage() {
     const prev = { geometry: o.geometry, props: o.props, scope: o.scope, attach: o.attach ?? null };
     const before = Object.fromEntries(Object.keys(patch).map((k) => [k, prev[k as keyof typeof prev]]));
     void (async () => {
-      const redo = () => writes.updateObject({ id: o.id, ...patch });
+      const redo = () => writes.updateObject({ id: o.id, ...patch }, o.version);
       if ((await run(redo)) === undefined) return onFail?.();
       record(() => writes.updateObject({ id: o.id, ...before }), redo);
     })();
@@ -1574,7 +1606,7 @@ export function EditorPage() {
       if (patch.props) sentProps.current.set(o.id, patch.props);
       const prev = { geometry: o.geometry, props: o.props, scope: o.scope, attach: o.attach ?? null };
       const before = Object.fromEntries(Object.keys(patch).map((k) => [k, prev[k as keyof typeof prev]]));
-      return { input: { id: o.id, ...patch }, undo: { id: o.id, ...before } };
+      return { input: { id: o.id, ...patch }, undo: { id: o.id, ...before }, since: o.version };
     });
     if (changes.length === 0) return;
     void (async () => {
@@ -1611,7 +1643,7 @@ export function EditorPage() {
       first,
     );
     // The copies are selected before the list has them: they wait for it rather than leave the selection.
-    for (const id of box.ids) pendingCopies.current.add(id);
+    for (const id of box.ids) awaited.current.set(id, Date.now());
     dispatch({ type: "set-object-multi", ids: box.ids });
   }, [run, writes, record]);
 
@@ -2003,7 +2035,7 @@ export function EditorPage() {
           onExit: exitTool,
         }) : null;
       case "select":
-        return selectBinding({
+        return withPress(selectBinding({
           gesture, redraw, selected: selectedObject, focusedVertex, onVertexFocus: setFocusedVertex,
           objects: objectsInView.map((o) => (drafts.has(o.id) || propDrafts.has(o.id) ? { ...o, geometry: drafts.get(o.id) ?? o.geometry, props: propDrafts.get(o.id) ?? o.props } as CourseObject : o)),
           sites: sitesForTools, multi: state.multi, ringMm: courseInfo?.metrics?.circleRadiusMm ?? 2.5, aspectLock: state.aspectLock,
@@ -2020,7 +2052,7 @@ export function EditorPage() {
               setPropDrafts((d) => { const n = new Map(d); if (found?.props) n.set(id, found.props); else n.delete(id); return n; });
               return;
             }
-            if (!styleBefore.current.has(id)) styleBefore.current.set(id, { geometry: drafts.get(id), props: propDrafts.get(id) });
+            if (!styleBefore.current.has(id)) styleBefore.current.set(id, { version: versionPressed(id) ?? o.version, geometry: drafts.get(id), props: propDrafts.get(id) });
             const found = styleBefore.current.get(id)!;
             const base = found.props ?? sentProps.current.get(id) ?? o.props;
             if (change.geometry) setDraft(id, change.geometry);
@@ -2033,7 +2065,7 @@ export function EditorPage() {
             if (!o) return;
             // What is shown now (an earlier gesture's draft, else the props last sent, else the list's): the undo's
             // "before" and the base the change applies to.
-            const before = { ...o, geometry: found?.geometry ?? o.geometry, props: found?.props ?? sentProps.current.get(id) ?? o.props } as CourseObject;
+            const before = { ...o, version: found?.version ?? o.version, geometry: found?.geometry ?? o.geometry, props: found?.props ?? sentProps.current.get(id) ?? o.props } as CourseObject;
             const props = stylePatch(before.props as StyleValue, change.patch) as CourseObject["props"];
             const given = { props, ...(change.geometry ? { geometry: change.geometry } : {}) };
             if (change.geometry) setDraft(id, change.geometry);
@@ -2054,36 +2086,30 @@ export function EditorPage() {
             // J16: a group move's drafts, as `onObjectDraft` per member; null (a cancel) drops them.
             for (const id of state.objectMulti) {
               const geometry = next?.get(id) ?? null;
-              if (geometry && !gestureBefore.current.has(id)) gestureBefore.current.set(id, drafts.get(id) ?? shownById(id)?.geometry ?? geometry);
+              if (geometry && !gestureBefore.current.has(id)) startGesture(id, geometry);
               if (!geometry) gestureBefore.current.delete(id);
               setDraft(id, geometry);
             }
           },
           onObjectsMoved: (moves) => {
             const items = moves.flatMap(({ id, geometry }) => {
-              const o = shownById(id);
-              const before = gestureBefore.current.get(id) ?? drafts.get(id) ?? o?.geometry;
-              gestureBefore.current.delete(id);
+              const from = endGesture(id);
               setDraft(id, geometry);
-              return o && before ? [{ o: { ...o, geometry: before } as CourseObject, given: { geometry } }] : [];
+              return from ? [{ o: from, given: { geometry } }] : [];
             });
             updateObjects(items, () => { for (const m of moves) setDraft(m.id, null); });
           },
           onObjectDraft: (id, geometry) => {
             // The first draft of a gesture keeps what was shown before it: the undo's "before".
             // J10: the shown geometry (an attached object's drawn place), as the binding's.
-            if (geometry && !gestureBefore.current.has(id)) gestureBefore.current.set(id, drafts.get(id) ?? shownById(id)?.geometry ?? geometry);
+            if (geometry && !gestureBefore.current.has(id)) startGesture(id, geometry);
             if (!geometry) gestureBefore.current.delete(id);
             setDraft(id, geometry);
           },
           onObjectMoved: (id, geometry) => {
-            // J10: the shown object, so an attached one is written with its drawn `at` beside the drawn geometry.
-            const o = shownById(id);
-            // Undo restores what the gesture started from — a previous gesture's draft while the list catches up.
-            const before = gestureBefore.current.get(id) ?? drafts.get(id) ?? o?.geometry;
-            gestureBefore.current.delete(id);
+            const from = endGesture(id);
             setDraft(id, geometry);
-            if (o && before) updateObject({ ...o, geometry: before } as CourseObject, { geometry });
+            if (from) updateObject(from, { geometry });
           },
           onLegDoubleClick: insertOnLeg,
           leg: legEditable && selectedLeg ? {
@@ -2091,7 +2117,7 @@ export function EditorPage() {
             onBendsChange: writeLegBends, onBendsDraft: draftLegBends, onBendFocus: focusBend, snap,
             onPress: (pt) => { const at = state.phantom?.insertAt; setBendFocus(null); if (at != null) dispatch({ type: "leg-click", x: pt.x, y: pt.y, insertAt: at }); },
           } : null,
-        });
+        }), () => { pressedOn.current = objects; });
     }
   })();
 
@@ -3248,7 +3274,7 @@ export function EditorPage() {
           setStyleReset((k) => k + 1);
         });
       }}
-      fitFrame={selectedObject.kind === "image" ? { window: fitWindow, loading: fitSheets.isLoading || (fitSeq !== null && fitSheet.isLoading), fit: (o) => fitPatch(o, fitWindow!) } : undefined}
+      fitFrame={selectedObject.kind === "image" ? { window: fitWindow, loading: fitSheets.isLoading || (fitSeq !== null && fitSheet.isLoading), fit: (o) => courseShared.fitPatch(o, fitWindow!) } : undefined}
       aspectLock={state.aspectLock}
       onAspectLock={() => dispatch({ type: "toggle-aspect-lock" })}
       onScope={(scope) => updateObject(selectedObject, { scope })}

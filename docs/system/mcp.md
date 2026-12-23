@@ -1,0 +1,341 @@
+# MCP: Claude as a client of Oxygen
+
+Oxygen has a server for the Model Context Protocol (MCP) inside the API process. An MCP client such as Claude reads and edits an event through it with the same permission checks the web app passes through. There is no hand-written tool per feature: the server reads the tRPC router, so a procedure that exists and is described is reachable.
+
+This page is normative. What is planned but not built is in [Pending](#pending); the plan with its alternatives and measurements is [docs/research/mcp/plan.md](../research/mcp/plan.md), the rows are in [slice-q.md](../research/vector-map-pipeline/slices/slice-q.md) and the user's decisions in the [decision log](../research/vector-map-pipeline/decisions/slice-q.md).
+
+## 1. The rule for every procedure
+
+Every tRPC procedure declares `meta.mcp`: it is **described**, and an MCP client can find it and run it, or it is **hidden** with the reason. A procedure that declares nothing fails `mcp-surface.test.ts`. New capability is built as a tRPC procedure, never as an MCP-only tool, so the web app and Claude cannot drift apart.
+
+```ts
+create: coursesEditRaceProcedure
+  .meta({ mcp: { summary: "Creates a course from a list of controls", risk: "write" } })
+  .input(z.object({ name: z.string().min(1).describe("The course's name, unique in the event") }))
+  .mutation(…)
+
+acquire: peerProcedure
+  .meta({ mcp: { hidden: "Node-to-node call of the venue checkout, authenticated by the node secret." } })
+```
+
+### 1.1 What a declaration holds
+
+The types are in `packages/api/src/mcp/meta.ts`; `trpc.ts` gives the tRPC instance the meta type.
+
+| Field | |
+|---|---|
+| `summary` | One line of 20 to 160 characters, unique, without the operation's name. It is what a search shows |
+| `description` | What the summary leaves out: units, rules, what to read first. Optional |
+| `risk` | Section 1.2 |
+| `data` | Section 1.2. Optional |
+| `looseInput` | Set exactly when a part of the input is untyped (`z.unknown()`): why, and where its shape is written down |
+| `preview` | For an operation that is confirmed (section 6.6): `{ op, fields? }`, the read that shows what it is about to change. It gets the operation's own input, and the registry checks that this has what the read needs. A `destructive` operation must have one. The read is of risk `read`; an `admin` operation may name an `admin` query. One that is `personal` makes the operation `personal` too, so that nobody confirms what could not be shown |
+| `dryRun` | Of a mutation that is confirmed: the boolean input field that makes it only say what it would do (`eventor.sync`). It takes the place of `preview`: the user is shown what the operation itself says, and a call with the field true is answered without a code |
+| `eventField` | Of a mutation: the input field with the nameId of the event the operation is about, for one that names it there instead of running in it (`event.delete`). Its date, its lease and the log go by that event; the call's own `event` may be left out, and may not be another |
+| `files` | The fields of the input that hold a file: what kinds each takes and how it holds it (section 6.7). A described string field named `…Base64` or `…Content` must be here |
+| `readsOnly` | Why something that only reads is a mutation. It is what lets a mutation be of risk `read` |
+| `example` | An input that parses. Optional |
+| `hidden` | Instead of all of the above: the reason, as a sentence |
+
+A base procedure (`viewProcedure`, …) declares nothing. tRPC keeps the last `.meta()` of a chain, so a default on a base would pass for a declaration.
+
+### 1.2 Risk and data classes
+
+| `risk` | Means |
+|---|---|
+| `read` | Changes nothing, in the instance or outside. A query, or a mutation with `readsOnly`: `course.previewImport` is one because a course file is too long for a query's address |
+| `write` | An ordinary edit, which can be undone by hand or from a restore point. Deleting one course object, page object or sheet is `write` |
+| `destructive` | Deletes a control, course, series, class, runner, event or image, puts a course file, a map file or a restore point over what is there, deletes a runner's GPS route or a track on the map, or changes something the club shares: a map of the library and its contour interval, a club template (saved new or over an old one), a class preset, the club's control units. Also what an edit back would not make good: a role given or taken, the event's date (an earlier one opens the courses), on-site registration (people pay to its number), an event taken back from a venue's box |
+| `external` | Reaches a system outside the instance: Eventor, LiveResults, an online punch service, or an address the user names. What the event sends on by itself, as the user has set it up, does not make an edit `external`: a read-out that is stored goes to the event's Google Sheet wherever it came from, and a result to LiveResults |
+| `admin` | Needs an instance admin. Every described `adminProcedure` is `admin` |
+
+A query is `read`, `external` or `admin`.
+
+| `data` | Means |
+|---|---|
+| `personal` | The input or the answer names people: runners with their clubs, birth years, cards and contact details, and Oxygen's own users by name or address |
+| `secret` | The input carries a credential. A procedure that answers with one is hidden |
+
+### 1.3 The input
+
+- A described procedure has at most one `.input()`, and it converts with `z.toJSONSchema(input, { io: "input" })`.
+- Every field at any depth has a description, inside arrays, records and unions as well. The literal that tells the branches of a union apart (`kind: "circle"`) says itself and is exempt, a literal anywhere else is not; a union without a description of its own is described when every branch is. A schema from `packages/shared` is described where it is defined.
+- An untyped part needs `looseInput`.
+
+### 1.4 What is hidden
+
+| Procedures | Why |
+|---|---|
+| `lease.acquire`, `release`, `holder`, `exportSnapshot`, `exportSettings`, `importSettings`, `exportBlob`, `exportMapRows`; `events.since`, `unshipped`, `ackShipped` | Node to node, by the node secret |
+| `events.push` | Journal ingestion from stations and nodes |
+| `users.me`, `event.select` | The web client's own start-up calls |
+| `mapImport.review`, `mapImport.exportCrt` | Decide access by map document or kiosk key, not by the caller's role |
+| `mapImport.decide`, `setColourOrder`, `setDeviation`, `importCrt`, `finalise` | The review of a map's symbols, which a person does by looking at the map |
+| `event.getKioskKey`, `event.regenerateKioskKey`, `event.getGoogleSheetsConfig` | Answer with a credential |
+| `course.downloadMap`, `clubMap.download`, `mapPatch.get`, `applyChange`, `attachUnresolved`, `setEnabled`, `promote` | Answer with vector map data, which never leaves through MCP |
+| `testLab.*` | Fills a test event with synthetic data |
+| `club.create`, `club.update`, `club.delete` | Dead stubs that always refuse |
+| `event.current`, `changeWatermarks`, `counterState`, `dbStatus` | The web client's own state and change polls |
+| `course.getById`, `control.getById`, `class.getById`, `club.detail`, `runner.findByCard`, `lists.classesWithCounts`, `eventor.getKey`, `onlineInput.setConfig`, `external.*` | Overlap `course.detail`, `control.list` and `control.detail`, `class.detail`, `club.getById`, `race.lookupByCard`, `class.list`, `eventor.keyStatus`, `onlineInput.saveConfig`, and the event's own lists |
+| `mapTrack.get`, `mapTrack.import`, `mapTrack.markConverted` | The points of recorded tracks, up to 200,000 each, and the correction editor's bookkeeping |
+| `clubTemplate.graphics` | Tells the web client which images it can show |
+| `eventor.setKey`, `eventor.validateKey`, `demSettings.setAccount` | Take a credential, which is typed in Settings and never goes through Claude |
+| `eventor.runnerDbDump` | The whole register of runners at once; `eventor.searchRunnerDb` looks one up |
+| `eventor.importEntries` | A dead stub |
+| `permission.grantSelfCourseSetter` | Opens courses that are not released to whoever asks; a person does that in the app |
+| `event.setGoogleSheetsConfig`, `event.testGoogleSheetsWebhook` | Take the address of the webhook, which is a credential |
+| `lease.checkout`, `lease.checkin` | Done on the venue's box, where MCP is off |
+| `club.logoMap` | Tells the web client which logos it can load |
+| `control.serverTime`, `race.serverTime` | Station programming, where every call asks an NTP server; the clock that stations tick from |
+| `control.suggestDescription` | Answers which map symbol lies where; asked point by point it would give the vector map away |
+
+`router-auth-sweep.test.ts` holds two lines of this: every procedure an anonymous caller may reach, and every one that asks for the node secret, is hidden. Procedures that also answer a kiosk key (`course.list`, `event.dashboard`) are not hidden: a kiosk is one more caller of them, and an MCP call never carries its key.
+
+### 1.5 The registry
+
+`buildRegistry(appRouter)` (`packages/api/src/mcp/registry.ts`) walks the router once and sorts every path into described operations with their JSON Schema, hidden ones with their reason, and undeclared ones. It is the only code that reads tRPC's internals. What it cannot walk is a problem the test reports: a lazy router, a subscription, a procedure outside a router. `competition.*` is the same router as `event.*`, kept for old web bundles; it stays off the surface.
+
+### 1.6 The snapshot
+
+`packages/api/src/mcp/surface.snapshot.json` is the surface as a file: per operation its type, risk, data class, summary and a hash of the input, or the hidden reason. The test compares it with the router, so what a pull request opens to Claude stands in its diff. `pnpm mcp:surface` rewrites it.
+
+The hash covers what a caller may send and what it is told: types, fields, bounds, enums, record keys and descriptions. It leaves out `pattern`, `format`, `default`, the safe-integer bounds and other annotations, where a zod patch release may change its output although no input changed; one fixed schema in `mcp-schema.test.ts` catches such a release before 300 lines of the snapshot move.
+
+## 2. The endpoint
+
+`/api/mcp` speaks MCP over HTTP: the protocol of 2026-07-28 and the stateless form of 2025's, chosen per request by the SDK (`@modelcontextprotocol/server`). There are no sessions; every request gets a server of its own, and `GET` answers `405`. `packages/api/src/mcp/transport.ts` is the only file that knows the SDK's HTTP side; it hands Fastify's parsed body over, so the endpoint lives on the API's own server behind the same reverse proxy path as every `/api` route.
+
+It is on where the web app itself asks nobody to sign in:
+
+| | |
+|---|---|
+| `AUTH_MODE` `off` or `dev` | On, without a sign-in |
+| `AUTH_MODE=proxy` | Off until its own sign-in is built (Q6b), whatever the flags say |
+| `NODE_ROLE=venue` | Off (Q11), whatever the flags say |
+| `MCP_ENABLED` `0`, `off`, `false` or `no` | Off |
+
+Off is a `404` with `{ "error": "MCP is off", "reason": … }`, not a `401`, which would send a client off to look for a sign-in. The API logs which of the two it is when it starts.
+
+A body is at most 1 MiB (`413`); files never travel in a call. A request with an `Origin` header comes from a web page and gets `403` unless its hostname is in `MCP_ALLOWED_ORIGINS` (comma-separated, empty by default), so a page open in the browser cannot use an Oxygen on the same machine, by DNS rebinding either. An MCP client sends no `Origin`.
+
+## 3. The context
+
+A call runs through `createCallerFactory(appRouter)`, so every tRPC middleware applies: roles, the course embargo, lease and archive guards, input validation. The answer is what the web app would get over the wire (`JSON.stringify` with the BigInt rule).
+
+`buildMcpContext(principal, event)` makes the context from two things: who the connection is, and the event the call names. **No request header reaches it.** An identity header, kiosk key, node secret or capability list sent along changes nothing. With `AUTH_MODE=off` the user is null and nothing is gated, as in the app; with `dev` it is the dev user, resolved as for a web request.
+
+**A guard at the HTTP level needs a twin here.** The router's caller does not pass Fastify's hooks, so a check added in `index.ts` or to a route does not cover MCP. Put a new guard in a tRPC middleware; if it must be a hook, add the same check to `dispatch.ts` and test both.
+
+### 3.1 Scopes and personal data
+
+A connection has scopes, and an operation needs the one of its risk: `read` for `read`, `write` for `write`, `danger` for `destructive` and `external`, `admin` for `admin`. A picture needs `render`. `refusalFor` in `dispatch.ts` is the one gate for operations; without the scope the answer is `SCOPE`. The caller's own rights apply on top. A connection without a sign-in has every scope but one: nobody could tick a box for it. With `MCP_WRITES=off` it has neither `write`, `danger` nor `admin`.
+
+The exception is `people`. An operation marked `personal`, a read or an edit, is refused with `PERSONAL_DATA` without it. On a signed-in connection it will be a box its owner ticks (Q6b). Without a sign-in it is `MCP_LOCAL_PEOPLE=1`, unset by default.
+
+The class holds for whole operations. One that is not marked must not name a person in any field of its answer; `oxygen_events` leaves out each event's owner for that reason.
+
+### 3.2 Map data
+
+Map content leaves in one form: a picture from `oxygen_render`, at most 2,000 pixels on its long side (section 4.6). No operation answers with vector map data. `course.mapMetadata` gives scale, bounds, calibration and the document's hash; the downloads behind the hash are REST routes, which MCP does not call. Nor does one answer what the map shows at a point: a sweep of such questions is the map again.
+
+A PDF of a printed map holds the map as vectors, so no tool answers with one. `oxygen_file` gives its address, for the user to open in the browser, and says so. That is a request to the client and not a wall: where nobody signs in, every REST route already answers any program that reaches Oxygen, a client's shell included, whether MCP is on or not. What stands behind a login proxy it cannot reach. The MCP-only service must never hand out such an address on its own host (Q6).
+
+## 4. The tools
+
+The list is fixed: it does not grow with the router, so a client's prompt stays small and cached. There are eight; all but `oxygen_write`, `oxygen_danger` and `oxygen_file` are annotated `readOnlyHint`:
+
+| Tool | Input | Answer |
+|---|---|---|
+| `oxygen_events` | `event?`, `query?` | The instance, what the connection may do, the events, or those with the query in their name or date. With `event`, also the caller's capabilities in it, whether its courses are released and whether edits need a confirmation (section 6.3) |
+| `oxygen_find` | `query?`, `area?`, `limit` (20) | Operations that match, one line each with risk and data class; the areas when neither is given or nothing matched |
+| `oxygen_describe` | `ops` or `area` | Per operation what it does and the JSON Schema of its input |
+| `oxygen_read` | `event?`, `calls` (1 to 20) | One answer per call, in order |
+| `oxygen_render` | `event`, `sheet`, `variant?`, `region?`, `dpi?` | A picture of a printed map, and what it shows |
+| `oxygen_write` | `event?`, `calls` (1 to 50), `validateOnly` (false) | How many edits were applied, failed and not run, and one answer per call (section 6) |
+| `oxygen_danger` | `event?`, `calls` (1 to 50), `confirm?` | Without `confirm` what the calls would change and a code; with it, as `oxygen_write` (section 6.6) |
+| `oxygen_file` | `event`, and `upload: { purpose, names }` or `link: { file, … }` | An address per file to send, or the address of a file to fetch (section 4.7) |
+
+The server's `instructions` say in under 4,096 characters how to work and what the domain's words and units mean. A tool's name, input and order are part of the interface: changing one is a change to this section.
+
+### 4.1 `oxygen_read`
+
+A call is `{ op, input?, event?, fields?, limit?, offset? }`. It runs queries of risk `read` only. A call that fails has `error` in its place and the rest still run; the tool result is an error only when every call failed. `fields` are dot paths, and a list on the way is mapped through (`"controls.code"`). `limit` and `offset` page an answer that is a list, which then also carries `total`.
+
+### 4.2 `oxygen_find`
+
+Every word of the query is looked for in the operation's name (5 points), its summary (3) and its description (1), at the start of a word and without its plural ending; words such as "of" and "the" do not count. Best first; among equals the reads, then by name. A query without a word matches nothing.
+
+### 4.3 What is described
+
+The reads of `event`, `course`, `control`, `courseMap`, `courseObject`, `pageObject` and `graphics`, with `clubTemplate.list`, `layout.classOverrides`, `permission.myCapabilities` and `permission.courseRelease`. The edits: create, clone (with its printed maps and objects, if asked), change and restore a course, its variations, number positions and overprint settings; create, change, check and restore a control; make, lay out, copy, order and delete printed maps; make, change and delete map objects and page objects, fit an image to a map's frame, and share them between maps; make setter maps and move controls between them; load a club template; add an image, and copy one to the club. List, make and compare restore points ([restore-points.md](restore-points.md)). With a confirmation: import a course file, go back to a restore point, delete a course, a control or an image, and save a club template.
+
+The people of an event: classes with their course, fee and settings, one by one, many at once or from the club's class presets, and their order; runners, entered, changed one by one or many alike, set to Eventor's value, given back their rented card; clubs in the event and the club directory; the start draw; start list and results. Everything that names a runner is `personal`, the bulk edits too. A draw is previewed with `draw.preview` and saved with `draw.execute`, which takes the preview's seed and token and is confirmed: nothing brings the replaced start times back. Deleting a runner or a class is confirmed, and `class.deletePreview` says how many runners would be left in a class no list shows. A class preset belongs to the whole club, so adding, changing and deleting one is confirmed.
+
+The race: a card's punches against its runner's course, with splits and what is missing; punches added, moved in time and removed by hand; a read-out's result saved, under the same guard as at a reader (`protected`, `needsConfirmation`); a finish time set by hand; cards given to runners; read-outs and punches out of readers' and units' memory, taken in and taken over; receipts; runners' GPS routes. All of it is `personal`, a card's number included. What a unit is (radio, AIR+, who stands where, that it was programmed) is an ordinary edit; the club's own units (`controlSeries`) are every event's, so their edits are confirmed. Claude programs no unit and reads no card: that needs the hardware.
+
+What is outside the instance: Eventor, LiveResults and the service that radio punches come from. All of it that reaches out is `external` and goes through `oxygen_danger`: a search among the club's events in Eventor is answered at once, the rest is confirmed. `eventor.sync` runs twice, first with `dryRun` for what it would add, change and withdraw, then with the runners who may be withdrawn; the dry run is shown again with the code, and a code is void when Eventor's answer has changed meanwhile. An upload of start list or results says first how many runners it holds and to which event of which Eventor it goes, the real one or the test instance. The address of the punch service is `external` too, because the server fetches from it and stores what it answers. The register of runners and the entries to other events are read from what was fetched before, without asking Eventor. The key to Eventor can be removed but not set.
+
+The maps: a map file sent in (section 6.7) becomes the event's map or goes to the club's library, a map of the library becomes the event's, and `mapImport.latestForEvent` or `status` says how far the import is. Putting another map under the courses is confirmed, and no restore point brings the old one back. A map of the library, its contour interval and its page templates belong to every event, so changing them is confirmed; `clubMap.usage` says how many events use a map, without naming who uploaded it, which `clubMap.list` does. The settings of height data and the clearing of stored files are for instance admins; `mapStorage.gcRun` has a dry run. Routes between controls, which climbs are counted along, GPS tracks on the map (their names, trim and splits, never their points) and the marks for controls put out and collected are ordinary edits. The corrections of a map and the review of its symbols stay with the app.
+
+Events, rights and users: make an event, set its date, time zone, zero time, kind, card fee and on-site registration, and delete it. `event.create` and `event.delete` run without an event in the call; the second names it in its input (`eventField`), and `event.deletePreview` says what goes with it. The Swish number is confirmed, because people pay to it, and so are the date and the times, because an earlier date opens the courses. `event.purgeDeleted` erases all that `event.deleted` lists, for instance admins only. A role in an event is given and taken with `permission.grant` and `revoke`, both confirmed; groups of users and the users themselves are for instance admins. All that names a user is `personal`. An event that a venue's box holds is taken back with `lease.forceTakeover`; checking out and in is done on the box.
+
+The snapshot (section 1.6) is the full list.
+
+### 4.4 Errors
+
+An error is `{ code, message, issues?, data? }`. Oxygen's own refusals keep tRPC's code and message; input that does not fit has `issues` with path and message; a stale `baseVersion` is a `CONFLICT` with the version the row has now in `data`, and which parts differ where the journal knows; a track on the map, which has no journal, says its version in the message (`TRACK_CHANGED`). Beside tRPC's codes there are `UNKNOWN_EVENT`, `UNKNOWN_OPERATION`, `NOT_OFFERED` (hidden, with the reason; pictures turned off), `NOT_A_READ`, `SCOPE`, `PERSONAL_DATA`, those of sections 6.4 and 6.7, `BUSY` (a full picture queue: come back later) and `RENDER_FAILED`. An unexpected error is "Internal error": SQL, paths and stack traces stay in the server's log.
+
+### 4.5 Long answers
+
+The text of a tool result holds at most about 60,000 characters; a picture has its own limit (section 4.6). When several calls share it, the short answers get what they need and the long ones an equal share of the rest. A list that is too long is cut after a whole item, with `truncated`, `returned` and `total`; anything else is replaced by its outline (names, types, lengths), so that the caller can ask for `fields`; the outline is as deep as there is room for. A list of events or descriptions is cut the same way and says how to narrow it. An error names at most 20 issues, in at most 400 characters each.
+
+### 4.6 `oxygen_render`
+
+A picture of one printed map as it prints, or of a rectangle of its paper: `{ event, sheet, variant?, region?: { x, y, width, height }, dpi? }`. `sheet` is `seq` from `courseMap.list`; `region` is in millimetres from the paper's top left corner, y down, as a map's frame and page objects are. A map of a course with variations prints once per variant, so it needs `variant`; the refusal names the keys. The answer is an `image/png` and a text with `sheet`, `regionMm`, `dpi`, `widthPx`, `heightPx`, `bytes` and `notes`, which say what was lowered or cut.
+
+It is the one tool that no procedure serves. The picture is binary, so its twin is the REST route `render.png` beside `maps.pdf`, and both answer the bytes of `renderSheetPicture`; limits, input bounds, queue and deadlines are in [course-print.md](../course-print.md) §8.8. The route checks `courses.view` in `assertRestAccess`, the tool runs `permission.myCapabilities` through the router and looks for the same right, so the course embargo holds for both.
+
+### 4.7 `oxygen_file`
+
+The second tool that no procedure serves. What it opens is transport: the web app sends an image or a course file inside its own call, an MCP client cannot, because a model would have to write every byte. The capability stays the procedure that takes the file, so the rule of section 1 holds.
+
+`upload` opens a place for each of 1 to 50 `names` and answers `{ uploads: [{ file, name, put }], takes, maxBytes, expiresAt, next }`. `purpose` is `graphic` (SVG or PNG, 16 MB), `courses` (IOF XML, Purple Pen or OCAD, 30 MB) or `map` (OCAD or OpenOrienteering Mapper, 128 MB). It needs the `write` scope and `courses.edit`. Opening a place changes nothing in the event, so it needs no confirmation on race day; the edit that takes the file does.
+
+`link` answers `{ url, for, note }` with the address the web app itself uses, once it has checked that the printed maps asked for exist:
+
+- `{ file: "maps.pdf", maps? | courses? | classes? }`: for the user, never for the client (section 3.2). It needs `courses.view`.
+- `{ file: "render.png", … }`, with the input of `oxygen_render`: the same picture, for the client's shell to save. It needs the `render` scope as well as `read`.
+
+An address begins with the host the client itself used: the first of `X-Forwarded-Host`, which the bundled nginx and the dev server set, or `Host`. It is `https` when the first of `X-Forwarded-Proto` says so; nginx passes on that of a proxy in front of it. A caller that sends another only misleads itself.
+
+## 5. Settings
+
+| Variable | Default | |
+|---|---|---|
+| `MCP_ENABLED` | on | `0` turns the endpoint off |
+| `MCP_WRITES` | on | `off` leaves the reads |
+| `MCP_LOG_DAYS` | 180 | How long the call log keeps a row (section 7) |
+| `MCP_LOCAL_PEOPLE` | off | `1` lets a connection without a sign-in use operations about people |
+| `MCP_ALLOWED_ORIGINS` | empty | Hostnames of web pages that may call the endpoint |
+| `MCP_RENDER_MAX_DPI` | 300 | Lowers the resolution of pictures, for the tool and the route; `0` turns them off |
+
+How to connect a client is in the [guide](../guide/mcp.md).
+
+## 6. Edits
+
+`oxygen_write` runs mutations of risk `write` and nothing else; `NOT_A_WRITE` says what the operation is instead. A call is `{ op, input?, as?, fields? }`.
+
+First everything that can be checked is checked, for every call: that the operation exists, is described, is a `write` and in the connection's scopes, its references, its versions, that its input has no field the operation does not take, and its input against the procedure's own schema. If one fails, nothing runs. An unknown field is refused, in `oxygen_read` too, because zod would drop it in silence and the answer would read as if it had counted. Then the edits run in order through the router's caller, each in the transaction the procedure makes for itself. The first that fails ends the batch. **A batch is not a transaction**: what ran before the failure stays, and the answer says so, with a `status` per call (`applied`, `failed`, `notRun`). The tool result is an error when any call failed.
+
+`validateOnly` stops after the check: `valid`, `invalid`, or `unchecked` for a call with references, whose input has no value yet. It does not look at the caller's rights in the event or at what is there.
+
+All calls of a batch are about one event.
+
+### 6.1 References
+
+`{ "$ref": "label.path" }`, an object with that one key, stands for a value from the answer of an earlier call in the batch, the one with `as: "label"`. It may stand anywhere in an input, is replaced before the input is checked, keeps its type, and reads the whole answer whatever `fields` picks. Nine new controls and the course through them are one batch. What a reference decides is checked once it has its value, right before the edit runs. A label that no earlier call has, or a path that leads nowhere, is `BAD_REFERENCE`.
+
+### 6.2 Versions
+
+The routers let a client leave out `baseVersion`, and then the last writer wins. An MCP client may not: where an input has a field `baseVersion` or `…BaseVersion`, at any depth, an edit without it is `BASE_VERSION_REQUIRED` with the missing paths. A field inside an optional part is asked for when the part is there, and one that only some forms of a part have (`layout.loadTemplate`: one map, or courses) when the input is that form. An operation without such a field checks no version, and refuses one that is sent along: `course.bulkUpdate`, `course.clone`, the restores, the event's settings, what works on many maps at once (`layout.autoSheets`, `layout.setterMaps`, the moves between setter maps, `layout.loadTemplate` onto courses, the `reorder`s), and the deletes of courses, controls, printed maps and images.
+
+### 6.3 When an edit needs a confirmation
+
+On the event's date at the venue, and while the event is checked out to another node (`confirmationReasons` in `race-day.ts`), edits need the user's confirmation. Test events are no exception. `oxygen_write` refuses with `NEEDS_CONFIRMATION`, and the same batch goes to `oxygen_danger`, which previews and confirms it as one. `oxygen_events` says beforehand, under `confirmEdits`. The lease guard comes first: while a venue box has the event, a batch with an operation of `raceProcedure` (nearly everything about courses and controls) is refused at once with `PRECONDITION_FAILED`, by both tools, so that nobody is asked about an edit that cannot run. What is left to confirm then is what the box does not own, such as the overprint settings and the printed maps.
+
+### 6.4 Refusals
+
+`WRITES_OFF`, `NOT_A_WRITE`, `BASE_VERSION_REQUIRED`, `BAD_REFERENCE`, `NEEDS_CONFIRMATION`, `LOG_UNAVAILABLE` (section 7), `RESTORE_POINT_UNAVAILABLE` (section 6.8); from `oxygen_danger` also `NOT_DANGEROUS`, `ONE_AT_A_TIME`, `CONFIRM_MISMATCH`, `CONFIRM_EXPIRED`, `CONFIRM_USED` and `CHANGED_SINCE_PREVIEW`.
+
+### 6.5 Who made an edit
+
+An edit runs as the connection's user, so the journal, presence and "changed by" name that person as for an edit in the app. That it came from an MCP client stands in the call log.
+
+### 6.6 Confirmed operations
+
+`oxygen_danger` runs one operation of risk `destructive`, `external` or `admin`, or, while edits need a confirmation (section 6.3), a batch of ordinary ones. An ordinary edit at any other time is `NOT_DANGEROUS`; a dangerous operation among others is `ONE_AT_A_TIME`.
+
+A query of risk `external` or `admin`, or a dry run (`dryRun`, section 1.1), is answered by the first call, without a code: it changes nothing, and the client's prompt is the yes to asking Eventor. `limit` and `offset` page its answer as in `oxygen_read`. What follows is about the rest.
+
+**The first call runs nothing.** It checks the calls as `oxygen_write` does and answers `{ status: "preview", event, why, calls: [{ op, as?, summary, risk, affected?, truncated? }], confirm, expiresAt, next }`. `affected` is what the operation's `preview` reads (section 1.1): the course with its classes, or the courses that lose a control, as part of the sequence, start, finish or crossing point. An error of that read is the answer, since there is nothing to confirm. An ordinary edit has no `affected`: the client has just written what it changes, and `baseVersion` guards it where there is one.
+
+**The second call**, with the same event and calls and `confirm`, runs them. The code is random, holds for five minutes and works once. It is bound to who asked, the event, the calls with their inputs, and what `affected` showed: if that has changed meanwhile, `CHANGED_SINCE_PREVIEW`. A code is spent by the run it starts, also when that run fails.
+
+The log keeps the code's hash, never the code. The preview's row has the input of its one call as any row does, or the names of the operations when there are several; what binds the code to the whole of it, and to what was shown, are hashes keyed by the code. The run's row names the preview's in `confirms_id`, which is unique: two runs with one code cannot both start.
+
+**What this protects against.** The two steps stop a mistake and an edit on stale knowledge. They do not stop a client, or a model misled by text it read, that means to go on by itself: it holds the code. The gate that a person holds is the client's own prompt, and the tool asks for one on every call (`destructiveHint`, and `anthropic/requiresUserInteraction` in its `_meta`, which Claude Code follows even where the user has allowed tools for good). Whether prod needs a yes that Oxygen itself sees is decided before the MCP-only service opens (Q6e).
+
+### 6.7 Files
+
+`{ "$file": "<id>" }`, an object with that one key, stands for a file's content in a field that the operation declares under `files` (section 1.1); `oxygen_describe` lists them with the kinds they take. The operation's input is unchanged: the content goes in as the text or base64 the web app would send, or as the hash of a map file, right before the operation runs. Small content can also be written into the field as it is, but not a map's hash, which would take a map past what binds a file to its event, its hour and its one use (`BAD_FILE`).
+
+A file comes in by `PUT /api/mcp/files/up/<token>`, whose address `oxygen_file` gave:
+
+| | |
+|---|---|
+| The address is the credential | 256 random bits. The database has only a hash of it, and neither the API's log nor nginx's keeps the address. It takes one file, within ten minutes. The `file` id that the calls and the log carry opens nothing |
+| `201` | `{ file, type, bytes, sha256 }` |
+| `404`, `409` | No such place, or its time is over; a file is there already |
+| `413`, `415` | Too large; not of the purpose's kinds, told from the content and not from its name. Neither uses the place up |
+| `403` | A web page sent it (section 2). Where MCP is off the address is a `404` like the endpoint |
+
+**A map file** (`purpose` `map`) is put where the web app's upload puts it: in `map_sources` by its content, with a `map_uploads` row in the name of who asked for the place ([map-storage.md](../map-storage.md) §5). The hash goes into the call, and the rule there about who may use a file holds. It comes whole, in one request of at most 128 MB, not in pieces.
+
+Nothing can be read back. The file waits an hour in `mcp_uploads`, bound to the event and to who asked for its place; an edit takes it before it runs, so a call that is sent twice cannot use it twice, and its bytes go when the edit has succeeded. A read (`course.previewImport`), a preview, a refusal or an edit that fails leaves it. Rows whose time is over are deleted when the next place is opened and by the import engine's tick. An event has at most 100 at a time.
+
+The files of a batch are checked with everything else before it runs (section 6): `BAD_FILE` (none of theirs in this event, over, not a kind the field takes, a field that takes none, or the same file for two edits), `FILE_NOT_UPLOADED`, `FILE_USED`, and `FILE_LIMIT` from `oxygen_file`. Whether an image or a course file is a good one is said by the operation, in its own words.
+
+### 6.8 A restore point first
+
+Before the first edit of a session, a large batch or a destructive operation, a restore point of the event's course setting and layout is made, and the answer names it in `restorePoint`. When it is due and what it holds is in [restore-points.md](restore-points.md) §2.4. A client goes back to one with `restorePoint.restore` in `oxygen_danger`. That is what lets an instance whose data matters run with `MCP_WRITES` on.
+
+## 7. The call log
+
+`mcp_calls` has a row per operation that `oxygen_read`, `oxygen_write` or `oxygen_danger` ran or refused, a row per preview, and a row per call of the other tools. A `PUT` to a place that exists has one too, as `file.put`, with the file's id, kind, size and hash, or why it was refused. A call that was not run because of another has none, nor has one that `validateOnly` found in order; a batch refused as a whole has one row. A row holds when, who, which client (its own name, or the start of the `User-Agent` for a 2025 client), tool, operation, event, risk, the input, the outcome (`ok`, `error`, `refused`, `preview`), the error's code and how long it took. An answer or an error's message is never stored.
+
+- **An edit is logged before it runs** as `started`, and completed after. If the row cannot be written, the edit does not run (`LOG_UNAVAILABLE`). A row still `started` is an edit whose end was not recorded: the process died, or the database did not take the outcome. Look at what it was about to see whether it was made. A read is answered whether or not it can be logged.
+- **The input** is kept when it is small: strings over 256 characters and file contents become their length, and one over 4,096 characters becomes its outline. Of an operation marked `personal` only the outline is kept, of one marked `secret` nothing. `args_digest` is a hash of the whole input, for unmarked operations only.
+- **`token_first` and `token_last`** are the first and last version token the edit minted, so `mcpWriteOf` leads from a row's `version` to the call that wrote it. A version another client minted in that moment, in the same event, lies in the span as well.
+- **`restore_point_id`** is the point that was made, or found, before the batch. It may be gone: the log is kept longer.
+- Rows older than `MCP_LOG_DAYS` are deleted, at most once a day, when a read is logged.
+- The event is there by its nameId, without a foreign key, so the log outlives the event. It is not in an event's backup file.
+
+## Tests
+
+| What | Where |
+|---|---|
+| Declarations, field descriptions, loose parts, the hash | `packages/api/src/__tests__/mcp-meta.test.ts`, `mcp-schema.test.ts` |
+| The registry on a small router: alias, optional root, every kind of problem | `mcp-registry.test.ts` |
+| The rule on Oxygen's own router: nothing undeclared, snapshot | `mcp-surface.test.ts` |
+| Peer and self-deciding procedures are hidden, admin operations say `admin` | `router-auth-sweep.test.ts` |
+| When it is on; search; errors; paging and trimming | `mcp-config.test.ts`, `mcp-find.test.ts`, `mcp-errors.test.ts`, `mcp-trim.test.ts` |
+| What the tools refuse, `NOT_A_READ` among it; answers within the limit | `mcp-tools.test.ts` |
+| The endpoint with the SDK's own client in both protocol forms; body limit, `Origin`, off | `mcp-http.test.ts` |
+| Reads against a database: same answers as the router, forged headers, embargo, refusals, no person in an answer that is not marked `personal` | `integration/mcp-read.test.ts` |
+| References, versions, race day, what the log keeps | `mcp-refs.test.ts`, `mcp-base-version.test.ts`, `mcp-race-day.test.ts`, `mcp-log.test.ts` |
+| Edits against a database: a batch with references, where it stops, every refusal, event date, attribution, the log | `integration/mcp-write.test.ts` |
+| Previews and codes: once, for the same calls and person, unchanged, in time; race day | `integration/mcp-danger.test.ts` |
+| Restore points: what one holds, going back, every refusal; over MCP | `integration/restore-point.test.ts`, `integration/mcp-danger.test.ts` |
+| Printed maps, map objects, page objects, setter maps, images and templates: each edit made from what a read answered | `integration/mcp-layout.test.ts` |
+| Off behind a login proxy, on the built stack | `e2e/mcp.spec.ts` |
+| The server's log without the address of a place | `request-log.test.ts` |
+| What a file is by its content, files in an input, tokens; `PUT` with a wrong address, from a web page, when MCP is off | `mcp-files.test.ts`, `mcp-http.test.ts` |
+| Classes, runners, clubs, the draw and the lists: from presets to results, a stale draw, club presets, a connection without personal data, the event's date | `integration/mcp-people.test.ts` |
+| Read-outs, punches by hand, finishes, memories, the club's units, GPS routes; what is asked before a result is replaced | `integration/mcp-race.test.ts` |
+| Eventor (search, import, sync, upload), live results and radio punches, with what is outside mocked: nothing is sent before the yes | `integration/mcp-outside.test.ts` |
+| A map file from the shell to the event's map and to the library, club maps and templates, height data, leg routes, map tracks, field marks | `integration/mcp-maps.test.ts` |
+| An event from its making to its erasing; users, groups and roles; an event held by a venue's box | `integration/mcp-admin.test.ts` |
+| Files against a database: 24 images and their objects in one batch, two at the same moment, every refusal, time, limit, trail; a course import from preview to confirmation; addresses out | `integration/mcp-files.test.ts` |
+| `oxygen_render` and its route: the same bytes, refusals, a full queue, embargo and headers | `integration/render-picture.test.ts` |
+
+## Pending
+
+| Part | Row |
+|---|---|
+| A scope and a rate for pictures; a budget in bytes and a rate for uploads; the platform's own request log, which has the address of a place | Q6a, Q6b |
+| A map file over 32 MB on Cloud Run, whose requests end there: in pieces, or straight to storage | Q6a |
+| Claude in the editor's list of who is there (presence is per course and per page; many operations name neither) | not planned |
+| Connections, scopes, OAuth, the MCP-only service | Q6a to Q6g (waits for the user) |
+| The list of REST routes with what serves each, and its test (needs the server builder) | Q6a |
+| Addresses on the MCP-only service: bound to a connection, for pictures only, fetched a few times | Q6a, Q6b |
+| A venue box as an MCP server | Q11 (deferred) |

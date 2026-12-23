@@ -7,7 +7,7 @@
 
 import { expect, test, type Page } from "@playwright/test";
 import { reseed } from "./helpers/reseed";
-import { canvasColourAt, cleanup, clickMap, drag, editorReady, nameIdOf, openEditor, pageToPaperOf, toPage, trpcCall, viewSettled, type Frame } from "./helpers/editor";
+import { canvasColourAt, cleanup, clickMap, drag, editorReady, freezeExternalPoll, nameIdOf, openEditor, pageToPaperOf, toPage, trpcCall, viewSettled, type Frame } from "./helpers/editor";
 import { trpcProcedures, waitForTrpc } from "./helpers/trpc";
 import { type Pt, desktopOnly, entryOfSheet, listRows, rootCourses } from "./helpers/course-editor-spec";
 import { insertTemplate, insertLegacySheet, dropTemplate } from "./helpers/legacy-map";
@@ -242,6 +242,7 @@ test.describe("K6a: shared page objects on the page", () => {
 
       // Changed elsewhere since this page read it: the drag is refused, nothing is merged, the page reloads the row.
       await viewSettled(page);
+      await freezeExternalPoll(page);
       const theirs = await trpcCall<Shared>("pageObject.update", { id: made.id, object: { ...stamp, y: 14 } });
       const refused = page.waitForResponse((r) => trpcProcedures(r.url()).includes("pageObject.update") && r.request().method() === "POST");
       await drag(page, await onScreen(page, { x: 50, y: 20 }), await onScreen(page, { x: 60, y: 20 }));
@@ -376,6 +377,7 @@ test.describe("K6a: shared page objects on the page", () => {
 
       // Another setter changes the new row: the earlier step's undo is skipped (D6), their body stays.
       await viewSettled(page);
+      await freezeExternalPoll(page);
       const theirs = await trpcCall<Shared>("pageObject.update", { id: again.id, object: { ...stamp, strokeWidthMm: 1.5, y: 14 } });
       await page.keyboard.press("Control+z");
       await expect(page.getByTestId("editor-conflict")).toHaveAttribute("data-kind", "undoSkipped", { timeout: 15_000 });
@@ -573,6 +575,7 @@ test.describe("K6b: Drawn with on a page object", () => {
       // Another setter moves the shared object: the share's undo is skipped, and the stroke step before it goes too.
       // Left on the stack, that step would write the stamp back as the map's own, beside the shared row.
       await viewSettled(page);
+      await freezeExternalPoll(page);
       const theirs = await trpcCall<Shared>("pageObject.update", { id: second.id, object: { ...second.object, y: 14 } });
       const before = sent.filter((p) => p === "courseMap.saveLayout").length;
       await page.keyboard.press("Control+z");
@@ -805,6 +808,7 @@ test.describe("K6b: Drawn with on a page object", () => {
       await ownRow(page, onTemplate.id).click();
       await expect(box(page, "this")).toBeChecked();
       await viewSettled(page);
+      await freezeExternalPoll(page);
       await trpcCall("courseMap.update", { id: f.sheet.b, name: "B renamed elsewhere" });
       const before = sent.length;
       const stale = page.waitForResponse((r) => trpcProcedures(r.url()).includes("courseMap.saveLayout") && r.request().method() === "POST");
@@ -859,6 +863,7 @@ test.describe("K6b: Drawn with on a page object", () => {
       await expect(box(page, "this")).toBeChecked();
       await viewSettled(page);
       const held = await ids(f.sheet.a);
+      await freezeExternalPoll(page);
       await trpcCall("courseMap.update", { id: f.sheet.a, name: "Renamed elsewhere" });
       const refused = page.waitForResponse((r) => trpcProcedures(r.url()).includes("pageObject.share") && r.request().method() === "POST");
       await box(page, "this").uncheck();

@@ -208,7 +208,10 @@ class→course, control codes/status) are inside the results closure and are
 - The OCAD/IOF course import emits one bulk `reference.imported` entry with
   the complete post-import state; `replaceAll` mirrors the import's wipe on
   the applying node. Course `geometry` blobs stay out of the journal — they
-  are derived artifacts that travel with the checkout snapshot.
+  are derived artifacts that travel with the checkout snapshot. Going back
+  to a restore point emits one too, without `replaceAll` and with the rows
+  it wrote only ([restore-points.md](restore-points.md) §4.2); it is refused
+  during a lease.
 - Emission re-reads the post-write row inside the mutating transaction, so
   the entry is exactly what landed. `importCourses` too, since review
   package 17: the whole import and its entry are one transaction, ordered

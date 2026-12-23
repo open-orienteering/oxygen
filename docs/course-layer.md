@@ -1364,8 +1364,9 @@ token of the courses whose structure lost the control, and a site's kind
 change the token of the courses re-mirrored for it (§6.2): the course as
 timing reads it changed.
 
-**Writes.** `course.setStructure`, `course.update` and `control.update`
-take an optional `baseVersion`. Inside the write transaction the row is
+**Writes.** `course.setStructure`, `course.update`,
+`course.setControlLabelOffset`, `control.update` and `control.check` take
+an optional `baseVersion` (over MCP it is required, `system/mcp.md` §6.2). Inside the write transaction the row is
 locked (`SELECT … FOR UPDATE`) and its token compared; a mismatch is
 tRPC `CONFLICT` with
 
@@ -1403,7 +1404,7 @@ the token through the same mutations: a `VersionBook`
 (`packages/web/src/lib/version-book.ts`) keeps the newest token per row
 from the list refetches and each mutation's result — `course.update`,
 `control.update`, `course.setControlLabelOffset`, `course.create` /
-`clone` return the row's token, `control.delete` the tokens of the
+`clone` / `restore` return the row's token, `control.delete` the tokens of the
 courses it advanced — so undo / redo and back-to-back writes send their
 predecessor's token; on a version
 `CONFLICT` they invalidate and show "Changed elsewhere — reloaded"
@@ -1420,11 +1421,40 @@ rows). The editor sends it every 5 s, the cadence of the existing
 `useExternalChanges` poll; it is a mutation of its own because the poll's
 `competition.counterState` is a read-only counter query and presence is
 volatile, never journaled or shipped to peers. Live refresh is cache
-invalidation, not journal replay: the `oCourse` / `oControl` watermarks
-already invalidate the `course` / `control` queries, and a course token the
-client did not write earns a one-line notice. "Moved by X at T" reads
+invalidation, not journal replay: a watermark that moved between two
+answers of the poll reads the queries over that table again, and a course
+token the client did not write earns a one-line notice. "Moved by X at T" reads
 `actorId` and the physical part of `hlc` of the row's last `*.upserted`
 journal entry (`course.lastChange`, `control.lastChange`).
+
+The answer of `counterState` has the nine numeric counters of the
+journaled tables (`oCourse`, `oControl`, …) and, since Q5, five watermarks
+for the layout's tables, which are not journaled. A watermark is an opaque
+string: only "the same as before" means anything.
+
+| Key | Made of | What the web client reads again (`lib/external-changes.ts` `TARGETS`) |
+|---|---|---|
+| `oCourse` | newest `updated_at` | `course`, `competition`, `courseMap`, `layout` |
+| `oControl` | newest `updated_at` | `control`, `course`, `courseMap` |
+| `oEvent` | the event row's `updated_at` | `competition`, `course.getOverprint`, `course.getOverprintCuts`, `courseMap` |
+| `courseObjects` | the event's `course_objects` | `courseObject`, `courseMap` |
+| `courseMaps` | the event's `course_maps` | `courseMap`, `layout` |
+| `pageObjects` | the event's `page_objects` | `pageObject`, `courseMap` |
+| `graphics` | the event's images and the club's | `graphics` |
+| `mapPatch` | the correction's document, version and on/off; empty without one | `course.mapMetadata`, whose `patchVersion` makes the client ask for the correction (`map-patches.md` §3.3) |
+| `restorePoints`, `restored` | the list of restore points; when the event last went back to one | `restorePoint`; everything a point holds ([system/restore-points.md](system/restore-points.md) §6) |
+
+`mapPatch` hashes its row. The four above it hash the number of rows and the
+sum of their `updated_at`, so a deleted row moves them whatever its age (these tables
+delete rows for good), and so does a write whose transaction began before
+another's that is already in: a newest-time watermark would miss both.
+The hash keeps the count, which may include other events' club images,
+out of the answer. Each is one aggregate over an event's few hundred rows
+by its event index, in the poll's one statement; no index was added.
+
+Nothing is read again while an edit is under way on the page
+(`course-editor.md` §11). A hidden or offline tab does not poll; it asks
+at once when it is back and catches up on everything between.
 
 **`map_patches` (slice G; `docs/map-patches.md` §3).** Patch operations are idempotent and
 commutative: each op is keyed by `(object id, op id)` and sets a state
@@ -1565,6 +1595,14 @@ pool): every wire object carries `inCourses`, the public ids of the
 courses its scope resolves to by the same rule (`null` for `all`), and
 `courseObjectsForView` keeps those with a highlighted course among them.
 
+`course.clone { objects: true }` (slice Q, Q9; off unless asked for, and
+never in the editor) puts the new course beside the source in every
+scope that names the source (its root, for a variant), each with a new
+token; they stay one object, so a later change shows on both. An object
+that is on the course only through a class is left alone: the copy has no
+class. The answer's `objects` has their ids. The course's printed maps are
+copied by `maps: true` (`course-layout.md` §6).
+
 On the wire the scope names courses and classes by public id (`seq`);
 the row holds UUIDs. A write naming an unknown course or class is
 `BAD_REQUEST` naming it; a course or class removed later simply matches
@@ -1607,7 +1645,7 @@ strict prop added since F12.
   with the sheet's objects. Filter regions therefore reach the PDF as
   D3's clip paths by construction (`course-print.md` §5.1).
 - **Viewer.** `MapPanel` fetches `courseObject.list` (kiosk-readable;
-  cached until reload like `course.list` — a writer, D5, invalidates it),
+  read again when a write here or elsewhere moves its watermark, §7),
   keeps the objects in scope of the highlighted courses
   (`courseObjectsForView` over `inCourses`) and hands them to `MapViewer`
   (`courseObjects` prop), whose request carries them (§5); the worker's
@@ -1635,6 +1673,7 @@ control's public id, its first code or else its `seq`, absent when free):
 | `list` | `courses.view` or the event's kiosk key | the event's objects ordered `z`, `seq` |
 | `create { kind, geometry, props, scope, z?, attach? }` | `courses.edit` | returns the object with its token |
 | `update { id, baseVersion?, geometry?, props?, scope?, z?, attach? }` | `courses.edit` | the kind is fixed; an absent field keeps the stored one, a sent one (`null` included) is validated with the rest; `attach: null` frees the object |
+| `fitToFrame { id, baseVersion?, map }` | `courses.edit` | an image's box and rotation that fill that printed map's frame (`course-editor.md` §7 "Fit to the map frame"); one that fills it is not written |
 | `delete { id, baseVersion? }` | `courses.edit` | |
 | `reorder { ids }` | `courses.edit` | `z` = the position in `ids`; takes and advances no token |
 
@@ -2425,7 +2464,19 @@ import after its `reference.imported` entry).
   given an offset; `course.delete` of a root soft-deletes its variants
   (journaled, runners nulled); `course.clone` of a root clones a root and
   materialises its variants (`"<clone name> <key>"`, every label offset
-  of the source), a variant's clone is a plain linear course.
+  of the source), a variant's clone is a plain linear course. With `maps`
+  and `objects` it brings the printed maps and the scopes along
+  (`course-layout.md` §6, §8.2 above).
+- `course.restore { id }` → `{ ok, version }` undoes a `course.delete` (by
+  `seq`, among the removed rows). The course keeps its row, classes and
+  objects, which a delete leaves in place. Controls deleted since are out
+  of its structure, also one that was brought back since (`control.delete`
+  takes it out of removed courses too). `syncVariants` revives the variants
+  (same uuids) with the label offsets of every alternative, and their
+  runners, nulled by the delete, are dealt anew. The length is measured
+  again when the legs changed meanwhile, else it stays, typed or measured. Refused:
+  `NOT_FOUND` for a course that is not deleted, `CONFLICT` when a live
+  course has its name, `BAD_REQUEST` for a variant (its root brings it back).
 - `control.delete`: a root naming the control in any alternative
   (`coursesNamingInStructure` walks every alternative) loses it through
   `pruneSiteFromStructure`, is re-mirrored and re-materialised; its
@@ -2638,6 +2689,9 @@ label.
 | integration | `course-print.test.ts` "F12" | §3.6 |
 | E2E | `course-editor-layout.spec.ts` "F12" | §3.6 |
 | unit | `packages/api/src/__tests__/version-conflict.test.ts` | §8.4: the object `CONFLICT` payload |
+| integration | `packages/api/src/__tests__/integration/event.test.ts` "event.counterState: the layout's tables", `map-patches.test.ts` | §7 (Q5): each watermark moves on create, update and delete, an older row's too; another event's rows move nothing; the correction's |
+| unit (web) | `lib/__tests__/external-changes.test.ts` | §7 (Q5): what each key reads again, the first answer nothing, the union once after a hold |
+| E2E | `e2e/course-editor-live.spec.ts`, `courses.spec.ts` "the overview follows a course and its map made outside" | §7 (Q5): an open tab follows within one poll, without a notice |
 | unit | `objects.test.ts` "attachment (J10)", `layer.test.ts` "attached objects (J10)", `checks.test.ts` (an attached area follows its control and counts only where the course draws it), `sheet-rows.test.ts` (a print sheet's object attached to a row UUID draws at the translated place, and not on a setter sheet without that control) | §8.1 "Attachment", §8.3 |
 | integration | `course-objects.test.ts` "attached to a control (J10)" | §8.4 "Attach on the wire" |
 | integration | `packages/api/src/__tests__/integration/course-objects.test.ts` | §8.2, §8.4, §8.5 |
@@ -2695,6 +2749,7 @@ label.
 | `packages/api/src/course-variants.ts` | §12.3–12.4: `syncVariants`, `emitVariantSync`, `syncClassPool`, `clearRemovedVariants`, `assertMaterialisable`, `assertNotVariant`, `rootStructureOf`; called by `routers/course.ts`, `routers/control.ts` (`delete`), `routers/classRouter.ts` |
 | `packages/api/src/version-conflict.ts`, `referenceJournal.ts`, `trpc.ts` (`withVersionConflict`) | §7: lock and compare, the base from the journal, the emits that stamp the token, the error shape |
 | `packages/web/src/lib/version-book.ts` | §7 the client's row tokens |
+| `packages/api/src/routers/event.ts` (`counterState`); `packages/web/src/hooks/useExternalChanges.ts`, `lib/external-changes.ts`, `lib/external-hold.ts` | §7 live refresh: the watermarks, the poll, what is read again, the hold during an edit |
 | `packages/web/src/lib/course-layer-request.ts` | the viewer's request (§5), `courseObjectsForView` (§8.2) |
 | `packages/shared/src/course/objects.ts` | §8: `courseObjectBodySchema`, `courseObjectScopeSchemaOf`, `courseObjectInScope`, `isCourseObject`, `filterRegionOf`, the kinds' drawing |
 | `packages/api/src/course-objects.ts`, `routers/courseObject.ts` | §8.4: wire ↔ row, scope ids, `writeCourseObject` (shared with D1's importers), `loadCourseObjects`, `classesByCourse`, `objectsInScope` (shared since G13, `course/objects.ts`, re-exported); the router |
@@ -2703,6 +2758,15 @@ label.
 | `packages/api/src/course-checks.ts`, `event-map-objects.ts` (`loadEventCheckDocument`), `description-autodetect.ts` (`describeAt`, `descriptionsEqual`) | §9.4: the server's list, `DESCRIPTION_STALE`; `routers/course.ts` `checks`, `setStructure` |
 
 ## Pending in this chapter
+
+- **Live refresh** (§7): the kiosk's map does not poll and keeps the
+  objects it loaded until it is reloaded. The routes, contour interval and
+  map file of an event have no watermark of their own. The five watermarks
+  carry no actor, so a change of an object or a map is shown without
+  saying whose it was. A tab also reads again what it wrote itself (the
+  poll cannot tell), and on a venue box the settings refresh stamps the
+  event row on every round, so its tabs read the maps' list again as
+  often: correct, only more reads than needed.
 
 - **Names are not measured** (§3.5): the label box is the placer's digit estimate per character, so a long name or wide capitals may touch the circle. Truncation or measured text waits for a sheet that needs longer names.
 

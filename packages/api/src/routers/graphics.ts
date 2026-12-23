@@ -6,6 +6,7 @@ import {
   graphicVersion,
   prepareGraphicUpload,
 } from "../course-maps/graphics.js";
+import type { PrismaClient } from "../generated/prisma/client.js";
 import { printGate } from "../course-maps/print-worker-host.js";
 import {
   coursesEditProcedure,
@@ -64,9 +65,61 @@ function listItem(row: {
   };
 }
 
+export interface GraphicUses {
+  id: number;
+  name: string;
+  club: boolean;
+  /** Printed maps with it among their own objects (or their old template's), by seq. */
+  maps: { seq: number; name: string }[];
+  /** `courseObject` ids. */
+  mapObjects: number[];
+  /** `pageObject` ids. */
+  pageObjects: number[];
+  /** Names of the club's page templates, the old ones not yet converted included. */
+  clubTemplates: string[];
+  /** How many other events use it; not which. */
+  otherEvents: number;
+}
+
+/** Everything that names a graphic. An event's own is used in that event alone. */
+async function usesOfGraphic(db: PrismaClient, eventId: bigint, id: bigint, club: boolean): Promise<Omit<GraphicUses, "id" | "name" | "club">> {
+  // An event's own image is used there alone; the club's anywhere.
+  const only = club ? null : eventId;
+  const image = `$[*] ? (@.kind == "image" && @.graphicId == ${id})`;
+  const rows = await db.$queryRaw<{ kind: "map" | "mapObject" | "pageObject" | "template"; event_id: bigint | null; seq: number; name: string }[]>`
+    SELECT 'map' AS kind, m."event_id", m."seq", m."name" FROM "oxygen"."course_maps" m
+      LEFT JOIN "oxygen"."map_templates" t ON t."id" = m."template_id" AND m."layout" IS NULL
+      WHERE (${only}::bigint IS NULL OR m."event_id" = ${only})
+        AND (jsonb_path_exists(COALESCE(m."layout"->'objects', m."objects"), ${image}::jsonpath) OR jsonb_path_exists(t."objects", ${image}::jsonpath))
+    UNION ALL SELECT 'mapObject', "event_id", "seq", '' FROM "oxygen"."course_objects"
+      WHERE (${only}::bigint IS NULL OR "event_id" = ${only}) AND "kind" = 'image' AND "props"->>'graphicId' = ${String(id)}
+    UNION ALL SELECT 'pageObject', "event_id", "seq", '' FROM "oxygen"."page_objects"
+      WHERE (${only}::bigint IS NULL OR "event_id" = ${only}) AND jsonb_path_exists("object", ${image}::jsonpath)
+    UNION ALL SELECT 'template', NULL, 0, "name" FROM "oxygen"."club_page_templates" WHERE jsonb_path_exists("payload"->'objects', ${image}::jsonpath)
+    UNION ALL SELECT 'template', NULL, 0, o."name" FROM "oxygen"."club_map_templates" o WHERE jsonb_path_exists(o."payload"->'objects', ${image}::jsonpath)
+      AND NOT EXISTS (SELECT 1 FROM "oxygen"."club_page_templates" n WHERE n."legacy_id" = o."id")
+    ORDER BY 1, 3, 4`;
+  const here = (kind: string) => rows.filter((row) => row.kind === kind && row.event_id === eventId);
+  return {
+    maps: here("map").map(({ seq, name }) => ({ seq, name })),
+    mapObjects: here("mapObject").map(({ seq }) => seq),
+    pageObjects: here("pageObject").map(({ seq }) => seq),
+    clubTemplates: rows.filter(({ kind }) => kind === "template").map(({ name }) => name),
+    otherEvents: new Set(rows.flatMap((row) => (row.event_id === null || row.event_id === eventId ? [] : [row.event_id]))).size,
+  };
+}
+
 export const graphicsRouter = router({
   /** Event graphics first, then the shared club library. */
-  list: coursesViewProcedure.query(async ({ ctx }): Promise<GraphicListItem[]> => {
+  list: coursesViewProcedure
+    .meta({
+      mcp: {
+        summary: "Lists the uploaded images, the event's own first and then the club library",
+        description: "About the files only: name, type and size in pixels. courseObject and courseMap objects refer to one by its id.",
+        risk: "read",
+      },
+    })
+    .query(async ({ ctx }): Promise<GraphicListItem[]> => {
     const rows = await ctx.db.graphic.findMany({
       where: { OR: [{ eventId: ctx.event.id }, { eventId: null }] },
       orderBy: [{ eventId: { sort: "desc", nulls: "last" } }, { name: "asc" }],
@@ -89,16 +142,26 @@ export const graphicsRouter = router({
   }),
 
   upload: coursesEditProcedure
+    .meta({
+      mcp: {
+        summary: "Adds an SVG or PNG image to the event, or to the club library",
+        description:
+          "Send the file with oxygen_file (purpose graphic) and name it here. An SVG may hold no scripts, outside links or embedded fonts; a large PNG is made smaller. " +
+          "The answer's id goes into the image objects of courseObject and courseMap.",
+        risk: "write",
+        files: { fileDataBase64: { takes: ["svg", "png"], as: "base64" } },
+      },
+    })
     .input(
       z.object({
-        name: z.string().trim().min(1).max(120),
-        /** "club" stores the graphic in the shared club library. */
-        scope: z.enum(["event", "club"]).default("event"),
+        name: z.string().trim().min(1).max(120).describe("What the image is called in the lists"),
+        scope: z.enum(["event", "club"]).default("event").describe("event: for this event alone. club: in the shared library, for every event"),
         fileDataBase64: z
           .string()
           .min(1)
           // Base64 inflates ~4/3, so cap the encoded payload accordingly.
-          .max(Math.ceil((MAX_GRAPHIC_UPLOAD_BYTES * 4) / 3) + 1024),
+          .max(Math.ceil((MAX_GRAPHIC_UPLOAD_BYTES * 4) / 3) + 1024)
+          .describe("The image, SVG or PNG, at most 16 MB, in base64"),
       }),
     )
     .mutation(async ({ ctx, input }) => {
@@ -130,10 +193,11 @@ export const graphicsRouter = router({
 
   /** Copy an event graphic into the shared club library. */
   saveToClub: coursesEditProcedure
+    .meta({ mcp: { summary: "Copies an image of the event into the club's library, for all its events", risk: "write" } })
     .input(
       z.object({
-        id: z.number().int().positive(),
-        name: z.string().trim().min(1).max(120).optional(),
+        id: z.number().int().positive().describe("The image's id (graphics.list)"),
+        name: z.string().trim().min(1).max(120).describe("Its name there; default the one it has").optional(),
       }),
     )
     .mutation(async ({ ctx, input }) => {
@@ -158,9 +222,30 @@ export const graphicsRouter = router({
       return listItem(row);
     }),
 
+  usage: coursesViewProcedure
+    .meta({ mcp: { summary: "Where an image is used: maps, objects, club templates and how many other events", risk: "read" } })
+    .input(z.object({ id: z.number().int().positive().describe("The image's id (graphics.list)") }))
+    .query(async ({ ctx, input }): Promise<GraphicUses> => {
+      const graphic = await ctx.db.graphic.findFirst({
+        where: { id: BigInt(input.id), OR: [{ eventId: ctx.event.id }, { eventId: null }] },
+        select: { id: true, name: true, eventId: true },
+      });
+      if (!graphic) throw new TRPCError({ code: "NOT_FOUND", message: "Graphic not found" });
+      return { id: input.id, name: graphic.name, club: graphic.eventId === null, ...(await usesOfGraphic(ctx.db, ctx.event.id, graphic.id, graphic.eventId === null)) };
+    }),
+
   /** Deletes an event graphic, or a club graphic (shared, like club templates). */
   delete: coursesEditProcedure
-    .input(z.object({ id: z.number().int().positive() }))
+    .meta({
+      mcp: {
+        summary: "Deletes an image of the event, or one from the club's library",
+        description:
+          "It cannot be brought back, and every map that has it loses it; an image of the club may be in other events too.",
+        risk: "destructive",
+        preview: { op: "graphics.usage" },
+      },
+    })
+    .input(z.object({ id: z.number().int().positive().describe("The image's id (graphics.list)") }))
     .mutation(async ({ ctx, input }) => {
       const result = await ctx.db.graphic.deleteMany({
         where: {

@@ -389,6 +389,16 @@ test.describe("the Courses page and Layout mode (E-pages)", () => {
     expect(all.headers()["content-type"]).toContain("application/pdf");
     expect(all.headers()["x-print-pipeline"]).toBeUndefined();
 
+    // One of them as a picture (docs/course-print.md §8.8), drawn by the built stack's worker and poppler.
+    const maps = (await (await page.request.get("/trpc/courseMap.list", { headers: { "x-competition-id": "itest" } })).json()) as { result: { data: { seq: number; courseId: number | null; kind: string }[] } };
+    const { seq } = maps.result.data.find((m) => m.kind === "course" && m.courseId === second)!;
+    const picture = await page.request.get(`/api/maps/itest/render.png?sheet=${seq}`);
+    expect(picture.status(), picture.ok() ? "" : await picture.text()).toBe(200);
+    // The size stands in a PNG's first bytes: A4 at 150 dpi.
+    const head = await picture.body();
+    expect(head.toString("latin1", 1, 4)).toBe("PNG");
+    expect([head.readUInt32BE(16), head.readUInt32BE(20)].sort()).toEqual([1240, 1754]);
+
     // Tables use the standard horizontal-scroll wrapper for narrow screens.
     await expect(page.locator("div.overflow-x-auto table")).toBeVisible();
     // Every course's layout is text (the export gave each its map).

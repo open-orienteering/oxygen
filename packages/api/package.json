@@ -31,12 +31,14 @@
     "layout:flatten": "tsx src/cli/layout-flatten.ts",
     "route:calibrate": "tsx src/cli/calibrate-cost-model.ts",
     "event:restore": "tsx src/cli/restore-event.ts",
+    "mcp:surface": "tsx scripts/mcp-surface.ts",
     "dem:live-check": "tsx scripts/dem-live-check.ts",
     "dem:mapterhorn-check": "tsx scripts/dem-mapterhorn-check.ts"
   },
   "dependencies": {
     "@fastify/cors": "^11.4.3",
     "@fastify/static": "^10.1.12",
+    "@modelcontextprotocol/server": "^2.5.0",
     "@oxygen/shared": "workspace:*",
     "@prisma/adapter-pg": "^7.10.1",
     "@prisma/client": "^7.10.1",
@@ -59,6 +61,7 @@
     "zod": "^4.6.7"
   },
   "devDependencies": {
+    "@modelcontextprotocol/client": "^2.5.0",
     "@types/node": "^26.6.12",
     "@types/pg": "^8.23.1",
     "@vitest/coverage-v8": "^5.1.2",

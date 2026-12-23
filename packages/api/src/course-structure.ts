@@ -261,16 +261,17 @@ export async function rewriteStructureFromColumns(db: Db, eventId: bigint, cours
  * A course's label offsets by control UUID (first visit wins), from
  * `course_controls`. A root's own rows hold the first alternatives only, so
  * its live variants' rows fill in the controls of the other alternatives
- * (§12) — the wire form then round-trips every offset.
+ * (§12) — the wire form then round-trips every offset. `removedVariants`
+ * reads the removed ones too, for a course that is coming back.
  */
-export async function courseLabelOffsets(db: Db, courseUuid: string): Promise<Offsets> {
+export async function courseLabelOffsets(db: Db, courseUuid: string, opts: { removedVariants?: boolean } = {}): Promise<Offsets> {
   const ccs = await db.courseControl.findMany({
     where: { courseId: courseUuid },
     orderBy: { position: "asc" },
     select: { controlId: true, labelDx: true, labelDy: true },
   });
   const children = await db.courseControl.findMany({
-    where: { course: { parentCourseId: courseUuid, removed: false } },
+    where: { course: { parentCourseId: courseUuid, ...(opts.removedVariants ? {} : { removed: false }) } },
     orderBy: [{ courseId: "asc" }, { position: "asc" }],
     select: { controlId: true, labelDx: true, labelDy: true },
   });

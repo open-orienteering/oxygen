@@ -15,13 +15,15 @@ import { mayWriteEventData, writeRefusalError } from "../sync/lease.js";
 
 const classDrawConfigSchema = z
   .object({
-    classId: z.number().int(),
-    method: z.enum(["random", "clubSeparation", "seeded", "simultaneous"]),
-    interval: z.number().int().min(0),
-    firstStart: z.number().int().optional(),
-    corridorHint: z.number().int().optional(),
-    orderHint: z.number().int().optional(),
-    startOffset: z.number().int().optional(),
+    classId: z.number().int().describe("The class's number, `id` in draw.defaults"),
+    method: z
+      .enum(["random", "clubSeparation", "seeded", "simultaneous"])
+      .describe("random; clubSeparation keeps clubmates apart; seeded starts the best ranked last; simultaneous is a mass start"),
+    interval: z.number().int().min(0).describe("Between two starts of the class, in tenths of a second: 1200 is two minutes. 0 only for simultaneous"),
+    firstStart: z.number().int().optional().describe("The class's first start, in tenths of a second since midnight. Without it the draw places the class"),
+    corridorHint: z.number().int().optional().describe("Keep the class in this start lane, `corridor` of an earlier preview"),
+    orderHint: z.number().int().optional().describe("Place within its start lane, lowest first"),
+    startOffset: z.number().int().optional().describe("Move the class later (or earlier, below 0) by this many tenths of a second"),
   })
   // An interval of 0 would give the whole class one start time; only a mass
   // start may do that (RES-13).
@@ -30,21 +32,27 @@ const classDrawConfigSchema = z
     path: ["interval"],
   });
 
-const drawSettingsSchema = z.object({
-  firstStart: z.number().int(),
-  baseInterval: z.number().int().min(0),
-  maxParallelStarts: z.number().int().min(1).max(50),
-  detectCourseOverlap: z.boolean(),
-  staggerOffset: z.number().int().min(0).optional(),
-  minFirstControlGap: z.number().int().min(0).optional(),
-});
+const drawSettingsSchema = z
+  .object({
+    firstStart: z.number().int().describe("The first start of the draw, in tenths of a second since midnight. Not the event's zero time itself"),
+    baseInterval: z.number().int().min(0).describe("The least time between any two starts, in tenths of a second: 600 is one minute"),
+    maxParallelStarts: z.number().int().min(1).max(50).describe("How many classes may start at the same time, each in its own lane; 10 is usual"),
+    detectCourseOverlap: z.boolean().describe("Keep classes with the same first control apart"),
+    staggerOffset: z.number().int().min(0).optional().describe("Shift each start lane by this much against the one before, in tenths of a second"),
+    minFirstControlGap: z.number().int().min(0).optional().describe("The least time between starts to the same first control, in tenths of a second; 600 without it"),
+  })
+  .describe("What holds for the whole draw");
 
 const drawOptionsSchema = z
   .object({
-    mode: z.enum(["all", "onlyMissing"]).default("all"),
-    force: z.boolean().default(false),
+    mode: z
+      .enum(["all", "onlyMissing"])
+      .default("all")
+      .describe("all draws whole classes anew; onlyMissing places late entries after the class's last start and leaves the others"),
+    force: z.boolean().default(false).describe("Also redraw runners who have started or finished. Leave it false"),
   })
-  .default({ mode: "all", force: false });
+  .default({ mode: "all", force: false })
+  .describe("Which runners the draw touches");
 
 const seedSchema = z.number().int().min(0).max(MAX_DRAW_SEED);
 
@@ -53,14 +61,15 @@ const uniqueClasses = z
   .min(1)
   .refine((cs) => new Set(cs.map((c) => c.classId)).size === cs.length, {
     message: "Each class may appear only once in a draw",
-  });
+  })
+  .describe("The classes to draw, each once");
 
 const drawPreviewInputSchema = z.object({
   classes: uniqueClasses,
   settings: drawSettingsSchema,
   options: drawOptionsSchema,
   /** Reuse a seed (e.g. re-preview after a drag) so the order stays. */
-  seed: seedSchema.optional(),
+  seed: seedSchema.optional().describe("`seed` of an earlier preview, to get the same order again; without it a new one is made"),
 });
 
 const drawExecuteInputSchema = z.object({
@@ -68,8 +77,8 @@ const drawExecuteInputSchema = z.object({
   settings: drawSettingsSchema,
   options: drawOptionsSchema,
   /** The seed and token the preview returned (RES-15). */
-  seed: seedSchema,
-  previewToken: z.string().min(1),
+  seed: seedSchema.describe("`seed` from the answer of draw.preview"),
+  previewToken: z.string().min(1).describe("`previewToken` from the answer of draw.preview, with the same classes, settings and options"),
 });
 
 /**
@@ -87,7 +96,15 @@ const withdrawnEnums = WITHDRAWN_STATUSES.map(valueToRunnerStatus);
 
 export const drawRouter = router({
   /** Default settings + per-class meta for the draw panel. */
-  defaults: viewProcedure.query(async ({ ctx }) => {
+  defaults: viewProcedure
+    .meta({
+      mcp: {
+        summary: "What a start draw begins from: the classes with runners, drawn and started",
+        description: "`suggestedFirstStart`, `zeroTime` and `firstStart` are tenths of a second since midnight. Read it first, then draw.preview.",
+        risk: "read",
+      },
+    })
+    .query(async ({ ctx }) => {
     const eventId = ctx.event.id;
     const zeroTime = ctx.event.zeroTime;
 
@@ -142,6 +159,21 @@ export const drawRouter = router({
 
   /** Generate a draw preview without persisting. */
   preview: viewProcedure
+    .meta({
+      mcp: {
+        summary: "Draws start times for classes and shows them, without saving anything",
+        description:
+          "Answers with every runner's start time and number, `warnings`, `blockers` (the draw cannot be saved), and the `seed` and `previewToken` that draw.execute takes. " +
+          "Without a seed every call draws another order.",
+        risk: "read",
+        data: "personal",
+        readsOnly: "The classes with their settings are too long for a query's address.",
+        example: {
+          classes: [{ classId: 4, method: "clubSeparation", interval: 1200 }],
+          settings: { firstStart: 360000, baseInterval: 600, maxParallelStarts: 10, detectCourseOverlap: true },
+        },
+      },
+    })
     .input(drawPreviewInputSchema)
     .mutation(async ({ ctx, input }): Promise<DrawPreviewResult> => {
       const seed = input.seed ?? randomInt(0, MAX_DRAW_SEED);
@@ -193,6 +225,23 @@ export const drawRouter = router({
    * the lease re-checked after taking it.
    */
   execute: manageRaceProcedure
+    .meta({
+      mcp: {
+        summary: "Saves the start draw that was previewed: start times and numbers for all its runners",
+        description:
+          "Send what draw.preview was given, with the seed and the previewToken it answered. It is refused when runners or classes changed since. " +
+          "It replaces the start times the runners had (`replaced` counts them); runners who have started keep theirs. Nothing brings the old ones back.",
+        risk: "destructive",
+        data: "personal",
+        preview: {
+          op: "draw.preview",
+          fields: [
+            "previewToken", "warnings", "blockers", "replaced", "skippedStarted",
+            "classes.className", "classes.computedFirstStart", "classes.interval", "classes.replaced", "classes.skippedStarted", "classes.entries",
+          ],
+        },
+      },
+    })
     .input(drawExecuteInputSchema)
     .mutation(
       async ({

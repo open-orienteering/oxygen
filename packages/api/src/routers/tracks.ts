@@ -11,7 +11,16 @@ import { TRPCError } from "@trpc/server";
 import { router, viewProcedure, manageProcedure, coursesViewProcedure } from "../trpc.js";
 
 export const tracksRouter = router({
-  listRoutes: viewProcedure.query(async ({ ctx }) => {
+  listRoutes: viewProcedure
+    .meta({
+      mcp: {
+        summary: "Lists the runners' GPS routes in the event: runner, class, result and source",
+        description: "Without the positions themselves. These are routes that were run; map tracks are something else.",
+        risk: "read",
+        data: "personal",
+      },
+    })
+    .query(async ({ ctx }) => {
     const routes = await ctx.db.route.findMany({
       where: { eventId: ctx.event.id },
       include: {
@@ -46,7 +55,14 @@ export const tracksRouter = router({
    * className alongside so the TracksPage filter chips can render without
    * an additional class lookup.
    */
-  listSyncedClasses: viewProcedure.query(async ({ ctx }) => {
+  listSyncedClasses: viewProcedure
+    .meta({
+      mcp: {
+        summary: "Lists the classes that have GPS routes, with how many",
+        risk: "read",
+      },
+    })
+    .query(async ({ ctx }) => {
     const rows = await ctx.db.route.groupBy({
       by: ["classId"],
       where: { eventId: ctx.event.id },
@@ -76,9 +92,19 @@ export const tracksRouter = router({
 
   /** Delete a single route by its numeric id. */
   deleteRoute: manageProcedure
-    .input(z.object({ routeId: z.number().int() }))
+    .meta({
+      mcp: {
+        summary: "Deletes one runner's GPS route from the event",
+        description: "Nothing brings it back but taking it in again.",
+        risk: "destructive",
+        data: "personal",
+        preview: { op: "tracks.getRoutePreview", fields: ["id", "runnerName", "courseName"] },
+      },
+    })
+    .input(z.object({ routeId: z.number().int().describe("The route's number, `id` in tracks.listRoutes") }))
     .mutation(async ({ ctx, input }) => {
-      await ctx.db.route.delete({ where: { id: BigInt(input.routeId) } });
+      const { count } = await ctx.db.route.deleteMany({ where: { id: BigInt(input.routeId), eventId: ctx.event.id } });
+      if (count === 0) throw new TRPCError({ code: "NOT_FOUND", message: `Route ${input.routeId} not found` });
       return { ok: true as const };
     }),
 
@@ -87,7 +113,15 @@ export const tracksRouter = router({
    * "expanded row" can overlay one runner on the map.
    */
   getRoutePreview: coursesViewProcedure
-    .input(z.object({ routeId: z.number().int() }))
+    .meta({
+      mcp: {
+        summary: "One GPS route with all its positions",
+        description: "Long: thousands of positions, in latitude and longitude. `courseName` is the class's name.",
+        risk: "read",
+        data: "personal",
+      },
+    })
+    .input(z.object({ routeId: z.number().int().describe("The route's number, `id` in tracks.listRoutes") }))
     .query(async ({ ctx, input }) => {
       const route = await ctx.db.route.findUnique({
         where: { id: BigInt(input.routeId) },
@@ -119,7 +153,16 @@ export const tracksRouter = router({
 
   /** Bulk fetch of route GPS data for a whole class. */
   getClassRoutes: coursesViewProcedure
-    .input(z.object({ classId: z.number().int().optional() }))
+    .meta({
+      mcp: {
+        summary: "The GPS routes of a class, or of the event, with all their positions",
+        description:
+          "Very long. Take tracks.listRoutes first, then tracks.getRoutePreview for one. Positions are latitude and longitude.",
+        risk: "read",
+        data: "personal",
+      },
+    })
+    .input(z.object({ classId: z.number().int().optional().describe("Only this class (`id` in class.list)") }))
     .query(async ({ ctx, input }) => {
       const where: Record<string, unknown> = { eventId: ctx.event.id };
       if (input.classId) {
@@ -151,7 +194,16 @@ export const tracksRouter = router({
 
   /** Route by runner seq. */
   routeByRunner: coursesViewProcedure
-    .input(z.object({ runnerId: z.number().int() }))
+    .meta({
+      mcp: {
+        summary: "A runner's latest GPS route with all its positions and pauses",
+        description:
+          "Long: thousands of positions. null when the runner has none. Positions are latitude and longitude.",
+        risk: "read",
+        data: "personal",
+      },
+    })
+    .input(z.object({ runnerId: z.number().int().describe("The runner's number, `id` in runner.list") }))
     .query(async ({ ctx, input }) => {
       const runner = await ctx.db.runner.findFirst({
         where: { eventId: ctx.event.id, seq: input.runnerId, removed: false },

@@ -23,6 +23,7 @@ import { INSTANCE_ID } from "./instance.js";
 import { writePinnedMapFileColumns } from "./event-document.js";
 import { abandonPromote, completePromote, reresolveAfterPin } from "./patches.js";
 import { synchronizePositionedControlCoordinates } from "../event-crs.js";
+import { sweepFiles } from "../mcp/file-store.js";
 import type { ImportWorkerData, ImportWorkerMessage } from "./import-worker.js";
 import { colourSettingsForJob, colourSettingsJson, documentFollowsColour, loadRecordedColours, parseColourSettings, recordDocumentColour, DEFAULT_COLOUR_SETTINGS, type MapColourSettings } from "./colour-settings.js";
 
@@ -572,11 +573,13 @@ export async function latestImportJobForEvent(db: Db, eventId: bigint): Promise<
 /**
  * Housekeeping (07 §4.4): uploads after 24 h — abandoned, or finalised
  * (the client holds the hash; a finalised row is not a GC reference,
- * docs/map-storage.md §8.1) — and finished job rows after 7 days.
+ * docs/map-storage.md §8.1) — finished job rows after 7 days, and the
+ * files of MCP calls whose hour is over (docs/system/mcp.md §6.7).
  */
 export async function sweepImportHousekeeping(db: Db, now: Date = new Date()): Promise<{ uploads: number; jobs: number }> {
   const uploads = await db.mapUpload.deleteMany({ where: { createdAt: { lt: new Date(now.getTime() - UPLOAD_TTL_MS) } } });
   const jobs = await db.mapImportJob.deleteMany({ where: { state: { in: ["done", "failed"] }, updatedAt: { lt: new Date(now.getTime() - JOB_TTL_MS) } } });
+  await sweepFiles(db, now);
   return { uploads: uploads.count, jobs: jobs.count };
 }
 

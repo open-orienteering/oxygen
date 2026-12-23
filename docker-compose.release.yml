@@ -66,6 +66,13 @@ services:
       HOST: "0.0.0.0"
       NODE_OPTIONS: "--max-old-space-size=4096"
       AUTH_MODE: "${AUTH_MODE:-off}"
+      # MCP for Claude (docs/guide/mcp.md); off by itself when AUTH_MODE=proxy.
+      MCP_ENABLED: "${MCP_ENABLED:-1}"
+      MCP_LOCAL_PEOPLE: "${MCP_LOCAL_PEOPLE:-0}"
+      MCP_ALLOWED_ORIGINS: "${MCP_ALLOWED_ORIGINS:-}"
+      MCP_RENDER_MAX_DPI: "${MCP_RENDER_MAX_DPI:-300}"
+      MCP_WRITES: "${MCP_WRITES:-on}"
+      MCP_LOG_DAYS: "${MCP_LOG_DAYS:-180}"
       OXYGEN_DEPLOY_REF: "${OXYGEN_DEPLOY_REF:-${OXYGEN_IMAGE:-ghcr.io/open-orienteering/oxygen:stable}}"
     healthcheck:
       test:

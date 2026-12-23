@@ -85,6 +85,25 @@ async function removeStaleDirs(): Promise<void> {
 }
 
 /**
+ * The first page of `pdf` as an uncompressed TIFF, for as long as `use`
+ * runs. `args` say which pixels (`-scale-to-*`, or `-r -x -y -W -H`).
+ * Throws when poppler is missing, fails, is killed or runs past the
+ * timeout.
+ */
+export async function withPopplerTiff<T>(pdf: Uint8Array, args: string[], timeoutMs: number, use: (tiffPath: string) => Promise<T>): Promise<T> {
+  await removeStaleDirs();
+  const dir = await mkdtemp(join(tmpdir(), DIR_PREFIX));
+  try {
+    const input = join(dir, "page.pdf");
+    await writeFile(input, pdf);
+    await run(FLATTEN_RASTERISER.command, ["-tiff", "-tiffcompression", "none", "-singlefile", ...args, input, join(dir, "page")], timeoutMs, dir);
+    return await use(join(dir, "page.tif"));
+  } finally {
+    await rm(dir, { recursive: true, force: true });
+  }
+}
+
+/**
  * One page PDF to a JPEG of exactly `widthPx × heightPx` (the shared
  * composer's `rasterisePage`). Throws when poppler is missing, fails, is
  * killed or runs past the timeout; the composer turns that into the
@@ -97,20 +116,10 @@ export async function rasterisePageWithPoppler(
   quality: PrintQuality,
   timeoutMs = FLATTEN_PAGE_TIMEOUT_MS,
 ): Promise<Uint8Array> {
-  await removeStaleDirs();
-  const dir = await mkdtemp(join(tmpdir(), DIR_PREFIX));
-  try {
-    const input = join(dir, "page.pdf");
-    await writeFile(input, pdf);
-    await run(
-      FLATTEN_RASTERISER.command,
-      ["-tiff", "-tiffcompression", "none", "-singlefile", "-scale-to-x", String(widthPx), "-scale-to-y", String(heightPx), input, join(dir, "page")],
-      timeoutMs,
-      dir,
-    );
+  return withPopplerTiff(pdf, ["-scale-to-x", String(widthPx), "-scale-to-y", String(heightPx)], timeoutMs, async (tiff) => {
     const sharp = (await import("sharp")).default;
     // From the file: on Cloud Run /tmp is memory already, so no second copy in this heap.
-    const raster = sharp(join(dir, "page.tif"), { limitInputPixels: false });
+    const raster = sharp(tiff, { limitInputPixels: false });
     const meta = await raster.metadata();
     let image = raster.removeAlpha();
     // pdftocairo can round a side up by a pixel: crop the overrun so the box is exact.
@@ -124,7 +133,5 @@ export async function rasterisePageWithPoppler(
       throw new Error(`pdftocairo made ${jpeg.info.width}×${jpeg.info.height}, not ${widthPx}×${heightPx}`);
     }
     return new Uint8Array(jpeg.data);
-  } finally {
-    await rm(dir, { recursive: true, force: true });
-  }
+  });
 }

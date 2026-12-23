@@ -61,7 +61,14 @@ function readConfig(
 }
 
 export const liveresultsRouter = router({
-  getConfig: viewProcedure.query(async ({ ctx }) => {
+  getConfig: viewProcedure
+    .meta({
+      mcp: {
+        summary: "How the event's live results are set up, and whether they are on",
+        description: "tavid is the competition's number on the LiveResults server; null until live results have been on or sent once.",
+        risk: "read",
+      },
+    }).query(async ({ ctx }) => {
     const event = await ctx.db.event.findUnique({
       where: { id: ctx.event.id },
       select: { liveresultsTavid: true, liveresultsConfig: true },
@@ -80,7 +87,14 @@ export const liveresultsRouter = router({
    * last recorded — which is what tells the operator whether the intent
    * is actually being carried out.
    */
-  getStatus: viewProcedure.query(async ({ ctx }) => {
+  getStatus: viewProcedure
+    .meta({
+      mcp: {
+        summary: "How the sending of live results goes: the last time, how many times, the last error",
+        description: "running says that they are switched on; lastPush says whether anything is sent.",
+        risk: "read",
+      },
+    }).query(async ({ ctx }) => {
     const event = await ctx.db.event.findUnique({
       where: { id: ctx.event.id },
       select: { liveresultsTavid: true, liveresultsConfig: true },
@@ -111,12 +125,19 @@ export const liveresultsRouter = router({
    * unambiguous toggle that only flips the boolean.
    */
   saveConfig: manageProcedure
+    .meta({
+      mcp: {
+        summary: "Changes how live results are sent: how often, for which country, whether listed publicly",
+        description: "Fields left out keep their value. It switches nothing on or off. A new interval is used at once; isPublic and country reach the LiveResults server the next time live results are switched on.",
+        risk: "write",
+      },
+    })
     .input(
       z.object({
-        intervalSeconds: z.number().int().min(5).max(3600).optional(),
-        country: z.string().max(8).optional(),
-        isPublic: z.boolean().optional(),
-        publicUrl: z.string().optional(),
+        intervalSeconds: z.number().int().min(5).max(3600).describe("Seconds between two sendings").optional(),
+        country: z.string().max(8).describe("Country code, such as SE").optional(),
+        isPublic: z.boolean().describe("Listed on the LiveResults site; else only who has the address finds it").optional(),
+        publicUrl: z.string().describe("The address of the results page that Oxygen shows; it is not sent anywhere").optional(),
       }),
     )
     .mutation(async ({ ctx, input }) => {
@@ -143,7 +164,15 @@ export const liveresultsRouter = router({
       return { ok: true as const };
     }),
 
-  enable: manageProcedure.mutation(async ({ ctx }) => {
+  enable: manageProcedure
+    .meta({
+      mcp: {
+        summary: "Switches live results on: from now on names, times and results go to LiveResults",
+        description: "The first time it also makes the competition there. They go on being sent at the chosen interval until live results are switched off.",
+        risk: "external",
+        preview: { op: "liveresults.getConfig", fields: ["tavid", "isPublic", "country", "intervalSeconds"] },
+      },
+    }).mutation(async ({ ctx }) => {
     const existing = await ctx.db.event.findUnique({
       where: { id: ctx.event.id },
       select: {
@@ -188,7 +217,13 @@ export const liveresultsRouter = router({
     return { ok: true as const, tavid };
   }),
 
-  disable: manageProcedure.mutation(async ({ ctx }) => {
+  disable: manageProcedure
+    .meta({
+      mcp: {
+        summary: "Switches live results off; what was sent stays on LiveResults",
+        risk: "external",
+      },
+    }).mutation(async ({ ctx }) => {
     const existing = await ctx.db.event.findUnique({
       where: { id: ctx.event.id },
       select: { liveresultsTavid: true, liveresultsConfig: true },
@@ -212,7 +247,15 @@ export const liveresultsRouter = router({
    * the same `{ runners, results, splitcontrols }` shape the timer
    * exposes via status.
    */
-  pushNow: manageProcedure.mutation(async ({ ctx }) => {
+  pushNow: manageProcedure
+    .meta({
+      mcp: {
+        summary: "Sends the results to LiveResults once, now",
+        description: "Works with live results switched off too, and then leaves them off. The answer counts what was sent.",
+        risk: "external",
+        preview: { op: "liveresults.getConfig", fields: ["tavid", "isPublic", "country", "intervalSeconds"] },
+      },
+    }).mutation(async ({ ctx }) => {
     const event = await ctx.db.event.findUnique({
       where: { id: ctx.event.id },
       select: { liveresultsTavid: true },

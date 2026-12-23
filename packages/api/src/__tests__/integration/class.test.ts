@@ -81,6 +81,26 @@ describe("class.update", () => {
   });
 });
 
+describe("a class's first start", () => {
+  it("is a time of day going in and coming out, and relative to the zero time in the row", async () => {
+    const zeroTime = ctx.event.zeroTime;
+    const tenPastZero = zeroTime + 6_000;
+    const { id } = await caller.class.create({ name: "First start", firstStart: tenPastZero });
+    const stored = async () => (await ctx.db.class.findFirstOrThrow({ where: { eventId: ctx.eventId, seq: id } })).firstStart;
+    expect((await caller.class.detail({ id })).firstStart).toBe(tenPastZero);
+    expect(await stored()).toBe(6_000);
+
+    await caller.class.update({ id, firstStart: tenPastZero + 600 });
+    expect((await caller.class.detail({ id })).firstStart).toBe(tenPastZero + 600);
+    await caller.class.bulkUpdate({ ids: [id], firstStart: tenPastZero });
+    expect(await stored()).toBe(6_000);
+    await expect(caller.class.update({ id, firstStart: zeroTime })).rejects.toThrow(/ZERO_TIME_COLLISION/);
+
+    await caller.class.update({ id, firstStart: 0 });
+    expect((await caller.class.detail({ id })).firstStart).toBe(0);
+  });
+});
+
 describe("class.bulkUpdate", () => {
   it("applies the same patch to multiple classes", async () => {
     const a = await caller.class.create({ name: "Bulk A" });

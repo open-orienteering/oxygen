@@ -16,6 +16,7 @@ import { VenueLeasePanel } from "../components/VenueLease";
 import { PermissionsPanel } from "../components/PermissionsPanel";
 import { useCapabilities } from "../context/CapabilitiesContext";
 import { OverprintSettings } from "../components/OverprintSettings";
+import { RestorePoints } from "../components/RestorePoints";
 import { downloadSameOriginFile } from "../lib/download-api";
 import { SyncCounts } from "../components/EventorSyncCounts";
 
@@ -153,6 +154,9 @@ export function EventPage() {
       <DatabaseBackup nameId={d.competition.nameId} />
         </>
       )}
+
+      {/* The event's courses and maps as they were */}
+      <RestorePoints canRestore={canManage} />
     </div>
   );
 }

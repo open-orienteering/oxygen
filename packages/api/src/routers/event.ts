@@ -3,7 +3,7 @@ import { markVenueSettingsChanged } from "../sync/shipper.js";
 import { TRPCError } from "@trpc/server";
 import { router, publicProcedure, authedProcedure, adminProcedure, viewProcedure, manageProcedure, manageRaceProcedure, kioskOrViewProcedure } from "../trpc.js";
 import { prisma, sanitizeNameId, getZeroTime, isReservedEventSlug } from "../db.js";
-import { kioskKeyMatches, capabilitiesForEventRow, assertNotNodeForward } from "../trpc.js";
+import { kioskKeyMatches, capabilitiesForEventRow, assertNotNodeForward, type Context } from "../trpc.js";
 import {
   grantSystemGroup,
   resolveEventCapabilities,
@@ -45,11 +45,18 @@ import { stopSimulationFor } from "./testLab.js";
 import { lockEventLeaseAndSync } from "../event-locks.js";
 import { getActiveLease, mayWriteEventData, writeRefusalError } from "../sync/lease.js";
 import type { Prisma } from "../generated/prisma/client.js";
+import type { OxygenMeta } from "../mcp/meta.js";
+
+/** Not offered to MCP clients (docs/system/mcp.md §1.4). */
+const WEB_POLL: OxygenMeta = {
+  mcp: { hidden: "Change poll for open web tabs; MCP reads carry version tokens instead." },
+};
+const KIOSK_KEY: OxygenMeta = { mcp: { hidden: "Answers with the kiosk key, which opens the event without sign-in." } };
 
 /** `events.zero_time` default (09:00). */
 const DEFAULT_ZERO_TIME = 324000;
 
-const timeZoneSchema = z.string().min(1).refine(isValidTimeZone, { message: "Unknown time zone" });
+const timeZoneSchema = z.string().min(1).refine(isValidTimeZone, { message: "Unknown time zone" }).describe("IANA name, such as Europe/Stockholm");
 
 /** A calendar date, YYYY-MM-DD, that exists (2026-02-31 is refused). */
 export const eventDateSchema = z
@@ -90,8 +97,8 @@ const databaseSizeBytes = ttlMemo(60_000, async () => {
 }).get;
 
 const eventKindFields = {
-  kind: z.enum(EVENT_KINDS).default("competition"),
-  kindCustom: z.string().trim().max(80).default(""),
+  kind: z.enum(EVENT_KINDS).default("competition").describe("other needs a word of its own in kindCustom"),
+  kindCustom: z.string().trim().max(80).default("").describe("The word for it, with kind other"),
 };
 
 function validateEventKind(
@@ -120,7 +127,16 @@ function validateEventKind(
  */
 export const eventRouter = router({
   /** List all events from the registry. */
-  list: authedProcedure.query(async ({ ctx }): Promise<EventInfo[]> => {
+  list: authedProcedure
+    .meta({
+      mcp: {
+        summary: "Lists the events: name, nameId, date and whether it is a test event",
+        description: "Newest first. nameId is what every other operation takes as `event`. oxygen_events answers with the same list without the owners.",
+        risk: "read",
+        data: "personal",
+      },
+    })
+    .query(async ({ ctx }): Promise<EventInfo[]> => {
     const rows = await prisma().event.findMany({
       where: { removed: false },
       orderBy: { date: "desc" },
@@ -250,6 +266,7 @@ export const eventRouter = router({
    * can confirm before setting `x-event-id` on subsequent requests.
    */
   select: publicProcedure
+    .meta({ mcp: { hidden: "The web client's event picker check; an MCP call names its event itself." } })
     .input(z.object({ nameId: z.string().min(1) }))
     .mutation(async ({ ctx, input }) => {
       const event = await prisma().event.findUnique({
@@ -290,19 +307,26 @@ export const eventRouter = router({
 
   /** Create a new empty event. */
   create: authedProcedure
+    .meta({
+      mcp: {
+        summary: "Makes a new, empty event",
+        description: "The answer has its nameId, which later calls name as their event. An event that is in Eventor is better made with eventor.importEvent. Whoever makes it becomes its Event admin.",
+        risk: "write",
+      },
+    })
     .input(
       z.object({
-        name: z.string().min(1),
-        date: z.string().min(1),
-        nameId: z.string().optional(),
+        name: z.string().min(1).describe("Its name"),
+        date: z.string().min(1).describe("Its date, YYYY-MM-DD"),
+        nameId: z.string().describe("The name in addresses; made of the name when left out. The answer says what it became").optional(),
         /**
          * Planned first start (absolute deciseconds). ZeroTime is set one
          * hour before it, rounded down to the hour (RES-04). Absent: 09:00.
          */
-        firstStart: z.number().int().min(0).max(DAY_DS - 1).optional(),
+        firstStart: z.number().int().min(0).max(DAY_DS - 1).describe("The first start as planned, tenths of a second since midnight: 10:00 is 360000. The zero time is set at least an hour before it").optional(),
         timeZone: timeZoneSchema.optional(),
         /** A throwaway event the Test Lab may fill with synthetic data (API-06). */
-        isTestEvent: z.boolean().optional().default(false),
+        isTestEvent: z.boolean().optional().default(false).describe("An event to try things in, whose courses are open at once"),
         ...eventKindFields,
       }).superRefine(validateEventKind),
     )
@@ -365,7 +389,15 @@ export const eventRouter = router({
     }),
 
   /** Date, ZeroTime and time zone, for the event settings card. */
-  getTimeSettings: viewProcedure.query(async ({ ctx }) => {
+  getTimeSettings: viewProcedure
+    .meta({
+      mcp: {
+        summary: "The event's date, zero time and time zone, and whether they can still be moved",
+        description: "zeroTime is tenths of a second since midnight.",
+        risk: "read",
+      },
+    })
+    .query(async ({ ctx }) => {
     const row = await ctx.db.event.findUniqueOrThrow({
       where: { id: ctx.event.id },
       select: { zeroTime: true, timeZone: true, date: true },
@@ -401,12 +433,22 @@ export const eventRouter = router({
    * would land exactly on the new ZeroTime.
    */
   setTimeSettings: manageProcedure
+    .meta({
+      race: true,
+      mcp: {
+        summary: "Sets the event's date, time zone and zero time",
+        description:
+          "Start with event.getTimeSettings and send what is to stay as it is. Moving the zero time leaves every start at the same time of day. It is refused once there are finishes, punches or read-out cards. Confirmed, because the courses are open to everyone from the day after the date: an earlier date can show them before the race, and takes the right to see them.",
+        risk: "destructive",
+        preview: { op: "event.getTimeSettings" },
+      },
+    })
     .input(
       z.object({
-        zeroTime: z.number().int().min(0).max(DAY_DS - 1),
+        zeroTime: z.number().int().min(0).max(DAY_DS - 1).describe("Tenths of a second since midnight; an hour before the first start or earlier"),
         timeZone: timeZoneSchema,
         /** The event date, YYYY-MM-DD. Absent: unchanged. */
-        date: eventDateSchema.optional(),
+        date: eventDateSchema.describe("YYYY-MM-DD; stays when left out").optional(),
       }),
     )
     .mutation(async ({ ctx, input }) => {
@@ -527,6 +569,13 @@ export const eventRouter = router({
     }),
 
   updateType: manageProcedure
+    .meta({
+      mcp: {
+        summary: "Sets what kind of event it is: training, local, championship and so on",
+        description: "It is a label; nothing else depends on it.",
+        risk: "write",
+      },
+    })
     .input(z.object(eventKindFields).superRefine(validateEventKind))
     .mutation(async ({ ctx, input }) => {
       const event = await ctx.db.event.update({
@@ -547,7 +596,14 @@ export const eventRouter = router({
    * Turning it off is always allowed and halts a running simulation.
    */
   setTestEvent: manageProcedure
-    .input(z.object({ enabled: z.boolean() }))
+    .meta({
+      mcp: {
+        summary: "Marks the event as a test event, which synthetic data may be put in, or takes the mark off",
+        description: "Only an empty event that is not linked to Eventor can be marked. The courses of a test event are open to instance admins at once.",
+        risk: "write",
+      },
+    })
+    .input(z.object({ enabled: z.boolean().describe("Whether it is a test event") }))
     .mutation(async ({ ctx, input }) => {
       const eventId = ctx.event.id;
       // A test event releases its courses at once: turning the mark on must
@@ -597,32 +653,64 @@ export const eventRouter = router({
       return { isTestEvent: true };
     }),
 
+  /** What deleting an event is asked about first. */
+  deletePreview: authedProcedure
+    .meta({ mcp: { summary: "What an event holds, before it is deleted: its runners, courses and results", risk: "read" } })
+    .input(z.object({ nameId: z.string().min(1).describe("The event") }))
+    .query(async ({ ctx, input }) => {
+      const event = await deletableEvent(ctx, input.nameId);
+      const db = prisma();
+      const live = { where: { eventId: event.id, removed: false } };
+      const [classes, runners, finished, courses, controls, readouts, lease] = await Promise.all([
+        db.class.count(live),
+        db.runner.count(live),
+        db.runner.count({ where: { ...live.where, finishTime: { gt: 0 } } }),
+        db.course.count(live),
+        db.control.count(live),
+        db.cardReadout.count({ where: { eventId: event.id } }),
+        getActiveLease(db, event.id),
+      ]);
+      return {
+        nameId: event.nameId,
+        name: event.name,
+        date: eventDateString(event.date),
+        classes,
+        runners,
+        finished,
+        courses,
+        controls,
+        readouts,
+        checkedOut: lease !== null,
+      };
+    }),
+
+  /** The soft-deleted events: what `purgeDeleted` erases. */
+  deleted: adminProcedure
+    .meta({ mcp: { summary: "Lists the deleted events, whose data is still there until it is erased", risk: "admin" } })
+    .query(async () => {
+      const rows = await prisma().event.findMany({
+        where: { removed: true },
+        select: { nameId: true, name: true, date: true, _count: { select: { runners: true, courses: true } } },
+        orderBy: [{ date: "desc" }, { id: "desc" }],
+      });
+      return rows.map((e) => ({ nameId: e.nameId, name: e.name, date: eventDateString(e.date), runners: e._count.runners, courses: e._count.courses }));
+    }),
+
   /** Soft-delete an event. */
   delete: authedProcedure
-    .input(z.object({ nameId: z.string().min(1) }))
+    .meta({
+      mcp: {
+        summary: "Deletes an event: it goes out of every list",
+        description: "Its data stays until event.purgeDeleted, but nothing in Oxygen brings the event back.",
+        risk: "destructive",
+        preview: { op: "event.deletePreview" },
+        eventField: "nameId",
+      },
+    })
+    .input(z.object({ nameId: z.string().min(1).describe("The event") }))
     .mutation(async ({ ctx, input }) => {
       assertNotNodeForward(ctx);
-      const event = await prisma().event.findUnique({
-        where: { nameId: input.nameId },
-      });
-      if (!event || event.removed) {
-        throw new TRPCError({
-          code: "NOT_FOUND",
-          message: `Event "${input.nameId}" not found`,
-        });
-      }
-      if (ctx.authEnabled) {
-        if (!ctx.user) {
-          throw new TRPCError({ code: "UNAUTHORIZED", message: "Not authenticated" });
-        }
-        const caps = await capabilitiesForEventRow(ctx, event);
-        if (!caps.has("event.manage")) {
-          throw new TRPCError({
-            code: "FORBIDDEN",
-            message: "Missing capability event.manage",
-          });
-        }
-      }
+      const event = await deletableEvent(ctx, input.nameId);
       await prisma().event.update({
         where: { id: event.id },
         data: { removed: true },
@@ -631,7 +719,15 @@ export const eventRouter = router({
     }),
 
   /** Hard-delete every soft-deleted event (and its cascading children). */
-  purgeDeleted: adminProcedure.mutation(async () => {
+  purgeDeleted: adminProcedure
+    .meta({
+      mcp: {
+        summary: "Erases every deleted event for good, with all that belongs to it",
+        description: "All that event.deleted lists, not one of them. Only a backup brings anything back.",
+        risk: "admin",
+        preview: { op: "event.deleted" },
+      },
+    }).mutation(async () => {
     const result = await prisma().$transaction(async (tx) => {
       const doomed = await tx.event.findMany({
         where: { removed: true },
@@ -667,10 +763,20 @@ export const eventRouter = router({
   }),
 
   /** Return the currently selected event's slug. */
-  current: viewProcedure.query(({ ctx }) => ({ nameId: ctx.event.nameId })),
+  current: viewProcedure
+    .meta({ mcp: { hidden: "Echoes the selected event back to the web client; an MCP call names its event itself." } })
+    .query(({ ctx }) => ({ nameId: ctx.event.nameId })),
 
   /** Full dashboard. */
-  dashboard: kioskOrViewProcedure.query(
+  dashboard: kioskOrViewProcedure
+    .meta({
+      mcp: {
+        summary: "The event at a glance: classes, courses, counts per status, organiser",
+        description: "Whether the event has a map, classes, courses, runners and results yet is in contentSignals.",
+        risk: "read",
+      },
+    })
+    .query(
     async ({ ctx }): Promise<EventDashboard> => {
       const event = await ctx.db.event.findUnique({
         where: { id: ctx.event.id },
@@ -869,11 +975,19 @@ export const eventRouter = router({
 
   /** Runners list, optionally filtered. */
   runners: viewProcedure
+    .meta({
+      mcp: {
+        summary: "Lists the runners with club, class, card number, start and finish time and status",
+        description: "Times are tenths of a second since midnight, 0 when there is none. id is the runner's number in the event.",
+        risk: "read",
+        data: "personal",
+      },
+    })
     .input(
       z
         .object({
-          classId: z.string().uuid().optional(),
-          search: z.string().optional(),
+          classId: z.string().uuid().describe("The class's internal UUID; to filter on its number, read the list and filter there").optional(),
+          search: z.string().describe("Part of the runner's name").optional(),
         })
         .optional(),
     )
@@ -914,7 +1028,9 @@ export const eventRouter = router({
    * runner). Eventor-linked clubs are deduped by `eventor_club_id`; clubless
    * free-text names by lowercased `club_name`.
    */
-  clubs: viewProcedure.query(async ({ ctx }): Promise<ClubInfo[]> => {
+  clubs: viewProcedure
+    .meta({ mcp: { summary: "Lists the clubs that have runners in the event", risk: "read" } })
+    .query(async ({ ctx }): Promise<ClubInfo[]> => {
     const runners = await ctx.db.runner.findMany({
       where: {
         eventId: ctx.event.id,
@@ -950,7 +1066,9 @@ export const eventRouter = router({
    * Change watermarks per table. Replaces `competition.counterState`
    * (which polled `oCounter`). Clients diff these to know what to invalidate.
    */
-  changeWatermarks: viewProcedure.query(async ({ ctx }) => {
+  changeWatermarks: viewProcedure
+    .meta(WEB_POLL)
+    .query(async ({ ctx }) => {
     const eventId = ctx.event.id;
     // Append-only tables (card_readouts, punches, event_log) use their
     // own timestamp columns; entity tables use updated_at.
@@ -985,14 +1103,24 @@ export const eventRouter = router({
    * watermarks back onto the table keys the existing hook diffs against
    * (oRunner, oClass, …) so we don't have to update the hook for the
    * cutover release.
+   *
+   * The layout's tables (docs/course-layer.md §7) delete rows for good, which
+   * a maximum does not see, and a long transaction commits rows older than the
+   * newest: their marks hash the count and the sum of `updated_at`. Opaque;
+   * '' for no map correction. `restored` is when the event last went back to a
+   * restore point (docs/system/restore-points.md §6).
    */
-  counterState: viewProcedure.query(async ({ ctx }) => {
+  counterState: viewProcedure
+    .meta(WEB_POLL)
+    .query(async ({ ctx }) => {
     const eventId = ctx.event.id;
     // Every open tab polls this every 5 s. One statement with scalar
     // subselects instead of nine sequential round trips: on Cloud SQL
     // the round trip, not the scan, is what the poll was paying for.
     const ms = (column: string, table: string, extra = "") =>
       `(SELECT EXTRACT(EPOCH FROM MAX(${column})) * 1000 FROM oxygen.${table} WHERE event_id = $1${extra})`;
+    const mark = (table: string, where = "event_id = $1") =>
+      `(SELECT md5(COUNT(*)::text || ':' || COALESCE(SUM(EXTRACT(EPOCH FROM updated_at)), 0)::text) FROM oxygen.${table} WHERE ${where})`;
     const rows = await ctx.db.$queryRawUnsafe<
       Array<Record<string, number | string | null>>
     >(
@@ -1005,11 +1133,19 @@ export const eventRouter = router({
          ${ms("updated_at", "teams")}    AS "oTeam",
          ${ms("imported_at", "punches")} AS "oPunch",
          (SELECT EXTRACT(EPOCH FROM MAX(updated_at)) * 1000 FROM oxygen.events WHERE id = $1) AS "oEvent",
-         ${ms("updated_at", "runners", " AND removed = false")} AS "oClub"`,
+         ${ms("updated_at", "runners", " AND removed = false")} AS "oClub",
+         ${mark("course_objects")} AS "courseObjects",
+         ${mark("course_maps")}    AS "courseMaps",
+         ${mark("page_objects")}   AS "pageObjects",
+         ${mark("graphics", "event_id = $1 OR event_id IS NULL")} AS "graphics",
+         (SELECT md5(document_hash || ':' || version::text || ':' || enabled::text) FROM oxygen.map_patches WHERE event_id = $1) AS "mapPatch",
+         (SELECT md5(COUNT(*)::text || ':' || MAX(created_at)::text) FROM oxygen.restore_points WHERE event_id = $1) AS "restorePoints",
+         ${ms("restored_at", "restore_points")} AS "restored"`,
       eventId,
     );
     const row = rows[0] ?? {};
-    const out: Record<string, number> = {};
+    const out: Record<string, number | string> = {};
+    for (const key of ["courseObjects", "courseMaps", "pageObjects", "graphics", "mapPatch", "restorePoints"]) out[key] = String(row[key] ?? "");
     for (const key of [
       "oRunner",
       "oClass",
@@ -1020,6 +1156,7 @@ export const eventRouter = router({
       "oPunch",
       "oEvent",
       "oClub",
+      "restored",
     ]) {
       out[key] = Math.floor(Number(row[key]) || 0);
     }
@@ -1031,10 +1168,17 @@ export const eventRouter = router({
    * event, plus event metadata. Used by the kiosk start-screen view.
    */
   startScreen: kioskOrViewProcedure
+    .meta({
+      mcp: {
+        summary: "The runners with their start times, as the start screen shows them",
+        risk: "read",
+        data: "personal",
+      },
+    })
     .input(
       z.object({
-        classId: z.number().int().optional(),
-        windowSeconds: z.number().int().optional().default(1800),
+        classId: z.number().int().describe("Only this class, by its number").optional(),
+        windowSeconds: z.number().int().optional().default(1800).describe("The start screen sends its time window here; the answer does not depend on it"),
       }).optional(),
     )
     .query(async ({ ctx, input }) => {
@@ -1089,7 +1233,9 @@ export const eventRouter = router({
    * monotonically increasing values pulled straight from
    * `pg_stat_database` and `pg_stat_activity`.
    */
-  dbStatus: authedProcedure.query(async () => {
+  dbStatus: authedProcedure
+    .meta({ mcp: { hidden: "Database load figures for the web's load indicator, not event data." } })
+    .query(async () => {
     try {
       // Polled every 3 s by every tab showing the load indicator, so the
       // stats and the active-backend count come back in one round trip.
@@ -1164,7 +1310,15 @@ export const eventRouter = router({
 
   // ─── Registration config ────────────────────────────────
 
-  getRegistrationConfig: viewProcedure.query(async ({ ctx }) => {
+  getRegistrationConfig: viewProcedure
+    .meta({
+      mcp: {
+        summary: "On-site registration: payment methods, Swish, receipt texts and the organiser's contact details",
+        risk: "read",
+        data: "personal",
+      },
+    })
+    .query(async ({ ctx }) => {
     const event = await ctx.db.event.findUnique({ where: { id: ctx.event.id } });
     if (!event) {
       throw new TRPCError({ code: "NOT_FOUND", message: "Event not found" });
@@ -1214,18 +1368,27 @@ export const eventRouter = router({
   }),
 
   setRegistrationConfig: manageRaceProcedure
+    .meta({
+      mcp: {
+        summary: "Changes on-site registration: payment methods, the Swish number, receipts, the organiser",
+        description: "Confirmed, because people pay to the number that stands here. Fields left out keep their value; event.getRegistrationConfig has them.",
+        risk: "destructive",
+        data: "personal",
+        preview: { op: "event.getRegistrationConfig" },
+      },
+    })
     .input(
       z.object({
-        paymentMethods: z.array(z.string()).optional(),
-        swishNumber: z.string().optional(),
-        swishPayeeName: z.string().optional(),
-        printRegistrationReceipt: z.boolean().optional(),
-        registrationReceiptMessage: z.string().optional(),
-        finishReceiptMessage: z.string().optional(),
-        organizerEventorId: z.number().optional(),
-        orgNumber: z.string().optional(),
-        vatExempt: z.boolean().optional(),
-        receiptFriskvardNote: z.boolean().optional(),
+        paymentMethods: z.array(z.string().describe("billed, on-site, card, cash or swish")).describe("How entries on the day are paid").optional(),
+        swishNumber: z.string().describe("Who gets the Swish payments").optional(),
+        swishPayeeName: z.string().describe("The name shown beside the number").optional(),
+        printRegistrationReceipt: z.boolean().describe("Print a receipt when somebody enters").optional(),
+        registrationReceiptMessage: z.string().describe("Text on that receipt").optional(),
+        finishReceiptMessage: z.string().describe("Text on the receipt after the finish").optional(),
+        organizerEventorId: z.number().describe("The organising club, by its Eventor id").optional(),
+        orgNumber: z.string().describe("The organiser's registration number, for receipts").optional(),
+        vatExempt: z.boolean().describe("The receipt says that no VAT is charged").optional(),
+        receiptFriskvardNote: z.boolean().describe("The receipt has the note that a wellness allowance needs").optional(),
       }),
     )
     .mutation(async ({ ctx, input }) => {
@@ -1256,7 +1419,7 @@ export const eventRouter = router({
 
   // ─── Google Sheets backup ───────────────────────────────
 
-  getGoogleSheetsConfig: manageProcedure.query(async ({ ctx }) => {
+  getGoogleSheetsConfig: manageProcedure.meta({ mcp: { hidden: "Returns the Sheets webhook URL, which is a write credential." } }).query(async ({ ctx }) => {
     const event = await ctx.db.event.findUnique({
       where: { id: ctx.event.id },
       select: { googleSheetsWebhookUrl: true },
@@ -1265,6 +1428,7 @@ export const eventRouter = router({
   }),
 
   setGoogleSheetsConfig: manageRaceProcedure
+    .meta({ mcp: { hidden: "Takes the address of the Sheets webhook, which is a write credential." } })
     .input(z.object({ webhookUrl: z.string() }))
     .mutation(async ({ ctx, input }) => {
       await ctx.db.event.update({
@@ -1279,6 +1443,7 @@ export const eventRouter = router({
     }),
 
   testGoogleSheetsWebhook: manageProcedure
+    .meta({ mcp: { hidden: "Takes the address of the Sheets webhook, which is a write credential." } })
     .input(z.object({ webhookUrl: z.string().url() }))
     .mutation(async ({ input }) => {
       return testGoogleSheetPush(input.webhookUrl);
@@ -1286,7 +1451,15 @@ export const eventRouter = router({
 
   // ─── Rental card fee ────────────────────────────────────
 
-  getCardFee: viewProcedure.query(async ({ ctx }) => {
+  getCardFee: viewProcedure
+    .meta({
+      mcp: {
+        summary: "The fee for a rented SI card, as the registration settings show it",
+        description: "A whole amount in the event's currency (25 is 25 kr), not hundredths.",
+        risk: "read",
+      },
+    })
+    .query(async ({ ctx }) => {
     const event = await ctx.db.event.findUnique({
       where: { id: ctx.event.id },
       select: { cardFeeCents: true },
@@ -1295,7 +1468,14 @@ export const eventRouter = router({
   }),
 
   setCardFee: manageRaceProcedure
-    .input(z.object({ cardFee: z.number().int().min(0) }))
+    .meta({
+      mcp: {
+        summary: "Sets the fee for a rented SI card",
+        description: "A whole amount in the event's currency (25 is 25 kr), not hundredths.",
+        risk: "write",
+      },
+    })
+    .input(z.object({ cardFee: z.number().int().min(0).describe("The fee; 0 for none") }))
     .mutation(async ({ ctx, input }) => {
       await ctx.db.event.update({
         where: { id: ctx.event.id },
@@ -1304,7 +1484,7 @@ export const eventRouter = router({
       return { ok: true };
     }),
 
-  getKioskKey: manageProcedure.query(async ({ ctx }) => {
+  getKioskKey: manageProcedure.meta(KIOSK_KEY).query(async ({ ctx }) => {
     assertCourseAccess(ctx.capabilities, "The kiosk key opens the courses");
     const row = await ctx.db.event.findUnique({
       where: { id: ctx.event.id },
@@ -1313,7 +1493,7 @@ export const eventRouter = router({
     return { kioskKey: row?.kioskKey ?? null };
   }),
 
-  regenerateKioskKey: manageRaceProcedure.mutation(async ({ ctx }) => {
+  regenerateKioskKey: manageRaceProcedure.meta(KIOSK_KEY).mutation(async ({ ctx }) => {
     assertCourseAccess(ctx.capabilities, "The kiosk key opens the courses");
     const kioskKey = randomBytes(24).toString("base64url");
     await ctx.db.event.update({
@@ -1325,6 +1505,32 @@ export const eventRouter = router({
 });
 
 // ─── Helpers ──────────────────────────────────────────────
+
+/** An event by its nameId, for a caller who may delete it. */
+async function deletableEvent(ctx: Context, nameId: string) {
+  const event = await prisma().event.findUnique({
+    where: { nameId },
+  });
+  if (!event || event.removed) {
+    throw new TRPCError({
+      code: "NOT_FOUND",
+      message: `Event "${nameId}" not found`,
+    });
+  }
+  if (ctx.authEnabled) {
+    if (!ctx.user) {
+      throw new TRPCError({ code: "UNAUTHORIZED", message: "Not authenticated" });
+    }
+    const caps = await capabilitiesForEventRow(ctx, event);
+    if (!caps.has("event.manage")) {
+      throw new TRPCError({
+        code: "FORBIDDEN",
+        message: "Missing capability event.manage",
+      });
+    }
+  }
+  return event;
+}
 
 /** Refuse unless the caller holds `courses.view` (the course embargo, docs/system/authentication.md "Course release"). */
 function assertCourseAccess(caps: ReadonlySet<string> | undefined, why: string): void {

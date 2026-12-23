@@ -1,0 +1,1912 @@
+{
+  "version": 1,
+  "operations": {
+    "cardReadout.acceptVariant": {
+      "type": "mutation",
+      "risk": "write",
+      "data": "personal",
+      "summary": "Accepts that a runner ran another variant of the course, and saves the result with it",
+      "input": "d484c88c564b6fa8"
+    },
+    "cardReadout.addPunch": {
+      "type": "mutation",
+      "risk": "write",
+      "data": "personal",
+      "summary": "Adds a punch by hand to an SI card, such as one a unit did not write",
+      "input": "b184d25a6eaffea6"
+    },
+    "cardReadout.applyResult": {
+      "type": "mutation",
+      "risk": "write",
+      "data": "personal",
+      "summary": "Saves a read-out's result on the runner: start, finish and status",
+      "input": "ab77a728437702b8"
+    },
+    "cardReadout.cardDetail": {
+      "type": "query",
+      "risk": "read",
+      "data": "personal",
+      "summary": "One SI card: its punches with check, start and finish, its battery, owner and runner",
+      "input": "bb4abfa7156a601a"
+    },
+    "cardReadout.cardList": {
+      "type": "query",
+      "risk": "read",
+      "data": "personal",
+      "summary": "Lists the SI cards read in the event, with runner, battery and number of punches",
+      "input": null
+    },
+    "cardReadout.getById": {
+      "type": "query",
+      "risk": "read",
+      "data": "personal",
+      "summary": "One stored card read-out with its punches as they were read",
+      "input": "ac5e6f8a2c8b936f"
+    },
+    "cardReadout.importReadoutBackups": {
+      "type": "mutation",
+      "risk": "write",
+      "data": "personal",
+      "summary": "Takes in the read-outs a reader kept in its memory, for review",
+      "input": "9a54bad99d88bcad"
+    },
+    "cardReadout.linkCardToRunner": {
+      "type": "mutation",
+      "risk": "write",
+      "data": "personal",
+      "summary": "Gives an SI card to a runner, or takes it from the runner who has it",
+      "input": "d83db2a19ef0e355"
+    },
+    "cardReadout.listReadoutBackups": {
+      "type": "query",
+      "risk": "read",
+      "data": "personal",
+      "summary": "Lists the read-outs taken in from readers' memories, with runner and what became of them",
+      "input": null
+    },
+    "cardReadout.pushReadoutBackup": {
+      "type": "mutation",
+      "risk": "write",
+      "data": "personal",
+      "summary": "Takes over a read-out from a reader's memory, with the time it was read then",
+      "input": "4fefd0c3b641bec2"
+    },
+    "cardReadout.readout": {
+      "type": "query",
+      "risk": "read",
+      "data": "personal",
+      "summary": "Checks an SI card's punches against its runner's course: splits, missing controls, time",
+      "input": "bb4abfa7156a601a"
+    },
+    "cardReadout.readoutByRunner": {
+      "type": "query",
+      "risk": "read",
+      "data": "personal",
+      "summary": "Checks a runner's punches against their course: splits, missing controls, time",
+      "input": "3b8e396c8b2be994"
+    },
+    "cardReadout.readoutHistory": {
+      "type": "query",
+      "risk": "read",
+      "data": "personal",
+      "summary": "Every read-out of one SI card, newest first, at most 100",
+      "input": "bb4abfa7156a601a"
+    },
+    "cardReadout.recent": {
+      "type": "query",
+      "risk": "read",
+      "data": "personal",
+      "summary": "Lists the latest card read-outs: card, reader and time, newest first",
+      "input": "7fe91653180c1f1d"
+    },
+    "cardReadout.removePunch": {
+      "type": "mutation",
+      "risk": "write",
+      "data": "personal",
+      "summary": "Removes a punch that was added by hand or came from a radio control",
+      "input": "c4ffeed4786ae709"
+    },
+    "cardReadout.storeReadout": {
+      "type": "mutation",
+      "risk": "write",
+      "data": "personal",
+      "summary": "Stores a card read-out: the punches, start and finish of one SI card",
+      "input": "3e26a96b25bfdb97"
+    },
+    "cardReadout.updatePunchTime": {
+      "type": "mutation",
+      "risk": "write",
+      "data": "personal",
+      "summary": "Changes the time of a punch that was added by hand or came from a radio control",
+      "input": "e4c6c786eb8da638"
+    },
+    "class.bulkUpdate": {
+      "type": "mutation",
+      "risk": "write",
+      "summary": "Gives several classes the same course, fee, maximum time or settings",
+      "input": "98325201ba24b22b"
+    },
+    "class.create": {
+      "type": "mutation",
+      "risk": "write",
+      "summary": "Creates a class, with the course it runs, ages, fee and settings",
+      "input": "5db0a497170cb141"
+    },
+    "class.createFromPresets": {
+      "type": "mutation",
+      "risk": "write",
+      "summary": "Creates classes from the club's class presets, skipping names the event has",
+      "input": "a432fe1a9999dd84"
+    },
+    "class.delete": {
+      "type": "mutation",
+      "risk": "destructive",
+      "summary": "Deletes a class; its runners stay in the event, still in the deleted class",
+      "input": "88c1a886d0fb8f3b"
+    },
+    "class.deletePreview": {
+      "type": "query",
+      "risk": "read",
+      "summary": "Shows what deleting a class would leave behind: its course and how many runners",
+      "input": "88c1a886d0fb8f3b"
+    },
+    "class.detail": {
+      "type": "query",
+      "risk": "read",
+      "data": "personal",
+      "summary": "One class in full, with its runners and the variants of its course",
+      "input": "88c1a886d0fb8f3b"
+    },
+    "class.distributeVariants": {
+      "type": "mutation",
+      "risk": "write",
+      "summary": "Deals the variants of a class's course over its runners, evenly",
+      "input": "e8067e3d7daa5f8d"
+    },
+    "class.getById": {
+      "hidden": "Same answer as class.detail, kept for older web bundles."
+    },
+    "class.list": {
+      "type": "query",
+      "risk": "read",
+      "summary": "Lists the classes with their course, number of runners, ages, fee and settings",
+      "input": "00bc7d006b622649"
+    },
+    "class.reorder": {
+      "type": "mutation",
+      "risk": "write",
+      "summary": "Puts the classes in a new order, the one lists and results have",
+      "input": "0be62cb8da2e2a76"
+    },
+    "class.update": {
+      "type": "mutation",
+      "risk": "write",
+      "summary": "Changes a class: its name, course, ages, fee, maximum time or settings",
+      "input": "c8e3bc1cd7db952d"
+    },
+    "classPreset.create": {
+      "type": "mutation",
+      "risk": "destructive",
+      "summary": "Adds a class preset for all of the club's events",
+      "input": "b710e2d2abbbcdf5"
+    },
+    "classPreset.delete": {
+      "type": "mutation",
+      "risk": "destructive",
+      "summary": "Deletes one of the club's class presets, for all events",
+      "input": "6f540fea04d50eb4"
+    },
+    "classPreset.list": {
+      "type": "query",
+      "risk": "read",
+      "summary": "Lists the club's class presets, from which an event's classes are made",
+      "input": null
+    },
+    "classPreset.update": {
+      "type": "mutation",
+      "risk": "destructive",
+      "summary": "Changes one of the club's class presets, for all events",
+      "input": "bdd71f9a008de969"
+    },
+    "club.create": {
+      "hidden": "Dead stub that always refuses; clubs come from Eventor."
+    },
+    "club.delete": {
+      "hidden": "Dead stub that always refuses; clubs come from Eventor."
+    },
+    "club.detail": {
+      "hidden": "The answer of club.getById for a club with an Eventor id."
+    },
+    "club.getById": {
+      "type": "query",
+      "risk": "read",
+      "data": "personal",
+      "summary": "One club with its runners in the event, their classes and SI cards",
+      "input": "512b7aaa576b4402"
+    },
+    "club.list": {
+      "type": "query",
+      "risk": "read",
+      "summary": "Lists the clubs that have runners in the event, with how many",
+      "input": "386380b010f65e22"
+    },
+    "club.logoMap": {
+      "hidden": "Tells the web client which club logos it can load."
+    },
+    "club.searchDirectory": {
+      "type": "query",
+      "risk": "read",
+      "summary": "Finds clubs by name in the directory from Eventor, with their Eventor ids",
+      "input": "1f4b69711977ed65"
+    },
+    "club.update": {
+      "hidden": "Dead stub that always refuses; clubs come from Eventor."
+    },
+    "clubMap.addFromSource": {
+      "type": "mutation",
+      "risk": "destructive",
+      "summary": "Adds an uploaded map file to the club's library, for every event to use",
+      "input": "e6862afc7de20dcd"
+    },
+    "clubMap.download": {
+      "hidden": "Returns a map file; vector map data never leaves through MCP."
+    },
+    "clubMap.list": {
+      "type": "query",
+      "risk": "read",
+      "data": "personal",
+      "summary": "Lists the maps of the club's library, with file, scale, versions and who uploaded them",
+      "input": null
+    },
+    "clubMap.remove": {
+      "type": "mutation",
+      "risk": "destructive",
+      "summary": "Deletes a map from the club's library with all its versions",
+      "input": "c429293d8682d4fb"
+    },
+    "clubMap.removeVersion": {
+      "type": "mutation",
+      "risk": "destructive",
+      "summary": "Deletes the latest version of a club map, when it was made of an event's corrections",
+      "input": "0db030a01f18fdb6"
+    },
+    "clubMap.rename": {
+      "type": "mutation",
+      "risk": "destructive",
+      "summary": "Renames a map of the club's library",
+      "input": "b8b3c5b7efea349d"
+    },
+    "clubMap.setContourInterval": {
+      "type": "mutation",
+      "risk": "destructive",
+      "summary": "Confirms the contour interval of a map of the club's library, or clears it again",
+      "input": "d6a7d4b36162d519"
+    },
+    "clubMap.setRotation": {
+      "type": "mutation",
+      "risk": "destructive",
+      "summary": "Turns a map of the club's library against north, for a file whose own georeference is wrong",
+      "input": "142f19bbf5b3a16b"
+    },
+    "clubMap.usage": {
+      "type": "query",
+      "risk": "read",
+      "summary": "The maps of the club's library by name, with their latest version and how many events use them",
+      "input": "47ba02273d080a20"
+    },
+    "clubTemplate.create": {
+      "type": "mutation",
+      "risk": "destructive",
+      "summary": "Adds a page template for printed maps to the club's library",
+      "input": "b33e6afa7a606f5f"
+    },
+    "clubTemplate.duplicate": {
+      "type": "mutation",
+      "risk": "destructive",
+      "summary": "Makes a new page template in the club's library as a copy of another, or of a built-in one",
+      "input": "527559973be8da40"
+    },
+    "clubTemplate.graphics": {
+      "hidden": "Tells the web client which images it can show on the templates' cards."
+    },
+    "clubTemplate.list": {
+      "type": "query",
+      "risk": "read",
+      "summary": "Lists the club's page templates for printed maps, and the built-in ones",
+      "input": null
+    },
+    "clubTemplate.remove": {
+      "type": "mutation",
+      "risk": "destructive",
+      "summary": "Deletes a page template from the club's library",
+      "input": "a41aa9779544b95f"
+    },
+    "clubTemplate.update": {
+      "type": "mutation",
+      "risk": "destructive",
+      "summary": "Changes the name or the content of a page template of the club's library",
+      "input": "408e4522a0cd721c"
+    },
+    "control.check": {
+      "type": "mutation",
+      "risk": "write",
+      "summary": "Marks a control as checked in the terrain, or takes the mark away",
+      "input": "b19a75abce90b83b"
+    },
+    "control.create": {
+      "type": "mutation",
+      "risk": "write",
+      "summary": "Creates a control, start, finish or crossing point at a position on the map",
+      "input": "9e3c507e282d3e12"
+    },
+    "control.delete": {
+      "type": "mutation",
+      "risk": "destructive",
+      "summary": "Deletes a control and takes it out of every course",
+      "input": "5e0f1dbe9458f413"
+    },
+    "control.deletePreview": {
+      "type": "query",
+      "risk": "read",
+      "summary": "What deleting a control would change: the courses that lose it",
+      "input": "5e0f1dbe9458f413"
+    },
+    "control.detail": {
+      "type": "query",
+      "risk": "read",
+      "summary": "One control with its description, its SI units and the courses that use it",
+      "input": "5e0f1dbe9458f413"
+    },
+    "control.getAirPlusConfig": {
+      "type": "query",
+      "risk": "read",
+      "summary": "The event's AIR+ setting and how many hours the control units stay awake",
+      "input": null
+    },
+    "control.getById": {
+      "hidden": "Overlaps control.list and control.detail and counts removed courses."
+    },
+    "control.importBackupPunches": {
+      "type": "mutation",
+      "risk": "write",
+      "data": "personal",
+      "summary": "Takes in the punches a control unit kept in its memory, as evidence",
+      "input": "15427ab781788634"
+    },
+    "control.lastChange": {
+      "type": "query",
+      "risk": "read",
+      "data": "personal",
+      "summary": "Who last changed a control, and when",
+      "input": "5e0f1dbe9458f413"
+    },
+    "control.list": {
+      "type": "query",
+      "risk": "read",
+      "summary": "Lists the event's controls with codes, name, kind, status, description, notes and SI units",
+      "input": null
+    },
+    "control.listAllBackupPunches": {
+      "type": "query",
+      "risk": "read",
+      "data": "personal",
+      "summary": "Lists the punches read from the control units' memory, matched to the runners",
+      "input": null
+    },
+    "control.pushBackupPunch": {
+      "type": "mutation",
+      "risk": "write",
+      "data": "personal",
+      "summary": "Lets a punch from a control unit's memory count for its card",
+      "input": "62eec835e0257ef3"
+    },
+    "control.recordProgramming": {
+      "type": "mutation",
+      "risk": "write",
+      "summary": "Notes that a control unit was programmed, with its code, battery and firmware",
+      "input": "01a0b7d11a939c01"
+    },
+    "control.restore": {
+      "type": "mutation",
+      "risk": "write",
+      "summary": "Brings back a deleted control",
+      "input": "5e9d381a64a55621"
+    },
+    "control.serverTime": {
+      "hidden": "Station-programming clock check that probes an NTP server on each call."
+    },
+    "control.setAirPlusConfig": {
+      "type": "mutation",
+      "risk": "write",
+      "summary": "Turns AIR+ on or off for the event, and sets how long the control units stay awake",
+      "input": "9cda1c8be6503e35"
+    },
+    "control.suggestDescription": {
+      "hidden": "Answers which map symbol lies where; asked point by point it would give the vector map away."
+    },
+    "control.update": {
+      "type": "mutation",
+      "risk": "write",
+      "summary": "Changes a control: its position, code, status, description or notes",
+      "input": "94f5379352640865"
+    },
+    "control.upsertConfig": {
+      "type": "mutation",
+      "risk": "write",
+      "summary": "Sets what controls' units are: radio, AIR+ and which unit stands there",
+      "input": "95f2a22a70ae9a84"
+    },
+    "controlSeries.addControls": {
+      "type": "mutation",
+      "risk": "destructive",
+      "summary": "Adds units with a range of punch codes to one of the club's sets",
+      "input": "420a939020d1cb61"
+    },
+    "controlSeries.allocation": {
+      "type": "query",
+      "risk": "read",
+      "summary": "Lists the punch codes the club's sets of control units have in use, in the order they are taken",
+      "input": null
+    },
+    "controlSeries.createSeries": {
+      "type": "mutation",
+      "risk": "destructive",
+      "summary": "Adds a set of control units to the club's",
+      "input": "1b51161aaa085426"
+    },
+    "controlSeries.deleteControl": {
+      "type": "mutation",
+      "risk": "destructive",
+      "summary": "Deletes one control unit from the club's sets",
+      "input": "36d519b194c3aaae"
+    },
+    "controlSeries.deleteSeries": {
+      "type": "mutation",
+      "risk": "destructive",
+      "summary": "Deletes one of the club's sets of control units, with all its units",
+      "input": "514331f60eb16d22"
+    },
+    "controlSeries.list": {
+      "type": "query",
+      "risk": "read",
+      "summary": "Lists the club's sets of control units, with every unit's code, type and state",
+      "input": null
+    },
+    "controlSeries.moveSeries": {
+      "type": "mutation",
+      "risk": "destructive",
+      "summary": "Moves one of the club's sets of control units one step up or down in the order",
+      "input": "74c3e2ad3bc60a57"
+    },
+    "controlSeries.updateControl": {
+      "type": "mutation",
+      "risk": "destructive",
+      "summary": "Changes one control unit of the club: its type, notes, or whether it is in use",
+      "input": "2e30688296927425"
+    },
+    "controlSeries.updateSeries": {
+      "type": "mutation",
+      "risk": "destructive",
+      "summary": "Changes the name, owner or notes of one of the club's sets of control units",
+      "input": "fa3a043e75301ab1"
+    },
+    "course.applyUploadedMap": {
+      "type": "mutation",
+      "risk": "destructive",
+      "summary": "Makes an uploaded map file the event's map, in place of the one it has",
+      "input": "1770ace659212951"
+    },
+    "course.bulkUpdate": {
+      "type": "mutation",
+      "risk": "write",
+      "summary": "Changes the climb, number of maps or order mode of several courses at once",
+      "input": "729dd031e2806082"
+    },
+    "course.checks": {
+      "type": "query",
+      "risk": "read",
+      "summary": "Checks a course for mistakes, such as controls too close or a stale description",
+      "input": "2d42025ca496fd9d"
+    },
+    "course.clone": {
+      "type": "mutation",
+      "risk": "write",
+      "summary": "Copies a course under a new name, with its controls and its variations",
+      "input": "c050235c3c7e7b95"
+    },
+    "course.controlCompletionStatus": {
+      "type": "query",
+      "risk": "read",
+      "summary": "How many runners have passed each control so far",
+      "input": "70ca4a1484f4b25e"
+    },
+    "course.controlCoordinates": {
+      "type": "query",
+      "risk": "read",
+      "summary": "Lists every control with its position on the map and in the world",
+      "input": null
+    },
+    "course.create": {
+      "type": "mutation",
+      "risk": "write",
+      "summary": "Creates a course from controls in order",
+      "input": "b029a6234565473e"
+    },
+    "course.delete": {
+      "type": "mutation",
+      "risk": "destructive",
+      "summary": "Deletes a course, with its variants; its classes are left without one",
+      "input": "a78f36770b5dde92"
+    },
+    "course.detail": {
+      "type": "query",
+      "risk": "read",
+      "summary": "One course in full: its controls with codes, legs, descriptions and classes",
+      "input": "a78f36770b5dde92"
+    },
+    "course.downloadMap": {
+      "hidden": "Returns a map file; vector map data never leaves through MCP."
+    },
+    "course.getById": {
+      "hidden": "Same answer as course.detail, kept for older web bundles."
+    },
+    "course.getOverprint": {
+      "type": "query",
+      "risk": "read",
+      "summary": "The event's overprint sizes, as multiples of the IOF's",
+      "input": null
+    },
+    "course.getOverprintCuts": {
+      "type": "query",
+      "risk": "read",
+      "summary": "Whether the purple overprint is cut open automatically where it hides map detail",
+      "input": null
+    },
+    "course.getPrintQuality": {
+      "type": "query",
+      "risk": "read",
+      "summary": "The quality the event's maps are exported at: draft, high or original",
+      "input": null
+    },
+    "course.importCourses": {
+      "type": "mutation",
+      "risk": "destructive",
+      "summary": "Imports courses and controls from IOF XML, Purple Pen or OCAD",
+      "input": "701f04fe18cb8e80"
+    },
+    "course.lastChange": {
+      "type": "query",
+      "risk": "read",
+      "data": "personal",
+      "summary": "Who last changed a course, and when",
+      "input": "2d42025ca496fd9d"
+    },
+    "course.list": {
+      "type": "query",
+      "risk": "read",
+      "summary": "Lists the courses with their controls in order, start, finish and map settings",
+      "input": null
+    },
+    "course.mapFileInfo": {
+      "type": "query",
+      "risk": "read",
+      "summary": "The uploaded map file's name, size and date",
+      "input": null
+    },
+    "course.mapMetadata": {
+      "type": "query",
+      "risk": "read",
+      "summary": "The event's map: scale, bounds, north, contour interval and heights",
+      "input": null
+    },
+    "course.presence": {
+      "hidden": "Tells other people which course an open editor shows; an MCP client has none open."
+    },
+    "course.previewImport": {
+      "type": "mutation",
+      "risk": "read",
+      "summary": "Shows what importing a course file would do, without importing it",
+      "input": "81200c1596589bc6"
+    },
+    "course.refreshClimbs": {
+      "type": "mutation",
+      "risk": "write",
+      "summary": "Computes the climb of the courses that have none, from the height data",
+      "input": null
+    },
+    "course.restore": {
+      "type": "mutation",
+      "risk": "write",
+      "summary": "Brings back a deleted course, with its classes and its variations",
+      "input": "7a199d3ba4afa1c9"
+    },
+    "course.setContourInterval": {
+      "type": "mutation",
+      "risk": "destructive",
+      "summary": "Confirms the contour interval of the event's map, or clears it again",
+      "input": "9a1e087eb424eb85"
+    },
+    "course.setControlLabelOffset": {
+      "type": "mutation",
+      "risk": "write",
+      "summary": "Moves the number of a control on a course's map, or lets Oxygen place it again",
+      "input": "c6556b3b2e376ac3"
+    },
+    "course.setMapRotation": {
+      "type": "mutation",
+      "risk": "write",
+      "summary": "Turns the event's map against north, for a file whose own georeference is wrong",
+      "input": "388271083d450b36"
+    },
+    "course.setOverprint": {
+      "type": "mutation",
+      "risk": "write",
+      "summary": "Sets how large the event's circles, lines and numbers print",
+      "input": "e71eab46a139fa34"
+    },
+    "course.setOverprintCuts": {
+      "type": "mutation",
+      "risk": "write",
+      "summary": "Turns on or off the event's cuts in circles and lines over important map details",
+      "input": "8ae2990fd4439756"
+    },
+    "course.setPrintQuality": {
+      "type": "mutation",
+      "risk": "write",
+      "summary": "Sets the quality the event's maps are exported at",
+      "input": "643745f6d3f4049d"
+    },
+    "course.setStructure": {
+      "type": "mutation",
+      "risk": "write",
+      "summary": "Replaces a course's whole sequence, with variations, marked routes and leg cuts",
+      "input": "5516d6efad8a3753"
+    },
+    "course.summaries": {
+      "type": "query",
+      "risk": "read",
+      "summary": "Lists the courses with length, climb and number of controls, without their layout",
+      "input": null
+    },
+    "course.update": {
+      "type": "mutation",
+      "risk": "write",
+      "summary": "Changes a course: its name, controls, start, finish, length, climb or description",
+      "input": "dd8785a24d61327f"
+    },
+    "course.useClubMap": {
+      "type": "mutation",
+      "risk": "destructive",
+      "summary": "Makes a map from the club's library the event's map, in place of the one it has",
+      "input": "dd71f382e37ec7d1"
+    },
+    "course.variantList": {
+      "type": "query",
+      "risk": "read",
+      "summary": "Lists the variants of a course with forks or loops, with length and runners each",
+      "input": "147324756c41bfc5"
+    },
+    "courseMap.addLayout": {
+      "type": "mutation",
+      "risk": "write",
+      "summary": "Gives a course one more printed map, as a copy of one it has",
+      "input": "bf539a8939826c54"
+    },
+    "courseMap.create": {
+      "type": "mutation",
+      "risk": "write",
+      "summary": "Makes a printed map: of a course, or of all controls",
+      "input": "97baf07086d34cda"
+    },
+    "courseMap.delete": {
+      "type": "mutation",
+      "risk": "write",
+      "summary": "Deletes a printed map with its layout",
+      "input": "6b4ea1f5cfe6c4a6"
+    },
+    "courseMap.get": {
+      "type": "query",
+      "risk": "read",
+      "summary": "One printed map as it is stored: paper, scale, map frame and objects",
+      "input": "37f58002b22e3099"
+    },
+    "courseMap.list": {
+      "type": "query",
+      "risk": "read",
+      "summary": "Lists the printed maps (sheets) with their course, paper, scale and layout",
+      "input": null
+    },
+    "courseMap.reorder": {
+      "type": "mutation",
+      "risk": "write",
+      "summary": "Sets the order of a course's printed maps",
+      "input": "e85d79732273f4fe"
+    },
+    "courseMap.resolveSheet": {
+      "type": "query",
+      "risk": "read",
+      "summary": "One printed map as it prints: the layout with sizes, texts and shared objects filled in",
+      "input": "8485467202cbbec8"
+    },
+    "courseMap.saveLayout": {
+      "type": "mutation",
+      "risk": "write",
+      "summary": "Saves a printed map's whole layout: paper, scale, frame, description and objects",
+      "input": "bf4d3efd1ecd4413"
+    },
+    "courseMap.update": {
+      "type": "mutation",
+      "risk": "write",
+      "summary": "Renames a printed map, moves its window or its place in the list",
+      "input": "97558eccfe61544d"
+    },
+    "courseMap.useEventSizes": {
+      "type": "mutation",
+      "risk": "write",
+      "summary": "Lets a printed map follow the event's sizes of circles, lines and numbers",
+      "input": "5ee2e62d5c449b8b"
+    },
+    "courseObject.create": {
+      "type": "mutation",
+      "risk": "write",
+      "summary": "Puts an object on the map: a line, area, text, image, white-out or filter",
+      "input": "8d8dafb867454999"
+    },
+    "courseObject.delete": {
+      "type": "mutation",
+      "risk": "write",
+      "summary": "Deletes an object from the map, on every map that shows it",
+      "input": "9320bf220ef04ad4"
+    },
+    "courseObject.fitToFrame": {
+      "type": "mutation",
+      "risk": "write",
+      "summary": "Makes an image on the map fill the map frame of one printed map exactly",
+      "input": "6908754daf743f8f"
+    },
+    "courseObject.list": {
+      "type": "query",
+      "risk": "read",
+      "summary": "Lists the objects on the event's maps: lines, areas, symbols, texts, images and filters",
+      "input": null
+    },
+    "courseObject.reorder": {
+      "type": "mutation",
+      "risk": "write",
+      "summary": "Sets the drawing order of objects on the map",
+      "input": "3afd023e579de663"
+    },
+    "courseObject.update": {
+      "type": "mutation",
+      "risk": "write",
+      "summary": "Changes an object on the map: its shape, look, maps or place in the order",
+      "input": "4f8cae3bc4906eeb"
+    },
+    "demSettings.clearAccount": {
+      "type": "mutation",
+      "risk": "admin",
+      "data": "personal",
+      "summary": "Removes the saved Lantmäteriet account, so that no more height data comes from there",
+      "input": null
+    },
+    "demSettings.get": {
+      "type": "query",
+      "risk": "admin",
+      "data": "personal",
+      "summary": "Where height data is fetched from, at what resolution, and how the last connection test went",
+      "input": null
+    },
+    "demSettings.maps": {
+      "type": "query",
+      "risk": "admin",
+      "summary": "Which maps of the club's library have height data, from where, and why others lack it",
+      "input": null
+    },
+    "demSettings.retry": {
+      "type": "mutation",
+      "risk": "admin",
+      "summary": "Tries again to fetch height data for a club map where that failed",
+      "input": "dd71f382e37ec7d1"
+    },
+    "demSettings.save": {
+      "type": "mutation",
+      "risk": "admin",
+      "data": "personal",
+      "summary": "Chooses the sources and the resolution of height data for all maps of the instance",
+      "input": "352dca3498985dd0"
+    },
+    "demSettings.setAccount": {
+      "hidden": "Takes a credential, which is typed in Settings and never goes through Claude."
+    },
+    "demSettings.testConnection": {
+      "type": "mutation",
+      "risk": "admin",
+      "data": "personal",
+      "summary": "Tests the Lantmäteriet account by fetching height data for one club map",
+      "input": "dd71f382e37ec7d1"
+    },
+    "draw.defaults": {
+      "type": "query",
+      "risk": "read",
+      "summary": "What a start draw begins from: the classes with runners, drawn and started",
+      "input": null
+    },
+    "draw.execute": {
+      "type": "mutation",
+      "risk": "destructive",
+      "data": "personal",
+      "summary": "Saves the start draw that was previewed: start times and numbers for all its runners",
+      "input": "9537422637e3e5ab"
+    },
+    "draw.preview": {
+      "type": "mutation",
+      "risk": "read",
+      "data": "personal",
+      "summary": "Draws start times for classes and shows them, without saving anything",
+      "input": "ff64af905b928fdf"
+    },
+    "event.changeWatermarks": {
+      "hidden": "Change poll for open web tabs; MCP reads carry version tokens instead."
+    },
+    "event.clubs": {
+      "type": "query",
+      "risk": "read",
+      "summary": "Lists the clubs that have runners in the event",
+      "input": null
+    },
+    "event.counterState": {
+      "hidden": "Change poll for open web tabs; MCP reads carry version tokens instead."
+    },
+    "event.create": {
+      "type": "mutation",
+      "risk": "write",
+      "summary": "Makes a new, empty event",
+      "input": "a19143a892de9c18"
+    },
+    "event.current": {
+      "hidden": "Echoes the selected event back to the web client; an MCP call names its event itself."
+    },
+    "event.dashboard": {
+      "type": "query",
+      "risk": "read",
+      "summary": "The event at a glance: classes, courses, counts per status, organiser",
+      "input": null
+    },
+    "event.dbStatus": {
+      "hidden": "Database load figures for the web's load indicator, not event data."
+    },
+    "event.delete": {
+      "type": "mutation",
+      "risk": "destructive",
+      "summary": "Deletes an event: it goes out of every list",
+      "input": "328282a09fb9e1a2"
+    },
+    "event.deletePreview": {
+      "type": "query",
+      "risk": "read",
+      "summary": "What an event holds, before it is deleted: its runners, courses and results",
+      "input": "328282a09fb9e1a2"
+    },
+    "event.deleted": {
+      "type": "query",
+      "risk": "admin",
+      "summary": "Lists the deleted events, whose data is still there until it is erased",
+      "input": null
+    },
+    "event.getCardFee": {
+      "type": "query",
+      "risk": "read",
+      "summary": "The fee for a rented SI card, as the registration settings show it",
+      "input": null
+    },
+    "event.getGoogleSheetsConfig": {
+      "hidden": "Returns the Sheets webhook URL, which is a write credential."
+    },
+    "event.getKioskKey": {
+      "hidden": "Answers with the kiosk key, which opens the event without sign-in."
+    },
+    "event.getRegistrationConfig": {
+      "type": "query",
+      "risk": "read",
+      "data": "personal",
+      "summary": "On-site registration: payment methods, Swish, receipt texts and the organiser's contact details",
+      "input": null
+    },
+    "event.getTimeSettings": {
+      "type": "query",
+      "risk": "read",
+      "summary": "The event's date, zero time and time zone, and whether they can still be moved",
+      "input": null
+    },
+    "event.list": {
+      "type": "query",
+      "risk": "read",
+      "data": "personal",
+      "summary": "Lists the events: name, nameId, date and whether it is a test event",
+      "input": null
+    },
+    "event.purgeDeleted": {
+      "type": "mutation",
+      "risk": "admin",
+      "summary": "Erases every deleted event for good, with all that belongs to it",
+      "input": null
+    },
+    "event.regenerateKioskKey": {
+      "hidden": "Answers with the kiosk key, which opens the event without sign-in."
+    },
+    "event.runners": {
+      "type": "query",
+      "risk": "read",
+      "data": "personal",
+      "summary": "Lists the runners with club, class, card number, start and finish time and status",
+      "input": "3773bb4711b33eff"
+    },
+    "event.select": {
+      "hidden": "The web client's event picker check; an MCP call names its event itself."
+    },
+    "event.setCardFee": {
+      "type": "mutation",
+      "risk": "write",
+      "summary": "Sets the fee for a rented SI card",
+      "input": "cec5a46db990cdae"
+    },
+    "event.setGoogleSheetsConfig": {
+      "hidden": "Takes the address of the Sheets webhook, which is a write credential."
+    },
+    "event.setRegistrationConfig": {
+      "type": "mutation",
+      "risk": "destructive",
+      "data": "personal",
+      "summary": "Changes on-site registration: payment methods, the Swish number, receipts, the organiser",
+      "input": "e6786d0bd55ddcb9"
+    },
+    "event.setTestEvent": {
+      "type": "mutation",
+      "risk": "write",
+      "summary": "Marks the event as a test event, which synthetic data may be put in, or takes the mark off",
+      "input": "04a2907338d1f15e"
+    },
+    "event.setTimeSettings": {
+      "type": "mutation",
+      "risk": "destructive",
+      "summary": "Sets the event's date, time zone and zero time",
+      "input": "54dce70d1b4e39ee"
+    },
+    "event.startScreen": {
+      "type": "query",
+      "risk": "read",
+      "data": "personal",
+      "summary": "The runners with their start times, as the start screen shows them",
+      "input": "a4be784b98df0ae0"
+    },
+    "event.testGoogleSheetsWebhook": {
+      "hidden": "Takes the address of the Sheets webhook, which is a write credential."
+    },
+    "event.updateType": {
+      "type": "mutation",
+      "risk": "write",
+      "summary": "Sets what kind of event it is: training, local, championship and so on",
+      "input": "99c1c5266e5dad54"
+    },
+    "eventor.clearKey": {
+      "type": "mutation",
+      "risk": "admin",
+      "summary": "Removes the club's Eventor key, which cuts the instance off from Eventor",
+      "input": "f8148d24933a1397"
+    },
+    "eventor.clubMembers": {
+      "type": "query",
+      "risk": "external",
+      "data": "personal",
+      "summary": "The members of a club, asked of Eventor, with their birth years and cards",
+      "input": "1b1f2cb2508ec6dd"
+    },
+    "eventor.eventDetail": {
+      "type": "query",
+      "risk": "external",
+      "summary": "Classes of an Eventor event, with how many have entered each",
+      "input": "ddf356ae75db32c7"
+    },
+    "eventor.events": {
+      "type": "query",
+      "risk": "external",
+      "summary": "Lists the club's own events in Eventor",
+      "input": "6e8fb4f5ef9c87bb"
+    },
+    "eventor.fetchEntryHistory": {
+      "type": "mutation",
+      "risk": "external",
+      "summary": "Fetches from Eventor when the entries to other events were made, to compare with",
+      "input": "c603e8ec45a38ec7"
+    },
+    "eventor.getKey": {
+      "hidden": "Overlaps eventor.keyStatus, which also names the organisation."
+    },
+    "eventor.importEntries": {
+      "hidden": "A dead stub that always refuses and names eventor.sync instead."
+    },
+    "eventor.importEvent": {
+      "type": "mutation",
+      "risk": "external",
+      "summary": "Makes an Oxygen event of an Eventor event, with its classes, clubs and entries",
+      "input": "446ae6b611c23a7d"
+    },
+    "eventor.keyStatus": {
+      "type": "query",
+      "risk": "read",
+      "summary": "Whether the instance has a key to Eventor",
+      "input": "f8148d24933a1397"
+    },
+    "eventor.lookupByCardNo": {
+      "type": "query",
+      "risk": "read",
+      "data": "personal",
+      "summary": "Whose card this is, by the register fetched from Eventor",
+      "input": "3d66c5794cd79a07"
+    },
+    "eventor.pushResults": {
+      "type": "mutation",
+      "risk": "external",
+      "summary": "Publishes the event's results in Eventor, over those that are there",
+      "input": "46fc1d262c194e09"
+    },
+    "eventor.pushStartList": {
+      "type": "mutation",
+      "risk": "external",
+      "summary": "Publishes the event's start list in Eventor, over the one that is there",
+      "input": "46fc1d262c194e09"
+    },
+    "eventor.runnerDbDump": {
+      "hidden": "Hands out the whole register of runners; eventor.searchRunnerDb looks one up."
+    },
+    "eventor.runnerDbStatus": {
+      "type": "query",
+      "risk": "read",
+      "summary": "When the register of runners was last fetched from Eventor, and how much it holds",
+      "input": null
+    },
+    "eventor.searchEvents": {
+      "type": "query",
+      "risk": "external",
+      "summary": "Finds one of the club's own events in Eventor by its name",
+      "input": "6ab686af4e9aefca"
+    },
+    "eventor.searchRunnerDb": {
+      "type": "query",
+      "risk": "read",
+      "data": "personal",
+      "summary": "Finds a runner in the register fetched from Eventor, by name or card number",
+      "input": "d91017e5cb6423af"
+    },
+    "eventor.setEventEnv": {
+      "type": "mutation",
+      "risk": "write",
+      "summary": "Chooses whether the event works against the real Eventor or its test instance",
+      "input": "7c7e217e8d351eab"
+    },
+    "eventor.setKey": {
+      "hidden": "Takes a credential, which is typed in Settings and never goes through Claude."
+    },
+    "eventor.sync": {
+      "type": "mutation",
+      "risk": "external",
+      "data": "personal",
+      "summary": "Brings the event's classes, clubs and entries up to date from Eventor",
+      "input": "6feeca8ed897b44a"
+    },
+    "eventor.syncClubs": {
+      "type": "mutation",
+      "risk": "external",
+      "summary": "Fetches Eventor's list of clubs, with their addresses, into the instance",
+      "input": "d93fd64b07669099"
+    },
+    "eventor.syncRunnerDb": {
+      "type": "mutation",
+      "risk": "external",
+      "summary": "Fetches Eventor's whole register of runners and clubs into the instance",
+      "input": "f8148d24933a1397"
+    },
+    "eventor.syncStatus": {
+      "type": "query",
+      "risk": "read",
+      "summary": "Whether the event is linked to an Eventor event, and when it was last brought up to date",
+      "input": null
+    },
+    "eventor.validateKey": {
+      "hidden": "Takes a credential, which is typed in Settings and never goes through Claude."
+    },
+    "events.ackShipped": {
+      "hidden": "Node-to-node journal shipping, authenticated by the node secret."
+    },
+    "events.push": {
+      "hidden": "Journal ingestion from stations and peer nodes."
+    },
+    "events.since": {
+      "hidden": "Node-to-node journal shipping, authenticated by the node secret."
+    },
+    "events.unshipped": {
+      "hidden": "Node-to-node journal shipping, authenticated by the node secret."
+    },
+    "external.classes": {
+      "hidden": "Overlaps class.list; it serves start screens."
+    },
+    "external.event": {
+      "hidden": "Overlaps event.dashboard; it serves start screens."
+    },
+    "external.startList": {
+      "hidden": "Overlaps lists.startList; it serves start screens."
+    },
+    "fieldMark.list": {
+      "type": "query",
+      "risk": "read",
+      "data": "personal",
+      "summary": "Which controls have been put out in the forest and which collected, when and by whom",
+      "input": null
+    },
+    "fieldMark.set": {
+      "type": "mutation",
+      "risk": "write",
+      "data": "personal",
+      "summary": "Marks a control as put out or as collected, or takes the mark away",
+      "input": "3739085007ecd823"
+    },
+    "graphics.delete": {
+      "type": "mutation",
+      "risk": "destructive",
+      "summary": "Deletes an image of the event, or one from the club's library",
+      "input": "498d79c519210e37"
+    },
+    "graphics.list": {
+      "type": "query",
+      "risk": "read",
+      "summary": "Lists the uploaded images, the event's own first and then the club library",
+      "input": null
+    },
+    "graphics.saveToClub": {
+      "type": "mutation",
+      "risk": "write",
+      "summary": "Copies an image of the event into the club's library, for all its events",
+      "input": "71c1bcbe9175d420"
+    },
+    "graphics.upload": {
+      "type": "mutation",
+      "risk": "write",
+      "summary": "Adds an SVG or PNG image to the event, or to the club library",
+      "input": "8943e78fe3caddf7"
+    },
+    "graphics.usage": {
+      "type": "query",
+      "risk": "read",
+      "summary": "Where an image is used: maps, objects, club templates and how many other events",
+      "input": "498d79c519210e37"
+    },
+    "layout.adoptToSetters": {
+      "type": "mutation",
+      "risk": "write",
+      "summary": "Puts the controls that are on no setter map on the nearest one",
+      "input": "18c07770e693209b"
+    },
+    "layout.assignToSetters": {
+      "type": "mutation",
+      "risk": "write",
+      "summary": "Moves controls to other setter maps, or off them",
+      "input": "925874fdc7fcc0f3"
+    },
+    "layout.autoSheets": {
+      "type": "mutation",
+      "risk": "write",
+      "summary": "Makes the printed maps that a course lacks, one for each part between map exchanges",
+      "input": "2cec51bfb4457ed9"
+    },
+    "layout.classOverrides": {
+      "type": "query",
+      "risk": "read",
+      "summary": "A course's classes with the print settings of their own that old events have",
+      "input": "9b6895a041efd6f5"
+    },
+    "layout.loadTemplate": {
+      "type": "mutation",
+      "risk": "write",
+      "summary": "Puts a club template's page on a printed map, or on the maps of several courses",
+      "input": "6659cd1fb4b20f0f"
+    },
+    "layout.moveToSetter": {
+      "type": "mutation",
+      "risk": "write",
+      "summary": "Moves one control from its setter map to another",
+      "input": "0c6f486ddf0df7e8"
+    },
+    "layout.recalculateSheet": {
+      "type": "mutation",
+      "risk": "write",
+      "summary": "Fits the All controls map or a setter map to its controls again: scale, paper turn, window",
+      "input": "7256287aa65000af"
+    },
+    "layout.saveAsTemplate": {
+      "type": "mutation",
+      "risk": "destructive",
+      "summary": "Saves a printed map's page as a template for all the club's events",
+      "input": "2c9067fdcc5ac94a"
+    },
+    "layout.setterMaps": {
+      "type": "mutation",
+      "risk": "write",
+      "summary": "Makes the maps for those who set out the controls, one per area",
+      "input": "7027c68a9de6d690"
+    },
+    "lease.acquire": {
+      "hidden": "Node-to-node call of the venue checkout, authenticated by the node secret."
+    },
+    "lease.checkin": {
+      "hidden": "Done on the venue's own box, where MCP is off."
+    },
+    "lease.checkout": {
+      "hidden": "Done on the venue's own box, where MCP is off."
+    },
+    "lease.exportBlob": {
+      "hidden": "Node-to-node call of the venue checkout, authenticated by the node secret."
+    },
+    "lease.exportMapRows": {
+      "hidden": "Node-to-node call of the venue checkout, authenticated by the node secret."
+    },
+    "lease.exportSettings": {
+      "hidden": "Node-to-node call of the venue checkout, authenticated by the node secret."
+    },
+    "lease.exportSnapshot": {
+      "hidden": "Node-to-node call of the venue checkout, authenticated by the node secret."
+    },
+    "lease.forceTakeover": {
+      "type": "mutation",
+      "risk": "destructive",
+      "summary": "Takes a checked-out event back without the venue's box, for when that has died",
+      "input": "fb458e1ebfc2014a"
+    },
+    "lease.holder": {
+      "hidden": "Node-to-node call of the venue checkout, authenticated by the node secret."
+    },
+    "lease.importSettings": {
+      "hidden": "Node-to-node call of the venue checkout, authenticated by the node secret."
+    },
+    "lease.release": {
+      "hidden": "Node-to-node call of the venue checkout, authenticated by the node secret."
+    },
+    "lease.status": {
+      "type": "query",
+      "risk": "read",
+      "summary": "Whether the event is checked out to a venue's box, to which one and since when",
+      "input": null
+    },
+    "legRoute.choose": {
+      "type": "mutation",
+      "risk": "write",
+      "summary": "Chooses which route a leg's climb is counted along, or goes back to the drawn line",
+      "input": "fa2bd72c65fed9be"
+    },
+    "legRoute.delete": {
+      "type": "mutation",
+      "risk": "write",
+      "summary": "Deletes a stored route between two controls",
+      "input": "77a8dd0e198c922e"
+    },
+    "legRoute.list": {
+      "type": "query",
+      "risk": "read",
+      "summary": "Lists the routes drawn or computed between controls, which climbs are counted along",
+      "input": null
+    },
+    "legRoute.save": {
+      "type": "mutation",
+      "risk": "write",
+      "summary": "Stores a route between two controls, or new points for one",
+      "input": "68f6059911921f69"
+    },
+    "lists.classesWithCounts": {
+      "hidden": "Answered by class.list, with the course's length in course.list."
+    },
+    "lists.resultList": {
+      "type": "query",
+      "risk": "read",
+      "data": "personal",
+      "summary": "The results by class: place, running time, time behind and status",
+      "input": "97c0bdf0d603d916"
+    },
+    "lists.startList": {
+      "type": "query",
+      "risk": "read",
+      "data": "personal",
+      "summary": "The start list, by start time: runners with class, club, SI card and start number",
+      "input": "97c0bdf0d603d916"
+    },
+    "liveresults.disable": {
+      "type": "mutation",
+      "risk": "external",
+      "summary": "Switches live results off; what was sent stays on LiveResults",
+      "input": null
+    },
+    "liveresults.enable": {
+      "type": "mutation",
+      "risk": "external",
+      "summary": "Switches live results on: from now on names, times and results go to LiveResults",
+      "input": null
+    },
+    "liveresults.getConfig": {
+      "type": "query",
+      "risk": "read",
+      "summary": "How the event's live results are set up, and whether they are on",
+      "input": null
+    },
+    "liveresults.getStatus": {
+      "type": "query",
+      "risk": "read",
+      "summary": "How the sending of live results goes: the last time, how many times, the last error",
+      "input": null
+    },
+    "liveresults.pushNow": {
+      "type": "mutation",
+      "risk": "external",
+      "summary": "Sends the results to LiveResults once, now",
+      "input": null
+    },
+    "liveresults.saveConfig": {
+      "type": "mutation",
+      "risk": "write",
+      "summary": "Changes how live results are sent: how often, for which country, whether listed publicly",
+      "input": "b0a589eea1fa4118"
+    },
+    "mapImport.decide": {
+      "hidden": "Part of the review of a map's symbols, which a person does by looking at the map."
+    },
+    "mapImport.exportCrt": {
+      "hidden": "Decides access by map document or kiosk key, not by the caller's event role."
+    },
+    "mapImport.finalise": {
+      "hidden": "Part of the review of a map's symbols, which a person does by looking at the map."
+    },
+    "mapImport.importCrt": {
+      "hidden": "Part of the review of a map's symbols, which a person does by looking at the map."
+    },
+    "mapImport.latestForEvent": {
+      "type": "query",
+      "risk": "read",
+      "summary": "How far the import of the event's map is, and what it reported",
+      "input": null
+    },
+    "mapImport.review": {
+      "hidden": "Decides access by map document or kiosk key, not by the caller's event role."
+    },
+    "mapImport.setColourOrder": {
+      "hidden": "Part of the review of a map's symbols, which a person does by looking at the map."
+    },
+    "mapImport.setDeviation": {
+      "hidden": "Part of the review of a map's symbols, which a person does by looking at the map."
+    },
+    "mapImport.status": {
+      "type": "query",
+      "risk": "read",
+      "summary": "How far the import of one map file is, and what it reported",
+      "input": "dbaa56e101c34723"
+    },
+    "mapPatch.applyChange": {
+      "hidden": "Answers with the event's map patch, which is vector map data."
+    },
+    "mapPatch.attachUnresolved": {
+      "hidden": "Answers with the event's map patch, which is vector map data."
+    },
+    "mapPatch.get": {
+      "hidden": "Answers with the event's map patch, which is vector map data."
+    },
+    "mapPatch.promote": {
+      "hidden": "Answers with the event's map patch, which is vector map data."
+    },
+    "mapPatch.promoteStatus": {
+      "type": "query",
+      "risk": "read",
+      "summary": "How far the saving of the event's map corrections to the club's map is",
+      "input": null
+    },
+    "mapPatch.setEnabled": {
+      "hidden": "Answers with the event's map patch, which is vector map data."
+    },
+    "mapStorage.gcRun": {
+      "type": "mutation",
+      "risk": "admin",
+      "summary": "Deletes stored map files and documents that nothing uses any more",
+      "input": "81436bba84780d5c"
+    },
+    "mapTrack.get": {
+      "hidden": "Carries the points of recorded tracks, up to 200,000 each, which the app reads and writes from the file."
+    },
+    "mapTrack.import": {
+      "hidden": "Carries the points of recorded tracks, up to 200,000 each, which the app reads and writes from the file."
+    },
+    "mapTrack.list": {
+      "type": "query",
+      "risk": "read",
+      "data": "personal",
+      "summary": "Lists the GPS tracks that were loaded onto the event's map to correct it by",
+      "input": null
+    },
+    "mapTrack.markConverted": {
+      "hidden": "Bookkeeping of the map correction editor, which notes what it drew after a track."
+    },
+    "mapTrack.remove": {
+      "type": "mutation",
+      "risk": "destructive",
+      "data": "personal",
+      "summary": "Deletes GPS tracks from the event's map",
+      "input": "57976531d95fa97c"
+    },
+    "mapTrack.split": {
+      "type": "mutation",
+      "risk": "write",
+      "data": "personal",
+      "summary": "Splits a GPS track on the map into two at one of its points",
+      "input": "02a08442b8ee1999"
+    },
+    "mapTrack.update": {
+      "type": "mutation",
+      "risk": "write",
+      "data": "personal",
+      "summary": "Renames a GPS track on the map, or cuts off its beginning or end",
+      "input": "f4338f78529ea2ed"
+    },
+    "onlineInput.addMapping": {
+      "type": "mutation",
+      "risk": "write",
+      "summary": "Says that a radio's code means start, finish or check",
+      "input": "f829b933f64289a7"
+    },
+    "onlineInput.clearLastId": {
+      "type": "mutation",
+      "risk": "write",
+      "summary": "Makes the next fetch ask for all radio punches again, from the first",
+      "input": null
+    },
+    "onlineInput.disable": {
+      "type": "mutation",
+      "risk": "write",
+      "summary": "Switches the fetching of radio punches off; punches taken in stay",
+      "input": null
+    },
+    "onlineInput.enable": {
+      "type": "mutation",
+      "risk": "external",
+      "data": "personal",
+      "summary": "Switches the fetching of radio punches on",
+      "input": null
+    },
+    "onlineInput.getConfig": {
+      "type": "query",
+      "risk": "read",
+      "data": "personal",
+      "summary": "Where punches from radio controls are fetched, and which codes mean start, finish or check",
+      "input": null
+    },
+    "onlineInput.getStatus": {
+      "type": "query",
+      "risk": "read",
+      "summary": "How the fetching of radio punches goes: the last time, how many punches, the last error",
+      "input": null
+    },
+    "onlineInput.pollNow": {
+      "type": "mutation",
+      "risk": "external",
+      "data": "personal",
+      "summary": "Fetches radio punches once, now",
+      "input": null
+    },
+    "onlineInput.removeMapping": {
+      "type": "mutation",
+      "risk": "write",
+      "summary": "Lets a radio's code be an ordinary control again",
+      "input": "a1bd3803d3be2d8b"
+    },
+    "onlineInput.saveConfig": {
+      "type": "mutation",
+      "risk": "external",
+      "data": "personal",
+      "summary": "Changes the address that radio punches are fetched from, the unit and how often",
+      "input": "7a24c3f6ef364ec1"
+    },
+    "onlineInput.setConfig": {
+      "hidden": "Overlaps onlineInput.saveConfig, enable and disable."
+    },
+    "pageObject.create": {
+      "type": "mutation",
+      "risk": "write",
+      "summary": "Puts an object on the page of several printed maps, such as a logo or a text",
+      "input": "5fff3e1ea0649eda"
+    },
+    "pageObject.list": {
+      "type": "query",
+      "risk": "read",
+      "summary": "Lists the page objects that several printed maps share, such as logos and texts",
+      "input": null
+    },
+    "pageObject.moveBack": {
+      "type": "mutation",
+      "risk": "write",
+      "summary": "Puts shared page objects back on the paper that pageObject.moveToPaper took them from",
+      "input": "09c76b908dc16192"
+    },
+    "pageObject.moveToPaper": {
+      "type": "mutation",
+      "risk": "write",
+      "summary": "Moves shared page objects to a map's paper when no map shows them any more",
+      "input": "87309b1a05934b1b"
+    },
+    "pageObject.remove": {
+      "type": "mutation",
+      "risk": "write",
+      "summary": "Deletes a shared page object from every map that shows it",
+      "input": "9fd3ecfd2b06d81b"
+    },
+    "pageObject.share": {
+      "type": "mutation",
+      "risk": "write",
+      "summary": "Makes an object of one printed map a shared one, shown on several",
+      "input": "84a2c667b2da302f"
+    },
+    "pageObject.unshare": {
+      "type": "mutation",
+      "risk": "write",
+      "summary": "Makes a shared page object one printed map's own; the others lose it",
+      "input": "f482c4e79bf98eda"
+    },
+    "pageObject.update": {
+      "type": "mutation",
+      "risk": "write",
+      "summary": "Changes a shared page object, which maps show it, or its place in the order",
+      "input": "3dd33ac437e11b86"
+    },
+    "permission.addClubGroupMember": {
+      "type": "mutation",
+      "risk": "admin",
+      "data": "personal",
+      "summary": "Puts a user in a group, which gives them the group's role in every event it has one in",
+      "input": "238f4fe073aec6d2"
+    },
+    "permission.clubGroups": {
+      "type": "query",
+      "risk": "read",
+      "data": "personal",
+      "summary": "The club's groups of users, with their members",
+      "input": null
+    },
+    "permission.courseRelease": {
+      "type": "query",
+      "risk": "read",
+      "summary": "Whether the event's courses are released, when they will be, and whether you may see them",
+      "input": null
+    },
+    "permission.createClubGroup": {
+      "type": "mutation",
+      "risk": "admin",
+      "summary": "Makes a new, empty group of users",
+      "input": "83ec275dd9a31eab"
+    },
+    "permission.deleteClubGroup": {
+      "type": "mutation",
+      "risk": "admin",
+      "data": "personal",
+      "summary": "Deletes a group of users, and with it every role the group has in any event",
+      "input": "7ee5c141a0d5728b"
+    },
+    "permission.grant": {
+      "type": "mutation",
+      "risk": "destructive",
+      "data": "personal",
+      "summary": "Gives a user or a group a role in the event",
+      "input": "7f82008675d9768d"
+    },
+    "permission.grantSelfCourseSetter": {
+      "hidden": "Opens unreleased courses to whoever asks, which a person does in the app."
+    },
+    "permission.groups": {
+      "type": "query",
+      "risk": "read",
+      "summary": "The roles that can be given in an event, with what each may do",
+      "input": null
+    },
+    "permission.listGrants": {
+      "type": "query",
+      "risk": "read",
+      "data": "personal",
+      "summary": "Who has which role in the event, users and groups",
+      "input": null
+    },
+    "permission.myCapabilities": {
+      "type": "query",
+      "risk": "read",
+      "summary": "What you may do in the event, as a list of capabilities",
+      "input": null
+    },
+    "permission.removeClubGroupMember": {
+      "type": "mutation",
+      "risk": "admin",
+      "data": "personal",
+      "summary": "Takes a user out of a group, and so the roles they had through it",
+      "input": "f39324ec5a6155d3"
+    },
+    "permission.renameClubGroup": {
+      "type": "mutation",
+      "risk": "admin",
+      "summary": "Renames a group of users",
+      "input": "d2406a005753b04a"
+    },
+    "permission.revoke": {
+      "type": "mutation",
+      "risk": "destructive",
+      "data": "personal",
+      "summary": "Takes a role in the event away from a user or a group",
+      "input": "12e424ef48d02843"
+    },
+    "race.finishReceipt": {
+      "type": "query",
+      "risk": "read",
+      "data": "personal",
+      "summary": "What a runner's receipt shows: splits, running time, status and place in the class",
+      "input": "3b8e396c8b2be994"
+    },
+    "race.lookupByCard": {
+      "type": "query",
+      "risk": "read",
+      "data": "personal",
+      "summary": "Finds the runner who has an SI card, with class, course and times",
+      "input": "867ff7d13eab05fa"
+    },
+    "race.recentActivity": {
+      "type": "query",
+      "risk": "read",
+      "data": "personal",
+      "summary": "Lists the runners with a finish time that changed last, with running time and status",
+      "input": "45ab5c0d5fca0a06"
+    },
+    "race.recordFinish": {
+      "type": "mutation",
+      "risk": "write",
+      "data": "personal",
+      "summary": "Sets a runner's finish time by hand, as the finish station does",
+      "input": "c2997dec91e663dd"
+    },
+    "race.serverTime": {
+      "hidden": "The clock that stations tick from; the answer is old before a client reads it."
+    },
+    "registrationTrends.entryHistory": {
+      "type": "query",
+      "risk": "read",
+      "summary": "Every stored entry to one Eventor event: when it was made and for which class",
+      "input": "27f7f506aeb5dc75"
+    },
+    "registrationTrends.fetchComparison": {
+      "type": "mutation",
+      "risk": "read",
+      "summary": "When the entries to other Eventor events were made, to compare with the event's own",
+      "input": "fb86e0a87d3a367a"
+    },
+    "registrationTrends.findComparableEvents": {
+      "type": "query",
+      "risk": "read",
+      "summary": "Lists Eventor events to compare the entries with, by date and kind, among those fetched before",
+      "input": "aff2287b96617d0c"
+    },
+    "registrationTrends.listCachedEvents": {
+      "type": "query",
+      "risk": "read",
+      "summary": "Lists every Eventor event whose entries were fetched before",
+      "input": null
+    },
+    "registrationTrends.lookupEventorEvent": {
+      "type": "mutation",
+      "risk": "read",
+      "summary": "Finds another Eventor event by its number or address, among those fetched before",
+      "input": "d40559ed4a38c388"
+    },
+    "registrationTrends.ownTimeline": {
+      "type": "query",
+      "risk": "read",
+      "summary": "When the event's entries were made, one time per entry with its class",
+      "input": null
+    },
+    "restorePoint.create": {
+      "type": "mutation",
+      "risk": "write",
+      "summary": "Makes a restore point of the event's courses, controls and printed maps as they are now",
+      "input": "dbb51c0cb954b8d4"
+    },
+    "restorePoint.list": {
+      "type": "query",
+      "risk": "read",
+      "summary": "Lists the restore points of the event's courses, controls and printed maps, newest first",
+      "input": null
+    },
+    "restorePoint.preview": {
+      "type": "query",
+      "risk": "read",
+      "summary": "Shows what going back to a restore point would change, without changing anything",
+      "input": "97fe7d56658c6e5a"
+    },
+    "restorePoint.restore": {
+      "type": "mutation",
+      "risk": "destructive",
+      "summary": "Puts the event's courses, controls and printed maps back as they were at a restore point",
+      "input": "04c8525ffea33b0e"
+    },
+    "runner.bulkDns": {
+      "type": "mutation",
+      "risk": "write",
+      "data": "personal",
+      "summary": "Gives several runners the status did not start",
+      "input": "92c225eab2de6ee6"
+    },
+    "runner.bulkUpdate": {
+      "type": "mutation",
+      "risk": "write",
+      "data": "personal",
+      "summary": "Gives several runners the same class, club, status or start time",
+      "input": "7afa6ce6b89f2413"
+    },
+    "runner.create": {
+      "type": "mutation",
+      "risk": "write",
+      "data": "personal",
+      "summary": "Enters a runner in a class, with club, SI card, start time and fee",
+      "input": "bc1f4b958e4b2683"
+    },
+    "runner.delete": {
+      "type": "mutation",
+      "risk": "destructive",
+      "data": "personal",
+      "summary": "Removes a runner from the event, with their start and result",
+      "input": "9186af3647c4f363"
+    },
+    "runner.findByCard": {
+      "hidden": "The runner of a card with less than race.lookupByCard and runner.list with a search answer."
+    },
+    "runner.getById": {
+      "type": "query",
+      "risk": "read",
+      "data": "personal",
+      "summary": "One runner in full: class, club, card, times, status, fees and contact details",
+      "input": "9186af3647c4f363"
+    },
+    "runner.list": {
+      "type": "query",
+      "risk": "read",
+      "data": "personal",
+      "summary": "Lists the runners with class, club, SI card, start and finish time, status and fees",
+      "input": "e0a319e37393b0a0"
+    },
+    "runner.setCardReturned": {
+      "type": "mutation",
+      "risk": "write",
+      "data": "personal",
+      "summary": "Notes that a runner's rented SI card is back, or that it is not",
+      "input": "db36a24cea76cb74"
+    },
+    "runner.update": {
+      "type": "mutation",
+      "risk": "write",
+      "data": "personal",
+      "summary": "Changes a runner: name, club, class, SI card, times, status, start number or fees",
+      "input": "e70b91635774341c"
+    },
+    "runner.useEventorValue": {
+      "type": "mutation",
+      "risk": "write",
+      "data": "personal",
+      "summary": "Sets one field of a runner to the value Eventor last had for it",
+      "input": "0f4a85092dddd53e"
+    },
+    "testLab.cardList": {
+      "hidden": "Test Lab fills a test event with synthetic data; it is not offered through MCP."
+    },
+    "testLab.clearRunners": {
+      "hidden": "Test Lab fills a test event with synthetic data; it is not offered through MCP."
+    },
+    "testLab.defaults": {
+      "hidden": "Test Lab fills a test event with synthetic data; it is not offered through MCP."
+    },
+    "testLab.generateClasses": {
+      "hidden": "Test Lab fills a test event with synthetic data; it is not offered through MCP."
+    },
+    "testLab.generateCourses": {
+      "hidden": "Test Lab fills a test event with synthetic data; it is not offered through MCP."
+    },
+    "testLab.generateReadout": {
+      "hidden": "Test Lab fills a test event with synthetic data; it is not offered through MCP."
+    },
+    "testLab.listAllBackupPunches": {
+      "hidden": "Test Lab fills a test event with synthetic data; it is not offered through MCP."
+    },
+    "testLab.pushBackupPunch": {
+      "hidden": "Test Lab fills a test event with synthetic data; it is not offered through MCP."
+    },
+    "testLab.registerFictionalRunners": {
+      "hidden": "Test Lab fills a test event with synthetic data; it is not offered through MCP."
+    },
+    "testLab.registerRunners": {
+      "hidden": "Test Lab fills a test event with synthetic data; it is not offered through MCP."
+    },
+    "testLab.simulationStatus": {
+      "hidden": "Test Lab fills a test event with synthetic data; it is not offered through MCP."
+    },
+    "testLab.startSimulation": {
+      "hidden": "Test Lab fills a test event with synthetic data; it is not offered through MCP."
+    },
+    "testLab.status": {
+      "hidden": "Test Lab fills a test event with synthetic data; it is not offered through MCP."
+    },
+    "testLab.stopSimulation": {
+      "hidden": "Test Lab fills a test event with synthetic data; it is not offered through MCP."
+    },
+    "testLab.updateSpeed": {
+      "hidden": "Test Lab fills a test event with synthetic data; it is not offered through MCP."
+    },
+    "tracks.deleteRoute": {
+      "type": "mutation",
+      "risk": "destructive",
+      "data": "personal",
+      "summary": "Deletes one runner's GPS route from the event",
+      "input": "d9e1ee778488f63c"
+    },
+    "tracks.getClassRoutes": {
+      "type": "query",
+      "risk": "read",
+      "data": "personal",
+      "summary": "The GPS routes of a class, or of the event, with all their positions",
+      "input": "54f7ea8b7d880256"
+    },
+    "tracks.getRoutePreview": {
+      "type": "query",
+      "risk": "read",
+      "data": "personal",
+      "summary": "One GPS route with all its positions",
+      "input": "d9e1ee778488f63c"
+    },
+    "tracks.listRoutes": {
+      "type": "query",
+      "risk": "read",
+      "data": "personal",
+      "summary": "Lists the runners' GPS routes in the event: runner, class, result and source",
+      "input": null
+    },
+    "tracks.listSyncedClasses": {
+      "type": "query",
+      "risk": "read",
+      "summary": "Lists the classes that have GPS routes, with how many",
+      "input": null
+    },
+    "tracks.routeByRunner": {
+      "type": "query",
+      "risk": "read",
+      "data": "personal",
+      "summary": "A runner's latest GPS route with all its positions and pauses",
+      "input": "3b8e396c8b2be994"
+    },
+    "users.invite": {
+      "type": "mutation",
+      "risk": "admin",
+      "data": "personal",
+      "summary": "Lets somebody into Oxygen, by the address they sign in with",
+      "input": "db43ed49c64460f4"
+    },
+    "users.list": {
+      "type": "query",
+      "risk": "admin",
+      "data": "personal",
+      "summary": "Lists Oxygen's users: address, name, whether admin or active, when last seen, their groups",
+      "input": null
+    },
+    "users.me": {
+      "hidden": "The web client's sign-in probe; oxygen_events says who the caller is."
+    },
+    "users.update": {
+      "type": "mutation",
+      "risk": "admin",
+      "data": "personal",
+      "summary": "Renames a user, makes them admin or not, or shuts them out",
+      "input": "0a77491c0d7d1b81"
+    }
+  }
+}

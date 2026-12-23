@@ -15,10 +15,11 @@ import {
 } from "./sync/nodeIdentity.js";
 import { assertRaceWritable, getActiveLease } from "./sync/lease.js";
 import { VersionConflictError } from "./version-conflict.js";
+import type { OxygenMeta } from "./mcp/meta.js";
 import {
-  authDevEmail,
   authHeaderName,
   authMode,
+  devIdentity,
   parseIdentityEmail,
   resolveUser,
   runWithActor,
@@ -50,6 +51,8 @@ export interface Context {
   authMode: AuthMode;
   /** Device token from `x-kiosk-key` / `?k=`. */
   kioskKey: string | null;
+  /** The call came from an MCP client (docs/system/mcp.md §3); absent for the web app. */
+  via?: "mcp";
   /**
    * Set when a venue forwarded this call (`x-oxygen-forwarded`) with this
    * node's secret: the call runs as that node, not as a user. It passes
@@ -116,8 +119,7 @@ export async function createContext(
       if (identityEmail) user = await resolveUser(identityEmail);
     }
   } else if (mode === "dev") {
-    identityEmail = parseIdentityEmail(authDevEmail()) ?? "dev@localhost";
-    user = await resolveUser(identityEmail, { implicitAdmin: true });
+    ({ identityEmail, user } = await devIdentity());
   }
 
   return {
@@ -146,7 +148,7 @@ export function withVersionConflict<S extends { data: object }>(shape: S, error:
   return shape;
 }
 
-const t = initTRPC.context<Context>().create({
+const t = initTRPC.context<Context>().meta<OxygenMeta>().create({
   errorFormatter: ({ shape, error }) => withVersionConflict(shape, error),
 });
 
@@ -251,7 +253,7 @@ export const eventProcedure = authedProcedure.use(requireEvent).use(async ({ ctx
  * user, then a per-entry capability check) — it is the journal ingestion
  * sink and must accept shipped/drained entries on every node.
  */
-export const raceProcedure = eventProcedure.use(async ({ ctx, next }) => {
+export const raceProcedure = eventProcedure.meta({ race: true }).use(async ({ ctx, next }) => {
   const ectx = ctx as EventContext;
   await assertRaceWritable(ectx.db, ectx.event.id);
   return next();
@@ -458,6 +460,8 @@ export function kioskOrCapProcedure(cap: Capability) {
 export const viewProcedure = eventProcedure.use(requireCapability("event.view"));
 export const manageProcedure = eventProcedure.use(requireCapability("event.manage"));
 export const manageRaceProcedure = raceProcedure.use(requireCapability("event.manage"));
+/** Both rights: what puts courses and layout back also decides which course a class runs. */
+export const manageCoursesRaceProcedure = manageRaceProcedure.use(requireCapability("courses.edit"));
 export const coursesViewProcedure = eventProcedure.use(requireCapability("courses.view"));
 export const coursesEditProcedure = eventProcedure.use(
   requireCapability("courses.edit"),

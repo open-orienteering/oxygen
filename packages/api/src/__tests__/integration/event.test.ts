@@ -374,6 +374,74 @@ describe("event.counterState (legacy alias)", () => {
   });
 });
 
+describe("event.counterState: the layout's tables", () => {
+  const LAYOUT_KEYS = ["courseObjects", "courseMaps", "pageObjects", "graphics", "mapPatch"] as const;
+  const area = { kind: "whiteout" as const, geometry: [{ x: 0, y: 0 }, { x: 5, y: 0 }, { x: 0, y: 5 }], props: {}, scope: { all: true as const } };
+  const text = { id: "a", kind: "text" as const, anchor: "page" as const, x: 5, y: 5, text: "Hi", fontSizeMm: 4, color: "#000000" };
+  const SVG = Buffer.from('<svg xmlns="http://www.w3.org/2000/svg" viewBox="0 0 4 2"><rect width="4" height="2"/></svg>').toString("base64");
+
+  /** Which of the layout's watermarks a write moves. */
+  async function moved(caller: ReturnType<typeof makeCaller>, write: () => Promise<unknown>): Promise<string[]> {
+    const before = await caller.event.counterState();
+    await write();
+    const after = await caller.event.counterState();
+    return LAYOUT_KEYS.filter((key) => before[key] !== after[key]);
+  }
+
+  it("a watermark per layout table follows create, update and delete", async () => {
+    const f = await createTestEvent("counter_layout");
+    const caller = makeCaller(f.event);
+    try {
+      const counters = await caller.event.counterState();
+      for (const key of LAYOUT_KEYS) expect(typeof counters[key], key).toBe("string");
+      let object = 0, sheet = 0, shared = 0, graphic = 0;
+      expect(await moved(caller, async () => { object = (await caller.courseObject.create(area)).id; })).toEqual(["courseObjects"]);
+      expect(await moved(caller, () => caller.courseObject.update({ id: object, props: { opacity: 0.5 } }))).toEqual(["courseObjects"]);
+      expect(await moved(caller, () => caller.courseObject.delete({ id: object }))).toEqual(["courseObjects"]);
+      expect(await moved(caller, async () => { sheet = (await caller.courseMap.create({ kind: "all_controls" })).seq; })).toEqual(["courseMaps"]);
+      expect(await moved(caller, () => caller.courseMap.update({ id: sheet, name: "All" }))).toEqual(["courseMaps"]);
+      expect(await moved(caller, async () => { shared = (await caller.pageObject.create({ map: sheet, object: text, scope: { courses: "all" } })).id; })).toEqual(["pageObjects"]);
+      expect(await moved(caller, () => caller.pageObject.update({ id: shared, z: 9 }))).toEqual(["pageObjects"]);
+      expect(await moved(caller, () => caller.pageObject.remove({ id: shared }))).toEqual(["pageObjects"]);
+      expect(await moved(caller, () => caller.courseMap.delete({ id: sheet }))).toEqual(["courseMaps"]);
+      expect(await moved(caller, async () => { graphic = (await caller.graphics.upload({ name: "Logo", fileDataBase64: SVG })).id; })).toEqual(["graphics"]);
+      expect(await moved(caller, () => caller.graphics.delete({ id: graphic }))).toEqual(["graphics"]);
+      expect(await moved(caller, async () => undefined)).toEqual([]);
+    } finally {
+      await f.cleanup();
+    }
+  });
+
+  it("deleting an older row moves the watermark", async () => {
+    const f = await createTestEvent("counter_older");
+    const caller = makeCaller(f.event);
+    try {
+      const older = await caller.courseObject.create(area);
+      await caller.courseObject.create(area);
+      expect(await moved(caller, () => caller.courseObject.delete({ id: older.id }))).toEqual(["courseObjects"]);
+    } finally {
+      await f.cleanup();
+    }
+  });
+
+  it("graphics counts the club library; another event's rows move nothing", async () => {
+    const f = await createTestEvent("counter_club");
+    const other = await createTestEvent("counter_other");
+    const caller = makeCaller(f.event);
+    const elsewhere = makeCaller(other.event);
+    let club = 0;
+    try {
+      expect(await moved(caller, () => elsewhere.courseObject.create(area))).toEqual([]);
+      expect(await moved(caller, () => elsewhere.graphics.upload({ name: "Theirs", fileDataBase64: SVG }))).toEqual([]);
+      expect(await moved(caller, async () => { club = (await elsewhere.graphics.upload({ name: "Club", scope: "club", fileDataBase64: SVG })).id; })).toEqual(["graphics"]);
+    } finally {
+      if (club) await elsewhere.graphics.delete({ id: club });
+      await other.cleanup();
+      await f.cleanup();
+    }
+  });
+});
+
 describe("event.setTestEvent (API-06)", () => {
   it("create takes an optional isTestEvent flag, default false; the event info carries it", async () => {
     const caller = makeCaller(null);

@@ -70,6 +70,12 @@ Everything that is club-wide rather than event-wide lives on one **Settings** pa
 
 Deleting an event from the start page is a soft delete: it disappears from the list, and the data survives until an admin purges it under Settings → Maintenance.
 
+## Restore points
+
+At the end of the Event page, anyone who may edit the courses can make a **restore point**: a copy of the event's courses, controls, printed maps, objects and images as they are now. Oxygen makes one by itself before Claude edits ([mcp.md](mcp.md)). **Compare…** shows what has changed since a point: what comes back, what changes back and what goes away. An event admin can then go back to it. The state before that is saved as a point too, so it can be undone, and everyone who has the event open is told.
+
+Going back never touches entries, start times, results, or who has checked which control. It is not possible once cards have been read since the point, while the event is checked out to a venue computer, or when the map has been replaced. Oxygen keeps 20 points for up to 30 days. They are not a backup: they live in the event and go with it.
+
 ## Event backup
 
 The Event page has a one-click **Download backup** button that streams a dump of the selected event to your browser: its courses, classes, runners, cards, punches, readouts, the journal, the map with its patch and colour settings, print templates and course maps, logos, tracks and access grants. Not other events, and not the shared runner and club directories or the users. The map travels as the content-addressed source file and imported document it pins, by hash. The dump is one consistent snapshot even during readout, and it ends with `-- BACKUP COMPLETE`; a backup that fails shows an error on the page instead of saving a partial file.

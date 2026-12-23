@@ -232,52 +232,86 @@ export function rethrowCardConflict(err: unknown, cardNo: number | null | undefi
 
 // ─── Schemas ───────────────────────────────────────────────
 
+/** What each field of a runner is, for the inputs below (docs/system/mcp.md §1.3). */
+const RUNNER_SAYS = {
+  id: "The runner's number, `id` in runner.list",
+  name: "First name, then last name",
+  cardNo: "SI card number, one runner per card in the event; 0 or null for none",
+  clubName: "The club's name, also for a club that Eventor does not have",
+  eventorClubId: "The club's Eventor id, from club.searchDirectory or club.list",
+  classId: "The class's number, `id` in class.list",
+  startNo: "Start number (bib order); 0 for none",
+  startTime: "Tenths of a second since midnight; 0 for none, and never the event's zero time itself",
+  birthYear: "Year with four digits; 0 when not known",
+  sex: '"M", "F" or empty',
+  nationality: "Country code with three letters, such as SWE; may be empty",
+  phone: "Phone number",
+  bib: "Text on the bib, when it is not the start number",
+  status:
+    "0 none yet, 1 OK, 2 no timing, 3 missing punch, 4 did not finish, 5 disqualified, 6 over the maximum time, 15 out of competition, 20 did not start, 21 cancelled, 99 not competing",
+  finishTime: "Tenths of a second since midnight; 0 for none",
+  fee: "Entry fee in whole kronor",
+  paid: "Paid so far, in whole kronor",
+  payMode: "0 not said, 1 invoice, 2 on site, 3 card, 4 Swish, 5 cash",
+  cardFee: "Fee for a rented SI card in whole kronor; 0 for the runner's own card, below 0 for the event's card fee",
+  cardReturned: "The rented card is back",
+  courseId: "The variant this runner runs, for a class whose course has variations: `courseId` under `variants` in class.detail",
+} as const;
+
 const runnerCreateSchema = z.object({
-  name: z.string().min(1),
-  cardNo: z.number().int().nonnegative().nullable().optional(),
-  clubName: z.string().optional().default(""),
-  eventorClubId: z.number().int().optional(),
-  classId: z.number().int(), // seq
-  startNo: z.number().int().optional().default(0),
-  startTime: absoluteTimeSchema.optional().default(0),
-  birthYear: z.number().int().optional().default(0),
-  sex: z.string().optional().default(""),
-  nationality: z.string().optional().default(""),
-  phone: z.string().optional().default(""),
-  status: runnerStatusValueSchema.optional(),
-  finishTime: absoluteTimeSchema.optional(),
-  fee: z.number().int().optional().default(0),
-  paid: z.number().int().optional().default(0),
-  payMode: z.number().int().optional().default(0),
-  cardFee: z.number().int().optional().default(0),
+  name: z.string().min(1).describe(RUNNER_SAYS.name),
+  cardNo: z.number().int().nonnegative().nullable().optional().describe(RUNNER_SAYS.cardNo),
+  clubName: z.string().optional().default("").describe(RUNNER_SAYS.clubName),
+  eventorClubId: z.number().int().optional().describe(RUNNER_SAYS.eventorClubId),
+  classId: z.number().int().describe(RUNNER_SAYS.classId), // seq
+  startNo: z.number().int().optional().default(0).describe(RUNNER_SAYS.startNo),
+  startTime: absoluteTimeSchema.optional().default(0).describe(RUNNER_SAYS.startTime),
+  birthYear: z.number().int().optional().default(0).describe(RUNNER_SAYS.birthYear),
+  sex: z.string().optional().default("").describe(RUNNER_SAYS.sex),
+  nationality: z.string().optional().default("").describe(RUNNER_SAYS.nationality),
+  phone: z.string().optional().default("").describe(RUNNER_SAYS.phone),
+  status: runnerStatusValueSchema.optional().describe(RUNNER_SAYS.status),
+  finishTime: absoluteTimeSchema.optional().describe(RUNNER_SAYS.finishTime),
+  fee: z.number().int().optional().default(0).describe(RUNNER_SAYS.fee),
+  paid: z.number().int().optional().default(0).describe(RUNNER_SAYS.paid),
+  payMode: z.number().int().optional().default(0).describe(RUNNER_SAYS.payMode),
+  cardFee: z.number().int().optional().default(0).describe(RUNNER_SAYS.cardFee),
   /** The runner's variant (course seq) in a pooled class; absent → the least-populated one (F6b). */
-  courseId: z.number().int().positive().optional(),
+  courseId: z.number().int().positive().optional().describe(`${RUNNER_SAYS.courseId}. Without it the one with the fewest runners`),
 });
 
 const runnerUpdateSchema = z.object({
-  name: z.string().min(1).optional(),
-  cardNo: z.number().int().nonnegative().nullable().optional(),
-  clubName: z.string().optional(),
-  eventorClubId: z.number().int().nullable().optional(),
-  classId: z.number().int().optional(),
-  startNo: z.number().int().optional(),
-  startTime: absoluteTimeSchema.optional(),
-  birthYear: z.number().int().optional(),
-  sex: z.string().optional(),
-  nationality: z.string().optional(),
-  phone: z.string().optional(),
+  name: z.string().min(1).optional().describe(RUNNER_SAYS.name),
+  cardNo: z.number().int().nonnegative().nullable().optional().describe(RUNNER_SAYS.cardNo),
+  clubName: z.string().optional().describe(RUNNER_SAYS.clubName),
+  eventorClubId: z.number().int().nullable().optional().describe(`${RUNNER_SAYS.eventorClubId}; null for none. Send clubName with it`),
+  classId: z.number().int().optional().describe(RUNNER_SAYS.classId),
+  startNo: z.number().int().optional().describe(RUNNER_SAYS.startNo),
+  startTime: absoluteTimeSchema.optional().describe(RUNNER_SAYS.startTime),
+  birthYear: z.number().int().optional().describe(RUNNER_SAYS.birthYear),
+  sex: z.string().optional().describe(RUNNER_SAYS.sex),
+  nationality: z.string().optional().describe(RUNNER_SAYS.nationality),
+  phone: z.string().optional().describe(RUNNER_SAYS.phone),
   /** Free-text bib; the inline editor's field was silently dropped before (package 11). */
-  bib: z.string().optional(),
-  status: runnerStatusValueSchema.optional(),
-  finishTime: absoluteTimeSchema.optional(),
-  fee: z.number().int().optional(),
-  paid: z.number().int().optional(),
-  payMode: z.number().int().optional(),
-  cardFee: z.number().int().optional(),
-  cardReturned: z.boolean().optional(),
+  bib: z.string().optional().describe(RUNNER_SAYS.bib),
+  status: runnerStatusValueSchema.optional().describe(RUNNER_SAYS.status),
+  finishTime: absoluteTimeSchema.optional().describe(RUNNER_SAYS.finishTime),
+  fee: z.number().int().optional().describe(RUNNER_SAYS.fee),
+  paid: z.number().int().optional().describe(RUNNER_SAYS.paid),
+  payMode: z.number().int().optional().describe(RUNNER_SAYS.payMode),
+  cardFee: z.number().int().optional().describe(RUNNER_SAYS.cardFee),
+  cardReturned: z.boolean().optional().describe(RUNNER_SAYS.cardReturned),
   /** The runner's variant (course seq) in a pooled class; null → re-dealt (F6b). */
-  courseId: z.number().int().positive().nullable().optional(),
+  courseId: z.number().int().positive().nullable().optional().describe(`${RUNNER_SAYS.courseId}; null deals one`),
 });
+
+/** `clubId` of older web bundles: the club's Eventor id, with the name from the directory. */
+const legacyClubId = z
+  .number()
+  .int()
+  .nullable()
+  .optional()
+  .describe("The club's Eventor id alone: the name comes from the club directory. 0 or null for no club");
 
 /**
  * Where a runner differs from Eventor's last value, for the list badge and
@@ -437,7 +471,16 @@ export async function updateRunnerFields(
 
 export const runnerRouter = router({
   getById: viewProcedure
-    .input(z.object({ id: z.number().int() }))
+    .meta({
+      mcp: {
+        summary: "One runner in full: class, club, card, times, status, fees and contact details",
+        description:
+          "Times are tenths of a second since midnight, 0 for none. `status` is a number, see runner.update. `eventorDiff` lists the fields where the runner differs from what Eventor last said.",
+        risk: "read",
+        data: "personal",
+      },
+    })
+    .input(z.object({ id: z.number().int().describe(RUNNER_SAYS.id) }))
     .query(async ({ ctx, input }): Promise<RunnerDetail> => {
       const r = await getRunnerBySeq(ctx.db, ctx.event.id, input.id);
       const zeroTime = ctx.event.zeroTime;
@@ -500,6 +543,7 @@ export const runnerRouter = router({
     }),
 
   findByCard: kioskOrRaceOperateProcedure
+    .meta({ mcp: { hidden: "The runner of a card with less than race.lookupByCard and runner.list with a search answer." } })
     .input(z.object({ cardNo: z.number().int() }))
     .query(async ({ ctx, input }) => {
       if (input.cardNo <= 0) return null;
@@ -529,13 +573,26 @@ export const runnerRouter = router({
     }),
 
   list: viewProcedure
+    .meta({
+      mcp: {
+        summary: "Lists the runners with class, club, SI card, start and finish time, status and fees",
+        description:
+          "By class, then start number. `id` is the runner's number, which other operations take. Times are tenths of a second since midnight, 0 for none. " +
+          "`cardFee` below 0 is the event's card fee. `differsFromEventor` and `goneFromEventor` say that the entry in Eventor is another, or is gone. A large event has thousands: use the filters, `fields` and `limit`.",
+        risk: "read",
+        data: "personal",
+      },
+    })
     .input(
       z
         .object({
-          classId: z.number().int().optional(),
-          eventorClubId: z.number().int().optional(),
-          search: z.string().optional(),
-          statusFilter: z.string().optional(),
+          classId: z.number().int().optional().describe("Only this class (`id` in class.list)"),
+          eventorClubId: z.number().int().optional().describe("Only this club, by its Eventor id"),
+          search: z.string().optional().describe("Part of the name or the club, or a whole SI card number"),
+          statusFilter: z
+            .string()
+            .optional()
+            .describe('"not-started", "in-forest", "finished", or one status as a number in a string, such as "3"'),
         })
         .optional(),
     )
@@ -634,6 +691,15 @@ export const runnerRouter = router({
   // needs `race.operate`, so the online path must not be stricter). Edit and
   // delete stay Event admin. docs/system/authentication.md.
   create: raceOperateRaceProcedure
+    .meta({
+      mcp: {
+        summary: "Enters a runner in a class, with club, SI card, start time and fee",
+        description: "Answers with the runner's number. A card another runner has is a CONFLICT that names them. The runner is not entered in Eventor.",
+        risk: "write",
+        data: "personal",
+        example: { name: "Anna Andersson", clubName: "OK Exempel", eventorClubId: 1234, classId: 4, cardNo: 8123456, birthYear: 1990, sex: "F" },
+      },
+    })
     .input(runnerCreateSchema)
     .mutation(async ({ ctx, input }) => {
       await assertCardNotTaken(ctx.db, ctx.event.id, input.cardNo);
@@ -757,15 +823,28 @@ export const runnerRouter = router({
    *   - `eventorClubId`: explicit Eventor club id (preferred new shape).
    */
   update: manageRaceProcedure
+    .meta({
+      mcp: {
+        summary: "Changes a runner: name, club, class, SI card, times, status, start number or fees",
+        description:
+          "Only the fields given are changed. A status or finish time set here is by hand: a later card read-out keeps it, but asks at the reader for 20, 21 and 99. Status 0 lets the read-out decide again. " +
+          "A runner moved to a class whose course has variations gets one of its variants. " +
+          "To change many alike, use runner.bulkUpdate. A later Eventor sync leaves alone what was changed here.",
+        risk: "write",
+        data: "personal",
+        example: { id: 12, classId: 4, cardNo: 8123456 },
+      },
+    })
     .input(
       z.object({
-        id: z.number().int(),
+        id: z.number().int().describe(RUNNER_SAYS.id),
         ...runnerUpdateSchema.shape,
-        clubId: z.number().int().nullable().optional(),
+        clubId: legacyClubId,
         data: runnerUpdateSchema
-          .extend({ clubId: z.number().int().nullable().optional() })
+          .extend({ clubId: legacyClubId })
           .partial()
-          .optional(),
+          .optional()
+          .describe("The same fields in the form older web bundles send. Leave it out"),
       }),
     )
     .mutation(async ({ ctx, input }) => {
@@ -784,10 +863,18 @@ export const runnerRouter = router({
    * cloud-owned `eventor.` ones).
    */
   useEventorValue: manageRaceProcedure
+    .meta({
+      mcp: {
+        summary: "Sets one field of a runner to the value Eventor last had for it",
+        description: "The fields that differ are in `eventorDiff` of runner.getById. It uses what the last sync read, and does not ask Eventor.",
+        risk: "write",
+        data: "personal",
+      },
+    })
     .input(
       z.object({
-        runnerId: z.number().int(),
-        field: z.enum(EVENTOR_DIFF_FIELDS as unknown as [EventorDiffField, ...EventorDiffField[]]),
+        runnerId: z.number().int().describe(RUNNER_SAYS.id),
+        field: z.enum(EVENTOR_DIFF_FIELDS as unknown as [EventorDiffField, ...EventorDiffField[]]).describe("Which field"),
       }),
     )
     .mutation(async ({ ctx, input }) => {
@@ -854,7 +941,16 @@ export const runnerRouter = router({
 
   /** Soft-delete a runner. */
   delete: manageRaceProcedure
-    .input(z.object({ id: z.number().int() }))
+    .meta({
+      mcp: {
+        summary: "Removes a runner from the event, with their start and result",
+        description: "Nothing brings the runner back. Someone who does not start gets a status instead: runner.bulkDns, or runner.update with 21 for cancelled.",
+        risk: "destructive",
+        data: "personal",
+        preview: { op: "runner.getById" },
+      },
+    })
+    .input(z.object({ id: z.number().int().describe(RUNNER_SAYS.id) }))
     .mutation(async ({ ctx, input }) => {
       const r = await getRunnerBySeq(ctx.db, ctx.event.id, input.id);
       // Table write + journal entry commit or roll back together.
@@ -874,7 +970,15 @@ export const runnerRouter = router({
 
   /** Mark several runners as DNS at once. */
   bulkDns: manageRaceProcedure
-    .input(z.object({ ids: z.array(z.number().int()) }))
+    .meta({
+      mcp: {
+        summary: "Gives several runners the status did not start",
+        description: "`count` in the answer is how many of the numbers were runners of the event. It replaces the status they had.",
+        risk: "write",
+        data: "personal",
+      },
+    })
+    .input(z.object({ ids: z.array(z.number().int()).describe("The runners' numbers, `id` in runner.list") }))
     .mutation(async ({ ctx, input }) => {
       const rows = await ctx.db.runner.findMany({
         where: {
@@ -907,14 +1011,23 @@ export const runnerRouter = router({
 
   /** Apply the same change to many runners at once. */
   bulkUpdate: manageRaceProcedure
+    .meta({
+      mcp: {
+        summary: "Gives several runners the same class, club, status or start time",
+        description: "Only the fields given are changed. `count` in the answer is how many of the numbers were runners of the event. For start times of a whole class, draw.execute is the way.",
+        risk: "write",
+        data: "personal",
+        example: { ids: [12, 13, 20], classId: 4 },
+      },
+    })
     .input(
       z.object({
-        ids: z.array(z.number().int()),
-        classId: z.number().int().optional(),
-        clubName: z.string().optional(),
-        eventorClubId: z.number().int().nullable().optional(),
-        status: runnerStatusValueSchema.optional(),
-        startTime: absoluteTimeSchema.optional(),
+        ids: z.array(z.number().int()).describe("The runners' numbers, `id` in runner.list"),
+        classId: z.number().int().optional().describe(RUNNER_SAYS.classId),
+        clubName: z.string().optional().describe(RUNNER_SAYS.clubName),
+        eventorClubId: z.number().int().nullable().optional().describe(`${RUNNER_SAYS.eventorClubId}; null for none. Alone it takes the name from the club directory`),
+        status: runnerStatusValueSchema.optional().describe(RUNNER_SAYS.status),
+        startTime: absoluteTimeSchema.optional().describe(`${RUNNER_SAYS.startTime}. All of them get this one`),
       }),
     )
     .mutation(async ({ ctx, input }) => {
@@ -1002,12 +1115,15 @@ export const runnerRouter = router({
 
   /** Toggle the rental-card-returned flag. Accepts `id` or `runnerId`. */
   setCardReturned: manageRaceProcedure
+    .meta({
+      mcp: { summary: "Notes that a runner's rented SI card is back, or that it is not", risk: "write", data: "personal" },
+    })
     .input(
       z
         .object({
-          id: z.number().int().optional(),
-          runnerId: z.number().int().optional(),
-          returned: z.boolean(),
+          id: z.number().int().optional().describe(RUNNER_SAYS.id),
+          runnerId: z.number().int().optional().describe("The same as id, for older web bundles"),
+          returned: z.boolean().describe("true when it is back"),
         })
         .refine((x) => (x.id ?? x.runnerId) != null, {
           message: "id or runnerId required",

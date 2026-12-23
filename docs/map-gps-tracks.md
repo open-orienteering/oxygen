@@ -75,8 +75,8 @@ version (string) }`.
 | `mapTrack.list` | — | `{ tracks: TrackMeta[] }` in list order; never reads `points` |
 | `mapTrack.get` | `{ id }` | `TrackMeta & { points }` |
 | `mapTrack.import` | `{ tracks: [{ id?, name, sourceName, points, derivedFrom?, singlePass? }] }` (1–200) | `{ tracks: TrackMeta[] }` in input order |
-| `mapTrack.update` | `{ id, name?, trim? }` (one at least) | `TrackMeta` |
-| `mapTrack.split` | `{ id, index, ids?: [uuid, uuid] }` | `{ tracks: [TrackMeta, TrackMeta] }` |
+| `mapTrack.update` | `{ id, name?, trim?, baseVersion? }` (`name` or `trim`) | `TrackMeta` |
+| `mapTrack.split` | `{ id, index, ids?: [uuid, uuid], baseVersion? }` | `{ tracks: [TrackMeta, TrackMeta] }` |
 | `mapTrack.remove` | `{ ids }` (1–200) | `{ removed }` |
 | `mapTrack.markConverted` | `{ marks: [{ id, opId: string \| null }] }` (1–200) | `{ tracks: TrackMeta[] }` |
 
@@ -140,6 +140,7 @@ Errors carry their code as the message prefix, as `PATCH_*` do:
 | `TRACK_LIMIT` | `PRECONDITION_FAILED` | the event would hold more than 200 tracks |
 | `TRACK_ID_TAKEN` | `CONFLICT` | an `import` id belongs to another event, or a `split` part id is already used by any row |
 | `TRACK_NOT_FOUND` | `NOT_FOUND` | no such track in the event |
+| `TRACK_CHANGED` | `CONFLICT` | `update` or `split` came with a `baseVersion` the track no longer has |
 | `TRACK_TRIM_INVALID` | `BAD_REQUEST` | a trim outside §3.5's rule |
 | `TRACK_SPLIT_INVALID` | `BAD_REQUEST` | a split index without two visible points each side, or part `ids` equal to each other or to the original |
 

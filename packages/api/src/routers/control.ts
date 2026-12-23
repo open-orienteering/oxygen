@@ -246,6 +246,23 @@ async function courseIdsUsingControl(
   ];
 }
 
+/**
+ * The courses that a control's delete touches, while the control still counts
+ * as live. `naming`: those that have it in their sequence or structure (a
+ * start, finish or crossing point included) and are rewritten, deleted ones
+ * too. `using`: those whose geometry depends on it.
+ */
+async function coursesOfDeletedControl(
+  db: PrismaNs.TransactionClient,
+  eventId: bigint,
+  c: { id: string; name: string; status: string },
+): Promise<{ using: string[]; naming: Set<string> }> {
+  const using = await courseIdsUsingControl(db, eventId, c);
+  const inSequence = await db.courseControl.findMany({ where: { controlId: c.id }, select: { courseId: true } });
+  const inStructure = await coursesNamingInStructure(db, eventId, c.id);
+  return { using, naming: new Set([...inSequence.map(({ courseId }) => courseId), ...inStructure]) };
+}
+
 export { publicControlId };
 
 /**
@@ -263,13 +280,13 @@ const batteryMvSchema = z.number().int().min(500).max(10_000).optional();
  * encoding — see `ControlDescription` in @oxygen/shared).
  */
 const controlDescriptionSchema = z.object({
-  c: z.string().max(20).optional(),
-  d: z.string().max(20).optional(),
-  e: z.string().max(20).optional(),
-  g: z.string().max(20).optional(),
-  s: z.string().max(20).optional(),
-  f: z.string().max(20).optional(),
-  h: z.string().max(20).optional(),
+  c: z.string().max(20).describe("Column C, which of several alike, such as 0.201").optional(),
+  d: z.string().max(20).describe("Column D, the feature, such as 2.004 for a boulder").optional(),
+  e: z.string().max(20).describe("Column E, its appearance or the second feature").optional(),
+  g: z.string().max(20).describe("Column G, where the flag stands, such as 11.101 for the north side").optional(),
+  s: z.string().max(20).describe("The size as text, such as 1,5 or 2x3").optional(),
+  f: z.string().max(20).describe("Column F, a crossing, junction or bend: 10.x").optional(),
+  h: z.string().max(20).describe("Column H, other information: 12.x").optional(),
 });
 
 async function autoDescribeAt(
@@ -582,8 +599,49 @@ function backupRelative(absoluteDs: number, zeroTime: number): number {
   return rel === 0 && absoluteDs > 0 ? 1 : rel;
 }
 
+/** Lock the control row and refuse a stale `baseVersion` (docs/course-layer.md §7). No-op without one. */
+async function assertControlVersion(
+  tx: PrismaNs.TransactionClient,
+  eventId: bigint,
+  controlUuid: string,
+  baseVersion: string | undefined,
+): Promise<void> {
+  if (baseVersion === undefined) return;
+  const now = await lockControlVersion(tx, controlUuid);
+  if (now === BigInt(baseVersion)) return;
+  const row = await tx.control.findUniqueOrThrow({ where: { id: controlUuid } });
+  const base = await basePayload(tx, eventId, "control.upserted", controlUuid, baseVersion);
+  throw versionConflict({
+    kind: "control",
+    id: publicControlId(row),
+    version: now.toString(),
+    current: {
+      id: publicControlId(row),
+      name: row.name,
+      codes: row.codes,
+      status: controlStatusToValue(row.status),
+      xpos: row.xpos,
+      ypos: row.ypos,
+      description: descriptionDto(row),
+      ...siteFieldsDto(row),
+    },
+    differing: base
+      ? controlFieldsDiff(conflictFields(base.fields), conflictFields(row as unknown as Record<string, unknown>))
+      : null,
+  });
+}
+
 export const controlRouter = router({
-  list: coursesViewProcedure.query(async ({ ctx }): Promise<ControlInfo[]> => {
+  list: coursesViewProcedure
+    .meta({
+      mcp: {
+        summary: "Lists the event's controls with codes, name, kind, status, description, notes and SI units",
+        description:
+          "`id` is the first punch code, or the control's own number when it has no code. Where the controls are is in course.controlCoordinates.",
+        risk: "read",
+      },
+    })
+    .query(async ({ ctx }): Promise<ControlInfo[]> => {
     const eventId = ctx.event.id;
     const controls = await ctx.db.control.findMany({
       where: { eventId, removed: false },
@@ -662,6 +720,7 @@ export const controlRouter = router({
   }),
 
   getById: coursesViewProcedure
+    .meta({ mcp: { hidden: "Overlaps control.list and control.detail and counts removed courses." } })
     .input(z.object({ id: z.number().int() }))
     .query(async ({ ctx, input }): Promise<ControlDetail> => {
       const c = await getControlByCode(ctx.db, ctx.event.id, input.id);
@@ -724,36 +783,46 @@ export const controlRouter = router({
     }),
 
   create: coursesEditRaceProcedure
+    .meta({
+      mcp: {
+        summary: "Creates a control, start, finish or crossing point at a position on the map",
+        description:
+          "Answers with its id, which courses name it by. A control needs a code that no other has; a start or finish given none gets one. " +
+          "course.controlCoordinates shows positions in the same millimetres.",
+        risk: "write",
+        example: { codes: "41", kind: "control", xpos: 12.5, ypos: -30.2, description: { d: "2.004", g: "11.101" } },
+      },
+    })
     .input(
       z
         .object({
-          name: z.string().optional().default(""),
+          name: z.string().optional().default("").describe("A name, usually none; courses tell starts apart by theirs"),
           /**
            * Punch codes (`;`-separated positive integers). Required for
            * normal controls; a start / finish (status 4/5) given none takes
            * the lowest free code in 3–10, then 11–30 (F32, course-layer.md
            * §6.3); crossing and map-issue points are code-less.
            */
-          codes: z.string().optional().default(""),
-          status: z.number().int().optional().default(0),
+          codes: z.string().optional().default("").describe("The punch code, 31 and up; several with a semicolon between"),
+          status: z.number().int().optional().default(0).describe("0 in use, 1 bad, 2 multiple, 4 start, 5 finish, 7 no timing, 8 optional, 9 bad and no timing, 11 check, 12 clear, 13 readout"),
           /**
            * Site kind (docs/course-layer.md §6.3); default from `status`
            * (4 / 5 → start / finish, else control). Crossing and map-issue
            * points are code-less, a start / finish given no code takes one
            * (F32); `status` follows a start / finish kind.
            */
-          kind: z.enum(["control", "start", "finish", "map_exchange", "crossing_point", "map_issue"]).optional(),
-          timeAdjust: z.number().int().optional().default(0),
-          minTime: z.number().int().optional().default(0),
+          kind: z.enum(["control", "start", "finish", "map_exchange", "crossing_point", "map_issue"]).describe("What stands there; crossing_point and map_issue have no code").optional(),
+          timeAdjust: z.number().int().optional().default(0).describe("Kept with the control; no result depends on it"),
+          minTime: z.number().int().optional().default(0).describe("Kept with the control; no result depends on it"),
           /** Map position in paper mm (course editor). Both or neither. */
-          xpos: z.number().finite().optional(),
-          ypos: z.number().finite().optional(),
-          description: controlDescriptionSchema.optional(),
+          xpos: z.number().finite().describe("To the east, in millimetres on the map's paper; give ypos too").optional(),
+          ypos: z.number().finite().describe("To the north, in millimetres on the map's paper").optional(),
+          description: controlDescriptionSchema.describe("The control description, as IOF symbol numbers by column").optional(),
           /**
            * When true and no explicit `description` is given, fill the
            * top map-based suggestion at (xpos, ypos) in the same write.
            */
-          autoDescribe: z.boolean().optional(),
+          autoDescribe: z.boolean().describe("Describe it from the map, when no description is given").optional(),
         })
         .refine((v) => (v.xpos === undefined) === (v.ypos === undefined), {
           message: "xpos and ypos must be provided together",
@@ -884,43 +953,58 @@ export const controlRouter = router({
    * right to move controls; SLICES.md slice D, decision 4).
    */
   update: coursesEditOrReviewRaceProcedure
+    .meta({
+      mcp: {
+        summary: "Changes a control: its position, code, status, description or notes",
+        description:
+          "Only the fields given are changed. Every course that uses the control changes with it. " +
+          "A changed code is also the control's new id.",
+        risk: "write",
+      },
+    })
     .input(
       z
         .object({
-          id: z.number().int(),
-          name: z.string().optional(),
-          codes: z.string().optional(),
-          status: z.number().int().optional(),
-          timeAdjust: z.number().int().optional(),
-          minTime: z.number().int().optional(),
-          radioType: z.string().optional(),
-          airPlus: z.string().optional(),
+          id: z.number().int().describe("The control's id: its punch code, or its number when it has none"),
+          name: z.string().describe("A new name").optional(),
+          codes: z.string().describe("The punch code; several with a semicolon between").optional(),
+          status: z.number().int().describe("0 in use, 1 bad, 2 multiple, 4 start, 5 finish, 7 no timing, 8 optional, 9 bad and no timing, 11 check, 12 clear, 13 readout").optional(),
+          timeAdjust: z.number().int().describe("Kept with the control; no result depends on it").optional(),
+          minTime: z.number().int().describe("Kept with the control; no result depends on it").optional(),
+          radioType: z.string().describe("normal, internal_radio or public_radio").optional(),
+          airPlus: z.string().describe("default, on or off").optional(),
           /** Map position in paper mm (course editor). Both or neither. */
-          xpos: z.number().finite().optional(),
-          ypos: z.number().finite().optional(),
+          xpos: z.number().finite().describe("To the east, in millimetres on the map's paper; give ypos too").optional(),
+          ypos: z.number().finite().describe("To the north, in millimetres on the map's paper").optional(),
           /** IOF description; null clears it. */
-          description: controlDescriptionSchema.nullable().optional(),
+          description: controlDescriptionSchema.nullable().describe("The control description, as IOF symbol numbers by column; null clears it").optional(),
           /**
            * When true, fill the top map-based suggestion at the (new)
            * position if the control has no description, or if its current
            * description is the untouched autodetect result for the old
            * position. Hand-edited descriptions are left alone.
            */
-          autoDescribe: z.boolean().optional(),
+          autoDescribe: z.boolean().describe("Describe it from the map, unless somebody has described it by hand").optional(),
           /**
            * Site kind (docs/course-layer.md §6.3); `status` 4 / 5 follows it.
            * A change that would leave a stored structure invalid is refused
            * (`assertKindChangeAllowed`).
            */
-          kind: z.enum(["control", "start", "finish", "map_exchange", "crossing_point", "map_issue"]).optional(),
+          kind: z.enum(["control", "start", "finish", "map_exchange", "crossing_point", "map_issue"]).describe("What stands there; crossing_point and map_issue have no code").optional(),
           /** Manual circle gaps, compass degrees. */
           circleGaps: z
-            .array(z.object({ start: z.number().finite(), end: z.number().finite() }))
+            .array(
+              z.object({
+                start: z.number().finite().describe("Degrees clockwise from north"),
+                end: z.number().finite().describe("Degrees clockwise from north"),
+              }),
+            )
+            .describe("Openings in the circle, replacing those it has")
             .optional(),
           /** Setter / controller notes (`courses.review`). */
-          notes: z.string().max(4000).optional(),
+          notes: z.string().max(4000).describe("The setter's and controller's notes").optional(),
           /** The control's `version` the client edited from; stale → CONFLICT (docs/course-layer.md §7). */
-          baseVersion: baseVersionSchema.optional(),
+          baseVersion: baseVersionSchema.describe("The control's version as you read it").optional(),
         })
         .refine((v) => (v.xpos === undefined) === (v.ypos === undefined), {
           message: "xpos and ypos must be provided together",
@@ -1009,31 +1093,7 @@ export const controlRouter = router({
       /** The courses a kind change re-mirrored and their new tokens (the editor's own chain, docs/course-editor.md §3). */
       const advanced: { id: number; version: string }[] = [];
       const version = await ctx.db.$transaction(async (tx) => {
-        if (baseVersion !== undefined) {
-          const now = await lockControlVersion(tx, c.id);
-          if (now !== BigInt(baseVersion)) {
-            const row = await tx.control.findUniqueOrThrow({ where: { id: c.id } });
-            const base = await basePayload(tx, ctx.event.id, "control.upserted", c.id, baseVersion);
-            throw versionConflict({
-              kind: "control",
-              id: publicControlId(row),
-              version: now.toString(),
-              current: {
-                id: publicControlId(row),
-                name: row.name,
-                codes: row.codes,
-                status: controlStatusToValue(row.status),
-                xpos: row.xpos,
-                ypos: row.ypos,
-                description: descriptionDto(row),
-                ...siteFieldsDto(row),
-              },
-              differing: base
-                ? controlFieldsDiff(conflictFields(base.fields), conflictFields(row as unknown as Record<string, unknown>))
-                : null,
-            });
-          }
-        }
+        await assertControlVersion(tx, ctx.event.id, c.id, baseVersion);
         const kindChanged = data.kind !== undefined && data.kind !== siteKind(c);
         if (kindChanged) await assertKindChangeAllowed(tx, ctx.event.id, c, data.kind as ControlKind);
         // Courses that depend on the control, computed before the write (a
@@ -1094,10 +1154,18 @@ export const controlRouter = router({
    * `checked_at` / `checked_by` and advances the control's token.
    */
   check: coursesReviewRaceProcedure
-    .input(z.object({ controlId: z.number().int(), checked: z.boolean() }))
+    .meta({ mcp: { summary: "Marks a control as checked in the terrain, or takes the mark away", risk: "write" } })
+    .input(
+      z.object({
+        controlId: z.number().int().describe("The control's id: its punch code"),
+        checked: z.boolean().describe("Whether it is checked"),
+        baseVersion: baseVersionSchema.describe("The control's version as you read it").optional(),
+      }),
+    )
     .mutation(async ({ ctx, input }) => {
       const c = await getControlByCode(ctx.db, ctx.event.id, input.controlId);
       const version = await ctx.db.$transaction(async (tx) => {
+        await assertControlVersion(tx, ctx.event.id, c.id, input.baseVersion);
         await tx.control.update({
           where: { id: c.id },
           data: input.checked
@@ -1109,15 +1177,39 @@ export const controlRouter = router({
       return { version: version.toString() };
     }),
 
+  deletePreview: coursesViewProcedure
+    .meta({ mcp: { summary: "What deleting a control would change: the courses that lose it", risk: "read" } })
+    .input(z.object({ id: z.number().int().describe("The control's id: its punch code, or its number when it has none") }))
+    .query(async ({ ctx, input }) => {
+      const c = await getControlByCode(ctx.db, ctx.event.id, input.id);
+      const { using, naming } = await coursesOfDeletedControl(ctx.db, ctx.event.id, c);
+      const courses = await ctx.db.course.findMany({
+        // A variant loses it with its root.
+        where: { id: { in: [...using, ...naming] }, removed: false, parentCourseId: null },
+        select: { seq: true, name: true },
+        orderBy: { seq: "asc" },
+      });
+      return { codes: c.codes, name: c.name, status: c.status, version: c.version.toString(), courses: courses.map(({ seq, name }) => ({ id: seq, name })) };
+    }),
+
   delete: coursesEditRaceProcedure
-    .input(z.object({ id: z.number().int() }))
+    .meta({
+      mcp: {
+        summary: "Deletes a control and takes it out of every course",
+        description:
+          "Deleted courses lose it too. control.restore brings the control back, but not into the courses. To take it out of one course only, use course.update.",
+        risk: "destructive",
+        preview: { op: "control.deletePreview" },
+      },
+    })
+    .input(z.object({ id: z.number().int().describe("The control's id: its punch code, or its number when it has none") }))
     .mutation(async ({ ctx, input }) => {
       const c = await getControlByCode(ctx.db, ctx.event.id, input.id);
       const courseVersions = await ctx.db.$transaction(async (tx) => {
         // Dependent courses are computed while the control still counts
         // as active — the start/finish default (lowest live seq) must
         // see the pre-delete world.
-        const courseIds = await courseIdsUsingControl(tx, ctx.event.id, c);
+        const { using: courseIds, naming: visited } = await coursesOfDeletedControl(tx, ctx.event.id, c);
         await tx.control.update({
           where: { id: c.id },
           data: { removed: true },
@@ -1127,16 +1219,6 @@ export const controlRouter = router({
         // circle, symbol-less description rows, and sequence entries
         // that can't be removed (course.update resolves ids against
         // ACTIVE controls only and would 404 on the dead reference).
-        const visited = new Set([
-          ...(
-            await tx.courseControl.findMany({
-              where: { controlId: c.id },
-              select: { courseId: true },
-            })
-          ).map((cc) => cc.courseId),
-          // An explicit start / finish item in a stored structure.
-          ...(await coursesNamingInStructure(tx, ctx.event.id, c.id)),
-        ]);
         await tx.courseControl.deleteMany({ where: { controlId: c.id } });
         // The courses that named it lose an item: their structure is
         // rewritten (and their token advances); the rest only reference it
@@ -1199,7 +1281,14 @@ export const controlRouter = router({
    * references and journal identity stay intact).
    */
   restore: coursesEditRaceProcedure
-    .input(z.object({ id: z.number().int() }))
+    .meta({
+      mcp: {
+        summary: "Brings back a deleted control",
+        description: "Not into the courses it was on: put it back there with course.update.",
+        risk: "write",
+      },
+    })
+    .input(z.object({ id: z.number().int().describe("The deleted control's id: its punch code, or its number when it had none") }))
     .mutation(async ({ ctx, input }) => {
       const codeStr = String(input.id);
       // Deleted controls are invisible to getControlByCode, so match the
@@ -1273,7 +1362,8 @@ export const controlRouter = router({
    * the write had no signed-in user.
    */
   lastChange: coursesViewProcedure
-    .input(z.object({ id: z.number().int() }))
+    .meta({ mcp: { summary: "Who last changed a control, and when", risk: "read", data: "personal" } })
+    .input(z.object({ id: z.number().int().describe("The control's id: its punch code, or its number when it has none") }))
     .query(async ({ ctx, input }) => {
       const c = await getControlByCode(ctx.db, ctx.event.id, input.id);
       return lastWriter(ctx.db, ctx.event.id, "control.upserted", c.id);
@@ -1281,7 +1371,14 @@ export const controlRouter = router({
 
   /** Alias for getById so the web side can read `control.detail`. */
   detail: coursesViewProcedure
-    .input(z.object({ id: z.number().int() }))
+    .meta({
+      mcp: {
+        summary: "One control with its description, its SI units and the courses that use it",
+        description: "Its kind, notes and version token are in control.list, its place in course.controlCoordinates.",
+        risk: "read",
+      },
+    })
+    .input(z.object({ id: z.number().int().describe("The control's id: its punch code, or its number when it has none") }))
     .query(async ({ ctx, input }) => {
       const c = await getControlByCode(ctx.db, ctx.event.id, input.id);
       const units = await ctx.db.controlUnit.findMany({
@@ -1392,6 +1489,7 @@ export const controlRouter = router({
    * extra.
    */
   suggestDescription: coursesViewProcedure
+    .meta({ mcp: { hidden: "Answers which map symbol lies where; asked point by point it would give the vector map away." } })
     .input(
       z.object({
         x: z.number().finite(),
@@ -1415,7 +1513,14 @@ export const controlRouter = router({
    * stay awake after the last programming touch. Returned in the
    * legacy field names so the page renders without a follow-up patch.
    */
-  getAirPlusConfig: coursesViewProcedure.query(async ({ ctx }) => {
+  getAirPlusConfig: coursesViewProcedure
+    .meta({
+      mcp: {
+        summary: "The event's AIR+ setting and how many hours the control units stay awake",
+        risk: "read",
+      },
+    })
+    .query(async ({ ctx }) => {
     const event = await ctx.db.event.findUnique({
       where: { id: ctx.event.id },
       select: { airPlus: true, awakeHours: true },
@@ -1427,11 +1532,18 @@ export const controlRouter = router({
   }),
 
   setAirPlusConfig: coursesEditRaceProcedure
+    .meta({
+      mcp: {
+        summary: "Turns AIR+ on or off for the event, and sets how long the control units stay awake",
+        description: "It is what the units get when they are programmed next; it does not reach units in the forest.",
+        risk: "write",
+      },
+    })
     .input(
       z.object({
-        enabled: z.boolean().optional(),
-        airPlus: z.boolean().optional(),
-        awakeHours: z.number().int().min(1).max(48).optional(),
+        enabled: z.boolean().optional().describe("Contact-free punching for the event"),
+        airPlus: z.boolean().optional().describe("The same as enabled"),
+        awakeHours: z.number().int().min(1).max(48).optional().describe("Hours a unit stays awake after it was programmed or punched"),
       }),
     )
     .mutation(async ({ ctx, input }) => {
@@ -1457,14 +1569,23 @@ export const controlRouter = router({
    * is single-control only — it doesn't make sense for bulk edits.
    */
   upsertConfig: coursesEditRaceProcedure
+    .meta({
+      mcp: {
+        summary: "Sets what controls' units are: radio, AIR+ and which unit stands there",
+        description:
+          "It is what the units get when they are programmed next. `airPlusEnabled` for the whole event is in control.setAirPlusConfig.",
+        risk: "write",
+      },
+    })
     .input(
       z.object({
-        controlId: z.number().int().optional(),
-        controlIds: z.array(z.number().int()).optional(),
+        controlId: z.number().int().optional().describe("The control's id: its punch code, or its number when it has none"),
+        controlIds: z.array(z.number().int()).optional().describe("Several controls at once, instead of controlId"),
         radioType: z
           .enum(["normal", "internal_radio", "public_radio"])
-          .optional(),
-        airPlus: z.enum(["default", "on", "off"]).optional(),
+          .optional()
+          .describe("normal has no radio; internal_radio is for the organisers; public_radio is for speaker and live results"),
+        airPlus: z.enum(["default", "on", "off"]).optional().describe("default does as the event does"),
         /**
          * Per-control AIR+ "autosend" override. The protocol values
          * are 'last' (send only the most recent unsent punch), 'unsent'
@@ -1473,8 +1594,8 @@ export const controlRouter = router({
          * will move into a per-control JSONB once the EventPage AIR+
          * panel needs to read it back.
          */
-        autosendMode: z.enum(["last", "unsent", "all"]).optional(),
-        stationSerial: z.number().int().nullable().optional(),
+        autosendMode: z.enum(["last", "unsent", "all"]).optional().describe("What a radio unit sends of a card: the last punch, those not sent yet, or all"),
+        stationSerial: z.number().int().nullable().optional().describe("Serial number of the unit that stands there, for one control only. null removes the unit from the event, with the battery and firmware that were noted"),
       }),
     )
     .mutation(async ({ ctx, input }) => {
@@ -1565,7 +1686,9 @@ export const controlRouter = router({
    *     includes the best sample's RTT so the operator can judge
    *     trust — sub-50ms RTT means the reading is accurate to a couple ms.
    */
-  serverTime: coursesViewProcedure.query(async () => {
+  serverTime: coursesViewProcedure
+    .meta({ mcp: { hidden: "Station-programming clock check that probes an NTP server on each call." } })
+    .query(async () => {
     const serverMs = Date.now();
     const { driftMs, sourceLabel } = await measureNtpDrift();
     return {
@@ -1587,21 +1710,29 @@ export const controlRouter = router({
    * `battery_low` flag to drive the low-battery badge.
    */
   recordProgramming: coursesEditProcedure
+    .meta({
+      mcp: {
+        summary: "Notes that a control unit was programmed, with its code, battery and firmware",
+        description:
+          "A note about work somebody has done: it does not program a unit. Oxygen's own programming page makes it by itself.",
+        risk: "write",
+      },
+    })
     .input(
       z.object({
-        stationSerial: z.number().int(),
-        controlId: z.number().int().optional(),
+        stationSerial: z.number().int().describe("The unit's serial number"),
+        controlId: z.number().int().optional().describe("The control's id: its punch code, or its number when it has none"),
         /**
          * `programmedCode` is the legacy input name (the code the
          * station was just programmed to advertise); the DB column
          * was renamed to `lastProgrammedCode` in the PG schema so we
          * accept both shapes.
          */
-        programmedCode: z.number().int().optional(),
-        lastProgrammedCode: z.number().int().optional(),
-        firmwareVersion: z.string().optional(),
-        modelId: z.number().int().optional(),
-        modelName: z.string().optional(),
+        programmedCode: z.number().int().optional().describe("The same as lastProgrammedCode"),
+        lastProgrammedCode: z.number().int().optional().describe("The punch code the unit now has"),
+        firmwareVersion: z.string().optional().describe("The unit's firmware"),
+        modelId: z.number().int().optional().describe("SPORTident's number for the model"),
+        modelName: z.string().optional().describe("The model, such as BSF8"),
         /**
          * Battery voltage in **millivolts** read from the station during
          * programming. Persisted on `control_units.battery_voltage_mv`
@@ -1614,11 +1745,11 @@ export const controlRouter = router({
          * reports volts), which would otherwise persist as a few mV and
          * permanently mark the unit as flat.
          */
-        batteryVoltage: batteryMvSchema,
-        batteryVoltageMv: batteryMvSchema,
-        batteryLow: z.boolean().optional(),
+        batteryVoltage: batteryMvSchema.describe("The same as batteryVoltageMv"),
+        batteryVoltageMv: batteryMvSchema.describe("The unit's battery in millivolts"),
+        batteryLow: z.boolean().optional().describe("The battery should be changed"),
         /** Operator flagged that they wiped the station's backup memory. */
-        memoryCleared: z.boolean().optional(),
+        memoryCleared: z.boolean().optional().describe("The memory was cleared"),
         /**
          * SRR_CFG bit read from the station while programming. The
          * Controls page surfaces this as an "SRR+" badge so the
@@ -1627,7 +1758,7 @@ export const controlRouter = router({
          * an AIR+ unit without SRR). Optional because older callers
          * never sent it; absent → leave the persisted value alone.
          */
-        srrCfg: z.boolean().optional(),
+        srrCfg: z.boolean().optional().describe("Its short range radio is on"),
       }),
     )
     .mutation(async ({ ctx, input }) => {
@@ -1705,7 +1836,15 @@ export const controlRouter = router({
    *   - time_mismatch   — start/finish punch but time differs >1s
    *   - unknown         — regular control (no canonical reference time)
    */
-  listAllBackupPunches: raceOperateProcedure.query(async ({ ctx }) => {
+  listAllBackupPunches: raceOperateProcedure
+    .meta({
+      mcp: {
+        summary: "Lists the punches read from the control units' memory, matched to the runners",
+        risk: "read",
+        data: "personal",
+      },
+    })
+    .query(async ({ ctx }) => {
     const eventId = ctx.event.id;
     const punches = await ctx.db.punch.findMany({
       where: { eventId, source: "backup_memory", removed: false },
@@ -1788,10 +1927,19 @@ export const controlRouter = router({
    * matcher) see it.
    */
   pushBackupPunch: raceOperateRaceProcedure
-    .input(z.object({ punchId: z.string().uuid() }))
+    .meta({
+      mcp: {
+        summary: "Lets a punch from a control unit's memory count for its card",
+        description:
+          "From then on the read-out counts it with the card's own. The runner's saved result does not change by itself: see cardReadout.applyResult.",
+        risk: "write",
+        data: "personal",
+      },
+    })
+    .input(z.object({ punchId: z.string().uuid().describe("`id` in control.listAllBackupPunches; one with `pushedToPunch` counts already and is left as it is") }))
     .mutation(async ({ ctx, input }) => {
       const bp = await ctx.db.punch.findUnique({ where: { id: input.punchId } });
-      if (!bp || bp.eventId !== ctx.event.id) {
+      if (!bp || bp.eventId !== ctx.event.id || bp.source !== "backup_memory") {
         throw new TRPCError({
           code: "NOT_FOUND",
           message: `Backup punch ${input.punchId} not found`,
@@ -1801,7 +1949,10 @@ export const controlRouter = router({
       // roll back together. The minted id travels in the payload so every
       // node stores the mirror under the same UUID.
       const mirrorId = uuidv7();
-      await ctx.db.$transaction(async (tx) => {
+      const alreadyPushed = await ctx.db.$transaction(async (tx) => {
+        // The flag is taken first: of two pushes at once only one adds the punch.
+        const taken = await tx.punch.updateMany({ where: { id: bp.id, isOriginal: true }, data: { isOriginal: false } });
+        if (taken.count === 0) return true;
         await tx.punch.create({
           data: {
             id: mirrorId,
@@ -1815,10 +1966,6 @@ export const controlRouter = router({
             subSecond: bp.subSecond,
             source: "manual",
           },
-        });
-        await tx.punch.update({
-          where: { id: bp.id },
-          data: { isOriginal: false },
         });
         await appendJournal(tx, {
           eventId: ctx.event.id,
@@ -1834,8 +1981,9 @@ export const controlRouter = router({
             pushedFrom: bp.id,
           },
         });
+        return false;
       });
-      return { success: true as const };
+      return { success: true as const, alreadyPushed };
     }),
 
   /**
@@ -1856,21 +2004,32 @@ export const controlRouter = router({
    * once it is pushed (`pushBackupPunch` adds the `manual` mirror).
    */
   importBackupPunches: raceOperateRaceProcedure
+    .meta({
+      mcp: {
+        summary: "Takes in the punches a control unit kept in its memory, as evidence",
+        description:
+          "They count for nobody until control.pushBackupPunch takes one over. Sending the same memory twice stores it twice.",
+        risk: "write",
+        data: "personal",
+      },
+    })
     .input(
       z.object({
-        controlId: z.number().int().optional(),
-        stationSerial: z.number().int().optional(),
-        punches: z.array(
-          z.object({
-            cardNo: z.number().int(),
-            punchTime: z.number().int().optional(),
-            punchDatetime: z.string().optional(),
-            controlCode: z.number().int().optional(),
-            time: z.number().int().optional(),
-            punchedAt: z.string().optional(),
-            subSecond: z.number().int().optional(),
-          }),
-        ),
+        controlId: z.number().int().optional().describe("The control's id: its punch code, or its number when it has none"),
+        stationSerial: z.number().int().optional().describe("The unit's serial number"),
+        punches: z
+          .array(
+            z.object({
+              cardNo: z.number().int().describe("The SI card's number"),
+              punchTime: z.number().int().optional().describe("The same as time"),
+              punchDatetime: z.string().optional().describe("The same as punchedAt"),
+              controlCode: z.number().int().optional().describe("The punch code; without it the control's"),
+              time: z.number().int().optional().describe("The unit's clock, in tenths of a second since midnight"),
+              punchedAt: z.string().optional().describe("Date and time as an ISO string, when the unit knows the date"),
+              subSecond: z.number().int().optional().describe("The unit's own fraction of the second, in 1/256"),
+            }),
+          )
+          .describe("The punches in the memory"),
       }),
     )
     .mutation(async ({ ctx, input }) => {

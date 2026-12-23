@@ -323,6 +323,13 @@ Ctrl+Z pressed twice before the first undo's reply is two writes in order,
 not two on one token (docs/bugfixes/editor-overlapping-course-writes.md). A
 refused write passes the token its refusal seeded to the next; writes of
 different rows do not wait for each other.
+A course object's edit (§7) goes on the token the object had when the edit
+began: the press of a drag, the shown object of a field
+(`updateObject`'s `since`). This client's own writes since are followed
+(`chainEnd`); anybody else's makes the server refuse, also when the list
+has brought their row meanwhile, so a drag never overwrites a change that
+arrived under it. The page objects and maps of Layout mode follow the same
+rule (`course-layout.md` §2).
 `course.setControlLabelOffset`, `course.create` / `clone` and
 `control.delete` take no token and seed the ones they return
 (`setControlLabelOffset` advances the course's token, so it queues as a
@@ -569,7 +576,7 @@ server takes as typed.
 | inspector code | inline edit → `control.update { codes }` | the previous codes |
 | visit order | `setStructure({ orderMode })` | `setStructure(prev)` |
 | description sheet: finish variant (`editor-finish-kind`), finish length (`editor-finish-length`), special row add / anchor / kind / length / remove (`editor-add-special`, `editor-special-row` → `-after`, `-kind`, `-length`, `-remove`) | `course.update { id, descriptionInstructions, baseVersion }` — the whole value, with the course's token | `course.update` with the previous value (`null` when there was none) |
-| create / clone | `course.create` (suggests classes without a course; an exact name links it) / `course.clone` | not undoable (no `course.restore`) |
+| create / clone | `course.create` (suggests classes without a course; an exact name links it) / `course.clone` | not undoable in the editor (`course.restore` brings a deleted course back, `course-layer.md` §12.5; the editor does not use it yet) |
 | auto cuts | `course.setOverprintCuts` | not undoable (an event setting). The GL layer, the vector print and the legacy geometry follow it (`course-layer.md` §3.4, D17): off, no automatic slits or leg gaps; stored circle and leg gaps still draw. The canvas redraws once the toggle's `course.getOverprintCuts` refetch answers |
 
 Free-order courses show codes instead of numbers and no legs or leg
@@ -1514,8 +1521,13 @@ Row F5 (08 §5.2 rail `X`, §5.3 "Map exchange"; the layer's rules
 
 ## 7. Course objects in the editor
 
-The editor reads `courseObject.list` (MapPanel's cache, until reload) and
-invalidates it after every write. On the canvas it shows the objects
+The editor reads `courseObject.list` (MapPanel's cache) and
+invalidates it after every write, its own at once and others' within a
+poll (§11). A draft (the geometry or style shown while a gesture runs and
+until its write is in the list) goes when the list is read again, except
+one whose pointer is still down. A selected object that is no longer in the list leaves the
+selection, unless this page has just made it and the list has yet to bring
+it. On the canvas it shows the objects
 `courseObjectsForView` keeps for the view (the selected course's, else
 the `all`-scoped ones) — the layer draws them (`course-layer.md` §8.3);
 filter regions and toner savers are outlined by the UI layer. Since F12
@@ -1590,8 +1602,8 @@ any other, with `source = 'layout'` that the wire does not carry.
   never an old class row) and its rotation
   to minus the window's (the meridian tilt), so a whole-sheet overlay
   covers the frame exactly and stands upright on the page however far the
-  map is turned (`lib/editor/frame-fit.ts`, the inverse use of
-  `mapToPage`, `course-layout.md` §1 "Space"). The box takes the frame's
+  map is turned (`course.fitPatch`, `packages/shared/src/course/frame-fit.ts`,
+  the inverse use of `mapToPage`, `course-layout.md` §1 "Space"). The box takes the frame's
   ratio (the aspect lock is not consulted); the rotation is stored
   unrounded; crop, flips, opacity, blend, knockout and the hide flags stay.
   One update (geometry and props) and one undo entry, through the style
@@ -1600,7 +1612,14 @@ any other, with `source = 'layout'` that the wire does not carry.
   write). An image drawn in several courses has one box: it fits one
   sheet's frame only. Without a sheet for the view the button is disabled
   and its hint (`fitFrameNoSheet`) says to add one in Layout mode. A
-  sheet picker for a course with several sheets is pending. A
+  sheet picker for a course with several sheets is pending. The server
+  does the same for a map that is named (`courseObject.fitToFrame`, slice
+  Q, Q9: for Claude; the editor writes through `update` for its undo): the
+  window is `resolveSheet`'s, an attached image is fitted where it is
+  drawn with `at` set to its control's place now, and it is refused for
+  another kind, for a map that does not show the image, by its scope or because the
+  control it follows is not on it (`BAD_REQUEST`)
+  and for one without a template (`PRECONDITION_FAILED`). A
   size or crop edit writes geometry and props in one update. A **crop
   edit keeps the visible pixels' scale and place**: the box shrinks or
   grows by the crop and its centre moves with the crop's centre, through
@@ -2548,10 +2567,36 @@ signed-in user's display name, else email; an instance without sign-in
 (or a user without either) shows "Someone". Presence is informational: it
 never blocks a write — the version tokens (§3) do that.
 
-**Others' changes refresh the editor while it is idle.** Unchanged
-machinery: `useExternalChanges`'s 5 s poll sees the `oCourse` / `oControl`
-counters move and invalidates the `course` / `control` queries, so the
-sequence, the sites and the layer re-render. Beyond that, when the selected
+**Others' changes refresh the editor while it is idle.**
+`useExternalChanges`'s 5 s poll sees a table's watermark move and reads its
+queries again (`course-layer.md` §7 has the table), so the sequence, the sites, the
+objects, the printed maps, the page objects, the images and the map's
+corrections follow what another person, another tab or Claude wrote. For
+objects and maps that is all: they change on the page without a line about it.
+
+**Not while something is being edited.** Nothing is read again while
+(`useEditHold`, `lib/external-hold.ts`)
+
+- a pointer is down (the main button, a finger, a pen), or a row of the
+  sequence is being dragged,
+- a field has been typed in and not left yet (Enter is no sign: some
+  fields commit only as they are left); a minute without typing ends it,
+- a write, an undo or a redo is on its way.
+
+The poll goes on; what moved meanwhile is read once, when the last of
+these ends. The object under the pointer and the text in the field
+therefore stay as they are. If somebody changed that very object, the
+edit is refused on its token (§3 "Tokens") with the refresh notice, and
+theirs is shown; an undo of it is skipped (§3 "Undo after another
+editor's change"). A browser window that loses the focus, or a mouse
+that comes back with no button down, lets go of the pointer, and a field
+that leaves the page is let go within a second.
+
+A write's own answer is not held back: it reads the course, the controls
+and the objects again as before, so others' changes can come in under the next drag. The token
+rule of §3 covers that: the drag is refused, not sent over theirs.
+
+**A course changed elsewhere says so.** When the selected
 course's token (from `course.list`) moves to one this client's own writes
 did not return (`EditorWrites.ownCourseVersions`), the page shows one line,
 `editor-external-change`: "‹who› changed this course at ‹time› — the
@@ -3782,6 +3827,8 @@ whose poll ran meanwhile simply does not conflict (decision log, D10).
 | unit (web) | `packages/web/src/map-gl/__tests__/worker-course.test.ts`, `engine.test.ts` | the course reply's hit index (local ids, refs `site` / `leg` / `number`, a site found at its centre; null on clear) and its way to the host |
 | unit (web) | `packages/web/src/lib/editor/__tests__/hit.test.ts` | §5 (D12) |
 | unit (web) | `lib/editor/__tests__/url.test.ts` | §1 "URL" (F31): every writable state round-trips through `editorSearchFor` → `parseEditorUrl`; defaults omitted (no course, Course mode, Course view; Layout's first variant); the fixed order; a phone writes `mode=course`, `mode=field` is always written; `control` read and never written; foreign params kept; every invalid case dropped and named (non-integer, zero, negative, leading-zero and over-long ids, an unknown mode or view, an old Class view link (`view=class`, `class`, its variant: all dropped, K14), Variant view without its key, a key where nothing draws one, `sheet` outside Layout, `template` anywhere (K7a: an old template link opens Layout's default, and `mode=layout&view=all&template=` the all-controls map)); the cleaned URL after a bad inbound; `checkInbound` takes a cached hit, waits on a miss while a fetch is in flight, rejects one only after a fetch since mount or an error, and `fetchIfIdle` fetches once. `field.test.ts` "initial mode": the URL's mode wins on both devices, `layout` on a phone is Field |
+| unit (web) | `lib/__tests__/external-hold.test.ts`, `hooks/__tests__/useExternalChanges.test.tsx`, `lib/editor/__tests__/object-drafts.test.ts`, `write-client.test.ts` "an object edit goes on the token it was made on…", `pages/editor/__tests__/bindings.test.ts` "withPress" | §11 (Q5): what holds and what lets go; §7: which drafts a new list drops; §3 "Tokens": the edit's own token |
+| E2E | `e2e/course-editor-live.spec.ts`, `field-mode.spec.ts` "after offline, the tab catches up…" | §11 (Q5): objects, maps, page objects and the Maps list follow; a change during a drag or while typing waits; the same object changed is refused and theirs stays, also when its row reached the page during the drag; the image picker follows; undo skipped; a deleted selection |
 | unit (web) | `lib/editor/__tests__/conflict.test.ts`, `write-client.test.ts` | §3: rebase vs moved vs refresh, unknown base, structure never merged; tokens sent and advanced, one re-send, `EditorConflict`, code re-keying, delete seeding |
 | unit (web) | `lib/editor/__tests__/write-client.test.ts` (own chain, `since`, `guarded`, field rule and bridges, `writeRow`, patch order), `write-gate.test.ts`, `undo-guard.test.ts`, `lib/__tests__/undo-stack.test.ts` (serialised steps, the gate as lock), `lib/__tests__/map-document-cache.test.ts` (older patch delivery), `lib/__tests__/control-outbox.test.ts` (`active`) | §3 "Undo after another editor's change" (D6), "Write gate", "A notice stays until it is answered", "One event per editor" (package 24) |
 | integration | `packages/api/src/__tests__/integration/course-structure.test.ts` (`control.update` answers re-mirrored courses) | §3 own tokens of other procedures |
@@ -3833,7 +3880,7 @@ whose poll ran meanwhile simply does not conflict (decision log, D10).
 | unit | `lib/editor/__tests__/clipboard.test.ts`, `lib/editor/__tests__/write-client.test.ts` (`createObjects`) | §7 "Duplicate, copy, cut, paste" |
 | unit / E2E | `lib/editor/__tests__/style-fields.test.ts`, `clipboard.test.ts`; `e2e/course-editor-tools.spec.ts` (the J7 test) | J15 "Cut out graphics below": on writes `knockout: true`, off removes the key; duplicate, copy, both pastes and storage keep it; in the browser the checkbox writes and clears `props.knockout` |
 | unit / E2E | `style-fields.test.ts` (J22's `stylePatch`; J21's checkbox is E2E only); `e2e/course-editor-tools.spec.ts` "J21: a filter region keeps clear of cut-outs", "J22: a white-out keeps clear of cut-outs" | J21: the filter region's checkbox writes and removes `exceptCutouts`; the path under a transparent knockout hatch shows inside it and is cut beside it; moved, the hole follows. J22: the white-out's checkbox writes and removes the key; the map shows through the hatch's hole |
-| unit / E2E | `lib/editor/__tests__/frame-fit.test.ts`; `e2e/course-editor-tools.spec.ts` "J23: fit an image to the map frame" | J23: the box is the window and the turned box the frame through `pageToMap` (untilted, −6.37°, +12°; a turn under 0.05° is none); crop, flips and the rest kept, a 0 rotation's key removed; fitted already writes nothing; `defaultSheetFor` (view All, a course, never an old class row, none). In the browser (view All, the test map untilted, so the tilted case is unit-only): one write, the frame's ratio (when the test made the sheet), a second click writes nothing, Ctrl+Z restores the box; the box's position is held by the unit test only |
+| unit / integration / E2E | `packages/shared/src/course/__tests__/frame-fit.test.ts`, `lib/editor/__tests__/frame-fit.test.ts` (the default sheet); `course-objects.test.ts` "fitToFrame"; `e2e/course-editor-tools.spec.ts` "J23: fit an image to the map frame" | J23: the box is the window and the turned box the frame through `pageToMap` (untilted, −6.37°, +12°; a turn under 0.05° is none); crop, flips and the rest kept, a 0 rotation's key removed; fitted already writes nothing; `defaultSheetFor` (view All, a course, never an old class row, none). In the browser (view All, the test map untilted, so the tilted case is unit-only): one write, the frame's ratio (when the test made the sheet), a second click writes nothing, Ctrl+Z restores the box; the box's position is held by the unit test only |
 | unit | `lib/editor/__tests__/state.test.ts` (J16), `pages/editor/__tests__/bindings.test.ts` "object multi-selection (J16…)", `lib/editor/__tests__/write-client.test.ts` (`updateObjects`, `deleteObjects`), `lib/editor/__tests__/style-fields.test.ts` (`propsDiff`, J18) | §7 "Multi-selection" (J18) |
 | unit | `lib/editor/__tests__/multi-scope.test.ts` | §7 "Multi-selection", scope |
 | E2E | `e2e/course-editor-tools.spec.ts` "J16: object multi-selection" (`chromium`; scope boxes included) | §7 "Multi-selection" |
@@ -3953,8 +4000,9 @@ whose poll ran meanwhile simply does not conflict (decision log, D10).
   a write that sends no token (`setControlLabelOffset`, `control.delete`,
   `control.check`) links from the book's token, so a change elsewhere the
   client's poll has not seen yet is bridged as its own, and a course row
-  of such a write is guarded by the pre-check only; tokens on those
-  procedures are the follow-up. The other parts a template load writes
+  of such a write is guarded by the pre-check only. The follow-up:
+  send the token `setControlLabelOffset` and `control.check` now take, and
+  give `control.delete` one. The other parts a template load writes
   (`layout.loadTemplate`, which takes the named map's token only) are
   the same edge, narrowed to the round trip between the list read
   before the send and the server's lock; on a venue box that read is
@@ -4013,10 +4061,14 @@ whose poll ran meanwhile simply does not conflict (decision log, D10).
   corrections* off selects but draws no nodes and says nothing why; the
   inspector's *Split at node* shows `no-node` (its focus is `N`'s). A hint
   on the map would say it.
-- **Attached objects in the viewer and kiosk** (§7 "Attached objects",
+- **An undo about an object, a page object or a map that somebody deleted
+  meanwhile** (§3 "Undo after another editor's change") is sent and
+  refused by the server: *not found* on the error line, not the skipped
+  notice.
+- **Attached objects in the kiosk** (§7 "Attached objects",
   J10): they follow a moved control there too (the layer resolves), but
-  `courseObject.list` is cached until reload in the viewer (`course-layer.md`
-  §8.3), so a removed control's object shows detached only after a
+  the kiosk does not poll for others' changes (`course-layer.md`
+  §7), so a removed control's object shows detached only after a
   reload. During a control drag the UI-layer outline of a selected
   attached object follows only when the drag lands (the layer's derivation
   reports then).
