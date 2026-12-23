@@ -654,7 +654,7 @@ export const courseMapRouter = router({
       mcp: {
         summary: "Makes a printed map: of a course, or of all controls",
         description:
-          "A course's first map is easier made with layout.autoSheets, which also picks paper and scale. This one starts from the page a new map of the event gets, with your overrides and objects on it.",
+          "It starts from the page that most of the event's course maps have, with your overrides and objects on it. For the maps every course needs, one for each part between map exchanges, use layout.autoSheets.",
         risk: "write",
       },
     })
@@ -1045,7 +1045,7 @@ export const courseMapRouter = router({
     .input(
       z.object({
         courseId: z.number().int().positive().nullable().describe("The course's number; null for the maps that belong to no course"),
-        mapIds: z.array(z.number().int().positive()).describe("The numbers of its maps, the first first"),
+        mapIds: z.array(z.number().int().positive()).describe("The numbers of all its maps, the first first"),
       }),
     )
     .mutation(async ({ ctx, input }) => {

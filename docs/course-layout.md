@@ -1591,7 +1591,7 @@ courses' page and none of their furniture unless a shared object ticks
 does (step 1); an existing one is answered (`allControlsSheet`). With
 `courseId` too both parts run; `{}` leaves it alone.
 
-**Recalculate** (F10, `layout.recalculateSheet { sheet }`; 08 §4.6
+**Recalculate** (F10, `layout.recalculateSheet { sheet, baseVersion? }`; 08 §4.6
 "can be recalculated; moved items stay fixed until recalculated") refits
 an all-controls map to every placed control of the event, or a setter
 map to its group (§8), **in the map's own layout**

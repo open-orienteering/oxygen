@@ -31,6 +31,9 @@ const edit = async (op: string, input: unknown) => {
 const refusal = async (op: string, input: unknown) => (await run("oxygen_write", [{ op, input }])).results[0].error;
 const text = (id: string, words: string) => ({ id, kind: "text", anchor: "page", x: 20, y: 15, text: words, fontSizeMm: 5, color: "#000000" });
 
+const foreign = (other: TestEventContext) =>
+  other.db.graphic.create({ data: { eventId: other.eventId, name: `Foreign ${suffix}`, mime: "image/png", data: new Uint8Array([1]), sizeBytes: 1, widthPx: 1, heightPx: 1 } });
+
 beforeAll(async () => {
   vi.stubEnv("AUTH_MODE", "off");
   ctx = await createTestEvent("mcp_layout");
@@ -47,6 +50,7 @@ afterAll(async () => {
   vi.unstubAllEnvs();
   await server.close();
   await ctx.db.clubPageTemplate.deleteMany({ where: { name: { endsWith: suffix } } });
+  await ctx.db.clubMapTemplate.deleteMany({ where: { name: { endsWith: suffix } } });
   await ctx.db.graphic.deleteMany({ where: { name: { endsWith: suffix } } });
   await ctx.db.mcpCall.deleteMany({ where: { eventNameId: ctx.event.nameId } });
   await ctx.cleanup();
@@ -90,6 +94,10 @@ describe("a printed map's layout", () => {
     const { version } = await read("courseMap.get", { seq: sheet });
     expect((await edit("layout.loadTemplate", { ...onMap, target: { map: sheet, mapBaseVersion: version } })).maps).toMatchObject([{ id: sheet }]);
     expect((await edit("layout.loadTemplate", { template: ref, target: { courses: "all" }, mode: "add" })).maps).toMatchObject([{ id: sheet }]);
+    const stray = await edit("pageObject.create", { map: sheet, object: text("stray", "Old"), scope: { courses: "all" } });
+    const replaced = await edit("layout.loadTemplate", { template: ref, target: { courses: [courseId] }, mode: "replace" });
+    expect([...replaced.removedShared, ...replaced.narrowedShared]).toContain(stray.id);
+    expect((await refusal("layout.loadTemplate", { template: ref, target: { map: sheet, mapBaseVersion: "1", courses: [courseId] }, mode: "add" })).code).toBe("BAD_REQUEST");
   });
 });
 
@@ -127,7 +135,9 @@ it("setter maps are made, and controls moved between them", async () => {
   await edit("layout.moveToSetter", { controlId: a.controls[0], sheet: a.seq });
   await edit("layout.assignToSetters", { moves: [{ sheet: null, controls: [a.controls[0]] }] });
   expect((await edit("layout.adoptToSetters", {})).sheets.flatMap((s: any) => s.added)).toEqual([a.controls[0]]);
-  expect((await edit("layout.recalculateSheet", { sheet: a.seq })).seq).toBe(a.seq);
+  const { version } = await read("courseMap.get", { seq: a.seq });
+  expect((await edit("layout.recalculateSheet", { sheet: a.seq, baseVersion: version })).seq).toBe(a.seq);
+  expect((await refusal("layout.recalculateSheet", { sheet: a.seq, baseVersion: version })).code).toBe("CONFLICT");
 });
 
 describe("an image", () => {
@@ -156,11 +166,28 @@ describe("an image", () => {
       await makeCaller(other.event).courseObject.create({ kind: "image", geometry: [{ x: 0, y: 0 }, { x: 4, y: 2 }], props: { graphicId: club.id }, scope: { all: true } });
       const template = { paper: "A4" as const, orientation: "portrait" as const, objects: [{ id: "i", kind: "image" as const, anchor: "page" as const, graphicId: club.id, x: 5, y: 5, width: 20, height: 10 }] };
       await ctx.db.clubPageTemplate.create({ data: { name: `Sponsored ${suffix}`, payload: template } });
-      expect(await read("graphics.usage", { id: club.id })).toMatchObject({ club: true, maps: [], clubTemplates: [`Sponsored ${suffix}`], otherEvents: 1 });
+      const old = await ctx.db.clubMapTemplate.create({ data: { name: `Old ${suffix}`, payload: template } });
+      expect(await read("graphics.usage", { id: club.id })).toMatchObject({ club: true, maps: [], clubTemplates: [`Old ${suffix}`, `Sponsored ${suffix}`], otherEvents: 1 });
+      await ctx.db.clubPageTemplate.updateMany({ where: { name: `Sponsored ${suffix}` }, data: { legacyId: old.id } });
+      expect((await read("graphics.usage", { id: club.id })).clubTemplates).toEqual([`Sponsored ${suffix}`]);
+
+      expect((await run("oxygen_read", [{ op: "graphics.usage", input: { id: Number((await foreign(other)).id) } }])).results[0].error.code).toBe("NOT_FOUND");
     } finally {
       await other.cleanup();
     }
   });
+});
+
+it("an old map's image counts, its own and its template's, and an unused one has no uses", async () => {
+  const api = makeCaller(ctx.event);
+  const upload = async (name: string) => (await api.graphics.upload({ name: `${name} ${suffix}`, fileDataBase64: SVG.toString("base64") })).id;
+  const [own, templates, unused] = [await upload("Own"), await upload("Template's"), await upload("Unused")];
+  const image = (graphicId: number) => [{ id: "i", kind: "image", anchor: "page", graphicId, x: 5, y: 5, width: 20, height: 10 }];
+  const template = await ctx.db.mapTemplate.create({ data: { eventId: ctx.eventId, name: "Old", paper: "A4", orientation: "portrait", printScale: 10000, objects: image(templates) } });
+  const course = await ctx.db.course.findFirstOrThrow({ where: { eventId: ctx.eventId, seq: courseId } });
+  const { seq } = await ctx.db.courseMap.create({ data: { eventId: ctx.eventId, name: "Old map", kind: "course", courseId: course.id, templateId: template.id, objects: image(own) } });
+  for (const id of [own, templates]) expect((await read("graphics.usage", { id })).maps).toEqual([{ seq, name: "Old map" }]);
+  expect(await read("graphics.usage", { id: unused })).toEqual({ id: unused, name: `Unused ${suffix}`, club: false, maps: [], mapObjects: [], pageObjects: [], clubTemplates: [], otherEvents: 0 });
 });
 
 it("a map's page is saved as a club template after a yes", async () => {

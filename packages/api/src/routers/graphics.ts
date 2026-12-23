@@ -75,22 +75,29 @@ export interface GraphicUses {
   mapObjects: number[];
   /** `pageObject` ids. */
   pageObjects: number[];
-  /** Names of the club's page templates. */
+  /** Names of the club's page templates, the old ones not yet converted included. */
   clubTemplates: string[];
   /** How many other events use it; not which. */
   otherEvents: number;
 }
 
 /** Everything that names a graphic. An event's own is used in that event alone. */
-async function usesOfGraphic(db: PrismaClient, eventId: bigint, id: bigint): Promise<Omit<GraphicUses, "id" | "name" | "club">> {
+async function usesOfGraphic(db: PrismaClient, eventId: bigint, id: bigint, club: boolean): Promise<Omit<GraphicUses, "id" | "name" | "club">> {
+  // An event's own image is used there alone; the club's anywhere.
+  const only = club ? null : eventId;
   const image = `$[*] ? (@.kind == "image" && @.graphicId == ${id})`;
   const rows = await db.$queryRaw<{ kind: "map" | "mapObject" | "pageObject" | "template"; event_id: bigint | null; seq: number; name: string }[]>`
     SELECT 'map' AS kind, m."event_id", m."seq", m."name" FROM "oxygen"."course_maps" m
       LEFT JOIN "oxygen"."map_templates" t ON t."id" = m."template_id" AND m."layout" IS NULL
-      WHERE jsonb_path_exists(COALESCE(m."layout"->'objects', m."objects"), ${image}::jsonpath) OR jsonb_path_exists(t."objects", ${image}::jsonpath)
-    UNION ALL SELECT 'mapObject', "event_id", "seq", '' FROM "oxygen"."course_objects" WHERE "kind" = 'image' AND "props"->>'graphicId' = ${String(id)}
-    UNION ALL SELECT 'pageObject', "event_id", "seq", '' FROM "oxygen"."page_objects" WHERE jsonb_path_exists("object", ${image}::jsonpath)
+      WHERE (${only}::bigint IS NULL OR m."event_id" = ${only})
+        AND (jsonb_path_exists(COALESCE(m."layout"->'objects', m."objects"), ${image}::jsonpath) OR jsonb_path_exists(t."objects", ${image}::jsonpath))
+    UNION ALL SELECT 'mapObject', "event_id", "seq", '' FROM "oxygen"."course_objects"
+      WHERE (${only}::bigint IS NULL OR "event_id" = ${only}) AND "kind" = 'image' AND "props"->>'graphicId' = ${String(id)}
+    UNION ALL SELECT 'pageObject', "event_id", "seq", '' FROM "oxygen"."page_objects"
+      WHERE (${only}::bigint IS NULL OR "event_id" = ${only}) AND jsonb_path_exists("object", ${image}::jsonpath)
     UNION ALL SELECT 'template', NULL, 0, "name" FROM "oxygen"."club_page_templates" WHERE jsonb_path_exists("payload"->'objects', ${image}::jsonpath)
+    UNION ALL SELECT 'template', NULL, 0, o."name" FROM "oxygen"."club_map_templates" o WHERE jsonb_path_exists(o."payload"->'objects', ${image}::jsonpath)
+      AND NOT EXISTS (SELECT 1 FROM "oxygen"."club_page_templates" n WHERE n."legacy_id" = o."id")
     ORDER BY 1, 3, 4`;
   const here = (kind: string) => rows.filter((row) => row.kind === kind && row.event_id === eventId);
   return {
@@ -214,7 +221,7 @@ export const graphicsRouter = router({
         select: { id: true, name: true, eventId: true },
       });
       if (!graphic) throw new TRPCError({ code: "NOT_FOUND", message: "Graphic not found" });
-      return { id: input.id, name: graphic.name, club: graphic.eventId === null, ...(await usesOfGraphic(ctx.db, ctx.event.id, graphic.id)) };
+      return { id: input.id, name: graphic.name, club: graphic.eventId === null, ...(await usesOfGraphic(ctx.db, ctx.event.id, graphic.id, graphic.eventId === null)) };
     }),
 
   /** Deletes an event graphic, or a club graphic (shared, like club templates). */

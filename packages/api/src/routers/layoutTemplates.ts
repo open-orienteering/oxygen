@@ -115,7 +115,7 @@ export const layoutTemplateProcedures = {
       mcp: {
         summary: "Saves a printed map's page as a template for all the club's events",
         description:
-          "Paper, frame, the description's place and the objects on the page; not the scale. With `replace` it overwrites a template of the club, for everyone.",
+          "Paper, frame, the description's place and the objects on the page; not the scale. The event's images on it are copied to the club's library. With `replace` it overwrites a template of the club, for everyone.",
         risk: "destructive",
         preview: { op: "clubTemplate.list", fields: ["ref", "name", "paper", "updatedAt"] },
       },
@@ -189,7 +189,7 @@ export const layoutTemplateProcedures = {
       mcp: {
         summary: "Puts a club template's page on a printed map, or on the maps of several courses",
         description:
-          "Changes paper, frame, the description's place and the objects; never the scale. clubTemplate.list has the templates.",
+          "Changes paper, frame, the description's place and the objects; never the scale. Put on courses, the template's objects become shared page objects (pageObject.list), and maps on another paper are left alone and named in `skipped`. clubTemplate.list has the templates.",
         risk: "write",
       },
     })
@@ -198,18 +198,18 @@ export const layoutTemplateProcedures = {
         template: templateRefSchema.describe("The template's `ref` in clubTemplate.list"),
         target: z
           .union([
-            z.object({
+            z.strictObject({
               map: seqSchema.describe("One map's number (seq); the other parts of its course follow"),
               mapBaseVersion: baseVersionSchema.describe("The map's version as you read it").optional(),
             }),
-            z.object({
+            z.strictObject({
               courses: z
                 .union([z.literal("all"), z.array(seqSchema).min(1).max(LOAD_COURSES_MAX)])
-                .describe("The courses' numbers, or all: their maps on the template's paper"),
+                .describe("The courses' numbers, or all. Only their maps that are on the template's paper already"),
             }),
           ])
           .describe("Where it goes"),
-        mode: z.enum(["add", "replace"]).describe("replace first deletes the objects that the maps have on the page"),
+        mode: z.enum(["add", "replace"]).describe("add keeps the objects on the page. replace first deletes the maps' own, and put on courses also takes the shared ones off them, which deletes those that no other map shows"),
         changePaper: z.boolean().describe("Needed when the map is on another paper than the template").optional(),
       }),
     )

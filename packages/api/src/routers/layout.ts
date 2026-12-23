@@ -26,7 +26,9 @@ import {
   type SetterMapsResult,
 } from "../course-maps/auto-sheets.js";
 import { coursesEditProcedure, coursesViewProcedure, router } from "../trpc.js";
+import { baseVersionSchema } from "../version-conflict.js";
 import { layoutTemplateProcedures } from "./layoutTemplates.js";
+import { lockMap } from "./pageObject.js";
 
 /** A map's seq as the movers take it: a number the column can hold, so one beyond it is BAD_REQUEST and not a failed query. */
 const seqInput = z.number().int().positive().max(2_147_483_647);
@@ -58,14 +60,14 @@ export const layoutRouter = router({
   autoSheets: coursesEditProcedure
     .meta({
       mcp: {
-        summary: "Makes the printed maps that a course lacks, with paper and scale chosen to fit",
+        summary: "Makes the printed maps that a course lacks, one for each part between map exchanges",
         description:
-          "Changes none that is there. Without `courseId` it does so for every course.",
+          "Changes none that is there. A new map gets the paper and scale that most of the event's course maps have (the first: A4 at the map's scale), turned the way that fits best, but not made to fit: `validation` in courseMap.list says what falls outside.",
         risk: "write",
       },
     })
     .input(z.object({
-      courseId: z.number().int().positive().describe("The course's number; every course when left out").optional(),
+      courseId: z.number().int().positive().describe("The course's number; every course when both fields are left out").optional(),
       allControls: z.boolean().describe("Also the map of all controls; that one only, when there is no courseId").optional(),
     }))
     .mutation(async ({ ctx, input }): Promise<AutoSheetsResult> => {
@@ -113,7 +115,7 @@ export const layoutRouter = router({
       mcp: {
         summary: "Makes the maps for those who set out the controls, one per area",
         description:
-          "It replaces the setter maps the event has, with what was changed on them. layout.assignToSetters moves controls between them afterwards.",
+          "It deletes the setter maps the event has, with all that was changed on them, and makes new ones. layout.assignToSetters moves controls between them afterwards.",
         risk: "write",
       },
     })
@@ -192,13 +194,19 @@ export const layoutRouter = router({
       mcp: {
         summary: "Fits the All controls map or a setter map to its controls again: scale, paper turn, window",
         description:
-          "For after controls were added or moved. The objects on it stay.",
+          "For after controls were added or moved. The control description goes back to its standard place, and so does the frame when the paper turns. The objects on it stay.",
         risk: "write",
       },
     })
-    .input(z.object({ sheet: z.number().int().positive().describe("The map's number (seq)") }))
+    .input(z.object({
+      sheet: z.number().int().positive().describe("The map's number (seq)"),
+      baseVersion: baseVersionSchema.describe("The map's version as you read it").optional(),
+    }))
     .mutation(async ({ ctx, input }): Promise<RecalculatedSheet> =>
-      ctx.db.$transaction((tx) => recalculateSheet(tx, ctx.event.id, input.sheet)),
+      ctx.db.$transaction(async (tx) => {
+        if (input.baseVersion !== undefined) await lockMap(tx, ctx.event.id, input.sheet, input.baseVersion);
+        return recalculateSheet(tx, ctx.event.id, input.sheet);
+      }),
     ),
 
   /** A course's classes with what is stored of their retired print overrides and their old class rows (Export ▾'s class list). */

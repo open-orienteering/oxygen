@@ -245,6 +245,7 @@ describe("unknownFields", () => {
     const shape = z.discriminatedUnion("kind", [z.object({ kind: z.literal("dot"), x: z.number() }), z.object({ kind: z.literal("line"), x1: z.number() })]);
     const objects = z.object({ objects: z.array(z.preprocess((v) => v, shape)) });
     expect(unknown(objects, { objects: [{ kind: "dot", x: 1 }, { kind: "line", x1: 1, colour: "red" }] })).toEqual(["objects[1].colour"]);
+    // Such as whiteoutRect, which a preprocess step still turns into a rectangle.
     expect(unknown(objects, { objects: [{ kind: "nope", y: 1 }, { y: 1 }] })).toEqual([]);
     const row = shape.and(z.object({ z: z.number().optional() }));
     expect(unknown(row, { kind: "dot", x: 1, z: 2 })).toEqual([]);

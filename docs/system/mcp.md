@@ -41,7 +41,7 @@ A base procedure (`viewProcedure`, …) declares nothing. tRPC keeps the last `.
 |---|---|
 | `read` | A query with no effect outside the instance. A mutation is never `read` |
 | `write` | An ordinary edit, which can be undone by hand or from a restore point. Deleting one course object, page object or sheet is `write` |
-| `destructive` | Deletes a control, course, series, class, runner or event, or something the club shares |
+| `destructive` | Deletes a control, course, series, class, runner, event or image, or changes something the club shares: a club template, saved new or over an old one |
 | `external` | Reaches a system outside the instance: Eventor, LiveResults, Sheets |
 | `admin` | Needs an instance admin. Every described `adminProcedure` is `admin` |
 
@@ -154,7 +154,7 @@ Every word of the query is looked for in the operation's name (5 points), its su
 
 ### 4.3 What is described
 
-The reads of `event`, `course`, `control`, `courseMap`, `courseObject`, `pageObject` and `graphics`, with `permission.myCapabilities` and `permission.courseRelease`. The edits, so far of courses and controls: create, clone, change and restore a course, its variations, number positions and overprint settings; create, change, check and restore a control; with a confirmation, delete a course or a control. Course import, the event's map settings and station programming are not described yet (Pending). The snapshot (section 1.7) is the full list.
+The reads of `event`, `course`, `control`, `courseMap`, `courseObject`, `pageObject` and `graphics`, with `clubTemplate.list`, `layout.classOverrides`, `permission.myCapabilities` and `permission.courseRelease`. The edits: create, clone, change and restore a course, its variations, number positions and overprint settings; create, change, check and restore a control; make, lay out, copy, order and delete printed maps; make, change and delete map objects and page objects, and share them between maps; make setter maps and move controls between them; load a club template; copy an image to the club. With a confirmation: delete a course, a control or an image, and save a club template. Course import, uploading an image, the event's map settings and station programming are not described yet (Pending). The snapshot (section 1.7) is the full list.
 
 ### 4.4 Errors
 
@@ -199,7 +199,7 @@ All calls of a batch are about one event.
 
 ### 6.2 Versions
 
-The routers let a client leave out `baseVersion`, and then the last writer wins. An MCP client may not: where an input has a field `baseVersion` or `…BaseVersion`, at any depth, an edit without it is `BASE_VERSION_REQUIRED` with the missing paths. A field inside an optional part is asked for when the part is there, and one that only some forms of a part have (`layout.loadTemplate`: one map, or courses) when the input is that form. An operation without such a field checks no version, and refuses one that is sent along: `course.bulkUpdate`, `course.clone`, the restores, the deletes and the event's settings.
+The routers let a client leave out `baseVersion`, and then the last writer wins. An MCP client may not: where an input has a field `baseVersion` or `…BaseVersion`, at any depth, an edit without it is `BASE_VERSION_REQUIRED` with the missing paths. A field inside an optional part is asked for when the part is there, and one that only some forms of a part have (`layout.loadTemplate`: one map, or courses) when the input is that form. An operation without such a field checks no version, and refuses one that is sent along: `course.bulkUpdate`, `course.clone`, the restores, the event's settings, what works on many maps at once (`layout.autoSheets`, `layout.setterMaps`, the moves between setter maps, `layout.loadTemplate` onto courses, the `reorder`s), and the deletes of courses, controls, printed maps and images.
 
 ### 6.3 When an edit needs a confirmation
 

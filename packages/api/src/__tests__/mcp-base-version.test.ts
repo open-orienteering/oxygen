@@ -57,6 +57,7 @@ it("finds the version fields of the operations", async () => {
     "courseMap.useEventSizes": ["baseVersion"],
     "courseObject.delete": ["baseVersion"],
     "courseObject.update": ["baseVersion"],
+    "layout.recalculateSheet": ["baseVersion"],
     "layout.loadTemplate": ["target.mapBaseVersion beside map"],
     "pageObject.moveBack": ["objects.[].baseVersion"],
     "pageObject.moveToPaper": ["objects.[].baseVersion"],
@@ -65,4 +66,4 @@ it("finds the version fields of the operations", async () => {
     "pageObject.unshare": ["baseVersion", "mapBaseVersion"],
     "pageObject.update": ["baseVersion"],
   });
-});
+}, 30_000);

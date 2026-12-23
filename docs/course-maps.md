@@ -597,7 +597,8 @@ Event-scoped tRPC routers:
   objects included, while `resolved.document` stays the map's own
   (K5a, `course-layout.md` §1)
 - `graphics.usage { id }` — where an image is used: the event's maps, map objects
-  and shared page objects, the club's templates, and how many other events (not
+  and shared page objects, the club's templates (old ones not yet converted
+  too), and how many other events (not
   which). An MCP client is shown it before it deletes an image
   ([`system/mcp.md`](system/mcp.md) §6.6); the picker does not ask.
 - `graphics` — list (event + club, each with `widthPx` / `heightPx` and

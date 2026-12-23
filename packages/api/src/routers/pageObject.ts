@@ -37,7 +37,7 @@ import { parseMap } from "./courseMap.js";
 const seqSchema = z.number().int().positive();
 const scopeWireSchema = pageObjectScopeSchemaOf(seqSchema);
 export const Z_MAX = 1_000_000;
-const zSchema = z.number().int().min(-Z_MAX).max(Z_MAX).describe("Its place in the drawing order: higher is on top");
+const zSchema = z.number().int().min(-Z_MAX).max(Z_MAX).describe("Its place in the drawing order: higher is on top. A new object without it goes on top");
 const mapSchema = seqSchema.describe("The printed map's number (seq)");
 const idSchema = seqSchema.describe("The shared object's number");
 const objectVersionSchema = baseVersionSchema.describe("The shared object's version as you read it");

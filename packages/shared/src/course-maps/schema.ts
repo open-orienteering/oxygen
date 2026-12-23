@@ -72,7 +72,7 @@ export const objectRotationSchema = z.number().finite().min(-360).max(360).descr
 
 const objectBase = {
   id: z.string().min(1).describe("The object's own id: keep it when you change the object, and give a new object a new UUID"),
-  anchor: objectAnchorSchema,
+  anchor: objectAnchorSchema.describe("Always page"),
   opacity: objectOpacitySchema.optional(),
   blend: objectBlendSchema.optional(),
 };
@@ -86,7 +86,7 @@ export const mapTextObjectSchema = z.object({
   fontSizeMm: z.number().finite().positive().max(100).describe("Millimetres"),
   color: colourSchema,
   fontFamily: mapFontFamilySchema.optional(),
-  maxWidthMm: z.number().finite().positive().describe("How wide it may get before Oxygen warns that it leaves the page, in millimetres; it breaks no lines").optional(),
+  maxWidthMm: z.number().finite().positive().describe("How wide the text is taken to be when Oxygen checks that it stays on the page, in millimetres; it breaks no lines").optional(),
   align: textAlignSchema.optional(),
   /** Clockwise as seen, about the anchor point (user 2026-11-18, question 6). */
   rotationDeg: objectRotationSchema.optional(),
@@ -95,7 +95,7 @@ export const mapTextObjectSchema = z.object({
 /** Stroke pattern for lines, paths and rectangle borders. Absent = solid. */
 export const mapStrokeDashSchema = z.enum(["solid", "dashed"]).describe("Default solid");
 export type MapStrokeDash = z.infer<typeof mapStrokeDashSchema>;
-const strokeWidthSchema = z.number().finite().positive().max(20).describe("Millimetres");
+const strokeWidthSchema = z.number().finite().positive().max(20).describe("Millimetres; a line is drawn only when it has a colour and a width");
 
 export const mapLineObjectSchema = z.object({
   ...objectBase,

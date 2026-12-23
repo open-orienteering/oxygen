@@ -263,7 +263,7 @@
       "type": "mutation",
       "risk": "write",
       "summary": "Makes a printed map: of a course, or of all controls",
-      "input": "5818e0a89a10bd0b"
+      "input": "97baf07086d34cda"
     },
     "courseMap.delete": {
       "type": "mutation",
@@ -287,7 +287,7 @@
       "type": "mutation",
       "risk": "write",
       "summary": "Sets the order of a course's printed maps",
-      "input": "07cf98dd59b47a40"
+      "input": "e85d79732273f4fe"
     },
     "courseMap.resolveSheet": {
       "type": "query",
@@ -299,7 +299,7 @@
       "type": "mutation",
       "risk": "write",
       "summary": "Saves a printed map's whole layout: paper, scale, frame, description and objects",
-      "input": "55c8508d605001fa"
+      "input": "bf4d3efd1ecd4413"
     },
     "courseMap.update": {
       "type": "mutation",
@@ -317,7 +317,7 @@
       "type": "mutation",
       "risk": "write",
       "summary": "Puts an object on the map: a line, area, text, image, white-out or filter",
-      "input": "c8d4e411ed73f3ca"
+      "input": "8d8dafb867454999"
     },
     "courseObject.delete": {
       "type": "mutation",
@@ -335,13 +335,13 @@
       "type": "mutation",
       "risk": "write",
       "summary": "Sets the drawing order of objects on the map",
-      "input": "c31fdbae5ebf4a21"
+      "input": "3afd023e579de663"
     },
     "courseObject.update": {
       "type": "mutation",
       "risk": "write",
       "summary": "Changes an object on the map: its shape, look, maps or place in the order",
-      "input": "378ae4db18997f17"
+      "input": "4f8cae3bc4906eeb"
     },
     "event.changeWatermarks": {
       "hidden": "Change poll for open web tabs; MCP reads carry version tokens instead."
@@ -470,8 +470,8 @@
     "layout.autoSheets": {
       "type": "mutation",
       "risk": "write",
-      "summary": "Makes the printed maps that a course lacks, with paper and scale chosen to fit",
-      "input": "7f69dabea7433327"
+      "summary": "Makes the printed maps that a course lacks, one for each part between map exchanges",
+      "input": "2cec51bfb4457ed9"
     },
     "layout.classOverrides": {
       "type": "query",
@@ -483,7 +483,7 @@
       "type": "mutation",
       "risk": "write",
       "summary": "Puts a club template's page on a printed map, or on the maps of several courses",
-      "input": "d80285278cbebe83"
+      "input": "6659cd1fb4b20f0f"
     },
     "layout.moveToSetter": {
       "type": "mutation",
@@ -495,7 +495,7 @@
       "type": "mutation",
       "risk": "write",
       "summary": "Fits the All controls map or a setter map to its controls again: scale, paper turn, window",
-      "input": "1e7149a339fad884"
+      "input": "7256287aa65000af"
     },
     "layout.saveAsTemplate": {
       "type": "mutation",
@@ -555,7 +555,7 @@
       "type": "mutation",
       "risk": "write",
       "summary": "Puts an object on the page of several printed maps, such as a logo or a text",
-      "input": "0320b8f5008f5de7"
+      "input": "5fff3e1ea0649eda"
     },
     "pageObject.list": {
       "type": "query",
@@ -597,7 +597,7 @@
       "type": "mutation",
       "risk": "write",
       "summary": "Changes a shared page object, which maps show it, or its place in the order",
-      "input": "439eae492bc5cb56"
+      "input": "3dd33ac437e11b86"
     },
     "permission.courseRelease": {
       "type": "query",

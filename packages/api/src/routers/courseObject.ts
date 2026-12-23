@@ -30,7 +30,7 @@ import {
 } from "../course-objects.js";
 
 const scopeWireSchema = course.courseObjectScopeSchemaOf(z.number().int());
-const zSchema = z.number().int().min(-1_000_000).max(1_000_000).describe("Its place in the drawing order: higher is on top");
+const zSchema = z.number().int().min(-1_000_000).max(1_000_000).describe("Its place in the drawing order: higher is on top. A new object without it gets 0");
 const attachWireSchema = course.courseObjectAttachSchemaOf(z.number().int());
 const scopeText = "Which maps it is on. Look before you give it to all: a white area hides what is below it on every one";
 const attachText = "The control it follows when that is moved, and is only shown with";
@@ -61,7 +61,7 @@ export const courseObjectRouter = router({
     .meta({
       mcp: {
         summary: "Lists the objects on the event's maps: lines, areas, symbols, texts, images and filters",
-        description: "In draw order. `scope` says which courses or maps an object is on; `version` is its token for a later edit.",
+        description: "In draw order. `scope` says which courses or maps an object is on; `version` is its token for a later edit. One with `attach` is drawn moved by as much as its control has moved since `attach.at`; its geometry is where it was then.",
         risk: "read",
       },
     })
@@ -107,7 +107,7 @@ export const courseObjectRouter = router({
       mcp: {
         summary: "Changes an object on the map: its shape, look, maps or place in the order",
         description:
-          "What you leave out stays. Its kind cannot change.",
+          "What you leave out stays. Its kind cannot change. When you change the geometry of an attached object, send `attach` too, with the control's position now: the geometry then means what it says.",
         risk: "write",
         looseInput: "geometry and props have the form that courseObject.create gives them for the object's kind, each of them whole.",
       },
@@ -191,7 +191,7 @@ export const courseObjectRouter = router({
    */
   reorder: coursesEditProcedure
     .meta({ mcp: { summary: "Sets the drawing order of objects on the map", risk: "write" } })
-    .input(z.object({ ids: z.array(z.number().int()).min(1).describe("The objects' ids, the lowest first") }))
+    .input(z.object({ ids: z.array(z.number().int()).min(1).describe("All the objects' ids, the lowest first") }))
     .mutation(async ({ ctx, input }): Promise<course.CourseObject[]> => {
       if (new Set(input.ids).size !== input.ids.length) throw new TRPCError({ code: "BAD_REQUEST", message: "Duplicate ids" });
       await ctx.db.$transaction(async (tx) => {
