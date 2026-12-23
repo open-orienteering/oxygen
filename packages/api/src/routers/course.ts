@@ -423,6 +423,7 @@ async function loadCourseDetail(
   const classes = await db.class.findMany({
     where: { eventId, courseId: c.id, removed: false },
     select: { id: true, seq: true, name: true },
+    orderBy: { seq: "asc" },
   });
   const runnerCounts = classes.length
     ? await db.runner.groupBy({

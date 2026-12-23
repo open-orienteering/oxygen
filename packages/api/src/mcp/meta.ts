@@ -48,6 +48,8 @@ export type McpMeta = McpDescribed | McpHidden;
 /** The meta type of the tRPC instance (`trpc.ts`). */
 export interface OxygenMeta {
   mcp?: McpMeta;
+  /** Set by `raceProcedure`: refused while another node holds the event. */
+  race?: true;
 }
 
 export type ProcedureType = "query" | "mutation";

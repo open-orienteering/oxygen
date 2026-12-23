@@ -246,6 +246,23 @@ async function courseIdsUsingControl(
   ];
 }
 
+/**
+ * The courses that a control's delete touches, while the control still counts
+ * as live. `naming`: those that have it in their sequence or structure (a
+ * start, finish or crossing point included) and are rewritten, deleted ones
+ * too. `using`: those whose geometry depends on it.
+ */
+async function coursesOfDeletedControl(
+  db: PrismaNs.TransactionClient,
+  eventId: bigint,
+  c: { id: string; name: string; status: string },
+): Promise<{ using: string[]; naming: Set<string> }> {
+  const using = await courseIdsUsingControl(db, eventId, c);
+  const inSequence = await db.courseControl.findMany({ where: { controlId: c.id }, select: { courseId: true } });
+  const inStructure = await coursesNamingInStructure(db, eventId, c.id);
+  return { using, naming: new Set([...inSequence.map(({ courseId }) => courseId), ...inStructure]) };
+}
+
 export { publicControlId };
 
 /**
@@ -1160,6 +1177,21 @@ export const controlRouter = router({
       return { version: version.toString() };
     }),
 
+  deletePreview: coursesViewProcedure
+    .meta({ mcp: { summary: "What deleting a control would change: the courses that lose it", risk: "read" } })
+    .input(z.object({ id: z.number().int().describe("The control's id: its punch code, or its number when it has none") }))
+    .query(async ({ ctx, input }) => {
+      const c = await getControlByCode(ctx.db, ctx.event.id, input.id);
+      const { using, naming } = await coursesOfDeletedControl(ctx.db, ctx.event.id, c);
+      const courses = await ctx.db.course.findMany({
+        // A variant loses it with its root.
+        where: { id: { in: [...using, ...naming] }, removed: false, parentCourseId: null },
+        select: { seq: true, name: true },
+        orderBy: { seq: "asc" },
+      });
+      return { codes: c.codes, name: c.name, status: c.status, version: c.version.toString(), courses: courses.map(({ seq, name }) => ({ id: seq, name })) };
+    }),
+
   delete: coursesEditRaceProcedure
     .meta({
       mcp: {
@@ -1167,7 +1199,7 @@ export const controlRouter = router({
         description:
           "Deleted courses lose it too. control.restore brings the control back, but not into the courses. To take it out of one course only, use course.update.",
         risk: "destructive",
-        preview: { op: "control.detail", fields: ["codes", "name", "status", "courses", "units.stationSerial"] },
+        preview: { op: "control.deletePreview" },
       },
     })
     .input(z.object({ id: z.number().int().describe("The control's id: its punch code, or its number when it has none") }))
@@ -1177,7 +1209,7 @@ export const controlRouter = router({
         // Dependent courses are computed while the control still counts
         // as active — the start/finish default (lowest live seq) must
         // see the pre-delete world.
-        const courseIds = await courseIdsUsingControl(tx, ctx.event.id, c);
+        const { using: courseIds, naming: visited } = await coursesOfDeletedControl(tx, ctx.event.id, c);
         await tx.control.update({
           where: { id: c.id },
           data: { removed: true },
@@ -1187,16 +1219,6 @@ export const controlRouter = router({
         // circle, symbol-less description rows, and sequence entries
         // that can't be removed (course.update resolves ids against
         // ACTIVE controls only and would 404 on the dead reference).
-        const visited = new Set([
-          ...(
-            await tx.courseControl.findMany({
-              where: { controlId: c.id },
-              select: { courseId: true },
-            })
-          ).map((cc) => cc.courseId),
-          // An explicit start / finish item in a stored structure.
-          ...(await coursesNamingInStructure(tx, ctx.event.id, c.id)),
-        ]);
         await tx.courseControl.deleteMany({ where: { controlId: c.id } });
         // The courses that named it lose an item: their structure is
         // rewritten (and their token advances); the rest only reference it

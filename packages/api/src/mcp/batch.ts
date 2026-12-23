@@ -7,6 +7,7 @@ import { randomUUID } from "node:crypto";
 import { prisma } from "../db.js";
 import { Prisma } from "../generated/prisma/client.js";
 import { recordStamps } from "../serverClock.js";
+import { assertRaceWritable } from "../sync/lease.js";
 import type { Context } from "../trpc.js";
 import { missingVersions } from "./base-version.js";
 import { writesOn } from "./config.js";
@@ -176,6 +177,17 @@ export async function confirmationNeeded({ trpc }: CheckedBatch): Promise<string
   return trpc.event ? (await confirmationReasons(prisma(), trpc.event)).map((reason) => REASON_TEXT[reason]) : [];
 }
 
+/** Refuses a batch that the lease guard would refuse, so that nobody is asked to confirm what cannot run. */
+export async function refuseWhileHeldElsewhere(batch: CheckedBatch): Promise<void> {
+  const { event } = batch.trpc;
+  if (!event || !batch.calls.some(({ op }) => op?.race)) return;
+  try {
+    await assertRaceWritable(prisma(), event.id);
+  } catch (err) {
+    await refuseAll(batch, errorOf(err));
+  }
+}
+
 /** Refuses the whole batch, with a row in the log per call. */
 export async function refuseAll({ calls, entryOf }: CheckedBatch, error: ToolError): Promise<never> {
   for (const index of calls.keys()) await logCall(entryOf(index), { outcome: "refused", errorCode: error.code });
@@ -209,12 +221,20 @@ export async function runCalls(batch: CheckedBatch, confirmsId?: string): Promis
   return answerOf(batch.calls, results, stopped ? note : undefined);
 }
 
+export const RISK_TEXT: Readonly<Record<Operation["meta"]["risk"], string>> = {
+  read: "a read",
+  write: "an ordinary edit",
+  destructive: "a destructive operation",
+  external: "an operation that reaches a system outside Oxygen",
+  admin: "an operation for instance admins",
+};
+
 /** `oxygen_write`: mutations of risk `write`. */
 const WRITE: BatchTool = {
   name: "oxygen_write",
   objection(op) {
     if (op.type === "query" && op.meta.risk === "read") return refusal("NOT_A_WRITE", `${op.path} reads; run it with oxygen_read.`);
-    return op.meta.risk === "write" ? null : refusal("NOT_A_WRITE", `${op.path} is a ${op.meta.risk} operation; run it with oxygen_danger.`);
+    return op.meta.risk === "write" ? null : refusal("NOT_A_WRITE", `${op.path} is ${RISK_TEXT[op.meta.risk]}; run it with oxygen_danger.`);
   },
 };
 
@@ -222,9 +242,10 @@ export async function runBatch(ctx: ToolContext, event: string | null, calls: re
   const batch = await checkBatch(ctx, WRITE, event, calls);
   const stopped = await stoppedByChecks(batch, validateOnly);
   if (stopped) return stopped;
+  await refuseWhileHeldElsewhere(batch);
   const why = await confirmationNeeded(batch);
   if (why.length > 0) {
-    const message = `Edits need the user's confirmation because ${why.join(" and ")}. Send the same calls to oxygen_danger, which shows what they do and asks for it.`;
+    const message = `Edits need the user's confirmation because ${why.join(" and ")}. Send the same calls to oxygen_danger, which gives a code for them, and tell the user what they do.`;
     return refuseAll(batch, refusal("NEEDS_CONFIRMATION", message));
   }
   return runCalls(batch);
@@ -257,7 +278,10 @@ async function runOne(
   try {
     row = await openCall(db, { ...entry, args: input });
   } catch (err) {
-    if (entry.confirmsId && isUniqueViolation(err)) return { error: CONFIRM_USED };
+    if (entry.confirmsId && isUniqueViolation(err)) {
+      await logCall({ ...entry, confirmsId: undefined, args: input }, { outcome: "refused", errorCode: CONFIRM_USED.code });
+      return { error: CONFIRM_USED };
+    }
     console.error("[MCP LOG]", err);
     return { error: refusal("LOG_UNAVAILABLE", "The call log could not be written, and nothing is changed without it. The server's log has the details.") };
   }

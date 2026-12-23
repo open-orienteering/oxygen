@@ -165,6 +165,7 @@ describe("oxygen_read", () => {
       "course.variantList": { courseId: course.id },
       "course.checks": { courseId: course.id },
       "control.detail": { id: 31 },
+      "control.deletePreview": { id: 31 },
       "courseMap.get": { seq: sheet.seq },
       "courseMap.resolveSheet": { seq: sheet.seq },
     };

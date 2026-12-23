@@ -251,7 +251,7 @@ export const eventProcedure = authedProcedure.use(requireEvent).use(async ({ ctx
  * user, then a per-entry capability check) — it is the journal ingestion
  * sink and must accept shipped/drained entries on every node.
  */
-export const raceProcedure = eventProcedure.use(async ({ ctx, next }) => {
+export const raceProcedure = eventProcedure.meta({ race: true }).use(async ({ ctx, next }) => {
   const ectx = ctx as EventContext;
   await assertRaceWritable(ectx.db, ectx.event.id);
   return next();

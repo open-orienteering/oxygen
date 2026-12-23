@@ -3,6 +3,7 @@ import { randomBytes } from "node:crypto";
 import type { Client } from "@modelcontextprotocol/client";
 import Fastify, { type FastifyInstance } from "fastify";
 import { afterAll, afterEach, beforeAll, beforeEach, describe, expect, it, vi } from "vitest";
+import { prisma } from "../../db.js";
 import { registerMcp } from "../../mcp/http.js";
 import { todayAtEvent } from "../../permissions.js";
 import { makeCaller } from "../helpers/caller.js";
@@ -82,13 +83,27 @@ describe("a destructive operation", () => {
     const { value: shown } = await danger([deleteCourse(id)]);
     const both = await Promise.all([danger([deleteCourse(id)], shown.confirm), danger([deleteCourse(id)], shown.confirm)]);
     expect(both.filter(({ value }) => value.applied === 1)).toHaveLength(1);
+    expect(JSON.stringify(both.find(({ value }) => value.applied !== 1)!.value)).toContain("CONFIRM_USED");
     expect(await ctx.db.mcpCall.count({ where: { eventNameId: ctx.event.nameId, op: "course.delete", outcome: "ok", confirmsId: { not: null }, args: { equals: { id } } } })).toBe(1);
   });
 
   it("names the courses that lose a control", async () => {
     const { id } = await course();
     const { value } = await danger([{ op: "control.delete", input: { id: 31 } }]);
-    expect(value.calls[0].affected.courses).toContainEqual(expect.objectContaining({ courseId: id }));
+    expect(value.calls[0].affected.courses).toContainEqual({ id, name: `Course ${next}` });
+  });
+
+  it("names the courses that start at the control, or go through it on a leg", async () => {
+    const start = (await api.control.create({ kind: "start", xpos: 0, ypos: 0 })).id;
+    const crossing = (await api.control.create({ kind: "crossing_point", xpos: 31, ypos: 1 })).id;
+    const { id } = await course();
+    const structure = { version: 1 as const, id: String(id), orderMode: "ordered" as const, items: [{ siteId: 31 }, { siteId: 32, leg: { crossing: { controlId: crossing } } }] };
+    await api.course.setStructure({ courseId: id, structure });
+    for (const control of [start, crossing]) {
+      const { value } = await danger([{ op: "control.delete", input: { id: control } }]);
+      expect(value.calls[0].affected.courses, String(control)).toContainEqual({ id, name: `Course ${next}` });
+      await api.control.delete({ id: control });
+    }
   });
 
   it("is refused at once when it is not there", async () => {
@@ -115,10 +130,35 @@ describe("a code", () => {
     expect(await isLive(id)).toBe(true);
   });
 
+  it("for a control is void when another course has begun to use it", async () => {
+    await api.control.create({ codes: "41", xpos: 41, ypos: 0 });
+    const call = { op: "control.delete", input: { id: 41 } };
+    const { value: shown } = await danger([call]);
+    await api.course.create({ name: `Course ${++next}`, controlIds: [31, 41] });
+    expect((await danger([call], shown.confirm)).value.error.code).toBe("CHANGED_SINCE_PREVIEW");
+  });
+
+  it("is not given, and not spent, when the log cannot be written", async () => {
+    const { id } = await course();
+    vi.spyOn(console, "error").mockImplementation(() => {});
+    const refuse = () => vi.spyOn(prisma().mcpCall, "create").mockRejectedValue(new Error("no space left"));
+    let broken = refuse();
+    expect((await danger([deleteCourse(id)])).value.error.code).toBe("LOG_UNAVAILABLE");
+    broken.mockRestore();
+    const { value: shown } = await danger([deleteCourse(id)]);
+    broken = refuse();
+    expect((await danger([deleteCourse(id)], shown.confirm)).value.results[0].error.code).toBe("LOG_UNAVAILABLE");
+    broken.mockRestore();
+    expect(await isLive(id)).toBe(true);
+    expect((await danger([deleteCourse(id)], shown.confirm)).value.applied).toBe(1);
+  });
+
   it("holds for five minutes", async () => {
     const { id } = await course();
     const { value: shown } = await danger([deleteCourse(id)]);
-    expect(Date.parse(shown.expiresAt) - Date.now()).toBeLessThanOrEqual(5 * 60_000);
+    const left = Date.parse(shown.expiresAt) - Date.now();
+    expect(left).toBeLessThanOrEqual(5 * 60_000);
+    expect(left).toBeGreaterThan(4.5 * 60_000);
     await ctx.db.mcpCall.updateMany({ where: { eventNameId: ctx.event.nameId, outcome: "preview" }, data: { expiresAt: new Date(Date.now() - 1) } });
     expect((await danger([deleteCourse(id)], shown.confirm)).value.error.code).toBe("CONFIRM_EXPIRED");
     expect(await isLive(id)).toBe(true);
@@ -172,7 +212,16 @@ describe("on the event's date", () => {
     const { value: shown } = await danger(calls);
     expect(shown).toMatchObject({ status: "preview", why: ["it is the event's date"], calls: [{ op: "control.create" }, { op: "course.create" }] });
     expect((await api.control.list()).some((c) => c.codes === "71")).toBe(false);
+    expect(await ctx.db.mcpCall.findFirst({ where: { eventNameId: ctx.event.nameId, outcome: "preview", op: null } })).toMatchObject({ args: { ops: ["control.create", "course.create"] } });
     expect((await danger(calls, shown.confirm)).value).toMatchObject({ applied: 2, failed: 0 });
+    expect((await danger(calls, shown.confirm)).value.error.code).toBe("CONFIRM_USED");
+  });
+
+  it("a code is spent by a run that fails", async () => {
+    const { id } = await course();
+    const calls = [{ op: "course.update", input: { id, name: "Stale", baseVersion: "1" } }];
+    const { value: shown } = await danger(calls);
+    expect((await danger(calls, shown.confirm)).value.results[0].error.code).toBe("CONFLICT");
     expect((await danger(calls, shown.confirm)).value.error.code).toBe("CONFIRM_USED");
   });
 
@@ -180,4 +229,34 @@ describe("on the event's date", () => {
     const { id } = await course();
     expect((await danger([deleteCourse(id)])).value.why).toEqual(["it is a destructive operation", "it is the event's date"]);
   });
+});
+
+describe("while the event is checked out", () => {
+  beforeEach(async () => {
+    await ctx.db.eventLease.create({ data: { eventId: ctx.eventId, holderNodeId: `box-${suffix}` } });
+  });
+  afterEach(async () => {
+    await ctx.db.eventLease.deleteMany({ where: { eventId: ctx.eventId } });
+  });
+
+  it("what the venue box owns is refused at once, and not offered for a yes", async () => {
+    const [{ id }] = await api.course.list();
+    const write = await callTool(client, "oxygen_write", { event: ctx.event.nameId, calls: [{ op: "control.create", input: { codes: "81" } }] });
+    expect(write.value.error).toMatchObject({ code: "PRECONDITION_FAILED" });
+    expect((await danger([deleteCourse(id)])).value.error).toMatchObject({ code: "PRECONDITION_FAILED" });
+  });
+
+  it("the rest is confirmed", async () => {
+    const calls = [{ op: "course.setOverprintCuts", input: { enabled: true } }];
+    const refused = await callTool(client, "oxygen_write", { event: ctx.event.nameId, calls });
+    expect(JSON.stringify(refused.value)).toContain("NEEDS_CONFIRMATION");
+    const { value: shown } = await danger(calls);
+    expect(shown.why).toEqual(["the event is checked out to a venue box"]);
+    expect((await danger(calls, shown.confirm)).value.applied).toBe(1);
+  });
+});
+
+it("nothing runs with MCP_WRITES=off", async () => {
+  const reader = await connect({ MCP_WRITES: "off" });
+  expect((await danger([deleteCourse(1)], undefined, reader)).value.error.code).toBe("WRITES_OFF");
 });

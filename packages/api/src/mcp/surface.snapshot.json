@@ -28,6 +28,12 @@
       "summary": "Deletes a control and takes it out of every course",
       "input": "5e0f1dbe9458f413"
     },
+    "control.deletePreview": {
+      "type": "query",
+      "risk": "read",
+      "summary": "What deleting a control would change: the courses that lose it",
+      "input": "5e0f1dbe9458f413"
+    },
     "control.detail": {
       "type": "query",
       "risk": "read",

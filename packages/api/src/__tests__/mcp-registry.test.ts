@@ -75,6 +75,8 @@ describe("buildRegistry", () => {
     expect(problemsOf({ show, remove: remove("x.nope", id) })).toEqual(["x.remove: the preview x.nope is not a described read"]);
     expect(problemsOf({ edit, remove: remove("x.edit", id) })).toEqual(["x.remove: the preview x.edit is not a described read"]);
     expect(problemsOf({ show, remove: remove("x.show", z.object({ seq: z.number().describe("Seq") })) })).toEqual(["x.remove: the preview x.show needs id"]);
+    const bare = p.meta({ mcp: { summary: "Removes one of the things", risk: "destructive" } }).input(id).mutation(() => 1);
+    expect(problemsOf({ bare })).toEqual(["x.bare: a destructive operation names the read that shows what it takes along (preview)"]);
   });
 
   it("reports what it cannot walk", () => {

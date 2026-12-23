@@ -16,6 +16,8 @@ export interface Operation {
   area: string;
   type: ProcedureType;
   meta: McpDescribed;
+  /** Refused while another node holds the event (`raceProcedure`). */
+  race: boolean;
   /** Null when the procedure takes no input. */
   input: JsonSchema | null;
   /** The whole input may be left out. */
@@ -125,6 +127,7 @@ export function buildRegistry(router: WalkableRouter): Registry {
       area,
       type,
       meta: mcp,
+      race: meta?.race === true,
       input,
       inputOptional,
       inputHash: schemaHash(input, inputOptional),
@@ -138,7 +141,7 @@ export function buildRegistry(router: WalkableRouter): Registry {
 
 /** A preview reads, and everything it must have is in the input it is given. */
 function previewProblems({ path, meta, input }: Operation, operations: ReadonlyMap<string, Operation>): string[] {
-  if (!meta.preview) return [];
+  if (!meta.preview) return meta.risk === "destructive" ? [`${path}: a destructive operation names the read that shows what it takes along (preview)`] : [];
   const read = operations.get(meta.preview.op);
   if (!read || read.type !== "query" || read.meta.risk !== "read") return [`${path}: the preview ${meta.preview.op} is not a described read`];
   const has = Object.keys((input?.properties ?? {}) as object);

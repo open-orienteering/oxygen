@@ -16,6 +16,8 @@ import {
   confirmationNeeded,
   refusal,
   refuseAll,
+  refuseWhileHeldElsewhere,
+  RISK_TEXT,
   runCalls,
   stoppedByChecks,
   type BatchAnswer,
@@ -26,6 +28,7 @@ import {
 import { refusalFor, runOperation } from "./dispatch.js";
 import { errorOf } from "./errors.js";
 import { canonical, logPreview } from "./log.js";
+import { labelsIn } from "./refs.js";
 import type { Operation } from "./registry.js";
 import type { ToolContext } from "./tools.js";
 import { fit, project, shares, sizeOf } from "./trim.js";
@@ -46,7 +49,7 @@ export interface PreviewAnswer {
   status: "preview";
   event: string | null;
   why: string[];
-  calls: { op: string; as?: string; summary: string; risk: string; affected?: unknown }[];
+  calls: { op: string; as?: string; summary: string; risk: string; affected?: unknown; truncated?: true }[];
   confirm: string;
   expiresAt: string;
   next: string;
@@ -76,6 +79,7 @@ export async function runDanger(
   if (edits < calls.length && calls.length > 1) {
     await refuseAll(batch, refusal("ONE_AT_A_TIME", "An operation that is not an ordinary edit is previewed and confirmed by itself: send one call."));
   }
+  await refuseWhileHeldElsewhere(batch);
   if (confirm) return redeem(batch, confirm);
 
   const why = await confirmationNeeded(batch);
@@ -85,14 +89,6 @@ export async function runDanger(
   const [{ op: first }] = batch.calls;
   return preview(batch, edits > 0 ? why : [`it is ${RISK_TEXT[first!.meta.risk]}`, ...why]);
 }
-
-const RISK_TEXT: Readonly<Record<Operation["meta"]["risk"], string>> = {
-  read: "a read",
-  write: "an ordinary edit",
-  destructive: "a destructive operation",
-  external: "an operation that reaches a system outside Oxygen",
-  admin: "an operation for instance admins",
-};
 
 async function preview(batch: CheckedBatch, why: string[]): Promise<PreviewAnswer> {
   const affected = await affectedBy(batch);
@@ -119,12 +115,17 @@ async function preview(batch: CheckedBatch, why: string[]): Promise<PreviewAnswe
       ...(call.as ? { as: call.as } : {}),
       summary: op!.meta.summary,
       risk: op!.meta.risk,
-      ...(affected[i] === null ? {} : { affected: fit(affected[i], room[i]).value }),
+      ...(affected[i] === null ? {} : shownIn(affected[i], room[i])),
     })),
     confirm: code,
     expiresAt: expiresAt.toISOString(),
     next: NEXT,
   };
+}
+
+function shownIn(value: unknown, room: number) {
+  const { value: affected, truncated } = fit(value, room);
+  return truncated ? { affected, truncated } : { affected };
 }
 
 /** What a code is good for: these calls in this event. */
@@ -140,14 +141,17 @@ function previewEntry(batch: CheckedBatch) {
   return { ...entry, op: undefined, data: undefined, args: { ops: batch.calls.map(({ call }) => call.op) } };
 }
 
-/** What each operation is about to change, by the read it names; null where it names none the connection may run. */
+/**
+ * What each operation is about to change, by the read it names; null where it names none the connection may run,
+ * and for an input whose references have no value yet.
+ */
 async function affectedBy(batch: CheckedBatch): Promise<unknown[]> {
   const { registry, principal } = batch.ctx;
   const out: unknown[] = [];
   for (const { call, op } of batch.calls) {
     const { preview: shown } = op!.meta;
     const read = shown && registry.operations.get(shown.op);
-    if (!read || refusalFor(read, principal)) {
+    if (!read || refusalFor(read, principal) || labelsIn(call.input).length > 0) {
       out.push(null);
       continue;
     }

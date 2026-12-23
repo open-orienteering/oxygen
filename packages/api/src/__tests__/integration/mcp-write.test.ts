@@ -186,7 +186,7 @@ describe("when edits are not taken", () => {
     const lease = await ctx.db.eventLease.create({ data: { eventId: ctx.eventId, holderNodeId: "venue-1" } });
     try {
       const { value } = await write(await connect({ NODE_ID: "cloud" }), [control(70)]);
-      expect(value.error).toMatchObject({ code: "NEEDS_CONFIRMATION", message: expect.stringContaining("checked out") });
+      expect(value.error).toMatchObject({ code: "PRECONDITION_FAILED", message: expect.stringContaining("checked out") });
     } finally {
       await ctx.db.eventLease.delete({ where: { id: lease.id } });
     }

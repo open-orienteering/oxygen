@@ -51,6 +51,9 @@ describe("/api/mcp", () => {
       expect(tool.inputSchema.type, tool.name).toBe("object");
     }
 
+    // What makes the client ask the user, on every call.
+    expect(tools.at(-1)).toMatchObject({ annotations: { destructiveHint: true }, _meta: { "anthropic/requiresUserInteraction": true } });
+
     const { value } = await callTool(client, "oxygen_describe", { ops: ["course.detail"] });
     expect(value.operations[0]).toMatchObject({
       op: "course.detail",

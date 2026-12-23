@@ -29,7 +29,7 @@ The types are in `packages/api/src/mcp/meta.ts`; `trpc.ts` gives the tRPC instan
 | `risk` | Section 1.2 |
 | `data` | Section 1.2. Optional |
 | `looseInput` | Set exactly when a part of the input is untyped (`z.unknown()`): why, and where its shape is written down |
-| `preview` | For an operation that is confirmed (section 6.6): `{ op, fields? }`, the read that shows what it is about to change. It gets the operation's own input, and the registry checks that this has what the read needs. Optional |
+| `preview` | For an operation that is confirmed (section 6.6): `{ op, fields? }`, the read that shows what it is about to change. It gets the operation's own input, and the registry checks that this has what the read needs. A `destructive` operation must have one |
 | `example` | An input that parses. Optional |
 | `hidden` | Instead of all of the above: the reason, as a sentence |
 
@@ -203,7 +203,7 @@ The routers let a client leave out `baseVersion`, and then the last writer wins.
 
 ### 6.3 When an edit needs a confirmation
 
-On the event's date at the venue, and while the event is checked out to another node (`confirmationReasons` in `race-day.ts`), edits need the user's confirmation. Test events are no exception. `oxygen_write` refuses with `NEEDS_CONFIRMATION`, and the same batch goes to `oxygen_danger`, which previews and confirms it as one. `oxygen_events` says beforehand, under `confirmEdits`. The lease guard holds as ever: what a venue box owns while it has the event is refused, confirmed or not.
+On the event's date at the venue, and while the event is checked out to another node (`confirmationReasons` in `race-day.ts`), edits need the user's confirmation. Test events are no exception. `oxygen_write` refuses with `NEEDS_CONFIRMATION`, and the same batch goes to `oxygen_danger`, which previews and confirms it as one. `oxygen_events` says beforehand, under `confirmEdits`. The lease guard comes first: while a venue box has the event, a batch with an operation of `raceProcedure` (nearly everything about courses and controls) is refused at once with `PRECONDITION_FAILED`, by both tools, so that nobody is asked about an edit that cannot run. What is left to confirm then is what the box does not own, such as the overprint settings and the printed maps.
 
 ### 6.4 Refusals
 
@@ -217,11 +217,11 @@ An edit runs as the connection's user, so the journal, presence and "changed by"
 
 `oxygen_danger` runs one operation of risk `destructive`, `external` or `admin`, or, while edits need a confirmation (section 6.3), a batch of ordinary ones. An ordinary edit at any other time is `NOT_DANGEROUS`; a dangerous operation among others is `ONE_AT_A_TIME`.
 
-**The first call runs nothing.** It checks the calls as `oxygen_write` does, reads what each is about to change (`preview`, section 1.1; an error of that read is the answer, since there is nothing to confirm), and answers `{ status: "preview", why, calls: [{ op, summary, risk, affected? }], confirm, expiresAt, next }`.
+**The first call runs nothing.** It checks the calls as `oxygen_write` does and answers `{ status: "preview", event, why, calls: [{ op, as?, summary, risk, affected?, truncated? }], confirm, expiresAt, next }`. `affected` is what the operation's `preview` reads (section 1.1): the course with its classes, or the courses that lose a control, as part of the sequence, start, finish or crossing point. An error of that read is the answer, since there is nothing to confirm. An ordinary edit has no `affected`: the client has just written what it changes, and `baseVersion` guards it where there is one.
 
-**The second call**, with the same event and calls and `confirm`, runs them. The code is random, holds for five minutes and works once. It is bound to who asked, the event, the calls with their inputs, and what the preview read: if that has changed meanwhile, `CHANGED_SINCE_PREVIEW`. A code is spent by the run it starts, also when that run fails.
+**The second call**, with the same event and calls and `confirm`, runs them. The code is random, holds for five minutes and works once. It is bound to who asked, the event, the calls with their inputs, and what `affected` showed: if that has changed meanwhile, `CHANGED_SINCE_PREVIEW`. A code is spent by the run it starts, also when that run fails.
 
-The log keeps the code's hash, and of the calls and the preview only a hash keyed by the code, so neither can be guessed from the log. The run's row names the preview's in `confirms_id`, which is unique: two runs with one code cannot both start.
+The log keeps the code's hash, never the code. The preview's row has the input of its one call as any row does, or the names of the operations when there are several; what binds the code to the whole of it, and to what was shown, are hashes keyed by the code. The run's row names the preview's in `confirms_id`, which is unique: two runs with one code cannot both start.
 
 **What this protects against.** The two steps stop a mistake and an edit on stale knowledge. They do not stop a client, or a model misled by text it read, that means to go on by itself: it holds the code. The gate that a person holds is the client's own prompt, and the tool asks for one on every call (`destructiveHint`, and `anthropic/requiresUserInteraction` in its `_meta`, which Claude Code follows even where the user has allowed tools for good). Whether prod needs a yes that Oxygen itself sees is decided before the MCP-only service opens (Q6e).
 
