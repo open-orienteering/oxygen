@@ -92,6 +92,8 @@ describe("a batch", () => {
     const bad: [unknown, string][] = [
       [{ op: "course.update", input: { id: 1, name: "x" } }, "BASE_VERSION_REQUIRED"],
       [{ op: "control.create", input: { codes: 7 } }, "BAD_REQUEST"],
+      [{ op: "control.create", input: { codes: "64", position: { x: 1, y: 2 } } }, "BAD_REQUEST"],
+      [{ op: "course.clone", input: { id: 1, name: "x", baseVersion: "1" } }, "BAD_REQUEST"],
       [{ op: "course.list" }, "NOT_A_WRITE"],
       [{ op: "course.delete", input: { id: 1 } }, "NOT_OFFERED"],
       [{ op: "nope.nope" }, "UNKNOWN_OPERATION"],
@@ -119,6 +121,17 @@ describe("a batch", () => {
     expect(value.results).toMatchObject([{ status: "applied" }, { status: "failed", error: { code: "BAD_REFERENCE" } }]);
   });
 
+  it("checks the version again when a reference stood for the whole input", async () => {
+    const api = makeCaller(ctx.event);
+    const { id } = await api.course.create({ name: "Whole" });
+    const { value } = await write(await connect(), [
+      { op: "course.update", as: "one", input: { id, name: "Whole 2", baseVersion: (await api.course.detail({ id })).version } },
+      { op: "course.update", input: { $ref: "one" } },
+    ]);
+    expect(value.results).toMatchObject([{ status: "applied" }, { status: "failed", error: { code: "BASE_VERSION_REQUIRED" } }]);
+    expect((await logged()).map((row) => row.outcome)).toEqual(["ok", "refused"]);
+  });
+
   it("only checks, when that is asked", async () => {
     const { value, isError } = await write(
       await connect(),
@@ -128,6 +141,7 @@ describe("a batch", () => {
     expect(isError).toBe(true);
     expect(value.results).toMatchObject([{ status: "valid" }, { status: "unchecked" }, { status: "invalid", error: { issues: [{ path: "name" }] } }]);
     expect(await codesNow()).not.toContain("63");
+    expect(await logged()).toMatchObject([{ batchIndex: 2, outcome: "refused", errorCode: "BAD_REQUEST" }]);
   });
 });
 
@@ -140,7 +154,44 @@ it("an edit from an old version is refused, with the version it has now", async 
   expect((await api.course.detail({ id })).name).toBe("Renamed on the web");
 });
 
+it("moving a number and checking a control name a version too", async () => {
+  const api = makeCaller(ctx.event);
+  await api.control.create({ codes: "81", xpos: 1, ypos: 1 });
+  const course = await api.course.create({ name: "Numbers", controlIds: [81] });
+  const { version: checked } = await api.control.check({ controlId: 81, checked: true });
+  await api.course.setControlLabelOffset({ id: course.id, controlId: 81, offset: { dx: 3, dy: 3 } });
+  await api.control.update({ id: 81, name: "x", baseVersion: checked });
+  const client = await connect();
+  const stale = [
+    { op: "course.setControlLabelOffset", input: { id: course.id, controlId: 81, offset: null, baseVersion: course.version } },
+    { op: "control.check", input: { controlId: 81, checked: false, baseVersion: checked } },
+  ];
+  for (const call of stale) expect((await write(client, [call])).value.results[0].error.code, call.op).toBe("CONFLICT");
+  expect((await api.course.detail({ id: course.id })).structure.labelOffsets).toEqual({ 81: { dx: 3, dy: 3 } });
+});
+
+it("no request header changes who makes an edit, or in which event", async () => {
+  const client = await connect({ AUTH_MODE: "dev", AUTH_DEV_EMAIL: devEmail }, { "x-forwarded-email": "boss@mcp-test.example", "x-event-id": ctx.event.nameId, "x-oxygen-forwarded": "1" });
+  const outside = await callTool(client, "oxygen_write", { calls: [control(82)] });
+  expect(outside.value.results[0]).toMatchObject({ status: "failed", error: { code: "BAD_REQUEST" } });
+  await write(client, [control(83)]);
+  const user = await ctx.db.user.findFirstOrThrow({ where: { email: devEmail } });
+  expect(await logged()).toMatchObject([{ op: "control.create", userId: user.id, outcome: "ok" }]);
+});
+
 describe("when edits are not taken", () => {
+  it("while another node holds the event", async () => {
+    vi.stubEnv("NODE_ID", "cloud");
+    const lease = await ctx.db.eventLease.create({ data: { eventId: ctx.eventId, holderNodeId: "venue-1" } });
+    try {
+      const { value } = await write(await connect({ NODE_ID: "cloud" }), [control(70)]);
+      expect(value.error).toMatchObject({ code: "NEEDS_CONFIRMATION", message: expect.stringContaining("checked out") });
+    } finally {
+      await ctx.db.eventLease.delete({ where: { id: lease.id } });
+    }
+    expect(await codesNow()).not.toContain("70");
+  });
+
   it("on the event's date", async () => {
     const { date } = ctx.event;
     const today = String(todayAtEvent(ctx.event)).replace(/(\d{4})(\d\d)(\d\d)/, "$1-$2-$3");
@@ -163,6 +214,7 @@ describe("when edits are not taken", () => {
     expect((await write(client, [control(73)])).value.error.code).toBe("WRITES_OFF");
     expect((await callTool(client, "oxygen_events")).value.connection.may).toEqual(["read", "render"]);
     expect(await codesNow()).not.toContain("73");
+    expect(await logged()).toMatchObject([{ tool: "oxygen_write", op: null, outcome: "refused", errorCode: "WRITES_OFF", args: { event: ctx.event.nameId } }]);
   });
 
   it("when the call log cannot be written", async () => {

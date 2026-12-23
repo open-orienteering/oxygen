@@ -21,11 +21,26 @@ it("looks inside lists and optional parts", () => {
   ]);
 });
 
+it("looks inside records and fixed places in a list", () => {
+  expect(missingVersions(["byId.*.baseVersion"], { byId: { a: { baseVersion: "1" }, b: {} } })).toEqual(["byId.b.baseVersion"]);
+  expect(missingVersions(["pair.[1].baseVersion"], { pair: [{}, {}] })).toEqual(["pair[1].baseVersion"]);
+  expect(missingVersions(["pair.[1].baseVersion"], { pair: [{}] })).toEqual([]);
+});
+
+it("leaves what a reference stands for until it is known", () => {
+  const ref = { $ref: "a.b" };
+  expect(missingVersions(["baseVersion"], ref)).toEqual([]);
+  expect(missingVersions(["objects.[].baseVersion"], { objects: ref })).toEqual([]);
+  expect(missingVersions(["objects.[].baseVersion"], { objects: [ref, {}] })).toEqual(["objects[1].baseVersion"]);
+});
+
 it("finds the version fields of the operations", async () => {
   const { appRegistry } = await import("../mcp/app.js");
   const withVersions = [...appRegistry().operations.values()].filter((op) => op.versionFields.length > 0);
   expect(Object.fromEntries(withVersions.map((op) => [op.path, op.versionFields]))).toEqual({
+    "control.check": ["baseVersion"],
     "control.update": ["baseVersion"],
+    "course.setControlLabelOffset": ["baseVersion"],
     "course.setStructure": ["baseVersion"],
     "course.update": ["baseVersion"],
   });

@@ -7,7 +7,7 @@ import { PicturesOffError, RenderBusyError, renderSheetPicture } from "../course
 import { prisma } from "../db.js";
 import { runBatch, BatchRefusedError, type WriteCall } from "./batch.js";
 import { buildMcpContext, callerId, type McpPrincipal } from "./context.js";
-import { isRefusal, lookUp, refusalFor, runOperation } from "./dispatch.js";
+import { isRefusal, lookUp, refusalFor, runOperation, unknownFieldsRefusal } from "./dispatch.js";
 import { errorOf, issuesOf, type ToolError } from "./errors.js";
 import { areasOf, findOperations } from "./find.js";
 import { logCall, type McpClientInfo } from "./log.js";
@@ -211,7 +211,7 @@ const read: ToolDefinition<{ event?: string; calls: ReadCall[] }> = {
         ? op
         : op.type !== "query" || op.meta.risk !== "read"
           ? { code: "NOT_A_READ", message: `${op.path} is not a read operation.` }
-          : refusalFor(op, ctx.principal);
+          : (refusalFor(op, ctx.principal) ?? unknownFieldsRefusal(op, call.input));
       const log = async (userId: string | null, error?: ToolError) =>
         logCall(
           {
@@ -228,7 +228,7 @@ const read: ToolDefinition<{ event?: string; calls: ReadCall[] }> = {
         );
       if (refused || isRefusal(op)) {
         answers.push({ op: call.op, error: refused ?? undefined });
-        await log(null, refused ?? undefined);
+        await log(await callerId(ctx.principal).catch(() => null), refused ?? undefined);
         continue;
       }
       let userId: string | null = null;
@@ -301,7 +301,7 @@ const write: ToolDefinition<{ event?: string; calls: WriteCall[]; validateOnly: 
     "Then each edit is saved at once, and the first that fails ends the batch: what was done before it stays done. " +
     "To use what an earlier call answered, label that call with `as` and write {\"$ref\": \"label.path\"} in place of a value: " +
     "{\"op\": \"control.create\", \"as\": \"c1\", …}, then {\"$ref\": \"c1.id\"}. " +
-    "An edit of something that has a `version` must say, as `baseVersion`, which one it was made from.",
+    "An edit whose input has a `baseVersion` must say there which version it was made from.",
   annotations: { readOnlyHint: false, destructiveHint: false, idempotentHint: false, openWorldHint: false },
   input: z
     .object({
@@ -353,12 +353,12 @@ function resultOf({ value, png, failed }: ToolAnswer): CallToolResult {
 
 const codeOf = (value: unknown) => (value as { error?: { code?: string } }).error?.code ?? "FAILED";
 
-async function logTool(tool: string, args: unknown, ctx: ToolContext, started: number, error?: string): Promise<void> {
+async function logTool(tool: string, args: unknown, ctx: ToolContext, started: number, error?: string, refused = false): Promise<void> {
   const userId = await callerId(ctx.principal).catch(() => null);
   const event = (args as { event?: unknown } | null)?.event;
   await logCall(
     { tool, client: ctx.client, userId, batchId: randomUUID(), event: typeof event === "string" ? event : null, args },
-    { outcome: error ? "error" : "ok", errorCode: error, durationMs: Date.now() - started },
+    { outcome: refused ? "refused" : error ? "error" : "ok", errorCode: error, durationMs: Date.now() - started },
   );
 }
 
@@ -371,7 +371,7 @@ export async function callTool(name: string, args: unknown, ctx: ToolContext): P
   if (!parsed.success) {
     const error = { code: "BAD_REQUEST", message: `The input of ${name} does not fit.`, issues: issuesOf(parsed.error) };
     // Not the input: what does not fit could be anything.
-    await logTool(name, null, ctx, started, error.code);
+    await logTool(name, null, ctx, started, error.code, true);
     return resultOf({ value: { error }, failed: true });
   }
   try {
@@ -382,7 +382,8 @@ export async function callTool(name: string, args: unknown, ctx: ToolContext): P
     const error = err instanceof BatchRefusedError ? err.error : errorOf(err);
     // The input of an operation is logged by what the operation says of it, which only its own row knows.
     const { event } = parsed.data as { event?: string };
-    if (!(err instanceof BatchRefusedError && err.logged)) await logTool(name, tool.logsItself ? { event } : parsed.data, ctx, started, error.code);
+    const refused = err instanceof BatchRefusedError;
+    if (!(refused && err.logged)) await logTool(name, tool.logsItself ? { event } : parsed.data, ctx, started, error.code, refused);
     return resultOf({ value: { error }, failed: true });
   }
 }

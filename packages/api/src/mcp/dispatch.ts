@@ -10,7 +10,9 @@ import { writesOn } from "./config.js";
 import type { McpPrincipal, McpScope } from "./context.js";
 import type { ToolError } from "./errors.js";
 import type { McpRisk } from "./meta.js";
+import { isReference } from "./refs.js";
 import type { Operation, Registry } from "./registry.js";
+import { unknownFields } from "./schema.js";
 
 const createCaller = createCallerFactory(appRouter);
 
@@ -53,6 +55,19 @@ export function refusalFor(op: Operation, principal: McpPrincipal): ToolError | 
     };
   }
   return null;
+}
+
+/** The refusal of an input with fields the operation does not have, or null. */
+export function unknownFieldsRefusal(op: Operation, input: unknown): ToolError | null {
+  if (!op.input) return null;
+  const unknown = unknownFields(op.input, input, isReference);
+  if (unknown.length === 0) return null;
+  const takesNoVersion = unknown.includes("baseVersion") ? ` ${op.path} does not check versions.` : "";
+  return {
+    code: "BAD_REQUEST",
+    message: `The input has fields that ${op.path} does not take.${takesNoVersion} oxygen_describe shows what it takes.`,
+    issues: unknown.slice(0, 20).map((path) => ({ path: path.slice(0, 200), message: "unknown field" })),
+  };
 }
 
 /** Runs the operation and answers with what the web app would get over the wire. */

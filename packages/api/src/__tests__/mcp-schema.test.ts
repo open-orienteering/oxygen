@@ -1,6 +1,6 @@
 import { describe, expect, it } from "vitest";
 import { z } from "zod";
-import { inputJsonSchema, looseLeaves, schemaHash, surfaceProjection, undescribedFields } from "../mcp/schema.js";
+import { inputJsonSchema, looseLeaves, schemaHash, surfaceProjection, undescribedFields, unknownFields } from "../mcp/schema.js";
 
 const missing = (input: z.ZodType) => undescribedFields(inputJsonSchema(input));
 const loose = (input: z.ZodType) => looseLeaves(inputJsonSchema(input));
@@ -222,5 +222,26 @@ describe("schemaHash", () => {
       }
     `);
     expect(schemaHash(schema, false)).toMatchInlineSnapshot(`"95243e1923041f1c"`);
+  });
+});
+
+describe("unknownFields", () => {
+  const unknown = (input: z.ZodType, value: unknown) => unknownFields(inputJsonSchema(input), value);
+  const site = z.object({ id: z.number(), at: z.object({ x: z.number() }).nullable().optional() });
+
+  it("finds a field the schema does not have, at any depth", () => {
+    expect(unknown(site, { id: 1, baseVersion: "1", at: { x: 1, z: 2 } })).toEqual(["baseVersion", "at.z"]);
+    expect(unknown(z.object({ sites: z.array(site) }), { sites: [{ id: 1 }, { id: 2, ID: 3 }] })).toEqual(["sites[1].ID"]);
+    expect(unknown(site, { id: 1, at: null })).toEqual([]);
+    expect(unknown(site.optional(), undefined)).toEqual([]);
+  });
+
+  it("says nothing of a part that is open, or whose form a union decides", () => {
+    expect(unknown(z.object({ any: z.unknown(), rec: z.record(z.string(), z.number()), open: z.looseObject({}) }), { any: { a: 1 }, rec: { b: 2 }, open: { c: 3 } })).toEqual([]);
+    expect(unknown(z.object({ u: z.union([z.object({ a: z.number() }), z.object({ b: z.number() })]) }), { u: { c: 1 } })).toEqual([]);
+  });
+
+  it("passes over what the caller says it cannot see into", () => {
+    expect(unknownFields(inputJsonSchema(site), { at: { $ref: "a.b" } }, (value) => typeof value === "object" && value !== null && "$ref" in value)).toEqual([]);
   });
 });

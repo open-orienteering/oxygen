@@ -582,6 +582,38 @@ function backupRelative(absoluteDs: number, zeroTime: number): number {
   return rel === 0 && absoluteDs > 0 ? 1 : rel;
 }
 
+/** Lock the control row and refuse a stale `baseVersion` (docs/course-layer.md §7). No-op without one. */
+async function assertControlVersion(
+  tx: PrismaNs.TransactionClient,
+  eventId: bigint,
+  controlUuid: string,
+  baseVersion: string | undefined,
+): Promise<void> {
+  if (baseVersion === undefined) return;
+  const now = await lockControlVersion(tx, controlUuid);
+  if (now === BigInt(baseVersion)) return;
+  const row = await tx.control.findUniqueOrThrow({ where: { id: controlUuid } });
+  const base = await basePayload(tx, eventId, "control.upserted", controlUuid, baseVersion);
+  throw versionConflict({
+    kind: "control",
+    id: publicControlId(row),
+    version: now.toString(),
+    current: {
+      id: publicControlId(row),
+      name: row.name,
+      codes: row.codes,
+      status: controlStatusToValue(row.status),
+      xpos: row.xpos,
+      ypos: row.ypos,
+      description: descriptionDto(row),
+      ...siteFieldsDto(row),
+    },
+    differing: base
+      ? controlFieldsDiff(conflictFields(base.fields), conflictFields(row as unknown as Record<string, unknown>))
+      : null,
+  });
+}
+
 export const controlRouter = router({
   list: coursesViewProcedure
     .meta({
@@ -1044,31 +1076,7 @@ export const controlRouter = router({
       /** The courses a kind change re-mirrored and their new tokens (the editor's own chain, docs/course-editor.md §3). */
       const advanced: { id: number; version: string }[] = [];
       const version = await ctx.db.$transaction(async (tx) => {
-        if (baseVersion !== undefined) {
-          const now = await lockControlVersion(tx, c.id);
-          if (now !== BigInt(baseVersion)) {
-            const row = await tx.control.findUniqueOrThrow({ where: { id: c.id } });
-            const base = await basePayload(tx, ctx.event.id, "control.upserted", c.id, baseVersion);
-            throw versionConflict({
-              kind: "control",
-              id: publicControlId(row),
-              version: now.toString(),
-              current: {
-                id: publicControlId(row),
-                name: row.name,
-                codes: row.codes,
-                status: controlStatusToValue(row.status),
-                xpos: row.xpos,
-                ypos: row.ypos,
-                description: descriptionDto(row),
-                ...siteFieldsDto(row),
-              },
-              differing: base
-                ? controlFieldsDiff(conflictFields(base.fields), conflictFields(row as unknown as Record<string, unknown>))
-                : null,
-            });
-          }
-        }
+        await assertControlVersion(tx, ctx.event.id, c.id, baseVersion);
         const kindChanged = data.kind !== undefined && data.kind !== siteKind(c);
         if (kindChanged) await assertKindChangeAllowed(tx, ctx.event.id, c, data.kind as ControlKind);
         // Courses that depend on the control, computed before the write (a
@@ -1134,11 +1142,13 @@ export const controlRouter = router({
       z.object({
         controlId: z.number().int().describe("The control's id: its punch code"),
         checked: z.boolean().describe("Whether it is checked"),
+        baseVersion: baseVersionSchema.describe("The control's version as you read it").optional(),
       }),
     )
     .mutation(async ({ ctx, input }) => {
       const c = await getControlByCode(ctx.db, ctx.event.id, input.controlId);
       const version = await ctx.db.$transaction(async (tx) => {
+        await assertControlVersion(tx, ctx.event.id, c.id, input.baseVersion);
         await tx.control.update({
           where: { id: c.id },
           data: input.checked

@@ -778,7 +778,7 @@ export const courseRouter = router({
         name: z.string().min(1).describe("The course's name"),
         length: z.number().int().optional().default(0).describe("Metres; 0 measures it on the map"),
         climb: z.number().int().nullable().optional().default(0).describe("Metres; 0 or null computes it where there is height data"),
-        numberOfMaps: z.number().int().optional().default(0).describe("How many maps to print, for the print shop's list"),
+        numberOfMaps: z.number().int().optional().default(0).describe("How many maps there are. Registration counts down from it and stops offering the class when none is left; 0 for no limit"),
         orderMode: orderModeSchema.optional().default("ordered").describe("Whether the controls are taken in order or freely"),
         firstAsStart: z.boolean().optional().default(false).describe("The first control is the start"),
         lastAsFinish: z.boolean().optional().default(false).describe("The last control is the finish"),
@@ -853,7 +853,7 @@ export const courseRouter = router({
     .meta({
       mcp: {
         summary: "Copies a course under a new name, with its controls and its variations",
-        description: "The copy has no class, no printed maps and no course objects of its own.",
+        description: "The copy has no class, no printed maps, no course objects and no extra rows in its control description.",
         risk: "write",
       },
     })
@@ -958,7 +958,7 @@ export const courseRouter = router({
         climb: z.number().int().nullable().describe("Metres; 0 or null goes back to the computed climb").optional(),
         /** The expected winner pace, seconds per km (docs/course-elevation.md §7.8); null clears it. */
         winnerPaceSPerKm: z.number().int().min(courseShared.WINNER_PACE_MIN_S).max(courseShared.WINNER_PACE_MAX_S).nullable().describe("The pace expected of the winner, seconds per kilometre; null clears it").optional(),
-        numberOfMaps: z.number().int().describe("How many maps to print, for the print shop's list").optional(),
+        numberOfMaps: z.number().int().describe("How many maps there are. Registration counts down from it and stops offering the class when none is left; 0 for no limit").optional(),
         orderMode: orderModeSchema.describe("Whether the controls are taken in order or freely").optional(),
         firstAsStart: z.boolean().describe("The first control is the start").optional(),
         lastAsFinish: z.boolean().describe("The last control is the finish").optional(),
@@ -1176,7 +1176,7 @@ export const courseRouter = router({
         description:
           "Read the structure with course.detail, change it and send all of it back. For a plain change of controls course.update is simpler. " +
           "A variation has two or more alternatives and stands between two controls; Oxygen makes one variant course for each way through. " +
-          "On race day it can move runners to other variants. Answers with the course's checks.",
+          "A runner whose variant is gone gets another. Answers with the course's checks.",
         risk: "write",
         example: {
           courseId: 3,
@@ -1333,6 +1333,7 @@ export const courseRouter = router({
           })
           .nullable()
           .describe("From the control's centre to the number's, in millimetres on the map's paper; null lets Oxygen place it"),
+        baseVersion: baseVersionSchema.describe("The course's version as you read it").optional(),
       }),
     )
     .mutation(async ({ ctx, input }) => {
@@ -1363,6 +1364,7 @@ export const courseRouter = router({
           ? { labelDx: null, labelDy: null }
           : { labelDx: input.offset.dx, labelDy: input.offset.dy };
       const version = await ctx.db.$transaction(async (tx) => {
+        await assertCourseVersion(tx, ctx.event.id, course, input.baseVersion);
         await tx.courseControl.updateMany({
           where: { courseId: course.id, controlId: controlUuid },
           data,
@@ -1388,7 +1390,7 @@ export const courseRouter = router({
     .input(
       z.object({
         ids: z.array(z.number().int()).describe("The courses' numbers"),
-        numberOfMaps: z.number().int().describe("How many maps to print, for the print shop's list").optional(),
+        numberOfMaps: z.number().int().describe("How many maps there are. Registration counts down from it and stops offering the class when none is left; 0 for no limit").optional(),
         climb: z.number().int().nullable().describe("Metres; 0 or null goes back to the computed climb").optional(),
         orderMode: orderModeSchema.describe("Whether the controls are taken in order or freely").optional(),
         firstAsStart: z.boolean().describe("The first control is the start").optional(),
@@ -1510,7 +1512,7 @@ export const courseRouter = router({
       mcp: {
         summary: "Brings back a deleted course, with its classes and its variations",
         description:
-          "Controls that were deleted after it are left out; bring them back first with control.restore. The runners of a course with variations are given variants anew.",
+          "Controls that have been deleted in the meantime are left out, also when they were brought back since: check the sequence and correct it with course.update. The runners of a course with variations are given variants anew.",
         risk: "write",
       },
     })
@@ -1528,6 +1530,8 @@ export const courseRouter = router({
       if (twin) throw new TRPCError({ code: "CONFLICT", message: `Course "${c.name}" already exists` });
       const version = await ctx.db.$transaction(async (tx) => {
         await tx.course.update({ where: { id: c.id }, data: { removed: false } });
+        // The variants went with the course, and only their rows hold the offsets of the other alternatives.
+        const labelOffsets = await labelOffsetsWithVariants(tx, c.id, { removedVariants: true });
         // Deleting a control prunes the live courses only.
         const { structure } = await loadExplicitStructure(tx, ctx.event.id, c.id);
         const gone = await tx.control.findMany({
@@ -1537,8 +1541,11 @@ export const courseRouter = router({
         if (gone.length > 0) {
           await persistStructure(tx, ctx.event.id, gone.reduce<typeof structure>((left, site) => courseShared.pruneSiteFromStructure(left, site.id), structure));
         }
-        const variants = await syncVariants(tx, ctx.event.id, c.id);
-        await rebuildCourseLengths(tx, ctx.event.id, [c.id], { updateLength: gone.length > 0 });
+        const variants = await syncVariants(tx, ctx.event.id, c.id, { labelOffsets });
+        await rebuildCourseLengths(tx, ctx.event.id, [c.id], { updateLength: false });
+        const { legs } = await tx.course.findUniqueOrThrow({ where: { id: c.id }, select: { legs: true } });
+        // A control moved or went meanwhile: the length follows. Otherwise it stays, typed or measured.
+        if (legs !== c.legs) await rebuildCourseLengths(tx, ctx.event.id, [c.id]);
         const v = await emitCourseUpserted(tx, ctx.event.id, c.id);
         await emitVariantSync(tx, ctx.event.id, variants);
         return v;
@@ -2117,7 +2124,7 @@ export const courseRouter = router({
       z.object({
         quality: z
           .enum(PRINT_QUALITIES as unknown as [PrintQuality, ...PrintQuality[]])
-          .describe("draft makes small files, original keeps pictures as they were uploaded"),
+          .describe("draft makes small files for a look, high is for print, original does not reduce pictures at all"),
       }),
     )
     .mutation(async ({ ctx, input }) => {

@@ -9,7 +9,7 @@ import { recordStamps } from "../serverClock.js";
 import { missingVersions } from "./base-version.js";
 import { writesOn } from "./config.js";
 import { buildMcpContext } from "./context.js";
-import { isRefusal, lookUp, refusalFor, runOperation } from "./dispatch.js";
+import { isRefusal, lookUp, refusalFor, runOperation, unknownFieldsRefusal } from "./dispatch.js";
 import { errorOf, issuesOf, type ToolError } from "./errors.js";
 import { closeCall, logCall, openCall, type CallEntry } from "./log.js";
 import { confirmationReasons, REASON_TEXT } from "./race-day.js";
@@ -66,13 +66,15 @@ function writeOperation(registry: Registry, principal: ToolContext["principal"],
   return refusalFor(op, principal) ?? op;
 }
 
-/** What is wrong with one call as it stands, or null. `earlier` holds the labels it may refer to. */
-function problemOf(op: Operation, input: unknown, earlier: ReadonlySet<string>): ToolError | null {
-  const labels = labelsIn(input);
-  const unknown = labels.filter((label) => !earlier.has(label));
-  if (unknown.length > 0) {
-    return refusal("BAD_REFERENCE", `No earlier call in this batch is labelled ${unknown.map((label) => `"${label.slice(0, 40)}"`).join(", ")}.`);
-  }
+/** The refusal of references to calls that do not come before, or null. */
+function strayReferences(input: unknown, earlier: ReadonlySet<string>): ToolError | null {
+  const stray = labelsIn(input).filter((label) => !earlier.has(label));
+  if (stray.length === 0) return null;
+  return refusal("BAD_REFERENCE", `No earlier call in this batch is labelled ${stray.map((label) => `"${label.slice(0, 40)}"`).join(", ")}.`);
+}
+
+/** What is wrong with an input, or null. While it holds references, only what they do not decide. */
+function problemOf(op: Operation, input: unknown): ToolError | null {
   const missing = missingVersions(op.versionFields, input);
   if (missing.length > 0) {
     return refusal(
@@ -81,8 +83,8 @@ function problemOf(op: Operation, input: unknown, earlier: ReadonlySet<string>):
       { issues: missing.slice(0, 20).map((path) => ({ path, message: "missing" })) },
     );
   }
-  // A reference has no type until the earlier call has run.
-  if (labels.length > 0 || !op.parser) return null;
+  const unknown = unknownFieldsRefusal(op, input);
+  if (unknown || !op.parser || labelsIn(input).length > 0) return unknown;
   const parsed = op.parser.safeParse(input);
   return parsed.success
     ? null
@@ -101,7 +103,7 @@ export async function runBatch(ctx: ToolContext, event: string | null, calls: re
   const earlier = new Set<string>();
   const checked = calls.map((call) => {
     const op = writeOperation(ctx.registry, ctx.principal, call.op);
-    const error = isRefusal(op) ? op : problemOf(op, call.input, earlier);
+    const error = isRefusal(op) ? op : (strayReferences(call.input, earlier) ?? problemOf(op, call.input));
     if (call.as) earlier.add(call.as);
     return { call, op: isRefusal(op) ? null : op, error };
   });
@@ -167,7 +169,7 @@ export async function runBatch(ctx: ToolContext, event: string | null, calls: re
       results.push({ ...named(call), status: "applied", result: outcome.value });
     }
   }
-  return answerOf(calls, results, stopped ? "The batch stopped at the call that failed. The calls before it are done and stay done." : undefined);
+  return answerOf(calls, results, stopped ? "The batch stopped at the call that failed. The calls before it are done and stay done. Read what the failed one was about before you send it again." : undefined);
 }
 
 async function runOne(
@@ -185,6 +187,12 @@ async function runOne(
     if (!(err instanceof BadReferenceError)) throw err;
     await logCall(entry, { outcome: "refused", errorCode: "BAD_REFERENCE" });
     return { error: refusal("BAD_REFERENCE", err.message) };
+  }
+  // Again, now that the references have their values.
+  const problem = problemOf(op, input);
+  if (problem) {
+    await logCall({ ...entry, args: input }, { outcome: "refused", errorCode: problem.code });
+    return { error: problem };
   }
   const db = prisma();
   let row: string;
@@ -227,7 +235,8 @@ function answerOf(calls: readonly WriteCall[], results: CallResult[], note?: str
     results: results.map(({ result: _whole, error, ...rest }, i) => {
       if (rest.status !== "applied") return error ? { ...rest, error } : rest;
       const { value: result, ...cut } = fit(values[i], room[i]);
-      return { ...rest, ...cut, result };
+      const hint = cut.hint ? { hint: "Too long to show. The edit is done: do not send it again, read the result with oxygen_read." } : {};
+      return { ...rest, ...cut, ...hint, result };
     }),
     ...(note ? { note } : {}),
   };

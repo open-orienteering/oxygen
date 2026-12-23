@@ -23,7 +23,7 @@ The address answers "MCP is off" with the reason when it is not available: behin
 ## How edits work
 
 - **An edit is saved at once**, as if you had made it in Oxygen, under your name. An open Oxygen page shows it when it next refreshes, and you can change it back there; Undo in the course editor covers only what you did in that editor.
-- **Nobody's work is overwritten unseen.** Claude has to say which version of a course or control it edits. If somebody changed it in the meantime, the edit is refused and Claude has to read it again.
+- **Nobody's work is overwritten unseen.** Claude has to say which version of a course or control it changes. If somebody changed it in the meantime, the edit is refused and Claude has to read it again. Changing several courses at once, and settings of the whole event, have no such check.
 - **Several edits go in one step.** They run in order. If one fails the rest are not run, and Claude is told which are done.
 - **On the event's date**, and while the event is checked out to a venue box, Claude cannot edit.
 - **Everything is written down.** Oxygen keeps a log of what Claude ran, for 180 days, in the database table `mcp_calls`.

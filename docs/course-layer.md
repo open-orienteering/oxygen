@@ -1364,8 +1364,9 @@ token of the courses whose structure lost the control, and a site's kind
 change the token of the courses re-mirrored for it (§6.2): the course as
 timing reads it changed.
 
-**Writes.** `course.setStructure`, `course.update` and `control.update`
-take an optional `baseVersion`. Inside the write transaction the row is
+**Writes.** `course.setStructure`, `course.update`,
+`course.setControlLabelOffset`, `control.update` and `control.check` take
+an optional `baseVersion` (over MCP it is required, `system/mcp.md` §6.2). Inside the write transaction the row is
 locked (`SELECT … FOR UPDATE`) and its token compared; a mismatch is
 tRPC `CONFLICT` with
 
@@ -2428,9 +2429,12 @@ import after its `reference.imported` entry).
   of the source), a variant's clone is a plain linear course.
 - `course.restore { id }` → `{ ok, version }` undoes a `course.delete` (by
   `seq`, among the removed rows). The course keeps its row, classes and
-  objects, which a delete leaves in place; controls deleted since are pruned
-  from its structure; `syncVariants` revives the variants (same uuids), and
-  their runners, nulled by the delete, are dealt anew. Refused:
+  objects, which a delete leaves in place. Controls deleted since are out
+  of its structure, also one that was brought back since (`control.delete`
+  takes it out of removed courses too). `syncVariants` revives the variants
+  (same uuids) with the label offsets of every alternative, and their
+  runners, nulled by the delete, are dealt anew. The length is measured
+  again when the legs changed meanwhile, else it stays, typed or measured. Refused:
   `NOT_FOUND` for a course that is not deleted, `CONFLICT` when a live
   course has its name, `BAD_REQUEST` for a variant (its root brings it back).
 - `control.delete`: a root naming the control in any alternative

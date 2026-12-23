@@ -152,7 +152,7 @@ Every word of the query is looked for in the operation's name (5 points), its su
 
 ### 4.3 What is described
 
-The reads of `event`, `course`, `control`, `courseMap`, `courseObject`, `pageObject` and `graphics`, with `permission.myCapabilities` and `permission.courseRelease`. The edits: courses with their controls, variations, number positions and overprint settings, restoring a deleted course among them; controls, but for deleting one. The snapshot (section 1.7) is the full list.
+The reads of `event`, `course`, `control`, `courseMap`, `courseObject`, `pageObject` and `graphics`, with `permission.myCapabilities` and `permission.courseRelease`. The edits, so far of courses and controls: create, clone, change and restore a course, its variations, number positions and overprint settings; create, change, check and restore a control. Deleting either, course import, the event's map settings and station programming are not described yet (Pending). The snapshot (section 1.7) is the full list.
 
 ### 4.4 Errors
 
@@ -185,7 +185,7 @@ How to connect a client is in the [guide](../guide/mcp.md).
 
 `oxygen_write` runs mutations of risk `write` and nothing else; `NOT_A_WRITE` says what the operation is instead. A call is `{ op, input?, as?, fields? }`.
 
-First everything that can be checked is checked, for every call: that the operation exists, is described, is a `write` and in the connection's scopes, its references, its versions and its input against the procedure's own schema. If one fails, nothing runs. Then the edits run in order through the router's caller, each in the transaction the procedure makes for itself. The first that fails ends the batch. **A batch is not a transaction**: what ran before the failure stays, and the answer says so, with a `status` per call (`applied`, `failed`, `notRun`). The tool result is an error when any call failed.
+First everything that can be checked is checked, for every call: that the operation exists, is described, is a `write` and in the connection's scopes, its references, its versions, that its input has no field the operation does not take, and its input against the procedure's own schema. If one fails, nothing runs. An unknown field is refused, in `oxygen_read` too, because zod would drop it in silence and the answer would read as if it had counted. Then the edits run in order through the router's caller, each in the transaction the procedure makes for itself. The first that fails ends the batch. **A batch is not a transaction**: what ran before the failure stays, and the answer says so, with a `status` per call (`applied`, `failed`, `notRun`). The tool result is an error when any call failed.
 
 `validateOnly` stops after the check: `valid`, `invalid`, or `unchecked` for a call with references, whose input has no value yet. It does not look at the caller's rights in the event or at what is there.
 
@@ -193,11 +193,11 @@ All calls of a batch are about one event.
 
 ### 6.1 References
 
-`{ "$ref": "label.path" }`, an object with that one key, stands for a value from the answer of an earlier call in the batch, the one with `as: "label"`. It may stand anywhere in an input, is replaced before the input is checked, keeps its type, and reads the whole answer whatever `fields` picks. Nine new controls and the course through them are one batch. A label that no earlier call has, or a path that leads nowhere, is `BAD_REFERENCE`.
+`{ "$ref": "label.path" }`, an object with that one key, stands for a value from the answer of an earlier call in the batch, the one with `as: "label"`. It may stand anywhere in an input, is replaced before the input is checked, keeps its type, and reads the whole answer whatever `fields` picks. Nine new controls and the course through them are one batch. What a reference decides is checked once it has its value, right before the edit runs. A label that no earlier call has, or a path that leads nowhere, is `BAD_REFERENCE`.
 
 ### 6.2 Versions
 
-The routers let a client leave out `baseVersion`, and then the last writer wins. An MCP client may not: where an input has a field `baseVersion` or `…BaseVersion`, at any depth, an edit without it is `BASE_VERSION_REQUIRED` with the missing paths. A field inside an optional part is asked for when the part is there. `course.bulkUpdate` and deletes take no version, as in the app.
+The routers let a client leave out `baseVersion`, and then the last writer wins. An MCP client may not: where an input has a field `baseVersion` or `…BaseVersion`, at any depth, an edit without it is `BASE_VERSION_REQUIRED` with the missing paths. A field inside an optional part is asked for when the part is there. An operation without such a field checks no version, and refuses one that is sent along: `course.bulkUpdate`, `course.clone`, the restores, the deletes and the event's settings.
 
 ### 6.3 When an edit needs a confirmation
 
@@ -213,11 +213,11 @@ An edit runs as the connection's user, so the journal, presence and "changed by"
 
 ## 7. The call log
 
-`mcp_calls` has a row per operation of `oxygen_read` and `oxygen_write`, a refused one included, and a row per call of the other tools: when, who, which client (its own name, or the start of the `User-Agent` for a 2025 client), tool, operation, event, risk, the input, the outcome (`ok`, `error`, `refused`), the error's code and how long it took. An answer or an error's message is never stored.
+`mcp_calls` has a row per operation that `oxygen_read` or `oxygen_write` ran or refused, and a row per call of the other tools. A call that was not run because of another has none, nor has one that `validateOnly` found in order; a batch refused as a whole has one row. A row holds when, who, which client (its own name, or the start of the `User-Agent` for a 2025 client), tool, operation, event, risk, the input, the outcome (`ok`, `error`, `refused`), the error's code and how long it took. An answer or an error's message is never stored.
 
-- **An edit is logged before it runs** as `started`, and completed after. If the row cannot be written, the edit does not run (`LOG_UNAVAILABLE`). A row still `started` is an edit during which the process died. A read is answered whether or not it can be logged.
+- **An edit is logged before it runs** as `started`, and completed after. If the row cannot be written, the edit does not run (`LOG_UNAVAILABLE`). A row still `started` is an edit whose end was not recorded: the process died, or the database did not take the outcome. Look at what it was about to see whether it was made. A read is answered whether or not it can be logged.
 - **The input** is kept when it is small: strings over 256 characters and file contents become their length, and one over 4,096 characters becomes its outline. Of an operation marked `personal` only the outline is kept, of one marked `secret` nothing. `args_digest` is a hash of the whole input, for unmarked operations only.
-- **`token_first` and `token_last`** are the first and last version token the edit minted, so `mcpWriteOf` leads from a row's `version` to the call that wrote it.
+- **`token_first` and `token_last`** are the first and last version token the edit minted, so `mcpWriteOf` leads from a row's `version` to the call that wrote it. A version another client minted in that moment, in the same event, lies in the span as well.
 - Rows older than `MCP_LOG_DAYS` are deleted, at most once a day, when a read is logged.
 - The event is there by its nameId, without a foreign key, so the log outlives the event. It is not in an event's backup file.
 
@@ -245,6 +245,9 @@ An edit runs as the connection's user, so the journal, presence and "changed by"
 | A scope and a rate for pictures | Q6a, Q6b |
 | `oxygen_danger`, the confirmation, edits on race day; deleting a course or a control | Q4b |
 | Edits of sheets, layout, course objects, page objects and graphics | Q4c |
+| Course import (`course.previewImport`, `importCourses`), which takes a file | Q7 |
+| `control.setAirPlusConfig`, `upsertConfig`, `recordProgramming`, `pushBackupPunch`, `importBackupPunches` | Q10b |
+| `course.applyUploadedMap`, `useClubMap`, `setMapRotation`, `setContourInterval` | Q10d |
 | Open tabs follow outside edits to objects, sheets, page objects and graphics | Q5 |
 | Connections, scopes, OAuth, the MCP-only service | Q6a to Q6g (waits for the user) |
 | The list of REST routes with what serves each, and its test (needs the server builder) | Q6a |

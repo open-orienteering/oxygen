@@ -4,12 +4,14 @@
  * new controls and the course through them are one call.
  */
 
-const isObject = (value: unknown): value is Record<string, unknown> =>
+export const isObject = (value: unknown): value is Record<string, unknown> =>
   typeof value === "object" && value !== null && !Array.isArray(value);
 
 function refOf(value: unknown): string | null {
   return isObject(value) && typeof value.$ref === "string" && Object.keys(value).length === 1 ? value.$ref : null;
 }
+
+export const isReference = (value: unknown) => refOf(value) !== null;
 
 const labelOf = (ref: string) => ref.split(".", 1)[0];
 

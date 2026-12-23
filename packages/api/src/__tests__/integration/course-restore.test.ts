@@ -66,11 +66,22 @@ describe("course.restore", () => {
     await api.control.restore({ id: 33 });
   });
 
+  it("does not get back a control that was deleted and brought back meanwhile", async () => {
+    const { id } = await api.course.create({ name: "Gap", controlIds: [31, 32, 33] });
+    await api.course.delete({ id });
+    await api.control.delete({ id: 32 });
+    await api.control.restore({ id: 32 });
+    await api.course.restore({ id });
+    expect((await structureOf(id)).filter((item) => "siteId" in item && item.siteId !== start && item.siteId !== finish)).toEqual([{ siteId: 31 }, { siteId: 33 }]);
+  });
+
   it("brings the variants of a course with variations back, and gives their runners new ones", async () => {
     const { id } = await api.course.create({ name: "Forked" });
     await api.course.setStructure({ courseId: id, structure: forked(start) });
     const cls = await api.class.create({ name: "Relay", courseId: id });
     const runner = await api.runner.create({ name: "Test Runner", classId: cls.id });
+    // 33 is on variant B alone, so only its row holds the offset.
+    await api.course.setControlLabelOffset({ id, controlId: 33, offset: { dx: 2, dy: -2 } });
     const variants = await api.course.variantList({ courseId: id });
     expect(variants.map((v) => v.variantKey)).toEqual(["A", "B"]);
     await api.course.delete({ id });
@@ -78,6 +89,9 @@ describe("course.restore", () => {
     await expect(api.course.restore({ id: variants[0].courseId })).rejects.toMatchObject({ code: "BAD_REQUEST" });
     await api.course.restore({ id });
     expect((await api.course.variantList({ courseId: id })).map((v) => [v.variantKey, v.courseId])).toEqual(variants.map((v) => [v.variantKey, v.courseId]));
+    expect((await api.course.detail({ id })).structure.labelOffsets).toEqual({ 33: { dx: 2, dy: -2 } });
+    const pool = await ctx.db.classCoursePool.count({ where: { class: { eventId: ctx.eventId, seq: cls.id } } });
+    expect(pool).toBe(2);
     const dealt = await ctx.db.runner.findFirstOrThrow({ where: { eventId: ctx.eventId, seq: runner.id }, include: { course: true } });
     expect(["A", "B"]).toContain(dealt.course?.variantKey);
   });

@@ -108,6 +108,39 @@ export function versionFields(schema: JsonSchema): string[] {
   return [...found];
 }
 
+/**
+ * The fields an input has and its schema does not, as dot paths. zod drops
+ * them, so a misspelt or misplaced field would pass for one that was used.
+ * A union's branches are its parser's to judge, unless null is the only other.
+ */
+export function unknownFields(root: JsonSchema, input: unknown, isOpaque: (value: unknown) => boolean = () => false): string[] {
+  const unknown: string[] = [];
+  const walk = (own: JsonSchema, value: unknown, at: string) => {
+    if (isOpaque(value)) return;
+    let schema = resolveRef(own, root);
+    const branches = schema.anyOf ?? schema.oneOf;
+    if (Array.isArray(branches)) {
+      const real = branches.filter((b): b is JsonSchema => isSchema(b) && b.type !== "null");
+      if (real.length !== 1) return;
+      schema = resolveRef(real[0], root);
+    }
+    if (Array.isArray(value)) {
+      if (isSchema(schema.items)) for (const [i, item] of value.entries()) walk(schema.items, item, `${at}[${i}]`);
+      return;
+    }
+    if (!isSchema(value) || !isSchema(schema.properties)) return;
+    const rest = schema.additionalProperties;
+    for (const [key, item] of Object.entries(value)) {
+      const path = at ? `${at}.${key}` : key;
+      const known = Object.hasOwn(schema.properties, key) ? schema.properties[key] : undefined;
+      if (isSchema(known)) walk(known, item, path);
+      else if (rest === undefined || rest === false) unknown.push(path);
+    }
+  };
+  walk(root, input, "");
+  return unknown;
+}
+
 /** The keywords that narrow what a schema accepts, as far as zod writes them. */
 const CONSTRAINTS = [
   "type", "properties", "required", "items", "prefixItems", "anyOf", "oneOf", "allOf", "not", "enum", "const",

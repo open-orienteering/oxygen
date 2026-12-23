@@ -14,7 +14,7 @@
       "type": "mutation",
       "risk": "write",
       "summary": "Marks a control as checked in the terrain, or takes the mark away",
-      "input": "9bf181cbc00b46c0"
+      "input": "b19a75abce90b83b"
     },
     "control.create": {
       "type": "mutation",
@@ -79,7 +79,7 @@
       "type": "mutation",
       "risk": "write",
       "summary": "Changes the climb, number of maps or order mode of several courses at once",
-      "input": "867a18b83cc10456"
+      "input": "729dd031e2806082"
     },
     "course.checks": {
       "type": "query",
@@ -109,7 +109,7 @@
       "type": "mutation",
       "risk": "write",
       "summary": "Creates a course from controls in order",
-      "input": "bf09c01c680a2c54"
+      "input": "b029a6234565473e"
     },
     "course.detail": {
       "type": "query",
@@ -185,7 +185,7 @@
       "type": "mutation",
       "risk": "write",
       "summary": "Moves the number of a control on a course's map, or lets Oxygen place it again",
-      "input": "2c32ed16775ac257"
+      "input": "c6556b3b2e376ac3"
     },
     "course.setOverprint": {
       "type": "mutation",
@@ -203,7 +203,7 @@
       "type": "mutation",
       "risk": "write",
       "summary": "Sets the quality the event's maps are exported at",
-      "input": "cc6dd7d90f0419ca"
+      "input": "643745f6d3f4049d"
     },
     "course.setStructure": {
       "type": "mutation",
@@ -221,7 +221,7 @@
       "type": "mutation",
       "risk": "write",
       "summary": "Changes a course: its name, controls, start, finish, length, climb or description",
-      "input": "896d36f1abcfd86b"
+      "input": "dd8785a24d61327f"
     },
     "course.variantList": {
       "type": "query",

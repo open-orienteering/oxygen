@@ -3953,8 +3953,9 @@ whose poll ran meanwhile simply does not conflict (decision log, D10).
   a write that sends no token (`setControlLabelOffset`, `control.delete`,
   `control.check`) links from the book's token, so a change elsewhere the
   client's poll has not seen yet is bridged as its own, and a course row
-  of such a write is guarded by the pre-check only; tokens on those
-  procedures are the follow-up. The other parts a template load writes
+  of such a write is guarded by the pre-check only. The follow-up:
+  send the token `setControlLabelOffset` and `control.check` now take, and
+  give `control.delete` one. The other parts a template load writes
   (`layout.loadTemplate`, which takes the named map's token only) are
   the same edge, narrowed to the round trip between the list read
   before the send and the server's lock; on a venue box that read is
