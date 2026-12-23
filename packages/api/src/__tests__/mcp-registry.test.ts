@@ -75,6 +75,13 @@ describe("buildRegistry", () => {
     expect(problemsOf({ show, remove: remove("x.nope", id) })).toEqual(["x.remove: the preview x.nope is not a described read"]);
     expect(problemsOf({ edit, remove: remove("x.edit", id) })).toEqual(["x.remove: the preview x.edit is not a described read"]);
     expect(problemsOf({ show, remove: remove("x.show", z.object({ seq: z.number().describe("Seq") })) })).toEqual(["x.remove: the preview x.show needs id"]);
+    // An admin's read shows what an admin operation changes, to nobody else; who may not see people is not left without a word.
+    const admin = p.meta({ mcp: { summary: "Shows one of them to admins", risk: "admin" } }).input(id).query(() => 1);
+    const people = p.meta({ mcp: { summary: "Shows one of the people", risk: "read", data: "personal" } }).input(id).query(() => 1);
+    const byAdmin = p.meta({ mcp: { summary: "Removes one, for admins", risk: "admin", preview: { op: "x.admin" } } }).input(id).mutation(() => 1);
+    expect(problemsOf({ admin, byAdmin })).toEqual([]);
+    expect(problemsOf({ admin, remove: remove("x.admin", id) })).toEqual(["x.remove: the preview x.admin is not a described read"]);
+    expect(problemsOf({ people, remove: remove("x.people", id) })).toEqual(["x.remove: the preview x.people is personal, so this is too"]);
     const bare = p.meta({ mcp: { summary: "Removes one of the things", risk: "destructive" } }).input(id).mutation(() => 1);
     expect(problemsOf({ bare })).toEqual(["x.bare: a destructive operation names the read that shows what it takes along (preview)"]);
   });
@@ -86,6 +93,14 @@ describe("buildRegistry", () => {
     expect(op({ files })).toEqual([]);
     expect(op({})).toEqual(["x.a: dataBase64 holds a file; say in files what it takes"]);
     expect(op({ files: { ...files, maxContent: files.dataBase64 } })).toEqual(["x.a: files names maxContent, which is no string of the input"]);
+  });
+
+  it("reports an event field that is not a required string", () => {
+    const op = (input: z.ZodType) => problemsOf({ a: p.meta({ mcp: { ...read("About an event it names").mcp!, eventField: "nameId" } as never }).input(input).query(() => 1) });
+    expect(op(z.object({ nameId: z.string().describe("Which") }))).toEqual([]);
+    const wrong = ["x.a: eventField names nameId, which is no required string of the input"];
+    expect(op(z.object({ nameId: z.string().describe("Which").optional() }))).toEqual(wrong);
+    expect(op(z.object({ id: z.number().describe("Id") }))).toEqual(wrong);
   });
 
   it("reports what it cannot walk", () => {

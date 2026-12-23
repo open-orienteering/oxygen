@@ -29,7 +29,8 @@ The types are in `packages/api/src/mcp/meta.ts`; `trpc.ts` gives the tRPC instan
 | `risk` | Section 1.2 |
 | `data` | Section 1.2. Optional |
 | `looseInput` | Set exactly when a part of the input is untyped (`z.unknown()`): why, and where its shape is written down |
-| `preview` | For an operation that is confirmed (section 6.6): `{ op, fields? }`, the read that shows what it is about to change. It gets the operation's own input, and the registry checks that this has what the read needs. A `destructive` operation must have one |
+| `preview` | For an operation that is confirmed (section 6.6): `{ op, fields? }`, the read that shows what it is about to change. It gets the operation's own input, and the registry checks that this has what the read needs. A `destructive` operation must have one. The read is of risk `read`; an `admin` operation may name an `admin` query. One that is `personal` makes the operation `personal` too, so that nobody confirms what could not be shown |
+| `eventField` | The input field with the nameId of the event the operation is about, for one that names it there instead of running in it (`event.delete`). Its date, its lease and the log go by that event; the call's own `event` may be left out, and may not be another |
 | `files` | The fields of the input that hold a file: what kinds each takes and how it holds it (section 6.7). A described string field named `…Base64` or `…Content` must be here |
 | `readsOnly` | Why something that only reads is a mutation. It is what lets a mutation be of risk `read` |
 | `example` | An input that parses. Optional |
@@ -71,9 +72,10 @@ A query is `read`, `external` or `admin`.
 | `event.getKioskKey`, `event.regenerateKioskKey`, `event.getGoogleSheetsConfig` | Answer with a credential |
 | `course.downloadMap`, `clubMap.download`, `mapPatch.get`, `applyChange`, `attachUnresolved`, `setEnabled` | Answer with vector map data, which never leaves through MCP |
 | `testLab.*` | Fills a test event with synthetic data |
-| `club.create`, `club.update` | Dead stubs that always refuse |
+| `club.create`, `club.update`, `club.delete` | Dead stubs that always refuse |
 | `event.current`, `changeWatermarks`, `counterState`, `dbStatus` | The web client's own state and change polls |
-| `course.getById`, `control.getById` | Overlap `course.detail`, `control.list` and `control.detail` |
+| `course.getById`, `control.getById`, `class.getById`, `club.detail`, `runner.findByCard`, `lists.classesWithCounts` | Overlap `course.detail`, `control.list` and `control.detail`, `class.detail`, `club.getById`, `race.lookupByCard` and `class.list` |
+| `club.logoMap` | Tells the web client which logos it can load |
 | `control.serverTime` | Station programming; every call asks an NTP server |
 | `control.suggestDescription` | Answers which map symbol lies where; asked point by point it would give the vector map away |
 
@@ -159,7 +161,11 @@ Every word of the query is looked for in the operation's name (5 points), its su
 
 ### 4.3 What is described
 
-The reads of `event`, `course`, `control`, `courseMap`, `courseObject`, `pageObject` and `graphics`, with `clubTemplate.list`, `layout.classOverrides`, `permission.myCapabilities` and `permission.courseRelease`. The edits: create, clone (with its printed maps and objects, if asked), change and restore a course, its variations, number positions and overprint settings; create, change, check and restore a control; make, lay out, copy, order and delete printed maps; make, change and delete map objects and page objects, fit an image to a map's frame, and share them between maps; make setter maps and move controls between them; load a club template; add an image, and copy one to the club. List, make and compare restore points ([restore-points.md](restore-points.md)). With a confirmation: import a course file, go back to a restore point, delete a course, a control or an image, and save a club template. The event's map settings and station programming are not described yet (Pending). The snapshot (section 1.7) is the full list.
+The reads of `event`, `course`, `control`, `courseMap`, `courseObject`, `pageObject` and `graphics`, with `clubTemplate.list`, `layout.classOverrides`, `permission.myCapabilities` and `permission.courseRelease`. The edits: create, clone (with its printed maps and objects, if asked), change and restore a course, its variations, number positions and overprint settings; create, change, check and restore a control; make, lay out, copy, order and delete printed maps; make, change and delete map objects and page objects, fit an image to a map's frame, and share them between maps; make setter maps and move controls between them; load a club template; add an image, and copy one to the club. List, make and compare restore points ([restore-points.md](restore-points.md)). With a confirmation: import a course file, go back to a restore point, delete a course, a control or an image, and save a club template.
+
+The people of an event: classes with their course, fee and settings, one by one, many at once or from the club's class presets, and their order; runners, entered, changed one by one or many alike, set to Eventor's value, given back their rented card; clubs in the event and the club directory; the start draw; start list and results. Everything that names a runner is `personal`, the bulk edits too. A draw is previewed with `draw.preview` and saved with `draw.execute`, which takes the preview's seed and token and is confirmed: nothing brings the replaced start times back. Deleting a runner or a class is confirmed, and `class.deletePreview` says how many runners would be left in a class no list shows. A class preset belongs to the whole club, so adding, changing and deleting one is confirmed.
+
+The event's map settings and station programming are not described yet (Pending). The snapshot (section 1.7) is the full list.
 
 ### 4.4 Errors
 
@@ -235,7 +241,7 @@ An edit runs as the connection's user, so the journal, presence and "changed by"
 
 `oxygen_danger` runs one operation of risk `destructive`, `external` or `admin`, or, while edits need a confirmation (section 6.3), a batch of ordinary ones. An ordinary edit at any other time is `NOT_DANGEROUS`; a dangerous operation among others is `ONE_AT_A_TIME`.
 
-**The first call runs nothing.** It checks the calls as `oxygen_write` does and answers `{ status: "preview", event, why, calls: [{ op, as?, summary, risk, affected?, truncated? }], confirm, expiresAt, next }`. `affected` is what the operation's `preview` reads (section 1.1): the course with its classes, or the courses that lose a control, as part of the sequence, start, finish or crossing point. An error of that read is the answer, since there is nothing to confirm. An ordinary edit has no `affected`: the client has just written what it changes, and `baseVersion` guards it where there is one.
+**The first call runs nothing.** It checks the calls as `oxygen_write` does and answers `{ status: "preview", event, why, calls: [{ op, as?, summary, risk, affected?, truncated? }], confirm, expiresAt, next }`. `affected` is what the operation's `preview` reads (section 1.1): the course with its classes, or the courses that lose a control, as part of the sequence, start, finish or crossing point. An error of that read is the answer, since there is nothing to confirm. A query of risk `external` or `admin` runs here too, and its answer can be paged with `limit` and `offset` as in `oxygen_read`. An ordinary edit has no `affected`: the client has just written what it changes, and `baseVersion` guards it where there is one.
 
 **The second call**, with the same event and calls and `confirm`, runs them. The code is random, holds for five minutes and works once. It is bound to who asked, the event, the calls with their inputs, and what `affected` showed: if that has changed meanwhile, `CHANGED_SINCE_PREVIEW`. A code is spent by the run it starts, also when that run fails.
 
@@ -296,6 +302,7 @@ Before the first edit of a session, a large batch or a destructive operation, a 
 | Off behind a login proxy, on the built stack | `e2e/mcp.spec.ts` |
 | The server's log without the address of a place | `request-log.test.ts` |
 | What a file is by its content, files in an input, tokens; `PUT` with a wrong address, from a web page, when MCP is off | `mcp-files.test.ts`, `mcp-http.test.ts` |
+| Classes, runners, clubs, the draw and the lists: from presets to results, a stale draw, club presets, a connection without personal data, the event's date | `integration/mcp-people.test.ts` |
 | Files against a database: 24 images and their objects in one batch, two at the same moment, every refusal, time, limit, trail; a course import from preview to confirmation; addresses out | `integration/mcp-files.test.ts` |
 | `oxygen_render` and its route: the same bytes, refusals, a full queue, embargo and headers | `integration/render-picture.test.ts` |
 
@@ -311,5 +318,5 @@ Before the first edit of a session, a large batch or a destructive operation, a 
 | The list of REST routes with what serves each, and its test (needs the server builder) | Q6a |
 | Addresses on the MCP-only service: bound to a connection, for pictures only, fetched a few times | Q6a, Q6b |
 | Sending a map file, for `course.applyUploadedMap` | Q10d |
-| Descriptions for the remaining routers | Q10a to Q10e |
+| Descriptions for the remaining routers | Q10b to Q10e |
 | A venue box as an MCP server | Q11 (deferred) |

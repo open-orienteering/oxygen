@@ -99,10 +99,38 @@ async function loadClassDetail(
   };
 }
 
+/** What each field of a class is, for the inputs below (docs/system/mcp.md §1.3). */
+const CLASS_SAYS = {
+  id: "The class's number, `id` in class.list",
+  ids: "The classes' numbers, `id` in class.list",
+  name: "The short name, such as D21",
+  longName: "The name in full; may be empty",
+  courseId: "The number of the course the class runs, `id` in course.list",
+  sortIndex: "Place in lists, lowest first",
+  sex: '"M", "F" or empty for both',
+  lowAge: "Youngest age; 0 for none",
+  highAge: "Oldest age; 0 for none",
+  classType: "Free text such as Elite, Open or Youth; may be empty",
+  classFee: "Entry fee in whole kronor",
+  noTiming: "Results without times and places",
+  freeStart: "The runners start when they like, without a drawn start time",
+  allowQuickEntry: "Entries on the day are open for the class",
+  firstStart: "The class's first start, in tenths of a second since midnight; 0 for none. Runners' own start times stay: a draw sets both",
+  startInterval: "Between two starts, in tenths of a second",
+  maxTime: "Maximum running time in tenths of a second; 0 for none",
+} as const;
+
 export const classRouter = router({
   // Kiosk devices read classes for the post-readout map's course labels.
   list: kioskOrViewProcedure
-    .input(z.object({ search: z.string().optional() }).optional())
+    .meta({
+      mcp: {
+        summary: "Lists the classes with their course, number of runners, ages, fee and settings",
+        description: "`id` is the class's number, which other operations take. `runnerCount` is without cancelled runners and those who did not start. `maxTime` is tenths of a second, `classFee` whole kronor.",
+        risk: "read",
+      },
+    })
+    .input(z.object({ search: z.string().optional().describe("Part of the class's name") }).optional())
     .query(async ({ ctx, input }): Promise<ClassSummary[]> => {
       const eventId = ctx.event.id;
       const classes = await ctx.db.class.findMany({
@@ -167,31 +195,48 @@ export const classRouter = router({
     }),
 
   detail: viewProcedure
-    .input(z.object({ id: z.number().int() }))
+    .meta({
+      mcp: {
+        summary: "One class in full, with its runners and the variants of its course",
+        description: "`firstStart` is tenths of a second since midnight, `startInterval` tenths of a second. The runners are in start number order with their status.",
+        risk: "read",
+        data: "personal",
+      },
+    })
+    .input(z.object({ id: z.number().int().describe(CLASS_SAYS.id) }))
     .query(async ({ ctx, input }) => loadClassDetail(ctx.db, ctx.event, input.id)),
 
   getById: viewProcedure
+    .meta({ mcp: { hidden: "Same answer as class.detail, kept for older web bundles." } })
     .input(z.object({ id: z.number().int() }))
     .query(async ({ ctx, input }) => loadClassDetail(ctx.db, ctx.event, input.id)),
 
   create: manageRaceProcedure
+    .meta({
+      mcp: {
+        summary: "Creates a class, with the course it runs, ages, fee and settings",
+        description: "Answers with the class's number. Several of the club's usual classes at once: class.createFromPresets.",
+        risk: "write",
+        example: { name: "D21", courseId: 3, sex: "F", sortIndex: 10, classFee: 150 },
+      },
+    })
     .input(
       z.object({
-        name: z.string().min(1),
-        longName: z.string().optional().default(""),
-        courseId: z.number().int().optional(),
-        sortIndex: z.number().int().optional().default(0),
-        sex: z.string().optional().default(""),
-        lowAge: z.number().int().optional().default(0),
-        highAge: z.number().int().optional().default(0),
-        classType: z.string().optional().default(""),
-        classFee: z.number().int().optional().default(0),
-        noTiming: z.boolean().optional().default(false),
-        freeStart: z.boolean().optional().default(false),
-        allowQuickEntry: z.boolean().optional().default(false),
-        firstStart: absoluteTimeSchema.optional().default(0),
-        startInterval: z.number().int().optional().default(0),
-        maxTime: z.number().int().min(0).optional().default(0),
+        name: z.string().min(1).describe(CLASS_SAYS.name),
+        longName: z.string().optional().default("").describe(CLASS_SAYS.longName),
+        courseId: z.number().int().optional().describe(CLASS_SAYS.courseId),
+        sortIndex: z.number().int().optional().default(0).describe(CLASS_SAYS.sortIndex),
+        sex: z.string().optional().default("").describe(CLASS_SAYS.sex),
+        lowAge: z.number().int().optional().default(0).describe(CLASS_SAYS.lowAge),
+        highAge: z.number().int().optional().default(0).describe(CLASS_SAYS.highAge),
+        classType: z.string().optional().default("").describe(CLASS_SAYS.classType),
+        classFee: z.number().int().optional().default(0).describe(CLASS_SAYS.classFee),
+        noTiming: z.boolean().optional().default(false).describe(CLASS_SAYS.noTiming),
+        freeStart: z.boolean().optional().default(false).describe(CLASS_SAYS.freeStart),
+        allowQuickEntry: z.boolean().optional().default(false).describe(CLASS_SAYS.allowQuickEntry),
+        firstStart: absoluteTimeSchema.optional().default(0).describe(CLASS_SAYS.firstStart),
+        startInterval: z.number().int().optional().default(0).describe(CLASS_SAYS.startInterval),
+        maxTime: z.number().int().min(0).optional().default(0).describe(CLASS_SAYS.maxTime),
       }),
     )
     .mutation(async ({ ctx, input }) => {
@@ -230,9 +275,16 @@ export const classRouter = router({
     }),
 
   createFromPresets: manageRaceProcedure
+    .meta({
+      mcp: {
+        summary: "Creates classes from the club's class presets, skipping names the event has",
+        description: "`skipped` in the answer names those. The classes have no course yet: class.update gives them one.",
+        risk: "write",
+      },
+    })
     .input(
       z.object({
-        presetIds: z.array(z.string().uuid()).min(1),
+        presetIds: z.array(z.string().uuid()).min(1).describe("Ids of presets, from classPreset.list"),
       }),
     )
     .mutation(async ({ ctx, input }) => {
@@ -289,24 +341,32 @@ export const classRouter = router({
     }),
 
   update: manageRaceProcedure
+    .meta({
+      mcp: {
+        summary: "Changes a class: its name, course, ages, fee, maximum time or settings",
+        description: "Only the fields given are changed. When the new course has variations its variants are dealt to the runners.",
+        risk: "write",
+        example: { id: 4, courseId: 3, maxTime: 108000 },
+      },
+    })
     .input(
       z.object({
-        id: z.number().int(),
-        name: z.string().min(1).optional(),
-        longName: z.string().optional(),
-        courseId: z.number().int().nullable().optional(),
-        sortIndex: z.number().int().optional(),
-        sex: z.string().optional(),
-        lowAge: z.number().int().optional(),
-        highAge: z.number().int().optional(),
-        classFee: z.number().int().optional(),
-        allowQuickEntry: z.boolean().optional(),
-        firstStart: absoluteTimeSchema.optional(),
-        startInterval: z.number().int().optional(),
-        maxTime: z.number().int().min(0).optional(),
-        noTiming: z.boolean().optional(),
-        freeStart: z.boolean().optional(),
-        classType: z.string().optional(),
+        id: z.number().int().describe(CLASS_SAYS.id),
+        name: z.string().min(1).optional().describe(CLASS_SAYS.name),
+        longName: z.string().optional().describe(CLASS_SAYS.longName),
+        courseId: z.number().int().nullable().optional().describe(`${CLASS_SAYS.courseId}; null for none`),
+        sortIndex: z.number().int().optional().describe(CLASS_SAYS.sortIndex),
+        sex: z.string().optional().describe(CLASS_SAYS.sex),
+        lowAge: z.number().int().optional().describe(CLASS_SAYS.lowAge),
+        highAge: z.number().int().optional().describe(CLASS_SAYS.highAge),
+        classFee: z.number().int().optional().describe(CLASS_SAYS.classFee),
+        allowQuickEntry: z.boolean().optional().describe(CLASS_SAYS.allowQuickEntry),
+        firstStart: absoluteTimeSchema.optional().describe(CLASS_SAYS.firstStart),
+        startInterval: z.number().int().optional().describe(CLASS_SAYS.startInterval),
+        maxTime: z.number().int().min(0).optional().describe(CLASS_SAYS.maxTime),
+        noTiming: z.boolean().optional().describe(CLASS_SAYS.noTiming),
+        freeStart: z.boolean().optional().describe(CLASS_SAYS.freeStart),
+        classType: z.string().optional().describe(CLASS_SAYS.classType),
       }),
     )
     .mutation(async ({ ctx, input }) => {
@@ -349,18 +409,26 @@ export const classRouter = router({
     }),
 
   bulkUpdate: manageRaceProcedure
+    .meta({
+      mcp: {
+        summary: "Gives several classes the same course, fee, maximum time or settings",
+        description: "Only the fields given are changed. When the new course has variations its variants are dealt to the runners.",
+        risk: "write",
+        example: { ids: [4, 5], courseId: 3 },
+      },
+    })
     .input(
       z.object({
-        ids: z.array(z.number().int()),
-        courseId: z.number().int().nullable().optional(),
-        sortIndex: z.number().int().optional(),
-        classFee: z.number().int().optional(),
-        firstStart: absoluteTimeSchema.optional(),
-        startInterval: z.number().int().optional(),
-        maxTime: z.number().int().min(0).optional(),
-        freeStart: z.boolean().optional(),
-        noTiming: z.boolean().optional(),
-        allowQuickEntry: z.boolean().optional(),
+        ids: z.array(z.number().int()).describe(CLASS_SAYS.ids),
+        courseId: z.number().int().nullable().optional().describe(`${CLASS_SAYS.courseId}; null for none`),
+        sortIndex: z.number().int().optional().describe(CLASS_SAYS.sortIndex),
+        classFee: z.number().int().optional().describe(CLASS_SAYS.classFee),
+        firstStart: absoluteTimeSchema.optional().describe(CLASS_SAYS.firstStart),
+        startInterval: z.number().int().optional().describe(CLASS_SAYS.startInterval),
+        maxTime: z.number().int().min(0).optional().describe(CLASS_SAYS.maxTime),
+        freeStart: z.boolean().optional().describe(CLASS_SAYS.freeStart),
+        noTiming: z.boolean().optional().describe(CLASS_SAYS.noTiming),
+        allowQuickEntry: z.boolean().optional().describe(CLASS_SAYS.allowQuickEntry),
       }),
     )
     .mutation(async ({ ctx, input }) => {
@@ -410,12 +478,19 @@ export const classRouter = router({
    * untouched.
    */
   distributeVariants: manageRaceProcedure
+    .meta({
+      mcp: {
+        summary: "Deals the variants of a class's course over its runners, evenly",
+        description: "For a course with variations (forks or loops). Runners who have raced keep theirs; `skipped` counts them. `counts` in the answer is the runners on each variant.",
+        risk: "write",
+      },
+    })
     .input(
       z.object({
-        classId: z.number().int(),
-        mode: z.enum(["startOrder", "random"]).default("startOrder"),
-        onlyUnassigned: z.boolean().default(true),
-        seed: z.number().int().optional(),
+        classId: z.number().int().describe(CLASS_SAYS.id),
+        mode: z.enum(["startOrder", "random"]).default("startOrder").describe("startOrder gives runners who start after each other different variants; random shuffles first"),
+        onlyUnassigned: z.boolean().default(true).describe("Only the runners without a variant; false deals all of them anew"),
+        seed: z.number().int().optional().describe("Makes random come out the same again"),
       }),
     )
     .mutation(async ({ ctx, input }) => {
@@ -446,8 +521,44 @@ export const classRouter = router({
       };
     }),
 
+  /** What `class.delete` leaves behind: its runners stay in the event, in a class no list of classes shows. */
+  deletePreview: viewProcedure
+    .meta({
+      mcp: {
+        summary: "Shows what deleting a class would leave behind: its course and how many runners",
+        risk: "read",
+      },
+    })
+    .input(z.object({ id: z.number().int().describe(CLASS_SAYS.id) }))
+    .query(async ({ ctx, input }) => {
+      const c = await getClassBySeq(ctx.db, ctx.event.id, input.id);
+      const [course, runners] = await Promise.all([
+        c.courseId ? ctx.db.course.findUnique({ where: { id: c.courseId }, select: { seq: true, name: true } }) : null,
+        ctx.db.runner.findMany({
+          where: { eventId: ctx.event.id, classId: c.id, removed: false },
+          select: { startTime: true, finishTime: true, status: true },
+        }),
+      ]);
+      return {
+        id: c.seq,
+        name: c.name,
+        course: course && { id: course.seq, name: course.name },
+        runners: runners.length,
+        withStartTime: runners.filter((r) => r.startTime !== 0).length,
+        withResult: runners.filter((r) => r.finishTime !== 0 || !(r.status === "unknown" || withdrawnEnums.includes(r.status))).length,
+      };
+    }),
+
   delete: manageRaceProcedure
-    .input(z.object({ id: z.number().int() }))
+    .meta({
+      mcp: {
+        summary: "Deletes a class; its runners stay in the event without one",
+        description: "Move the runners to another class first (runner.bulkUpdate): afterwards they stand in a class that no list of classes shows. The course stays.",
+        risk: "destructive",
+        preview: { op: "class.deletePreview" },
+      },
+    })
+    .input(z.object({ id: z.number().int().describe(CLASS_SAYS.id) }))
     .mutation(async ({ ctx, input }) => {
       const c = await getClassBySeq(ctx.db, ctx.event.id, input.id);
       await ctx.db.$transaction(async (tx) => {
@@ -462,7 +573,10 @@ export const classRouter = router({
     }),
 
   reorder: manageRaceProcedure
-    .input(z.object({ orderedIds: z.array(z.number().int()) }))
+    .meta({
+      mcp: { summary: "Puts the classes in a new order, the one lists and results have", risk: "write" },
+    })
+    .input(z.object({ orderedIds: z.array(z.number().int()).describe("The numbers of all classes, first to last. One left out keeps the place number it has") }))
     .mutation(async ({ ctx, input }) => {
       await ctx.db.$transaction(async (tx) => {
         for (let i = 0; i < input.orderedIds.length; i++) {

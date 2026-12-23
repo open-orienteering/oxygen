@@ -43,6 +43,8 @@ export interface McpDescribed {
    * user confirms it: it takes the same input, as far as it has the fields.
    */
   preview?: { op: string; fields?: readonly string[] };
+  /** The field of the input with the nameId of the event it is about, when it is not the event the call is made in. */
+  eventField?: string;
   /** The fields of the input that hold a file, which a call names as `{ "$file": id }`. */
   files?: Readonly<Record<string, FileField>>;
   /** Why something that only reads is a mutation: it may then be of risk `read`. */
@@ -61,7 +63,7 @@ export type McpMeta = McpDescribed | McpHidden;
 /** The meta type of the tRPC instance (`trpc.ts`). */
 export interface OxygenMeta {
   mcp?: McpMeta;
-  /** Set by `raceProcedure`: refused while another node holds the event. */
+  /** Refused while another node holds the event. Set by `raceProcedure`, and by a procedure that checks the lease itself. */
   race?: true;
 }
 

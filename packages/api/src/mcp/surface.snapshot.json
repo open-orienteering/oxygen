@@ -1,8 +1,124 @@
 {
   "version": 1,
   "operations": {
+    "class.bulkUpdate": {
+      "type": "mutation",
+      "risk": "write",
+      "summary": "Gives several classes the same course, fee, maximum time or settings",
+      "input": "4a6296db87e04bd4"
+    },
+    "class.create": {
+      "type": "mutation",
+      "risk": "write",
+      "summary": "Creates a class, with the course it runs, ages, fee and settings",
+      "input": "a78f76a7bd99f05e"
+    },
+    "class.createFromPresets": {
+      "type": "mutation",
+      "risk": "write",
+      "summary": "Creates classes from the club's class presets, skipping names the event has",
+      "input": "a432fe1a9999dd84"
+    },
+    "class.delete": {
+      "type": "mutation",
+      "risk": "destructive",
+      "summary": "Deletes a class; its runners stay in the event without one",
+      "input": "88c1a886d0fb8f3b"
+    },
+    "class.deletePreview": {
+      "type": "query",
+      "risk": "read",
+      "summary": "Shows what deleting a class would leave behind: its course and how many runners",
+      "input": "88c1a886d0fb8f3b"
+    },
+    "class.detail": {
+      "type": "query",
+      "risk": "read",
+      "data": "personal",
+      "summary": "One class in full, with its runners and the variants of its course",
+      "input": "88c1a886d0fb8f3b"
+    },
+    "class.distributeVariants": {
+      "type": "mutation",
+      "risk": "write",
+      "summary": "Deals the variants of a class's course over its runners, evenly",
+      "input": "e8067e3d7daa5f8d"
+    },
+    "class.getById": {
+      "hidden": "Same answer as class.detail, kept for older web bundles."
+    },
+    "class.list": {
+      "type": "query",
+      "risk": "read",
+      "summary": "Lists the classes with their course, number of runners, ages, fee and settings",
+      "input": "00bc7d006b622649"
+    },
+    "class.reorder": {
+      "type": "mutation",
+      "risk": "write",
+      "summary": "Puts the classes in a new order, the one lists and results have",
+      "input": "0be62cb8da2e2a76"
+    },
+    "class.update": {
+      "type": "mutation",
+      "risk": "write",
+      "summary": "Changes a class: its name, course, ages, fee, maximum time or settings",
+      "input": "2e388a55f4a65ef8"
+    },
+    "classPreset.create": {
+      "type": "mutation",
+      "risk": "destructive",
+      "summary": "Adds a class preset for all of the club's events",
+      "input": "b710e2d2abbbcdf5"
+    },
+    "classPreset.delete": {
+      "type": "mutation",
+      "risk": "destructive",
+      "summary": "Deletes one of the club's class presets, for all events",
+      "input": "6f540fea04d50eb4"
+    },
+    "classPreset.list": {
+      "type": "query",
+      "risk": "read",
+      "summary": "Lists the club's class presets, from which an event's classes are made",
+      "input": null
+    },
+    "classPreset.update": {
+      "type": "mutation",
+      "risk": "destructive",
+      "summary": "Changes one of the club's class presets, for all events",
+      "input": "bdd71f9a008de969"
+    },
     "club.create": {
       "hidden": "Dead stub that always refuses; clubs come from Eventor."
+    },
+    "club.delete": {
+      "hidden": "Dead stub that always refuses; clubs come from Eventor."
+    },
+    "club.detail": {
+      "hidden": "The answer of club.getById for a club with an Eventor id."
+    },
+    "club.getById": {
+      "type": "query",
+      "risk": "read",
+      "data": "personal",
+      "summary": "One club with its runners in the event, their classes and SI cards",
+      "input": "512b7aaa576b4402"
+    },
+    "club.list": {
+      "type": "query",
+      "risk": "read",
+      "summary": "Lists the clubs that have runners in the event, with how many",
+      "input": "386380b010f65e22"
+    },
+    "club.logoMap": {
+      "hidden": "Tells the web client which club logos it can load."
+    },
+    "club.searchDirectory": {
+      "type": "query",
+      "risk": "read",
+      "summary": "Finds clubs by name in the directory from Eventor, with their Eventor ids",
+      "input": "1f4b69711977ed65"
     },
     "club.update": {
       "hidden": "Dead stub that always refuses; clubs come from Eventor."
@@ -361,6 +477,26 @@
       "summary": "Changes an object on the map: its shape, look, maps or place in the order",
       "input": "4f8cae3bc4906eeb"
     },
+    "draw.defaults": {
+      "type": "query",
+      "risk": "read",
+      "summary": "What a start draw begins from: the classes with runners, drawn and started",
+      "input": null
+    },
+    "draw.execute": {
+      "type": "mutation",
+      "risk": "destructive",
+      "data": "personal",
+      "summary": "Saves the start draw that was previewed: start times and numbers for all its runners",
+      "input": "9537422637e3e5ab"
+    },
+    "draw.preview": {
+      "type": "mutation",
+      "risk": "read",
+      "data": "personal",
+      "summary": "Draws start times for classes and shows them, without saving anything",
+      "input": "ff64af905b928fdf"
+    },
     "event.changeWatermarks": {
       "hidden": "Change poll for open web tabs; MCP reads carry version tokens instead."
     },
@@ -557,6 +693,23 @@
     "lease.release": {
       "hidden": "Node-to-node call of the venue checkout, authenticated by the node secret."
     },
+    "lists.classesWithCounts": {
+      "hidden": "Answered by class.list, with the course's length in course.list."
+    },
+    "lists.resultList": {
+      "type": "query",
+      "risk": "read",
+      "data": "personal",
+      "summary": "The results by class: place, running time, time behind and status",
+      "input": "97c0bdf0d603d916"
+    },
+    "lists.startList": {
+      "type": "query",
+      "risk": "read",
+      "data": "personal",
+      "summary": "The start list, by start time: runners with class, club, SI card and start number",
+      "input": "97c0bdf0d603d916"
+    },
     "mapImport.exportCrt": {
       "hidden": "Decides access by map document or kiosk key, not by the caller's event role."
     },
@@ -658,6 +811,72 @@
       "risk": "destructive",
       "summary": "Puts the event's courses, controls and printed maps back as they were at a restore point",
       "input": "04c8525ffea33b0e"
+    },
+    "runner.bulkDns": {
+      "type": "mutation",
+      "risk": "write",
+      "data": "personal",
+      "summary": "Gives several runners the status did not start",
+      "input": "92c225eab2de6ee6"
+    },
+    "runner.bulkUpdate": {
+      "type": "mutation",
+      "risk": "write",
+      "data": "personal",
+      "summary": "Gives several runners the same class, club, status or start time",
+      "input": "318eb8107a04fc48"
+    },
+    "runner.create": {
+      "type": "mutation",
+      "risk": "write",
+      "data": "personal",
+      "summary": "Enters a runner in a class, with club, SI card, start time and fee",
+      "input": "a7ae8a97877cd81c"
+    },
+    "runner.delete": {
+      "type": "mutation",
+      "risk": "destructive",
+      "data": "personal",
+      "summary": "Removes a runner from the event, with their start and result",
+      "input": "9186af3647c4f363"
+    },
+    "runner.findByCard": {
+      "hidden": "The runner of a card with less than race.lookupByCard and runner.list with a search answer."
+    },
+    "runner.getById": {
+      "type": "query",
+      "risk": "read",
+      "data": "personal",
+      "summary": "One runner in full: class, club, card, times, status, fees and contact details",
+      "input": "9186af3647c4f363"
+    },
+    "runner.list": {
+      "type": "query",
+      "risk": "read",
+      "data": "personal",
+      "summary": "Lists the runners with class, club, SI card, start and finish time, status and fees",
+      "input": "e0a319e37393b0a0"
+    },
+    "runner.setCardReturned": {
+      "type": "mutation",
+      "risk": "write",
+      "data": "personal",
+      "summary": "Notes that a runner's rented SI card is back, or that it is not",
+      "input": "db36a24cea76cb74"
+    },
+    "runner.update": {
+      "type": "mutation",
+      "risk": "write",
+      "data": "personal",
+      "summary": "Changes a runner: name, club, class, SI card, times, status, start number or fees",
+      "input": "db1308a6bc750edd"
+    },
+    "runner.useEventorValue": {
+      "type": "mutation",
+      "risk": "write",
+      "data": "personal",
+      "summary": "Sets one field of a runner to the value Eventor last had for it",
+      "input": "0f4a85092dddd53e"
     },
     "testLab.cardList": {
       "hidden": "Test Lab fills a test event with synthetic data; it is not offered through MCP."

@@ -163,6 +163,7 @@ describe("oxygen_read", () => {
     const graphic = await ctx.db.graphic.create({ data: { eventId: ctx.eventId, name: "Logo", mime: "image/png", data: new Uint8Array([1]), sizeBytes: 1, widthPx: 1, heightPx: 1 } });
 
     const point = await api.restorePoint.create();
+    const runner = await ctx.db.runner.findFirstOrThrow({ where: { eventId: ctx.eventId }, include: { class: true } });
 
     const inputs: Record<string, unknown> = {
       "course.detail": { id: course.id },
@@ -175,10 +176,16 @@ describe("oxygen_read", () => {
       "courseMap.get": { seq: sheet.seq },
       "courseMap.resolveSheet": { seq: sheet.seq },
       "restorePoint.preview": { id: point.id },
+      "course.previewImport": {
+        xmlContent: `<?xml version="1.0"?><CourseData xmlns="http://www.orienteering.org/datastandard/3.0" iofVersion="3.0"><Event><Name>E</Name></Event><RaceCourseData>
+          <Control><Id>31</Id></Control><Course><Name>Long</Name><CourseControl type="Control"><Control>31</Control></CourseControl></Course></RaceCourseData></CourseData>`,
+      },
+      "class.deletePreview": { id: runner.class!.seq },
+      "club.searchDirectory": { query: "OK" },
     };
     const client = await connect();
     const calls = [...appRegistry().operations.values()]
-      .filter((op) => op.type === "query" && op.meta.risk === "read" && op.meta.data !== "personal")
+      .filter((op) => op.meta.risk === "read" && op.meta.data !== "personal")
       .map((op) => ({ op: op.path, input: inputs[op.path] }));
     for (let i = 0; i < calls.length; i += 20) {
       const { value } = await callTool(client, "oxygen_read", { event: ctx.event.nameId, calls: calls.slice(i, i + 20) });

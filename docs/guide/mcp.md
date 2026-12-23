@@ -4,9 +4,9 @@ Ask Claude about an event instead of clicking through it: "which courses use con
 
 Or let it do the work: "add these nine controls and make a course of them", "rename the courses after the classes", "move the number of control 45 off the cliff".
 
-**What Claude can read.** The event, its map's facts (scale, bounds, contour interval), controls, courses and their checks, printed maps with their layout, course objects and graphics. It can also look at a printed map as a picture, whole or a part of it larger, so you can ask "does the description cover anything important?" It cannot reach the map drawing itself: no map files, and not what lies at a point of the map either.
+**What Claude can read.** The event, its map's facts (scale, bounds, contour interval), controls, courses and their checks, printed maps with their layout, course objects and graphics. With `MCP_LOCAL_PEOPLE=1` also the runners, start list and results. It can also look at a printed map as a picture, whole or a part of it larger, so you can ask "does the description cover anything important?" It cannot reach the map drawing itself: no map files, and not what lies at a point of the map either.
 
-**What Claude can change.** So far controls and courses: create, move, describe and check controls, build and change courses with their variations, move numbers, set the event's overprint sizes, delete a course or a control and bring it back. Also printed maps: make them for every course, set paper, scale, frame and the control description, put texts, lines and images on the page or on the map, make a picture fill the map frame, share page objects between maps, copy a course with its maps and everything on them, load and save the club's templates, make the setter maps. It can add images from your disk, import a course file (IOF XML, Purple Pen, OCAD) and give you the address of the maps as a PDF. It cannot change classes or runners yet.
+**What Claude can change.** So far controls and courses: create, move, describe and check controls, build and change courses with their variations, move numbers, set the event's overprint sizes, delete a course or a control and bring it back. Also printed maps: make them for every course, set paper, scale, frame and the control description, put texts, lines and images on the page or on the map, make a picture fill the map frame, share page objects between maps, copy a course with its maps and everything on them, load and save the club's templates, make the setter maps. It can add images from your disk, import a course file (IOF XML, Purple Pen, OCAD) and give you the address of the maps as a PDF. And the entries: make the classes from your club's presets, give them courses and fees, enter and change runners, draw the start times. It cannot read cards or talk to Eventor yet.
 
 ## Connect
 
@@ -41,6 +41,12 @@ What Claude reads is sent to the company that runs the model, like anything else
 - **Map data.** The vector map never goes out, whatever the settings. Pictures of printed maps do, at screen resolution, unless you start Oxygen with `MCP_RENDER_MAX_DPI=0`.
 
 Claude has the rights you have. Courses that are hidden from you before the race are hidden from Claude.
+
+## Entries and the draw
+
+"Make the classes of our usual setup, give them the courses with the same names, and draw the start from 10:00 with clubmates apart." For anything about runners, start Oxygen with `MCP_LOCAL_PEOPLE=1`.
+
+A draw is made first and shown to you, then saved exactly as shown, after your yes. If a runner is entered in between, Claude has to draw again. Late entries go after the class's last start, without moving the others. Deleting a runner or a class asks first; so does changing the club's class presets, which every event uses.
 
 ## Settings
 

@@ -24,7 +24,14 @@ export const clubRouter = router({
    *  Clubs outside the roster come from `searchDirectory` (WEB-11); the
    *  Clubs page toggle is a follow-up (docs/bugfixes/registration-followups.md). */
   list: viewProcedure
-    .input(z.object({ showAll: z.boolean().optional() }).optional())
+    .meta({
+      mcp: {
+        summary: "Lists the clubs that have runners in the event, with how many",
+        description: "`id` is the club's Eventor id, 0 for a club that is only a name. Cancelled runners and those who did not start do not count.",
+        risk: "read",
+      },
+    })
+    .input(z.object({ showAll: z.boolean().optional().describe("Has no effect; kept for older web bundles") }).optional())
     .query(async ({ ctx }): Promise<ClubSummary[]> => {
     const runners = await ctx.db.runner.findMany({
       where: {
@@ -92,6 +99,7 @@ export const clubRouter = router({
    * `detail({ id })` so we accept a numeric id and route it through.
    */
   detail: viewProcedure
+    .meta({ mcp: { hidden: "The answer of club.getById for a club with an Eventor id." } })
     .input(z.object({ id: z.number().int() }))
     .query(async ({ ctx, input }): Promise<ClubDetail> => {
       const where: Record<string, unknown> = {
@@ -162,6 +170,7 @@ export const clubRouter = router({
     }),
 
   delete: manageProcedure
+    .meta(DEAD_STUB)
     .input(z.object({ id: z.number().int() }))
     .mutation(async () => {
       throw new TRPCError({
@@ -173,10 +182,18 @@ export const clubRouter = router({
 
   /** Detail for a club identified by eventor_id (or 0 + name for free-text). */
   getById: viewProcedure
+    .meta({
+      mcp: {
+        summary: "One club with its runners in the event, their classes and SI cards",
+        description: "Give eventorId, or name for a club without one. Without either it answers every runner of the event; the address fields are always empty.",
+        risk: "read",
+        data: "personal",
+      },
+    })
     .input(
       z.object({
-        eventorId: z.number().int().optional(),
-        name: z.string().optional(),
+        eventorId: z.number().int().optional().describe("The club's Eventor id, `id` in club.list when it is not 0"),
+        name: z.string().optional().describe("The club's name exactly as the runners have it; ignored with an eventorId"),
       }),
     )
     .query(async ({ ctx, input }): Promise<ClubDetail> => {
@@ -228,7 +245,14 @@ export const clubRouter = router({
    * Returns matching clubs with their Eventor ids.
    */
   searchDirectory: authedProcedure
-    .input(z.object({ query: z.string().min(1) }))
+    .meta({
+      mcp: {
+        summary: "Finds clubs by name in the directory from Eventor, with their Eventor ids",
+        description: "At most 30, in no order. The directory is the instance's copy, not Eventor itself.",
+        risk: "read",
+      },
+    })
+    .input(z.object({ query: z.string().min(1).describe("Part of the club's name") }))
     .query(async ({ input }) => {
       const rows = await prisma().clubDirectory.findMany({
         where: {
@@ -250,7 +274,9 @@ export const clubRouter = router({
    * for every club that *has* a directory entry with a logo (so the
    * caller knows which logos to load).
    */
-  logoMap: viewProcedure.query(async ({ ctx }) => {
+  logoMap: viewProcedure
+    .meta({ mcp: { hidden: "Tells the web client which club logos it can load." } })
+    .query(async ({ ctx }) => {
     const runners = await ctx.db.runner.findMany({
       where: { eventId: ctx.event.id, removed: false },
       select: { eventorClubId: true },

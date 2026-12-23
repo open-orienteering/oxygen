@@ -23,13 +23,16 @@ import { confirmationReasons, REASON_TEXT } from "./race-day.js";
 import { BadReferenceError, labelsIn, resolveRefs } from "./refs.js";
 import type { Operation } from "./registry.js";
 import type { ToolContext } from "./tools.js";
-import { fit, MAX_RESULT_CHARS, project, shares, sizeOf } from "./trim.js";
+import { fit, MAX_RESULT_CHARS, page, project, shares, sizeOf } from "./trim.js";
 
 export interface WriteCall {
   op: string;
   input?: unknown;
   as?: string;
   fields?: string[];
+  /** A page of an answer that is a list, for a query that `oxygen_danger` runs. */
+  limit?: number;
+  offset?: number;
 }
 
 type CallStatus = "applied" | "failed" | "notRun" | "valid" | "invalid" | "unchecked";
@@ -38,6 +41,9 @@ interface CallResult {
   op: string;
   as?: string;
   status: CallStatus;
+  /** How long a list is that is shown in part, and where the part begins. */
+  total?: number;
+  offset?: number;
   result?: unknown;
   error?: ToolError;
 }
@@ -128,14 +134,34 @@ export interface BatchTool {
   objection(op: Operation): ToolError | null;
 }
 
+/**
+ * The event a batch is about. An operation that names its event in its input (`eventField`) is about that one,
+ * so that its date and lease are looked at and the log has it, whatever `event` says or leaves out.
+ */
+function eventOf(ctx: ToolContext, event: string | null, calls: readonly WriteCall[]): string | null {
+  let about = event;
+  for (const { op: name, input } of calls) {
+    const field = ctx.registry.operations.get(name)?.meta.eventField;
+    if (!field) continue;
+    const named = (input as Record<string, unknown> | null | undefined)?.[field];
+    if (typeof named !== "string") throw new BatchRefusedError(refusal("BAD_REQUEST", `${name} is about one event: write its nameId in ${field}.`));
+    if (about !== null && about !== named) {
+      throw new BatchRefusedError(refusal("BAD_REQUEST", `${name} names the event "${named.slice(0, 100)}", and the call another. All calls are about one event.`));
+    }
+    about = named;
+  }
+  return about;
+}
+
 /** Looks up and checks every call; runs nothing. */
-export async function checkBatch(ctx: ToolContext, tool: BatchTool, event: string | null, calls: readonly WriteCall[]): Promise<CheckedBatch> {
+export async function checkBatch(ctx: ToolContext, tool: BatchTool, asked: string | null, calls: readonly WriteCall[]): Promise<CheckedBatch> {
   if (!writesOn()) throw new BatchRefusedError(WRITES_OFF);
   const labels = new Set<string>();
   for (const { as } of calls) {
     if (as && labels.has(as)) throw new BatchRefusedError(refusal("BAD_REQUEST", `Two calls are labelled "${as}".`));
     if (as) labels.add(as);
   }
+  const event = eventOf(ctx, asked, calls);
   const trpc = await buildMcpContext(ctx.principal, event);
 
   const earlier = new Set<string>();
@@ -349,7 +375,8 @@ async function runOne(
 function answerOf(calls: readonly CheckedCall[], results: CallResult[], note?: string): BatchAnswer {
   const count = (...statuses: CallStatus[]) => results.filter(({ status }) => statuses.includes(status)).length;
   for (const { error } of results) if (error?.data !== undefined) error.data = fit(error.data, 8_000).value;
-  const values = results.map(({ result }, i) => (calls[i].call.fields ? project(result, calls[i].call.fields) : result));
+  const pages = results.map(({ result }, i) => page(result, calls[i].call.limit, calls[i].call.offset));
+  const values = pages.map(({ value }, i) => (calls[i].call.fields ? project(value, calls[i].call.fields) : value));
   const errors = sizeOf(results.map(({ error }) => error));
   const room = shares(values.map(sizeOf), Math.max(0, MAX_RESULT_CHARS - errors - 10_000));
   return {
@@ -359,8 +386,10 @@ function answerOf(calls: readonly CheckedCall[], results: CallResult[], note?: s
     results: results.map(({ result: _whole, error, ...rest }, i) => {
       if (rest.status !== "applied") return error ? { ...rest, error } : rest;
       const { value: result, ...cut } = fit(values[i], room[i]);
-      const hint = cut.hint ? { hint: "Too long to show. The edit is done: do not send it again, read the result with oxygen_read." } : {};
-      return { ...rest, ...cut, ...hint, result };
+      const isEdit = calls[i].op?.type === "mutation";
+      const hint = cut.hint && isEdit ? { hint: "Too long to show. The edit is done: do not send it again, read the result with oxygen_read." } : {};
+      const { total, offset } = calls[i].call.limit || calls[i].call.offset || !isEdit ? pages[i] : {};
+      return { ...rest, ...(total === undefined ? {} : { total }), ...(offset ? { offset } : {}), ...cut, ...hint, result };
     }),
     ...(note ? { note } : {}),
   };

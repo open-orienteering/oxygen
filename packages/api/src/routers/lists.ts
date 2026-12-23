@@ -5,13 +5,25 @@ import type { StartListEntry, ResultEntry } from "@oxygen/shared";
 import { loadClassStandings, compareStandings } from "../classStandings.js";
 import { loadPunchedCardNos, progressFlags } from "../runnerProgress.js";
 
+const classFilter = z
+  .object({ classId: z.number().int().optional().describe("Only this class (`id` in class.list)") })
+  .optional();
+
 /**
  * Start list + result list endpoints. Cancelled entries are not on either
  * list (docs/bugfixes/cancellation-handling.md).
  */
 export const listsRouter = router({
   startList: viewProcedure
-    .input(z.object({ classId: z.number().int().optional() }).optional())
+    .meta({
+      mcp: {
+        summary: "The start list, by start time: runners with class, club, SI card and start number",
+        description: "Times are tenths of a second since midnight; 0 has no start time. Cancelled runners are not on it.",
+        risk: "read",
+        data: "personal",
+      },
+    })
+    .input(classFilter)
     .query(async ({ ctx, input }): Promise<StartListEntry[]> => {
       const where: Record<string, unknown> = {
         eventId: ctx.event.id,
@@ -60,7 +72,15 @@ export const listsRouter = router({
     }),
 
   resultList: resultsViewProcedure
-    .input(z.object({ classId: z.number().int().optional() }).optional())
+    .meta({
+      mcp: {
+        summary: "The results by class: place, running time, time behind and status",
+        description: "`startTime` and `finishTime` are tenths of a second since midnight, `runningTime` and `timeBehind` tenths of a second. `status` is a number, see runner.update. Runners without a result are on it too.",
+        risk: "read",
+        data: "personal",
+      },
+    })
+    .input(classFilter)
     .query(async ({ ctx, input }): Promise<ResultEntry[]> => {
       let classId: string | undefined;
       if (input?.classId) {
@@ -101,7 +121,9 @@ export const listsRouter = router({
       );
     }),
 
-  classesWithCounts: viewProcedure.query(async ({ ctx }) => {
+  classesWithCounts: viewProcedure
+    .meta({ mcp: { hidden: "Answered by class.list, with the course's length in course.list." } })
+    .query(async ({ ctx }) => {
     const classes = await ctx.db.class.findMany({
       where: { eventId: ctx.event.id, removed: false },
       include: { course: { select: { name: true, lengthM: true } } },

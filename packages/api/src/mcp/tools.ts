@@ -168,6 +168,9 @@ const describe: ToolDefinition<{ ops?: string[]; area?: string }> = {
   },
 };
 
+const limitField = z.number().int().min(1).max(5000).describe("The most items, when the answer is a list").optional();
+const offsetField = z.number().int().min(0).describe("How many items to skip, when the answer is a list").optional();
+
 interface ReadCall {
   op: string;
   input?: unknown;
@@ -200,8 +203,8 @@ const read: ToolDefinition<{ event?: string; calls: ReadCall[] }> = {
                 .max(50)
                 .describe("Only these fields, as dot paths; lists are mapped through: [\"id\", \"controls.code\"]")
                 .optional(),
-              limit: z.number().int().min(1).max(5000).describe("The most items, when the answer is a list").optional(),
-              offset: z.number().int().min(0).describe("How many items to skip, when the answer is a list").optional(),
+              limit: limitField,
+              offset: offsetField,
             })
             .strict(),
         )
@@ -455,6 +458,9 @@ const write: ToolDefinition<{ event?: string; calls: WriteCall[]; validateOnly: 
   },
 };
 
+/** What is outside Oxygen or for instance admins is read here as well, and its lists can be long. */
+const dangerCall = batchCall.extend({ limit: limitField, offset: offsetField });
+
 const danger: ToolDefinition<{ event?: string; calls: WriteCall[]; confirm?: string }> = {
   name: "oxygen_danger",
   title: "Edit that needs a yes",
@@ -468,7 +474,7 @@ const danger: ToolDefinition<{ event?: string; calls: WriteCall[]; confirm?: str
   input: z
     .object({
       event: eventField.optional(),
-      calls: z.array(batchCall).min(1).max(50).describe("One operation, or several ordinary edits in the order they are to run"),
+      calls: z.array(dangerCall).min(1).max(50).describe("One operation, or several ordinary edits in the order they are to run"),
       confirm: z.string().regex(CONFIRM_CODE).describe("The code of the preview, once the user has agreed").optional(),
     })
     .strict(),

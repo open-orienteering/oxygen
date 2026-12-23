@@ -139,11 +139,13 @@ export function buildRegistry(router: WalkableRouter): Registry {
   return { operations, hidden, undescribed, aliases, problems };
 }
 
-/** A preview reads, and everything it must have is in the input it is given. */
+/** A preview reads, may be shown to whoever may run the operation, and has all it needs in the input it is given. */
 function previewProblems({ path, meta, input }: Operation, operations: ReadonlyMap<string, Operation>): string[] {
   if (!meta.preview) return meta.risk === "destructive" ? [`${path}: a destructive operation names the read that shows what it takes along (preview)`] : [];
   const read = operations.get(meta.preview.op);
-  if (!read || read.meta.risk !== "read") return [`${path}: the preview ${meta.preview.op} is not a described read`];
+  const shows = read?.meta.risk === "read" || (read?.type === "query" && read.meta.risk === "admin" && meta.risk === "admin");
+  if (!read || !shows) return [`${path}: the preview ${meta.preview.op} is not a described read`];
+  if (read.meta.data && !meta.data) return [`${path}: the preview ${read.path} is ${read.meta.data}, so this is too`];
   const has = Object.keys((input?.properties ?? {}) as object);
   const lacks = ((read.input?.required ?? []) as string[]).filter((field) => !has.includes(field));
   return lacks.length > 0 ? [`${path}: the preview ${read.path} needs ${lacks.join(", ")}`] : [];
@@ -166,8 +168,12 @@ function inputProblems(path: string, input: JsonSchema, meta: McpDescribed): str
   }
   if (loose.length === 0 && meta.looseInput) problems.push(`${path}: looseInput is set but every part is typed`);
   problems.push(...fileProblems(path, input, meta));
+  if (meta.eventField && !isRequiredText(input, meta.eventField)) problems.push(`${path}: eventField names ${meta.eventField}, which is no required string of the input`);
   return problems;
 }
+
+const isRequiredText = (input: JsonSchema, field: string) =>
+  ((input.required ?? []) as string[]).includes(field) && ((input.properties ?? {}) as Record<string, JsonSchema>)[field]?.type === "string";
 
 /** A string named as content is a file, and says so; what says so is a string. */
 function fileProblems(path: string, input: JsonSchema, { files = {} }: McpDescribed): string[] {
