@@ -96,9 +96,9 @@ Points are the cloud's: a venue box forwards `create` and `restore` (`cloud-owne
 
 ## 6. In the app
 
-The section is at the end of the Event page, for who has `courses.edit`, and not on a venue box. It lists the points with time, name, kind and how much they hold, and makes one. *Compare…* opens under a point what going back would change (section 3); the button that does it is there for who has `event.manage`, and sends the `state` that was compared as `expect`. When the event has changed meanwhile, the comparison is read again and says so.
+The section is at the end of the Event page, for who has `courses.edit`, and not on a venue box. It lists the points with time, name, kind and how much they hold, and makes one. *Compare…* opens under a point what going back would change (section 3); the button that does it is there for who has `event.manage`, and sends the `state` that was compared as `expect`. When the event has changed since the comparison was opened, the comparison is read again and says so.
 
-`event.counterState`, which every open tab polls ([course-layer.md](../course-layer.md) §7), has two more keys: `restorePoints` moves with the list, and `restored` is when the event last went back (`restored_at` of the point it went back to). When `restored` moves, a tab reads everything again that a point holds, and `RestoredBanner` says on top that the event went back to an earlier state, until it is closed. The tab that did it shows the same line. An edit begun on the earlier state is refused as any stale one (section 4.2).
+`event.counterState`, which every open tab polls ([course-layer.md](../course-layer.md) §7), has two more keys: `restorePoints` moves with the list, and `restored` is when the event last went back (`restored_at` of the point it went back to). When `restored` moves, a tab reads everything again that a point holds, and `RestoredBanner` says on top that the event went back to an earlier state, until it is closed. The tab that did it shows the same line; one that opens the event afterwards does not. A tab in which something is being edited shows the line at once and the earlier state when the edit ends. The line is not shown in a tab that slept until the point had been dropped (section 2), though it reads everything again. An edit begun on the earlier state is refused as any stale one (section 4.2).
 
 ## Tests
 

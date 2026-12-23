@@ -4,8 +4,9 @@
  */
 import { expect, test, type Page } from "@playwright/test";
 import { reseed } from "./helpers/reseed";
-import { nameIdOf, selectCompetition, trpcCall } from "./helpers/editor";
+import { cleanup, nameIdOf, selectCompetition, trpcCall } from "./helpers/editor";
 import { desktopOnly, rootCourses } from "./helpers/course-editor-spec";
+import { waitForTrpc } from "./helpers/trpc";
 
 test.beforeAll(reseed);
 
@@ -53,15 +54,41 @@ test.describe("Restore points", () => {
     await expect(row.first()).toBeVisible({ timeout: 15_000 });
     await other.getByTestId("restored-banner").getByRole("button", { name: "OK" }).click();
     await expect(other.getByTestId("restored-banner")).toHaveCount(0);
-    // It is said once, not to who opens the event afterwards.
-    await other.reload();
-    await expect(row.first()).toBeVisible({ timeout: 30_000 });
+    // It is for who had the event open, not for who opens it afterwards, whatever this browser kept from the last visit.
+    await other.goto("/");
+    const [undo] = await trpcCall<{ id: string }[]>("restorePoint.list", undefined, false);
+    await trpcCall("restorePoint.restore", { id: undo.id });
+    const polled = waitForTrpc(other, "competition.counterState");
+    await other.goto(`/${nameIdOf(page)}/courses`);
+    await polled;
+    await expect(other.getByRole("row").filter({ hasText: "Late course" }).first()).toBeVisible({ timeout: 30_000 });
+    await expect(row).toHaveCount(0);
     await expect(other.getByTestId("restored-banner")).toHaveCount(0);
     await other.close();
 
-    await points(page).last().getByRole("button", { name: "Compare…" }).click();
+    await expect(points(page)).toHaveCount(3, { timeout: 15_000 });
+    await points(page).nth(1).getByRole("button", { name: "Compare…" }).click();
     await expect(comparison).toContainText("Nothing has changed since this point.");
     await expect(comparison.getByRole("button")).toHaveCount(0);
+  });
+
+  test("a course setter compares, but only an event admin goes back; it fits a phone", async ({ page }) => {
+    await selectCompetition(page);
+    await trpcCall("restorePoint.create", { label: "Setter" });
+    await trpcCall("course.create", { name: "A course with a rather long name for a phone", controlIds: [] });
+    const setter = "restore-points-setter@oxygen.test";
+    await cleanup("users.invite", { email: setter }); // it may be there from an earlier run
+    const roles = await trpcCall<{ id: string; capabilities: string[] }[]>("permission.groups", undefined, false);
+    const role = roles.find((g) => g.capabilities.includes("courses.edit") && !g.capabilities.includes("event.manage"))!;
+    await trpcCall("permission.grant", { groupId: role.id, userEmail: setter });
+    await page.setExtraHTTPHeaders({ "x-forwarded-email": setter });
+    await page.setViewportSize({ width: 390, height: 844 });
+    await openSection(page);
+    await points(page).filter({ hasText: "Setter" }).getByRole("button", { name: "Compare…" }).click();
+    const comparison = page.getByTestId("restore-point-comparison");
+    await expect(comparison).toContainText("Only an event admin can go back");
+    await expect(comparison.getByRole("button")).toHaveCount(0);
+    expect(await page.evaluate(() => document.documentElement.scrollWidth)).toBeLessThanOrEqual(390);
   });
 
   test("says why it cannot be gone back to once a card has been read, in Swedish too", async ({ page }) => {

@@ -324,7 +324,7 @@
   "restorePointBlocked_race": "Cannot go back: cards have been read, or starts, finishes or punches recorded, since this point.",
   "restorePointBlocked_checkedOut": "Cannot go back now: the event is checked out to a venue computer.",
   "restorePointBlocked_map": "Cannot go back: the map has been replaced since this point.",
-  "restoredBanner": "This event went back to an earlier state. The page shows it.",
+  "restoredBanner": "This event went back to an earlier state.",
   "restoredBannerClose": "OK",
   "googleSheetsBackup": "Google Sheets Backup",
   "googleSheetsDescription": "Automatically push each card readout to a Google Sheet as a cloud backup.",

@@ -9,8 +9,9 @@ import { trpc } from "../lib/trpc";
  */
 export function RestoredBanner() {
   const { t } = useTranslation("event");
-  const { data } = trpc.competition.counterState.useQuery(undefined, { enabled: false });
-  const restored = data === undefined ? null : Number(data.restored) || 0;
+  const { data, isFetchedAfterMount } = trpc.competition.counterState.useQuery(undefined, { enabled: false });
+  // An answer kept from an earlier visit is no baseline: what happened since then was never on this page.
+  const restored = data === undefined || !isFetchedAfterMount ? null : Number(data.restored) || 0;
   const [seen, setSeen] = useState<number | null>(null);
   if (seen === null && restored !== null) setSeen(restored);
   if (seen === null || restored === null || restored <= seen) return null;

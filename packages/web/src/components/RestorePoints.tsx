@@ -117,6 +117,9 @@ function Comparison({ point, canRestore, onDone }: { point: Point; canRestore: b
     // It changed meanwhile, or became impossible: show how it is now.
     onError: () => preview.refetch(),
   });
+  // It is read again when the window gets focus or the list moves, too: say so when it is not what was first shown.
+  const [first, setFirst] = useState<string | null>(null);
+  if (first === null && preview.data) setFirst(preview.data.state);
   if (preview.error) return <p role="alert" className="mt-2 text-sm text-red-700">{t("restorePointFailed", { message: preview.error.message })}</p>;
   if (!preview.data) return <p className="mt-2 text-sm text-slate-400">{t("restorePointComparing")}</p>;
   const { same, blocked, state } = preview.data;
@@ -126,7 +129,7 @@ function Comparison({ point, canRestore, onDone }: { point: Point; canRestore: b
   return (
     <div data-testid="restore-point-comparison" className="mt-3 rounded-lg border border-slate-200 bg-slate-50 p-4 space-y-3">
       {same ? <p className="text-sm text-slate-600">{t("restorePointSame")}</p> : <Differences preview={preview.data} />}
-      {code === "CONFLICT" && <p role="alert" className="text-sm text-amber-800">{t("restorePointChangedMeanwhile")}</p>}
+      {first !== null && first !== state && <p role="alert" className="text-sm text-amber-800">{t("restorePointChangedMeanwhile")}</p>}
       {restore.error && !known && <p role="alert" className="text-sm text-red-700">{t("restorePointFailed", { message: restore.error.message })}</p>}
       {!same && blocked.map(({ reason }) => (
         <p key={reason} data-testid="restore-point-blocked" data-reason={reason} className="text-sm text-amber-800">{t(`restorePointBlocked_${reason}`)}</p>
@@ -153,6 +156,7 @@ function Differences({ preview: { parts, settings } }: { preview: Preview }) {
   const { t } = useTranslation("event");
   return (
     <>
+      <div className="overflow-x-auto">
       <table className="w-full text-left text-sm">
         <thead className="text-xs text-slate-500">
           <tr>
@@ -181,6 +185,7 @@ function Differences({ preview: { parts, settings } }: { preview: Preview }) {
           })}
         </tbody>
       </table>
+      </div>
       {settings && <p className="text-sm text-slate-600">{t("restorePointSettings")}</p>}
     </>
   );
