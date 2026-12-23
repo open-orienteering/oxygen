@@ -2,7 +2,11 @@
 
 Ask Claude about an event instead of clicking through it: "which courses use control 45?", "is every sheet of the long course on A4?", "what is left to check before we print?" Claude reads Oxygen through MCP, the protocol AI clients use to reach other programs. This page is the detail behind it; how it works inside is in [system/mcp.md](../system/mcp.md).
 
-**So far Claude can read, not change anything.** It reaches the event, its map's facts (scale, bounds, contour interval), controls, courses and their checks, printed maps with their layout, course objects and graphics. It can also look at a printed map as a picture, whole or a part of it larger, so you can ask "does the description cover anything important?" It cannot reach the map drawing itself: no map files, and not what lies at a point of the map either.
+Or let it do the work: "add these nine controls and make a course of them", "rename the courses after the classes", "move the number of control 45 off the cliff".
+
+**What Claude can read.** The event, its map's facts (scale, bounds, contour interval), controls, courses and their checks, printed maps with their layout, course objects and graphics. It can also look at a printed map as a picture, whole or a part of it larger, so you can ask "does the description cover anything important?" It cannot reach the map drawing itself: no map files, and not what lies at a point of the map either.
+
+**What Claude can change.** So far controls and courses: create, move, describe and check controls, build and change courses with their variations, move numbers, set the event's overprint sizes, bring back a deleted course or control. It cannot delete a course or a control yet, nor change sheets, classes or runners.
 
 ## Connect
 
@@ -15,6 +19,16 @@ claude mcp add --transport http oxygen http://localhost:8080/api/mcp
 `pnpm dev` serves the API on port 3002: `http://localhost:3002/api/mcp`. Then ask Claude Code in a new session, for example "list the events in Oxygen". Another MCP client takes the same address.
 
 The address answers "MCP is off" with the reason when it is not available: behind a login proxy (such as an instance on Google Cloud) it needs a sign-in of its own that is not built yet, and a venue box does not serve it.
+
+## How edits work
+
+- **An edit is saved at once**, as if you had made it in Oxygen, under your name. An open Oxygen page shows it when it next refreshes, and you can change it back there; Undo in the course editor covers only what you did in that editor.
+- **Nobody's work is overwritten unseen.** Claude has to say which version of a course or control it edits. If somebody changed it in the meantime, the edit is refused and Claude has to read it again.
+- **Several edits go in one step.** They run in order. If one fails the rest are not run, and Claude is told which are done.
+- **On the event's date**, and while the event is checked out to a venue box, Claude cannot edit.
+- **Everything is written down.** Oxygen keeps a log of what Claude ran, for 180 days, in the database table `mcp_calls`.
+
+Claude Code asks before it uses a tool, unless you have allowed it. `oxygen_write` is the one that changes things: allow the others for good if you like, and that one when you trust the task.
 
 ## What Claude sees
 
@@ -31,7 +45,9 @@ Set these where you set Oxygen's other environment variables (for Docker, in `.e
 
 | | |
 |---|---|
+| `MCP_WRITES=off` | Claude can read but not change anything |
 | `MCP_LOCAL_PEOPLE=1` | Claude may read about people |
+| `MCP_LOG_DAYS` | How many days the log is kept, 180 by default |
 | `MCP_ENABLED=0` | Turns MCP off |
 | `MCP_RENDER_MAX_DPI` | The finest picture of a map Claude can get, 300 by default; `0` for no pictures |
 | `MCP_ALLOWED_ORIGINS` | Host names of web pages that may call the address. Leave it empty unless you use a web-based MCP client |

@@ -263,13 +263,13 @@ const batteryMvSchema = z.number().int().min(500).max(10_000).optional();
  * encoding — see `ControlDescription` in @oxygen/shared).
  */
 const controlDescriptionSchema = z.object({
-  c: z.string().max(20).optional(),
-  d: z.string().max(20).optional(),
-  e: z.string().max(20).optional(),
-  g: z.string().max(20).optional(),
-  s: z.string().max(20).optional(),
-  f: z.string().max(20).optional(),
-  h: z.string().max(20).optional(),
+  c: z.string().max(20).describe("Column C, which of several alike, such as 0.201").optional(),
+  d: z.string().max(20).describe("Column D, the feature, such as 2.004 for a boulder").optional(),
+  e: z.string().max(20).describe("Column E, its appearance or the second feature").optional(),
+  g: z.string().max(20).describe("Column G, where the flag stands, such as 11.101 for the north side").optional(),
+  s: z.string().max(20).describe("The size as text, such as 1,5 or 2x3").optional(),
+  f: z.string().max(20).describe("Column F, a crossing, junction or bend: 10.x").optional(),
+  h: z.string().max(20).describe("Column H, other information: 12.x").optional(),
 });
 
 async function autoDescribeAt(
@@ -734,36 +734,46 @@ export const controlRouter = router({
     }),
 
   create: coursesEditRaceProcedure
+    .meta({
+      mcp: {
+        summary: "Creates a control, start, finish or crossing point at a position on the map",
+        description:
+          "Answers with its id, which courses name it by. A control needs a code that no other has; a start or finish given none gets one. " +
+          "course.controlCoordinates shows positions in the same millimetres.",
+        risk: "write",
+        example: { codes: "41", kind: "control", xpos: 12.5, ypos: -30.2, description: { d: "2.004", g: "11.101" } },
+      },
+    })
     .input(
       z
         .object({
-          name: z.string().optional().default(""),
+          name: z.string().optional().default("").describe("A name, usually none; courses tell starts apart by theirs"),
           /**
            * Punch codes (`;`-separated positive integers). Required for
            * normal controls; a start / finish (status 4/5) given none takes
            * the lowest free code in 3–10, then 11–30 (F32, course-layer.md
            * §6.3); crossing and map-issue points are code-less.
            */
-          codes: z.string().optional().default(""),
-          status: z.number().int().optional().default(0),
+          codes: z.string().optional().default("").describe("The punch code, 31 and up; several with a semicolon between"),
+          status: z.number().int().optional().default(0).describe("0 in use, 1 bad, 2 multiple, 4 start, 5 finish, 7 no timing, 8 optional, 9 bad and no timing, 11 check, 12 clear, 13 readout"),
           /**
            * Site kind (docs/course-layer.md §6.3); default from `status`
            * (4 / 5 → start / finish, else control). Crossing and map-issue
            * points are code-less, a start / finish given no code takes one
            * (F32); `status` follows a start / finish kind.
            */
-          kind: z.enum(["control", "start", "finish", "map_exchange", "crossing_point", "map_issue"]).optional(),
-          timeAdjust: z.number().int().optional().default(0),
-          minTime: z.number().int().optional().default(0),
+          kind: z.enum(["control", "start", "finish", "map_exchange", "crossing_point", "map_issue"]).describe("What stands there; crossing_point and map_issue have no code").optional(),
+          timeAdjust: z.number().int().optional().default(0).describe("Kept with the control; no result depends on it"),
+          minTime: z.number().int().optional().default(0).describe("Kept with the control; no result depends on it"),
           /** Map position in paper mm (course editor). Both or neither. */
-          xpos: z.number().finite().optional(),
-          ypos: z.number().finite().optional(),
-          description: controlDescriptionSchema.optional(),
+          xpos: z.number().finite().describe("To the east, in millimetres on the map's paper; give ypos too").optional(),
+          ypos: z.number().finite().describe("To the north, in millimetres on the map's paper").optional(),
+          description: controlDescriptionSchema.describe("The control description, as IOF symbol numbers by column").optional(),
           /**
            * When true and no explicit `description` is given, fill the
            * top map-based suggestion at (xpos, ypos) in the same write.
            */
-          autoDescribe: z.boolean().optional(),
+          autoDescribe: z.boolean().describe("Describe it from the map, when no description is given").optional(),
         })
         .refine((v) => (v.xpos === undefined) === (v.ypos === undefined), {
           message: "xpos and ypos must be provided together",
@@ -894,43 +904,58 @@ export const controlRouter = router({
    * right to move controls; SLICES.md slice D, decision 4).
    */
   update: coursesEditOrReviewRaceProcedure
+    .meta({
+      mcp: {
+        summary: "Changes a control: its position, code, status, description or notes",
+        description:
+          "Only the fields given are changed. Every course that uses the control changes with it. " +
+          "A changed code is also the control's new id.",
+        risk: "write",
+      },
+    })
     .input(
       z
         .object({
-          id: z.number().int(),
-          name: z.string().optional(),
-          codes: z.string().optional(),
-          status: z.number().int().optional(),
-          timeAdjust: z.number().int().optional(),
-          minTime: z.number().int().optional(),
-          radioType: z.string().optional(),
-          airPlus: z.string().optional(),
+          id: z.number().int().describe("The control's id: its punch code, or its number when it has none"),
+          name: z.string().describe("A new name").optional(),
+          codes: z.string().describe("The punch code; several with a semicolon between").optional(),
+          status: z.number().int().describe("0 in use, 1 bad, 2 multiple, 4 start, 5 finish, 7 no timing, 8 optional, 9 bad and no timing, 11 check, 12 clear, 13 readout").optional(),
+          timeAdjust: z.number().int().describe("Kept with the control; no result depends on it").optional(),
+          minTime: z.number().int().describe("Kept with the control; no result depends on it").optional(),
+          radioType: z.string().describe("normal, internal_radio or public_radio").optional(),
+          airPlus: z.string().describe("default, on or off").optional(),
           /** Map position in paper mm (course editor). Both or neither. */
-          xpos: z.number().finite().optional(),
-          ypos: z.number().finite().optional(),
+          xpos: z.number().finite().describe("To the east, in millimetres on the map's paper; give ypos too").optional(),
+          ypos: z.number().finite().describe("To the north, in millimetres on the map's paper").optional(),
           /** IOF description; null clears it. */
-          description: controlDescriptionSchema.nullable().optional(),
+          description: controlDescriptionSchema.nullable().describe("The control description, as IOF symbol numbers by column; null clears it").optional(),
           /**
            * When true, fill the top map-based suggestion at the (new)
            * position if the control has no description, or if its current
            * description is the untouched autodetect result for the old
            * position. Hand-edited descriptions are left alone.
            */
-          autoDescribe: z.boolean().optional(),
+          autoDescribe: z.boolean().describe("Describe it from the map, unless somebody has described it by hand").optional(),
           /**
            * Site kind (docs/course-layer.md §6.3); `status` 4 / 5 follows it.
            * A change that would leave a stored structure invalid is refused
            * (`assertKindChangeAllowed`).
            */
-          kind: z.enum(["control", "start", "finish", "map_exchange", "crossing_point", "map_issue"]).optional(),
+          kind: z.enum(["control", "start", "finish", "map_exchange", "crossing_point", "map_issue"]).describe("What stands there; crossing_point and map_issue have no code").optional(),
           /** Manual circle gaps, compass degrees. */
           circleGaps: z
-            .array(z.object({ start: z.number().finite(), end: z.number().finite() }))
+            .array(
+              z.object({
+                start: z.number().finite().describe("Degrees clockwise from north"),
+                end: z.number().finite().describe("Degrees clockwise from north"),
+              }),
+            )
+            .describe("Openings in the circle, replacing those it has")
             .optional(),
           /** Setter / controller notes (`courses.review`). */
-          notes: z.string().max(4000).optional(),
+          notes: z.string().max(4000).describe("The setter's and controller's notes").optional(),
           /** The control's `version` the client edited from; stale → CONFLICT (docs/course-layer.md §7). */
-          baseVersion: baseVersionSchema.optional(),
+          baseVersion: baseVersionSchema.describe("The control's version as you read it").optional(),
         })
         .refine((v) => (v.xpos === undefined) === (v.ypos === undefined), {
           message: "xpos and ypos must be provided together",
@@ -1104,7 +1129,13 @@ export const controlRouter = router({
    * `checked_at` / `checked_by` and advances the control's token.
    */
   check: coursesReviewRaceProcedure
-    .input(z.object({ controlId: z.number().int(), checked: z.boolean() }))
+    .meta({ mcp: { summary: "Marks a control as checked in the terrain, or takes the mark away", risk: "write" } })
+    .input(
+      z.object({
+        controlId: z.number().int().describe("The control's id: its punch code"),
+        checked: z.boolean().describe("Whether it is checked"),
+      }),
+    )
     .mutation(async ({ ctx, input }) => {
       const c = await getControlByCode(ctx.db, ctx.event.id, input.controlId);
       const version = await ctx.db.$transaction(async (tx) => {
@@ -1209,7 +1240,14 @@ export const controlRouter = router({
    * references and journal identity stay intact).
    */
   restore: coursesEditRaceProcedure
-    .input(z.object({ id: z.number().int() }))
+    .meta({
+      mcp: {
+        summary: "Brings back a deleted control",
+        description: "Not into the courses it was on: put it back there with course.update.",
+        risk: "write",
+      },
+    })
+    .input(z.object({ id: z.number().int().describe("The deleted control's id: its punch code, or its number when it had none") }))
     .mutation(async ({ ctx, input }) => {
       const codeStr = String(input.id);
       // Deleted controls are invisible to getControlByCode, so match the

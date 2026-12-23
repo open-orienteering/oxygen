@@ -10,6 +10,18 @@
     "clubMap.download": {
       "hidden": "Returns a map file; vector map data never leaves through MCP."
     },
+    "control.check": {
+      "type": "mutation",
+      "risk": "write",
+      "summary": "Marks a control as checked in the terrain, or takes the mark away",
+      "input": "9bf181cbc00b46c0"
+    },
+    "control.create": {
+      "type": "mutation",
+      "risk": "write",
+      "summary": "Creates a control, start, finish or crossing point at a position on the map",
+      "input": "9e3c507e282d3e12"
+    },
     "control.detail": {
       "type": "query",
       "risk": "read",
@@ -45,17 +57,41 @@
       "summary": "Lists the punches read from the control units' memory, matched to the runners",
       "input": null
     },
+    "control.restore": {
+      "type": "mutation",
+      "risk": "write",
+      "summary": "Brings back a deleted control",
+      "input": "5e9d381a64a55621"
+    },
     "control.serverTime": {
       "hidden": "Station-programming clock check that probes an NTP server on each call."
     },
     "control.suggestDescription": {
       "hidden": "Answers which map symbol lies where; asked point by point it would give the vector map away."
     },
+    "control.update": {
+      "type": "mutation",
+      "risk": "write",
+      "summary": "Changes a control: its position, code, status, description or notes",
+      "input": "94f5379352640865"
+    },
+    "course.bulkUpdate": {
+      "type": "mutation",
+      "risk": "write",
+      "summary": "Changes the climb, number of maps or order mode of several courses at once",
+      "input": "867a18b83cc10456"
+    },
     "course.checks": {
       "type": "query",
       "risk": "read",
       "summary": "Checks a course for mistakes, such as controls too close or a stale description",
       "input": "2d42025ca496fd9d"
+    },
+    "course.clone": {
+      "type": "mutation",
+      "risk": "write",
+      "summary": "Copies a course under a new name, with its controls and its variations",
+      "input": "4ffc4d8c6ecc2916"
     },
     "course.controlCompletionStatus": {
       "type": "query",
@@ -68,6 +104,12 @@
       "risk": "read",
       "summary": "Lists every control with its position on the map and in the world",
       "input": null
+    },
+    "course.create": {
+      "type": "mutation",
+      "risk": "write",
+      "summary": "Creates a course from controls in order",
+      "input": "bf09c01c680a2c54"
     },
     "course.detail": {
       "type": "query",
@@ -124,11 +166,62 @@
       "summary": "The event's map: scale, bounds, north, contour interval and heights",
       "input": null
     },
+    "course.presence": {
+      "hidden": "Tells other people which course an open editor shows; an MCP client has none open."
+    },
+    "course.refreshClimbs": {
+      "type": "mutation",
+      "risk": "write",
+      "summary": "Computes the climb of the courses that have none, from the height data",
+      "input": null
+    },
+    "course.restore": {
+      "type": "mutation",
+      "risk": "write",
+      "summary": "Brings back a deleted course, with its classes and its variations",
+      "input": "7a199d3ba4afa1c9"
+    },
+    "course.setControlLabelOffset": {
+      "type": "mutation",
+      "risk": "write",
+      "summary": "Moves the number of a control on a course's map, or lets Oxygen place it again",
+      "input": "2c32ed16775ac257"
+    },
+    "course.setOverprint": {
+      "type": "mutation",
+      "risk": "write",
+      "summary": "Sets how large the event's circles, lines and numbers print",
+      "input": "e71eab46a139fa34"
+    },
+    "course.setOverprintCuts": {
+      "type": "mutation",
+      "risk": "write",
+      "summary": "Turns on or off the event's cuts in circles and lines over important map details",
+      "input": "8ae2990fd4439756"
+    },
+    "course.setPrintQuality": {
+      "type": "mutation",
+      "risk": "write",
+      "summary": "Sets the quality the event's maps are exported at",
+      "input": "cc6dd7d90f0419ca"
+    },
+    "course.setStructure": {
+      "type": "mutation",
+      "risk": "write",
+      "summary": "Replaces a course's whole sequence, with variations, marked routes and leg cuts",
+      "input": "5516d6efad8a3753"
+    },
     "course.summaries": {
       "type": "query",
       "risk": "read",
       "summary": "Lists the courses with length, climb and number of controls, without their layout",
       "input": null
+    },
+    "course.update": {
+      "type": "mutation",
+      "risk": "write",
+      "summary": "Changes a course: its name, controls, start, finish, length, climb or description",
+      "input": "896d36f1abcfd86b"
     },
     "course.variantList": {
       "type": "query",

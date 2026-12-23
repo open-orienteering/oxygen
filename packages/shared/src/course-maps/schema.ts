@@ -6,11 +6,16 @@ export const pointSchema = z.object({
 });
 export type MapPoint = z.infer<typeof pointSchema>;
 
+const handleSchema = z.object({
+  x: z.number().finite().describe("Millimetres"),
+  y: z.number().finite().describe("Millimetres"),
+});
+
 export const pathVertexSchema = z.object({
-  x: z.number().finite(),
-  y: z.number().finite(),
-  hIn: pointSchema.optional(),
-  hOut: pointSchema.optional(),
+  x: z.number().finite().describe("Millimetres"),
+  y: z.number().finite().describe("Millimetres"),
+  hIn: handleSchema.describe("The curve's handle before the point, as an offset from it").optional(),
+  hOut: handleSchema.describe("The curve's handle after the point, as an offset from it").optional(),
 });
 export type PathVertex = z.infer<typeof pathVertexSchema>;
 
@@ -403,9 +408,9 @@ export const defaultMapAppearance: MapAppearance = {
  */
 const overprintFactor = z.number().finite().positive().max(30);
 export const eventOverprintSchema = z.strictObject({
-  circle: overprintFactor.optional(),
-  line: overprintFactor.optional(),
-  number: overprintFactor.optional(),
+  circle: overprintFactor.describe("The circles, the start triangle and the finish").optional(),
+  line: overprintFactor.describe("Every line's width").optional(),
+  number: overprintFactor.describe("The height of the numbers").optional(),
 });
 export type EventOverprint = z.infer<typeof eventOverprintSchema>;
 

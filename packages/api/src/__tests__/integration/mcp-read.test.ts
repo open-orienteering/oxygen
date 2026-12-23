@@ -56,9 +56,10 @@ describe("oxygen_events", () => {
     const mine = value.events.find((e: { nameId: string }) => e.nameId === ctx.event.nameId);
     expect(mine).toMatchObject({ nameId: ctx.event.nameId });
     for (const e of value.events) expect(e).not.toHaveProperty("owner");
-    expect(value.connection).toEqual({ mode: "read-only", personalData: false });
+    expect(value.connection).toEqual({ may: ["read", "render", "write", "danger", "admin"], personalData: false });
     expect(value.event.capabilities).toContain("courses.view");
     expect(value.event.courseRelease).toHaveProperty("released");
+    expect(value.event.confirmEdits).toEqual({ needed: false, why: [] });
   });
 
   it("finds an event by a part of its name", async () => {
@@ -130,7 +131,7 @@ describe("oxygen_read", () => {
     });
     expect(isError).toBe(true);
     expect(value.results.map((r: { error: { code: string } }) => r.error.code)).toEqual([
-      "NOT_OFFERED",
+      "NOT_A_READ",
       "NOT_OFFERED",
       "UNKNOWN_OPERATION",
       "UNKNOWN_OPERATION",

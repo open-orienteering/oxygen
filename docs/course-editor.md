@@ -569,7 +569,7 @@ server takes as typed.
 | inspector code | inline edit → `control.update { codes }` | the previous codes |
 | visit order | `setStructure({ orderMode })` | `setStructure(prev)` |
 | description sheet: finish variant (`editor-finish-kind`), finish length (`editor-finish-length`), special row add / anchor / kind / length / remove (`editor-add-special`, `editor-special-row` → `-after`, `-kind`, `-length`, `-remove`) | `course.update { id, descriptionInstructions, baseVersion }` — the whole value, with the course's token | `course.update` with the previous value (`null` when there was none) |
-| create / clone | `course.create` (suggests classes without a course; an exact name links it) / `course.clone` | not undoable (no `course.restore`) |
+| create / clone | `course.create` (suggests classes without a course; an exact name links it) / `course.clone` | not undoable in the editor (`course.restore` brings a deleted course back, `course-layer.md` §12.5; the editor does not use it yet) |
 | auto cuts | `course.setOverprintCuts` | not undoable (an event setting). The GL layer, the vector print and the legacy geometry follow it (`course-layer.md` §3.4, D17): off, no automatic slits or leg gaps; stored circle and leg gaps still draw. The canvas redraws once the toggle's `course.getOverprintCuts` refetch answers |
 
 Free-order courses show codes instead of numbers and no legs or leg

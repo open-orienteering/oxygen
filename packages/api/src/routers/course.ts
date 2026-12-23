@@ -127,17 +127,19 @@ const descriptionInstructionsSchema = z
     specials: z
       .array(
         z.object({
-          afterControlId: z.number().int().nullable(),
-          kind: z.string().min(1).max(20),
-          lengthM: z.number().finite().nonnegative().optional(),
+          afterControlId: z.number().int().nullable().describe("The row comes after this control, by its id; null puts it after the start"),
+          kind: z.string().min(1).max(20).describe("The IOF special instruction, such as 13.1"),
+          lengthM: z.number().finite().nonnegative().describe("Metres, shown on the row").optional(),
         }),
       )
+      .describe("Rows between the controls")
       .optional(),
     finish: z
       .object({
-        kind: z.string().min(1).max(20),
-        lengthM: z.number().finite().nonnegative().optional(),
+        kind: z.string().min(1).max(20).describe("The IOF finish instruction: 14.1, 14.2 or 14.3"),
+        lengthM: z.number().finite().nonnegative().describe("Metres from the last control to the finish").optional(),
       })
+      .describe("The last row")
       .optional(),
   })
   .nullable();
@@ -762,17 +764,26 @@ export const courseRouter = router({
     }),
 
   create: coursesEditRaceProcedure
+    .meta({
+      mcp: {
+        summary: "Creates a course from controls in order",
+        description:
+          "The controls must exist: control.create makes them. The event's start and finish with the lowest numbers are used until course.update names others. The length is measured along the legs.",
+        risk: "write",
+        example: { name: "H21", controlIds: [31, 32, 33], linkClassId: 4 },
+      },
+    })
     .input(
       z.object({
-        name: z.string().min(1),
-        length: z.number().int().optional().default(0),
-        climb: z.number().int().nullable().optional().default(0),
-        numberOfMaps: z.number().int().optional().default(0),
-        orderMode: orderModeSchema.optional().default("ordered"),
-        firstAsStart: z.boolean().optional().default(false),
-        lastAsFinish: z.boolean().optional().default(false),
-        controlIds: z.array(z.number().int()).optional().default([]),
-        linkClassId: z.number().int().optional(),
+        name: z.string().min(1).describe("The course's name"),
+        length: z.number().int().optional().default(0).describe("Metres; 0 measures it on the map"),
+        climb: z.number().int().nullable().optional().default(0).describe("Metres; 0 or null computes it where there is height data"),
+        numberOfMaps: z.number().int().optional().default(0).describe("How many maps to print, for the print shop's list"),
+        orderMode: orderModeSchema.optional().default("ordered").describe("Whether the controls are taken in order or freely"),
+        firstAsStart: z.boolean().optional().default(false).describe("The first control is the start"),
+        lastAsFinish: z.boolean().optional().default(false).describe("The last control is the finish"),
+        controlIds: z.array(z.number().int()).optional().default([]).describe("The controls in order, by id: the punch code. The same control may come twice"),
+        linkClassId: z.number().int().describe("Give the course to this class, by its number; refused when the class has a course").optional(),
       }),
     )
     .mutation(async ({ ctx, input }) => {
@@ -839,10 +850,17 @@ export const courseRouter = router({
     }),
 
   clone: coursesEditRaceProcedure
+    .meta({
+      mcp: {
+        summary: "Copies a course under a new name, with its controls and its variations",
+        description: "The copy has no class, no printed maps and no course objects of its own.",
+        risk: "write",
+      },
+    })
     .input(
       z.object({
-        id: z.number().int(),
-        name: z.string().trim().min(1),
+        id: z.number().int().describe("The number of the course to copy"),
+        name: z.string().trim().min(1).describe("The copy's name; no other course may have it"),
       }),
     )
     .mutation(async ({ ctx, input }) => {
@@ -923,30 +941,39 @@ export const courseRouter = router({
     }),
 
   update: coursesEditRaceProcedure
+    .meta({
+      mcp: {
+        summary: "Changes a course: its name, controls, start, finish, length, climb or description",
+        description:
+          "Only the fields given are changed. controlIds replaces the whole sequence. " +
+          "A course with variations takes its sequence from course.setStructure, and a variant is changed through its root course.",
+        risk: "write",
+      },
+    })
     .input(
       z.object({
-        id: z.number().int(),
-        name: z.string().min(1).optional(),
-        length: z.number().int().optional(),
-        climb: z.number().int().nullable().optional(),
+        id: z.number().int().describe("The course's number"),
+        name: z.string().min(1).describe("A new name").optional(),
+        length: z.number().int().describe("Metres, instead of the measured length").optional(),
+        climb: z.number().int().nullable().describe("Metres; 0 or null goes back to the computed climb").optional(),
         /** The expected winner pace, seconds per km (docs/course-elevation.md §7.8); null clears it. */
-        winnerPaceSPerKm: z.number().int().min(courseShared.WINNER_PACE_MIN_S).max(courseShared.WINNER_PACE_MAX_S).nullable().optional(),
-        numberOfMaps: z.number().int().optional(),
-        orderMode: orderModeSchema.optional(),
-        firstAsStart: z.boolean().optional(),
-        lastAsFinish: z.boolean().optional(),
-        controlIds: z.array(z.number().int()).optional(),
+        winnerPaceSPerKm: z.number().int().min(courseShared.WINNER_PACE_MIN_S).max(courseShared.WINNER_PACE_MAX_S).nullable().describe("The pace expected of the winner, seconds per kilometre; null clears it").optional(),
+        numberOfMaps: z.number().int().describe("How many maps to print, for the print shop's list").optional(),
+        orderMode: orderModeSchema.describe("Whether the controls are taken in order or freely").optional(),
+        firstAsStart: z.boolean().describe("The first control is the start").optional(),
+        lastAsFinish: z.boolean().describe("The last control is the finish").optional(),
+        controlIds: z.array(z.number().int()).describe("The controls in order, by id: the punch code. The same control may come twice").optional(),
         /**
          * Assign a specific event start/finish control to this course
          * (public control id: its code, or the seq of a legacy code-less row).
          * `null` clears the assignment back to the lowest-seq default;
          * `undefined` leaves it unchanged.
          */
-        startControlId: z.number().int().nullable().optional(),
-        finishControlId: z.number().int().nullable().optional(),
-        descriptionInstructions: descriptionInstructionsSchema.optional(),
+        startControlId: z.number().int().nullable().describe("The start, by its control id; null goes back to the event's first start").optional(),
+        finishControlId: z.number().int().nullable().describe("The finish, by its control id; null goes back to the event's first finish").optional(),
+        descriptionInstructions: descriptionInstructionsSchema.describe("The extra rows of the control description; null clears them").optional(),
         /** The course's `version` the client edited from; stale → CONFLICT (docs/course-layer.md §7). */
-        baseVersion: baseVersionSchema.optional(),
+        baseVersion: baseVersionSchema.describe("The course's version as you read it").optional(),
       }),
     )
     .mutation(async ({ ctx, input }) => {
@@ -1143,11 +1170,26 @@ export const courseRouter = router({
    * transaction (§12, `syncVariants`).
    */
   setStructure: coursesEditRaceProcedure
+    .meta({
+      mcp: {
+        summary: "Replaces a course's whole sequence, with variations, marked routes and leg cuts",
+        description:
+          "Read the structure with course.detail, change it and send all of it back. For a plain change of controls course.update is simpler. " +
+          "A variation has two or more alternatives and stands between two controls; Oxygen makes one variant course for each way through. " +
+          "On race day it can move runners to other variants. Answers with the course's checks.",
+        risk: "write",
+        example: {
+          courseId: 3,
+          structure: { version: 1, id: "3", orderMode: "ordered", items: [{ siteId: 1 }, { siteId: 31 }, { siteId: 32 }, { siteId: 2 }] },
+          baseVersion: "116000000000000000",
+        },
+      },
+    })
     .input(
       z.object({
-        courseId: z.number().int(),
-        structure: courseShared.courseStructureWireSchema,
-        baseVersion: baseVersionSchema.optional(),
+        courseId: z.number().int().describe("The course's number"),
+        structure: courseShared.courseStructureWireSchema.describe("The whole sequence, start and finish included"),
+        baseVersion: baseVersionSchema.describe("The course's version as you read it").optional(),
       }),
     )
     .mutation(async ({ ctx, input }) => {
@@ -1236,6 +1278,7 @@ export const courseRouter = router({
    * poll's cadence while the editor is open.
    */
   presence: coursesViewProcedure
+    .meta({ mcp: { hidden: "Tells other people which course an open editor shows; an MCP client has none open." } })
     .input(
       z.object({
         courseId: z.number().int(),
@@ -1272,13 +1315,24 @@ export const courseRouter = router({
    * offset).
    */
   setControlLabelOffset: coursesEditRaceProcedure
+    .meta({
+      mcp: {
+        summary: "Moves the number of a control on a course's map, or lets Oxygen place it again",
+        description: "It moves on every map of the course. Look at the map with oxygen_render before and after.",
+        risk: "write",
+      },
+    })
     .input(
       z.object({
-        id: z.number().int(),
-        controlId: z.number().int(),
+        id: z.number().int().describe("The course's number"),
+        controlId: z.number().int().describe("The control's id: its punch code"),
         offset: z
-          .object({ dx: z.number().finite(), dy: z.number().finite() })
-          .nullable(),
+          .object({
+            dx: z.number().finite().describe("To the right"),
+            dy: z.number().finite().describe("Upwards"),
+          })
+          .nullable()
+          .describe("From the control's centre to the number's, in millimetres on the map's paper; null lets Oxygen place it"),
       }),
     )
     .mutation(async ({ ctx, input }) => {
@@ -1324,14 +1378,21 @@ export const courseRouter = router({
     }),
 
   bulkUpdate: coursesEditRaceProcedure
+    .meta({
+      mcp: {
+        summary: "Changes the climb, number of maps or order mode of several courses at once",
+        description: "Every course gets the same values, whatever it had. It does not check versions: read the courses first.",
+        risk: "write",
+      },
+    })
     .input(
       z.object({
-        ids: z.array(z.number().int()),
-        numberOfMaps: z.number().int().optional(),
-        climb: z.number().int().nullable().optional(),
-        orderMode: orderModeSchema.optional(),
-        firstAsStart: z.boolean().optional(),
-        lastAsFinish: z.boolean().optional(),
+        ids: z.array(z.number().int()).describe("The courses' numbers"),
+        numberOfMaps: z.number().int().describe("How many maps to print, for the print shop's list").optional(),
+        climb: z.number().int().nullable().describe("Metres; 0 or null goes back to the computed climb").optional(),
+        orderMode: orderModeSchema.describe("Whether the controls are taken in order or freely").optional(),
+        firstAsStart: z.boolean().describe("The first control is the start").optional(),
+        lastAsFinish: z.boolean().describe("The last control is the finish").optional(),
       }),
     )
     .mutation(async ({ ctx, input }) => {
@@ -1405,7 +1466,15 @@ export const courseRouter = router({
    * Computes and stores the climb of the event's ordered courses that have none (docs/course-elevation.md §6):
    * the catch-up for heights that arrived after a course's last edit. Returns how many were written.
    */
-  refreshClimbs: coursesEditRaceProcedure.mutation(async ({ ctx }) => {
+  refreshClimbs: coursesEditRaceProcedure
+    .meta({
+      mcp: {
+        summary: "Computes the climb of the courses that have none, from the height data",
+        description: "Answers with how many courses got one. A climb somebody typed is left alone.",
+        risk: "write",
+      },
+    })
+    .mutation(async ({ ctx }) => {
     const written = await refreshComputedClimbs(ctx.db, ctx.event.id);
     // The catch-up of §7.5 too: routes searched on a map or a patch that has changed since.
     enqueueAutoRoutes(ctx.db, ctx.event.id);
@@ -1429,6 +1498,52 @@ export const courseRouter = router({
         await emitVariantSync(tx, ctx.event.id, variants);
       });
       return { ok: true };
+    }),
+
+  /**
+   * Undo a delete: the course as it was, less the controls deleted since
+   * (docs/course-layer.md §12.5). Its classes kept their link. A course with
+   * variations gets its variants back, and their runners are dealt anew.
+   */
+  restore: coursesEditRaceProcedure
+    .meta({
+      mcp: {
+        summary: "Brings back a deleted course, with its classes and its variations",
+        description:
+          "Controls that were deleted after it are left out; bring them back first with control.restore. The runners of a course with variations are given variants anew.",
+        risk: "write",
+      },
+    })
+    .input(z.object({ id: z.number().int().describe("The deleted course's number") }))
+    .mutation(async ({ ctx, input }) => {
+      const c = await ctx.db.course.findFirst({ where: { eventId: ctx.event.id, seq: input.id, removed: true } });
+      if (!c) throw new TRPCError({ code: "NOT_FOUND", message: `Deleted course ${input.id} not found` });
+      if (c.parentCourseId) {
+        throw new TRPCError({ code: "BAD_REQUEST", message: "A variant comes back with the course it belongs to" });
+      }
+      const twin = await ctx.db.course.findFirst({
+        where: { eventId: ctx.event.id, removed: false, name: c.name },
+        select: { id: true },
+      });
+      if (twin) throw new TRPCError({ code: "CONFLICT", message: `Course "${c.name}" already exists` });
+      const version = await ctx.db.$transaction(async (tx) => {
+        await tx.course.update({ where: { id: c.id }, data: { removed: false } });
+        // Deleting a control prunes the live courses only.
+        const { structure } = await loadExplicitStructure(tx, ctx.event.id, c.id);
+        const gone = await tx.control.findMany({
+          where: { eventId: ctx.event.id, removed: true, id: { in: courseShared.structureSiteIds(structure) } },
+          select: { id: true },
+        });
+        if (gone.length > 0) {
+          await persistStructure(tx, ctx.event.id, gone.reduce<typeof structure>((left, site) => courseShared.pruneSiteFromStructure(left, site.id), structure));
+        }
+        const variants = await syncVariants(tx, ctx.event.id, c.id);
+        await rebuildCourseLengths(tx, ctx.event.id, [c.id], { updateLength: gone.length > 0 });
+        const v = await emitCourseUpserted(tx, ctx.event.id, c.id);
+        await emitVariantSync(tx, ctx.event.id, variants);
+        return v;
+      }, { timeout: 30_000 });
+      return { ok: true as const, version: version.toString() };
     }),
 
   /**
@@ -1942,7 +2057,8 @@ export const courseRouter = router({
   // The flag only: every reader computes the cuts from it and the pinned
   // document (course-layer.md §4.3); nothing stored depends on it since E5.
   setOverprintCuts: coursesEditProcedure
-    .input(z.object({ enabled: z.boolean() }))
+    .meta({ mcp: { summary: "Turns on or off the event's cuts in circles and lines over important map details", risk: "write" } })
+    .input(z.object({ enabled: z.boolean().describe("Whether Oxygen cuts them") }))
     .mutation(async ({ ctx, input }) => {
       await ctx.db.event.update({
         where: { id: ctx.event.id },
@@ -1969,7 +2085,15 @@ export const courseRouter = router({
   // The value only: every reader resolves the sizes from it at draw time (a map with sizes of its own keeps
   // those), so no sheet row and no version token is touched. Cloud-owned (`cloud-ownership.ts`).
   setOverprint: coursesEditProcedure
-    .input(z.object({ overprint: eventOverprintSchema }))
+    .meta({
+      mcp: {
+        summary: "Sets how large the event's circles, lines and numbers print",
+        description: "As multiples of the IOF's sizes; it replaces all three. A sheet with sizes of its own keeps them.",
+        risk: "write",
+        example: { overprint: { number: 1.2 } },
+      },
+    })
+    .input(z.object({ overprint: eventOverprintSchema.describe("What is left out prints in the IOF's own size") }))
     .mutation(async ({ ctx, input }) => {
       const overprint = normaliseEventOverprint(input.overprint);
       await ctx.db.event.update({ where: { id: ctx.event.id }, data: { overprint } });
@@ -1988,7 +2112,14 @@ export const courseRouter = router({
   // The value only: `maps.pdf` and `print-job` read it when no `quality=` is given. Cloud-owned (forwarded on
   // a venue box, `eventOwnership.ts`).
   setPrintQuality: coursesEditProcedure
-    .input(z.object({ quality: z.enum(PRINT_QUALITIES as unknown as [PrintQuality, ...PrintQuality[]]) }))
+    .meta({ mcp: { summary: "Sets the quality the event's maps are exported at", risk: "write" } })
+    .input(
+      z.object({
+        quality: z
+          .enum(PRINT_QUALITIES as unknown as [PrintQuality, ...PrintQuality[]])
+          .describe("draft makes small files, original keeps pictures as they were uploaded"),
+      }),
+    )
     .mutation(async ({ ctx, input }) => {
       await ctx.db.event.update({ where: { id: ctx.event.id }, data: { printQuality: input.quality } });
       return { success: true as const, quality: input.quality };

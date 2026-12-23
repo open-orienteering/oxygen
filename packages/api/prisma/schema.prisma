@@ -1852,3 +1852,45 @@ model MapDocumentColourSetting {
   @@map("map_document_colour_settings")
   @@schema("oxygen")
 }
+
+/// The MCP call log (docs/system/mcp.md §7; slice Q, row Q4a): what an MCP client ran, previewed or was
+/// refused. Keyed by the event's name id as text, so the trail outlives the event; not in the per-event dump.
+model McpCall {
+  id            String    @id @default(dbgenerated("uuidv7()")) @db.Uuid
+  at            DateTime  @default(now()) @db.Timestamptz(6)
+  /// A user id, no FK (as `journal.actor_id`).
+  userId        String?   @map("user_id") @db.Uuid
+  /// The connection, once connections are rows (row Q6b).
+  grantId       String?   @map("grant_id") @db.Uuid
+  clientName    String    @default("") @map("client_name")
+  clientVersion String    @default("") @map("client_version")
+  tool          String
+  op            String?
+  eventNameId   String?   @map("event_name_id")
+  risk          String?
+  /// The operations of one tool call.
+  batchId       String    @map("batch_id") @db.Uuid
+  batchIndex    Int       @default(0) @map("batch_index")
+  /// The input, shortened; an outline when it names people, nothing when it holds a credential.
+  args          Json?
+  argsDigest    String?   @map("args_digest")
+  /// 'started', 'ok', 'error', 'refused' or 'preview'.
+  outcome       String
+  errorCode     String?   @map("error_code")
+  durationMs    Int?      @map("duration_ms")
+  /// The first and last version token the operation minted.
+  tokenFirst    BigInt?   @map("token_first")
+  tokenLast     BigInt?   @map("token_last")
+  /// A preview: the hash of its confirmation code, what it showed, how long it holds.
+  confirmHash   String?   @unique @map("confirm_hash")
+  stateDigest   String?   @map("state_digest")
+  expiresAt     DateTime? @map("expires_at") @db.Timestamptz(6)
+  /// The run a preview led to names the preview; unique, so a code works once.
+  confirmsId    String?   @unique @map("confirms_id") @db.Uuid
+
+  @@index([eventNameId, at(sort: Desc)])
+  @@index([at])
+  @@index([eventNameId, tokenLast])
+  @@map("mcp_calls")
+  @@schema("oxygen")
+}

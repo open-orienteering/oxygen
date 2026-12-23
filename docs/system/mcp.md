@@ -1,6 +1,6 @@
 # MCP: Claude as a client of Oxygen
 
-Oxygen has a server for the Model Context Protocol (MCP) inside the API process. An MCP client such as Claude reads an event through it (edits: see Pending) with the same permission checks the web app passes through. There is no hand-written tool per feature: the server reads the tRPC router, so a procedure that exists and is described is reachable.
+Oxygen has a server for the Model Context Protocol (MCP) inside the API process. An MCP client such as Claude reads and edits an event through it with the same permission checks the web app passes through. There is no hand-written tool per feature: the server reads the tRPC router, so a procedure that exists and is described is reachable.
 
 This page is normative. What is planned but not built is in [Pending](#pending); the plan with its alternatives and measurements is [docs/research/mcp/plan.md](../research/mcp/plan.md), the rows are in [slice-q.md](../research/vector-map-pipeline/slices/slice-q.md) and the user's decisions in the [decision log](../research/vector-map-pipeline/decisions/slice-q.md).
 
@@ -115,9 +115,11 @@ A call runs through `createCallerFactory(appRouter)`, so every tRPC middleware a
 
 **A guard at the HTTP level needs a twin here.** The router's caller does not pass Fastify's hooks, so a check added in `index.ts` or to a route does not cover MCP. Put a new guard in a tRPC middleware; if it must be a hook, add the same check to `dispatch.ts` and test both.
 
-### 3.1 Personal data
+### 3.1 Scopes and personal data
 
-An operation marked `personal` is refused with `PERSONAL_DATA` unless the connection may read about people. On a signed-in connection that will be a box its owner ticks (Q6b). Without a sign-in it is `MCP_LOCAL_PEOPLE=1`, unset by default. `refusalFor` in `dispatch.ts` is the one gate, and the place where scopes go.
+A connection has scopes, and an operation needs the one of its risk: `read` for `read`, `write` for `write`, `danger` for `destructive` and `external`, `admin` for `admin`. A picture needs `render`. `refusalFor` in `dispatch.ts` is the one gate for operations; without the scope the answer is `SCOPE`. The caller's own rights apply on top. A connection without a sign-in has every scope but one: nobody could tick a box for it. With `MCP_WRITES=off` it has neither `write`, `danger` nor `admin`.
+
+The exception is `people`. An operation marked `personal`, a read or an edit, is refused with `PERSONAL_DATA` without it. On a signed-in connection it will be a box its owner ticks (Q6b). Without a sign-in it is `MCP_LOCAL_PEOPLE=1`, unset by default.
 
 The class holds for whole operations. One that is not marked must not name a person in any field of its answer; `oxygen_events` leaves out each event's owner for that reason.
 
@@ -127,15 +129,16 @@ Map content leaves in one form: a picture from `oxygen_render`, at most 2,000 pi
 
 ## 4. The tools
 
-The list is fixed: it does not grow with the router, so a client's prompt stays small and cached. Now there are five, all annotated `readOnlyHint`:
+The list is fixed: it does not grow with the router, so a client's prompt stays small and cached. Now there are six; all but `oxygen_write` are annotated `readOnlyHint`:
 
 | Tool | Input | Answer |
 |---|---|---|
-| `oxygen_events` | `event?`, `query?` | The instance, what the connection may do, the events, or those with the query in their name or date. With `event`, also the caller's capabilities in it and whether its courses are released |
+| `oxygen_events` | `event?`, `query?` | The instance, what the connection may do, the events, or those with the query in their name or date. With `event`, also the caller's capabilities in it, whether its courses are released and whether edits need a confirmation (section 6.3) |
 | `oxygen_find` | `query?`, `area?`, `limit` (20) | Operations that match, one line each with risk and data class; the areas when neither is given or nothing matched |
 | `oxygen_describe` | `ops` or `area` | Per operation what it does and the JSON Schema of its input |
 | `oxygen_read` | `event?`, `calls` (1 to 20) | One answer per call, in order |
 | `oxygen_render` | `event`, `sheet`, `variant?`, `region?`, `dpi?` | A picture of a printed map, and what it shows |
+| `oxygen_write` | `event?`, `calls` (1 to 50), `validateOnly` (false) | How many edits were applied, failed and not run, and one answer per call (section 6) |
 
 The server's `instructions` say in under 4,096 characters how to work and what the domain's words and units mean. A tool's name, input and order are part of the interface: changing one is a change to this section.
 
@@ -149,11 +152,11 @@ Every word of the query is looked for in the operation's name (5 points), its su
 
 ### 4.3 What is described
 
-The reads of `event`, `course`, `control`, `courseMap`, `courseObject`, `pageObject` and `graphics`, with `permission.myCapabilities` and `permission.courseRelease`. The snapshot (section 1.7) is the full list.
+The reads of `event`, `course`, `control`, `courseMap`, `courseObject`, `pageObject` and `graphics`, with `permission.myCapabilities` and `permission.courseRelease`. The edits: courses with their controls, variations, number positions and overprint settings, restoring a deleted course among them; controls, but for deleting one. The snapshot (section 1.7) is the full list.
 
 ### 4.4 Errors
 
-An error is `{ code, message, issues?, data? }`. Oxygen's own refusals keep tRPC's code and message; input that does not fit has `issues` with path and message; a stale `baseVersion` has the server's row in `data`. Beside tRPC's codes there are `UNKNOWN_EVENT`, `UNKNOWN_OPERATION`, `NOT_OFFERED` (hidden, with the reason, or not described yet; pictures turned off), `NOT_A_READ`, `PERSONAL_DATA`, `BUSY` (a full picture queue: come back later) and `RENDER_FAILED`. An unexpected error is "Internal error": SQL, paths and stack traces stay in the server's log.
+An error is `{ code, message, issues?, data? }`. Oxygen's own refusals keep tRPC's code and message; input that does not fit has `issues` with path and message; a stale `baseVersion` is a `CONFLICT` with the version the row has now in `data`, and which parts differ where the journal knows. Beside tRPC's codes there are `UNKNOWN_EVENT`, `UNKNOWN_OPERATION`, `NOT_OFFERED` (hidden, with the reason, or not described yet; pictures turned off), `NOT_A_READ`, `SCOPE`, `PERSONAL_DATA`, those of section 6.4, `BUSY` (a full picture queue: come back later) and `RENDER_FAILED`. An unexpected error is "Internal error": SQL, paths and stack traces stay in the server's log.
 
 ### 4.5 Long answers
 
@@ -170,11 +173,53 @@ It is the one tool that no procedure serves. The picture is binary, so its twin 
 | Variable | Default | |
 |---|---|---|
 | `MCP_ENABLED` | on | `0` turns the endpoint off |
-| `MCP_LOCAL_PEOPLE` | off | `1` lets a connection without a sign-in read about people |
+| `MCP_WRITES` | on | `off` leaves the reads |
+| `MCP_LOG_DAYS` | 180 | How long the call log keeps a row (section 7) |
+| `MCP_LOCAL_PEOPLE` | off | `1` lets a connection without a sign-in use operations about people |
 | `MCP_ALLOWED_ORIGINS` | empty | Hostnames of web pages that may call the endpoint |
 | `MCP_RENDER_MAX_DPI` | 300 | Lowers the resolution of pictures, for the tool and the route; `0` turns them off |
 
 How to connect a client is in the [guide](../guide/mcp.md).
+
+## 6. Edits
+
+`oxygen_write` runs mutations of risk `write` and nothing else; `NOT_A_WRITE` says what the operation is instead. A call is `{ op, input?, as?, fields? }`.
+
+First everything that can be checked is checked, for every call: that the operation exists, is described, is a `write` and in the connection's scopes, its references, its versions and its input against the procedure's own schema. If one fails, nothing runs. Then the edits run in order through the router's caller, each in the transaction the procedure makes for itself. The first that fails ends the batch. **A batch is not a transaction**: what ran before the failure stays, and the answer says so, with a `status` per call (`applied`, `failed`, `notRun`). The tool result is an error when any call failed.
+
+`validateOnly` stops after the check: `valid`, `invalid`, or `unchecked` for a call with references, whose input has no value yet. It does not look at the caller's rights in the event or at what is there.
+
+All calls of a batch are about one event.
+
+### 6.1 References
+
+`{ "$ref": "label.path" }`, an object with that one key, stands for a value from the answer of an earlier call in the batch, the one with `as: "label"`. It may stand anywhere in an input, is replaced before the input is checked, keeps its type, and reads the whole answer whatever `fields` picks. Nine new controls and the course through them are one batch. A label that no earlier call has, or a path that leads nowhere, is `BAD_REFERENCE`.
+
+### 6.2 Versions
+
+The routers let a client leave out `baseVersion`, and then the last writer wins. An MCP client may not: where an input has a field `baseVersion` or `…BaseVersion`, at any depth, an edit without it is `BASE_VERSION_REQUIRED` with the missing paths. A field inside an optional part is asked for when the part is there. `course.bulkUpdate` and deletes take no version, as in the app.
+
+### 6.3 When an edit needs a confirmation
+
+On the event's date at the venue, and while the event is checked out to another node (`confirmationReasons` in `race-day.ts`), edits need the user's confirmation. Test events are no exception. Until the confirmation is built (Q4b) such an edit is refused with `NEEDS_CONFIRMATION`. `oxygen_events` says beforehand, under `confirmEdits`.
+
+### 6.4 Refusals
+
+`WRITES_OFF`, `NOT_A_WRITE`, `BASE_VERSION_REQUIRED`, `BAD_REFERENCE`, `NEEDS_CONFIRMATION`, `LOG_UNAVAILABLE` (section 7).
+
+### 6.5 Who made an edit
+
+An edit runs as the connection's user, so the journal, presence and "changed by" name that person as for an edit in the app. That it came from an MCP client stands in the call log.
+
+## 7. The call log
+
+`mcp_calls` has a row per operation of `oxygen_read` and `oxygen_write`, a refused one included, and a row per call of the other tools: when, who, which client (its own name, or the start of the `User-Agent` for a 2025 client), tool, operation, event, risk, the input, the outcome (`ok`, `error`, `refused`), the error's code and how long it took. An answer or an error's message is never stored.
+
+- **An edit is logged before it runs** as `started`, and completed after. If the row cannot be written, the edit does not run (`LOG_UNAVAILABLE`). A row still `started` is an edit during which the process died. A read is answered whether or not it can be logged.
+- **The input** is kept when it is small: strings over 256 characters and file contents become their length, and one over 4,096 characters becomes its outline. Of an operation marked `personal` only the outline is kept, of one marked `secret` nothing. `args_digest` is a hash of the whole input, for unmarked operations only.
+- **`token_first` and `token_last`** are the first and last version token the edit minted, so `mcpWriteOf` leads from a row's `version` to the call that wrote it.
+- Rows older than `MCP_LOG_DAYS` are deleted, at most once a day, when a read is logged.
+- The event is there by its nameId, without a foreign key, so the log outlives the event. It is not in an event's backup file.
 
 ## Tests
 
@@ -188,6 +233,8 @@ How to connect a client is in the [guide](../guide/mcp.md).
 | What the tools refuse, `NOT_A_READ` among it; answers within the limit | `mcp-tools.test.ts` |
 | The endpoint with the SDK's own client in both protocol forms; body limit, `Origin`, off | `mcp-http.test.ts` |
 | Reads against a database: same answers as the router, forged headers, embargo, refusals, no person in an answer that is not marked `personal` | `integration/mcp-read.test.ts` |
+| References, versions, race day, what the log keeps | `mcp-refs.test.ts`, `mcp-base-version.test.ts`, `mcp-race-day.test.ts`, `mcp-log.test.ts` |
+| Edits against a database: a batch with references, where it stops, every refusal, event date, attribution, the log | `integration/mcp-write.test.ts` |
 | Off behind a login proxy, on the built stack | `e2e/mcp.spec.ts` |
 | `oxygen_render` and its route: the same bytes, refusals, a full queue, embargo and headers | `integration/render-picture.test.ts` |
 
@@ -196,7 +243,8 @@ How to connect a client is in the [guide](../guide/mcp.md).
 | Part | Row |
 |---|---|
 | A scope and a rate for pictures | Q6a, Q6b |
-| Writes: `oxygen_write`, `oxygen_danger`, batches, the call log, race-day confirmation | Q4 |
+| `oxygen_danger`, the confirmation, edits on race day; deleting a course or a control | Q4b |
+| Edits of sheets, layout, course objects, page objects and graphics | Q4c |
 | Open tabs follow outside edits to objects, sheets, page objects and graphics | Q5 |
 | Connections, scopes, OAuth, the MCP-only service | Q6a to Q6g (waits for the user) |
 | The list of REST routes with what serves each, and its test (needs the server builder) | Q6a |

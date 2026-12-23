@@ -22,7 +22,10 @@ import { pathVertexSchema } from "../course-maps/schema.js";
 import type { CourseItem, CourseStructure } from "./types.js";
 
 const fractionGapSchema = z
-  .object({ from: z.number().min(0).max(1), to: z.number().min(0).max(1) })
+  .object({
+    from: z.number().min(0).max(1).describe("Where the gap begins, 0 to 1 along the leg"),
+    to: z.number().min(0).max(1).describe("Where it ends, 0 to 1 along the leg"),
+  })
   .refine((g) => g.from <= g.to, { message: "gap from > to" });
 
 /**
@@ -33,19 +36,26 @@ const fractionGapSchema = z
  */
 export function legPropsSchemaOf<S extends z.ZodType<string | number>>(siteId: S) {
   return z.strictObject({
-    style: z.enum(["line", "marked_route", "none"]).optional(),
-    gaps: z.array(fractionGapSchema).optional(),
+    style: z.enum(["line", "marked_route", "none"]).describe("How the leg is drawn; a line when left out").optional(),
+    gaps: z.array(fractionGapSchema).describe("Openings in the line").optional(),
     corridor: z
       .object({
-        widthM: z.number().positive(),
-        edge: z.boolean(),
-        whiteMm: z.number().min(0),
-        whiteOpacity: z.number().min(0).max(1),
+        widthM: z.number().positive().describe("Metres in the terrain"),
+        edge: z.boolean().describe("Whether its sides are drawn"),
+        whiteMm: z.number().min(0).describe("White along the sides, millimetres on paper"),
+        whiteOpacity: z.number().min(0).max(1).describe("How much of the map the white covers, 0 to 1"),
       })
+      .describe("A strip along a marked route that hides the map around it")
       .optional(),
-    crossing: z.strictObject({ controlId: siteId, section: z.boolean().optional() }).optional(),
+    crossing: z
+      .strictObject({
+        controlId: siteId.describe("The crossing point"),
+        section: z.boolean().describe("A stretch to follow instead of a point").optional(),
+      })
+      .describe("The leg passes a mandatory crossing point")
+      .optional(),
     // Path vertices (F13, course-layer.md §10.1): handles are offsets; the sites stay corners.
-    bends: z.array(pathVertexSchema).optional(),
+    bends: z.array(pathVertexSchema).describe("Points the leg is drawn through, on the map's paper; y points north").optional(),
   });
 }
 /** The column's `LegProps`. */
@@ -57,21 +67,21 @@ export type WireLegProps = z.infer<typeof wireLegPropsSchema>;
 
 function controlItemSchemaOf<S extends z.ZodType<string | number>>(siteId: S) {
   return z.strictObject({
-    kind: z.literal("control").optional(),
-    siteId,
+    kind: z.literal("control").describe("A control, start, finish or map exchange").optional(),
+    siteId: siteId.describe("The control's id"),
     /** How the item is drawn; default the site's kind. */
-    role: z.enum(["control", "start", "finish"]).optional(),
+    role: z.enum(["control", "start", "finish"]).describe("How it is drawn, when not by its own kind").optional(),
     /** The leg *into* this item. */
-    leg: legPropsSchemaOf(siteId).optional(),
+    leg: legPropsSchemaOf(siteId).describe("The leg that leads here").optional(),
     /** Hide this visit's number (08 §4.2; mirrored to `course_controls.number_hidden`). */
-    numberHidden: z.boolean().optional(),
+    numberHidden: z.boolean().describe("No number at this visit").optional(),
   });
 }
 
 function variationItemSchemaOf<S extends z.ZodType<string | number>>(siteId: S) {
   return z.strictObject({
-    kind: z.literal("variation"),
-    id: z.string().min(1),
+    kind: z.literal("variation").describe("A place where the course divides"),
+    id: z.string().min(1).describe("Any name, one per variation, such as v1"),
     /**
      * Alternatives hold controls only, so groups never nest. An alternative
      * may be empty — a straight leg (answer 5) — and since F7 all of them may
@@ -79,10 +89,16 @@ function variationItemSchemaOf<S extends z.ZodType<string | number>>(siteId: S) 
      * `VARIATION_ALL_EMPTY` in the checks).
      */
     alternatives: z
-      .array(z.strictObject({ label: z.string().min(1), items: z.array(controlItemSchemaOf(siteId)) }))
-      .min(2),
+      .array(
+        z.strictObject({
+          label: z.string().min(1).describe("Its letter, such as A"),
+          items: z.array(controlItemSchemaOf(siteId)).describe("Its controls in order; none is a straight leg"),
+        }),
+      )
+      .min(2)
+      .describe("The ways through"),
     /** Butterfly: the alternatives return to the anchor. */
-    loop: z.boolean().optional(),
+    loop: z.boolean().describe("Butterfly: every way returns to the control before, and a runner takes them all").optional(),
   });
 }
 
@@ -96,12 +112,21 @@ export function courseStructureSchemaOf<S extends z.ZodType<string | number>>(si
   const item = z.union([variationItemSchemaOf(siteId), controlItemSchemaOf(siteId)]);
   return z
     .strictObject({
-      version: z.literal(1),
-      id: z.string().min(1),
-      orderMode: z.enum(["ordered", "free_order"]),
-      items: z.array(item),
+      version: z.literal(1).describe("The format, always 1"),
+      id: z.string().min(1).describe("As course.detail gives it; it is not used"),
+      orderMode: z.enum(["ordered", "free_order"]).describe("Whether the controls are taken in order or freely"),
+      items: z.array(item).describe("Controls and variations in order, from the start to the finish"),
       /** Manual number positions by site id; written to `course_controls`, never stored in the column. */
-      labelOffsets: z.record(z.string(), z.object({ dx: z.number().finite(), dy: z.number().finite() })).optional(),
+      labelOffsets: z
+        .record(
+          z.string(),
+          z.object({
+            dx: z.number().finite().describe("Millimetres to the right"),
+            dy: z.number().finite().describe("Millimetres upwards"),
+          }),
+        )
+        .describe("Where numbers were moved to, by the control's id; left out, they stay where they are")
+        .optional(),
     })
     .superRefine((s, ctx) => variationRules(s.items as readonly ItemShape[], ctx));
 }

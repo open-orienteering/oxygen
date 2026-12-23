@@ -174,7 +174,9 @@ Claude can do what the web app can, through an MCP server inside the API process
 | Q1 | The rule. `.meta<>()` in `trpc.ts`, registry, frozen list, surface sweep, snapshot, hidden set, AGENTS.md rule | in review |
 | Q2 | Local, read-only endpoint. SDK dependencies (own commit), `/api/mcp`, context builder, four read tools, Origin check | in review |
 | Q3 | Render. `oxygen_render` and its REST twin | in review |
-| Q4 | Local writes. `oxygen_write`, `oxygen_danger`, `baseVersion` rule, references in batches, `mcp_calls`, `course.restore` | ready |
+| Q4a | Direct edits. `oxygen_write`, `baseVersion` rule, references in batches, `mcp_calls`, `course.restore`; course and control mutations | in review |
+| Q4b | Confirmed edits. `oxygen_danger`, preview and code, race day; deleting a course or a control | ready |
+| Q4c | Sheets and objects. The mutations of courseMap, courseObject, pageObject, graphics and layout | ready |
 | Q5 | Live refresh. Watermarks, invalidation, the editor's outside-change handling for objects, sheets, page objects | ready |
 | Q6a | Server profiles and the exposure test. `buildServer(profile)` out of `main()` | blocked: user (prod access waits for the user's word) |
 | Q6b | Connections and scopes. Tables `mcp_grants`, `mcp_tokens`, `mcp_auth_codes` | blocked: user (prod access waits for the user's word) |
@@ -183,10 +185,10 @@ Claude can do what the web app can, through an MCP server inside the API process
 | Q6e | Security review. The threat list in the spec checked line by line against Q6a to Q6d | blocked: user (prod access waits for the user's word) |
 | Q6f | The MCP-only service. `provision.sh` (service account, access to one secret) | blocked: user (prod access waits for the user's word) |
 | Q6g | Prod check. The manual list of section 12 | manual |
-| Q7 | Files. Upload slots, download links, `graphics.usage`, checked delete | blocked: Q4 |
-| Q8 | Restore points. In-process restore, table, automatic points, list in event settings | blocked: Q4 |
-| Q9 | Gaps. `course.clone` with sheets and objects | blocked: Q4 |
-| Q10a-e | Backfill, one row each: people (runner, class, club, draw, lists) | blocked: Q4 |
+| Q7 | Files. Upload slots, download links, `graphics.usage`, checked delete | blocked: Q4b |
+| Q8 | Restore points. In-process restore, table, automatic points, list in event settings | blocked: Q4b |
+| Q9 | Gaps. `course.clone` with sheets and objects | blocked: Q4b |
+| Q10a-e | Backfill, one row each: people (runner, class, club, draw, lists) | blocked: Q4b |
 | Q11 | Venue box. MCP on `NODE_ROLE=venue` in `off` or `dev` mode, cloud-owned refusal | deferred |
 | Q12 | Personal access tokens (optional). A token made in Settings for a client that cannot do OAuth | not planned: no such client is known; build it when one appears |
 | Q-gate | The Lusseloppet tasks redone on a copy of the event, local then prod | manual |

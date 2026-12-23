@@ -99,6 +99,15 @@ export function undescribedFields(schema: JsonSchema): string[] {
   return [...missing];
 }
 
+/** Where an input says which version of a row it edits from: `baseVersion`, `mapBaseVersion`, `objects.[].baseVersion`. */
+export function versionFields(schema: JsonSchema): string[] {
+  const found = new Set<string>();
+  visit(schema, ({ path, field }) => {
+    if (field && /(^|\.)(baseVersion|\w+BaseVersion)$/.test(path)) found.add(path);
+  });
+  return [...found];
+}
+
 /** The keywords that narrow what a schema accepts, as far as zod writes them. */
 const CONSTRAINTS = [
   "type", "properties", "required", "items", "prefixItems", "anyOf", "oneOf", "allOf", "not", "enum", "const",

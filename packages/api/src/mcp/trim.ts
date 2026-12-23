@@ -48,16 +48,17 @@ export interface Fitted {
   hint?: string;
 }
 
-const size = (value: Json) => JSON.stringify(value)?.length ?? 0;
+/** How many characters a value takes as JSON. */
+export const sizeOf = (value: Json) => JSON.stringify(value)?.length ?? 0;
 
 /** `value` in at most about `max` characters: the head of a list, the outline of an object. */
 export function fit(value: Json, max: number): Fitted {
-  if (size(value) <= max) return { value };
+  if (sizeOf(value) <= max) return { value };
   if (Array.isArray(value)) {
     let used = 2;
     let count = 0;
     while (count < value.length) {
-      used += size(value[count]) + 1;
+      used += sizeOf(value[count]) + 1;
       if (used > max) break;
       count++;
     }
@@ -73,7 +74,7 @@ export function fit(value: Json, max: number): Fitted {
   // As deep as there is room for; one line always fits.
   const outlines = [2, 1, 0].map((depth) => outline(value, depth));
   return {
-    value: outlines.find((candidate) => size(candidate) <= max) ?? `${typeName(value).slice(0, 200)}…`,
+    value: outlines.find((candidate) => sizeOf(candidate) <= max) ?? `${typeName(value).slice(0, 200)}…`,
     truncated: true,
     hint: "Too long. This is only its outline: ask for the parts you need with fields.",
   };

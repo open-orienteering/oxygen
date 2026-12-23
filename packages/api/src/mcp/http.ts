@@ -1,8 +1,8 @@
 /** `/api/mcp` (docs/system/mcp.md §2). */
 import type { FastifyInstance } from "fastify";
 import { appRegistry } from "./app.js";
-import { allowedOriginHostnames, localPeople, mcpState, OFF_REASONS } from "./config.js";
-import type { McpPrincipal } from "./context.js";
+import { allowedOriginHostnames, mcpState, OFF_REASONS } from "./config.js";
+import { localPrincipal } from "./context.js";
 import { mcpServerFactory } from "./server.js";
 import { createOxygenMcpHandler, originRefusal, serveMcp } from "./transport.js";
 
@@ -10,11 +10,6 @@ const PATH = "/api/mcp";
 const METHODS = ["GET", "POST", "DELETE"];
 /** Files never travel in a call, so a call is small. */
 const BODY_LIMIT = 1024 * 1024;
-
-/** The only kind of caller while MCP runs without a sign-in; the bearer check comes here (row Q6b). */
-function authenticate(): McpPrincipal {
-  return { kind: "local", people: localPeople() };
-}
 
 export function registerMcp(server: FastifyInstance): void {
   const state = mcpState();
@@ -36,7 +31,8 @@ export function registerMcp(server: FastifyInstance): void {
   const handler = createOxygenMcpHandler(
     mcpServerFactory({
       registry: appRegistry(),
-      principal: authenticate(),
+      // The only kind of caller while MCP runs without a sign-in; the bearer check comes here (row Q6b).
+      principal: localPrincipal(),
       version: process.env.OXYGEN_VERSION || "dev",
     }),
     log,

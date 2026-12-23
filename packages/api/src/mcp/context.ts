@@ -8,13 +8,27 @@
 import { authMode, devIdentity } from "../auth.js";
 import { resolveEvent } from "../db.js";
 import type { Context } from "../trpc.js";
+import { localPeople, writesOn } from "./config.js";
+
+/** What a connection may do (docs/system/mcp.md §3.1). The caller's own rights apply on top. */
+export type McpScope = "read" | "render" | "write" | "danger" | "admin" | "people";
 
 /** Who a connection is. A signed-in connection becomes a second kind (row Q6b). */
 export interface McpPrincipal {
   /** The instance asks nobody to sign in (`AUTH_MODE` `off` or `dev`). */
   kind: "local";
-  /** May use operations marked `personal`. */
-  people: boolean;
+  scopes: ReadonlySet<McpScope>;
+}
+
+/** Without a sign-in there is no box to tick: everything but people, unless `MCP_LOCAL_PEOPLE` ticks that. */
+export function localPrincipal(): McpPrincipal {
+  const scopes: McpScope[] = ["read", "render", ...(writesOn() ? (["write", "danger", "admin"] as const) : [])];
+  return { kind: "local", scopes: new Set(localPeople() ? [...scopes, "people"] : scopes) };
+}
+
+/** Whom the call log names, or null when nobody is signed in. */
+export async function callerId(_principal: McpPrincipal): Promise<string | null> {
+  return authMode() === "dev" ? ((await devIdentity()).user?.id ?? null) : null;
 }
 
 /** The named event does not exist, or not for this caller. */

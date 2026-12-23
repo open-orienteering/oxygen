@@ -12,7 +12,7 @@ let call: (name: string, args: unknown) => Promise<{ text: string; value: any; i
 beforeAll(async () => {
   const { appRegistry } = await import("../mcp/app.js");
   const { callTool } = await import("../mcp/tools.js");
-  ctx = { registry: appRegistry(), principal: { kind: "local", people: false }, version: "test" };
+  ctx = { registry: appRegistry(), principal: { kind: "local", scopes: new Set(["read", "render", "write"]) }, version: "test", client: { name: "test", version: "0" } };
   call = async (name, args) => {
     const result = await callTool(name, args, ctx);
     const [{ text }] = result!.content as { text: string }[];
@@ -53,6 +53,40 @@ describe("oxygen_read", () => {
     expect((await call("oxygen_read", flood)).text.length).toBeLessThan(2_000);
     const calls = Array.from({ length: 20 }, (_, i) => ({ op: "nope.nope", input: i, fields: [""] }));
     expect((await call("oxygen_read", { calls })).text.length).toBeLessThan(MAX_RESULT_CHARS);
+  });
+});
+
+describe("scopes", () => {
+  it.each([
+    ["oxygen_read", { calls: [{ op: "course.list" }] }, "read", "SCOPE"],
+    ["oxygen_write", { calls: [{ op: "course.create", input: { name: "x" } }] }, "write", "SCOPE"],
+    ["oxygen_render", { event: "x", sheet: 1 }, "render", "SCOPE"],
+    ["oxygen_write", { calls: [{ op: "course.delete" }] }, "none", "NOT_OFFERED"],
+  ])("%s with %j needs the scope %s", async (tool, input, scope, code) => {
+    const before = ctx;
+    ctx = { ...ctx, principal: { kind: "local", scopes: new Set([...ctx.principal.scopes].filter((s) => s !== scope)) } };
+    try {
+      const { value, isError } = await call(tool, input);
+      expect(isError).toBe(true);
+      expect((value.error ?? value.results[0].error).code).toBe(code);
+    } finally {
+      ctx = before;
+    }
+  });
+
+  it("oxygen_write runs no operation of another risk, and none about people unless allowed", async () => {
+    const before = ctx;
+    const create = ctx.registry.operations.get("course.create")!;
+    const as = (path: string, meta: Partial<Operation["meta"]>) => [path, { ...create, path, meta: { ...create.meta, ...meta } }] as const;
+    const operations = new Map([...ctx.registry.operations, as("a.destroys", { risk: "destructive" }), as("a.sends", { risk: "external" }), as("a.person", { data: "personal" })]);
+    ctx = { ...ctx, registry: { ...ctx.registry, operations } };
+    try {
+      const calls = ["a.destroys", "a.sends", "a.person"].map((op) => ({ op, input: { name: "x" } }));
+      const { value } = await call("oxygen_write", { calls });
+      expect(value.results.map((r: { error: { code: string } }) => r.error.code)).toEqual(["NOT_A_WRITE", "NOT_A_WRITE", "PERSONAL_DATA"]);
+    } finally {
+      ctx = before;
+    }
   });
 });
 

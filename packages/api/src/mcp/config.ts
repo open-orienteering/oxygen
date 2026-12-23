@@ -1,5 +1,6 @@
 /** When the MCP endpoint answers, from the environment (docs/system/mcp.md §2). */
 import { authMode } from "../auth.js";
+import { intSetting } from "../map-render-limits.js";
 import { nodeRole } from "../sync/nodeIdentity.js";
 
 export type McpState = { on: true } | { on: false; reason: "venue" | "proxy" | "disabled" };
@@ -31,6 +32,16 @@ export function allowedOriginHostnames(): string[] {
     .split(",")
     .map((host) => host.trim().toLowerCase())
     .filter(Boolean);
+}
+
+/** `MCP_WRITES=off` leaves the reads. */
+export function writesOn(): boolean {
+  return !isOff(process.env.MCP_WRITES);
+}
+
+/** How long the call log keeps a row (`MCP_LOG_DAYS`, 180). */
+export function logDays(): number {
+  return intSetting(process.env.MCP_LOG_DAYS, 180, 1);
 }
 
 /**

@@ -1,22 +1,27 @@
 /** The tools a client sees (docs/system/mcp.md §4). */
+import { randomUUID } from "node:crypto";
 import type { CallToolResult, Tool } from "@modelcontextprotocol/server";
-import { TRPCError } from "@trpc/server";
 import { z } from "zod";
 import { type RenderAsk, renderAskSchema, RenderInputError } from "../course-maps/render-limits.js";
 import { PicturesOffError, RenderBusyError, renderSheetPicture } from "../course-maps/render-picture.js";
 import { prisma } from "../db.js";
-import { buildMcpContext, UnknownEventError, type McpPrincipal } from "./context.js";
-import { lookUp, refusalFor, runOperation } from "./dispatch.js";
-import { issuesOf, toToolError, type ToolError } from "./errors.js";
+import { runBatch, BatchRefusedError, type WriteCall } from "./batch.js";
+import { buildMcpContext, callerId, type McpPrincipal } from "./context.js";
+import { isRefusal, lookUp, refusalFor, runOperation } from "./dispatch.js";
+import { errorOf, issuesOf, type ToolError } from "./errors.js";
 import { areasOf, findOperations } from "./find.js";
-import type { Operation, Registry } from "./registry.js";
+import { logCall, type McpClientInfo } from "./log.js";
+import { confirmationReasons, REASON_TEXT } from "./race-day.js";
+import type { Registry } from "./registry.js";
 import { inputJsonSchema } from "./schema.js";
-import { fit, MAX_RESULT_CHARS, page, project, shares } from "./trim.js";
+import { fit, MAX_RESULT_CHARS, page, project, shares, sizeOf } from "./trim.js";
 
 export interface ToolContext {
   registry: Registry;
   principal: McpPrincipal;
+  /** Oxygen's own version. */
   version: string;
+  client: McpClientInfo;
 }
 
 interface ToolDefinition<Input> {
@@ -25,6 +30,8 @@ interface ToolDefinition<Input> {
   description: string;
   annotations: Tool["annotations"];
   input: z.ZodType<Input>;
+  /** Writes its own rows in the call log, one per operation. */
+  logsItself?: true;
   run(input: Input, ctx: ToolContext): Promise<ToolAnswer>;
 }
 
@@ -38,8 +45,6 @@ interface ToolAnswer {
 const READ_ONLY = { readOnlyHint: true, openWorldHint: false } as const;
 
 const eventField = z.string().min(1).describe("The event's nameId, as oxygen_events lists it");
-
-const isError = (value: Operation | ToolError): value is ToolError => "code" in value;
 
 /** Runs an operation the tool itself needs; the caller's rights apply as ever. */
 async function own(ctx: ToolContext, path: string, event: string | null, input?: unknown): Promise<unknown> {
@@ -56,7 +61,7 @@ const events: ToolDefinition<{ event?: string; query?: string }> = {
   title: "Events",
   description:
     "Start here. Lists the events on this Oxygen instance and says what this connection may do. " +
-    "With `event`, also what you may do in that event and whether its courses are released.",
+    "With `event`, also what you may do in that event, whether its courses are released and whether edits need a confirmation.",
   annotations: READ_ONLY,
   input: z
     .object({
@@ -72,16 +77,19 @@ const events: ToolDefinition<{ event?: string; query?: string }> = {
     const { value: shown, truncated } = fit(list.map(({ owner: _owner, ...rest }) => rest), EVENTS_ROOM);
     const value: Record<string, unknown> = {
       instance: { name: "Oxygen", version: ctx.version },
-      connection: { mode: "read-only", personalData: ctx.principal.people },
+      connection: { may: [...ctx.principal.scopes].filter((scope) => scope !== "people"), personalData: ctx.principal.scopes.has("people") },
       total: list.length,
       events: shown,
       ...(truncated ? { truncated, hint: "Too many to list. Name a part of the event's name or date in query." } : {}),
     };
     if (event) {
+      const { event: ref } = await buildMcpContext(ctx.principal, event);
+      const why = await confirmationReasons(prisma(), ref!);
       value.event = {
         nameId: event,
         capabilities: await own(ctx, "permission.myCapabilities", event),
         courseRelease: await own(ctx, "permission.courseRelease", event),
+        confirmEdits: { needed: why.length > 0, why: why.map((reason) => REASON_TEXT[reason]) },
       };
     }
     return { value };
@@ -129,7 +137,7 @@ const describe: ToolDefinition<{ ops?: string[]; area?: string }> = {
     if (names.length === 0) return { value: { error: `There is no area "${area}"`, areas: areasOf(registry) }, failed: true };
     const described = names.map((name) => {
       const op = lookUp(registry, name);
-      if (isError(op)) return { op: name, error: op };
+      if (isRefusal(op)) return { op: name, error: op };
       const { summary, description, risk, data, looseInput, example } = op.meta;
       return {
         op: op.path,
@@ -192,28 +200,50 @@ const read: ToolDefinition<{ event?: string; calls: ReadCall[] }> = {
         .describe("What to read"),
     })
     .strict(),
+  logsItself: true,
   async run({ event, calls }, ctx) {
+    const batchId = randomUUID();
     const answers: { op: string; error?: ToolError; value?: unknown; total?: number; offset?: number }[] = [];
-    for (const call of calls) {
+    for (const [batchIndex, call] of calls.entries()) {
+      const started = Date.now();
       const op = lookUp(ctx.registry, call.op);
-      const refused = isError(op)
+      const refused = isRefusal(op)
         ? op
         : op.type !== "query" || op.meta.risk !== "read"
           ? { code: "NOT_A_READ", message: `${op.path} is not a read operation.` }
           : refusalFor(op, ctx.principal);
-      if (refused || isError(op)) {
+      const log = async (userId: string | null, error?: ToolError) =>
+        logCall(
+          {
+            tool: "oxygen_read",
+            client: ctx.client,
+            userId,
+            batchId,
+            batchIndex,
+            op: call.op,
+            event: call.event ?? event,
+            ...(isRefusal(op) ? {} : { risk: op.meta.risk, data: op.meta.data, args: call.input }),
+          },
+          { outcome: refused ? "refused" : error ? "error" : "ok", errorCode: error?.code, durationMs: Date.now() - started },
+        );
+      if (refused || isRefusal(op)) {
         answers.push({ op: call.op, error: refused ?? undefined });
+        await log(null, refused ?? undefined);
         continue;
       }
+      let userId: string | null = null;
       try {
         const trpc = await buildMcpContext(ctx.principal, call.event ?? event ?? null);
+        userId = trpc.user?.id ?? null;
         const paged = page(await runOperation(trpc, op, call.input), call.limit, call.offset);
         answers.push({ op: op.path, ...paged, value: call.fields ? project(paged.value, call.fields) : paged.value });
+        await log(userId);
       } catch (err) {
-        answers.push({ op: op.path, error: errorOf(err) });
+        const error = errorOf(err);
+        answers.push({ op: op.path, error });
+        await log(userId, error);
       }
     }
-    const sizeOf = (value: unknown) => JSON.stringify(value)?.length ?? 0;
     if (sizeOf(answers.map(({ error }) => error)) > MAX_RESULT_CHARS / 3) {
       for (const { error } of answers) if (error?.issues) error.issues = error.issues.slice(0, 2);
     }
@@ -238,6 +268,9 @@ const render: ToolDefinition<{ event: string } & RenderAsk> = {
   annotations: READ_ONLY,
   input: renderAskSchema.extend({ event: eventField }).strict(),
   async run({ event, ...ask }, ctx) {
+    if (!ctx.principal.scopes.has("render")) {
+      return { value: { error: { code: "SCOPE", message: "This connection may not see pictures of maps." } }, failed: true };
+    }
     const may = (await own(ctx, "permission.myCapabilities", event)) as string[];
     if (!may.includes("courses.view")) {
       return { value: { error: { code: "FORBIDDEN", message: "You may not see the courses of this event, or not yet." } }, failed: true };
@@ -260,8 +293,49 @@ function renderRefusal(err: unknown): ToolError | null {
   return null;
 }
 
+const write: ToolDefinition<{ event?: string; calls: WriteCall[]; validateOnly: boolean }> = {
+  name: "oxygen_write",
+  title: "Edit",
+  description:
+    "Runs one or more edit operations of risk \"write\", in order. Every input is checked first, and nothing runs when one does not fit. " +
+    "Then each edit is saved at once, and the first that fails ends the batch: what was done before it stays done. " +
+    "To use what an earlier call answered, label that call with `as` and write {\"$ref\": \"label.path\"} in place of a value: " +
+    "{\"op\": \"control.create\", \"as\": \"c1\", …}, then {\"$ref\": \"c1.id\"}. " +
+    "An edit of something that has a `version` must say, as `baseVersion`, which one it was made from.",
+  annotations: { readOnlyHint: false, destructiveHint: false, idempotentHint: false, openWorldHint: false },
+  input: z
+    .object({
+      event: eventField.optional(),
+      calls: z
+        .array(
+          z
+            .object({
+              op: z.string().max(100).describe("The operation, such as control.create"),
+              input: z.unknown().describe("Its input, as oxygen_describe shows it").optional(),
+              as: z
+                .string()
+                .regex(/^[a-z][A-Za-z0-9_]{0,31}$/)
+                .describe("A label, so that later calls can refer to this one's answer")
+                .optional(),
+              fields: z.array(z.string().min(1)).min(1).max(50).describe("Only these fields of the answer, as dot paths").optional(),
+            })
+            .strict(),
+        )
+        .min(1)
+        .max(50)
+        .describe("The edits, in the order they are to run"),
+      validateOnly: z.boolean().default(false).describe("Only check the inputs; nothing is run"),
+    })
+    .strict(),
+  logsItself: true,
+  async run({ event, calls, validateOnly }, ctx) {
+    const value = await runBatch(ctx, event ?? null, calls, validateOnly);
+    return { value, failed: value.failed > 0 };
+  },
+};
+
 /** In the order a client lists them; the order never changes between calls. */
-const TOOLS: readonly ToolDefinition<never>[] = [events, find, describe, read, render] as never;
+const TOOLS: readonly ToolDefinition<never>[] = [events, find, describe, read, render, write] as never;
 
 export const TOOL_LIST: Tool[] = TOOLS.map(({ name, title, description, annotations, input }) => ({
   name,
@@ -271,31 +345,44 @@ export const TOOL_LIST: Tool[] = TOOLS.map(({ name, title, description, annotati
   inputSchema: inputJsonSchema(input) as Tool["inputSchema"],
 }));
 
-function errorOf(err: unknown): ToolError {
-  if (err instanceof UnknownEventError) return { code: "UNKNOWN_EVENT", message: err.message };
-  // tRPC's own middleware has logged a TRPCError already.
-  if (!(err instanceof TRPCError)) console.error("[MCP ERROR]", err);
-  return toToolError(err);
-}
-
 function resultOf({ value, png, failed }: ToolAnswer): CallToolResult {
   const content: CallToolResult["content"] = [{ type: "text", text: JSON.stringify(value) }];
   if (png) content.unshift({ type: "image", mimeType: "image/png", data: Buffer.from(png).toString("base64") });
   return { content, ...(failed ? { isError: true } : {}) };
 }
 
+const codeOf = (value: unknown) => (value as { error?: { code?: string } }).error?.code ?? "FAILED";
+
+async function logTool(tool: string, args: unknown, ctx: ToolContext, started: number, error?: string): Promise<void> {
+  const userId = await callerId(ctx.principal).catch(() => null);
+  const event = (args as { event?: unknown } | null)?.event;
+  await logCall(
+    { tool, client: ctx.client, userId, batchId: randomUUID(), event: typeof event === "string" ? event : null, args },
+    { outcome: error ? "error" : "ok", errorCode: error, durationMs: Date.now() - started },
+  );
+}
+
 /** Null when there is no such tool. Never throws: the SDK would send the message to the client. */
 export async function callTool(name: string, args: unknown, ctx: ToolContext): Promise<CallToolResult | null> {
   const tool = TOOLS.find((candidate) => candidate.name === name);
   if (!tool) return null;
+  const started = Date.now();
   const parsed = tool.input.safeParse(args ?? {});
   if (!parsed.success) {
     const error = { code: "BAD_REQUEST", message: `The input of ${name} does not fit.`, issues: issuesOf(parsed.error) };
+    // Not the input: what does not fit could be anything.
+    await logTool(name, null, ctx, started, error.code);
     return resultOf({ value: { error }, failed: true });
   }
   try {
-    return resultOf(await tool.run(parsed.data, ctx));
+    const answer = await tool.run(parsed.data, ctx);
+    if (!tool.logsItself) await logTool(name, parsed.data, ctx, started, answer.failed ? codeOf(answer.value) : undefined);
+    return resultOf(answer);
   } catch (err) {
-    return resultOf({ value: { error: errorOf(err) }, failed: true });
+    const error = err instanceof BatchRefusedError ? err.error : errorOf(err);
+    // The input of an operation is logged by what the operation says of it, which only its own row knows.
+    const { event } = parsed.data as { event?: string };
+    if (!(err instanceof BatchRefusedError && err.logged)) await logTool(name, tool.logsItself ? { event } : parsed.data, ctx, started, error.code);
+    return resultOf({ value: { error }, failed: true });
   }
 }

@@ -1403,7 +1403,7 @@ the token through the same mutations: a `VersionBook`
 (`packages/web/src/lib/version-book.ts`) keeps the newest token per row
 from the list refetches and each mutation's result — `course.update`,
 `control.update`, `course.setControlLabelOffset`, `course.create` /
-`clone` return the row's token, `control.delete` the tokens of the
+`clone` / `restore` return the row's token, `control.delete` the tokens of the
 courses it advanced — so undo / redo and back-to-back writes send their
 predecessor's token; on a version
 `CONFLICT` they invalidate and show "Changed elsewhere — reloaded"
@@ -2426,6 +2426,13 @@ import after its `reference.imported` entry).
   (journaled, runners nulled); `course.clone` of a root clones a root and
   materialises its variants (`"<clone name> <key>"`, every label offset
   of the source), a variant's clone is a plain linear course.
+- `course.restore { id }` → `{ ok, version }` undoes a `course.delete` (by
+  `seq`, among the removed rows). The course keeps its row, classes and
+  objects, which a delete leaves in place; controls deleted since are pruned
+  from its structure; `syncVariants` revives the variants (same uuids), and
+  their runners, nulled by the delete, are dealt anew. Refused:
+  `NOT_FOUND` for a course that is not deleted, `CONFLICT` when a live
+  course has its name, `BAD_REQUEST` for a variant (its root brings it back).
 - `control.delete`: a root naming the control in any alternative
   (`coursesNamingInStructure` walks every alternative) loses it through
   `pruneSiteFromStructure`, is re-mirrored and re-materialised; its

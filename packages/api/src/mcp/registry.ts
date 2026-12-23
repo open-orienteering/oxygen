@@ -4,7 +4,7 @@
  */
 import type { z } from "zod";
 import { isHidden, metaProblems, type McpDescribed, type OxygenMeta, type ProcedureType } from "./meta.js";
-import { inputJsonSchema, looseLeaves, schemaHash, undescribedFields, type JsonSchema } from "./schema.js";
+import { inputJsonSchema, looseLeaves, schemaHash, undescribedFields, versionFields, type JsonSchema } from "./schema.js";
 
 /** Router names kept for old web bundles; the MCP surface has the name on the right only. */
 export const ALIAS_ROUTERS: Readonly<Record<string, string>> = { competition: "event" };
@@ -21,6 +21,10 @@ export interface Operation {
   /** The whole input may be left out. */
   inputOptional: boolean;
   inputHash: string | null;
+  /** Checks an input without running anything; null when there is none. */
+  parser: z.ZodType | null;
+  /** Where the input names the version it edits from (`baseVersion`), as dot paths. */
+  versionFields: readonly string[];
 }
 
 export interface Registry {
@@ -124,6 +128,8 @@ export function buildRegistry(router: WalkableRouter): Registry {
       input,
       inputOptional,
       inputHash: schemaHash(input, inputOptional),
+      parser: parser ?? null,
+      versionFields: input ? versionFields(input) : [],
     });
   }
   return { operations, hidden, undescribed, aliases, problems };
