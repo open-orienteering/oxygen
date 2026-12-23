@@ -262,7 +262,7 @@ The log keeps the code's hash, never the code. The preview's row has the input o
 | Course import (`course.previewImport`, `importCourses`), which takes a file | Q7 |
 | `control.setAirPlusConfig`, `upsertConfig`, `recordProgramming`, `pushBackupPunch`, `importBackupPunches` | Q10b |
 | `course.applyUploadedMap`, `useClubMap`, `setMapRotation`, `setContourInterval` | Q10d |
-| Open tabs follow outside edits to objects, sheets, page objects and graphics | Q5 |
+| Claude in the editor's list of who is there (presence is per course and per page; many operations name neither) | not planned |
 | Connections, scopes, OAuth, the MCP-only service | Q6a to Q6g (waits for the user) |
 | The list of REST routes with what serves each, and its test (needs the server builder) | Q6a |
 | Upload slots and download links | Q7 |

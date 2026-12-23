@@ -265,6 +265,21 @@ test.describe("Map mode (docs/course-editor.md §13)", () => {
     }
   });
 
+  // docs/map-patches.md §3.3 "Delivery": the change poll carries the correction, so no focus change is needed.
+  test("a correction made outside is drawn without a focus change, and taken away again", async ({ page }) => {
+    try {
+      await openEditor(page);
+      const canvas = page.getByTestId("map-vector-layer");
+      const { documentHash } = (await trpcCall<{ documentHash: string }>("course.mapMetadata", undefined, false));
+      const put = await trpcCall<Delivery>("mapPatch.applyChange", { documentHash, put: { "hide:0": { op: "hide", sourceIndex: 0 } } });
+      await expect(canvas).toHaveAttribute("data-patch-version", put.version, { timeout: 15_000 });
+      await trpcCall("mapPatch.applyChange", { documentHash, remove: ["hide:0"] });
+      await expect(canvas).not.toHaveAttribute("data-patch-version", put.version, { timeout: 15_000 });
+    } finally {
+      await clearPatch();
+    }
+  });
+
   test("nodes (N): drag a node, live and written once; undo; insert on an edge; delete it; undo both", async ({ page }) => {
     test.setTimeout(240_000);
     try {

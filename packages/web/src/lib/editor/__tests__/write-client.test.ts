@@ -284,6 +284,33 @@ describe("EditorWrites (docs/course-editor.md §3)", () => {
     expect(f.calls.at(-1)).toMatchObject({ proc: "objCreate", input: body });
   });
 
+  it("an object edit goes on the token it was made on, through this client's own writes only (§3 Tokens)", async () => {
+    const f = fakeClient();
+    const w = new EditorWrites(f.client);
+    const g = (x: number) => [{ x, y: 0 }];
+    w.versions.seed("object", 1, "10");
+    f.ok({ id: 1, version: "11" });
+    await w.updateObject({ id: 1, geometry: g(1) }, "10");
+    // Made while the list still showed 10: on this client's own 11.
+    f.ok({ id: 1, version: "12" });
+    await w.updateObject({ id: 1, geometry: g(2) }, "10");
+    expect(f.calls.at(-1)).toMatchObject({ proc: "objUpdate", input: { baseVersion: "11" } });
+    // Somebody else's 20 is in the list, the edit was made on 12: sent on 12, for the server to refuse.
+    w.versions.seed("object", 1, "20");
+    f.ok({ id: 1, version: "21" });
+    await w.updateObject({ id: 1, geometry: g(3) }, "12");
+    expect(f.calls.at(-1)).toMatchObject({ input: { baseVersion: "12" } });
+    // In an undo the entry's own token counts, not the edit's.
+    f.ok({ id: 1, version: "22" });
+    await w.guarded([{ kind: "object", id: 1, version: "21" }], () => w.updateObject({ id: 1, geometry: g(0) }, "10"));
+    expect(f.calls.at(-1)).toMatchObject({ input: { baseVersion: "21" } });
+    // Several at once: each on its own.
+    w.versions.seed("object", 2, "50");
+    f.ok({ id: 2, version: "51" });
+    await w.updateObjects([{ input: { id: 2, geometry: g(1) }, undo: { id: 2, geometry: g(0) }, since: "40" }]);
+    expect(f.calls.at(-1)).toMatchObject({ input: { id: 2, baseVersion: "40" } });
+  });
+
   it("check-off sends no token and seeds the control's from the result (§9)", async () => {
     const f = fakeClient();
     const w = new EditorWrites(f.client);

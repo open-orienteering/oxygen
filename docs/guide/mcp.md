@@ -22,7 +22,7 @@ The address answers "MCP is off" with the reason when it is not available: behin
 
 ## How edits work
 
-- **An edit is saved at once**, as if you had made it in Oxygen, under your name. An open Oxygen page shows it when it next refreshes, and you can change it back there; Undo in the course editor covers only what you did in that editor.
+- **An edit is saved at once**, as if you had made it in Oxygen, under your name. An open Oxygen page shows it within a few seconds; what you are dragging or typing there is left alone. If you were changing the same thing, Oxygen keeps the edit that was saved first and says so. You can change an edit back there; Undo in the course editor covers only what you did in that editor.
 - **Nobody's work is overwritten unseen.** Claude has to say which version of a course or control it changes. If somebody changed it in the meantime, the edit is refused and Claude has to read it again. Changing several courses at once, and settings of the whole event, have no such check.
 - **Several edits go in one step.** They run in order. If one fails the rest are not run, and Claude is told which are done.
 - **Deleting asks first.** Before Claude deletes a course or a control, Oxygen shows what goes with it (which classes, which courses) and gives a code that holds for five minutes. Claude tells you, and deletes only with the code. On the event's date every edit goes this way, though there Oxygen only checks the edits and Claude tells you what they are. While the event is checked out to a venue box, Claude cannot change its courses and controls, just as the app cannot.

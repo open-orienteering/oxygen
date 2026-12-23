@@ -177,7 +177,7 @@ Claude can do what the web app can, through an MCP server inside the API process
 | Q4a | Direct edits. `oxygen_write`, `baseVersion` rule, references in batches, `mcp_calls`, `course.restore`; course and control mutations | in review |
 | Q4b | Confirmed edits. `oxygen_danger`, preview and code, race day; deleting a course or a control | in review |
 | Q4c | Sheets and objects. The mutations of courseMap, courseObject, pageObject, graphics and layout | in review |
-| Q5 | Live refresh. Watermarks, invalidation, the editor's outside-change handling for objects, sheets, page objects | ready |
+| Q5 | Live refresh. Watermarks, invalidation, the editor's outside-change handling for objects, sheets, page objects | in review |
 | Q6a | Server profiles and the exposure test. `buildServer(profile)` out of `main()` | blocked: user (prod access waits for the user's word) |
 | Q6b | Connections and scopes. Tables `mcp_grants`, `mcp_tokens`, `mcp_auth_codes` | blocked: user (prod access waits for the user's word) |
 | Q6c | Authorization server endpoints. Server metadata | blocked: user (prod access waits for the user's word) |

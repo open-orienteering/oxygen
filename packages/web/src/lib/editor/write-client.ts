@@ -758,11 +758,17 @@ export class EditorWrites {
     return made;
   }
 
-  /** `courseObject.update` with the object's token; a conflict is always a refresh (§8.4: no base to diff). */
-  updateObject(input: ObjectUpdateInput): Promise<course.CourseObject> {
+  /**
+   * `courseObject.update` with the object's token; a conflict is always a refresh (§8.4: no base to diff). `since`:
+   * the token of the object the edit was made on; the write goes on the end of this client's own chain from it, so
+   * a drag or a field built on a row somebody changed since is refused, also when the list has their row already.
+   */
+  updateObject(input: ObjectUpdateInput, since?: string): Promise<course.CourseObject> {
     const fields = Object.keys(input).filter((k) => k !== "id");
     return this.serialRow("object", input.id, async () => {
-      const { value: res, base } = await this.withToken("object", input.id, { fields }, (baseVersion) => this.objects().update.mutate({ ...input, baseVersion }));
+      const guardedRow = this.guard?.has(rowKey("object", input.id)) === true;
+      const from = !guardedRow && since !== undefined ? this.chainEnd("object", input.id, since) : undefined;
+      const { value: res, base } = await this.withToken("object", input.id, { fields }, (baseVersion) => this.objects().update.mutate({ ...input, baseVersion }), from);
       this.noteOwn("object", res.id, base, res.version);
       return res;
     });
@@ -772,12 +778,12 @@ export class EditorWrites {
    * Several updates as one gesture (J16: a group move), in order. A failure writes the `undo` of the ones already
    * updated back (best effort) and rethrows, so the batch is all or nothing for its undo entry.
    */
-  async updateObjects(changes: readonly { input: ObjectUpdateInput; undo: ObjectUpdateInput }[]): Promise<course.CourseObject[]> {
+  async updateObjects(changes: readonly { input: ObjectUpdateInput; undo: ObjectUpdateInput; since?: string }[]): Promise<course.CourseObject[]> {
     const done: ObjectUpdateInput[] = [];
     const out: course.CourseObject[] = [];
     try {
       for (const c of changes) {
-        out.push(await this.updateObject(c.input));
+        out.push(await this.updateObject(c.input, c.since));
         done.push(c.undo);
       }
     } catch (e) {

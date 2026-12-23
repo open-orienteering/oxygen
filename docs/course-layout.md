@@ -572,7 +572,13 @@ waits for the first and sends its token, instead of the token both read
 before. Each gesture is sent on the end of this client's own chain from
 the token its snapshot was built on, so a gesture built on one that was
 refused is refused too rather than sent on the newer token the refusal
-brought (which would overwrite the other setter's change).
+brought (which would overwrite the other setter's change). A drag's
+snapshot is the page as it was when the pointer went down: a change of the
+map, or of the shared object being dragged, that arrives before the
+release refuses the drag (Q5; `course-editor.md` §11). Between gestures
+the open page, its shared objects and the Maps list follow others' changes
+within one poll (`course-layer.md` §7), and a shown map deleted elsewhere
+is left as one deleted here.
 `recalculateSheet`, `addLayout` and `useEventSizes` queue with them. An undo or redo of a
 sheet follows D6 (`course-editor.md` §3 "Undo after another editor's
 change"): it goes through only while the sheet is as this client left
@@ -4118,11 +4124,11 @@ editor's modes, the competition pages' map, the card readout and the
 kiosk (`MapPanel` reads `course.getOverprint` and passes it to
 `courseLayerRequest`; at the default the request's `appearance` is `{}`
 as before). The browser that saves the setting redraws at once.
-Another device reads the value again when its panel is mounted, its
+Another open tab follows within one poll (`course-layer.md` §7). A kiosk
+does not poll: it reads the value again when its panel is mounted, its
 window gets the focus or its network comes back, once its answer is a
-minute old (`staleTime`); a page left open and untouched, a kiosk's
-say, keeps the sizes it has until then, while print always uses the
-server's. Layout mode draws the `appearance` of the
+minute old (`staleTime`), and keeps the sizes it has until then, while
+print always uses the server's. Layout mode draws the `appearance` of the
 server's answer for the shown map, which is the rule above: a map with
 sizes of its own shows them. `editor-layout-state` carries the three as
 `data-overprint`.
