@@ -189,7 +189,7 @@ Claude can do what the web app can, through an MCP server inside the API process
 | Q8a | Restore points: tables, make, list, preview, restore | in review |
 | Q8b | Automatic restore points before an MCP client's edits | in review |
 | Q8c | Restore points on the Event page, and the line in other tabs | in review |
-| Q9 | Gaps. `course.clone` with sheets and objects | blocked: Q4b |
+| Q9 | Gaps. `course.clone` with sheets and objects | in review |
 | Q10a-e | Backfill, one row each: people (runner, class, club, draw, lists) | blocked: Q4b |
 | Q11 | Venue box. MCP on `NODE_ROLE=venue` in `off` or `dev` mode, cloud-owned refusal | deferred |
 | Q12 | Personal access tokens (optional). A token made in Settings for a client that cannot do OAuth | not planned: no such client is known; build it when one appears |

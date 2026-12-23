@@ -146,6 +146,26 @@ describe("a batch", () => {
   });
 });
 
+it("a course with its map and a background that fills it, copied with both, in one batch", async () => {
+  const { value } = await write(await connect(), [
+    control(84),
+    { op: "course.create", as: "blue", input: { name: "Blue whole", controlIds: [{ $ref: "c84.id" }] } },
+    { op: "courseMap.create", as: "map", input: { courseId: { $ref: "blue.id" } } },
+    {
+      op: "courseObject.create", as: "bg",
+      input: { kind: "image", geometry: [{ x: 0, y: 0 }, { x: 1, y: 1 }], props: { graphicId: 1 }, scope: { courses: [{ $ref: "blue.id" }], classes: [] } },
+    },
+    { op: "courseObject.fitToFrame", input: { id: { $ref: "bg.id" }, baseVersion: { $ref: "bg.version" }, map: { $ref: "map.seq" } } },
+    { op: "course.clone", input: { id: { $ref: "blue.id" }, name: "Red whole", maps: true, objects: true } },
+  ]);
+  expect(value.results.map((r: { status: string }) => r.status)).toEqual(Array(6).fill("applied"));
+  const copy = value.results[5].result;
+  expect(copy).toMatchObject({ maps: [{ seq: expect.any(Number) }], objects: [value.results[3].result.id] });
+  const [object] = (await makeCaller(ctx.event).courseObject.list()).filter((o) => o.id === copy.objects[0]);
+  expect(object.scope).toEqual({ courses: [value.results[1].result.id, copy.id], classes: [] });
+  expect(Math.abs(object.geometry[1].x - object.geometry[0].x)).toBeGreaterThan(50);
+});
+
 it("an edit from an old version is refused, with the version it has now", async () => {
   const api = makeCaller(ctx.event);
   const { id, version } = await api.course.create({ name: "Contested" });

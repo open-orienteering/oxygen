@@ -159,7 +159,7 @@ Every word of the query is looked for in the operation's name (5 points), its su
 
 ### 4.3 What is described
 
-The reads of `event`, `course`, `control`, `courseMap`, `courseObject`, `pageObject` and `graphics`, with `clubTemplate.list`, `layout.classOverrides`, `permission.myCapabilities` and `permission.courseRelease`. The edits: create, clone, change and restore a course, its variations, number positions and overprint settings; create, change, check and restore a control; make, lay out, copy, order and delete printed maps; make, change and delete map objects and page objects, and share them between maps; make setter maps and move controls between them; load a club template; add an image, and copy one to the club. List, make and compare restore points ([restore-points.md](restore-points.md)). With a confirmation: import a course file, go back to a restore point, delete a course, a control or an image, and save a club template. The event's map settings and station programming are not described yet (Pending). The snapshot (section 1.7) is the full list.
+The reads of `event`, `course`, `control`, `courseMap`, `courseObject`, `pageObject` and `graphics`, with `clubTemplate.list`, `layout.classOverrides`, `permission.myCapabilities` and `permission.courseRelease`. The edits: create, clone (with its printed maps and objects, if asked), change and restore a course, its variations, number positions and overprint settings; create, change, check and restore a control; make, lay out, copy, order and delete printed maps; make, change and delete map objects and page objects, fit an image to a map's frame, and share them between maps; make setter maps and move controls between them; load a club template; add an image, and copy one to the club. List, make and compare restore points ([restore-points.md](restore-points.md)). With a confirmation: import a course file, go back to a restore point, delete a course, a control or an image, and save a club template. The event's map settings and station programming are not described yet (Pending). The snapshot (section 1.7) is the full list.
 
 ### 4.4 Errors
 
@@ -311,6 +311,5 @@ Before the first edit of a session, a large batch or a destructive operation, a 
 | The list of REST routes with what serves each, and its test (needs the server builder) | Q6a |
 | Addresses on the MCP-only service: bound to a connection, for pictures only, fetched a few times | Q6a, Q6b |
 | Sending a map file, for `course.applyUploadedMap` | Q10d |
-| Cloning a course with its sheets, fitting an image to the frame | Q9 |
 | Descriptions for the remaining routers | Q10a to Q10e |
 | A venue box as an MCP server | Q11 (deferred) |

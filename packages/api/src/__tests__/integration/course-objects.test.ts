@@ -249,6 +249,63 @@ describe("attached to a control (J10, course-layer.md §8.1 \"Attachment\", §8.
   });
 });
 
+describe("fitToFrame (course-editor.md §7 \"Fit to the map frame\", without the editor)", () => {
+  const BOX = [{ x: 0, y: 0 }, { x: 10, y: 5 }];
+  const near = (a: readonly { x: number; y: number }[], b: readonly { x: number; y: number }[]) =>
+    a.forEach((p, i) => { expect(p.x).toBeCloseTo(b[i].x, 6); expect(p.y).toBeCloseTo(b[i].y, 6); });
+  const image = (scope: course.CourseObject["scope"], more: object = {}) =>
+    caller.courseObject.create({ kind: "image", geometry: BOX, props: { graphicId: 1, opacity: 0.5, rotationDeg: 20 }, scope, ...more } as never);
+  const window = async (seq: number) => (await caller.courseMap.resolveSheet({ seq })).window;
+  let map: number;
+  let other: number;
+
+  beforeAll(async () => {
+    await caller.control.create({ codes: "151", xpos: 30, ypos: 40 });
+    await caller.course.update({ id: courseA, name: "A", controlIds: [151] });
+    map = (await caller.courseMap.create({ courseId: courseA, windowCenter: { x: 33, y: 44 } })).seq;
+    other = (await caller.courseMap.create({ courseId: courseB, windowCenter: { x: 0, y: 0 } })).seq;
+  });
+
+  afterAll(async () => {
+    await ctx.db.courseMap.deleteMany({ where: { eventId: ctx.eventId } });
+    await ctx.db.mapTemplate.deleteMany({ where: { eventId: ctx.eventId } });
+  });
+
+  it("fills the frame that the editor and print use, keeps the look, and writes nothing the second time", async () => {
+    const o = await image({ courses: [courseA], classes: [] });
+    const fitted = await caller.courseObject.fitToFrame({ id: o.id, map, baseVersion: o.version });
+    const w = await window(map);
+    near(fitted.geometry, [{ x: w.minX, y: w.minY }, { x: w.minX + w.width, y: w.minY + w.height }]);
+    expect(fitted.props).toEqual({ graphicId: 1, opacity: 0.5 });
+    expect(BigInt(fitted.version)).toBeGreaterThan(BigInt(o.version));
+    expect((await caller.courseObject.list()).find((x) => x.id === o.id)).toEqual(fitted);
+    expect(await caller.courseObject.fitToFrame({ id: o.id, map })).toEqual(fitted);
+  });
+
+  it("an attached image is fitted where it is drawn, and goes on following its control", async () => {
+    const o = await image({ all: true }, { attach: { controlId: 151, at: { x: 10, y: 10 } } });
+    const fitted = await caller.courseObject.fitToFrame({ id: o.id, map });
+    const w = await window(map);
+    near(fitted.geometry, [{ x: w.minX, y: w.minY }, { x: w.minX + w.width, y: w.minY + w.height }]);
+    expect(fitted.attach).toEqual({ controlId: 151, at: { x: 30, y: 40 } });
+    expect(await caller.courseObject.fitToFrame({ id: o.id, map })).toEqual(fitted);
+  });
+
+  it("refuses what is no image, a map that does not show it, an old version, and what is not there", async () => {
+    const o = await image({ courses: [courseA], classes: [] });
+    const area = await caller.courseObject.create({ kind: "whiteout", geometry: SQUARE, props: {}, scope: { all: true } });
+    await expect(caller.courseObject.fitToFrame({ id: area.id, map })).rejects.toMatchObject({ code: "BAD_REQUEST", message: expect.stringContaining("Only an image") });
+    await expect(caller.courseObject.fitToFrame({ id: o.id, map: other })).rejects.toMatchObject({ code: "BAD_REQUEST", message: expect.stringContaining("does not show") });
+    await expect(caller.courseObject.fitToFrame({ id: o.id, map: 99999 })).rejects.toMatchObject({ code: "NOT_FOUND" });
+    await expect(caller.courseObject.fitToFrame({ id: 99999, map })).rejects.toMatchObject({ code: "NOT_FOUND" });
+    const now = await caller.courseObject.update({ id: o.id, props: { graphicId: 1 } });
+    expect((await conflictOf(caller.courseObject.fitToFrame({ id: o.id, map, baseVersion: o.version }))).version).toBe(now.version);
+    await ctx.db.courseMap.updateMany({ where: { eventId: ctx.eventId, seq: other }, data: { templateId: null } });
+    await expect(caller.courseObject.fitToFrame({ id: o.id, map: other })).rejects.toMatchObject({ code: "PRECONDITION_FAILED" });
+    expect((await caller.courseObject.list()).find((x) => x.id === o.id)).toEqual(now);
+  });
+});
+
 describe("J18 hides and J19 outlines (course-layer.md §8.1, map-rendering.md §4.11)", () => {
   it("the hide flags round-trip on an attached image", async () => {
     await caller.control.create({ codes: "141", xpos: 30, ypos: 30 });

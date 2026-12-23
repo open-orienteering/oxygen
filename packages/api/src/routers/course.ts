@@ -26,7 +26,9 @@ import {
   mapGeo,
   normaliseEventOverprint,
 } from "@oxygen/shared";
+import { copyCourseMaps, shareCourseObjects, sharePageObjects } from "../course-maps/copy-to-course.js";
 import { readEventOverprint } from "../course-maps/overprint.js";
+import { nodeRole } from "../sync/nodeIdentity.js";
 import { DEFAULT_PRINT_QUALITY, PRINT_QUALITIES, parsePrintQuality, type PrintQuality } from "@oxygen/shared/print";
 
 const orderModeSchema = z.enum(
@@ -859,7 +861,8 @@ export const courseRouter = router({
     .meta({
       mcp: {
         summary: "Copies a course under a new name, with its controls and its variations",
-        description: "The copy has no class, no printed maps, no course objects and no extra rows in its control description.",
+        description:
+          "The copy has no class and no extra rows in its control description. With `maps` it gets copies of the course's printed maps, and with `objects` what is drawn on the course's map; without them it has neither.",
         risk: "write",
       },
     })
@@ -867,9 +870,15 @@ export const courseRouter = router({
       z.object({
         id: z.number().int().describe("The number of the course to copy"),
         name: z.string().trim().min(1).describe("The copy's name; no other course may have it"),
+        maps: z.boolean().default(false).describe("Copy the course's printed maps too. Objects on the page that several maps share are then on the copies as well"),
+        objects: z.boolean().default(false).describe("Put the objects on the terrain that name this course (lines, areas, texts, images, filters) on the copy as well. They stay one object: a later change shows on both"),
       }),
     )
     .mutation(async ({ ctx, input }) => {
+      // The box's maps and objects are the cloud's (shared/cloud-ownership.ts); the course itself is written here.
+      if ((input.maps || input.objects) && nodeRole() === "venue") {
+        throw new TRPCError({ code: "PRECONDITION_FAILED", message: "On a venue computer a course is copied without its maps and objects" });
+      }
       const source = await getCourseBySeq(ctx.db, ctx.event.id, input.id);
       const conflict = await ctx.db.course.findFirst({
         where: {
@@ -940,10 +949,25 @@ export const courseRouter = router({
           : null;
         const version = await emitCourseUpserted(tx, ctx.event.id, created.id);
         if (variants) await emitVariantSync(tx, ctx.event.id, variants);
-        return { ...created, version };
+        // A variant prints its root's maps, and scopes name the root.
+        const printed = source.parentCourseId
+          ? await tx.course.findUniqueOrThrow({ where: { id: source.parentCourseId }, select: { id: true, name: true } })
+          : source;
+        const maps = input.maps ? await copyCourseMaps(tx, ctx.event.id, printed, { id: created.id, name: input.name }) : [];
+        const pageObjects = input.maps ? await sharePageObjects(tx, ctx.event.id, printed.id, created.id) : [];
+        const objects = input.objects ? await shareCourseObjects(tx, ctx.event.id, printed.id, created.id) : [];
+        return { ...created, version, maps, pageObjects, objects };
       });
 
-      return { id: cloned.seq, name: input.name, version: cloned.version.toString() };
+      return {
+        id: cloned.seq,
+        name: input.name,
+        version: cloned.version.toString(),
+        /** The copies of the printed maps, and the shared objects that are on them now. */
+        maps: cloned.maps,
+        pageObjects: cloned.pageObjects,
+        objects: cloned.objects,
+      };
     }),
 
   update: coursesEditRaceProcedure

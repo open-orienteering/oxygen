@@ -1602,8 +1602,8 @@ any other, with `source = 'layout'` that the wire does not carry.
   never an old class row) and its rotation
   to minus the window's (the meridian tilt), so a whole-sheet overlay
   covers the frame exactly and stands upright on the page however far the
-  map is turned (`lib/editor/frame-fit.ts`, the inverse use of
-  `mapToPage`, `course-layout.md` §1 "Space"). The box takes the frame's
+  map is turned (`course.fitPatch`, `packages/shared/src/course/frame-fit.ts`,
+  the inverse use of `mapToPage`, `course-layout.md` §1 "Space"). The box takes the frame's
   ratio (the aspect lock is not consulted); the rotation is stored
   unrounded; crop, flips, opacity, blend, knockout and the hide flags stay.
   One update (geometry and props) and one undo entry, through the style
@@ -1612,7 +1612,13 @@ any other, with `source = 'layout'` that the wire does not carry.
   write). An image drawn in several courses has one box: it fits one
   sheet's frame only. Without a sheet for the view the button is disabled
   and its hint (`fitFrameNoSheet`) says to add one in Layout mode. A
-  sheet picker for a course with several sheets is pending. A
+  sheet picker for a course with several sheets is pending. The server
+  does the same for a map that is named (`courseObject.fitToFrame`, slice
+  Q, Q9: for Claude; the editor writes through `update` for its undo): the
+  window is `resolveSheet`'s, an attached image is fitted where it is
+  drawn with `at` set to its control's place now, and it is refused for
+  another kind, for a map that does not show the image (`BAD_REQUEST`)
+  and for one without a template (`PRECONDITION_FAILED`). A
   size or crop edit writes geometry and props in one update. A **crop
   edit keeps the visible pixels' scale and place**: the box shrinks or
   grows by the crop and its centre moves with the crop's centre, through
@@ -3873,7 +3879,7 @@ whose poll ran meanwhile simply does not conflict (decision log, D10).
 | unit | `lib/editor/__tests__/clipboard.test.ts`, `lib/editor/__tests__/write-client.test.ts` (`createObjects`) | §7 "Duplicate, copy, cut, paste" |
 | unit / E2E | `lib/editor/__tests__/style-fields.test.ts`, `clipboard.test.ts`; `e2e/course-editor-tools.spec.ts` (the J7 test) | J15 "Cut out graphics below": on writes `knockout: true`, off removes the key; duplicate, copy, both pastes and storage keep it; in the browser the checkbox writes and clears `props.knockout` |
 | unit / E2E | `style-fields.test.ts` (J22's `stylePatch`; J21's checkbox is E2E only); `e2e/course-editor-tools.spec.ts` "J21: a filter region keeps clear of cut-outs", "J22: a white-out keeps clear of cut-outs" | J21: the filter region's checkbox writes and removes `exceptCutouts`; the path under a transparent knockout hatch shows inside it and is cut beside it; moved, the hole follows. J22: the white-out's checkbox writes and removes the key; the map shows through the hatch's hole |
-| unit / E2E | `lib/editor/__tests__/frame-fit.test.ts`; `e2e/course-editor-tools.spec.ts` "J23: fit an image to the map frame" | J23: the box is the window and the turned box the frame through `pageToMap` (untilted, −6.37°, +12°; a turn under 0.05° is none); crop, flips and the rest kept, a 0 rotation's key removed; fitted already writes nothing; `defaultSheetFor` (view All, a course, never an old class row, none). In the browser (view All, the test map untilted, so the tilted case is unit-only): one write, the frame's ratio (when the test made the sheet), a second click writes nothing, Ctrl+Z restores the box; the box's position is held by the unit test only |
+| unit / integration / E2E | `packages/shared/src/course/__tests__/frame-fit.test.ts`, `lib/editor/__tests__/frame-fit.test.ts` (the default sheet); `course-objects.test.ts` "fitToFrame"; `e2e/course-editor-tools.spec.ts` "J23: fit an image to the map frame" | J23: the box is the window and the turned box the frame through `pageToMap` (untilted, −6.37°, +12°; a turn under 0.05° is none); crop, flips and the rest kept, a 0 rotation's key removed; fitted already writes nothing; `defaultSheetFor` (view All, a course, never an old class row, none). In the browser (view All, the test map untilted, so the tilted case is unit-only): one write, the frame's ratio (when the test made the sheet), a second click writes nothing, Ctrl+Z restores the box; the box's position is held by the unit test only |
 | unit | `lib/editor/__tests__/state.test.ts` (J16), `pages/editor/__tests__/bindings.test.ts` "object multi-selection (J16…)", `lib/editor/__tests__/write-client.test.ts` (`updateObjects`, `deleteObjects`), `lib/editor/__tests__/style-fields.test.ts` (`propsDiff`, J18) | §7 "Multi-selection" (J18) |
 | unit | `lib/editor/__tests__/multi-scope.test.ts` | §7 "Multi-selection", scope |
 | E2E | `e2e/course-editor-tools.spec.ts` "J16: object multi-selection" (`chromium`; scope boxes included) | §7 "Multi-selection" |

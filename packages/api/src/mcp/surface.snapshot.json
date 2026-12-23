@@ -109,7 +109,7 @@
       "type": "mutation",
       "risk": "write",
       "summary": "Copies a course under a new name, with its controls and its variations",
-      "input": "4ffc4d8c6ecc2916"
+      "input": "c050235c3c7e7b95"
     },
     "course.controlCompletionStatus": {
       "type": "query",
@@ -336,6 +336,12 @@
       "risk": "write",
       "summary": "Deletes an object from the map, on every map that shows it",
       "input": "9320bf220ef04ad4"
+    },
+    "courseObject.fitToFrame": {
+      "type": "mutation",
+      "risk": "write",
+      "summary": "Makes an image on the map fill the map frame of one printed map exactly",
+      "input": "6908754daf743f8f"
     },
     "courseObject.list": {
       "type": "query",

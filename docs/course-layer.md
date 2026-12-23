@@ -1595,6 +1595,14 @@ pool): every wire object carries `inCourses`, the public ids of the
 courses its scope resolves to by the same rule (`null` for `all`), and
 `courseObjectsForView` keeps those with a highlighted course among them.
 
+`course.clone { objects: true }` (slice Q, Q9; off unless asked for, and
+never in the editor) puts the new course beside the source in every
+scope that names the source (its root, for a variant), each with a new
+token; they stay one object, so a later change shows on both. An object
+that is on the course only through a class is left alone: the copy has no
+class. The answer's `objects` has their ids. The course's printed maps are
+copied by `maps: true` (`course-layout.md` §6).
+
 On the wire the scope names courses and classes by public id (`seq`);
 the row holds UUIDs. A write naming an unknown course or class is
 `BAD_REQUEST` naming it; a course or class removed later simply matches
@@ -1665,6 +1673,7 @@ control's public id, its first code or else its `seq`, absent when free):
 | `list` | `courses.view` or the event's kiosk key | the event's objects ordered `z`, `seq` |
 | `create { kind, geometry, props, scope, z?, attach? }` | `courses.edit` | returns the object with its token |
 | `update { id, baseVersion?, geometry?, props?, scope?, z?, attach? }` | `courses.edit` | the kind is fixed; an absent field keeps the stored one, a sent one (`null` included) is validated with the rest; `attach: null` frees the object |
+| `fitToFrame { id, baseVersion?, map }` | `courses.edit` | an image's box and rotation that fill that printed map's frame (`course-editor.md` §7 "Fit to the map frame"); one that fills it is not written |
 | `delete { id, baseVersion? }` | `courses.edit` | |
 | `reorder { ids }` | `courses.edit` | `z` = the position in `ids`; takes and advances no token |
 
@@ -2455,7 +2464,9 @@ import after its `reference.imported` entry).
   given an offset; `course.delete` of a root soft-deletes its variants
   (journaled, runners nulled); `course.clone` of a root clones a root and
   materialises its variants (`"<clone name> <key>"`, every label offset
-  of the source), a variant's clone is a plain linear course.
+  of the source), a variant's clone is a plain linear course. With `maps`
+  and `objects` it brings the printed maps and the scopes along
+  (`course-layout.md` §6, §8.2 above).
 - `course.restore { id }` → `{ ok, version }` undoes a `course.delete` (by
   `seq`, among the removed rows). The course keeps its row, classes and
   objects, which a delete leaves in place. Controls deleted since are out

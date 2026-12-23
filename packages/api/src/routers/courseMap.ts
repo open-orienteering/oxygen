@@ -29,7 +29,6 @@ import {
   layoutCourseEnds,
   resolveMapLayout,
   resolveSheet,
-  type MapRowContext,
   setterControlIds,
   sharedObjectsOfMapRow,
   sharedWindowCentre,
@@ -44,9 +43,9 @@ import { anchorFor, layoutOnPage, newMapPageFor, setterUnassigned } from "../cou
 import { frozenRow } from "../course-maps/frozen-row.js";
 import { labelOffsetsToStored, labelOffsetsToWire } from "../course-maps/label-offsets.js";
 import { carriesShowNames, readRowLayoutOrWhy, writeFlatLayout } from "../course-maps/flatten.js";
-import { readEventOverprint } from "../course-maps/overprint.js";
+import { SHEET_COURSE_INCLUDE, SHEET_INCLUDE, loadMapRowContext } from "../course-maps/sheet-window.js";
 import { displayCode, publicControlId } from "../control-id.js";
-import { classesByCourse, loadScopeIds, nextObjectVersion, readCourseObjects, traceOutlines, withOutlines } from "../course-objects.js";
+import { nextObjectVersion, traceOutlines } from "../course-objects.js";
 import { inOneSnapshot, loadPageObjects, loadPageScopeIds, pageObjectToWire } from "../page-objects.js";
 import { whyUnreadable } from "../unreadable.js";
 import { baseVersionSchema, versionConflict } from "../version-conflict.js";
@@ -545,42 +544,17 @@ export const courseMapRouter = router({
       await traceOutlines(request.db, request.event.id);
       return inOneSnapshot(request.db, async (db): Promise<EditorSheet> => {
         const ctx = { db, event: request.event };
-        const courseInclude = {
-          classes: { select: { name: true } },
-          courseControls: { orderBy: { position: "asc" as const }, include: { control: true } },
-        };
-        // One after another: a transaction has one connection.
-        const mapInfo = await getBaseMapInfoOrNull(ctx.db, ctx.event.id);
-        const eventRow = await ctx.db.event.findUnique({ where: { id: ctx.event.id }, select: { name: true, date: true, autoOverprintCuts: true, overprint: true } });
-        const allControls = await ctx.db.control.findMany({
-          where: { eventId: ctx.event.id, removed: false },
-          select: { id: true, seq: true, codes: true, name: true, status: true, kind: true, xpos: true, ypos: true, description: true },
-        });
-        const courseObjects = await withOutlines(ctx.db, ctx.event.id, await readCourseObjects(ctx.db, ctx.event.id), { trace: false });
-        const byCourse = await classesByCourse(ctx.db, ctx.event.id);
-        const pageObjects = await loadPageObjects(ctx.db, ctx.event.id);
-        const event = { name: eventRow?.name ?? "", date: eventRow?.date ?? new Date(0) };
-        const rowCtx: MapRowContext = {
-          event,
-          allControls,
-          mapInfo: { scale: mapInfo?.scale ?? null, meridianTiltDeg: mapInfo?.meridianTiltDeg ?? null },
-          courseObjects,
-          classesByCourse: byCourse,
-          autoCuts: eventRow?.autoOverprintCuts ?? true,
-          // K13 (course-layout.md §10): what the editor draws is what prints.
-          overprint: readEventOverprint(eventRow?.overprint, ctx.event.id),
-          pageObjects,
-        };
-        const sheetInclude = { template: true, class: { select: { seq: true } }, course: { include: courseInclude } } as const;
+        const rowCtx = await loadMapRowContext(ctx.db, ctx.event.id);
+        const { allControls } = rowCtx;
 
-        const row = await ctx.db.courseMap.findUnique({ where: { eventId_seq: { eventId: ctx.event.id, seq: input.seq } }, include: sheetInclude });
+        const row = await ctx.db.courseMap.findUnique({ where: { eventId_seq: { eventId: ctx.event.id, seq: input.seq } }, include: SHEET_INCLUDE });
         if (!row) notFound();
         if (!row.template) throw new TRPCError({ code: "PRECONDITION_FAILED", message: "No map template is assigned" });
         // A root's sheet as one variant prints it (course-print.md §4.6, F8). A key the sheet's course has no live
         // variant of (any other sheet, or one the editor's structure has before the write lands) reads the sheet as is.
         const child =
           input.variantKey && row.kind === "course" && row.course
-            ? await ctx.db.course.findFirst({ where: { parentCourseId: row.course.id, variantKey: input.variantKey, removed: false }, include: courseInclude })
+            ? await ctx.db.course.findFirst({ where: { parentCourseId: row.course.id, variantKey: input.variantKey, removed: false }, include: SHEET_COURSE_INCLUDE })
             : null;
         const variantKey = child ? input.variantKey! : null;
         const sheetRow = child ? rowForVariant(row, child) : row;
@@ -626,7 +600,7 @@ export const courseMapRouter = router({
           variantKey,
           sharedObjects: scopeIds ? shared.map((o) => pageObjectToWire(o, scopeIds)) : [],
           windows,
-          mapScale: mapInfo?.scale ?? null,
+          mapScale: rowCtx.mapInfo.scale,
         });
       });
     }),

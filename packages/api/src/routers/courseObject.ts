@@ -13,6 +13,7 @@ import { TRPCError } from "@trpc/server";
 import { z } from "zod";
 import { course } from "@oxygen/shared";
 import { Prisma } from "../generated/prisma/client.js";
+import { mapWindowOf } from "../course-maps/sheet-window.js";
 import { coursesEditProcedure, kioskOrCoursesViewProcedure, router } from "../trpc.js";
 import { baseVersionSchema, lockCourseObjectVersion, versionConflict } from "../version-conflict.js";
 import {
@@ -158,6 +159,54 @@ export const courseObjectRouter = router({
             ...(input.scope ? { scope: json(storedScope(input.scope, w.ids)) } : {}),
             ...(input.z !== undefined ? { z: input.z } : {}),
             ...(attach !== undefined ? { attach } : {}),
+            version: nextObjectVersion(),
+          },
+        });
+        return toWire(storedObjectOf(row)!, w);
+      });
+    }),
+
+  /**
+   * J23 without the editor (docs/course-editor.md §7 "Fit to the map frame"): the image's box and turn that fill a
+   * printed map's frame, by the same rule (`course.fitPatch`). One that fills it already is not written.
+   */
+  fitToFrame: coursesEditProcedure
+    .meta({
+      mcp: {
+        summary: "Makes an image on the map fill the map frame of one printed map exactly",
+        description:
+          "For a background or a picture over the whole map. It is stretched to the frame's shape and stands upright on the page. When that map's scale, frame or place changes, fit it again.",
+        risk: "write",
+      },
+    })
+    .input(
+      z.object({
+        id: z.number().int().describe("The image's id"),
+        baseVersion: baseVersionSchema.describe(objectVersionText).optional(),
+        map: z.number().int().positive().describe("The number of the printed map whose frame it fills; the image must be on it"),
+      }),
+    )
+    .mutation(async ({ ctx, input }): Promise<course.CourseObject> => {
+      const w = await loadWireContext(ctx.db, ctx.event.id);
+      return ctx.db.$transaction(async (tx) => {
+        const o = await findObject(tx, ctx.event.id, input.id);
+        await assertObjectVersion(tx, ctx.event.id, o, w, input.baseVersion);
+        if (o.kind !== "image") throw new TRPCError({ code: "BAD_REQUEST", message: "Only an image can be fitted to the map frame" });
+        const { window, objectIds } = await mapWindowOf(tx, ctx.event.id, input.map);
+        if (!objectIds.has(o.seq)) throw new TRPCError({ code: "BAD_REQUEST", message: `Map ${input.map} does not show object ${o.seq}` });
+        // An attached image is drawn moved by as much as its control has moved since `at`: fit what is drawn, and say
+        // from now on that it was placed with the control where it is.
+        const c = o.attach ? w.controls.get(o.attach.controlId) : undefined;
+        const at = c && { x: c.x, y: c.y };
+        const drawn = o.attach && at ? course.translateGeometry(o.geometry, at.x - o.attach.at.x, at.y - o.attach.at.y) : o.geometry;
+        const fitted = course.fitPatch({ geometry: drawn, props: o.props }, window);
+        if (!fitted) return toWire(o, w);
+        const row = await tx.courseObject.update({
+          where: { id: o.id },
+          data: {
+            geometry: json(fitted.geometry),
+            props: json(fitted.props),
+            ...(o.attach && at ? { attach: { controlId: o.attach.controlId, at } } : {}),
             version: nextObjectVersion(),
           },
         });
