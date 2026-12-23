@@ -234,7 +234,7 @@ const render: ToolDefinition<{ event: string } & RenderAsk> = {
   title: "Picture of a printed map",
   description:
     "Shows a printed map as it prints, or a part of it larger: the map, the course, the texts and the description. " +
-    "Look before and after a change of layout. A region is in millimetres on the paper, like mapFrame and the page objects of courseMap.get.",
+    "Look before and after a change of layout. A region is in millimetres on the paper, like mapFrame and the page objects of courseMap.get; regionMm with widthPx and heightPx in the answer say where a pixel lies.",
   annotations: READ_ONLY,
   input: renderAskSchema.extend({ event: eventField }).strict(),
   async run({ event, ...ask }, ctx) {

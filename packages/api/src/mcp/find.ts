@@ -45,7 +45,7 @@ export function foundOf({ path, meta }: Operation): Found {
 export function findOperations(registry: Registry, query: string | undefined, area: string | undefined, limit: number) {
   const wanted = words(query ?? "");
   const pool = [...registry.operations.values()].filter((op) => !area || op.area === area);
-  const hits = query?.trim()
+  const hits = query
     ? pool
         .map((op) => ({ op, score: score(op, wanted) }))
         .filter((hit) => hit.score > 0)

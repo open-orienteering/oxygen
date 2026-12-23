@@ -1,6 +1,5 @@
 /** How large a picture of a printed map may be (docs/course-print.md §8.8). */
 import { z } from "zod";
-import { intSetting } from "../map-render-limits.js";
 
 export const DEFAULT_DPI = 150;
 export const WHOLE_SHEET_DPI = 150;
@@ -30,8 +29,7 @@ export const renderAskSchema = z
       .number()
       .int()
       .min(25)
-      .max(REGION_DPI)
-      .describe(`Dots per inch, ${DEFAULT_DPI} by default. A whole sheet gets at most ${WHOLE_SHEET_DPI}, a region ${REGION_DPI}`)
+      .describe(`Dots per inch, at least 25, ${DEFAULT_DPI} by default. A whole sheet gets at most ${WHOLE_SHEET_DPI}, a region ${REGION_DPI}`)
       .optional(),
   })
   .strict();
@@ -41,9 +39,15 @@ export type RenderAsk = z.infer<typeof renderAskSchema>;
 /** The caller asked for something that cannot be pictured; the message is for them. */
 export class RenderInputError extends Error {}
 
-/** `MCP_RENDER_MAX_DPI` lowers both limits; 0 turns pictures off. */
+/**
+ * `MCP_RENDER_MAX_DPI` lowers both limits; 0 turns pictures off, and so does
+ * anything that is no number: it says what may leave the instance.
+ */
 export function renderMaxDpi(): number {
-  return Math.min(REGION_DPI, intSetting(process.env.MCP_RENDER_MAX_DPI, REGION_DPI, 0));
+  const raw = process.env.MCP_RENDER_MAX_DPI?.trim();
+  if (!raw) return REGION_DPI;
+  const dpi = Number(raw);
+  return Number.isInteger(dpi) && dpi > 0 ? Math.min(REGION_DPI, dpi) : 0;
 }
 
 export interface RenderBox {
@@ -77,7 +81,7 @@ export function renderBox(paper: { widthMm: number; heightMm: number }, ask: Pic
     notes.push(
       dpi === fits
         ? `Drawn at ${dpi} dpi so that the longest side stays within ${MAX_EDGE_PX} px; ask for a smaller region to see more.`
-        : `Drawn at ${dpi} dpi, the most for ${ask.region ? "a region" : "a whole sheet; ask for a region to see more"}.`,
+        : `Drawn at ${dpi} dpi, the most for ${ask.region ? "a region" : "a whole sheet"}${!ask.region && renderMaxDpi() > cap ? "; ask for a region to see more" : ""}.`,
     );
   }
   const px = (value: number) => Math.round((value / MM_PER_INCH) * dpi);
@@ -93,8 +97,10 @@ export function renderBox(paper: { widthMm: number; heightMm: number }, ask: Pic
 }
 
 /** `?sheet=&variant=&region=x,y,width,height&dpi=` as a `RenderAsk`. */
-export function parseRenderQuery(query: Record<string, string | undefined>): RenderAsk {
-  const number = (raw: string | undefined) => (raw === undefined || raw.trim() === "" ? undefined : Number(raw));
+export function parseRenderQuery(raw: Record<string, unknown>): RenderAsk {
+  for (const [name, value] of Object.entries(raw)) if (typeof value !== "string") throw new RenderInputError(`${name} is given twice`);
+  const query = raw as Record<string, string | undefined>;
+  const number = (text: string | undefined) => (text === undefined || text.trim() === "" ? undefined : Number(text));
   const parts = query.region?.split(",").map(number);
   if (parts && parts.length !== 4) throw new RenderInputError("region must be x,y,width,height in millimetres");
   const parsed = renderAskSchema.safeParse({

@@ -52,6 +52,7 @@ describe.skipIf(!tool && !process.env.CI)("pagePng", () => {
     expect(small.png.byteLength).toBeLessThanOrEqual(700);
     expect(small.notes).toEqual([expect.stringContaining("256 colours")]);
     expect((await sharp(small.png).metadata()).width).toBe(small.widthPx);
+    expect(small.dpi).toBeCloseTo((small.widthPx / 100) * 25.4, 0);
     LIMITS.bytes = 10;
     await expect(pagePng(pdf, box)).rejects.toThrow("too large");
   }, 60_000);

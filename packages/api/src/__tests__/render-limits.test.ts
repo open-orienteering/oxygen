@@ -1,6 +1,6 @@
 /** How large a picture may be (docs/course-print.md §8.8). */
 import { afterEach, describe, expect, it, vi } from "vitest";
-import { parseRenderQuery, renderBox, RenderInputError } from "../course-maps/render-limits.js";
+import { parseRenderQuery, renderBox, RenderInputError, renderMaxDpi } from "../course-maps/render-limits.js";
 
 const A4 = { widthMm: 210, heightMm: 297 };
 const A3 = { widthMm: 297, heightMm: 420 };
@@ -45,9 +45,25 @@ describe("renderBox", () => {
     vi.stubEnv("MCP_RENDER_MAX_DPI", "100");
     expect(renderBox(A4, {}).dpi).toBe(100);
     expect(renderBox(A4, { region, dpi: 300 }).dpi).toBe(100);
+    expect(renderBox(A4, {}).notes.join()).not.toContain("region");
     vi.stubEnv("MCP_RENDER_MAX_DPI", "600");
     expect(renderBox(A4, { dpi: 300 }).dpi).toBe(150);
-    expect(renderBox(A4, { region, dpi: 300 }).dpi).toBe(300);
+    expect(renderBox(A4, { region, dpi: 1200 }).dpi).toBe(300);
+  });
+
+  it("a limit that is no number turns pictures off: it says what may leave", () => {
+    for (const raw of ["0", "off", "-1", "99.5"]) {
+      vi.stubEnv("MCP_RENDER_MAX_DPI", raw);
+      expect(renderMaxDpi(), raw).toBe(0);
+    }
+    vi.stubEnv("MCP_RENDER_MAX_DPI", " ");
+    expect(renderMaxDpi()).toBe(300);
+  });
+
+  it("holds for landscape, long and tiny paper", () => {
+    expect(renderBox({ widthMm: 297, heightMm: 210 }, {})).toMatchObject({ dpi: 150, widthPx: 1754, heightPx: 1240 });
+    expect(renderBox({ widthMm: 2000, heightMm: 300 }, {})).toMatchObject({ dpi: 25, widthPx: 1969 });
+    expect(renderBox({ widthMm: 10, heightMm: 10 }, { dpi: 25 })).toMatchObject({ widthPx: 10, heightPx: 10 });
   });
 });
 
@@ -62,10 +78,10 @@ describe("parseRenderQuery", () => {
     expect(parseRenderQuery({ sheet: "3" })).toEqual({ sheet: 3 });
   });
 
-  it.each([{}, { sheet: "x" }, { sheet: "1", region: "1,2,3" }, { sheet: "1", region: "1,2,30," }, { sheet: "1", dpi: "301" }])(
+  it.each([{}, { sheet: "x" }, { sheet: "1", region: "1,2,3" }, { sheet: "1", region: "1,2,30," }, { sheet: "1", dpi: "24" }, { sheet: ["1", "2"] }])(
     "refuses %o",
     (query) => {
-      expect(() => parseRenderQuery(query as Record<string, string>)).toThrow(RenderInputError);
+      expect(() => parseRenderQuery(query)).toThrow(RenderInputError);
     },
   );
 });

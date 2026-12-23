@@ -9,7 +9,7 @@ import { PicturesOffError, RenderBusyError, renderSheetPicture } from "./render-
 export function registerRenderRoute(server: FastifyInstance, options: { renderCoursePages?: typeof renderCoursePagesInWorker } = {}): void {
   server.get<{
     Params: { nameId: string };
-    Querystring: Record<string, string | undefined>;
+    Querystring: Record<string, unknown>;
   }>("/api/maps/:nameId/render.png", async (req, reply) => {
     const { nameId } = req.params;
     if (!(await assertRestAccess(req, reply, { nameId, cap: "courses.view" }))) {

@@ -5,6 +5,7 @@
  * process. The one-page PDF is vector map data and stays in here; only
  * pixels go out.
  */
+import { course } from "@oxygen/shared";
 import type { prisma } from "../db.js";
 import { renderGate, Semaphore } from "../map-render-limits.js";
 import { withPopplerTiff } from "./flatten-transparency.js";
@@ -46,41 +47,62 @@ const pictures = new Semaphore(1);
 let admitted = 0;
 
 /**
- * Runs `compose` on a print worker, then `raster` off it. A caller that
- * gave up leaves the queue without composing; a composition that takes too
- * long goes on without its caller, because stopping it would throw the
- * worker's prepared map away.
+ * Runs `prepare`, then `compose` on a print worker, then `raster` off it. A
+ * caller that gave up is not drawn when its turn comes; a composition that
+ * takes too long goes on without its caller, because stopping it would throw
+ * the worker's prepared map away.
  */
-export async function inPictureQueue<P, T>(compose: () => Promise<P>, raster: (page: P) => Promise<T>): Promise<T> {
+export async function inPictureQueue<J, P, T>(steps: {
+  prepare: () => Promise<J>;
+  compose: (job: J) => Promise<P>;
+  raster: (page: P, job: J) => Promise<T>;
+}): Promise<T> {
   if (admitted > MAX_WAITING) throw new RenderBusyError(10);
   admitted++;
-  return new Promise<T>((resolve, reject) => {
-    let gone = false;
-    const giveUp = (message?: string) => {
-      gone = true;
-      reject(new RenderBusyError(10, message));
-    };
-    const slot = setTimeout(giveUp, LIMITS.slotMs);
-    const run = pictures.run(async () => {
-      const page = await printGate(() =>
-        renderGate().run(async () => {
-          clearTimeout(slot);
-          if (gone) return null;
-          const late = setTimeout(() => giveUp("The map is being prepared, which takes a while the first time. Ask again in a moment."), LIMITS.composeMs);
-          try {
-            return { page: await compose() };
-          } finally {
-            clearTimeout(late);
-          }
-        }),
-      );
-      if (page && !gone) resolve(await raster(page.page));
-    });
-    run.catch(reject).finally(() => {
-      clearTimeout(slot);
-      admitted--;
-    });
-  });
+  let gone = false;
+  const slot = setTimer(LIMITS.slotMs);
+  const compose = setTimer(null);
+  try {
+    return await Promise.race([
+      slot.fired.then((): never => { throw new RenderBusyError(10); }),
+      compose.fired.then((): never => {
+        throw new RenderBusyError(10, "The map is being prepared, which takes a while the first time. Ask again in a moment.");
+      }),
+      pictures.run(async () => {
+        const job = gone ? null : { value: await steps.prepare() };
+        const page = await printGate(() =>
+          renderGate().run(async () => {
+            slot.stop();
+            if (gone || !job) return null;
+            compose.start(LIMITS.composeMs);
+            const value = await steps.compose(job.value);
+            compose.stop();
+            return { value };
+          }),
+        );
+        // Without a page the caller has left already: this answers nobody.
+        if (!page || !job || gone) throw new RenderBusyError(10);
+        return steps.raster(page.value, job.value);
+      }),
+    ]);
+  } finally {
+    gone = true;
+    slot.stop();
+    compose.stop();
+    admitted--;
+  }
+}
+
+/** A timer whose firing can be raced; it never fires once stopped. */
+function setTimer(ms: number | null) {
+  let timer: NodeJS.Timeout | undefined;
+  let fire!: () => void;
+  const fired = new Promise<void>((resolve) => (fire = resolve));
+  const start = (after: number) => {
+    timer = setTimeout(fire, after);
+  };
+  if (ms !== null) start(ms);
+  return { fired, start, stop: () => clearTimeout(timer) };
 }
 
 export interface PagePng {
@@ -104,7 +126,7 @@ export async function pagePng(pdf: Uint8Array, box: RenderBox): Promise<PagePng>
       const heightPx = Math.max(1, Math.round(box.heightPx * scale));
       const smaller = await sharp(raster).resize(widthPx, heightPx, { fit: "fill" }).png({ palette: true, colours: 256, effort: 4 }).toBuffer();
       if (smaller.byteLength > LIMITS.bytes) continue;
-      const dpi = Math.floor(box.dpi * scale);
+      const dpi = Math.round(box.dpi * scale * 10) / 10;
       const note = step === 0 ? "Drawn in 256 colours to keep the picture small." : `Drawn in 256 colours at ${dpi} dpi to keep the picture small.`;
       return { png: new Uint8Array(smaller), dpi, widthPx, heightPx, notes: [...box.notes, note] };
     }
@@ -117,6 +139,9 @@ export interface SheetPicture extends PagePng {
   regionMm: RenderBox["regionMm"];
 }
 
+/** So many keys and no more fit in a refusal. */
+const listed = (keys: string[]) => (keys.length > 20 ? `${keys.slice(0, 20).join(", ")} and ${keys.length - 20} more (course.variantList)` : keys.join(", "));
+
 /** Set on a row drawn as one variant (`rowForVariant`). */
 const variantOf = (page: PrintPage): string | undefined => (page.row as { variantKey?: string }).variantKey;
 
@@ -125,12 +150,12 @@ function pickPage(variant: string | undefined) {
   return (pages: PrintPage[]): PrintPage[] => {
     const keys = pages.map(variantOf).filter((key) => key !== undefined);
     if (variant === undefined) {
-      if (keys.length > 0) throw new RenderInputError(`This map prints once per variant. Give variant: ${keys.join(", ")}`);
+      if (keys.length > 0) throw new RenderInputError(`This map prints once per variant. Give variant: ${listed(keys)}`);
       return pages.slice(0, 1);
     }
     if (keys.length === 0) throw new RenderInputError("The course of this map has no variations; leave variant out");
     const page = pages.find((candidate) => variantOf(candidate) === variant);
-    if (!page) throw new RenderInputError(`There is no variant ${variant}. Give one of: ${keys.join(", ")}`);
+    if (!page) throw new RenderInputError(`There is no variant ${variant}. Give one of: ${listed(keys)}`);
     return [page];
   };
 }
@@ -154,10 +179,13 @@ export async function renderSheetPicture(
   const map = await db.courseMap.findUnique({ where: { eventId_seq: { eventId: event.id, seq: ask.sheet } }, select: { name: true } });
   if (!map) throw new RenderInputError(`There is no printed map ${ask.sheet}; courseMap.list has them`);
 
-  const { job, graphics, source } = await buildPrintJob(db, event, { maps: String(ask.sheet), quality: "draft" }, { pick: pickPage(ask.variant) }).catch(refusal);
-  const [sheet] = job.sheets;
-  const box = renderBox(sheet.paper, ask);
-  const compose = async () => {
+  // Under the queue's one place, so that a caller told to come back has cost nothing.
+  const prepare = async () => {
+    const built = await buildPrintJob(db, event, { maps: String(ask.sheet), quality: "draft" }, { pick: pickPage(ask.variant) }).catch(refusal);
+    return { ...built, paper: built.job.sheets[0].paper, box: renderBox(built.job.sheets[0].paper, ask) };
+  };
+  type Prepared = Awaited<ReturnType<typeof prepare>>;
+  const compose = async ({ job, graphics, source }: Prepared) => {
     const page = await (deps.renderCoursePages ?? renderCoursePagesInWorker)({
       document: { hash: job.document.hash, bytes: source.bytes, patch: job.document.patch },
       rotationCorrectionDeg: job.document.rotationCorrectionDeg,
@@ -166,13 +194,19 @@ export async function renderSheetPicture(
       mode: "rgb",
       quality: job.quality,
       info: job.info,
+    }).catch((err: unknown): never => {
+      // The map itself cannot be printed; `maps.pdf` says so in the same words.
+      throw err instanceof course.CourseStackError ? new RenderInputError(err.message) : err;
     });
     return page.bytes;
   };
-  const picture = await inPictureQueue(compose, (pdf) => pagePng(pdf, box));
-  return {
-    ...picture,
-    sheet: { seq: ask.sheet, name: map.name, paperMm: { width: sheet.paper.widthMm, height: sheet.paper.heightMm } },
-    regionMm: box.regionMm,
-  };
+  return inPictureQueue({
+    prepare,
+    compose,
+    raster: async (pdf, { paper, box }): Promise<SheetPicture> => ({
+      ...(await pagePng(pdf, box)),
+      sheet: { seq: ask.sheet, name: map.name, paperMm: { width: paper.widthMm, height: paper.heightMm } },
+      regionMm: box.regionMm,
+    }),
+  });
 }

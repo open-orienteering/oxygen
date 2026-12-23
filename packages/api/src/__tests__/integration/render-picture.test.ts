@@ -2,6 +2,7 @@
 import { randomBytes } from "node:crypto";
 import { readFileSync } from "node:fs";
 import { resolve } from "node:path";
+import { course } from "@oxygen/shared";
 import Fastify, { type FastifyInstance } from "fastify";
 import sharp from "sharp";
 import { afterAll, afterEach, beforeAll, describe, expect, it, vi } from "vitest";
@@ -50,8 +51,8 @@ beforeAll(async () => {
   const map = Buffer.concat([readFileSync(resolve(__dirname, "../../../../../e2e/test.ocd")), Buffer.from(`render-${suffix}`)]);
   await applyEventMap(ctx.db, ctx.eventId, "test.ocd", map);
   for (const [code, x] of [[31, -20], [32, 20], [33, 40]]) await api.control.create({ codes: String(code), name: "", xpos: x, ypos: 0 });
-  const { id: course } = await api.course.create({ name: "Blue", length: 1000, controlIds: [31, 32] });
-  sheet = (await api.courseMap.create({ name: "Blue A4", kind: "course", courseId: course })).seq;
+  const { id: courseId } = await api.course.create({ name: "Blue", length: 1000, controlIds: [31, 32] });
+  sheet = (await api.courseMap.create({ name: "Blue A4", kind: "course", courseId })).seq;
 
   const root = await ctx.db.course.create({ data: { eventId: ctx.eventId, name: "Forked", lengthM: 1000 } });
   for (const variantKey of ["A", "B"]) {
@@ -104,7 +105,11 @@ describe.skipIf(!tool && !process.env.CI)("a picture of a printed map", () => {
   }, 60_000);
 
   it("draws the variant asked for", async () => {
-    expect((await server.inject(url(`sheet=${forkedSheet}&variant=B`))).statusCode).toBe(200);
+    const [a, b, again] = await Promise.all(["A", "B", "B"].map((key) => server.inject(url(`sheet=${forkedSheet}&variant=${key}`))));
+    expect([a.statusCode, b.statusCode]).toEqual([200, 200]);
+    // The variant stands in the description block's title, so A and B differ and B is B.
+    expect(b.rawPayload.equals(a.rawPayload)).toBe(false);
+    expect(b.rawPayload.equals(again.rawPayload)).toBe(true);
   }, 60_000);
 });
 
@@ -138,6 +143,18 @@ describe("what is refused", () => {
     }
   });
 
+  it("a map that cannot be printed says why; a fault says nothing but that", async () => {
+    const answer = async (fails: Error) => {
+      const broken = Fastify({ logger: false });
+      registerRenderRoute(broken, { renderCoursePages: () => Promise.reject(fails) });
+      const res = await broken.inject(url(`sheet=${sheet}`));
+      await broken.close();
+      return [res.statusCode, res.json()];
+    };
+    expect(await answer(new course.CourseStackError("The colours are not aligned"))).toEqual([400, { error: "The colours are not aligned" }]);
+    expect(await answer(new Error("worker at /srv/secret"))).toEqual([500, { error: "Could not draw the map" }]);
+  });
+
   it("pictures turned off", async () => {
     vi.stubEnv("MCP_RENDER_MAX_DPI", "0");
     expect((await server.inject(url(`sheet=${sheet}`))).statusCode).toBe(404);
@@ -147,7 +164,7 @@ describe("what is refused", () => {
   it("a full queue: come back later", async () => {
     let release!: () => void;
     const until = new Promise<void>((resolve) => (release = resolve));
-    const waiting = Array.from({ length: MAX_WAITING + 1 }, () => inPictureQueue(() => until, async () => null));
+    const waiting = Array.from({ length: MAX_WAITING + 1 }, () => inPictureQueue({ prepare: () => until, compose: async () => null, raster: async () => null }));
     const res = await server.inject(url(`sheet=${sheet}`));
     expect([res.statusCode, res.headers["retry-after"]]).toEqual([429, "10"]);
     expect((await ask({ sheet })).value).toMatchObject({ error: { code: "BUSY" } });
