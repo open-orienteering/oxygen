@@ -19,7 +19,7 @@ export const usersRouter = router({
    * Current identity. Stays public so the UI can distinguish "no header"
    * from "signed in but not invited".
    */
-  me: publicProcedure.query(async ({ ctx }) => ({
+  me: publicProcedure.meta({ mcp: { hidden: "The web client's sign-in probe; oxygen_events says who the caller is." } }).query(async ({ ctx }) => ({
     authMode: authMode(),
     authEnabled: ctx.authEnabled,
     identityEmail: ctx.identityEmail,

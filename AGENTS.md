@@ -31,6 +31,7 @@ See `docs/architecture.md` for the full system architecture.
 | Generate Prisma client | `pnpm db:generate` | After schema.prisma changes |
 | Apply migrations | `pnpm --filter @oxygen/api exec prisma migrate deploy` | Apply pending Prisma migrations to the configured DATABASE_URL |
 | Push schema to DB | `pnpm db:push` | Push schema changes to Postgres without creating a migration file. Scratch databases only: a pushed database can differ from the migrations while its history says they are applied, so never dump or promote one (docs/bugfixes/restore-replace-course-controls.md) |
+| MCP surface | `pnpm mcp:surface` | Rewrites `packages/api/src/mcp/surface.snapshot.json` after a procedure's `meta.mcp` or a described input changed; commit the result (§8, "MCP") |
 | Test DB up | `pnpm test:db:up` | Start the isolated Postgres test container (`:5433`) |
 | Test DB down | `pnpm test:db:down` | Stop the isolated test container |
 
@@ -249,6 +250,16 @@ They define the canonical column types, defaults, and triggers.
 - Error handling: throw `TRPCError` with appropriate codes (`NOT_FOUND`, `BAD_REQUEST`, `CONFLICT`, `PRECONDITION_FAILED`).
 - Router files live in `packages/api/src/routers/` and are registered in `packages/api/src/routers/index.ts`.
 
+### MCP: every procedure is reachable by Claude, or says why not
+
+Oxygen's MCP server reads the tRPC router (`docs/system/mcp.md` §1), so a feature is not done until its procedures declare themselves. `mcp-surface.test.ts` fails otherwise.
+
+- Every tRPC procedure carries `.meta({ mcp: … })`: a `summary` with a `risk` class (`read`, `write`, `destructive`, `external`, `admin`) and, where it applies, a `data` class (`personal`, `secret`), or `{ hidden: "<reason>" }`. Hidden is for node-to-node calls, credentials, vector map data and web plumbing, not for "later".
+- Every input field of a described procedure has a `.describe()`: what it means, its unit, and where the value comes from. Describe a shared schema where it is defined.
+- New capability is a tRPC procedure, never an MCP-only tool, so the web app and Claude cannot drift apart.
+- `mcp/frozen.ts` lists the procedures from before the rule. It only shrinks; never add to it or raise its count.
+- Run `pnpm mcp:surface` and commit the snapshot: its diff is what the change opens to Claude.
+
 ### Web (`packages/web/`)
 
 - Pages in `src/pages/`, components in `src/components/`, hooks in `src/hooks/`, contexts in `src/context/`, library code in `src/lib/`.
@@ -295,6 +306,7 @@ After completing a feature, perform a self-review covering these areas:
 6. **i18n** — Are all new user-facing strings in both locale files? Are translation keys semantic and descriptive?
 7. **Tests** — Do tests cover happy path and key edge cases? Are tests readable and maintainable?
 8. **Documentation** — Is the change documented? Do code comments explain "why", not "what"?
+9. **MCP** — Does every new procedure declare `meta.mcp` with the right risk and data class, and its fields a description Claude can act on (§8)? Is the snapshot committed?
 
 ## 12. E2E Test Hygiene
 

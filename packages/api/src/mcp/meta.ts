@@ -1,0 +1,77 @@
+/**
+ * What a tRPC procedure says about itself to an MCP client
+ * (docs/system/mcp.md §1). Every procedure declares `meta.mcp`: described, or
+ * hidden with the reason.
+ */
+
+/**
+ * - `read`: a query without effects outside the instance.
+ * - `write`: an ordinary edit, undone by hand or by a restore point.
+ * - `destructive`: removes something other data hangs on, or something shared.
+ * - `external`: reaches a system outside the instance (Eventor, LiveResults, Sheets).
+ * - `admin`: needs an instance admin.
+ */
+export type McpRisk = "read" | "write" | "destructive" | "external" | "admin";
+
+/**
+ * - `personal`: the answer or the input names people (runners, their cards and
+ *   contact details, or Oxygen's users).
+ * - `secret`: the input carries a credential. A procedure that answers with one is hidden.
+ */
+export type McpDataClass = "personal" | "secret";
+
+export interface McpDescribed {
+  /** One line, 20 to 160 characters: what the search shows. */
+  summary: string;
+  /** What the summary leaves out: units, rules, what to call first. */
+  description?: string;
+  risk: McpRisk;
+  data?: McpDataClass;
+  /** Why a part of the input is untyped, and where its shape is written down. */
+  looseInput?: string;
+  /** An input that parses. */
+  example?: unknown;
+}
+
+export interface McpHidden {
+  /** The reason, as a sentence. */
+  hidden: string;
+}
+
+export type McpMeta = McpDescribed | McpHidden;
+
+/** The meta type of the tRPC instance (`trpc.ts`). */
+export interface OxygenMeta {
+  mcp?: McpMeta;
+}
+
+export type ProcedureType = "query" | "mutation";
+
+export const SUMMARY_MIN = 20;
+export const SUMMARY_MAX = 160;
+
+const QUERY_RISKS: ReadonlySet<McpRisk> = new Set(["read", "external", "admin"]);
+
+export function isHidden(meta: McpMeta): meta is McpHidden {
+  return "hidden" in meta;
+}
+
+/** What is wrong with one procedure's declaration, on its own; empty when nothing is. */
+export function metaProblems(path: string, type: ProcedureType, meta: McpMeta): string[] {
+  const problems: string[] = [];
+  if (isHidden(meta)) {
+    const reason = meta.hidden.trim();
+    if (reason.split(/\s+/).length < 3 || !reason.endsWith(".")) {
+      problems.push(`${path}: the hidden reason is not a sentence: "${meta.hidden}"`);
+    }
+    return problems;
+  }
+  const { summary, risk } = meta;
+  if (summary.length < SUMMARY_MIN || summary.length > SUMMARY_MAX) {
+    problems.push(`${path}: the summary has ${summary.length} characters, not ${SUMMARY_MIN} to ${SUMMARY_MAX}`);
+  }
+  if (summary.includes(path)) problems.push(`${path}: the summary repeats the path`);
+  if (type === "mutation" && risk === "read") problems.push(`${path}: a mutation is never risk "read"`);
+  if (type === "query" && !QUERY_RISKS.has(risk)) problems.push(`${path}: a query is never risk "${risk}"`);
+  return problems;
+}

@@ -14,18 +14,23 @@ import { mapDocument } from "@oxygen/shared";
 import { coursesEditProcedure, coursesViewProcedure, kioskOrCoursesViewProcedure, router } from "../trpc.js";
 import { applyPatchChange, attachUnresolvedPatchOp, eventPatch, setPatchEnabled, type PatchDelivery } from "../map-store/patches.js";
 import { PROMOTE_LABEL_MAX, promoteEventPatch, promoteStatus, type PromoteJobView, type PromoteResult } from "../map-store/promote.js";
+import type { OxygenMeta } from "../mcp/meta.js";
+
+/** Not offered to MCP clients (docs/system/mcp.md §1.4). */
+const PATCH_DATA: OxygenMeta = { mcp: { hidden: "Answers with the event's map patch, which is vector map data." } };
 
 const documentHashSchema = z.string().regex(/^[0-9a-f]{64}$/, "a 64-digit lower-case hex document hash");
 
 export const mapPatchRouter = router({
   /** The patch keyed to the event's pin, or `{ version: "0", patch: null }` (§3.3). */
-  get: kioskOrCoursesViewProcedure.query(({ ctx }): Promise<PatchDelivery> => eventPatch(ctx.db, ctx.event.id)),
+  get: kioskOrCoursesViewProcedure.meta(PATCH_DATA).query(({ ctx }): Promise<PatchDelivery> => eventPatch(ctx.db, ctx.event.id)),
 
   /**
    * Merge `put` / `remove` / `putSymbols` / `removeUnresolved` / `putUnresolved` per id (§1.5) into the patch keyed onto
    * `documentHash`, which must be the pin. A dormant row is re-resolved onto the pin first (§3.2 step 3, §4.4).
    */
   applyChange: coursesEditProcedure
+    .meta(PATCH_DATA)
     .input(z.object({ documentHash: documentHashSchema }).and(mapDocument.patchChangeSchema))
     .mutation(({ ctx, input }): Promise<PatchDelivery> => {
       const { documentHash, ...change } = input;
@@ -37,6 +42,7 @@ export const mapPatchRouter = router({
    * (a `target` entry), with `symbol` the user picked for a `symbol` entry or an add (G12b).
    */
   attachUnresolved: coursesEditProcedure
+    .meta(PATCH_DATA)
     .input(z.object({
       documentHash: documentHashSchema,
       key: z.string().min(1).max(200),
@@ -62,6 +68,7 @@ export const mapPatchRouter = router({
 
   /** The toggle (§1.4): false = every consumer draws the pinned document. */
   setEnabled: coursesEditProcedure
+    .meta(PATCH_DATA)
     .input(z.object({ enabled: z.boolean() }))
     .mutation(({ ctx, input }): Promise<PatchDelivery> => setPatchEnabled(ctx.db, ctx.event.id, input.enabled)),
 });

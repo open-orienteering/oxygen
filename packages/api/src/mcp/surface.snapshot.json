@@ -1,0 +1,134 @@
+{
+  "version": 1,
+  "operations": {
+    "club.create": {
+      "hidden": "Dead stub that always refuses; clubs come from Eventor."
+    },
+    "club.update": {
+      "hidden": "Dead stub that always refuses; clubs come from Eventor."
+    },
+    "clubMap.download": {
+      "hidden": "Returns a map file; vector map data never leaves through MCP."
+    },
+    "course.downloadMap": {
+      "hidden": "Returns a map file; vector map data never leaves through MCP."
+    },
+    "event.getGoogleSheetsConfig": {
+      "hidden": "Returns the Sheets webhook URL, which is a write credential."
+    },
+    "event.getKioskKey": {
+      "hidden": "Answers with the kiosk key, which opens the event without sign-in."
+    },
+    "event.regenerateKioskKey": {
+      "hidden": "Answers with the kiosk key, which opens the event without sign-in."
+    },
+    "event.select": {
+      "hidden": "The web client's event picker check; an MCP call names its event itself."
+    },
+    "eventor.getKey": {
+      "hidden": "Returns the club's Eventor API key."
+    },
+    "events.ackShipped": {
+      "hidden": "Node-to-node journal shipping, authenticated by the node secret."
+    },
+    "events.push": {
+      "hidden": "Journal ingestion from stations and peer nodes."
+    },
+    "events.since": {
+      "hidden": "Node-to-node journal shipping, authenticated by the node secret."
+    },
+    "events.unshipped": {
+      "hidden": "Node-to-node journal shipping, authenticated by the node secret."
+    },
+    "lease.acquire": {
+      "hidden": "Node-to-node call of the venue checkout, authenticated by the node secret."
+    },
+    "lease.exportBlob": {
+      "hidden": "Node-to-node call of the venue checkout, authenticated by the node secret."
+    },
+    "lease.exportMapRows": {
+      "hidden": "Node-to-node call of the venue checkout, authenticated by the node secret."
+    },
+    "lease.exportSettings": {
+      "hidden": "Node-to-node call of the venue checkout, authenticated by the node secret."
+    },
+    "lease.exportSnapshot": {
+      "hidden": "Node-to-node call of the venue checkout, authenticated by the node secret."
+    },
+    "lease.holder": {
+      "hidden": "Node-to-node call of the venue checkout, authenticated by the node secret."
+    },
+    "lease.importSettings": {
+      "hidden": "Node-to-node call of the venue checkout, authenticated by the node secret."
+    },
+    "lease.release": {
+      "hidden": "Node-to-node call of the venue checkout, authenticated by the node secret."
+    },
+    "mapImport.exportCrt": {
+      "hidden": "Decides access by map document or kiosk key, not by the caller's event role."
+    },
+    "mapImport.review": {
+      "hidden": "Decides access by map document or kiosk key, not by the caller's event role."
+    },
+    "mapPatch.applyChange": {
+      "hidden": "Answers with the event's map patch, which is vector map data."
+    },
+    "mapPatch.attachUnresolved": {
+      "hidden": "Answers with the event's map patch, which is vector map data."
+    },
+    "mapPatch.get": {
+      "hidden": "Answers with the event's map patch, which is vector map data."
+    },
+    "mapPatch.setEnabled": {
+      "hidden": "Answers with the event's map patch, which is vector map data."
+    },
+    "testLab.cardList": {
+      "hidden": "Test Lab fills a test event with synthetic data; it is not offered through MCP."
+    },
+    "testLab.clearRunners": {
+      "hidden": "Test Lab fills a test event with synthetic data; it is not offered through MCP."
+    },
+    "testLab.defaults": {
+      "hidden": "Test Lab fills a test event with synthetic data; it is not offered through MCP."
+    },
+    "testLab.generateClasses": {
+      "hidden": "Test Lab fills a test event with synthetic data; it is not offered through MCP."
+    },
+    "testLab.generateCourses": {
+      "hidden": "Test Lab fills a test event with synthetic data; it is not offered through MCP."
+    },
+    "testLab.generateReadout": {
+      "hidden": "Test Lab fills a test event with synthetic data; it is not offered through MCP."
+    },
+    "testLab.listAllBackupPunches": {
+      "hidden": "Test Lab fills a test event with synthetic data; it is not offered through MCP."
+    },
+    "testLab.pushBackupPunch": {
+      "hidden": "Test Lab fills a test event with synthetic data; it is not offered through MCP."
+    },
+    "testLab.registerFictionalRunners": {
+      "hidden": "Test Lab fills a test event with synthetic data; it is not offered through MCP."
+    },
+    "testLab.registerRunners": {
+      "hidden": "Test Lab fills a test event with synthetic data; it is not offered through MCP."
+    },
+    "testLab.simulationStatus": {
+      "hidden": "Test Lab fills a test event with synthetic data; it is not offered through MCP."
+    },
+    "testLab.startSimulation": {
+      "hidden": "Test Lab fills a test event with synthetic data; it is not offered through MCP."
+    },
+    "testLab.status": {
+      "hidden": "Test Lab fills a test event with synthetic data; it is not offered through MCP."
+    },
+    "testLab.stopSimulation": {
+      "hidden": "Test Lab fills a test event with synthetic data; it is not offered through MCP."
+    },
+    "testLab.updateSpeed": {
+      "hidden": "Test Lab fills a test event with synthetic data; it is not offered through MCP."
+    },
+    "users.me": {
+      "hidden": "The web client's sign-in probe; oxygen_events says who the caller is."
+    }
+  }
+}

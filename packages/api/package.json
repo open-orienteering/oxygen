@@ -31,6 +31,7 @@
     "layout:flatten": "tsx src/cli/layout-flatten.ts",
     "route:calibrate": "tsx src/cli/calibrate-cost-model.ts",
     "event:restore": "tsx src/cli/restore-event.ts",
+    "mcp:surface": "tsx scripts/mcp-surface.ts",
     "dem:live-check": "tsx scripts/dem-live-check.ts",
     "dem:mapterhorn-check": "tsx scripts/dem-mapterhorn-check.ts"
   },

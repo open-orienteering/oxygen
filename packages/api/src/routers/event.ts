@@ -45,6 +45,10 @@ import { stopSimulationFor } from "./testLab.js";
 import { lockEventLeaseAndSync } from "../event-locks.js";
 import { getActiveLease, mayWriteEventData, writeRefusalError } from "../sync/lease.js";
 import type { Prisma } from "../generated/prisma/client.js";
+import type { OxygenMeta } from "../mcp/meta.js";
+
+/** Not offered to MCP clients (docs/system/mcp.md §1.4). */
+const KIOSK_KEY: OxygenMeta = { mcp: { hidden: "Answers with the kiosk key, which opens the event without sign-in." } };
 
 /** `events.zero_time` default (09:00). */
 const DEFAULT_ZERO_TIME = 324000;
@@ -250,6 +254,7 @@ export const eventRouter = router({
    * can confirm before setting `x-event-id` on subsequent requests.
    */
   select: publicProcedure
+    .meta({ mcp: { hidden: "The web client's event picker check; an MCP call names its event itself." } })
     .input(z.object({ nameId: z.string().min(1) }))
     .mutation(async ({ ctx, input }) => {
       const event = await prisma().event.findUnique({
@@ -1256,7 +1261,7 @@ export const eventRouter = router({
 
   // ─── Google Sheets backup ───────────────────────────────
 
-  getGoogleSheetsConfig: manageProcedure.query(async ({ ctx }) => {
+  getGoogleSheetsConfig: manageProcedure.meta({ mcp: { hidden: "Returns the Sheets webhook URL, which is a write credential." } }).query(async ({ ctx }) => {
     const event = await ctx.db.event.findUnique({
       where: { id: ctx.event.id },
       select: { googleSheetsWebhookUrl: true },
@@ -1304,7 +1309,7 @@ export const eventRouter = router({
       return { ok: true };
     }),
 
-  getKioskKey: manageProcedure.query(async ({ ctx }) => {
+  getKioskKey: manageProcedure.meta(KIOSK_KEY).query(async ({ ctx }) => {
     assertCourseAccess(ctx.capabilities, "The kiosk key opens the courses");
     const row = await ctx.db.event.findUnique({
       where: { id: ctx.event.id },
@@ -1313,7 +1318,7 @@ export const eventRouter = router({
     return { kioskKey: row?.kioskKey ?? null };
   }),
 
-  regenerateKioskKey: manageRaceProcedure.mutation(async ({ ctx }) => {
+  regenerateKioskKey: manageRaceProcedure.meta(KIOSK_KEY).mutation(async ({ ctx }) => {
     assertCourseAccess(ctx.capabilities, "The kiosk key opens the courses");
     const kioskKey = randomBytes(24).toString("base64url");
     await ctx.db.event.update({

@@ -57,6 +57,10 @@ import {
   syncPeerUrl,
   syncSharedSecret,
 } from "../sync/nodeIdentity.js";
+import type { OxygenMeta } from "../mcp/meta.js";
+
+/** Not offered to MCP clients (docs/system/mcp.md §1.4). */
+const PEER_ONLY: OxygenMeta = { mcp: { hidden: "Node-to-node call of the venue checkout, authenticated by the node secret." } };
 
 /** Resolve the peer config or throw the typed "not a peered node" error. */
 function requirePeer(): { peerUrl: string; secret: string } {
@@ -179,6 +183,7 @@ export const leaseRouter = router({
   // ─── Node-to-node surface (shared secret) ─────────────────
 
   acquire: peerProcedure
+    .meta(PEER_ONLY)
     .input(z.object({ holderNodeId: z.string().min(1) }))
     .mutation(async ({ ctx, input }) => {
       const lease = await acquireLeaseForPeer(ctx.db, ctx.event.id, input.holderNodeId);
@@ -186,6 +191,7 @@ export const leaseRouter = router({
     }),
 
   release: peerProcedure
+    .meta(PEER_ONLY)
     .input(z.object({ holderNodeId: z.string().min(1) }))
     .mutation(async ({ ctx, input }) => {
       await releaseLeaseForPeer(ctx.db, ctx.event.id, input.holderNodeId);
@@ -193,17 +199,17 @@ export const leaseRouter = router({
     }),
 
   /** Who holds the active lease, for a peer that wants to know whether it still does (takeover detection). */
-  holder: peerProcedure.query(async ({ ctx }) => {
+  holder: peerProcedure.meta(PEER_ONLY).query(async ({ ctx }) => {
     const lease = await getActiveLease(ctx.db, ctx.event.id);
     return { holderNodeId: lease?.holderNodeId ?? null, schema: await schemaName(ctx.db) };
   }),
 
-  exportSnapshot: peerProcedure.query(async ({ ctx }) => {
+  exportSnapshot: peerProcedure.meta(PEER_ONLY).query(async ({ ctx }) => {
     return exportEventSnapshot(ctx.db, ctx.event);
   }),
 
   /** The full event row — source for the venue's settings refresh. */
-  exportSettings: peerProcedure.query(async ({ ctx }) => {
+  exportSettings: peerProcedure.meta(PEER_ONLY).query(async ({ ctx }) => {
     const row = await ctx.db.event.findUniqueOrThrow({
       where: { id: ctx.event.id },
     });
@@ -218,6 +224,7 @@ export const leaseRouter = router({
    * venue-owned, or that this schema lacks, are dropped.
    */
   importSettings: peerProcedure
+    .meta(PEER_ONLY)
     .input(z.object({ settings: z.record(z.string(), z.unknown()) }))
     .mutation(async ({ ctx, input }) => {
       const fields = await importVenueOwnedSettings(ctx.db, ctx.event.id, ctx.peerNodeId, input.settings);
@@ -230,6 +237,7 @@ export const leaseRouter = router({
    * and `graphics` parts (docs/map-storage.md §7.2).
    */
   exportBlob: peerProcedure
+    .meta(PEER_ONLY)
     .input(exportBlobInput)
     .query(async ({ ctx, input }) => exportPeerBlobSlice(ctx.db, ctx.event.id, input)),
 
@@ -238,7 +246,7 @@ export const leaseRouter = router({
    * map refresh during a lease (row G19, docs/map-storage.md §7.2
    * "Following the cloud during a lease"). Bytes follow through `exportBlob`.
    */
-  exportMapRows: peerProcedure.query(async ({ ctx }) => exportMapRows(ctx.db, ctx.event.id)),
+  exportMapRows: peerProcedure.meta(PEER_ONLY).query(async ({ ctx }) => exportMapRows(ctx.db, ctx.event.id)),
 
   // ─── Operator surface ─────────────────────────────────────
 

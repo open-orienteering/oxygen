@@ -19,6 +19,10 @@ import { DEVIATION_KEY } from "../map-store/colour-settings.js";
 import { checkDocumentAccess, EDIT_ACCESS, READ_ACCESS, type DocumentAccessMode } from "../map-store/routes.js";
 import type { Context } from "../trpc.js";
 import type { PrismaClient } from "../generated/prisma/client.js";
+import type { OxygenMeta } from "../mcp/meta.js";
+
+/** Not offered to MCP clients (docs/system/mcp.md §1.4). */
+const BY_DOCUMENT: OxygenMeta = { mcp: { hidden: "Decides access by map document or kiosk key, not by the caller's event role." } };
 
 const jobIdSchema = z.string().uuid();
 const documentHashSchema = z.string().regex(/^[0-9a-f]{64}$/, "a 64-digit lower-case hex document hash");
@@ -129,6 +133,7 @@ export const mapImportRouter = router({
    * for: its colour setting is in `colour.setting` and in `current`.
    */
   review: publicProcedure
+    .meta(BY_DOCUMENT)
     .input(z.object({ documentHash: documentHashSchema, clubMapId: z.string().uuid().optional() }))
     .query(async ({ ctx, input }) => {
       await requireDocument(ctx, input.documentHash, READ_ACCESS);
@@ -205,6 +210,7 @@ export const mapImportRouter = router({
    * matches. Readable as `review` is: the rows are what review shows.
    */
   exportCrt: publicProcedure
+    .meta(BY_DOCUMENT)
     .input(z.object({ documentHash: documentHashSchema, includeMatches: z.boolean().optional() }))
     .query(async ({ ctx, input }) => {
       await requireDocument(ctx, input.documentHash, READ_ACCESS);

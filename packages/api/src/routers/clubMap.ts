@@ -273,6 +273,7 @@ export const clubMapRouter = router({
 
   /** The latest version's original file (`map_sources`), under the version's label. */
   download: authedProcedure
+    .meta({ mcp: { hidden: "Returns a map file; vector map data never leaves through MCP." } })
     .input(z.object({ id: clubMapId }))
     .query(async ({ ctx, input }) => {
       const series = await prisma().clubMap.findUnique({

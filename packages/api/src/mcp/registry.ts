@@ -1,0 +1,133 @@
+/**
+ * Every procedure of the router with what it declares about itself
+ * (docs/system/mcp.md §1). This is the one file that reads tRPC's `_def`.
+ */
+import type { z } from "zod";
+import { isHidden, metaProblems, type McpDescribed, type OxygenMeta, type ProcedureType } from "./meta.js";
+import { inputJsonSchema, looseLeaves, schemaHash, undescribedFields, type JsonSchema } from "./schema.js";
+
+/** Router names kept for old web bundles; the MCP surface has the name on the right only. */
+export const ALIAS_ROUTERS: Readonly<Record<string, string>> = { competition: "event" };
+
+export interface Operation {
+  /** The tRPC path, which is the operation's name: `course.create`. */
+  path: string;
+  /** The router the path starts with. */
+  area: string;
+  type: ProcedureType;
+  meta: McpDescribed;
+  /** Null when the procedure takes no input. */
+  input: JsonSchema | null;
+  /** The whole input may be left out. */
+  inputOptional: boolean;
+  inputHash: string | null;
+}
+
+export interface Registry {
+  operations: ReadonlyMap<string, Operation>;
+  /** Path to reason. */
+  hidden: ReadonlyMap<string, string>;
+  /** Paths that declare nothing. */
+  undescribed: readonly string[];
+  /** Alias path to the path it stands for. */
+  aliases: ReadonlyMap<string, string>;
+  /** Everything that breaks the rule, for the surface test. */
+  problems: readonly string[];
+}
+
+/** The part of a built procedure this file relies on (tRPC 11). */
+interface ProcedureDef {
+  type: string;
+  inputs: readonly z.ZodType[];
+  meta?: OxygenMeta;
+}
+
+export interface WalkableRouter {
+  _def: { procedures: Record<string, unknown> };
+}
+
+function defOf(procedure: unknown): ProcedureDef {
+  return (procedure as { _def: ProcedureDef })._def;
+}
+
+export function buildRegistry(router: WalkableRouter): Registry {
+  const { procedures } = router._def;
+  const operations = new Map<string, Operation>();
+  const hidden = new Map<string, string>();
+  const undescribed: string[] = [];
+  const aliases = new Map<string, string>();
+  const problems: string[] = [];
+  const summaries = new Map<string, string>();
+
+  for (const path of Object.keys(procedures).sort()) {
+    const area = path.slice(0, path.indexOf("."));
+    const target = ALIAS_ROUTERS[area];
+    if (target !== undefined) {
+      const real = `${target}${path.slice(area.length)}`;
+      aliases.set(path, real);
+      if (procedures[real] !== procedures[path]) problems.push(`${path}: is not the same procedure as ${real}`);
+      continue;
+    }
+
+    const { type, inputs, meta } = defOf(procedures[path]);
+    if (type !== "query" && type !== "mutation") {
+      problems.push(`${path}: a ${type} has no MCP form`);
+      continue;
+    }
+    const mcp = meta?.mcp;
+    if (!mcp) {
+      undescribed.push(path);
+      continue;
+    }
+    problems.push(...metaProblems(path, type, mcp));
+    if (isHidden(mcp)) {
+      hidden.set(path, mcp.hidden);
+      continue;
+    }
+
+    const twin = summaries.get(mcp.summary);
+    if (twin) problems.push(`${path}: has the same summary as ${twin}`);
+    summaries.set(mcp.summary, path);
+
+    if (inputs.length > 1) {
+      problems.push(`${path}: chains ${inputs.length} inputs; give it one`);
+      continue;
+    }
+    const parser = inputs[0];
+    let input: JsonSchema | null = null;
+    if (parser) {
+      try {
+        input = inputJsonSchema(parser);
+      } catch (err) {
+        problems.push(`${path}: the input has no JSON Schema: ${(err as Error).message}`);
+        continue;
+      }
+      problems.push(...inputProblems(path, input, mcp));
+    }
+    if (mcp.example !== undefined && !(parser ? parser.safeParse(mcp.example).success : false)) {
+      problems.push(`${path}: the example does not parse`);
+    }
+    // zod drops an optional root from the JSON Schema, so ask the parser.
+    const inputOptional = parser ? parser.safeParse(undefined).success : true;
+    operations.set(path, {
+      path,
+      area,
+      type,
+      meta: mcp,
+      input,
+      inputOptional,
+      inputHash: schemaHash(input, inputOptional),
+    });
+  }
+  return { operations, hidden, undescribed, aliases, problems };
+}
+
+function inputProblems(path: string, input: JsonSchema, meta: McpDescribed): string[] {
+  const problems = undescribedFields(input).map((field) => `${path}: the field ${field} has no .describe()`);
+  const loose = looseLeaves(input);
+  if (loose.length > 0 && !meta.looseInput) {
+    problems.push(`${path}: ${loose.join(", ") || "the input"} takes anything; say why in looseInput`);
+  }
+  if (loose.length === 0 && meta.looseInput) problems.push(`${path}: looseInput is set but every part is typed`);
+  return problems;
+}

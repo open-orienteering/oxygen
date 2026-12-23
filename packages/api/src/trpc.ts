@@ -15,6 +15,7 @@ import {
 } from "./sync/nodeIdentity.js";
 import { assertRaceWritable, getActiveLease } from "./sync/lease.js";
 import { VersionConflictError } from "./version-conflict.js";
+import type { OxygenMeta } from "./mcp/meta.js";
 import {
   authDevEmail,
   authHeaderName,
@@ -146,7 +147,7 @@ export function withVersionConflict<S extends { data: object }>(shape: S, error:
   return shape;
 }
 
-const t = initTRPC.context<Context>().create({
+const t = initTRPC.context<Context>().meta<OxygenMeta>().create({
   errorFormatter: ({ shape, error }) => withVersionConflict(shape, error),
 });
 

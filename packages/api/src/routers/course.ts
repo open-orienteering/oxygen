@@ -1498,7 +1498,7 @@ export const courseRouter = router({
    * a map the event uploaded itself. A copy adopted from the club library
    * stays club property — only an instance admin may export it.
    */
-  downloadMap: manageProcedure.query(async ({ ctx }) => {
+  downloadMap: manageProcedure.meta({ mcp: { hidden: "Returns a map file; vector map data never leaves through MCP." } }).query(async ({ ctx }) => {
     // The OCAD source can carry the course setting: embargoed like the courses
     // until the day after the race (permissions.ts `coursesReleased`).
     if (!ctx.capabilities?.has("courses.view")) {

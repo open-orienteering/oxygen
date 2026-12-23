@@ -4,6 +4,10 @@ import { router, viewProcedure, manageProcedure, authedProcedure } from "../trpc
 import { prisma } from "../db.js";
 import { WITHDRAWN_STATUSES, type ClubSummary, type ClubDetail } from "@oxygen/shared";
 import { valueToRunnerStatus } from "../statusConvert.js";
+import type { OxygenMeta } from "../mcp/meta.js";
+
+/** Not offered to MCP clients (docs/system/mcp.md §1.4). */
+const DEAD_STUB: OxygenMeta = { mcp: { hidden: "Dead stub that always refuses; clubs come from Eventor." } };
 
 const withdrawnEnums = WITHDRAWN_STATUSES.map(valueToRunnerStatus);
 
@@ -136,6 +140,7 @@ export const clubRouter = router({
    * operations and the API rejects them clearly.
    */
   create: manageProcedure
+    .meta(DEAD_STUB)
     .input(z.unknown())
     .mutation(async () => {
       throw new TRPCError({
@@ -146,6 +151,7 @@ export const clubRouter = router({
     }),
 
   update: manageProcedure
+    .meta(DEAD_STUB)
     .input(z.unknown())
     .mutation(async () => {
       throw new TRPCError({

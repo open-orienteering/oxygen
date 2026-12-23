@@ -31,6 +31,10 @@ import { valueToRunnerStatus } from "../statusConvert.js";
 import { RunnerStatus } from "@oxygen/shared";
 import { toRelative } from "../timeConvert.js";
 import { reconcileVariants } from "../variants.js";
+import type { OxygenMeta } from "../mcp/meta.js";
+
+/** Not offered to MCP clients (docs/system/mcp.md §1.4). */
+const TEST_LAB: OxygenMeta = { mcp: { hidden: "Test Lab fills a test event with synthetic data; it is not offered through MCP." } };
 
 function pick<T>(arr: T[]): T {
   return arr[Math.floor(Math.random() * arr.length)];
@@ -226,7 +230,7 @@ const testEventProcedure = manageProcedure.use(async ({ ctx, next }) => {
 
 export const testLabRouter = router({
   /** Delete every runner for the active event. */
-  clearRunners: testEventProcedure.mutation(async ({ ctx }) => {
+  clearRunners: testEventProcedure.meta(TEST_LAB).mutation(async ({ ctx }) => {
     const result = await ctx.db.runner.deleteMany({
       where: { eventId: ctx.event.id },
     });
@@ -238,7 +242,7 @@ export const testLabRouter = router({
   // simulation pipeline itself lives further down (`startSimulation`,
   // `simulationStatus`, `updateSpeed`, `stopSimulation`).
 
-  status: manageProcedure.query(async ({ ctx }) => {
+  status: manageProcedure.meta(TEST_LAB).query(async ({ ctx }) => {
     const runnerCount = await ctx.db.runner.count({
       where: { eventId: ctx.event.id, removed: false },
     });
@@ -256,7 +260,7 @@ export const testLabRouter = router({
     };
   }),
 
-  defaults: manageProcedure.query(() => ({
+  defaults: manageProcedure.meta(TEST_LAB).query(() => ({
     runnerCount: 50,
     classCount: 3,
     courseCount: 3,
@@ -276,6 +280,7 @@ export const testLabRouter = router({
    * before pressing "Start simulation".
    */
   startSimulation: testEventProcedure
+    .meta(TEST_LAB)
     .input(
       z
         .object({
@@ -577,12 +582,12 @@ export const testLabRouter = router({
       };
     }),
 
-  stopSimulation: manageProcedure.mutation(async ({ ctx }) => {
+  stopSimulation: manageProcedure.meta(TEST_LAB).mutation(async ({ ctx }) => {
     stopSimulationFor(ctx.event.id);
     return { ok: true as const };
   }),
 
-  simulationStatus: manageProcedure.query(async ({ ctx }) => {
+  simulationStatus: manageProcedure.meta(TEST_LAB).query(async ({ ctx }) => {
     const state = simulations.get(String(ctx.event.id));
     if (!state) {
       return {
@@ -605,6 +610,7 @@ export const testLabRouter = router({
   }),
 
   updateSpeed: testEventProcedure
+    .meta(TEST_LAB)
     .input(z.object({ speedFactor: z.number().positive() }))
     .mutation(async ({ ctx, input }) => {
       const state = simulations.get(String(ctx.event.id));
@@ -627,7 +633,7 @@ export const testLabRouter = router({
       return { ok: true as const, speedFactor: input.speedFactor };
     }),
 
-  cardList: manageProcedure.query(async ({ ctx }) => {
+  cardList: manageProcedure.meta(TEST_LAB).query(async ({ ctx }) => {
     const runners = await ctx.db.runner.findMany({
       where: { eventId: ctx.event.id, removed: false, cardNo: { gt: 0 } },
       select: { cardNo: true, name: true, seq: true },
@@ -643,6 +649,7 @@ export const testLabRouter = router({
    * test can immediately assert on the after-state.
    */
   generateReadout: testEventProcedure
+    .meta(TEST_LAB)
     .input(z.object({ cardNo: z.number().int().positive() }))
     .mutation(async ({ ctx, input }) => {
       const runner = await ctx.db.runner.findFirst({
@@ -753,6 +760,7 @@ export const testLabRouter = router({
 
   /** Generate a starter set of classes for the event. */
   generateClasses: testEventProcedure
+    .meta(TEST_LAB)
     .input(z.object({ count: z.number().int().min(1).max(20).default(5) }).optional())
     .mutation(async ({ ctx, input }) => {
       const count = input?.count ?? 5;
@@ -777,6 +785,7 @@ export const testLabRouter = router({
 
   /** Generate a starter set of courses. */
   generateCourses: testEventProcedure
+    .meta(TEST_LAB)
     .input(z.object({ count: z.number().int().min(1).max(20).default(3) }).optional())
     .mutation(async ({ ctx, input }) => {
       const count = input?.count ?? 3;
@@ -801,6 +810,7 @@ export const testLabRouter = router({
 
   /** Register N fictional runners. */
   registerFictionalRunners: testEventProcedure
+    .meta(TEST_LAB)
     .input(z.object({ count: z.number().int().min(1).max(2000).default(20) }))
     .mutation(async ({ ctx, input }) => {
       const classes = await ctx.db.class.findMany({
@@ -842,6 +852,7 @@ export const testLabRouter = router({
 
   /** Register N runners onto a specific class. */
   registerRunners: testEventProcedure
+    .meta(TEST_LAB)
     .input(
       z.object({
         classId: z.number().int(),
@@ -883,6 +894,7 @@ export const testLabRouter = router({
 
   /** Push a synthetic backup-memory punch. */
   pushBackupPunch: testEventProcedure
+    .meta(TEST_LAB)
     .input(
       z.object({
         cardNo: z.number().int(),
@@ -904,7 +916,7 @@ export const testLabRouter = router({
     }),
 
   /** List all backup-memory punches for the event. */
-  listAllBackupPunches: manageProcedure.query(async ({ ctx }) => {
+  listAllBackupPunches: manageProcedure.meta(TEST_LAB).query(async ({ ctx }) => {
     const rows = await ctx.db.punch.findMany({
       where: {
         eventId: ctx.event.id,

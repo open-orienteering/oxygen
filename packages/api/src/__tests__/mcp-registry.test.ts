@@ -1,0 +1,74 @@
+import { initTRPC } from "@trpc/server";
+import { describe, expect, it } from "vitest";
+import { z } from "zod";
+import type { OxygenMeta } from "../mcp/meta.js";
+import { buildRegistry } from "../mcp/registry.js";
+import { surfaceOf } from "../mcp/surface.js";
+
+const t = initTRPC.meta<OxygenMeta>().create();
+const p = t.procedure;
+const read = (summary: string): OxygenMeta => ({ mcp: { summary, risk: "read" } });
+
+describe("buildRegistry", () => {
+  const event = t.router({
+    list: p.meta(read("Lists the events you can open")).query(() => []),
+    get: p
+      .meta(read("Reads one event by its number"))
+      .input(z.object({ id: z.number().describe("Number") }).optional())
+      .query(() => null),
+    key: p.meta({ mcp: { hidden: "Answers with a key." } }).query(() => "k"),
+    old: p.query(() => null),
+  });
+  const registry = buildRegistry(t.router({ event, competition: event }));
+
+  it("sorts the paths into described, hidden and undescribed", () => {
+    expect([...registry.operations.keys()]).toEqual(["event.get", "event.list"]);
+    expect([...registry.hidden]).toEqual([["event.key", "Answers with a key."]]);
+    expect(registry.undescribed).toEqual(["event.old"]);
+    expect(registry.problems).toEqual([]);
+  });
+
+  it("knows the alias and keeps it out", () => {
+    expect(registry.aliases.get("competition.list")).toBe("event.list");
+    expect(Object.keys(surfaceOf(registry).operations)).toEqual(["event.get", "event.key", "event.list"]);
+  });
+
+  it("keeps an optional root, which the JSON Schema loses", () => {
+    expect(registry.operations.get("event.get")).toMatchObject({ area: "event", type: "query", inputOptional: true });
+    expect(registry.operations.get("event.list")).toMatchObject({ input: null, inputHash: null, inputOptional: true });
+  });
+
+  const problemsOf = (procedures: Parameters<typeof t.router>[0]) => buildRegistry(t.router({ x: t.router(procedures) })).problems;
+
+  it("reports what breaks the rule", () => {
+    const field = z.object({ a: z.string().describe("A") });
+    expect(problemsOf({ a: p.meta(read("Same summary in two places")).query(() => 1), b: p.meta(read("Same summary in two places")).query(() => 1) })).toEqual([
+      "x.b: has the same summary as x.a",
+    ]);
+    expect(problemsOf({ a: p.meta(read("Two inputs chained together")).input(field).input(z.object({ b: z.string() })).query(() => 1) })).toEqual([
+      "x.a: chains 2 inputs; give it one",
+    ]);
+    expect(problemsOf({ a: p.meta(read("A field without a description")).input(z.object({ b: z.string() })).query(() => 1) })).toEqual([
+      "x.a: the field b has no .describe()",
+    ]);
+    expect(problemsOf({ a: p.meta(read("A part that takes anything")).input(z.object({ b: z.unknown().describe("B") })).query(() => 1) })).toEqual([
+      "x.a: b takes anything; say why in looseInput",
+    ]);
+    expect(problemsOf({ a: p.meta({ mcp: { summary: "Typed all the way through", risk: "read", looseInput: "Why" } }).input(field).query(() => 1) })).toEqual([
+      "x.a: looseInput is set but every part is typed",
+    ]);
+    expect(problemsOf({ a: p.meta({ mcp: { summary: "An example that is wrong", risk: "read", example: { a: 1 } } }).input(field).query(() => 1) })).toEqual([
+      "x.a: the example does not parse",
+    ]);
+    expect(problemsOf({ a: p.meta(read("A date JSON cannot carry")).input(z.object({ d: z.date().describe("D") })).query(() => 1) })[0]).toMatch(
+      /^x\.a: the input has no JSON Schema/,
+    );
+  });
+
+  it("reports an alias that has drifted from its router", () => {
+    const other = t.router({ list: p.meta(read("Lists something else here")).query(() => []) });
+    expect(buildRegistry(t.router({ event, competition: other })).problems).toEqual([
+      "competition.list: is not the same procedure as event.list",
+    ]);
+  });
+});
