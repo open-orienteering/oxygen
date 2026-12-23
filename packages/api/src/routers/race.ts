@@ -22,7 +22,15 @@ import type { ControlMatch } from "@oxygen/shared";
 export const raceRouter = router({
   /** Look up a runner by SI card number for start / finish stations. */
   lookupByCard: kioskOrRaceOperateProcedure
-    .input(z.object({ cardNo: z.number().int().positive() }))
+    .meta({
+      mcp: {
+        summary: "Finds the runner who has an SI card, with class, course and times",
+        description: "Times are tenths of a second since midnight. `found` is false when nobody has it.",
+        risk: "read",
+        data: "personal",
+      },
+    })
+    .input(z.object({ cardNo: z.number().int().positive().describe("The SI card's number") }))
     .query(async ({ ctx, input }) => {
       const runner = await ctx.db.runner.findFirst({
         where: { eventId: ctx.event.id, cardNo: input.cardNo, removed: false },
@@ -89,7 +97,9 @@ export const raceRouter = router({
    * (`deciseconds`), with that zone (`timeZone`). Stations poll it now and
    * then and tick locally from the offset (`useEventClock`).
    */
-  serverTime: kioskOrRaceOperateProcedure.query(({ ctx }) => {
+  serverTime: kioskOrRaceOperateProcedure
+    .meta({ mcp: { hidden: "The clock that stations tick from; the answer is old before a client reads it." } })
+    .query(({ ctx }) => {
     const now = Date.now();
     const timeZone = eventTimeZone(ctx.event);
     return { now, deciseconds: timeOfDayDs(now, timeZone), timeZone };
@@ -97,9 +107,17 @@ export const raceRouter = router({
 
   /** Most-recent finishers, for the activity feed. */
   recentActivity: kioskOrRaceOperateProcedure
+    .meta({
+      mcp: {
+        summary: "Lists the runners with a finish time that changed last, with running time and status",
+        description: "Newest first. Times are tenths of a second since midnight, `runningTime` tenths of a second.",
+        risk: "read",
+        data: "personal",
+      },
+    })
     .input(
       z
-        .object({ limit: z.number().int().min(1).max(50).default(10) })
+        .object({ limit: z.number().int().min(1).max(50).default(10).describe("How many") })
         .optional(),
     )
     .query(async ({ ctx, input }) => {
@@ -141,7 +159,16 @@ export const raceRouter = router({
    * kiosk `kiosk-print-receipt` forwarder.
    */
   finishReceipt: kioskOrRaceOperateProcedure
-    .input(z.object({ runnerId: z.number().int() }))
+    .meta({
+      mcp: {
+        summary: "What a runner's receipt shows: splits, running time, status and place in the class",
+        description:
+          "Times are tenths of a second since midnight, splits and running times tenths of a second. null for a runner the event does not have.",
+        risk: "read",
+        data: "personal",
+      },
+    })
+    .input(z.object({ runnerId: z.number().int().describe("The runner's number, `id` in runner.list") }))
     .query(async ({ ctx, input }) => {
       const runner = await ctx.db.runner.findFirst({
         where: {
@@ -280,22 +307,32 @@ export const raceRouter = router({
    * `runnerId` (legacy field name; kept for compatibility).
    */
   recordFinish: raceOperateRaceProcedure
+    .meta({
+      mcp: {
+        summary: "Sets a runner's finish time by hand, as the finish station does",
+        description:
+          "A runner with another finish time already is refused with FINISH_EXISTS: ask the user, then send allowOverwrite. A later card read-out without a finish punch keeps this time.",
+        risk: "write",
+        data: "personal",
+        example: { runnerId: 12, finishTimeAbsolute: 402000 },
+      },
+    })
     .input(
       z
         .object({
-          id: z.number().int().optional(),
-          runnerId: z.number().int().optional(),
+          id: z.number().int().optional().describe("The same as runnerId"),
+          runnerId: z.number().int().optional().describe("The runner's number, `id` in runner.list"),
           // Absolute deciseconds since midnight (0 = clear the finish).
-          finishTimeAbsolute: absoluteTimeSchema.optional(),
-          finishTime: absoluteTimeSchema.optional(),
-          status: runnerStatusValueSchema.optional(),
+          finishTimeAbsolute: absoluteTimeSchema.optional().describe("Tenths of a second since midnight. 0, or no time at all, clears the finish"),
+          finishTime: absoluteTimeSchema.optional().describe("The same as finishTimeAbsolute"),
+          status: runnerStatusValueSchema.optional().describe("Set this status too, as a number (see runner.update). Without it the saved status stays"),
           /**
            * Replace a finish the runner already has with a different time
            * (WEB-53). Without it the call is refused with `FINISH_EXISTS`,
            * so the Finish Station asks first, even when its cached runner
            * row is stale.
            */
-          allowOverwrite: z.boolean().optional().default(false),
+          allowOverwrite: z.boolean().optional().default(false).describe("Replace the finish time the runner has"),
         })
         .refine((x) => (x.id ?? x.runnerId) != null, {
           message: "id or runnerId required",

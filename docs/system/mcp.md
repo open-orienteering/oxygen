@@ -76,7 +76,7 @@ A query is `read`, `external` or `admin`.
 | `event.current`, `changeWatermarks`, `counterState`, `dbStatus` | The web client's own state and change polls |
 | `course.getById`, `control.getById`, `class.getById`, `club.detail`, `runner.findByCard`, `lists.classesWithCounts` | Overlap `course.detail`, `control.list` and `control.detail`, `class.detail`, `club.getById`, `race.lookupByCard` and `class.list` |
 | `club.logoMap` | Tells the web client which logos it can load |
-| `control.serverTime` | Station programming; every call asks an NTP server |
+| `control.serverTime`, `race.serverTime` | Station programming, where every call asks an NTP server; the clock that stations tick from |
 | `control.suggestDescription` | Answers which map symbol lies where; asked point by point it would give the vector map away |
 
 `router-auth-sweep.test.ts` holds two lines of this: every procedure an anonymous caller may reach, and every one that asks for the node secret, is hidden. Procedures that also answer a kiosk key (`course.list`, `event.dashboard`) are not hidden: a kiosk is one more caller of them, and an MCP call never carries its key.
@@ -165,7 +165,9 @@ The reads of `event`, `course`, `control`, `courseMap`, `courseObject`, `pageObj
 
 The people of an event: classes with their course, fee and settings, one by one, many at once or from the club's class presets, and their order; runners, entered, changed one by one or many alike, set to Eventor's value, given back their rented card; clubs in the event and the club directory; the start draw; start list and results. Everything that names a runner is `personal`, the bulk edits too. A draw is previewed with `draw.preview` and saved with `draw.execute`, which takes the preview's seed and token and is confirmed: nothing brings the replaced start times back. Deleting a runner or a class is confirmed, and `class.deletePreview` says how many runners would be left in a class no list shows. A class preset belongs to the whole club, so adding, changing and deleting one is confirmed.
 
-The event's map settings and station programming are not described yet (Pending). The snapshot (section 1.7) is the full list.
+The race: a card's punches against its runner's course, with splits and what is missing; punches added, moved in time and removed by hand; a read-out's result saved, under the same guard as at a reader (`protected`, `needsConfirmation`); a finish time set by hand; cards given to runners; read-outs and punches out of readers' and units' memory, taken in and taken over; receipts; runners' GPS routes. All of it is `personal`, a card's number included. What a unit is (radio, AIR+, who stands where, that it was programmed) is an ordinary edit; the club's own units (`controlSeries`) are every event's, so their edits are confirmed. Claude programs no unit and reads no card: that needs the hardware.
+
+The event's map settings are not described yet (Pending). The snapshot (section 1.7) is the full list.
 
 ### 4.4 Errors
 
@@ -303,6 +305,7 @@ Before the first edit of a session, a large batch or a destructive operation, a 
 | The server's log without the address of a place | `request-log.test.ts` |
 | What a file is by its content, files in an input, tokens; `PUT` with a wrong address, from a web page, when MCP is off | `mcp-files.test.ts`, `mcp-http.test.ts` |
 | Classes, runners, clubs, the draw and the lists: from presets to results, a stale draw, club presets, a connection without personal data, the event's date | `integration/mcp-people.test.ts` |
+| Read-outs, punches by hand, finishes, memories, the club's units, GPS routes; what is asked before a result is replaced | `integration/mcp-race.test.ts` |
 | Files against a database: 24 images and their objects in one batch, two at the same moment, every refusal, time, limit, trail; a course import from preview to confirmation; addresses out | `integration/mcp-files.test.ts` |
 | `oxygen_render` and its route: the same bytes, refusals, a full queue, embargo and headers | `integration/render-picture.test.ts` |
 
@@ -311,12 +314,11 @@ Before the first edit of a session, a large batch or a destructive operation, a 
 | Part | Row |
 |---|---|
 | A scope and a rate for pictures; a budget in bytes and a rate for uploads; the platform's own request log, which has the address of a place | Q6a, Q6b |
-| `control.setAirPlusConfig`, `upsertConfig`, `recordProgramming`, `pushBackupPunch`, `importBackupPunches` | Q10b |
 | `course.applyUploadedMap`, `useClubMap`, `setMapRotation`, `setContourInterval` | Q10d |
 | Claude in the editor's list of who is there (presence is per course and per page; many operations name neither) | not planned |
 | Connections, scopes, OAuth, the MCP-only service | Q6a to Q6g (waits for the user) |
 | The list of REST routes with what serves each, and its test (needs the server builder) | Q6a |
 | Addresses on the MCP-only service: bound to a connection, for pictures only, fetched a few times | Q6a, Q6b |
 | Sending a map file, for `course.applyUploadedMap` | Q10d |
-| Descriptions for the remaining routers | Q10b to Q10e |
+| Descriptions for the remaining routers | Q10c to Q10e |
 | A venue box as an MCP server | Q11 (deferred) |

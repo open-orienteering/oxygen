@@ -1532,11 +1532,18 @@ export const controlRouter = router({
   }),
 
   setAirPlusConfig: coursesEditRaceProcedure
+    .meta({
+      mcp: {
+        summary: "Turns AIR+ on or off for the event, and sets how long the control units stay awake",
+        description: "It is what the units get when they are programmed next; it does not reach units in the forest.",
+        risk: "write",
+      },
+    })
     .input(
       z.object({
-        enabled: z.boolean().optional(),
-        airPlus: z.boolean().optional(),
-        awakeHours: z.number().int().min(1).max(48).optional(),
+        enabled: z.boolean().optional().describe("Contact-free punching for the event"),
+        airPlus: z.boolean().optional().describe("The same as enabled"),
+        awakeHours: z.number().int().min(1).max(48).optional().describe("Hours a unit stays awake after it was programmed or punched"),
       }),
     )
     .mutation(async ({ ctx, input }) => {
@@ -1562,14 +1569,23 @@ export const controlRouter = router({
    * is single-control only — it doesn't make sense for bulk edits.
    */
   upsertConfig: coursesEditRaceProcedure
+    .meta({
+      mcp: {
+        summary: "Sets what controls' units are: radio, AIR+ and which unit stands there",
+        description:
+          "It is what the units get when they are programmed next. `airPlusEnabled` for the whole event is in control.setAirPlusConfig.",
+        risk: "write",
+      },
+    })
     .input(
       z.object({
-        controlId: z.number().int().optional(),
-        controlIds: z.array(z.number().int()).optional(),
+        controlId: z.number().int().optional().describe("The control's id: its punch code, or its number when it has none"),
+        controlIds: z.array(z.number().int()).optional().describe("Several controls at once, instead of controlId"),
         radioType: z
           .enum(["normal", "internal_radio", "public_radio"])
-          .optional(),
-        airPlus: z.enum(["default", "on", "off"]).optional(),
+          .optional()
+          .describe("normal has no radio; internal_radio is for the organisers; public_radio is for speaker and live results"),
+        airPlus: z.enum(["default", "on", "off"]).optional().describe("default does as the event does"),
         /**
          * Per-control AIR+ "autosend" override. The protocol values
          * are 'last' (send only the most recent unsent punch), 'unsent'
@@ -1578,8 +1594,8 @@ export const controlRouter = router({
          * will move into a per-control JSONB once the EventPage AIR+
          * panel needs to read it back.
          */
-        autosendMode: z.enum(["last", "unsent", "all"]).optional(),
-        stationSerial: z.number().int().nullable().optional(),
+        autosendMode: z.enum(["last", "unsent", "all"]).optional().describe("What a radio unit sends of a card: the last punch, those not sent yet, or all"),
+        stationSerial: z.number().int().nullable().optional().describe("Serial number of the unit that stands there; null for none. For one control only"),
       }),
     )
     .mutation(async ({ ctx, input }) => {
@@ -1694,21 +1710,29 @@ export const controlRouter = router({
    * `battery_low` flag to drive the low-battery badge.
    */
   recordProgramming: coursesEditProcedure
+    .meta({
+      mcp: {
+        summary: "Notes that a control unit was programmed, with its code, battery and firmware",
+        description:
+          "A note about work somebody has done: it does not program a unit. Oxygen's own programming page makes it by itself.",
+        risk: "write",
+      },
+    })
     .input(
       z.object({
-        stationSerial: z.number().int(),
-        controlId: z.number().int().optional(),
+        stationSerial: z.number().int().describe("The unit's serial number"),
+        controlId: z.number().int().optional().describe("The control's id: its punch code, or its number when it has none"),
         /**
          * `programmedCode` is the legacy input name (the code the
          * station was just programmed to advertise); the DB column
          * was renamed to `lastProgrammedCode` in the PG schema so we
          * accept both shapes.
          */
-        programmedCode: z.number().int().optional(),
-        lastProgrammedCode: z.number().int().optional(),
-        firmwareVersion: z.string().optional(),
-        modelId: z.number().int().optional(),
-        modelName: z.string().optional(),
+        programmedCode: z.number().int().optional().describe("The same as lastProgrammedCode"),
+        lastProgrammedCode: z.number().int().optional().describe("The punch code the unit now has"),
+        firmwareVersion: z.string().optional().describe("The unit's firmware"),
+        modelId: z.number().int().optional().describe("SPORTident's number for the model"),
+        modelName: z.string().optional().describe("The model, such as BSF8"),
         /**
          * Battery voltage in **millivolts** read from the station during
          * programming. Persisted on `control_units.battery_voltage_mv`
@@ -1721,11 +1745,11 @@ export const controlRouter = router({
          * reports volts), which would otherwise persist as a few mV and
          * permanently mark the unit as flat.
          */
-        batteryVoltage: batteryMvSchema,
-        batteryVoltageMv: batteryMvSchema,
-        batteryLow: z.boolean().optional(),
+        batteryVoltage: batteryMvSchema.describe("The same as batteryVoltageMv"),
+        batteryVoltageMv: batteryMvSchema.describe("The unit's battery in millivolts"),
+        batteryLow: z.boolean().optional().describe("The battery should be changed"),
         /** Operator flagged that they wiped the station's backup memory. */
-        memoryCleared: z.boolean().optional(),
+        memoryCleared: z.boolean().optional().describe("The memory was cleared"),
         /**
          * SRR_CFG bit read from the station while programming. The
          * Controls page surfaces this as an "SRR+" badge so the
@@ -1734,7 +1758,7 @@ export const controlRouter = router({
          * an AIR+ unit without SRR). Optional because older callers
          * never sent it; absent → leave the persisted value alone.
          */
-        srrCfg: z.boolean().optional(),
+        srrCfg: z.boolean().optional().describe("Its short range radio is on"),
       }),
     )
     .mutation(async ({ ctx, input }) => {
@@ -1903,7 +1927,16 @@ export const controlRouter = router({
    * matcher) see it.
    */
   pushBackupPunch: raceOperateRaceProcedure
-    .input(z.object({ punchId: z.string().uuid() }))
+    .meta({
+      mcp: {
+        summary: "Lets a punch from a control unit's memory count for its card",
+        description:
+          "From then on the read-out counts it with the card's own. The runner's saved result does not change by itself: see cardReadout.applyResult.",
+        risk: "write",
+        data: "personal",
+      },
+    })
+    .input(z.object({ punchId: z.string().uuid().describe("`id` in control.listAllBackupPunches; one with `pushedToPunch` counts already") }))
     .mutation(async ({ ctx, input }) => {
       const bp = await ctx.db.punch.findUnique({ where: { id: input.punchId } });
       if (!bp || bp.eventId !== ctx.event.id) {
@@ -1971,21 +2004,32 @@ export const controlRouter = router({
    * once it is pushed (`pushBackupPunch` adds the `manual` mirror).
    */
   importBackupPunches: raceOperateRaceProcedure
+    .meta({
+      mcp: {
+        summary: "Takes in the punches a control unit kept in its memory, as evidence",
+        description:
+          "They count for nobody until control.pushBackupPunch takes one over. Sending the same memory twice stores it twice.",
+        risk: "write",
+        data: "personal",
+      },
+    })
     .input(
       z.object({
-        controlId: z.number().int().optional(),
-        stationSerial: z.number().int().optional(),
-        punches: z.array(
-          z.object({
-            cardNo: z.number().int(),
-            punchTime: z.number().int().optional(),
-            punchDatetime: z.string().optional(),
-            controlCode: z.number().int().optional(),
-            time: z.number().int().optional(),
-            punchedAt: z.string().optional(),
-            subSecond: z.number().int().optional(),
-          }),
-        ),
+        controlId: z.number().int().optional().describe("The control's id: its punch code, or its number when it has none"),
+        stationSerial: z.number().int().optional().describe("The unit's serial number"),
+        punches: z
+          .array(
+            z.object({
+              cardNo: z.number().int().describe("The SI card's number"),
+              punchTime: z.number().int().optional().describe("The same as time"),
+              punchDatetime: z.string().optional().describe("The same as punchedAt"),
+              controlCode: z.number().int().optional().describe("The punch code; without it the control's"),
+              time: z.number().int().optional().describe("The unit's clock, in tenths of a second since midnight"),
+              punchedAt: z.string().optional().describe("Date and time as an ISO string, when the unit knows the date"),
+              subSecond: z.number().int().optional().describe("The unit's own fraction of the second, in 1/256"),
+            }),
+          )
+          .describe("The punches in the memory"),
       }),
     )
     .mutation(async ({ ctx, input }) => {

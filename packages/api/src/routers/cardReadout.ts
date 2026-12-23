@@ -430,34 +430,44 @@ async function findRunnerUuidByCard(
 
 // ─── Schemas ───────────────────────────────────────────────
 
+const CARD_SAYS = {
+  cardNo: "The SI card's number",
+  runnerId: "The runner's number, `id` in runner.list",
+  time: "Tenths of a second since midnight; 0 when the punch has no time",
+  headerTime: "As on the card, in tenths of a second since midnight; null or left out when it has none",
+  punchId: "The punch's id: `freePunchId` in cardReadout.readoutByRunner",
+} as const;
+
 const storeReadoutInput = z.object({
-  cardNo: z.number().int().positive(),
-  cardType: z.string().optional().default(""),
-  punches: z.array(
-    z.object({
-      controlCode: z.number().int(),
-      time: z.number().int(),
-      subSecond: z.number().int().optional(),
-      unit: z.number().int().optional(),
-    }),
-  ),
+  cardNo: z.number().int().positive().describe(CARD_SAYS.cardNo),
+  cardType: z.string().optional().default("").describe("Such as SI9, SI11 or SIAC"),
+  punches: z
+    .array(
+      z.object({
+        controlCode: z.number().int().describe("The control's punch code"),
+        time: z.number().int().describe(CARD_SAYS.time),
+        subSecond: z.number().int().optional().describe("The unit's own fraction of the second, in 1/256"),
+        unit: z.number().int().optional().describe("The control unit's serial number"),
+      }),
+    )
+    .describe("The control punches in the card's order, without check, start and finish"),
   /** Optional times read off the card itself (absolute deciseconds). */
-  checkTime: z.number().int().nullable().optional(),
-  startTime: z.number().int().nullable().optional(),
-  finishTime: z.number().int().nullable().optional(),
-  voltageMv: z.number().int().optional().default(0),
-  batteryVoltage: z.number().int().optional(), // mV — alias for voltageMv
-  batteryLow: z.boolean().optional(),
-  punchesFresh: z.boolean().optional(),
-  ownerData: z.record(z.string(), z.unknown()).optional(),
-  metadata: z.record(z.string(), z.unknown()).optional(),
-  stationId: z.string().optional(),
+  checkTime: z.number().int().nullable().optional().describe(CARD_SAYS.headerTime),
+  startTime: z.number().int().nullable().optional().describe(CARD_SAYS.headerTime),
+  finishTime: z.number().int().nullable().optional().describe(CARD_SAYS.headerTime),
+  voltageMv: z.number().int().optional().default(0).describe("The card's battery in millivolts; 0 when it has none"),
+  batteryVoltage: z.number().int().optional().describe("The same as voltageMv, for older web bundles"), // mV
+  batteryLow: z.boolean().optional().describe("The reader said that the battery is low"),
+  punchesFresh: z.boolean().optional().describe("false when the punches are from an earlier day or event. They then never replace those of a result"),
+  ownerData: z.record(z.string(), z.unknown()).optional().describe("Owner's name and club as written on the card"),
+  metadata: z.record(z.string(), z.unknown()).optional().describe("The card's own facts, such as its battery date"),
+  stationId: z.string().optional().describe("Which reader it was read at"),
   /**
    * Original read time for backup-imported readouts. When omitted, the
    * cardReadout row's `read_at` defaults to NOW(). Used by
    * `pushReadoutBackup` so replayed readouts keep their original timestamp.
    */
-  readAt: z.string().datetime().optional(),
+  readAt: z.string().datetime().optional().describe("When it was read, as an ISO time; now without it"),
 });
 
 export type StoreReadoutInput = z.infer<typeof storeReadoutInput>;
@@ -873,6 +883,17 @@ export const cardReadoutRouter = router({
    * pre-start scan.
    */
   storeReadout: raceOperateRaceProcedure
+    .meta({
+      mcp: {
+        summary: "Stores a card read-out: the punches, start and finish of one SI card",
+        description:
+          "For a read-out typed in or recovered from elsewhere; readers send their own. It does not set the runner's result: cardReadout.applyResult does. `punchesRelevant` in the answer says whether the punches fit the runner's course. With a Google Sheet set up for the event a line goes there too.",
+        risk: "write",
+        data: "personal",
+        looseInput: "ownerData and metadata are kept as sent; see ReadoutHistoryOwnerData and ReadoutHistoryMetadata in cardReadout.ts.",
+        example: { cardNo: 8123456, punches: [{ controlCode: 31, time: 361200 }, { controlCode: 32, time: 363000 }], startTime: 360000, finishTime: 366000 },
+      },
+    })
     .input(storeReadoutInput)
     .mutation(async ({ ctx, input }) => {
       // Readout + its card.read journal entry commit or roll back together
@@ -921,7 +942,16 @@ export const cardReadoutRouter = router({
    * `{ found: false }` shape when no runner is registered for this card.
    */
   readout: kioskOrRaceOperateProcedure
-    .input(z.object({ cardNo: z.number().int() }))
+    .meta({
+      mcp: {
+        summary: "Checks an SI card's punches against its runner's course: splits, missing controls, time",
+        description:
+          "Times are tenths of a second since midnight, running times and splits tenths of a second. `controls` is the course with the punch for each control, `missingControls` what is missing, `extraPunches` the rest. `timing.status` is what the punches give and `runner.dbStatus` what is saved. `found` is false for a card without a runner.",
+        risk: "read",
+        data: "personal",
+      },
+    })
+    .input(z.object({ cardNo: z.number().int().describe(CARD_SAYS.cardNo) }))
     .query(async ({ ctx, input }) => {
       const eventId = ctx.event.id;
       if (input.cardNo <= 0) {
@@ -950,7 +980,16 @@ export const cardReadoutRouter = router({
    * Card Readout page and by RunnerMapPreview.
    */
   readoutByRunner: raceOperateProcedure
-    .input(z.object({ runnerId: z.number().int() }))
+    .meta({
+      mcp: {
+        summary: "Checks a runner's punches against their course: splits, missing controls, time",
+        description:
+          "Times are tenths of a second since midnight, running times and splits tenths of a second. `controls` is the course with the punch for each control, `missingControls` what is missing, `extraPunches` the rest. `timing.status` is what the punches give and `runner.dbStatus` what is saved. Punches added by hand or from a radio have a `freePunchId`.",
+        risk: "read",
+        data: "personal",
+      },
+    })
+    .input(z.object({ runnerId: z.number().int().describe(CARD_SAYS.runnerId) }))
     .query(async ({ ctx, input }) => {
       const runner = await ctx.db.runner.findFirst({
         where: { eventId: ctx.event.id, seq: input.runnerId, removed: false },
@@ -971,16 +1010,25 @@ export const cardReadoutRouter = router({
    * read produces a real result.
    */
   applyResult: raceOperateRaceProcedure
+    .meta({
+      mcp: {
+        summary: "Saves a read-out's result on the runner: start, finish and status",
+        description:
+          "Send `timing.startTime`, `finishTime` and `status` from cardReadout.readoutByRunner. `outcome` in the answer says what happened: applied; unchanged; protected (disqualified or set by hand, use runner.update); or needsConfirmation, when a read-out without a finish or with old punches would replace a saved result, or the runner was set as not starting. Then ask the user, and send confirmed.",
+        risk: "write",
+        data: "personal",
+      },
+    })
     .input(
       z.object({
-        runnerId: z.number().int(),
-        status: runnerStatusValueSchema,
-        finishTime: absoluteTimeSchema, // absolute deciseconds
-        startTime: absoluteTimeSchema, // absolute deciseconds
+        runnerId: z.number().int().describe(CARD_SAYS.runnerId),
+        status: runnerStatusValueSchema.describe("`timing.status` of the read-out: 1 OK, 3 missing punch, 4 did not finish; all of them stand in runner.update"),
+        finishTime: absoluteTimeSchema.describe("Tenths of a second since midnight; 0 for none"),
+        startTime: absoluteTimeSchema.describe("Tenths of a second since midnight; 0 for none"),
         /** The reader's "punches are fresh" verdict (RES-01). */
-        punchesFresh: z.boolean().optional(),
+        punchesFresh: z.boolean().optional().describe("false when the punches are from an earlier day or event"),
         /** The operator accepted replacing the stored result (never a DQ). */
-        confirmed: z.boolean().optional(),
+        confirmed: z.boolean().optional().describe("The user has agreed that this replaces what is saved, after needsConfirmation"),
       }),
     )
     .mutation(async ({ ctx, input }) => {
@@ -1022,7 +1070,21 @@ export const cardReadoutRouter = router({
    * journaled. Never called by the readout itself.
    */
   acceptVariant: raceOperateRaceProcedure
-    .input(z.object({ runnerId: z.number().int(), courseId: z.number().int() }))
+    .meta({
+      mcp: {
+        summary: "Accepts that a runner ran another variant of the course, and saves the result with it",
+        description:
+          "For a class whose course has variations. The punches must fit the variant completely. `otherVariantMatches` in cardReadout.readoutByRunner lists those that do.",
+        risk: "write",
+        data: "personal",
+      },
+    })
+    .input(
+      z.object({
+        runnerId: z.number().int().describe(CARD_SAYS.runnerId),
+        courseId: z.number().int().describe("The variant the runner ran, `courseId` in `otherVariantMatches`"),
+      }),
+    )
     .mutation(async ({ ctx, input }) => {
       const runner = await ctx.db.runner.findFirst({
         where: { eventId: ctx.event.id, seq: input.runnerId, removed: false },
@@ -1102,9 +1164,16 @@ export const cardReadoutRouter = router({
 
   /** History of recent card readouts for the active event. */
   recent: raceOperateProcedure
+    .meta({
+      mcp: {
+        summary: "Lists the latest card read-outs: card, reader and time, newest first",
+        risk: "read",
+        data: "personal",
+      },
+    })
     .input(
       z
-        .object({ limit: z.number().int().min(1).max(500).default(50) })
+        .object({ limit: z.number().int().min(1).max(500).default(50).describe("How many") })
         .optional(),
     )
     .query(async ({ ctx, input }) => {
@@ -1125,7 +1194,14 @@ export const cardReadoutRouter = router({
 
   /** Look up a stored readout by id (UUID). */
   getById: raceOperateProcedure
-    .input(z.object({ id: z.string().uuid() }))
+    .meta({
+      mcp: {
+        summary: "One stored card read-out with its punches as they were read",
+        risk: "read",
+        data: "personal",
+      },
+    })
+    .input(z.object({ id: z.string().uuid().describe("The read-out's id, from cardReadout.recent or cardReadout.readoutHistory") }))
     .query(async ({ ctx, input }) => {
       const r = await ctx.db.cardReadout.findUnique({
         where: { id: input.id },
@@ -1156,7 +1232,16 @@ export const cardReadoutRouter = router({
    * latest readout + the runner row. Cards with no readout yet still
    * appear with `cardType: ""` and `batteryVoltage: null`.
    */
-  cardList: raceOperateProcedure.query(async ({ ctx }) => {
+  cardList: raceOperateProcedure
+    .meta({
+      mcp: {
+        summary: "Lists the SI cards read in the event, with runner, battery and number of punches",
+        description: "One row per card. `isRentalCard` and `cardReturned` tell which rented cards are still out.",
+        risk: "read",
+        data: "personal",
+      },
+    })
+    .query(async ({ ctx }) => {
     const cards = await ctx.db.card.findMany({
       where: { eventId: ctx.event.id, removed: false },
       orderBy: { cardNo: "asc" },
@@ -1253,7 +1338,15 @@ export const cardReadoutRouter = router({
    * given `cardNo`, so the page can render "unknown card" gracefully.
    */
   cardDetail: raceOperateProcedure
-    .input(z.object({ cardNo: z.number().int() }))
+    .meta({
+      mcp: {
+        summary: "One SI card: its punches with check, start and finish, its battery, owner and runner",
+        description: "Times are tenths of a second since midnight. null for a card the event does not know.",
+        risk: "read",
+        data: "personal",
+      },
+    })
+    .input(z.object({ cardNo: z.number().int().describe(CARD_SAYS.cardNo) }))
     .query(async ({ ctx, input }) => {
       const card = await ctx.db.card.findFirst({
         where: { eventId: ctx.event.id, cardNo: input.cardNo, removed: false },
@@ -1324,7 +1417,16 @@ export const cardReadoutRouter = router({
 
   /** History of every readout for a card. */
   readoutHistory: raceOperateProcedure
-    .input(z.object({ cardNo: z.number().int() }))
+    .meta({
+      mcp: {
+        summary: "Every read-out of one SI card, newest first, at most 100",
+        description:
+          "The control punches as they were read, in tenths of a second since midnight; check, start and finish are in cardReadout.cardDetail.",
+        risk: "read",
+        data: "personal",
+      },
+    })
+    .input(z.object({ cardNo: z.number().int().describe(CARD_SAYS.cardNo) }))
     .query(async ({ ctx, input }) => {
       const rows = await ctx.db.cardReadout.findMany({
         where: { eventId: ctx.event.id, cardNo: input.cardNo },
@@ -1358,11 +1460,20 @@ export const cardReadoutRouter = router({
    * is created if it doesn't exist yet.
    */
   linkCardToRunner: raceOperateRaceProcedure
+    .meta({
+      mcp: {
+        summary: "Gives an SI card to a runner, or takes it from the runner who has it",
+        description:
+          "Give cardNo. A card another runner has is a CONFLICT: take it from them first. The runner's saved result stays as it is.",
+        risk: "write",
+        data: "personal",
+      },
+    })
     .input(
       z.object({
-        cardNo: z.number().int().optional(),
-        cardId: z.number().int().optional(),
-        runnerId: z.number().int().nullable(),
+        cardNo: z.number().int().optional().describe(CARD_SAYS.cardNo),
+        cardId: z.number().int().optional().describe("Instead of cardNo: the card's `id` in cardReadout.cardList"),
+        runnerId: z.number().int().nullable().describe(`${CARD_SAYS.runnerId}; null takes the card from whoever has it`),
       }),
     )
     .mutation(async ({ ctx, input }) => {
@@ -1448,11 +1559,20 @@ export const cardReadoutRouter = router({
 
   /** Append a free punch to a card. */
   addPunch: raceOperateRaceProcedure
+    .meta({
+      mcp: {
+        summary: "Adds a punch by hand to an SI card, such as one a unit did not write",
+        description:
+          "The read-out counts it with the card's own. The saved result does not change by itself: check cardReadout.readoutByRunner, then cardReadout.applyResult.",
+        risk: "write",
+        data: "personal",
+      },
+    })
     .input(
       z.object({
-        cardNo: z.number().int(),
-        controlCode: z.number().int(),
-        time: z.number().int(), // absolute deciseconds
+        cardNo: z.number().int().describe(CARD_SAYS.cardNo),
+        controlCode: z.number().int().describe("The control's punch code; 1 for a start punch, 2 for a finish punch"),
+        time: z.number().int().describe(CARD_SAYS.time), // absolute deciseconds
       }),
     )
     .mutation(async ({ ctx, input }) => {
@@ -1499,7 +1619,15 @@ export const cardReadoutRouter = router({
 
   /** Remove a free punch by id (UUID). */
   removePunch: raceOperateRaceProcedure
-    .input(z.object({ punchId: z.string().uuid() }))
+    .meta({
+      mcp: {
+        summary: "Removes a punch that was added by hand or came from a radio control",
+        description: "A punch the card itself has cannot be removed. The saved result does not change by itself.",
+        risk: "write",
+        data: "personal",
+      },
+    })
+    .input(z.object({ punchId: z.string().uuid().describe(CARD_SAYS.punchId) }))
     .mutation(async ({ ctx, input }) => {
       const p = await ctx.db.punch.findFirst({
         where: { id: input.punchId, eventId: ctx.event.id },
@@ -1529,7 +1657,15 @@ export const cardReadoutRouter = router({
 
   /** Adjust the time on an existing free punch. */
   updatePunchTime: raceOperateRaceProcedure
-    .input(z.object({ punchId: z.string().uuid(), time: z.number().int() }))
+    .meta({
+      mcp: {
+        summary: "Changes the time of a punch that was added by hand or came from a radio control",
+        description: "The saved result does not change by itself.",
+        risk: "write",
+        data: "personal",
+      },
+    })
+    .input(z.object({ punchId: z.string().uuid().describe(CARD_SAYS.punchId), time: z.number().int().describe(CARD_SAYS.time) }))
     .mutation(async ({ ctx, input }) => {
       const zeroTime = ctx.event.zeroTime;
       const p = await ctx.db.punch.findFirst({
@@ -1574,30 +1710,44 @@ export const cardReadoutRouter = router({
    * `(eventId, punchesHash)` unique constraint silently drops re-imports.
    */
   importReadoutBackups: raceOperateRaceProcedure
+    .meta({
+      mcp: {
+        summary: "Takes in the read-outs a reader kept in its memory, for review",
+        description:
+          "They change no result until cardReadout.pushReadoutBackup takes one over. One that is there already is skipped and counted in `duplicates`.",
+        risk: "write",
+        data: "personal",
+        looseInput: "ownerData is kept as sent; see ReadoutHistoryOwnerData in cardReadout.ts.",
+      },
+    })
     .input(
       z.object({
-        stationSerial: z.number().int().optional(),
-        records: z.array(
-          z.object({
-            slotAddress: z.number().int(),
-            cardNo: z.number().int().positive(),
-            cardType: z.string().optional().default(""),
-            punches: z.array(
-              z.object({
-                controlCode: z.number().int(),
-                time: z.number().int(),
-                subSecond: z.number().int().optional(),
-              }),
-            ),
-            startTime: z.number().int().nullable().optional(),
-            finishTime: z.number().int().nullable().optional(),
-            checkTime: z.number().int().nullable().optional(),
-            clearTime: z.number().int().nullable().optional(),
-            ownerData: z.record(z.string(), z.unknown()).optional(),
-            /** Hex-encoded raw slot bytes (optional, for forensics). */
-            rawBytesHex: z.string().optional(),
-          }),
-        ),
+        stationSerial: z.number().int().optional().describe("The reader's serial number"),
+        records: z
+          .array(
+            z.object({
+              slotAddress: z.number().int().describe("Where in the reader's memory it was"),
+              cardNo: z.number().int().positive().describe(CARD_SAYS.cardNo),
+              cardType: z.string().optional().default("").describe("Such as SI9, SI11 or SIAC"),
+              punches: z
+                .array(
+                  z.object({
+                    controlCode: z.number().int().describe("The control's punch code"),
+                    time: z.number().int().describe(CARD_SAYS.time),
+                    subSecond: z.number().int().optional().describe("The unit's own fraction of the second, in 1/256"),
+                  }),
+                )
+                .describe("The control punches in the card's order"),
+              startTime: z.number().int().nullable().optional().describe(CARD_SAYS.headerTime),
+              finishTime: z.number().int().nullable().optional().describe(CARD_SAYS.headerTime),
+              checkTime: z.number().int().nullable().optional().describe(CARD_SAYS.headerTime),
+              clearTime: z.number().int().nullable().optional().describe(CARD_SAYS.headerTime),
+              ownerData: z.record(z.string(), z.unknown()).optional().describe("Owner's name and club as written on the card"),
+              /** Hex-encoded raw slot bytes (optional, for forensics). */
+              rawBytesHex: z.string().optional().describe("The memory's own bytes in hexadecimal, kept for later"),
+            }),
+          )
+          .describe("One per read-out in the memory"),
       }),
     )
     .mutation(async ({ ctx, input }) => {
@@ -1636,7 +1786,16 @@ export const cardReadoutRouter = router({
    * badges: linked runner (if any), and whether the row has already been
    * pushed into card_readouts.
    */
-  listReadoutBackups: raceOperateProcedure.query(async ({ ctx }) => {
+  listReadoutBackups: raceOperateProcedure
+    .meta({
+      mcp: {
+        summary: "Lists the read-outs taken in from readers' memories, with runner and what became of them",
+        description: "`matchStatus`: pending can be taken over, pushed already is, no_runner has a card nobody has.",
+        risk: "read",
+        data: "personal",
+      },
+    })
+    .query(async ({ ctx }) => {
     const eventId = ctx.event.id;
     const rows = await ctx.db.cardReadoutBackup.findMany({
       where: { eventId },
@@ -1724,7 +1883,16 @@ export const cardReadoutRouter = router({
    * existing pushedReadoutId without doing the work twice.
    */
   pushReadoutBackup: raceOperateRaceProcedure
-    .input(z.object({ backupId: z.string().uuid() }))
+    .meta({
+      mcp: {
+        summary: "Takes over a read-out from a reader's memory, as if the card were read now",
+        description:
+          "The runner gets the result, unless what is saved is protected or needs a yes: `apply.outcome` says which, as for cardReadout.applyResult. With a Google Sheet set up for the event a line goes there too.",
+        risk: "write",
+        data: "personal",
+      },
+    })
+    .input(z.object({ backupId: z.string().uuid().describe("`id` in cardReadout.listReadoutBackups") }))
     .mutation(async ({ ctx, input }) => {
       const eventId = ctx.event.id;
       const zeroTime = ctx.event.zeroTime;

@@ -1,6 +1,125 @@
 {
   "version": 1,
   "operations": {
+    "cardReadout.acceptVariant": {
+      "type": "mutation",
+      "risk": "write",
+      "data": "personal",
+      "summary": "Accepts that a runner ran another variant of the course, and saves the result with it",
+      "input": "d484c88c564b6fa8"
+    },
+    "cardReadout.addPunch": {
+      "type": "mutation",
+      "risk": "write",
+      "data": "personal",
+      "summary": "Adds a punch by hand to an SI card, such as one a unit did not write",
+      "input": "b184d25a6eaffea6"
+    },
+    "cardReadout.applyResult": {
+      "type": "mutation",
+      "risk": "write",
+      "data": "personal",
+      "summary": "Saves a read-out's result on the runner: start, finish and status",
+      "input": "ab77a728437702b8"
+    },
+    "cardReadout.cardDetail": {
+      "type": "query",
+      "risk": "read",
+      "data": "personal",
+      "summary": "One SI card: its punches with check, start and finish, its battery, owner and runner",
+      "input": "bb4abfa7156a601a"
+    },
+    "cardReadout.cardList": {
+      "type": "query",
+      "risk": "read",
+      "data": "personal",
+      "summary": "Lists the SI cards read in the event, with runner, battery and number of punches",
+      "input": null
+    },
+    "cardReadout.getById": {
+      "type": "query",
+      "risk": "read",
+      "data": "personal",
+      "summary": "One stored card read-out with its punches as they were read",
+      "input": "ac5e6f8a2c8b936f"
+    },
+    "cardReadout.importReadoutBackups": {
+      "type": "mutation",
+      "risk": "write",
+      "data": "personal",
+      "summary": "Takes in the read-outs a reader kept in its memory, for review",
+      "input": "9a54bad99d88bcad"
+    },
+    "cardReadout.linkCardToRunner": {
+      "type": "mutation",
+      "risk": "write",
+      "data": "personal",
+      "summary": "Gives an SI card to a runner, or takes it from the runner who has it",
+      "input": "d83db2a19ef0e355"
+    },
+    "cardReadout.listReadoutBackups": {
+      "type": "query",
+      "risk": "read",
+      "data": "personal",
+      "summary": "Lists the read-outs taken in from readers' memories, with runner and what became of them",
+      "input": null
+    },
+    "cardReadout.pushReadoutBackup": {
+      "type": "mutation",
+      "risk": "write",
+      "data": "personal",
+      "summary": "Takes over a read-out from a reader's memory, as if the card were read now",
+      "input": "4fefd0c3b641bec2"
+    },
+    "cardReadout.readout": {
+      "type": "query",
+      "risk": "read",
+      "data": "personal",
+      "summary": "Checks an SI card's punches against its runner's course: splits, missing controls, time",
+      "input": "bb4abfa7156a601a"
+    },
+    "cardReadout.readoutByRunner": {
+      "type": "query",
+      "risk": "read",
+      "data": "personal",
+      "summary": "Checks a runner's punches against their course: splits, missing controls, time",
+      "input": "3b8e396c8b2be994"
+    },
+    "cardReadout.readoutHistory": {
+      "type": "query",
+      "risk": "read",
+      "data": "personal",
+      "summary": "Every read-out of one SI card, newest first, at most 100",
+      "input": "bb4abfa7156a601a"
+    },
+    "cardReadout.recent": {
+      "type": "query",
+      "risk": "read",
+      "data": "personal",
+      "summary": "Lists the latest card read-outs: card, reader and time, newest first",
+      "input": "7fe91653180c1f1d"
+    },
+    "cardReadout.removePunch": {
+      "type": "mutation",
+      "risk": "write",
+      "data": "personal",
+      "summary": "Removes a punch that was added by hand or came from a radio control",
+      "input": "c4ffeed4786ae709"
+    },
+    "cardReadout.storeReadout": {
+      "type": "mutation",
+      "risk": "write",
+      "data": "personal",
+      "summary": "Stores a card read-out: the punches, start and finish of one SI card",
+      "input": "3e26a96b25bfdb97"
+    },
+    "cardReadout.updatePunchTime": {
+      "type": "mutation",
+      "risk": "write",
+      "data": "personal",
+      "summary": "Changes the time of a punch that was added by hand or came from a radio control",
+      "input": "e4c6c786eb8da638"
+    },
     "class.bulkUpdate": {
       "type": "mutation",
       "risk": "write",
@@ -171,6 +290,13 @@
     "control.getById": {
       "hidden": "Overlaps control.list and control.detail and counts removed courses."
     },
+    "control.importBackupPunches": {
+      "type": "mutation",
+      "risk": "write",
+      "data": "personal",
+      "summary": "Takes in the punches a control unit kept in its memory, as evidence",
+      "input": "15427ab781788634"
+    },
     "control.lastChange": {
       "type": "query",
       "risk": "read",
@@ -191,6 +317,19 @@
       "summary": "Lists the punches read from the control units' memory, matched to the runners",
       "input": null
     },
+    "control.pushBackupPunch": {
+      "type": "mutation",
+      "risk": "write",
+      "data": "personal",
+      "summary": "Lets a punch from a control unit's memory count for its card",
+      "input": "a6c23ada735193ae"
+    },
+    "control.recordProgramming": {
+      "type": "mutation",
+      "risk": "write",
+      "summary": "Notes that a control unit was programmed, with its code, battery and firmware",
+      "input": "01a0b7d11a939c01"
+    },
     "control.restore": {
       "type": "mutation",
       "risk": "write",
@@ -200,6 +339,12 @@
     "control.serverTime": {
       "hidden": "Station-programming clock check that probes an NTP server on each call."
     },
+    "control.setAirPlusConfig": {
+      "type": "mutation",
+      "risk": "write",
+      "summary": "Turns AIR+ on or off for the event, and sets how long the control units stay awake",
+      "input": "9cda1c8be6503e35"
+    },
     "control.suggestDescription": {
       "hidden": "Answers which map symbol lies where; asked point by point it would give the vector map away."
     },
@@ -208,6 +353,66 @@
       "risk": "write",
       "summary": "Changes a control: its position, code, status, description or notes",
       "input": "94f5379352640865"
+    },
+    "control.upsertConfig": {
+      "type": "mutation",
+      "risk": "write",
+      "summary": "Sets what controls' units are: radio, AIR+ and which unit stands there",
+      "input": "9c7d3f565da01c63"
+    },
+    "controlSeries.addControls": {
+      "type": "mutation",
+      "risk": "destructive",
+      "summary": "Adds units with a range of punch codes to one of the club's sets",
+      "input": "420a939020d1cb61"
+    },
+    "controlSeries.allocation": {
+      "type": "query",
+      "risk": "read",
+      "summary": "Lists the punch codes the club's sets of control units have in use, in the order they are taken",
+      "input": null
+    },
+    "controlSeries.createSeries": {
+      "type": "mutation",
+      "risk": "destructive",
+      "summary": "Adds a set of control units to the club's",
+      "input": "d92d0ddce2f95c0f"
+    },
+    "controlSeries.deleteControl": {
+      "type": "mutation",
+      "risk": "destructive",
+      "summary": "Deletes one control unit from the club's sets",
+      "input": "36d519b194c3aaae"
+    },
+    "controlSeries.deleteSeries": {
+      "type": "mutation",
+      "risk": "destructive",
+      "summary": "Deletes one of the club's sets of control units, with all its units",
+      "input": "514331f60eb16d22"
+    },
+    "controlSeries.list": {
+      "type": "query",
+      "risk": "read",
+      "summary": "Lists the club's sets of control units, with every unit's code, type and state",
+      "input": null
+    },
+    "controlSeries.moveSeries": {
+      "type": "mutation",
+      "risk": "destructive",
+      "summary": "Moves one of the club's sets of control units one step up or down in the order",
+      "input": "74c3e2ad3bc60a57"
+    },
+    "controlSeries.updateControl": {
+      "type": "mutation",
+      "risk": "destructive",
+      "summary": "Changes one control unit of the club: its type, notes, or whether it is in use",
+      "input": "2e30688296927425"
+    },
+    "controlSeries.updateSeries": {
+      "type": "mutation",
+      "risk": "destructive",
+      "summary": "Changes the name, owner or notes of one of the club's sets of control units",
+      "input": "87f629fd4854bdbe"
     },
     "course.bulkUpdate": {
       "type": "mutation",
@@ -788,6 +993,37 @@
       "summary": "What you may do in the event, as a list of capabilities",
       "input": null
     },
+    "race.finishReceipt": {
+      "type": "query",
+      "risk": "read",
+      "data": "personal",
+      "summary": "What a runner's receipt shows: splits, running time, status and place in the class",
+      "input": "3b8e396c8b2be994"
+    },
+    "race.lookupByCard": {
+      "type": "query",
+      "risk": "read",
+      "data": "personal",
+      "summary": "Finds the runner who has an SI card, with class, course and times",
+      "input": "867ff7d13eab05fa"
+    },
+    "race.recentActivity": {
+      "type": "query",
+      "risk": "read",
+      "data": "personal",
+      "summary": "Lists the runners with a finish time that changed last, with running time and status",
+      "input": "45ab5c0d5fca0a06"
+    },
+    "race.recordFinish": {
+      "type": "mutation",
+      "risk": "write",
+      "data": "personal",
+      "summary": "Sets a runner's finish time by hand, as the finish station does",
+      "input": "c2997dec91e663dd"
+    },
+    "race.serverTime": {
+      "hidden": "The clock that stations tick from; the answer is old before a client reads it."
+    },
     "restorePoint.create": {
       "type": "mutation",
       "risk": "write",
@@ -922,6 +1158,47 @@
     },
     "testLab.updateSpeed": {
       "hidden": "Test Lab fills a test event with synthetic data; it is not offered through MCP."
+    },
+    "tracks.deleteRoute": {
+      "type": "mutation",
+      "risk": "write",
+      "data": "personal",
+      "summary": "Deletes one runner's GPS route from the event",
+      "input": "d9e1ee778488f63c"
+    },
+    "tracks.getClassRoutes": {
+      "type": "query",
+      "risk": "read",
+      "data": "personal",
+      "summary": "The GPS routes of a class, or of the event, with all their positions",
+      "input": "54f7ea8b7d880256"
+    },
+    "tracks.getRoutePreview": {
+      "type": "query",
+      "risk": "read",
+      "data": "personal",
+      "summary": "One GPS route with all its positions",
+      "input": "d9e1ee778488f63c"
+    },
+    "tracks.listRoutes": {
+      "type": "query",
+      "risk": "read",
+      "data": "personal",
+      "summary": "Lists the runners' GPS routes in the event: runner, class, result and source",
+      "input": null
+    },
+    "tracks.listSyncedClasses": {
+      "type": "query",
+      "risk": "read",
+      "summary": "Lists the classes that have GPS routes, with how many",
+      "input": null
+    },
+    "tracks.routeByRunner": {
+      "type": "query",
+      "risk": "read",
+      "data": "personal",
+      "summary": "A runner's latest GPS route with all its positions and pauses",
+      "input": "3b8e396c8b2be994"
     },
     "users.me": {
       "hidden": "The web client's sign-in probe; oxygen_events says who the caller is."

@@ -15,7 +15,7 @@ process.env.DATABASE_URL = "postgresql://nobody:nobody@127.0.0.1:1/none";
 /** The list of the procedures from before the rule never changes, and so neither does this. */
 const BEFORE_THE_RULE_DIGEST = "5eeba301e4225a72";
 /** How many of them still declare nothing. It only goes down, with the commit that describes one. */
-const UNDESCRIBED_LEFT = 164;
+const UNDESCRIBED_LEFT = 122;
 
 describe("MCP surface", () => {
   let registry: Registry;

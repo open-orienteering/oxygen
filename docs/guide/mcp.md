@@ -6,7 +6,7 @@ Or let it do the work: "add these nine controls and make a course of them", "ren
 
 **What Claude can read.** The event, its map's facts (scale, bounds, contour interval), controls, courses and their checks, printed maps with their layout, course objects and graphics. With `MCP_LOCAL_PEOPLE=1` also the runners, start list and results. It can also look at a printed map as a picture, whole or a part of it larger, so you can ask "does the description cover anything important?" It cannot reach the map drawing itself: no map files, and not what lies at a point of the map either.
 
-**What Claude can change.** So far controls and courses: create, move, describe and check controls, build and change courses with their variations, move numbers, set the event's overprint sizes, delete a course or a control and bring it back. Also printed maps: make them for every course, set paper, scale, frame and the control description, put texts, lines and images on the page or on the map, make a picture fill the map frame, share page objects between maps, copy a course with its maps and everything on them, load and save the club's templates, make the setter maps. It can add images from your disk, import a course file (IOF XML, Purple Pen, OCAD) and give you the address of the maps as a PDF. And the entries: make the classes from your club's presets, give them courses and fees, enter and change runners, draw the start times. It cannot read cards or talk to Eventor yet.
+**What Claude can change.** So far controls and courses: create, move, describe and check controls, build and change courses with their variations, move numbers, set the event's overprint sizes, delete a course or a control and bring it back. Also printed maps: make them for every course, set paper, scale, frame and the control description, put texts, lines and images on the page or on the map, make a picture fill the map frame, share page objects between maps, copy a course with its maps and everything on them, load and save the club's templates, make the setter maps. It can add images from your disk, import a course file (IOF XML, Purple Pen, OCAD) and give you the address of the maps as a PDF. And the entries: make the classes from your club's presets, give them courses and fees, enter and change runners, draw the start times. On the race day: look into a missing punch, add one by hand, save the result, set a finish time, take over what a unit had in its memory. It cannot program a unit or read a card, which needs the hardware, and it cannot talk to Eventor yet.
 
 ## Connect
 
@@ -47,6 +47,12 @@ Claude has the rights you have. Courses that are hidden from you before the race
 "Make the classes of our usual setup, give them the courses with the same names, and draw the start from 10:00 with clubmates apart." For anything about runners, start Oxygen with `MCP_LOCAL_PEOPLE=1`.
 
 A draw is made first and shown to you, then saved exactly as shown, after your yes. If a runner is entered in between, Claude has to draw again. Late entries go after the class's last start, without moving the others. Deleting a runner or a class asks first; so does changing the club's class presets, which every event uses.
+
+## At the race
+
+"Why does runner 214 have a missing punch?" "The unit at 45 was dead for ten minutes. Who lost a punch there, and what did the others beside them have?" "Add 45 at 10:32 for card 8123456 and save the result."
+
+On the event's date every edit is asked about first, also the small ones. A result that somebody set by hand, and a disqualification, stay whatever a read-out says. The sets of control units belong to the club and not to an event, so changing them always asks.
 
 ## Settings
 

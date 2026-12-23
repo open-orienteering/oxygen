@@ -103,3 +103,8 @@ Part of the decision log; the index and the rules for adding rows are in [../REA
 | 2026-12-23 | Q10a: `draw.execute` is destructive | It replaces start times, and no restore point holds them. The preview is the draw itself, with the token that binds the two | |
 | 2026-12-23 | Q10a: `class.deletePreview` is new and counts instead of naming | A class is deleted while its runners stay in it; the count is what decides whether that is meant. Without names a connection without personal data can delete an empty class | |
 | 2026-12-23 | Q10a: a class's `firstStart` is a time of day in every operation | Found while describing it: it went in and out relative to the zero time. Bugfix note `class-first-start-relative.md` | AGENTS.md §8 |
+| 2026-12-23 | Q10b: everything with a card number is `personal` | Taken for the user's review | A card's number leads to its runner in every start list |
+| 2026-12-23 | Q10b: punches, results and cards are ordinary edits | Nothing is lost: a punch from a card is never removed, a removed one can be added, and a result is worked out again from the punches. `cardReadout.applyResult` keeps its own guard. On the event's date everything is confirmed anyway | |
+| 2026-12-23 | Q10b: a read-out stored through Claude goes to the event's Google Sheet as any other | Still `write`: the sheet is the event's own copy, set up by the user | |
+| 2026-12-23 | Q10b: edits of the club's control units are confirmed | As for class presets and club templates | |
+| 2026-12-23 | Q10b: two bugs found while describing | `card-panel-without-codes.md`, `delete-route-of-another-event.md` | |
