@@ -6,9 +6,11 @@
 import { randomUUID } from "node:crypto";
 import { prisma } from "../db.js";
 import { Prisma } from "../generated/prisma/client.js";
+import { PointTooLargeError, type PointRef } from "../restore-points/take.js";
 import { recordStamps } from "../serverClock.js";
 import { assertRaceWritable } from "../sync/lease.js";
 import type { Context } from "../trpc.js";
+import { pointBefore } from "./auto-point.js";
 import { missingVersions } from "./base-version.js";
 import { writesOn } from "./config.js";
 import { buildMcpContext } from "./context.js";
@@ -16,7 +18,7 @@ import { isRefusal, lookUp, refusalFor, runOperation, unknownFieldsRefusal, WRIT
 import { errorOf, issuesOf, type ToolError } from "./errors.js";
 import { FileError, fileProblem, loadFiles, usingFiles } from "./file-store.js";
 import { filesIn, withFiles } from "./files.js";
-import { closeCall, logCall, openCall, type CallEntry } from "./log.js";
+import { clientNameOf, closeCall, logCall, openCall, type CallEntry } from "./log.js";
 import { confirmationReasons, REASON_TEXT } from "./race-day.js";
 import { BadReferenceError, labelsIn, resolveRefs } from "./refs.js";
 import type { Operation } from "./registry.js";
@@ -45,6 +47,8 @@ export interface BatchAnswer {
   failed: number;
   notRun: number;
   results: CallResult[];
+  /** The state before these edits, when a restore point was due (docs/system/restore-points.md §2.4). */
+  restorePoint?: { id: string; createdAt: string };
   note?: string;
 }
 
@@ -212,6 +216,7 @@ export async function refuseAll({ calls, entryOf }: CheckedBatch, error: ToolErr
  * confirmed from: the first row takes it, and as it is unique, only one run does.
  */
 export async function runCalls(batch: CheckedBatch, confirmsId?: string): Promise<BatchAnswer> {
+  const point = await pointFor(batch);
   const answers = new Map<string, unknown>();
   const results: CallResult[] = [];
   let stopped = false;
@@ -220,7 +225,7 @@ export async function runCalls(batch: CheckedBatch, confirmsId?: string): Promis
       results.push({ ...named(call), status: "notRun" });
       continue;
     }
-    const entry = { ...batch.entryOf(index), ...(index === 0 ? { confirmsId } : {}) };
+    const entry = { ...batch.entryOf(index), restorePointId: point?.id, ...(index === 0 ? { confirmsId } : {}) };
     const outcome = await runOne(batch.ctx, batch.event, op, call.input, answers, entry);
     if ("error" in outcome) {
       stopped = true;
@@ -231,7 +236,22 @@ export async function runCalls(batch: CheckedBatch, confirmsId?: string): Promis
     }
   }
   const note = "The batch stopped at the call that failed. The calls before it are done and stay done. Read what the failed one was about before you send it again.";
-  return answerOf(batch.calls, results, stopped ? note : undefined);
+  const answer = answerOf(batch.calls, results, stopped ? note : undefined);
+  return point ? { ...answer, restorePoint: { id: point.id, createdAt: point.createdAt.toISOString() } } : answer;
+}
+
+/** The restore point to make before a batch runs; without it, nothing runs. */
+async function pointFor(batch: CheckedBatch): Promise<PointRef | null> {
+  const { trpc, calls, ctx } = batch;
+  if (!trpc.event) return null;
+  try {
+    const operations = calls.flatMap(({ op }) => op ?? []);
+    return await pointBefore(prisma(), { event: trpc.event, userId: trpc.user?.id ?? null, clientName: clientNameOf(ctx.client) }, operations);
+  } catch (err) {
+    console.error("[MCP RESTORE POINT]", err);
+    const why = err instanceof PointTooLargeError ? err.message : "The server's log has the details.";
+    return refuseAll(batch, refusal("RESTORE_POINT_UNAVAILABLE", `No restore point could be made before these edits, and nothing is changed without one. ${why}`));
+  }
 }
 
 export const RISK_TEXT: Readonly<Record<Operation["meta"]["risk"], string>> = {

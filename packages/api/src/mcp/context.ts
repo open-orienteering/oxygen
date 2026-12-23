@@ -54,6 +54,7 @@ export async function buildMcpContext(_principal: McpPrincipal, eventNameId: str
     authEnabled: mode !== "off",
     authMode: mode,
     kioskKey: null,
+    via: "mcp",
     nodeForward: null,
     forwardedCaps: null,
   };

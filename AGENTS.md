@@ -227,6 +227,9 @@ shaped the original layout was retired in May 2026
   `E2E_DB_PREFIX`), never on the shared ones other worktrees use. The
   precedent is the vector map pipeline's E5
   (`docs/migrations/2026-vector-map-pipeline.md`).
+- A migration that rewrites the data of controls, courses, printed maps,
+  their objects or templates must do the same to the stored restore
+  points, or delete them (`docs/system/restore-points.md` §2.1).
 
 ### When in Doubt
 

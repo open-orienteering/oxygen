@@ -87,6 +87,22 @@ describe("a destructive operation", () => {
     expect(await ctx.db.mcpCall.count({ where: { eventNameId: ctx.event.nameId, op: "course.delete", outcome: "ok", confirmsId: { not: null }, args: { equals: { id } } } })).toBe(1);
   });
 
+  it("goes back to a restore point after showing what that takes away, and not when that has changed", async () => {
+    const point = (await callTool(client, "oxygen_write", { event: ctx.event.nameId, calls: [{ op: "restorePoint.create", input: { label: "before" } }] })).value.results[0].result;
+    const since = await course();
+    const back = [{ op: "restorePoint.restore", input: { id: point.id } }];
+    const { value: shown } = await danger(back);
+    expect(shown).toMatchObject({ status: "preview", calls: [{ affected: { blocked: [], parts: { courses: { away: 1, names: { away: [`Course ${next}`] } } } } }] });
+
+    const later = await course();
+    expect((await danger(back, shown.confirm)).value.error.code).toBe("CHANGED_SINCE_PREVIEW");
+    const { value: again } = await danger(back);
+    expect((await danger(back, again.confirm)).value).toMatchObject({ applied: 1, results: [{ result: { changed: true } }] });
+    expect(await Promise.all([since, later].map(({ id }) => isLive(id)))).toEqual([false, false]);
+    const [newest] = await ctx.db.restorePoint.findMany({ where: { eventId: ctx.eventId }, orderBy: { createdAt: "desc" }, take: 1 });
+    expect(newest).toMatchObject({ kind: "restore", via: "mcp" });
+  });
+
   it("names the courses that lose a control", async () => {
     const { id } = await course();
     const { value } = await danger([{ op: "control.delete", input: { id: 31 } }]);

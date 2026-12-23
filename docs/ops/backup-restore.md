@@ -21,7 +21,7 @@ Left out:
 
 - Other events on the same server.
 - Global and shared rows: users, user groups and permission groups, club maps and their versions, the club's template libraries (`club_map_templates`, `club_page_templates`), `runner_directory`, `club_directory`, `eventor_event_meta`, `settings`.
-- Event-scoped tables in `BACKUP_EXCLUDED`: `event_lease` and `journal_sync_state` (per-node sync state; a restore would misstate which node holds the event and what was shipped), `course_presence` (ephemeral editor presence), `map_uploads` and `map_import_jobs` (transient upload and import plumbing), `mcp_uploads` (files on their way into an MCP call), `mcp_calls` (this instance's trail of MCP calls, [system/mcp.md](../system/mcp.md) §7).
+- Event-scoped tables in `BACKUP_EXCLUDED`: `event_lease` and `journal_sync_state` (per-node sync state; a restore would misstate which node holds the event and what was shipped), `course_presence` (ephemeral editor presence), `map_uploads` and `map_import_jobs` (transient upload and import plumbing), `mcp_uploads` (files on their way into an MCP call), `mcp_calls` (this instance's trail of MCP calls, [system/mcp.md](../system/mcp.md) §7), `restore_points` and `restore_point_blobs` ([system/restore-points.md](../system/restore-points.md)).
 - Caches: `map_previews`, `map_heightfields` and `map_dem_jobs`, regenerated on demand.
 
 For a whole-database snapshot use the [automatic backups](#automatic-backups), or run `pg_dump --schema=oxygen` yourself.

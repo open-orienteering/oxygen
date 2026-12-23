@@ -31,6 +31,8 @@ export interface CallEntry {
   args?: unknown;
   /** The preview this run was confirmed from. */
   confirmsId?: string;
+  /** The restore point made before its batch. */
+  restorePointId?: string;
 }
 
 export type CallOutcome = "ok" | "error" | "refused";
@@ -90,11 +92,14 @@ export function canonical(value: unknown): string {
   ) ?? "null";
 }
 
+/** As the log keeps it. */
+export const clientNameOf = ({ name }: McpClientInfo) => name.slice(0, 100);
+
 function rowOf(entry: CallEntry) {
   const args = redactArgs(entry.args, entry.data);
   return {
     tool: entry.tool,
-    clientName: entry.client.name.slice(0, 100),
+    clientName: clientNameOf(entry.client),
     clientVersion: entry.client.version.slice(0, 50),
     userId: entry.userId,
     batchId: entry.batchId,
@@ -104,6 +109,7 @@ function rowOf(entry: CallEntry) {
     risk: entry.risk,
     args: args == null ? undefined : (args as Prisma.InputJsonValue),
     confirmsId: entry.confirmsId,
+    restorePointId: entry.restorePointId,
     // The digest of a short name or number would give it away.
     argsDigest: args == null || entry.data ? undefined : digestOf(entry.args),
   };

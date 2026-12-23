@@ -51,6 +51,8 @@ export interface Context {
   authMode: AuthMode;
   /** Device token from `x-kiosk-key` / `?k=`. */
   kioskKey: string | null;
+  /** The call came from an MCP client (docs/system/mcp.md §3); absent for the web app. */
+  via?: "mcp";
   /**
    * Set when a venue forwarded this call (`x-oxygen-forwarded`) with this
    * node's secret: the call runs as that node, not as a user. It passes
@@ -458,6 +460,8 @@ export function kioskOrCapProcedure(cap: Capability) {
 export const viewProcedure = eventProcedure.use(requireCapability("event.view"));
 export const manageProcedure = eventProcedure.use(requireCapability("event.manage"));
 export const manageRaceProcedure = raceProcedure.use(requireCapability("event.manage"));
+/** Both rights: what puts courses and layout back also decides which course a class runs. */
+export const manageCoursesRaceProcedure = manageRaceProcedure.use(requireCapability("courses.edit"));
 export const coursesViewProcedure = eventProcedure.use(requireCapability("courses.view"));
 export const coursesEditProcedure = eventProcedure.use(
   requireCapability("courses.edit"),

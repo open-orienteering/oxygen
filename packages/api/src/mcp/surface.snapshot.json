@@ -629,6 +629,30 @@
       "summary": "What you may do in the event, as a list of capabilities",
       "input": null
     },
+    "restorePoint.create": {
+      "type": "mutation",
+      "risk": "write",
+      "summary": "Makes a restore point of the event's courses, controls and printed maps as they are now",
+      "input": "dbb51c0cb954b8d4"
+    },
+    "restorePoint.list": {
+      "type": "query",
+      "risk": "read",
+      "summary": "Lists the restore points of the event's courses, controls and printed maps, newest first",
+      "input": null
+    },
+    "restorePoint.preview": {
+      "type": "query",
+      "risk": "read",
+      "summary": "Shows what going back to a restore point would change, without changing anything",
+      "input": "97fe7d56658c6e5a"
+    },
+    "restorePoint.restore": {
+      "type": "mutation",
+      "risk": "destructive",
+      "summary": "Puts the event's courses, controls and printed maps back as they were at a restore point",
+      "input": "04c8525ffea33b0e"
+    },
     "testLab.cardList": {
       "hidden": "Test Lab fills a test event with synthetic data; it is not offered through MCP."
     },

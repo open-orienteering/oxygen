@@ -216,6 +216,8 @@ model Event {
   mapFiles           MapFile[]
   mapUploads         MapUpload[]
   mcpUploads         McpUpload[]
+  restorePoints      RestorePoint[]
+  restorePointBlobs  RestorePointBlob[]
   mapImportJobs      MapImportJob[]
   mapTemplates       MapTemplate[]
   courseMaps         CourseMap[]
@@ -1888,6 +1890,8 @@ model McpCall {
   expiresAt     DateTime? @map("expires_at") @db.Timestamptz(6)
   /// The run a preview led to names the preview; unique, so a code works once.
   confirmsId    String?   @unique @map("confirms_id") @db.Uuid
+  /// The restore point made before this edit's batch, when one was due; no FK, the log outlives it.
+  restorePointId String?  @map("restore_point_id") @db.Uuid
 
   @@index([eventNameId, at(sort: Desc)])
   @@index([at])
@@ -1927,5 +1931,51 @@ model McpUpload {
   @@index([eventId])
   @@index([expiresAt])
   @@map("mcp_uploads")
+  @@schema("oxygen")
+}
+
+/// An event's course setting and layout as they were (docs/system/restore-points.md).
+model RestorePoint {
+  id            String   @id @default(dbgenerated("uuidv7()")) @db.Uuid
+  eventId       BigInt   @map("event_id")
+  createdAt     DateTime @default(now()) @map("created_at") @db.Timestamptz(6)
+  /// 'manual', 'auto' or 'restore' (the state before a restore).
+  kind          String
+  label         String   @default("")
+  /// A user id, no FK (as `journal.actor_id`).
+  createdBy     String?  @map("created_by") @db.Uuid
+  /// 'web' or 'mcp'.
+  via           String
+  /// The journal's head when it was made: a race entry after it blocks a restore.
+  journalSeq    BigInt   @map("journal_seq")
+  format        Int
+  /// sha256 of the content: the same state is not stored twice in a row.
+  digest        String
+  /// The map the positions belong to; no reference that keeps the document.
+  documentHash  String?  @map("document_hash")
+  counts        Json
+  graphicHashes String[] @map("graphic_hashes")
+  sizeBytes     Int      @map("size_bytes")
+  /// gzip of the content (`restore-points/format.ts`).
+  data          Bytes
+
+  event Event @relation(fields: [eventId], references: [id], onDelete: Cascade)
+
+  @@index([eventId, createdAt(sort: Desc)])
+  @@map("restore_points")
+  @@schema("oxygen")
+}
+
+/// The bytes of the images its restore points hold, once per event and content.
+model RestorePointBlob {
+  eventId   BigInt @map("event_id")
+  sha256    String
+  sizeBytes Int    @map("size_bytes")
+  data      Bytes
+
+  event Event @relation(fields: [eventId], references: [id], onDelete: Cascade)
+
+  @@id([eventId, sha256])
+  @@map("restore_point_blobs")
   @@schema("oxygen")
 }

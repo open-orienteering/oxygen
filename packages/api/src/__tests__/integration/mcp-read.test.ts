@@ -162,6 +162,8 @@ describe("oxygen_read", () => {
 
     const graphic = await ctx.db.graphic.create({ data: { eventId: ctx.eventId, name: "Logo", mime: "image/png", data: new Uint8Array([1]), sizeBytes: 1, widthPx: 1, heightPx: 1 } });
 
+    const point = await api.restorePoint.create();
+
     const inputs: Record<string, unknown> = {
       "course.detail": { id: course.id },
       "course.variantList": { courseId: course.id },
@@ -172,6 +174,7 @@ describe("oxygen_read", () => {
       "layout.classOverrides": { courseId: course.id },
       "courseMap.get": { seq: sheet.seq },
       "courseMap.resolveSheet": { seq: sheet.seq },
+      "restorePoint.preview": { id: point.id },
     };
     const client = await connect();
     const calls = [...appRegistry().operations.values()]
