@@ -1,8 +1,8 @@
 import { z } from "zod";
 
 export const pointSchema = z.object({
-  x: z.number().finite(),
-  y: z.number().finite(),
+  x: z.number().finite().describe("Millimetres"),
+  y: z.number().finite().describe("Millimetres"),
 });
 export type MapPoint = z.infer<typeof pointSchema>;
 
@@ -19,11 +19,12 @@ export const pathVertexSchema = z.object({
 });
 export type PathVertex = z.infer<typeof pathVertexSchema>;
 
+/** On the page: from the paper's top left corner. */
 export const rectSchema = z.object({
-  x: z.number().finite(),
-  y: z.number().finite(),
-  width: z.number().finite().positive(),
-  height: z.number().finite().positive(),
+  x: z.number().finite().describe("Its left edge, in millimetres from the paper's left edge"),
+  y: z.number().finite().describe("Its top edge, in millimetres down from the paper's top edge"),
+  width: z.number().finite().positive().describe("Millimetres"),
+  height: z.number().finite().positive().describe("Millimetres"),
 });
 export type MapRect = z.infer<typeof rectSchema>;
 
@@ -54,18 +55,23 @@ export const mapFontFamilySchema = z.enum([
   "serif",
   "mono",
   "condensed",
-]);
+]).describe("Default sans");
+/** For an object's text (`text.ts` fills the names in). */
+export const MAP_TEXT_HINT =
+  "May hold {event}, {course}, {map}, {variant}, {classes}, {scale}, {length}, {climb}, {date} and {controls}, which are filled in per map";
+const colourSchema = z.string().regex(/^#[0-9a-f]{6}$/i).describe("#rrggbb");
+export const textAlignSchema = z.enum(["left", "center", "right"]).describe("Default left");
 export type MapFontFamily = z.infer<typeof mapFontFamilySchema>;
 
 /** An object's opacity (J4, map-rendering.md §3.9): 0–1, 0 allowed; absent = 1. */
-export const objectOpacitySchema = z.number().finite().min(0).max(1);
+export const objectOpacitySchema = z.number().finite().min(0).max(1).describe("0 is invisible, 1 solid (the default)");
 /** An object's blend (J4, §3.9): only Multiply; absent = normal. */
-export const objectBlendSchema = z.literal("multiply");
+export const objectBlendSchema = z.literal("multiply").describe("multiply: what lies below shows through; leave out for none");
 /** An object's rotation (J4): degrees clockwise as seen, finite within ±360, not normalised. */
-export const objectRotationSchema = z.number().finite().min(-360).max(360);
+export const objectRotationSchema = z.number().finite().min(-360).max(360).describe("Degrees clockwise");
 
 const objectBase = {
-  id: z.string().min(1),
+  id: z.string().min(1).describe("The object's own id: keep it when you change the object, and give a new object a new UUID"),
   anchor: objectAnchorSchema,
   opacity: objectOpacitySchema.optional(),
   blend: objectBlendSchema.optional(),
@@ -74,31 +80,32 @@ const objectBase = {
 export const mapTextObjectSchema = z.object({
   ...objectBase,
   kind: z.literal("text"),
-  x: z.number().finite(),
-  y: z.number().finite(),
-  text: z.string(),
-  fontSizeMm: z.number().finite().positive().max(100),
-  color: z.string().regex(/^#[0-9a-f]{6}$/i),
+  x: z.number().finite().describe("Where the text starts, or its middle or end by `align`, in millimetres from the paper's left edge"),
+  y: z.number().finite().describe("The first line's baseline, in millimetres down from the paper's top edge"),
+  text: z.string().describe(MAP_TEXT_HINT),
+  fontSizeMm: z.number().finite().positive().max(100).describe("Millimetres"),
+  color: colourSchema,
   fontFamily: mapFontFamilySchema.optional(),
-  maxWidthMm: z.number().finite().positive().optional(),
-  align: z.enum(["left", "center", "right"]).optional(),
+  maxWidthMm: z.number().finite().positive().describe("How wide it may get before Oxygen warns that it leaves the page, in millimetres; it breaks no lines").optional(),
+  align: textAlignSchema.optional(),
   /** Clockwise as seen, about the anchor point (user 2026-11-18, question 6). */
   rotationDeg: objectRotationSchema.optional(),
 });
 
 /** Stroke pattern for lines, paths and rectangle borders. Absent = solid. */
-export const mapStrokeDashSchema = z.enum(["solid", "dashed"]);
+export const mapStrokeDashSchema = z.enum(["solid", "dashed"]).describe("Default solid");
 export type MapStrokeDash = z.infer<typeof mapStrokeDashSchema>;
+const strokeWidthSchema = z.number().finite().positive().max(20).describe("Millimetres");
 
 export const mapLineObjectSchema = z.object({
   ...objectBase,
   kind: z.literal("line"),
-  x1: z.number().finite(),
-  y1: z.number().finite(),
-  x2: z.number().finite(),
-  y2: z.number().finite(),
-  stroke: z.string().regex(/^#[0-9a-f]{6}$/i),
-  strokeWidthMm: z.number().finite().positive().max(20),
+  x1: z.number().finite().describe("The first end, in millimetres from the paper's left edge"),
+  y1: z.number().finite().describe("The first end, in millimetres down from the paper's top edge"),
+  x2: z.number().finite().describe("The other end, likewise"),
+  y2: z.number().finite().describe("The other end, likewise"),
+  stroke: colourSchema,
+  strokeWidthMm: strokeWidthSchema,
   dash: mapStrokeDashSchema.optional(),
 });
 
@@ -117,18 +124,18 @@ export const mapFillModeSchema = z.enum([
   "whiteout",
   "whiteoutInverted",
   "outOfBounds",
-]);
+]).describe("solid takes its colour from `fill`; whiteout covers the map inside the shape, whiteoutInverted outside it; outOfBounds is the purple hatch");
 export type MapFillMode = z.infer<typeof mapFillModeSchema>;
 
 export const mapPathObjectSchema = z.object({
   ...objectBase,
   kind: z.literal("path"),
-  points: z.array(pathVertexSchema).min(2),
-  stroke: z.string().regex(/^#[0-9a-f]{6}$/i).optional(),
-  strokeWidthMm: z.number().finite().positive().max(20).optional(),
-  fill: z.string().regex(/^#[0-9a-f]{6}$/i).optional(),
+  points: z.array(pathVertexSchema).min(2).describe("In millimetres from the paper's top left corner, y down"),
+  stroke: colourSchema.optional(),
+  strokeWidthMm: strokeWidthSchema.optional(),
+  fill: colourSchema.optional(),
   fillMode: mapFillModeSchema.default("none"),
-  closed: z.boolean().default(false),
+  closed: z.boolean().describe("Whether the last point joins the first").default(false),
   dash: mapStrokeDashSchema.optional(),
 });
 
@@ -136,9 +143,9 @@ export const mapRectangleObjectSchema = z.object({
   ...objectBase,
   kind: z.literal("rectangle"),
   ...rectSchema.shape,
-  stroke: z.string().regex(/^#[0-9a-f]{6}$/i).optional(),
-  strokeWidthMm: z.number().finite().positive().max(20).optional(),
-  fill: z.string().regex(/^#[0-9a-f]{6}$/i).optional(),
+  stroke: colourSchema.optional(),
+  strokeWidthMm: strokeWidthSchema.optional(),
+  fill: colourSchema.optional(),
   fillMode: mapFillModeSchema.default("none"),
   dash: mapStrokeDashSchema.optional(),
   /** Clockwise as seen, about the box centre; the stored box is the unrotated one. */
@@ -148,28 +155,28 @@ export const mapRectangleObjectSchema = z.object({
 /** Uploaded SVG/PNG graphic (club logo, sponsor art …) placed on the page. */
 export const mapImageCropSchema = z.object({
   /** Left edge as a fraction of the source graphic [0, 1). */
-  x: z.number().finite().min(0).max(1),
+  x: z.number().finite().min(0).max(1).describe("The left edge, as a fraction of the image"),
   /** Top edge as a fraction of the source graphic [0, 1). */
-  y: z.number().finite().min(0).max(1),
+  y: z.number().finite().min(0).max(1).describe("The top edge, as a fraction of the image"),
   /** Visible width as a fraction of the source (must leave room for x). */
-  width: z.number().finite().positive().max(1),
+  width: z.number().finite().positive().max(1).describe("A fraction of the image, at most what is right of x"),
   /** Visible height as a fraction of the source (must leave room for y). */
-  height: z.number().finite().positive().max(1),
+  height: z.number().finite().positive().max(1).describe("A fraction of the image, at most what is below y"),
 });
 
 export const mapImageObjectSchema = z.object({
   ...objectBase,
   kind: z.literal("image"),
-  graphicId: z.number().int().positive(),
+  graphicId: z.number().int().positive().describe("The image's id (graphics.list)"),
   ...rectSchema.shape,
   /** Optional crop window; absent = full graphic. */
-  crop: mapImageCropSchema.optional(),
+  crop: mapImageCropSchema.describe("The part of the image that shows; leave out for all of it").optional(),
   /** Clockwise as seen, about the box centre, after the flips (J4). */
   rotationDeg: objectRotationSchema.optional(),
-  flipH: z.boolean().optional(),
-  flipV: z.boolean().optional(),
+  flipH: z.boolean().describe("Mirrored left to right").optional(),
+  flipV: z.boolean().describe("Mirrored top to bottom").optional(),
   /** Cut out graphics below (J15): the box masks the page images under it. */
-  knockout: z.boolean().optional(),
+  knockout: z.boolean().describe("Whether it cuts away the images below it").optional(),
 });
 
 const courseMapObjectUnion = z.discriminatedUnion("kind", [
@@ -243,30 +250,30 @@ export const mapAppearanceSchema = z.object({
 export type MapAppearance = z.infer<typeof mapAppearanceSchema>;
 
 export const descriptionBlockSchema = z.object({
-  visible: z.boolean(),
-  x: z.number().finite(),
-  y: z.number().finite(),
-  cellSizeMm: z.number().finite().min(3).max(15),
+  visible: z.boolean().describe("Whether the map shows it"),
+  x: z.number().finite().describe("Its left edge, in millimetres from the paper's left edge"),
+  y: z.number().finite().describe("Its top edge, in millimetres down from the paper's top edge"),
+  cellSizeMm: z.number().finite().min(3).max(15).describe("The side of a square, in millimetres"),
 });
 export type DescriptionBlockSettings = z.infer<typeof descriptionBlockSchema>;
 
 export const mapTemplateSettingsSchema = z.object({
-  printMarginMm: z.number().finite().min(0).max(50).default(3),
-  mapFrame: rectSchema,
-  description: descriptionBlockSchema,
+  printMarginMm: z.number().finite().min(0).max(50).describe("The edge no printer reaches, in millimetres").default(3),
+  mapFrame: rectSchema.describe("Where on the page the map is"),
+  description: descriptionBlockSchema.describe("The control description on the page"),
   appearance: mapAppearanceSchema,
 });
 export type MapTemplateSettings = z.infer<typeof mapTemplateSettingsSchema>;
 
 /** The fields of a whole map document: the resolved one (`courseMapSchema`) and a map's own stored layout share them. */
 const courseMapFields = {
-  paper: paperSizeSchema,
-  orientation: paperOrientationSchema,
-  paperWidthMm: z.number().finite().positive().max(2_000).optional(),
-  paperHeightMm: z.number().finite().positive().max(2_000).optional(),
-  printScale: z.number().int().positive().max(100_000),
+  paper: paperSizeSchema.describe("custom needs both paperWidthMm and paperHeightMm"),
+  orientation: paperOrientationSchema.describe("Which way the paper is turned"),
+  paperWidthMm: z.number().finite().positive().max(2_000).describe("For custom paper, in millimetres").optional(),
+  paperHeightMm: z.number().finite().positive().max(2_000).describe("For custom paper, in millimetres").optional(),
+  printScale: z.number().int().positive().max(100_000).describe("The scale it prints in: 10000 is 1:10 000"),
   ...mapTemplateSettingsSchema.shape,
-  objects: z.array(courseMapObjectSchema),
+  objects: z.array(courseMapObjectSchema).describe("The map's own objects on the page, the lowest first"),
 };
 
 /** A custom paper carries both of its sizes (the layout's rule, and a page template's: `template.ts`). */
@@ -306,11 +313,11 @@ export const courseMapLayoutInputSchema = z.object(courseMapLayoutInputFields).s
 export type CourseMapLayoutInput = z.infer<typeof courseMapLayoutInputSchema>;
 
 export const courseMapOverridesSchema = z.object({
-  printScale: z.number().int().positive().max(100_000).optional(),
-  mapFrame: rectSchema.optional(),
-  description: descriptionBlockSchema.partial().optional(),
+  printScale: z.number().int().positive().max(100_000).describe("The scale it prints in: 10000 is 1:10 000").optional(),
+  mapFrame: rectSchema.describe("Where on the page the map is").optional(),
+  description: descriptionBlockSchema.partial().describe("The control description on the page").optional(),
   /** Setter sheets: label each control "<code> - <name>" (docs/course-layout.md §8, course-layer.md §3.5). Other sheets ignore it. */
-  controlNames: z.boolean().optional(),
+  controlNames: z.boolean().describe("On a setter map: also show the controls' names").optional(),
 });
 export type CourseMapOverrides = z.infer<typeof courseMapOverridesSchema>;
 
@@ -321,7 +328,7 @@ export type CourseMapOverrides = z.infer<typeof courseMapOverridesSchema>;
  * nonsense out: nothing here holds a number inside the map frame (Layout mode's drag does, K12b).
  */
 const labelOffsetMm = z.number().min(-10_000).max(10_000);
-export const labelOffsetsSchema = z.record(z.string(), z.object({ dx: labelOffsetMm, dy: labelOffsetMm }));
+export const labelOffsetsSchema = z.record(z.string(), z.object({ dx: labelOffsetMm.describe("To the east of the control, in millimetres on the map's paper"), dy: labelOffsetMm.describe("To the north of it, likewise") }));
 export type LabelOffsets = z.infer<typeof labelOffsetsSchema>;
 /** The key as a props schema reads it: a record that does not parse is no record, so the rest of the props still reads. */
 const storedLabelOffsets = labelOffsetsSchema.optional().catch(undefined);
@@ -354,9 +361,9 @@ export type AllControlsSheetProps = z.infer<typeof allControlsSheetPropsSchema>;
  */
 export function pageObjectScopeSchemaOf<S extends z.ZodType<string | number>>(id: S) {
   return z.strictObject({
-    courses: z.union([z.literal("all"), z.array(id)]),
-    allControls: z.literal(true).optional(),
-    setter: z.literal(true).optional(),
+    courses: z.union([z.literal("all"), z.array(id)]).describe("The courses whose maps show it; \"all\" counts in later ones too"),
+    allControls: z.literal(true).describe("Also on the All controls map").optional(),
+    setter: z.literal(true).describe("Also on the setter maps").optional(),
   });
 }
 export type PageObjectScope<Id = number> = { courses: "all" | Id[]; allControls?: true; setter?: true };

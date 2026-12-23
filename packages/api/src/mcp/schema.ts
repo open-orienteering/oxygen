@@ -30,6 +30,8 @@ interface Child {
   branch?: boolean;
   /** A literal field of such a branch: it tells the branches apart and says itself. */
   tag?: boolean;
+  /** The other fields that branch must have. */
+  beside?: string[];
 }
 
 function childrenOf(schema: JsonSchema, path: string, branch: boolean): Child[] {
@@ -37,7 +39,9 @@ function childrenOf(schema: JsonSchema, path: string, branch: boolean): Child[] 
   const at = (part: string) => (path ? `${path}.${part}` : part);
   if (isSchema(schema.properties)) {
     for (const [name, value] of Object.entries(schema.properties)) {
-      if (isSchema(value)) children.push({ path: at(name), schema: value, field: true, tag: branch && "const" in value });
+      if (!isSchema(value)) continue;
+      const beside = branch ? ((schema.required ?? []) as string[]).filter((other) => other !== name) : undefined;
+      children.push({ path: at(name), schema: value, field: true, tag: branch && "const" in value, beside });
     }
   }
   if (isSchema(schema.items)) children.push({ path: at("[]"), schema: schema.items, field: false });
@@ -99,42 +103,79 @@ export function undescribedFields(schema: JsonSchema): string[] {
   return [...missing];
 }
 
-/** Where an input says which version of a row it edits from: `baseVersion`, `mapBaseVersion`, `objects.[].baseVersion`. */
-export function versionFields(schema: JsonSchema): string[] {
-  const found = new Set<string>();
-  visit(schema, ({ path, field }) => {
-    if (field && /(^|\.)(baseVersion|\w+BaseVersion)$/.test(path)) found.add(path);
+export interface VersionField {
+  /** `baseVersion`, `mapBaseVersion`, `objects.[].baseVersion`. */
+  path: string;
+  /** In one form of several: the fields that tell the form is this one. */
+  beside?: readonly string[];
+}
+
+/** Where an input says which version of a row it edits from. */
+export function versionFields(schema: JsonSchema): VersionField[] {
+  const found = new Map<string, VersionField>();
+  visit(schema, ({ path, field, beside }) => {
+    if (field && /(^|\.)(baseVersion|\w+BaseVersion)$/.test(path)) found.set(path, beside?.length ? { path, beside } : { path });
   });
-  return [...found];
+  return [...found.values()];
+}
+
+interface Shape {
+  properties: ReadonlyMap<string, JsonSchema>;
+  /** Takes other keys as well. */
+  open: boolean;
+}
+
+/** The schema without null as the only other choice, and of a tagged union the branch that `value` names; null when the parser has to judge. */
+function settled(own: JsonSchema, value: unknown, root: JsonSchema): JsonSchema | null {
+  const schema = resolveRef(own, root);
+  const branches = schema.anyOf ?? schema.oneOf;
+  if (!Array.isArray(branches)) return schema;
+  const real = branches.filter((b): b is JsonSchema => isSchema(b) && b.type !== "null").map((b) => resolveRef(b, root));
+  if (real.length === 1) return settled(real[0], value, root);
+  if (!isSchema(value)) return null;
+  const tagsOf = (branch: JsonSchema) =>
+    Object.entries(isSchema(branch.properties) ? branch.properties : {}).filter((entry): entry is [string, JsonSchema] => isSchema(entry[1]) && "const" in entry[1]);
+  if (!real.every((branch) => tagsOf(branch).length > 0)) return null;
+  const named = real.filter((branch) => tagsOf(branch).every(([key, tag]) => !(key in value) || value[key] === tag.const) && tagsOf(branch).some(([key]) => key in value));
+  return named.length === 1 ? named[0] : null;
+}
+
+function shapeOf(own: JsonSchema, value: unknown, root: JsonSchema): Shape | null {
+  const schema = settled(own, value, root);
+  if (!schema) return null;
+  const parts = Array.isArray(schema.allOf) ? schema.allOf.filter(isSchema).map((part) => shapeOf(part, value, root)) : [];
+  if (isSchema(schema.properties)) {
+    const rest = schema.additionalProperties;
+    const properties = Object.entries(schema.properties).filter((entry): entry is [string, JsonSchema] => isSchema(entry[1]));
+    parts.push({ properties: new Map(properties), open: rest !== undefined && rest !== false });
+  }
+  if (parts.length === 0 || parts.includes(null)) return null;
+  const known = parts as Shape[];
+  return { properties: new Map(known.flatMap(({ properties }) => [...properties])), open: known.some(({ open }) => open) };
 }
 
 /**
  * The fields an input has and its schema does not, as dot paths. zod drops
  * them, so a misspelt or misplaced field would pass for one that was used.
- * A union's branches are its parser's to judge, unless null is the only other.
+ * The branches of a union without tags are its parser's to judge.
  */
 export function unknownFields(root: JsonSchema, input: unknown, isOpaque: (value: unknown) => boolean = () => false): string[] {
   const unknown: string[] = [];
   const walk = (own: JsonSchema, value: unknown, at: string) => {
     if (isOpaque(value)) return;
-    let schema = resolveRef(own, root);
-    const branches = schema.anyOf ?? schema.oneOf;
-    if (Array.isArray(branches)) {
-      const real = branches.filter((b): b is JsonSchema => isSchema(b) && b.type !== "null");
-      if (real.length !== 1) return;
-      schema = resolveRef(real[0], root);
-    }
     if (Array.isArray(value)) {
-      if (isSchema(schema.items)) for (const [i, item] of value.entries()) walk(schema.items, item, `${at}[${i}]`);
+      const items = settled(own, value, root)?.items;
+      if (isSchema(items)) for (const [i, item] of value.entries()) walk(items, item, `${at}[${i}]`);
       return;
     }
-    if (!isSchema(value) || !isSchema(schema.properties)) return;
-    const rest = schema.additionalProperties;
+    if (!isSchema(value)) return;
+    const shape = shapeOf(own, value, root);
+    if (!shape) return;
     for (const [key, item] of Object.entries(value)) {
       const path = at ? `${at}.${key}` : key;
-      const known = Object.hasOwn(schema.properties, key) ? schema.properties[key] : undefined;
-      if (isSchema(known)) walk(known, item, path);
-      else if (rest === undefined || rest === false) unknown.push(path);
+      const known = shape.properties.get(key);
+      if (known) walk(known, item, path);
+      else if (!shape.open) unknown.push(path);
     }
   };
   walk(root, input, "");

@@ -63,9 +63,9 @@ export type BuiltinTemplateId = (typeof BUILTIN_TEMPLATE_IDS)[number];
  * (its number as a decimal string: a bigint does not cross JSON), or a built-in.
  */
 export const templateRefSchema = z.discriminatedUnion("source", [
-  z.object({ source: z.literal("club"), id: z.string().uuid() }),
-  z.object({ source: z.literal("legacy"), id: z.string().regex(/^[1-9][0-9]{0,17}$/) }),
-  z.object({ source: z.literal("builtin"), id: z.enum(BUILTIN_TEMPLATE_IDS) }),
+  z.object({ source: z.literal("club"), id: z.string().uuid().describe("The template's id") }),
+  z.object({ source: z.literal("legacy"), id: z.string().regex(/^[1-9][0-9]{0,17}$/).describe("The template's id") }),
+  z.object({ source: z.literal("builtin"), id: z.enum(BUILTIN_TEMPLATE_IDS).describe("The template's id") }),
 ]);
 export type TemplateRef = z.infer<typeof templateRefSchema>;
 

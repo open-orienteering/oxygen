@@ -160,12 +160,16 @@ describe("oxygen_read", () => {
     const sheet = await api.courseMap.create({ name: "Long A4", kind: "course", courseId: course.id });
     await ctx.db.event.update({ where: { id: ctx.eventId }, data: { email: "Olga.Secret@example.com", phone: "Secret-070" } });
 
+    const graphic = await ctx.db.graphic.create({ data: { eventId: ctx.eventId, name: "Logo", mime: "image/png", data: new Uint8Array([1]), sizeBytes: 1, widthPx: 1, heightPx: 1 } });
+
     const inputs: Record<string, unknown> = {
       "course.detail": { id: course.id },
       "course.variantList": { courseId: course.id },
       "course.checks": { courseId: course.id },
       "control.detail": { id: 31 },
       "control.deletePreview": { id: 31 },
+      "graphics.usage": { id: Number(graphic.id) },
+      "layout.classOverrides": { courseId: course.id },
       "courseMap.get": { seq: sheet.seq },
       "courseMap.resolveSheet": { seq: sheet.seq },
     };

@@ -9,6 +9,8 @@ process.env.DATABASE_URL = "postgresql://nobody:nobody@127.0.0.1:1/none";
 let ctx: ToolContext;
 let call: (name: string, args: unknown) => Promise<{ text: string; value: any; isError: boolean }>;
 
+const sheets = () => [...ctx.registry.operations.keys()].filter((op) => op.startsWith("courseMap.")).sort();
+
 beforeAll(async () => {
   const { appRegistry } = await import("../mcp/app.js");
   const { callTool } = await import("../mcp/tools.js");
@@ -93,16 +95,16 @@ describe("scopes", () => {
 
 describe("oxygen_find", () => {
   it("names the areas when nothing was asked or nothing matches", async () => {
-    expect((await call("oxygen_find", {})).value).toEqual({ areas: expect.objectContaining({ courseMap: 3 }) });
-    expect((await call("oxygen_find", { query: "xyzzy" })).value).toMatchObject({ total: 0, areas: { courseMap: 3 } });
+    expect((await call("oxygen_find", {})).value).toEqual({ areas: expect.objectContaining({ courseMap: sheets().length }) });
+    expect((await call("oxygen_find", { query: "xyzzy" })).value).toMatchObject({ total: 0, areas: { courseMap: sheets().length } });
   });
 });
 
 describe("oxygen_describe", () => {
   it("describes a whole area, and says so when there is none", async () => {
     const { value } = await call("oxygen_describe", { area: "courseMap" });
-    expect(value.operations.map((o: { op: string }) => o.op)).toEqual(["courseMap.get", "courseMap.list", "courseMap.resolveSheet"]);
-    expect(await call("oxygen_describe", { area: "nope" })).toMatchObject({ isError: true, value: { areas: { courseMap: 3 } } });
+    expect(value.operations.map((o: { op: string }) => o.op)).toEqual(sheets());
+    expect(await call("oxygen_describe", { area: "nope" })).toMatchObject({ isError: true, value: { areas: { courseMap: sheets().length } } });
   });
 
   it("gives the reason for a hidden operation beside the others", async () => {

@@ -6,6 +6,7 @@ import {
   graphicVersion,
   prepareGraphicUpload,
 } from "../course-maps/graphics.js";
+import type { PrismaClient } from "../generated/prisma/client.js";
 import { printGate } from "../course-maps/print-worker-host.js";
 import {
   coursesEditProcedure,
@@ -61,6 +62,43 @@ function listItem(row: {
     heightPx: row.heightPx || null,
     club: row.eventId === null,
     version: graphicVersion(row),
+  };
+}
+
+export interface GraphicUses {
+  id: number;
+  name: string;
+  club: boolean;
+  /** Printed maps with it among their own objects (or their old template's), by seq. */
+  maps: { seq: number; name: string }[];
+  /** `courseObject` ids. */
+  mapObjects: number[];
+  /** `pageObject` ids. */
+  pageObjects: number[];
+  /** Names of the club's page templates. */
+  clubTemplates: string[];
+  /** How many other events use it; not which. */
+  otherEvents: number;
+}
+
+/** Everything that names a graphic. An event's own is used in that event alone. */
+async function usesOfGraphic(db: PrismaClient, eventId: bigint, id: bigint): Promise<Omit<GraphicUses, "id" | "name" | "club">> {
+  const image = `$[*] ? (@.kind == "image" && @.graphicId == ${id})`;
+  const rows = await db.$queryRaw<{ kind: "map" | "mapObject" | "pageObject" | "template"; event_id: bigint | null; seq: number; name: string }[]>`
+    SELECT 'map' AS kind, m."event_id", m."seq", m."name" FROM "oxygen"."course_maps" m
+      LEFT JOIN "oxygen"."map_templates" t ON t."id" = m."template_id" AND m."layout" IS NULL
+      WHERE jsonb_path_exists(COALESCE(m."layout"->'objects', m."objects"), ${image}::jsonpath) OR jsonb_path_exists(t."objects", ${image}::jsonpath)
+    UNION ALL SELECT 'mapObject', "event_id", "seq", '' FROM "oxygen"."course_objects" WHERE "kind" = 'image' AND "props"->>'graphicId' = ${String(id)}
+    UNION ALL SELECT 'pageObject', "event_id", "seq", '' FROM "oxygen"."page_objects" WHERE jsonb_path_exists("object", ${image}::jsonpath)
+    UNION ALL SELECT 'template', NULL, 0, "name" FROM "oxygen"."club_page_templates" WHERE jsonb_path_exists("payload"->'objects', ${image}::jsonpath)
+    ORDER BY 1, 3, 4`;
+  const here = (kind: string) => rows.filter((row) => row.kind === kind && row.event_id === eventId);
+  return {
+    maps: here("map").map(({ seq, name }) => ({ seq, name })),
+    mapObjects: here("mapObject").map(({ seq }) => seq),
+    pageObjects: here("pageObject").map(({ seq }) => seq),
+    clubTemplates: rows.filter(({ kind }) => kind === "template").map(({ name }) => name),
+    otherEvents: new Set(rows.flatMap((row) => (row.event_id === null || row.event_id === eventId ? [] : [row.event_id]))).size,
   };
 }
 
@@ -138,10 +176,11 @@ export const graphicsRouter = router({
 
   /** Copy an event graphic into the shared club library. */
   saveToClub: coursesEditProcedure
+    .meta({ mcp: { summary: "Copies an image of the event into the club's library, for all its events", risk: "write" } })
     .input(
       z.object({
-        id: z.number().int().positive(),
-        name: z.string().trim().min(1).max(120).optional(),
+        id: z.number().int().positive().describe("The image's id (graphics.list)"),
+        name: z.string().trim().min(1).max(120).describe("Its name there; default the one it has").optional(),
       }),
     )
     .mutation(async ({ ctx, input }) => {
@@ -166,9 +205,30 @@ export const graphicsRouter = router({
       return listItem(row);
     }),
 
+  usage: coursesViewProcedure
+    .meta({ mcp: { summary: "Where an image is used: maps, objects, club templates and how many other events", risk: "read" } })
+    .input(z.object({ id: z.number().int().positive().describe("The image's id (graphics.list)") }))
+    .query(async ({ ctx, input }): Promise<GraphicUses> => {
+      const graphic = await ctx.db.graphic.findFirst({
+        where: { id: BigInt(input.id), OR: [{ eventId: ctx.event.id }, { eventId: null }] },
+        select: { id: true, name: true, eventId: true },
+      });
+      if (!graphic) throw new TRPCError({ code: "NOT_FOUND", message: "Graphic not found" });
+      return { id: input.id, name: graphic.name, club: graphic.eventId === null, ...(await usesOfGraphic(ctx.db, ctx.event.id, graphic.id)) };
+    }),
+
   /** Deletes an event graphic, or a club graphic (shared, like club templates). */
   delete: coursesEditProcedure
-    .input(z.object({ id: z.number().int().positive() }))
+    .meta({
+      mcp: {
+        summary: "Deletes an image of the event, or one from the club's library",
+        description:
+          "It cannot be brought back, and every map that has it loses it; an image of the club may be in other events too.",
+        risk: "destructive",
+        preview: { op: "graphics.usage" },
+      },
+    })
+    .input(z.object({ id: z.number().int().positive().describe("The image's id (graphics.list)") }))
     .mutation(async ({ ctx, input }) => {
       const result = await ctx.db.graphic.deleteMany({
         where: {

@@ -241,6 +241,16 @@ describe("unknownFields", () => {
     expect(unknown(z.object({ u: z.union([z.object({ a: z.number() }), z.object({ b: z.number() })]) }), { u: { c: 1 } })).toEqual([]);
   });
 
+  it("reads the branch that a tag names, and both halves of an intersection", () => {
+    const shape = z.discriminatedUnion("kind", [z.object({ kind: z.literal("dot"), x: z.number() }), z.object({ kind: z.literal("line"), x1: z.number() })]);
+    const objects = z.object({ objects: z.array(z.preprocess((v) => v, shape)) });
+    expect(unknown(objects, { objects: [{ kind: "dot", x: 1 }, { kind: "line", x1: 1, colour: "red" }] })).toEqual(["objects[1].colour"]);
+    expect(unknown(objects, { objects: [{ kind: "nope", y: 1 }, { y: 1 }] })).toEqual([]);
+    const row = shape.and(z.object({ z: z.number().optional() }));
+    expect(unknown(row, { kind: "dot", x: 1, z: 2 })).toEqual([]);
+    expect(unknown(row, { kind: "dot", x: 1, zz: 2 })).toEqual(["zz"]);
+  });
+
   it("passes over what the caller says it cannot see into", () => {
     expect(unknownFields(inputJsonSchema(site), { at: { $ref: "a.b" } }, (value) => typeof value === "object" && value !== null && "$ref" in value)).toEqual([]);
   });

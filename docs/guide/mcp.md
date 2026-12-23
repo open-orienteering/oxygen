@@ -6,7 +6,7 @@ Or let it do the work: "add these nine controls and make a course of them", "ren
 
 **What Claude can read.** The event, its map's facts (scale, bounds, contour interval), controls, courses and their checks, printed maps with their layout, course objects and graphics. It can also look at a printed map as a picture, whole or a part of it larger, so you can ask "does the description cover anything important?" It cannot reach the map drawing itself: no map files, and not what lies at a point of the map either.
 
-**What Claude can change.** So far controls and courses: create, move, describe and check controls, build and change courses with their variations, move numbers, set the event's overprint sizes, delete a course or a control and bring it back. It cannot change sheets, classes or runners yet.
+**What Claude can change.** So far controls and courses: create, move, describe and check controls, build and change courses with their variations, move numbers, set the event's overprint sizes, delete a course or a control and bring it back. Also printed maps: make them for every course, set paper, scale, frame and the control description, put texts, lines and images on the page or on the map, share page objects between maps, load and save the club's templates, make the setter maps. Images must be in Oxygen already: Claude cannot upload yet, and it cannot change classes or runners.
 
 ## Connect
 

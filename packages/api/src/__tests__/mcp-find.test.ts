@@ -26,7 +26,7 @@ describe("findOperations on Oxygen's own operations", () => {
   });
 
   it("lists an area whole, by name", () => {
-    expect(names(undefined, "courseMap", 100)).toEqual(["courseMap.get", "courseMap.list", "courseMap.resolveSheet"]);
+    expect(names(undefined, "courseMap", 100)).toEqual([...registry.operations.keys()].filter((op) => op.startsWith("courseMap.")).sort());
     expect(names(undefined, "nope")).toEqual([]);
   });
 
@@ -40,6 +40,6 @@ describe("findOperations on Oxygen's own operations", () => {
   });
 
   it("counts the areas", () => {
-    expect(areasOf(registry).courseMap).toBe(3);
+    expect(areasOf(registry).courseMap).toBe([...registry.operations.keys()].filter((op) => op.startsWith("courseMap.")).length);
   });
 });

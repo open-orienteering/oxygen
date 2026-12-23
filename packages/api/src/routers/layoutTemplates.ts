@@ -111,7 +111,21 @@ export const layoutTemplateProcedures = {
    * 2026-12-10). It is independent of `replace`.
    */
   saveAsTemplate: coursesEditProcedure
-    .input(z.object({ map: seqSchema, name: templateNameSchema, replace: z.string().uuid().optional(), own: z.boolean().optional() }))
+    .meta({
+      mcp: {
+        summary: "Saves a printed map's page as a template for all the club's events",
+        description:
+          "Paper, frame, the description's place and the objects on the page; not the scale. With `replace` it overwrites a template of the club, for everyone.",
+        risk: "destructive",
+        preview: { op: "clubTemplate.list", fields: ["ref", "name", "paper", "updatedAt"] },
+      },
+    })
+    .input(z.object({
+      map: seqSchema.describe("The map's number (seq)"),
+      name: templateNameSchema.describe("The template's name"),
+      replace: z.string().uuid().describe("The id of the club template to overwrite; a new one when left out").optional(),
+      own: z.boolean().describe("Leave out the objects that the map shares with others").optional(),
+    }))
     .mutation(async ({ ctx, input }): Promise<SaveAsTemplateResult> => {
       if (input.replace !== undefined && !ctx.user && ctx.nodeForward) {
         throw new TRPCError({ code: "FORBIDDEN", message: "Do this on the cloud: a venue box may not change the club's templates" });
@@ -171,12 +185,32 @@ export const layoutTemplateProcedures = {
    * sizes and whether the control description is shown are never changed (Q20).
    */
   loadTemplate: coursesEditProcedure
+    .meta({
+      mcp: {
+        summary: "Puts a club template's page on a printed map, or on the maps of several courses",
+        description:
+          "Changes paper, frame, the description's place and the objects; never the scale. clubTemplate.list has the templates.",
+        risk: "write",
+      },
+    })
     .input(
       z.object({
-        template: templateRefSchema,
-        target: z.union([z.object({ map: seqSchema, mapBaseVersion: baseVersionSchema.optional() }), z.object({ courses: z.union([z.literal("all"), z.array(seqSchema).min(1).max(LOAD_COURSES_MAX)]) })]),
-        mode: z.enum(["add", "replace"]),
-        changePaper: z.boolean().optional(),
+        template: templateRefSchema.describe("The template's `ref` in clubTemplate.list"),
+        target: z
+          .union([
+            z.object({
+              map: seqSchema.describe("One map's number (seq); the other parts of its course follow"),
+              mapBaseVersion: baseVersionSchema.describe("The map's version as you read it").optional(),
+            }),
+            z.object({
+              courses: z
+                .union([z.literal("all"), z.array(seqSchema).min(1).max(LOAD_COURSES_MAX)])
+                .describe("The courses' numbers, or all: their maps on the template's paper"),
+            }),
+          ])
+          .describe("Where it goes"),
+        mode: z.enum(["add", "replace"]).describe("replace first deletes the objects that the maps have on the page"),
+        changePaper: z.boolean().describe("Needed when the map is on another paper than the template").optional(),
       }),
     )
     .mutation(async ({ ctx, input }): Promise<LoadTemplateResult> => {

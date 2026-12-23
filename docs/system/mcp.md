@@ -199,7 +199,7 @@ All calls of a batch are about one event.
 
 ### 6.2 Versions
 
-The routers let a client leave out `baseVersion`, and then the last writer wins. An MCP client may not: where an input has a field `baseVersion` or `…BaseVersion`, at any depth, an edit without it is `BASE_VERSION_REQUIRED` with the missing paths. A field inside an optional part is asked for when the part is there. An operation without such a field checks no version, and refuses one that is sent along: `course.bulkUpdate`, `course.clone`, the restores, the deletes and the event's settings.
+The routers let a client leave out `baseVersion`, and then the last writer wins. An MCP client may not: where an input has a field `baseVersion` or `…BaseVersion`, at any depth, an edit without it is `BASE_VERSION_REQUIRED` with the missing paths. A field inside an optional part is asked for when the part is there, and one that only some forms of a part have (`layout.loadTemplate`: one map, or courses) when the input is that form. An operation without such a field checks no version, and refuses one that is sent along: `course.bulkUpdate`, `course.clone`, the restores, the deletes and the event's settings.
 
 ### 6.3 When an edit needs a confirmation
 
@@ -250,6 +250,7 @@ The log keeps the code's hash, never the code. The preview's row has the input o
 | References, versions, race day, what the log keeps | `mcp-refs.test.ts`, `mcp-base-version.test.ts`, `mcp-race-day.test.ts`, `mcp-log.test.ts` |
 | Edits against a database: a batch with references, where it stops, every refusal, event date, attribution, the log | `integration/mcp-write.test.ts` |
 | Previews and codes: once, for the same calls and person, unchanged, in time; race day | `integration/mcp-danger.test.ts` |
+| Printed maps, map objects, page objects, setter maps, images and templates: each edit made from what a read answered | `integration/mcp-layout.test.ts` |
 | Off behind a login proxy, on the built stack | `e2e/mcp.spec.ts` |
 | `oxygen_render` and its route: the same bytes, refusals, a full queue, embargo and headers | `integration/render-picture.test.ts` |
 
@@ -258,7 +259,6 @@ The log keeps the code's hash, never the code. The preview's row has the input o
 | Part | Row |
 |---|---|
 | A scope and a rate for pictures | Q6a, Q6b |
-| Edits of sheets, layout, course objects, page objects and graphics | Q4c |
 | Course import (`course.previewImport`, `importCourses`), which takes a file | Q7 |
 | `control.setAirPlusConfig`, `upsertConfig`, `recordProgramming`, `pushBackupPunch`, `importBackupPunches` | Q10b |
 | `course.applyUploadedMap`, `useClubMap`, `setMapRotation`, `setContourInterval` | Q10d |

@@ -10,6 +10,12 @@
     "clubMap.download": {
       "hidden": "Returns a map file; vector map data never leaves through MCP."
     },
+    "clubTemplate.list": {
+      "type": "query",
+      "risk": "read",
+      "summary": "Lists the club's page templates for printed maps, and the built-in ones",
+      "input": null
+    },
     "control.check": {
       "type": "mutation",
       "risk": "write",
@@ -247,6 +253,24 @@
       "summary": "Lists the variants of a course with forks or loops, with length and runners each",
       "input": "147324756c41bfc5"
     },
+    "courseMap.addLayout": {
+      "type": "mutation",
+      "risk": "write",
+      "summary": "Gives a course one more printed map, as a copy of one it has",
+      "input": "bf539a8939826c54"
+    },
+    "courseMap.create": {
+      "type": "mutation",
+      "risk": "write",
+      "summary": "Makes a printed map: of a course, or of all controls",
+      "input": "5818e0a89a10bd0b"
+    },
+    "courseMap.delete": {
+      "type": "mutation",
+      "risk": "write",
+      "summary": "Deletes a printed map with its layout",
+      "input": "6b4ea1f5cfe6c4a6"
+    },
     "courseMap.get": {
       "type": "query",
       "risk": "read",
@@ -259,17 +283,65 @@
       "summary": "Lists the printed maps (sheets) with their course, paper, scale and layout",
       "input": null
     },
+    "courseMap.reorder": {
+      "type": "mutation",
+      "risk": "write",
+      "summary": "Sets the order of a course's printed maps",
+      "input": "07cf98dd59b47a40"
+    },
     "courseMap.resolveSheet": {
       "type": "query",
       "risk": "read",
       "summary": "One printed map as it prints: the layout with sizes, texts and shared objects filled in",
       "input": "8485467202cbbec8"
     },
+    "courseMap.saveLayout": {
+      "type": "mutation",
+      "risk": "write",
+      "summary": "Saves a printed map's whole layout: paper, scale, frame, description and objects",
+      "input": "55c8508d605001fa"
+    },
+    "courseMap.update": {
+      "type": "mutation",
+      "risk": "write",
+      "summary": "Renames a printed map, moves its window or its place in the list",
+      "input": "97558eccfe61544d"
+    },
+    "courseMap.useEventSizes": {
+      "type": "mutation",
+      "risk": "write",
+      "summary": "Lets a printed map follow the event's sizes of circles, lines and numbers",
+      "input": "5ee2e62d5c449b8b"
+    },
+    "courseObject.create": {
+      "type": "mutation",
+      "risk": "write",
+      "summary": "Puts an object on the map: a line, area, text, image, white-out or filter",
+      "input": "c8d4e411ed73f3ca"
+    },
+    "courseObject.delete": {
+      "type": "mutation",
+      "risk": "write",
+      "summary": "Deletes an object from the map, on every map that shows it",
+      "input": "9320bf220ef04ad4"
+    },
     "courseObject.list": {
       "type": "query",
       "risk": "read",
       "summary": "Lists the objects on the event's maps: lines, areas, symbols, texts, images and filters",
       "input": null
+    },
+    "courseObject.reorder": {
+      "type": "mutation",
+      "risk": "write",
+      "summary": "Sets the drawing order of objects on the map",
+      "input": "c31fdbae5ebf4a21"
+    },
+    "courseObject.update": {
+      "type": "mutation",
+      "risk": "write",
+      "summary": "Changes an object on the map: its shape, look, maps or place in the order",
+      "input": "378ae4db18997f17"
     },
     "event.changeWatermarks": {
       "hidden": "Change poll for open web tabs; MCP reads carry version tokens instead."
@@ -359,11 +431,83 @@
     "events.unshipped": {
       "hidden": "Node-to-node journal shipping, authenticated by the node secret."
     },
+    "graphics.delete": {
+      "type": "mutation",
+      "risk": "destructive",
+      "summary": "Deletes an image of the event, or one from the club's library",
+      "input": "498d79c519210e37"
+    },
     "graphics.list": {
       "type": "query",
       "risk": "read",
       "summary": "Lists the uploaded images, the event's own first and then the club library",
       "input": null
+    },
+    "graphics.saveToClub": {
+      "type": "mutation",
+      "risk": "write",
+      "summary": "Copies an image of the event into the club's library, for all its events",
+      "input": "71c1bcbe9175d420"
+    },
+    "graphics.usage": {
+      "type": "query",
+      "risk": "read",
+      "summary": "Where an image is used: maps, objects, club templates and how many other events",
+      "input": "498d79c519210e37"
+    },
+    "layout.adoptToSetters": {
+      "type": "mutation",
+      "risk": "write",
+      "summary": "Puts the controls that are on no setter map on the nearest one",
+      "input": "18c07770e693209b"
+    },
+    "layout.assignToSetters": {
+      "type": "mutation",
+      "risk": "write",
+      "summary": "Moves controls to other setter maps, or off them",
+      "input": "925874fdc7fcc0f3"
+    },
+    "layout.autoSheets": {
+      "type": "mutation",
+      "risk": "write",
+      "summary": "Makes the printed maps that a course lacks, with paper and scale chosen to fit",
+      "input": "7f69dabea7433327"
+    },
+    "layout.classOverrides": {
+      "type": "query",
+      "risk": "read",
+      "summary": "A course's classes with the print settings of their own that old events have",
+      "input": "9b6895a041efd6f5"
+    },
+    "layout.loadTemplate": {
+      "type": "mutation",
+      "risk": "write",
+      "summary": "Puts a club template's page on a printed map, or on the maps of several courses",
+      "input": "d80285278cbebe83"
+    },
+    "layout.moveToSetter": {
+      "type": "mutation",
+      "risk": "write",
+      "summary": "Moves one control from its setter map to another",
+      "input": "0c6f486ddf0df7e8"
+    },
+    "layout.recalculateSheet": {
+      "type": "mutation",
+      "risk": "write",
+      "summary": "Fits the All controls map or a setter map to its controls again: scale, paper turn, window",
+      "input": "1e7149a339fad884"
+    },
+    "layout.saveAsTemplate": {
+      "type": "mutation",
+      "risk": "destructive",
+      "summary": "Saves a printed map's page as a template for all the club's events",
+      "input": "2c9067fdcc5ac94a"
+    },
+    "layout.setterMaps": {
+      "type": "mutation",
+      "risk": "write",
+      "summary": "Makes the maps for those who set out the controls, one per area",
+      "input": "7027c68a9de6d690"
     },
     "lease.acquire": {
       "hidden": "Node-to-node call of the venue checkout, authenticated by the node secret."
@@ -407,11 +551,53 @@
     "mapPatch.setEnabled": {
       "hidden": "Answers with the event's map patch, which is vector map data."
     },
+    "pageObject.create": {
+      "type": "mutation",
+      "risk": "write",
+      "summary": "Puts an object on the page of several printed maps, such as a logo or a text",
+      "input": "0320b8f5008f5de7"
+    },
     "pageObject.list": {
       "type": "query",
       "risk": "read",
       "summary": "Lists the page objects that several printed maps share, such as logos and texts",
       "input": null
+    },
+    "pageObject.moveBack": {
+      "type": "mutation",
+      "risk": "write",
+      "summary": "Puts shared page objects back on the paper that pageObject.moveToPaper took them from",
+      "input": "09c76b908dc16192"
+    },
+    "pageObject.moveToPaper": {
+      "type": "mutation",
+      "risk": "write",
+      "summary": "Moves shared page objects to a map's paper when no map shows them any more",
+      "input": "87309b1a05934b1b"
+    },
+    "pageObject.remove": {
+      "type": "mutation",
+      "risk": "write",
+      "summary": "Deletes a shared page object from every map that shows it",
+      "input": "9fd3ecfd2b06d81b"
+    },
+    "pageObject.share": {
+      "type": "mutation",
+      "risk": "write",
+      "summary": "Makes an object of one printed map a shared one, shown on several",
+      "input": "84a2c667b2da302f"
+    },
+    "pageObject.unshare": {
+      "type": "mutation",
+      "risk": "write",
+      "summary": "Makes a shared page object one printed map's own; the others lose it",
+      "input": "f482c4e79bf98eda"
+    },
+    "pageObject.update": {
+      "type": "mutation",
+      "risk": "write",
+      "summary": "Changes a shared page object, which maps show it, or its place in the order",
+      "input": "439eae492bc5cb56"
     },
     "permission.courseRelease": {
       "type": "query",

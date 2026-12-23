@@ -59,9 +59,11 @@ import {
 const kindSchema = z.enum(["course", "all_controls"]);
 const objectsSchema = z.array(courseMapObjectSchema);
 const windowCenterSchema = z.object({
-  x: z.number().finite(),
-  y: z.number().finite(),
+  x: z.number().finite().describe("To the east, in millimetres on the map's paper, as a control's xpos"),
+  y: z.number().finite().describe("To the north, likewise"),
 });
+const windowCenterText = "The place on the map that is in the middle of the frame; null centres it on the controls";
+const sheetVersionText = "The map's version as you read it";
 
 export interface CourseMapListItem {
   id: string;
@@ -648,15 +650,23 @@ export const courseMapRouter = router({
     }),
 
   create: coursesEditProcedure
+    .meta({
+      mcp: {
+        summary: "Makes a printed map: of a course, or of all controls",
+        description:
+          "A course's first map is easier made with layout.autoSheets, which also picks paper and scale. This one starts from the page a new map of the event gets, with your overrides and objects on it.",
+        risk: "write",
+      },
+    })
     .input(
       z.object({
-        name: z.string().trim().min(1).max(120).optional(),
-        kind: kindSchema.default("course"),
-        courseId: z.number().int().positive().nullable().optional(),
-        templateId: z.number().int().positive().nullable().optional(),
-        windowCenter: windowCenterSchema.nullable().optional(),
-        overrides: courseMapOverridesSchema.default({}),
-        objects: objectsSchema.default([]),
+        name: z.string().trim().min(1).max(120).describe("Default: the course's name").optional(),
+        kind: kindSchema.describe("all_controls: the event's one map of all its controls").default("course"),
+        courseId: z.number().int().positive().nullable().describe("The course's number; none for all_controls").optional(),
+        templateId: z.number().int().positive().nullable().describe("Not needed: an old template of the event's own").optional(),
+        windowCenter: windowCenterSchema.nullable().describe(windowCenterText).optional(),
+        overrides: courseMapOverridesSchema.describe("What differs from the page a new map gets").default({}),
+        objects: objectsSchema.describe("Its own objects on the page, the lowest first").default([]),
       }),
     )
     .mutation(async ({ ctx, input }) => {
@@ -751,15 +761,23 @@ export const courseMapRouter = router({
    * dropped: dropped, the write would answer OK and change only the version.
    */
   update: coursesEditProcedure
+    .meta({
+      mcp: {
+        summary: "Renames a printed map, moves its window or its place in the list",
+        description:
+          "Its layout (paper, scale, frame, objects) is courseMap.saveLayout's.",
+        risk: "write",
+      },
+    })
     .input(
       z
         .strictObject({
-          id: z.number().int().positive(),
-          name: z.string().trim().min(1).max(120),
-          windowCenter: windowCenterSchema.nullable(),
-          sortOrder: z.number().int().min(0),
+          id: z.number().int().positive().describe("The map's number (seq)"),
+          name: z.string().trim().min(1).max(120).describe("Its new name"),
+          windowCenter: windowCenterSchema.nullable().describe(windowCenterText),
+          sortOrder: z.number().int().min(0).describe("Its place among the course's maps, from 0"),
           /** The sheet's `version` the client edits from (docs/course-layout.md §2); omitted: last writer wins. */
-          baseVersion: baseVersionSchema,
+          baseVersion: baseVersionSchema.describe(sheetVersionText),
         })
         .partial()
         .required({ id: true }),
@@ -814,22 +832,30 @@ export const courseMapRouter = router({
    * screen sent it since K7a. An input without `layout` is `BAD_REQUEST`.
    */
   saveLayout: coursesEditProcedure
+    .meta({
+      mcp: {
+        summary: "Saves a printed map's whole layout: paper, scale, frame, description and objects",
+        description:
+          "It replaces what is there. Take `document`, `sheet.windowCenter` and `sheet.version` from courseMap.resolveSheet, change the document, leave out its `appearance`, and send all of it back. The objects that several maps share are not in it: pageObject changes those.",
+        risk: "write",
+      },
+    })
     .input(
       z.object({
-        id: z.number().int().positive(),
-        layout: courseMapLayoutInputSchema,
+        id: z.number().int().positive().describe("The map's number (seq)"),
+        layout: courseMapLayoutInputSchema.describe("The whole layout"),
         /** Null = centred on the map's controls. */
-        windowCenter: windowCenterSchema.nullable(),
+        windowCenter: windowCenterSchema.nullable().describe(windowCenterText),
         /** Show names of a setter map (`props.controlNames`, docs/course-layout.md §8): kept when omitted; other maps ignore it. */
-        controlNames: z.boolean().optional(),
+        controlNames: z.boolean().describe("On a setter map: also show the controls' names; unchanged when left out").optional(),
         /**
          * The moved numbers of an all-controls or setter map (`props.labelOffsets`, K12; docs/course-layout.md §8
          * "Moved numbers") by public control id: kept when omitted, the whole record replaced when given (`{}`
          * drops it), ids that name no control of the event left out; other maps ignore it.
          */
-        labelOffsets: labelOffsetsSchema.optional(),
+        labelOffsets: labelOffsetsSchema.describe("On All controls and setter maps: where moved numbers are, by control id. It replaces them all; unchanged when left out").optional(),
         /** The sheet's `version` the client edits from (docs/course-layout.md §2); omitted: last writer wins. */
-        baseVersion: baseVersionSchema.optional(),
+        baseVersion: baseVersionSchema.describe(sheetVersionText).optional(),
       }),
     )
     .mutation(async ({ ctx, input }) => {
@@ -888,12 +914,20 @@ export const courseMapRouter = router({
    * setter map or an old class row. Not an undo entry (as a map's create and delete).
    */
   addLayout: coursesEditProcedure
+    .meta({
+      mcp: {
+        summary: "Gives a course one more printed map, as a copy of one it has",
+        description:
+          "For the same course in another scale or on another paper: change the copy afterwards. Answers with its number.",
+        risk: "write",
+      },
+    })
     .input(z.object({
-      id: z.number().int().positive(),
+      id: z.number().int().positive().describe("The number of the map to copy"),
       /** The new map's name; without one, the course's name and the first free number. */
-      name: z.string().trim().min(1).max(120).optional(),
+      name: z.string().trim().min(1).max(120).describe("Default: the course's name and a number").optional(),
       /** The source's `version` the client copies from; omitted: the row as it is. */
-      baseVersion: baseVersionSchema.optional(),
+      baseVersion: baseVersionSchema.describe(sheetVersionText).optional(),
     }))
     .mutation(async ({ ctx, input }) => {
       const map = await ctx.db.courseMap.findFirst({ where: { eventId: ctx.event.id, seq: input.id }, select: { id: true, seq: true } });
@@ -947,10 +981,18 @@ export const courseMapRouter = router({
    * without sizes of its own is refused and not written. Not an undo entry: nothing writes a map's own sizes.
    */
   useEventSizes: coursesEditProcedure
+    .meta({
+      mcp: {
+        summary: "Lets a printed map follow the event's sizes of circles, lines and numbers",
+        description:
+          "For an old map with sizes of its own, which it then loses. Refused when it has none.",
+        risk: "write",
+      },
+    })
     .input(z.object({
-      id: z.number().int().positive(),
+      id: z.number().int().positive().describe("The map's number (seq)"),
       /** The map's `version` the client acts on; omitted: the row as it is. */
-      baseVersion: baseVersionSchema.optional(),
+      baseVersion: baseVersionSchema.describe(sheetVersionText).optional(),
     }))
     .mutation(async ({ ctx, input }) => {
       const map = await ctx.db.courseMap.findFirst({ where: { eventId: ctx.event.id, seq: input.id }, select: { id: true, seq: true } });
@@ -981,7 +1023,15 @@ export const courseMapRouter = router({
     }),
 
   delete: coursesEditProcedure
-    .input(z.object({ id: z.number().int().positive() }))
+    .meta({
+      mcp: {
+        summary: "Deletes a printed map with its layout",
+        description:
+          "It cannot be brought back. The course and the objects shared with other maps stay.",
+        risk: "write",
+      },
+    })
+    .input(z.object({ id: z.number().int().positive().describe("The map's number (seq)") }))
     .mutation(async ({ ctx, input }) => {
       const result = await ctx.db.courseMap.deleteMany({
         where: { seq: input.id, eventId: ctx.event.id },
@@ -991,10 +1041,11 @@ export const courseMapRouter = router({
     }),
 
   reorder: coursesEditProcedure
+    .meta({ mcp: { summary: "Sets the order of a course's printed maps", risk: "write" } })
     .input(
       z.object({
-        courseId: z.number().int().positive().nullable(),
-        mapIds: z.array(z.number().int().positive()),
+        courseId: z.number().int().positive().nullable().describe("The course's number; null for the maps that belong to no course"),
+        mapIds: z.array(z.number().int().positive()).describe("The numbers of its maps, the first first"),
       }),
     )
     .mutation(async ({ ctx, input }) => {

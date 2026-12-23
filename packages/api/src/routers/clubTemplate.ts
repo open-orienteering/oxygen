@@ -61,7 +61,15 @@ const notFound = () => new TRPCError({ code: "NOT_FOUND", message: "Template not
 
 export const clubTemplateRouter = router({
   /** The library: the club's templates by name, the old club templates not yet converted, the built-ins. */
-  list: authedProcedure.query(() => listClubTemplates(prisma())),
+  list: authedProcedure
+    .meta({
+      mcp: {
+        summary: "Lists the club's page templates for printed maps, and the built-in ones",
+        description: "layout.loadTemplate puts one on a map; `ref` says which.",
+        risk: "read",
+      },
+    })
+    .query(() => listClubTemplates(prisma())),
 
   /**
    * The club's graphics by id, for the cards of the club's page (K10a): the id and the bytes' version, which

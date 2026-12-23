@@ -176,7 +176,7 @@ Claude can do what the web app can, through an MCP server inside the API process
 | Q3 | Render. `oxygen_render` and its REST twin | in review |
 | Q4a | Direct edits. `oxygen_write`, `baseVersion` rule, references in batches, `mcp_calls`, `course.restore`; course and control mutations | in review |
 | Q4b | Confirmed edits. `oxygen_danger`, preview and code, race day; deleting a course or a control | in review |
-| Q4c | Sheets and objects. The mutations of courseMap, courseObject, pageObject, graphics and layout | ready |
+| Q4c | Sheets and objects. The mutations of courseMap, courseObject, pageObject, graphics and layout | in review |
 | Q5 | Live refresh. Watermarks, invalidation, the editor's outside-change handling for objects, sheets, page objects | ready |
 | Q6a | Server profiles and the exposure test. `buildServer(profile)` out of `main()` | blocked: user (prod access waits for the user's word) |
 | Q6b | Connections and scopes. Tables `mcp_grants`, `mcp_tokens`, `mcp_auth_codes` | blocked: user (prod access waits for the user's word) |
@@ -185,7 +185,7 @@ Claude can do what the web app can, through an MCP server inside the API process
 | Q6e | Security review. The threat list in the spec checked line by line against Q6a to Q6d | blocked: user (prod access waits for the user's word) |
 | Q6f | The MCP-only service. `provision.sh` (service account, access to one secret) | blocked: user (prod access waits for the user's word) |
 | Q6g | Prod check. The manual list of section 12 | manual |
-| Q7 | Files. Upload slots, download links, `graphics.usage`, checked delete | blocked: Q4b |
+| Q7 | Files. Upload slots, download links (`graphics.usage` and the checked delete came with Q4c) | blocked: Q4b |
 | Q8 | Restore points. In-process restore, table, automatic points, list in event settings | blocked: Q4b |
 | Q9 | Gaps. `course.clone` with sheets and objects | blocked: Q4b |
 | Q10a-e | Backfill, one row each: people (runner, class, club, draw, lists) | blocked: Q4b |

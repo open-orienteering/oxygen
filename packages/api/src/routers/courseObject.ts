@@ -30,8 +30,11 @@ import {
 } from "../course-objects.js";
 
 const scopeWireSchema = course.courseObjectScopeSchemaOf(z.number().int());
-const zSchema = z.number().int().min(-1_000_000).max(1_000_000);
+const zSchema = z.number().int().min(-1_000_000).max(1_000_000).describe("Its place in the drawing order: higher is on top");
 const attachWireSchema = course.courseObjectAttachSchemaOf(z.number().int());
+const scopeText = "Which maps it is on. Look before you give it to all: a white area hides what is below it on every one";
+const attachText = "The control it follows when that is moved, and is only shown with";
+const objectVersionText = "The object's version as you read it";
 const json = (v: unknown) => v as Prisma.InputJsonValue;
 
 type Db = Parameters<typeof loadCourseObjects>[0];
@@ -68,7 +71,25 @@ export const courseObjectRouter = router({
   }),
 
   create: coursesEditProcedure
-    .input(course.courseObjectBodySchema.and(z.object({ scope: scopeWireSchema, z: zSchema.optional(), attach: attachWireSchema.nullable().optional() })))
+    .meta({
+      mcp: {
+        summary: "Puts an object on the map: a line, area, text, image, white-out or filter",
+        description:
+          "It lies on the terrain and moves with it, on every map in its scope. Something that belongs to the page, such as a title or a logo in a corner, goes in courseMap.saveLayout or pageObject.",
+        risk: "write",
+        example: {
+          kind: "oob_area",
+          geometry: [{ x: 10, y: 10 }, { x: 30, y: 10 }, { x: 20, y: 25 }],
+          props: { border: "solid" },
+          scope: { all: true },
+        },
+      },
+    })
+    .input(course.courseObjectBodySchema.and(z.object({
+      scope: scopeWireSchema.describe(scopeText),
+      z: zSchema.optional(),
+      attach: attachWireSchema.nullable().describe(attachText).optional(),
+    })))
     .mutation(async ({ ctx, input }): Promise<course.CourseObject> => {
       const { scope, z: zIndex, attach, ...body } = input;
       const w = await loadWireContext(ctx.db, ctx.event.id);
@@ -82,16 +103,25 @@ export const courseObjectRouter = router({
 
   /** Replace geometry, props, scope or `z`; the kind is fixed. */
   update: coursesEditProcedure
+    .meta({
+      mcp: {
+        summary: "Changes an object on the map: its shape, look, maps or place in the order",
+        description:
+          "What you leave out stays. Its kind cannot change.",
+        risk: "write",
+        looseInput: "geometry and props have the form that courseObject.create gives them for the object's kind, each of them whole.",
+      },
+    })
     .input(
       z.object({
-        id: z.number().int(),
-        baseVersion: baseVersionSchema.optional(),
-        geometry: z.unknown().optional(),
-        props: z.unknown().optional(),
-        scope: scopeWireSchema.optional(),
+        id: z.number().int().describe("The object's id"),
+        baseVersion: baseVersionSchema.describe(objectVersionText).optional(),
+        geometry: z.unknown().describe("All its points, as courseObject.create takes them").optional(),
+        props: z.unknown().describe("All its props, as courseObject.create takes them").optional(),
+        scope: scopeWireSchema.describe(scopeText).optional(),
         z: zSchema.optional(),
         /** J10: the control it follows and where it was (absent keeps, `null` detaches). */
-        attach: attachWireSchema.nullable().optional(),
+        attach: attachWireSchema.nullable().describe(`${attachText}; null lets go of it`).optional(),
       }),
     )
     .mutation(async ({ ctx, input }): Promise<course.CourseObject> => {
@@ -136,7 +166,15 @@ export const courseObjectRouter = router({
     }),
 
   delete: coursesEditProcedure
-    .input(z.object({ id: z.number().int(), baseVersion: baseVersionSchema.optional() }))
+    .meta({
+      mcp: {
+        summary: "Deletes an object from the map, on every map that shows it",
+        description:
+          "It cannot be brought back. To take it off one course only, change its scope.",
+        risk: "write",
+      },
+    })
+    .input(z.object({ id: z.number().int().describe("The object's id"), baseVersion: baseVersionSchema.describe(objectVersionText).optional() }))
     .mutation(async ({ ctx, input }): Promise<{ id: number }> => {
       const w = await loadWireContext(ctx.db, ctx.event.id);
       await ctx.db.$transaction(async (tx) => {
@@ -152,7 +190,8 @@ export const courseObjectRouter = router({
    * and advances no token — the order is not an edit two users race on.
    */
   reorder: coursesEditProcedure
-    .input(z.object({ ids: z.array(z.number().int()).min(1) }))
+    .meta({ mcp: { summary: "Sets the drawing order of objects on the map", risk: "write" } })
+    .input(z.object({ ids: z.array(z.number().int()).min(1).describe("The objects' ids, the lowest first") }))
     .mutation(async ({ ctx, input }): Promise<course.CourseObject[]> => {
       if (new Set(input.ids).size !== input.ids.length) throw new TRPCError({ code: "BAD_REQUEST", message: "Duplicate ids" });
       await ctx.db.$transaction(async (tx) => {
