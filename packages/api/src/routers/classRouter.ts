@@ -7,6 +7,7 @@ import {
   type ClassManageDetail,
 } from "@oxygen/shared";
 import { valueToRunnerStatus, runnerStatusToValue } from "../statusConvert.js";
+import { absoluteTimeSchema, toAbsolute, toRelativeChecked } from "../timeConvert.js";
 import { emitClassUpserted } from "../referenceJournal.js";
 import { emitRunnerVariants, syncClassPool } from "../course-variants.js";
 import { distributeClassVariants, poolOf } from "../variants.js";
@@ -44,7 +45,7 @@ const withdrawnEnums = WITHDRAWN_STATUSES.map(valueToRunnerStatus);
 
 async function loadClassDetail(
   db: import("../generated/prisma/client.js").PrismaClient,
-  eventId: bigint,
+  { id: eventId, zeroTime }: { id: bigint; zeroTime: number },
   seq: number,
 ): Promise<ClassManageDetail> {
   const c = await getClassBySeq(db, eventId, seq);
@@ -87,7 +88,7 @@ async function loadClassDetail(
     classType: c.classType,
     classFee: c.classFeeCents,
     maxTime: c.maxTime,
-    firstStart: c.firstStart,
+    firstStart: toAbsolute(c.firstStart, zeroTime),
     startInterval: c.startInterval,
     runners: runners.map((r) => ({
       id: r.seq,
@@ -167,11 +168,11 @@ export const classRouter = router({
 
   detail: viewProcedure
     .input(z.object({ id: z.number().int() }))
-    .query(async ({ ctx, input }) => loadClassDetail(ctx.db, ctx.event.id, input.id)),
+    .query(async ({ ctx, input }) => loadClassDetail(ctx.db, ctx.event, input.id)),
 
   getById: viewProcedure
     .input(z.object({ id: z.number().int() }))
-    .query(async ({ ctx, input }) => loadClassDetail(ctx.db, ctx.event.id, input.id)),
+    .query(async ({ ctx, input }) => loadClassDetail(ctx.db, ctx.event, input.id)),
 
   create: manageRaceProcedure
     .input(
@@ -188,7 +189,7 @@ export const classRouter = router({
         noTiming: z.boolean().optional().default(false),
         freeStart: z.boolean().optional().default(false),
         allowQuickEntry: z.boolean().optional().default(false),
-        firstStart: z.number().int().optional().default(0),
+        firstStart: absoluteTimeSchema.optional().default(0),
         startInterval: z.number().int().optional().default(0),
         maxTime: z.number().int().min(0).optional().default(0),
       }),
@@ -214,7 +215,7 @@ export const classRouter = router({
             noTiming: input.noTiming,
             freeStart: input.freeStart,
             allowQuickEntry: input.allowQuickEntry,
-            firstStart: input.firstStart,
+            firstStart: toRelativeChecked(input.firstStart, ctx.event.zeroTime),
             startInterval: input.startInterval,
             maxTime: input.maxTime,
           },
@@ -300,7 +301,7 @@ export const classRouter = router({
         highAge: z.number().int().optional(),
         classFee: z.number().int().optional(),
         allowQuickEntry: z.boolean().optional(),
-        firstStart: z.number().int().optional(),
+        firstStart: absoluteTimeSchema.optional(),
         startInterval: z.number().int().optional(),
         maxTime: z.number().int().min(0).optional(),
         noTiming: z.boolean().optional(),
@@ -326,7 +327,7 @@ export const classRouter = router({
       if (input.classFee !== undefined) data.classFeeCents = input.classFee;
       if (input.allowQuickEntry !== undefined)
         data.allowQuickEntry = input.allowQuickEntry;
-      if (input.firstStart !== undefined) data.firstStart = input.firstStart;
+      if (input.firstStart !== undefined) data.firstStart = toRelativeChecked(input.firstStart, ctx.event.zeroTime);
       if (input.startInterval !== undefined)
         data.startInterval = input.startInterval;
       if (input.maxTime !== undefined) data.maxTime = input.maxTime;
@@ -354,7 +355,7 @@ export const classRouter = router({
         courseId: z.number().int().nullable().optional(),
         sortIndex: z.number().int().optional(),
         classFee: z.number().int().optional(),
-        firstStart: z.number().int().optional(),
+        firstStart: absoluteTimeSchema.optional(),
         startInterval: z.number().int().optional(),
         maxTime: z.number().int().min(0).optional(),
         freeStart: z.boolean().optional(),
@@ -376,7 +377,7 @@ export const classRouter = router({
       }
       if (input.sortIndex !== undefined) data.sortIndex = input.sortIndex;
       if (input.classFee !== undefined) data.classFeeCents = input.classFee;
-      if (input.firstStart !== undefined) data.firstStart = input.firstStart;
+      if (input.firstStart !== undefined) data.firstStart = toRelativeChecked(input.firstStart, ctx.event.zeroTime);
       if (input.startInterval !== undefined)
         data.startInterval = input.startInterval;
       if (input.maxTime !== undefined) data.maxTime = input.maxTime;
