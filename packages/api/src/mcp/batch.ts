@@ -14,7 +14,7 @@ import { writesOn } from "./config.js";
 import { buildMcpContext } from "./context.js";
 import { isRefusal, lookUp, refusalFor, runOperation, unknownFieldsRefusal, WRITES_OFF } from "./dispatch.js";
 import { errorOf, issuesOf, type ToolError } from "./errors.js";
-import { FileError, fileProblem, loadFiles, useUpFiles } from "./file-store.js";
+import { FileError, fileProblem, loadFiles, usingFiles } from "./file-store.js";
 import { filesIn, withFiles } from "./files.js";
 import { closeCall, logCall, openCall, type CallEntry } from "./log.js";
 import { confirmationReasons, REASON_TEXT } from "./race-day.js";
@@ -309,13 +309,12 @@ async function runOne(
   const started = Date.now();
   const { value, first, last } = await recordStamps(async (): Promise<{ value: unknown } | { error: ToolError }> => {
     try {
-      return { value: await runOperation(await buildMcpContext(ctx.principal, event), op, whole) };
+      return { value: await usingFiles(db, op, input, async () => runOperation(await buildMcpContext(ctx.principal, event), op, whole)) };
     } catch (err) {
       return { error: errorOf(err) };
     }
   });
   const failed = "error" in value ? value.error.code : undefined;
-  if (!failed) await useUpFiles(db, op, input);
   await closeCall(db, row, {
     outcome: failed ? "error" : "ok",
     errorCode: failed,

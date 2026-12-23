@@ -351,8 +351,9 @@ const file: ToolDefinition<{ event: string; upload?: { purpose: FilePurpose; nam
     .strict()
     .refine((input) => !input.upload !== !input.link, { message: "Give upload or link, one of them" }),
   async run({ event, upload, link }, ctx) {
-    const needs = upload ? "write" : link!.file === "render.png" ? "render" : "read";
-    if (!ctx.principal.scopes.has(needs)) {
+    const scopes = upload ? (["write"] as const) : link!.file === "render.png" ? (["read", "render"] as const) : (["read"] as const);
+    const needs = scopes.find((scope) => !ctx.principal.scopes.has(scope));
+    if (needs) {
       const error = upload && !writesOn() ? WRITES_OFF : { code: "SCOPE", message: `This connection may not do that: it lacks ${needs}.` };
       return { value: { error }, failed: true };
     }
@@ -386,6 +387,9 @@ async function linkTo(origin: string, event: string, eventId: bigint, { file: na
   if (name === "render.png") {
     const { sheet, variant, region, dpi } = ask as RenderAsk;
     if (renderMaxDpi() === 0) throw new FileError({ code: "NOT_OFFERED", message: new PicturesOffError().message });
+    if (!(await prisma().courseMap.findFirst({ where: { eventId, seq: sheet }, select: { id: true } }))) {
+      throw new FileError({ code: "NOT_FOUND", message: `There is no printed map ${sheet} in this event. courseMap.list has them.` });
+    }
     add("sheet", sheet);
     add("variant", variant);
     if (region) add("region", [region.x, region.y, region.width, region.height].join(","));

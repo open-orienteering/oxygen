@@ -77,7 +77,7 @@ describe("a file sent in", () => {
     }
     const objects = names.map((_, i) => ({
       op: "courseObject.create",
-      input: { kind: "image", geometry: [{ x: i, y: 0 }], props: { graphicId: { $ref: `g${i}.id` }, widthMm: 5, heightMm: 2.5 }, scope: { all: true } },
+      input: { kind: "image", geometry: [{ x: i, y: 0 }, { x: i + 5, y: 2.5 }], props: { graphicId: { $ref: `g${i}.id` } }, scope: { all: true } },
     }));
     const value = await write([...slots.map((slot, i) => ({ ...upload(slot.file, names[i]), as: `g${i}` })), ...objects]);
     expect(value, JSON.stringify(value.results.find((r: any) => r.error))).toMatchObject({ applied: 48, failed: 0 });
@@ -106,7 +106,8 @@ describe("a file sent in", () => {
   it("is refused when it is too large, or its time is over", async () => {
     const [large, late] = await open("graphic", ["large", "late"]);
     expect((await put(large.put, Buffer.alloc(16 * 1024 * 1024 + 1))).statusCode).toBe(413);
-    expect((await put(large.put, Buffer.alloc(31 * 1024 * 1024))).statusCode).toBe(413);
+    const cut = await put(large.put, Buffer.alloc(31 * 1024 * 1024));
+    expect([cut.statusCode, cut.json()]).toEqual([413, { error: "A file here is at most 16 MB." }]);
     await ctx.db.mcpUpload.update({ where: { id: late.file }, data: { expiresAt: new Date(Date.now() - 1) } });
     expect((await put(late.put, svg("#111"))).statusCode).toBe(404);
 
@@ -134,6 +135,29 @@ describe("a file sent in", () => {
     expect(await errorOf(upload(image))).toBeUndefined();
   });
 
+  it("takes one of two files, and makes one of two images, when they come at the same moment", async () => {
+    const [slot] = await open("graphic");
+    const sent = await Promise.all(["#111", "#222"].map((fill) => put(slot.put, svg(fill))));
+    expect(sent.map(({ statusCode }) => statusCode).sort()).toEqual([201, 409]);
+
+    const name = `Twice ${suffix}`;
+    const both = await Promise.all([write([upload(slot.file, name)]), write([upload(slot.file, name)])]);
+    expect(both.map(({ applied }) => applied).sort()).toEqual([0, 1]);
+    expect(JSON.stringify(both.find(({ applied }) => applied === 0))).toContain("FILE_USED");
+    expect(await ctx.db.graphic.count({ where: { eventId: ctx.eventId, name } })).toBe(1);
+  });
+
+  it("is the file of the person who opened its place", async () => {
+    const file = await send("graphic", svg("#111"));
+    const user = await ctx.db.user.create({ data: { email: `${suffix}@mcp-test.example`, displayName: "Someone" } });
+    try {
+      await ctx.db.mcpUpload.update({ where: { id: file }, data: { userId: user.id } });
+      expect(await errorOf(upload(file))).toMatchObject({ code: "BAD_FILE", message: expect.stringContaining("There is no file") });
+    } finally {
+      await ctx.db.user.delete({ where: { id: user.id } });
+    }
+  });
+
   it("stays when the edit that takes it fails", async () => {
     const file = await send("graphic", '<svg xmlns="http://www.w3.org/2000/svg" viewBox="0 0 1 1"><script/></svg>');
     expect(await errorOf(upload(file))).toMatchObject({ code: "BAD_REQUEST" });
@@ -152,15 +176,17 @@ describe("a file sent in", () => {
     const [slot] = await open("graphic", ["title.svg"]);
     await put(slot.put, "wrong");
     await put(slot.put, svg("#abcdef"));
+    await put(slot.put, svg("#abcdef"));
     await write([upload(slot.file)]);
     const rows = await ctx.db.mcpCall.findMany({ where: { eventNameId: ctx.event.nameId }, orderBy: { id: "asc" } });
     expect(rows.map(({ tool: name, outcome, errorCode, clientName }) => [name, outcome, errorCode, clientName])).toEqual([
       ["oxygen_file", "ok", null, "oxygen-test"],
       ["file.put", "refused", "BAD_FILE", "curl"],
       ["file.put", "ok", null, "curl"],
+      ["file.put", "refused", "FILE_USED", "curl"],
       ["oxygen_write", "ok", null, "oxygen-test"],
     ]);
-    expect(rows[3].args).toMatchObject({ fileDataBase64: { $file: slot.file } });
+    expect(rows[4].args).toMatchObject({ fileDataBase64: { $file: slot.file } });
     const text = JSON.stringify(rows, (_k, v) => (typeof v === "bigint" ? String(v) : v));
     expect(text).not.toContain(slot.put.split("/").at(-1));
     expect(text).not.toContain("abcdef");
@@ -200,9 +226,9 @@ describe("a course file", () => {
 
 describe("race day", () => {
   it("asks for the edit, not for the file", async () => {
-    const { date } = await ctx.db.event.findUniqueOrThrow({ where: { id: ctx.eventId } });
-    const today = new Date(`${todayAtEvent((await ctx.db.event.findUniqueOrThrow({ where: { id: ctx.eventId } })).timezone)}T00:00:00Z`);
-    await ctx.db.event.update({ where: { id: ctx.eventId }, data: { date: today } });
+    const { date } = ctx.event;
+    const today = String(todayAtEvent(ctx.event)).replace(/(\d{4})(\d\d)(\d\d)/, "$1-$2-$3");
+    await ctx.db.event.update({ where: { id: ctx.eventId }, data: { date: new Date(`${today}T00:00:00Z`) } });
     try {
       const file = await send("graphic", svg("#333"));
       expect((await write([upload(file)])).error).toMatchObject({ code: "NEEDS_CONFIRMATION" });
@@ -224,6 +250,9 @@ describe("an address to fetch from", () => {
 
     const proxied = await connectMcp(server, undefined, { "x-forwarded-host": "oxygen.local:8443", "x-forwarded-proto": "https" });
     const { value } = await callTool(proxied, "oxygen_file", { event: ctx.event.nameId, upload: { purpose: "graphic", names: ["a"] } });
+    // A list through several proxies: the client's own comes first.
+    const twice = await connectMcp(server, undefined, { "x-forwarded-host": "oxygen.local, 10.0.0.2:8080", "x-forwarded-proto": "https, http" });
+    expect((await callTool(twice, "oxygen_file", { event: ctx.event.nameId, link: { file: "maps.pdf" } })).value.url).toMatch(/^https:\/\/oxygen\.local\/api/);
     expect(value.uploads[0].put).toMatch(/^https:\/\/oxygen\.local:8443\/api\/mcp\/files\/up\/[\w-]{43}$/);
   });
 
@@ -231,6 +260,7 @@ describe("an address to fetch from", () => {
     const link = async (ask: object) => (await tool("oxygen_file", { link: ask })).error;
     expect(await link({ file: "maps.pdf", maps: [987654] })).toMatchObject({ code: "BAD_REQUEST" });
     expect(await link({ file: "maps.pdf", maps: [1], courses: [1] })).toMatchObject({ code: "BAD_REQUEST" });
+    expect(await link({ file: "render.png", sheet: 987654 })).toMatchObject({ code: "NOT_FOUND" });
     vi.stubEnv("MCP_RENDER_MAX_DPI", "0");
     expect(await link({ file: "render.png", sheet: 1 })).toMatchObject({ code: "NOT_OFFERED" });
     expect((await tool("oxygen_file", {})).error).toMatchObject({ code: "BAD_REQUEST" });

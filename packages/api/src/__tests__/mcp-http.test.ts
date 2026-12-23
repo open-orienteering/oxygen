@@ -85,7 +85,7 @@ describe("/api/mcp", () => {
         expect(res.statusCode).toBe(404);
         expect(res.json()).toMatchObject({ error: "MCP is off", reason: expect.stringContaining(reason) });
       }
-      const res = await server.inject({ method: "PUT", url: "/api/mcp/files/up/x" });
+      const res = await server.inject({ method: "PUT", url: "/api/mcp/files/up/x", payload: Buffer.from("a file") });
       expect(res.statusCode).toBe(404);
       expect(res.json()).toMatchObject({ error: "MCP is off" });
     }

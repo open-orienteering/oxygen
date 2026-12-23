@@ -19,7 +19,7 @@ export function registerMcp(server: FastifyInstance): void {
     // Not a 401, which would send a client off to sign in.
     const body = { error: "MCP is off", reason: OFF_REASONS[state.reason] };
     server.route({ method: METHODS, url: PATH, handler: (_req, reply) => reply.code(404).send(body) });
-    server.route({ method: "PUT", url: `${UPLOAD_PATH}/:token`, handler: (_req, reply) => reply.code(404).send(body) });
+    server.route({ method: "PUT", url: `${UPLOAD_PATH}/:token`, onRequest: async (_req, reply) => reply.code(404).send(body), handler: () => body });
     server.log.info(`[MCP] off: ${OFF_REASONS[state.reason]}`);
     return;
   }

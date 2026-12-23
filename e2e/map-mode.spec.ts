@@ -271,7 +271,7 @@ test.describe("Map mode (docs/course-editor.md §13)", () => {
       await openEditor(page);
       const canvas = page.getByTestId("map-vector-layer");
       const { documentHash } = (await trpcCall<{ documentHash: string }>("course.mapMetadata", undefined, false));
-      const put = await trpcCall<Delivery>("mapPatch.applyChange", { documentHash, put: { "hide:0": { op: "hide", sourceIndex: 0 } } });
+      const put = await trpcCall<Delivery>("mapPatch.applyChange", { documentHash, put: [{ op: "hide", sourceIndex: 0 }] });
       await expect(canvas).toHaveAttribute("data-patch-version", put.version, { timeout: 15_000 });
       await trpcCall("mapPatch.applyChange", { documentHash, remove: ["hide:0"] });
       await expect(canvas).not.toHaveAttribute("data-patch-version", put.version, { timeout: 15_000 });

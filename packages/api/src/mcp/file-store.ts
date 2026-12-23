@@ -124,14 +124,28 @@ export async function loadFiles(db: PrismaClient, ctx: Context, op: Operation, i
   return withFiles(input, uses, (use) => contents.get(use)!);
 }
 
-/** After an edit took them: the bytes go, the row says so until its hour is over. The edit is done, so a failure only reaches the server's log. */
-export async function useUpFiles(db: PrismaClient, op: Operation, input: unknown): Promise<void> {
-  const ids = filesIn(input, op.meta.files).map(({ id }) => id);
-  if (ids.length === 0) return;
+/**
+ * Runs an edit with its files taken, so that a call sent twice cannot use one
+ * twice. After it the bytes go, and the row says so until its hour is over; an
+ * edit that fails gives the files back.
+ */
+export async function usingFiles<T>(db: PrismaClient, op: Operation, input: unknown, run: () => Promise<T>): Promise<T> {
+  const ids = [...new Set(filesIn(input, op.meta.files).map(({ id }) => id))];
+  if (ids.length === 0) return run();
+  const where = { id: { in: ids } };
+  await db.$transaction(async (tx) => {
+    const { count } = await tx.mcpUpload.updateMany({ where: { ...where, usedAt: null }, data: { usedAt: new Date() } });
+    if (count < ids.length) throw refused("FILE_USED", "Another call is using a file of this one, or has used it. Upload it again for another edit.");
+  });
+  // The edit is over, so a failure here only reaches the server's log.
+  const settle = (data: { usedAt: null } | { bytes: null }) => db.mcpUpload.updateMany({ where, data }).catch((err: unknown) => console.error("[MCP FILE]", err));
   try {
-    await db.mcpUpload.updateMany({ where: { id: { in: ids } }, data: { usedAt: new Date(), bytes: null } });
+    const result = await run();
+    await settle({ bytes: null });
+    return result;
   } catch (err) {
-    console.error("[MCP FILE]", err);
+    await settle({ usedAt: null });
+    throw err;
   }
 }
 

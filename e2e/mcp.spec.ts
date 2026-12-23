@@ -9,4 +9,7 @@ test("behind a login proxy the MCP endpoint is off, and says why", async ({ requ
   const res = await request.post("/api/mcp", { data: { jsonrpc: "2.0", id: 1, method: "tools/list" } });
   expect(res.status()).toBe(404);
   expect(await res.json()).toMatchObject({ error: "MCP is off", reason: expect.stringContaining("sign-in") });
+  // As `curl -T` sends a file: no content type.
+  const put = await request.fetch("/api/mcp/files/up/x", { method: "PUT", data: Buffer.from("a file"), headers: { "content-type": "" } });
+  expect([put.status(), (await put.json()).error]).toEqual([404, "MCP is off"]);
 });

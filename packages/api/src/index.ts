@@ -37,6 +37,7 @@ import { registerMcp } from "./mcp/http.js";
 import { registerReadyRoute } from "./ready.js";
 import { describeSyncAuth } from "./sync/googleIdToken.js";
 import { nodeRole } from "./sync/nodeIdentity.js";
+import { requestForLog } from "./request-log.js";
 import { registerSecurityHeaders } from "./securityHeaders.js";
 import "dotenv/config";
 
@@ -48,6 +49,7 @@ async function main() {
   const server = Fastify({
     logger: {
       level: "info",
+      serializers: { req: requestForLog },
       transport: {
         target: "pino-pretty",
         options: { translateTime: "HH:MM:ss Z", ignore: "pid,hostname" },
