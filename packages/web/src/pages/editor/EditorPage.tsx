@@ -1379,9 +1379,13 @@ export function EditorPage() {
   const fitWindow = useMemo(() => (fitSeq !== null && fitSheet.data ? geometryOf(fitSheet.data, snapshotOf(fitSheet.data)).window : null), [fitSeq, fitSheet.data]);
   // So does one no longer in the list (deleted by an undo or by somebody else), but not one this page just made,
   // before the refetch brings it (`awaited`).
-  const awaited = useRef(new Set<number>());
+  // `run` asked for the list again before the id is put here, so an answer newer than it that lacks the object means
+  // it is gone (undone or deleted meanwhile).
+  const awaited = useRef(new Map<number, number>());
+  const listedAt = objectList.dataUpdatedAt;
+  const isAwaited = useCallback((id: number) => listedAt <= (awaited.current.get(id) ?? -1), [listedAt]);
   const selectedHidden = rawSelectedObject !== null ? selectedObject === null
-    : state.selectedObjectId !== null && objectList.data !== undefined && !awaited.current.has(state.selectedObjectId);
+    : state.selectedObjectId !== null && objectList.data !== undefined && !isAwaited(state.selectedObjectId);
   useEffect(() => { if (selectedHidden) dispatch({ type: "select-object", id: null }); }, [selectedHidden]);
   // J16: the object multi-selection as drawn. A member not drawn in the view leaves it, as above, and so does one no
   // longer in the list — except a duplicate's copies before the refetch (`awaited`).
@@ -1392,12 +1396,9 @@ export function EditorPage() {
   }), [state.objectMulti, objects, sitePos]);
   const multiHidden = useMemo(() => state.objectMulti.filter((id) => {
     const raw = objects.find((x) => x.id === id);
-    if (raw === undefined) return !awaited.current.has(id);
+    if (raw === undefined) return !isAwaited(id);
     return shownObject(raw, sitePos) === null;
-  }), [state.objectMulti, objects, sitePos]);
-  useEffect(() => {
-    for (const id of awaited.current) if (objects.some((x) => x.id === id)) awaited.current.delete(id);
-  }, [objects]);
+  }), [state.objectMulti, objects, sitePos, isAwaited]);
   /** The multi-selection as shown now: a drag's or style edit's drafts, else the props last sent (as `selectedObject`'s keys). */
   const shownMulti = () => multiObjects.map((o) => ({
     ...o, geometry: drafts.get(o.id) ?? o.geometry, props: propDrafts.get(o.id) ?? sentProps.current.get(o.id) ?? o.props,
@@ -1479,7 +1480,7 @@ export function EditorPage() {
     const made = await run(first);
     if (!made) return null;
     // Its caller selects it before the list has it.
-    awaited.current.add(made.id);
+    awaited.current.set(made.id, Date.now());
     const box = { id: made.id };
     record(
       () => writes.deleteObject(box.id),
@@ -1642,7 +1643,7 @@ export function EditorPage() {
       first,
     );
     // The copies are selected before the list has them: they wait for it rather than leave the selection.
-    for (const id of box.ids) awaited.current.add(id);
+    for (const id of box.ids) awaited.current.set(id, Date.now());
     dispatch({ type: "set-object-multi", ids: box.ids });
   }, [run, writes, record]);
 

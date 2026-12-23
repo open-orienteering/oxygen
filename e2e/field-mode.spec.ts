@@ -509,20 +509,19 @@ test.describe("Field mode on a phone (docs/course-editor.md §9, §10)", () => {
   test("after offline, the tab catches up on what others changed meanwhile", async ({ page, context }) => {
     await openEditor(page);
     const c = await visibleControl(page);
-    const restore = await storedControl(Number(c.id));
+    let id: number | null = null;
     try {
       await context.setOffline(true);
       await expect(page.getByTestId("editor-field-offline")).toBeVisible();
-      await trpcCall("control.update", { id: Number(c.id), xpos: c.mm.x + 2, ypos: c.mm.y + 1 });
-      await page.waitForTimeout(6_000); // a poll's time, offline: nothing comes
-      expect((await site(page, c.code)).mm.x).toBeCloseTo(c.mm.x, 3);
-
+      id = (await trpcCall<{ id: number }>("courseObject.create", { kind: "text", geometry: [c.mm], props: { text: "Outside", fontSizeMm: 4 }, scope: { all: true } })).id;
+      const row = page.locator(`[data-testid="editor-object-row"][data-object-id="${id}"]`);
+      await expect(row).toHaveCount(0);
       await context.setOffline(false);
-      await expect.poll(async () => (await site(page, c.code)).mm.x, { timeout: 15_000 }).toBeCloseTo(c.mm.x + 2, 3);
+      await expect(row).toHaveCount(1, { timeout: 15_000 });
       await expect(page.getByTestId("editor-conflict")).toHaveCount(0);
     } finally {
       await context.setOffline(false);
-      await writeBack(Number(c.id), restore);
+      if (id !== null) await cleanup("courseObject.delete", { id });
     }
   });
 

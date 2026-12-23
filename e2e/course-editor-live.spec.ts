@@ -6,8 +6,9 @@
 // Hygiene (AGENTS §12): `reseed()` once in `beforeAll`; what a test creates is deleted in its `finally`.
 
 import { expect, test, type Page } from "@playwright/test";
+import { PNG } from "pngjs";
 import { reseed } from "./helpers/reseed";
-import { cleanup, clickMap, dragHold, editorReady, emptyPoint, geometryOf, nameIdOf, objectRow, openEditor, pageToPaperOf, pressOnEdge, probeTemplate, toPage, toPaper, trpcCall, viewSettled, type Frame } from "./helpers/editor";
+import { cleanup, clickMap, clickTab, drag, dragHold, editorReady, emptyPoint, geometryOf, nameIdOf, objectRow, openEditor, pageToPaperOf, pressOnEdge, probeTemplate, selectCompetition, toPage, toPaper, trpcCall, viewSettled, type Frame } from "./helpers/editor";
 import { trpcProcedures, waitForTrpc } from "./helpers/trpc";
 import { type Pt, desktopOnly, dropSelection, rootCourses } from "./helpers/course-editor-spec";
 
@@ -42,6 +43,23 @@ async function polled(page: Page): Promise<void> {
   const poll = await page.waitForRequest((r) => trpcProcedures(r.url()).includes("competition.counterState"), { timeout: 15_000 });
   await poll.response();
   await page.waitForTimeout(300);
+}
+
+/** Holds the page's next answer to `procedure` back after the server has handled it; `release` lets it through. */
+async function delayAnswer(page: Page, procedure: string): Promise<{ handled: Promise<void>; release: () => void }> {
+  let release!: () => void, done!: () => void;
+  const until = new Promise<void>((r) => { release = r; });
+  const handled = new Promise<void>((r) => { done = r; });
+  let first = true;
+  await page.route((url) => trpcProcedures(url.href).includes(procedure), async (route) => {
+    if (!first) return route.fallback();
+    first = false;
+    const response = await route.fetch();
+    done();
+    await until;
+    await route.fulfill({ response });
+  });
+  return { handled, release };
 }
 
 /** The control descriptions cover the view's edge: hidden (view state, not saved). */
@@ -142,6 +160,51 @@ test.describe("Course mode follows others' changes", () => {
       await expect.poll(async () => near(await geometryOf(objectRow(page, id)), there), ONE_POLL).toBe(true);
     } finally {
       await cleanup("courseObject.delete", { id });
+    }
+  });
+
+  test("their change that reaches the list during a drag still refuses the drag", async ({ page }) => {
+    // An own write's answer reads the list again whatever is held, so their row can arrive under a drag: the drag is
+    // sent on the version it began on, not on the newest the page has seen.
+    await openEditor(page);
+    await hideDescriptions(page);
+    const first = await squareOn(page);
+    const second = await squareOn(page, [first.at]);
+    try {
+      const own = await selectArea(page, first.id);
+      const { handled, release } = await delayAnswer(page, "courseObject.update");
+      await drag(page, own, { x: own.x, y: own.y + 20 });
+      await handled;
+      const edge = await selectArea(page, second.id);
+      await dragHold(page, edge, { x: edge.x, y: edge.y + 25 });
+      const there = moved(second.geometry, 4, 0);
+      const theirs = await trpcCall<CourseObject>("courseObject.update", { id: second.id, geometry: there });
+      release();
+      await expect.poll(async () => near(await geometryOf(objectRow(page, second.id)), there), ONE_POLL).toBe(true);
+      const refused = page.waitForResponse((r) => trpcProcedures(r.url()).includes("courseObject.update") && r.request().method() === "POST");
+      await page.mouse.up();
+      expect((await refused).ok()).toBe(false);
+      await expect(conflict(page)).toHaveAttribute("data-kind", "refresh", { timeout: 15_000 });
+      expect((await objectOf(second.id))!.version).toBe(theirs.version);
+    } finally {
+      await cleanup("courseObject.delete", { id: first.id });
+      await cleanup("courseObject.delete", { id: second.id });
+    }
+  });
+
+  test("the image picker follows an image added and removed outside", async ({ page }) => {
+    await openEditor(page);
+    await page.getByTestId("editor-tool-I").click();
+    await expect(page.getByTestId("editor-image-picker")).toBeVisible();
+    const png = new PNG({ width: 4, height: 4 });
+    const { id } = await trpcCall<{ id: number }>("graphics.upload", { name: `e2e-live-${Date.now()}.png`, scope: "event", fileDataBase64: PNG.sync.write(png).toString("base64") });
+    try {
+      const tile = page.locator(`[data-testid="editor-graphic-tile"][data-graphic-id="${id}"]`);
+      await expect(tile).toHaveCount(1, ONE_POLL);
+      await trpcCall("graphics.delete", { id });
+      await expect(tile).toHaveCount(0, ONE_POLL);
+    } finally {
+      await cleanup("graphics.delete", { id });
     }
   });
 
@@ -252,6 +315,9 @@ test.describe("Layout mode follows others' changes", () => {
     return { seq, course };
   }
   const put = async (seq: number, o: Rect) => trpcCall("courseMap.saveLayout", { id: seq, layout: { ...(await layoutOf(seq)), objects: [o] }, windowCenter: null });
+  /** A page point (page mm) on the screen. */
+  const onScreen = async (page: Page, p: Pt) => toPage(page, (await pageToPaperOf(page, frame))(p));
+  const refusedOf = (page: Page, procedure: string) => page.waitForResponse((r) => trpcProcedures(r.url()).includes(procedure) && r.request().method() === "POST");
 
   test("the shown map, a shared object and the Maps list follow; the shown map deleted outside leaves the course without one", async ({ page }) => {
     const { seq, course } = await openMap(page);
@@ -288,13 +354,12 @@ test.describe("Layout mode follows others' changes", () => {
   test("an outside change of the shown map during a drag: the release is refused and their layout stays", async ({ page }) => {
     const { seq } = await openMap(page);
     try {
-      const toPaperMm = await pageToPaperOf(page, frame);
-      const from = await toPage(page, toPaperMm({ x: 50, y: 20 }));
+      const from = await onScreen(page, { x: 50, y: 20 });
       await dragHold(page, from, { x: from.x + 40, y: from.y + 10 });
       await put(seq, { ...own, x: 60 });
       await polled(page);
       expect((await bodyOf(ownRow(page, own.id))).x, "the page being dragged is not read again").not.toBe(60);
-      const refused = page.waitForResponse((r) => trpcProcedures(r.url()).includes("courseMap.saveLayout") && r.request().method() === "POST");
+      const refused = refusedOf(page, "courseMap.saveLayout");
       await page.mouse.up();
       expect((await refused).ok()).toBe(false);
       await expect(conflict(page)).toHaveAttribute("data-kind", "refresh", { timeout: 15_000 });
@@ -302,6 +367,84 @@ test.describe("Layout mode follows others' changes", () => {
       await expect.poll(async () => (await bodyOf(ownRow(page, own.id))).x, ONE_POLL).toBe(60);
     } finally {
       await cleanup("courseMap.delete", { id: seq });
+    }
+  });
+
+  test("their change of the map, or of a shared object, that reaches the page during a drag still refuses the drag", async ({ page }) => {
+    // As in Course mode: the answer of the page's own earlier write reads the page again under the drag.
+    const { seq } = await openMap(page);
+    const { id } = await trpcCall<{ id: number }>("pageObject.create", { map: seq, object: shared, scope: { courses: "all" } });
+    try {
+      await expect(sharedRow(page, id)).toHaveCount(1, ONE_POLL);
+      const reread = () => page.waitForResponse((r) => trpcProcedures(r.url()).includes("courseMap.resolveSheet"), { timeout: 15_000 });
+
+      // A shared object: theirs moves it while it is dragged, and the map's own write answers.
+      let at = await onScreen(page, { x: 50, y: 20 });
+      let answer = await delayAnswer(page, "courseMap.saveLayout");
+      await drag(page, at, { x: at.x, y: at.y + 8 });
+      await answer.handled;
+      const from = await onScreen(page, { x: 130, y: 20 });
+      await dragHold(page, from, { x: from.x + 30, y: from.y });
+      const theirs = await trpcCall<{ version: string }>("pageObject.update", { id, object: { ...shared, y: 14 } });
+      let read = reread();
+      answer.release();
+      await read;
+      await page.waitForTimeout(300);
+      let refused = refusedOf(page, "pageObject.update");
+      await page.mouse.up();
+      expect((await refused).ok()).toBe(false);
+      await expect(conflict(page)).toHaveAttribute("data-kind", "refresh", { timeout: 15_000 });
+      expect((await trpcCall<{ id: number; version: string }[]>("pageObject.list", undefined, false)).find((o) => o.id === id)!.version).toBe(theirs.version);
+      await expect.poll(async () => (await bodyOf(sharedRow(page, id))).y, ONE_POLL).toBe(14);
+      await page.getByTestId("editor-conflict-dismiss").click();
+
+      // The map: theirs writes it while its own object is dragged, and the shared object's write answers.
+      await page.unrouteAll({ behavior: "wait" });
+      answer = await delayAnswer(page, "pageObject.update");
+      const again = await onScreen(page, { x: 130, y: 22 });
+      await drag(page, again, { x: again.x + 12, y: again.y });
+      await answer.handled;
+      const now = await bodyOf(ownRow(page, own.id));
+      at = await onScreen(page, { x: now.x + 20, y: now.y + 8 });
+      await dragHold(page, at, { x: at.x + 30, y: at.y });
+      await put(seq, { ...own, x: 60 });
+      read = reread();
+      answer.release();
+      await read;
+      await page.waitForTimeout(300);
+      refused = refusedOf(page, "courseMap.saveLayout");
+      await page.mouse.up();
+      expect((await refused).ok()).toBe(false);
+      await expect(conflict(page)).toHaveAttribute("data-kind", "refresh", { timeout: 15_000 });
+      expect((await layoutOf(seq)).objects).toMatchObject([{ id: own.id, x: 60, y: own.y }]);
+    } finally {
+      await cleanup("pageObject.remove", { id });
+      await cleanup("courseMap.delete", { id: seq });
+    }
+  });
+});
+
+test.describe("Pages outside the editor follow others' changes", () => {
+  desktopOnly();
+
+  test("the map on the Courses page reads the objects again; the Event page shows the event's overprint sizes", async ({ page }) => {
+    await selectCompetition(page);
+    await clickTab(page, "Courses");
+    await expect(page.getByTestId("map-vector-layer")).toHaveAttribute("data-ready", "true", { timeout: 60_000 });
+    let id: number | null = null;
+    try {
+      const read = page.waitForRequest((r) => trpcProcedures(r.url()).includes("courseObject.list"), { timeout: 15_000 });
+      id = (await trpcCall<{ id: number }>("courseObject.create", { kind: "text", geometry: [{ x: 0, y: 0 }], props: { text: "Outside", fontSizeMm: 4 }, scope: { all: true } })).id;
+      await read;
+
+      await clickTab(page, "Event");
+      const sizes = page.getByTestId("event-overprint-summary");
+      await expect(sizes).toHaveText("IOF standard", { timeout: 15_000 });
+      await trpcCall("course.setOverprint", { overprint: { circle: 1.3 } });
+      await expect(sizes).toHaveText("Circle 130 %", ONE_POLL);
+    } finally {
+      await cleanup("course.setOverprint", { overprint: {} });
+      if (id !== null) await cleanup("courseObject.delete", { id });
     }
   });
 });

@@ -2751,7 +2751,10 @@ label.
   objects it loaded until it is reloaded. The routes, contour interval and
   map file of an event have no watermark of their own. The five watermarks
   carry no actor, so a change of an object or a map is shown without
-  saying whose it was.
+  saying whose it was. A tab also reads again what it wrote itself (the
+  poll cannot tell), and on a venue box the settings refresh stamps the
+  event row on every round, so its tabs read the maps' list again as
+  often: correct, only more reads than needed.
 
 - **Names are not measured** (§3.5): the label box is the placer's digit estimate per character, so a long name or wide capitals may touch the circle. Truncation or measured text waits for a sheet that needs longer names.
 

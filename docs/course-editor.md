@@ -2570,8 +2570,10 @@ objects and maps that is all: they change on the page without a line about it.
 **Not while something is being edited.** Nothing is read again while
 (`useEditHold`, `lib/external-hold.ts`)
 
-- a pointer is down, or a row of the sequence is being dragged,
-- a field has been typed in and neither committed nor left,
+- a pointer is down (the main button, a finger, a pen), or a row of the
+  sequence is being dragged,
+- a field has been typed in and not left yet (Enter is no sign: some
+  fields commit only as they are left); a minute without typing ends it,
 - a write, an undo or a redo is on its way.
 
 The poll goes on; what moved meanwhile is read once, when the last of
@@ -2579,8 +2581,13 @@ these ends. The object under the pointer and the text in the field
 therefore stay as they are. If somebody changed that very object, the
 edit is refused on its token (§3 "Tokens") with the refresh notice, and
 theirs is shown; an undo of it is skipped (§3 "Undo after another
-editor's change"). A browser window that loses the focus lets go of the
-pointer, and a field that leaves the page is let go within a second.
+editor's change"). A browser window that loses the focus, or a mouse
+that comes back with no button down, lets go of the pointer, and a field
+that leaves the page is let go within a second.
+
+A write's own answer is not held back: it reads the course, the controls
+and the objects again as before, so others' changes can come in under the next drag. The token
+rule of §3 covers that: the drag is refused, not sent over theirs.
 
 **A course changed elsewhere says so.** When the selected
 course's token (from `course.list`) moves to one this client's own writes
@@ -3813,8 +3820,8 @@ whose poll ran meanwhile simply does not conflict (decision log, D10).
 | unit (web) | `packages/web/src/map-gl/__tests__/worker-course.test.ts`, `engine.test.ts` | the course reply's hit index (local ids, refs `site` / `leg` / `number`, a site found at its centre; null on clear) and its way to the host |
 | unit (web) | `packages/web/src/lib/editor/__tests__/hit.test.ts` | §5 (D12) |
 | unit (web) | `lib/editor/__tests__/url.test.ts` | §1 "URL" (F31): every writable state round-trips through `editorSearchFor` → `parseEditorUrl`; defaults omitted (no course, Course mode, Course view; Layout's first variant); the fixed order; a phone writes `mode=course`, `mode=field` is always written; `control` read and never written; foreign params kept; every invalid case dropped and named (non-integer, zero, negative, leading-zero and over-long ids, an unknown mode or view, an old Class view link (`view=class`, `class`, its variant: all dropped, K14), Variant view without its key, a key where nothing draws one, `sheet` outside Layout, `template` anywhere (K7a: an old template link opens Layout's default, and `mode=layout&view=all&template=` the all-controls map)); the cleaned URL after a bad inbound; `checkInbound` takes a cached hit, waits on a miss while a fetch is in flight, rejects one only after a fetch since mount or an error, and `fetchIfIdle` fetches once. `field.test.ts` "initial mode": the URL's mode wins on both devices, `layout` on a phone is Field |
-| unit (web) | `lib/__tests__/external-hold.test.ts`, `lib/editor/__tests__/object-drafts.test.ts`, `write-client.test.ts` "an object edit goes on the token it was made on…", `pages/editor/__tests__/bindings.test.ts` "withPress" | §11 (Q5): what holds and what lets go; §7: which drafts a new list drops; §3 "Tokens": the edit's own token |
-| E2E | `e2e/course-editor-live.spec.ts`, `field-mode.spec.ts` "after offline, the tab catches up…" | §11 (Q5): objects, maps, page objects and the Maps list follow; a change during a drag or while typing waits; the same object changed is refused and theirs stays; undo skipped; a deleted selection |
+| unit (web) | `lib/__tests__/external-hold.test.ts`, `hooks/__tests__/useExternalChanges.test.tsx`, `lib/editor/__tests__/object-drafts.test.ts`, `write-client.test.ts` "an object edit goes on the token it was made on…", `pages/editor/__tests__/bindings.test.ts` "withPress" | §11 (Q5): what holds and what lets go; §7: which drafts a new list drops; §3 "Tokens": the edit's own token |
+| E2E | `e2e/course-editor-live.spec.ts`, `field-mode.spec.ts` "after offline, the tab catches up…" | §11 (Q5): objects, maps, page objects and the Maps list follow; a change during a drag or while typing waits; the same object changed is refused and theirs stays, also when its row reached the page during the drag; the image picker follows; undo skipped; a deleted selection |
 | unit (web) | `lib/editor/__tests__/conflict.test.ts`, `write-client.test.ts` | §3: rebase vs moved vs refresh, unknown base, structure never merged; tokens sent and advanced, one re-send, `EditorConflict`, code re-keying, delete seeding |
 | unit (web) | `lib/editor/__tests__/write-client.test.ts` (own chain, `since`, `guarded`, field rule and bridges, `writeRow`, patch order), `write-gate.test.ts`, `undo-guard.test.ts`, `lib/__tests__/undo-stack.test.ts` (serialised steps, the gate as lock), `lib/__tests__/map-document-cache.test.ts` (older patch delivery), `lib/__tests__/control-outbox.test.ts` (`active`) | §3 "Undo after another editor's change" (D6), "Write gate", "A notice stays until it is answered", "One event per editor" (package 24) |
 | integration | `packages/api/src/__tests__/integration/course-structure.test.ts` (`control.update` answers re-mirrored courses) | §3 own tokens of other procedures |
@@ -4047,6 +4054,10 @@ whose poll ran meanwhile simply does not conflict (decision log, D10).
   corrections* off selects but draws no nodes and says nothing why; the
   inspector's *Split at node* shows `no-node` (its focus is `N`'s). A hint
   on the map would say it.
+- **An undo about an object, a page object or a map that somebody deleted
+  meanwhile** (§3 "Undo after another editor's change") is sent and
+  refused by the server: *not found* on the error line, not the skipped
+  notice.
 - **Attached objects in the kiosk** (§7 "Attached objects",
   J10): they follow a moved control there too (the layer resolves), but
   the kiosk does not poll for others' changes (`course-layer.md`

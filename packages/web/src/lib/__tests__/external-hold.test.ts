@@ -16,10 +16,11 @@ describe("holdDuringGestures", () => {
   let win: EventTarget & { setTimeout: typeof setTimeout };
   let stop: () => void;
   const doc = { activeElement: null as unknown };
-  const field = (tagName = "INPUT") => ({ tagName, isConnected: true, isContentEditable: false, ownerDocument: doc });
+  const field = (tagName = "INPUT") => ({ tagName, type: "text", isConnected: true, isContentEditable: false, ownerDocument: doc });
   /** An event as the window's capture listener sees it. */
   const send = (type: string, over: Record<string, unknown> = {}) => {
     const e = new Event(type);
+    if (type === "pointerdown" && !("button" in over)) over = { ...over, button: 0 };
     for (const [k, value] of Object.entries(over)) Object.defineProperty(e, k, { value });
     win.dispatchEvent(e);
   };
@@ -72,35 +73,69 @@ describe("holdDuringGestures", () => {
     expect(isExternalHeld()).toBe(false);
   });
 
-  it.each([["focusout", {}], ["change", {}], ["keydown", { key: "Enter" }]])("holds from the first typed character to %s", (type, over) => {
+  it("another button than the main one holds nothing", () => {
+    send("pointerdown", { pointerId: 1, button: 2 });
+    expect(isExternalHeld()).toBe(false);
+  });
+
+  it("a mouse that comes back with no button down has let go", () => {
+    send("pointerdown", { pointerId: 1 });
+    send("pointermove", { pointerId: 1, pointerType: "mouse", buttons: 1 });
+    vi.advanceTimersByTime(10);
+    expect(isExternalHeld()).toBe(true);
+    send("pointermove", { pointerId: 1, pointerType: "mouse", buttons: 0 });
+    vi.advanceTimersByTime(10);
+    expect(isExternalHeld()).toBe(false);
+  });
+
+  it("holds from the first typed character until the field is left, Enter and `change` or not", () => {
     const el = field();
     doc.activeElement = el;
     send("focusin", { target: el });
     expect(isExternalHeld()).toBe(false);
     send("input", { target: el });
-    send("input", { target: el });
+    send("keydown", { target: el, key: "Enter" });
+    send("change", { target: el });
     vi.advanceTimersByTime(5_000);
     expect(isExternalHeld()).toBe(true);
-    send(type, { target: el, ...over });
+    send("focusout", { target: el });
+    expect(isExternalHeld()).toBe(true);
     vi.advanceTimersByTime(0);
     expect(isExternalHeld()).toBe(false);
   });
 
-  it("Enter in a text area is a new line, not the end", () => {
-    const el = field("TEXTAREA");
-    doc.activeElement = el;
-    send("input", { target: el });
-    send("keydown", { target: el, key: "Enter" });
+  it("leaving one field for the next keeps the next one's hold", () => {
+    const a = field(), b = field();
+    doc.activeElement = a;
+    send("input", { target: a });
+    send("focusout", { target: a });
+    doc.activeElement = b;
+    send("input", { target: b });
     vi.advanceTimersByTime(10);
     expect(isExternalHeld()).toBe(true);
   });
 
-  it("a field that leaves the page while typed in lets go by itself", () => {
+  it.each(["checkbox", "range"])("a %s is no typing", (type) => {
+    send("input", { target: { ...field(), type } });
+    expect(isExternalHeld()).toBe(false);
+  });
+
+  it("a field that leaves the page while typed in lets go by itself, and so does one left alone for a minute", () => {
     const el = field();
     doc.activeElement = el;
     send("input", { target: el });
     el.isConnected = false;
     vi.advanceTimersByTime(1_000);
+    expect(isExternalHeld()).toBe(false);
+
+    const idle = field();
+    doc.activeElement = idle;
+    send("input", { target: idle });
+    vi.advanceTimersByTime(50_000);
+    send("input", { target: idle });
+    vi.advanceTimersByTime(50_000);
+    expect(isExternalHeld()).toBe(true);
+    vi.advanceTimersByTime(12_000);
     expect(isExternalHeld()).toBe(false);
   });
 });

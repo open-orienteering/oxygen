@@ -160,6 +160,7 @@ test.describe("conflicts (two contexts)", () => {
     await page.goto(path);
     await editorReady(page);
     await expect(page.getByTestId("editor-layout-scope")).toHaveAttribute("data-sheet", String(sheet.seq));
+    await freezeExternalPoll(page);
     const b = await second(browser, info, path);
     try {
       /** Select the frame (a click inside it on nothing) and drag it by `by` px: align map, one `courseMap.saveLayout`. */
