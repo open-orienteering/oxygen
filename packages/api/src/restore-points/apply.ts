@@ -9,6 +9,8 @@
 import { TRPCError } from "@trpc/server";
 import { encodeHlc } from "@oxygen/shared";
 import { clearComputedClimbs } from "../course-geometry.js";
+import { loadEventCrs } from "../event-crs.js";
+import { mapMmToWgs84 } from "../map-projection.js";
 import { graphicPixelSize } from "../course-maps/graphics.js";
 import { clearRemovedVariants, emitVariantSync, mergeSyncs, syncClassPool, type VariantSync } from "../course-variants.js";
 import { lockEventLeaseAndSync } from "../event-locks.js";
@@ -49,7 +51,7 @@ export async function blockersOf(db: PrismaClient | Tx, eventId: bigint, point: 
     blockers.push({ reason: "race", message: "Cards have been read, or starts, finishes or punches recorded, since this point: the courses are what was run." });
   }
   if ((await eventDocumentHash(db, eventId)) !== point.documentHash) {
-    blockers.push({ reason: "map", message: "The event has another map than at this point, so the positions would not fit it." });
+    blockers.push({ reason: "map", message: "The event's map has been replaced since this point, or its corrections built into it, so the positions might not fit." });
   }
   return blockers;
 }
@@ -76,7 +78,7 @@ export async function restorePoint(db: PrismaClient, eventId: bigint, id: string
         await lockEventLeaseAndSync(tx, eventId);
         // The course import's own lock: an import and a restore are never half in each other.
         await tx.$executeRaw`SELECT pg_advisory_xact_lock(hashtext(${`course-import:${eventId}`}))`;
-        await lockPoints(tx, eventId);
+        await lockPoints(tx, "restore");
         await lockRows(tx, eventId);
         const point = await loadPoint(tx, eventId, id);
         const [blocker] = await blockersOf(tx, eventId, point);
@@ -93,8 +95,9 @@ export async function restorePoint(db: PrismaClient, eventId: bigint, id: string
       { timeout: 60_000, maxWait: 10_000 },
     );
   } catch (err) {
-    const outOfTime = err instanceof Prisma.PrismaClientKnownRequestError && err.code === "P2028";
-    if (outOfTime || isWriteConflict(err)) throw new TRPCError({ code: "TIMEOUT", message: BUSY, cause: err });
+    // P2028 ran out of time; P2002 met a row that somebody made after the locks were taken.
+    const met = err instanceof Prisma.PrismaClientKnownRequestError && ["P2028", "P2002"].includes(err.code);
+    if (met || isWriteConflict(err)) throw new TRPCError({ code: "TIMEOUT", message: BUSY, cause: err });
     throw err;
   }
 }
@@ -109,6 +112,8 @@ async function lockRows(tx: Tx, eventId: bigint): Promise<void> {
   await tx.$executeRaw`SELECT 1 FROM "oxygen"."course_maps" WHERE "event_id" = ${eventId} ORDER BY "id" FOR UPDATE`;
   await tx.$executeRaw`SELECT 1 FROM "oxygen"."page_objects" WHERE "event_id" = ${eventId} ORDER BY "id" FOR UPDATE`;
   await tx.$executeRaw`SELECT 1 FROM "oxygen"."course_objects" WHERE "event_id" = ${eventId} ORDER BY "id" FOR UPDATE`;
+  await tx.$executeRaw`SELECT 1 FROM "oxygen"."graphics" WHERE "event_id" = ${eventId} ORDER BY "id" FOR UPDATE`;
+  await tx.$executeRaw`SELECT 1 FROM "oxygen"."leg_routes" WHERE "event_id" = ${eventId} ORDER BY "id" FOR UPDATE`;
 }
 
 /** The nullable JSON columns, where Prisma wants a null spelled out. */
@@ -120,7 +125,7 @@ const NULLABLE_JSON: Record<string, readonly string[]> = {
 };
 
 const written = ({ gone, changed }: PartDiff) => [...gone, ...changed];
-const idsOf = (rows: readonly PointRow[]) => rows.map(({ id }) => id);
+const idsOf = (rows: readonly { id: string }[]) => rows.map(({ id }) => id);
 
 async function write(tx: Tx, eventId: bigint, point: PointContent, { parts, event }: PointDiff): Promise<void> {
   // One reading of the clock for all: the journal entry's own, as an import does (course-layer.md §7).
@@ -132,14 +137,18 @@ async function write(tx: Tx, eventId: bigint, point: PointContent, { parts, even
     await (tx[model] as unknown as { upsert(args: unknown): Promise<unknown> }).upsert({ where: { id }, create: { ...data, id, eventId }, update: data });
   };
 
-  for (const row of written(parts.controls)) await upsert("control", row);
+  const crs = parts.controls.gone.length + parts.controls.changed.length > 0 ? await loadEventCrs(tx, eventId) : null;
+  for (const row of written(parts.controls)) {
+    const place = "lat" in row ? {} : { lat: null, lng: null, ...(crs ? mapMmToWgs84(Number(row.xpos), Number(row.ypos), crs) : {}) };
+    await upsert("control", { ...row, ...place });
+  }
   await tx.control.updateMany({ where: { id: { in: idsOf(parts.controls.made) } }, data: { removed: true, version } });
 
   // The point has roots before their variants.
   for (const { courseControls, ...row } of point.parts.courses.filter((course) => written(parts.courses).some(({ id }) => id === course.id))) {
     await upsert("course", row as PointRow);
     await tx.courseControl.deleteMany({ where: { courseId: row.id } });
-    await tx.courseControl.createMany({ data: (courseControls as object[]).map((control) => ({ ...control, courseId: row.id })) as never });
+    await tx.courseControl.createMany({ data: (courseControls as Record<string, unknown>[]).map((control) => ({ ...knownFields("courseControl", control), courseId: row.id })) as never });
   }
   await tx.course.updateMany({ where: { id: { in: idsOf(parts.courses.made) } }, data: { removed: true, version } });
 
@@ -217,9 +226,10 @@ async function writeClassLinks(tx: Tx, eventId: bigint, { classes, courses }: Po
     await tx.class.update({ where: { id }, data: knownFields("class", links) as never });
     touched.add(id);
   }
-  // A class made since loses a course that is gone now, and nothing else.
-  for (const { id } of await tx.class.findMany({ where: { id: { in: idsOf(classes.made) }, course: { removed: true } }, select: { id: true } })) touched.add(id);
-  await tx.class.updateMany({ where: { id: { in: [...touched] }, course: { removed: true } }, data: { courseId: null } });
+  // A class made since loses a course that is gone now, and nothing else. One that had a deleted course at the point has it again: the course can come back with its classes.
+  const orphans = await tx.class.findMany({ where: { id: { in: idsOf(classes.made) }, course: { removed: true } }, select: { id: true } });
+  for (const { id } of orphans) touched.add(id);
+  await tx.class.updateMany({ where: { id: { in: idsOf(orphans) } }, data: { courseId: null } });
   const rewritten = idsOf([...written(courses), ...courses.made]);
   for (const { id } of await tx.class.findMany({ where: { eventId, removed: false, courseId: { in: rewritten } }, select: { id: true } })) touched.add(id);
   return [...touched];

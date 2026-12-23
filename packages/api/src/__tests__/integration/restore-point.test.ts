@@ -101,8 +101,12 @@ describe("a restore point", () => {
   });
 
   it("is made once by two who ask at the same time", async () => {
-    const made = await Promise.all([1, 2, 3].map(() => api.restorePoint.create()));
-    expect(new Set(made.map(({ id }) => id)).size).toBe(1);
+    const together = async () => new Set((await Promise.all([1, 2, 3].map(() => api.restorePoint.create()))).map(({ id }) => id)).size;
+    expect(await together()).toBe(1);
+    // And when the images are stored already, so that nothing but the points themselves is in the way.
+    await api.control.update({ id: 31, baseVersion: String(await versionOf(31)), name: "x" });
+    expect(await together()).toBe(1);
+    expect(await api.restorePoint.list()).toHaveLength(2);
   });
 });
 
@@ -192,6 +196,27 @@ describe("going back", () => {
     for (const { fields } of [...payload.controls, ...payload.courses]) expect(fields.version).toBe(String(entries[0].hlc));
   });
 
+  it("leaves the controllers' marks and notes", async () => {
+    const id = await point();
+    await api.control.check({ controlId: 31, checked: true });
+    await ctx.db.control.updateMany({ where: { eventId: ctx.eventId, codes: "31" }, data: { notes: "Wet" } });
+    expect((await api.restorePoint.preview({ id })).same).toBe(true);
+    await api.control.update({ id: 31, xpos: 50, ypos: 50, baseVersion: String(await versionOf(31)) });
+    await api.restorePoint.restore({ id });
+    expect(await ctx.db.control.findFirstOrThrow({ where: { eventId: ctx.eventId, codes: "31" } })).toMatchObject({ xpos: 0, notes: "Wet" });
+  });
+
+  it("keeps a class on a course that was deleted before the point, so that the course can still come back with it", async () => {
+    await api.course.delete({ id: ids.course });
+    const id = await point();
+    const { id: other } = await api.course.create({ name: "Other", controlIds: [31] });
+    await api.class.update({ id: ids.class, courseId: other });
+    await api.restorePoint.restore({ id });
+    expect((await api.restorePoint.preview({ id })).same).toBe(true);
+    await api.course.restore({ id: ids.course });
+    expect((await ctx.db.class.findFirstOrThrow({ where: { eventId: ctx.eventId, seq: ids.class }, include: { course: true } })).course).toMatchObject({ name: "Long", removed: false });
+  });
+
   it("puts templates back that changed names", async () => {
     const template = (name: string) => ctx.db.mapTemplate.create({ data: { eventId: ctx.eventId, name, printScale: 10000 } });
     const [a, b] = [await template("A"), await template("B")];
@@ -252,8 +277,18 @@ describe("a restore is refused", () => {
     expect((await api.restorePoint.preview({ id })).blocked).toEqual([]);
     await ctx.db.journalEntry.create({ data: { eventId: ctx.eventId, type: "card.read", stationId: "test", clientTimestamp: new Date(), payload: {} } });
     await blockedBy(id, "race");
-    // A point made after the readout is as good as any.
-    await api.restorePoint.restore({ id: await point() });
+  });
+
+  it("but not to a point asked for again after them, though nothing had changed", async () => {
+    const id = await point();
+    const [{ createdAt }] = await api.restorePoint.list();
+    // The stations are tested the day before.
+    await ctx.db.journalEntry.create({ data: { eventId: ctx.eventId, type: "card.read", stationId: "test", clientTimestamp: new Date(), payload: {} } });
+    const again = await api.restorePoint.create({ label: "Before Sunday" });
+    expect(again).toMatchObject({ id, existing: true });
+    expect(again.createdAt > createdAt).toBe(true);
+    await api.control.update({ id: 31, name: "x", baseVersion: String(await versionOf(31)) });
+    expect(await api.restorePoint.restore({ id })).toMatchObject({ changed: true });
   });
 
   it("while the event is checked out", async () => {

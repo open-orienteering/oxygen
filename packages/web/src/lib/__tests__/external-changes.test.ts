@@ -55,8 +55,8 @@ describe("follow", () => {
 
   it("a first answer that comes during a hold is the baseline: what moves before the release is still read", () => {
     const read: string[] = [];
-    let at = follow(null, base, true, (t) => read.push(t));
-    at = follow(at, { ...base, graphics: "b" }, false, (t) => read.push(t));
+    const at = follow(null, base, true, (t) => read.push(t));
+    follow(at, { ...base, graphics: "b" }, false, (t) => read.push(t));
     expect(read).toEqual(["graphics"]);
     expect(at?.graphics).toBe("b");
   });

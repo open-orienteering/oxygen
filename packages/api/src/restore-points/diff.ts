@@ -18,6 +18,16 @@ export interface PointDiff {
 
 const same = (a: unknown, b: unknown) => JSON.stringify(a) === JSON.stringify(b);
 
+/** A column that only one of two rows has came or went with a version of Oxygen: no difference. */
+function sameRow(a: Record<string, unknown>, b: Record<string, unknown>): boolean {
+  return Object.keys(a).every((key) => {
+    if (!(key in b) || same(a[key], b[key])) return true;
+    if (key !== "courseControls") return false;
+    const [left, right] = [a[key], b[key]] as Record<string, unknown>[][];
+    return left.length === right.length && left.every((row, i) => sameRow(row, right[i]));
+  });
+}
+
 export function diffOf(point: PointContent, now: PointContent): PointDiff {
   const parts = Object.fromEntries(
     PARTS.map((part) => {
@@ -27,8 +37,7 @@ export function diffOf(point: PointContent, now: PointContent): PointDiff {
       for (const row of point.parts[part]) {
         const current = present.get(row.id);
         if (!current) diff.gone.push(row);
-        // A column that only one of them has came or went with a version of Oxygen: no difference.
-        else if (Object.keys(row).some((key) => key in current && !same(row[key], current[key]))) diff.changed.push(row);
+        else if (!sameRow(row, current)) diff.changed.push(row);
       }
       return [part, diff];
     }),

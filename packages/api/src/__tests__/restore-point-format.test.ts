@@ -46,6 +46,10 @@ describe("diffOf", () => {
 
   it("sees no change in a column that is newer than the point", () => {
     expect(diffOf(content({ maps: [{ id: "a", name: "A" }] }), content({ maps: [{ id: "a", added: 1, name: "A" }] })).empty).toBe(true);
+    const course = (...courseControls: object[]) => content({ courses: [{ id: "a", courseControls }] });
+    expect(diffOf(course({ id: "1", position: 0 }), course({ id: "1", position: 0, added: 1 })).empty).toBe(true);
+    expect(diffOf(course({ id: "1", position: 0 }), course({ id: "1", position: 1 })).empty).toBe(false);
+    expect(diffOf(course({ id: "1" }), course({ id: "1" }, { id: "2" })).empty).toBe(false);
   });
 });
 
@@ -59,11 +63,24 @@ describe("expired", () => {
     expect(expired([point("a", "manual", old)], now)).toEqual([]);
   });
 
-  it("makes room by the oldest automatic one, then by the oldest", () => {
+  it("makes room by an automatic one, then by the oldest", () => {
     const manual = Array.from({ length: MAX_POINTS - 1 }, (_, i) => point(`m${i}`, "manual", 100 - i));
     expect(expired([...manual, point("auto", "auto", 5), point("new", "manual", 0)], now)).toEqual(["auto"]);
     expect(expired([...manual, point("m", "restore", 5), point("new", "auto", 0)], now)).toEqual(["m0"]);
     expect(expired([...manual, point("m", "restore", 5), point("new", "auto", 0)], now, ["m0"])).toEqual(["m1"]);
     expect(expired(manual, now)).toEqual([]);
+  });
+
+  it("keeps where each session began, however many points it made", () => {
+    const yesterday = point("yesterday", "auto", 30);
+    const start = point("start", "auto", 5);
+    let kept = [yesterday, start];
+    for (let i = 1; i <= 60; i++) {
+      kept.push(point(`p${i}`, "auto", 5 - i / 60));
+      const gone = expired(kept, now);
+      kept = kept.filter(({ id }) => !gone.includes(id));
+    }
+    expect(kept).toHaveLength(MAX_POINTS);
+    expect(kept.map(({ id }) => id)).toEqual(expect.arrayContaining(["yesterday", "start", "p60"]));
   });
 });

@@ -10,14 +10,14 @@ The code is `packages/api/src/restore-points/` and `routers/restorePoint.ts`.
 
 | Held, and put back | Not held, and never touched |
 |---|---|
-| Controls; courses with their controls, structure and variants | Runners, teams, cards, readouts, punches, starts, finishes, results |
+| Controls, but for the next column; courses with their controls, structure and variants | Runners, teams, cards, readouts, punches, starts, finishes, results; who has checked a control in the forest, and its notes |
 | Of a class: its course, print scale and sheet template | Everything else about a class, and which classes there are |
 | Printed maps, the event's templates, page objects, map objects | The club's maps, images and templates |
 | The event's own images, with their bytes | The event's map, its corrections and colour settings |
-| Routes that somebody drew between two controls | Automatic routes and computed climb: worked out again after a restore |
+| Routes that somebody drew between two controls | Automatic routes, a choice of one, and computed climb: worked out again after a restore |
 | The event's overprint sizes, cuts and print quality | The event's other settings, access, units, journal, field marks, tracks |
 
-Rows that were removed (`removed: true`) are not in it. What follows from the rest is not in it either: which variants a class may run is worked out from its course after a restore.
+Rows that were removed (`removed: true`) are not in it. What follows from the rest is not in it either: which variants a class may run is worked out from its course after a restore, and on an event with a map a control's latitude and longitude from its position and the map's rotation.
 
 ## 2. How it is stored
 
@@ -27,17 +27,17 @@ Rows that were removed (`removed: true`) are not in it. What follows from the re
 
 `digest` is the sha256 of the content with rows and keys in a fixed order. Two points of the same state have the same digest whenever they were made.
 
-`format` goes up when what is stored changes its meaning. A new column needs nothing: a restore leaves a column alone that the point does not name, and drops one that the table no longer has. **A migration that rewrites the data of a table in section 1 must do the same to the points, or delete them** (`DELETE FROM restore_points`).
+`format` goes up when what is stored changes its meaning. A new column needs nothing: a restore leaves a column alone that the point does not name, and drops one that the table no longer has. (The controls of a course that differs are written anew, so a new column there gets its default.) **A migration that rewrites the data of a table in section 1 must do the same to the points, or delete them** (`DELETE FROM restore_points`).
 
 ### 2.2 Making one
 
-`takePoint` reads everything in one `REPEATABLE READ` transaction, so a point is one moment also while others edit. When the newest point has the same digest, that one is the answer and nothing is stored; a name given by hand is put on it if it has none. A point over 8 MiB packed is refused.
+`takePoint` reads everything in one `REPEATABLE READ` transaction, so a point is one moment also while others edit. It waits for another point or restore in progress before that moment is fixed, so it sees what they did. When the newest point has the same digest, that one is the answer and nothing more is stored: it moves to this moment, takes a name given with it, and counts as made by hand if it is asked for by hand. What happened since it was first made, such as a test readout, is then no reason to refuse it (section 4.1). A point over 8 MiB packed is refused.
 
 `kind` is `manual`, `auto` (section 2.4) or `restore` (what was there before a restore); `via` is `web` or `mcp`; `created_by` is the user.
 
 ### 2.3 How long it is kept
 
-20 points per event, for 30 days. When a new one is stored, those that are too old go, then those over 20: the oldest automatic ones first, then the oldest. The newest always stays, and so does the one that a restore is going back to. An image's bytes go with the last point that has them.
+20 points per event, for 30 days. When a new one is stored, those that are too old go, then those over 20: of the automatic ones the one that came soonest after another, so that the start of a session outlives the many points within it; when there is none, the oldest. The newest always stays, and so does the one that a restore is going back to. An image's bytes go with the last point that has them.
 
 ### 2.4 Before an MCP client's edits
 
@@ -55,19 +55,21 @@ The answer names it in `restorePoint: { id, createdAt }`, and so does each call'
 
 ## 4. Going back
 
-`restorePoint.restore { id, expect? }` needs `event.manage` and `courses.edit`. It is one transaction. It takes the lease lock (no checkout starts under it), the course import's lock, the event's lock for points, and then every row it compares, so an edit that arrives in the meantime waits and is then refused for its old version. With `expect` (the `state` of a preview) it runs only while the event is still as it was shown; otherwise `CONFLICT`.
+`restorePoint.restore { id, expect? }` needs `event.manage` and `courses.edit`. It is one transaction. It takes the lease lock (no checkout starts under it), the course import's lock, the lock on points, and then every row it compares, so an edit that arrives in the meantime waits and is then refused for its old version. With `expect` (the `state` of a preview) it runs only while the event is still as it was shown; otherwise `CONFLICT`.
 
 **The state before it is saved first**, as a point of kind `restore`, and its id is in the answer as `savedAs`. Going back to that one undoes the restore.
 
 ### 4.1 When it is refused
 
-`PRECONDITION_FAILED`, with nothing changed:
+`PRECONDITION_FAILED`, with the reason in words and nothing changed. `preview` names it in `blocked` as well:
 
 | `reason` | When |
 |---|---|
 | `checkedOut` | The event is checked out to a venue box, or being checked in |
 | `race` | Since the point was made a card was read, or a start, a finish, a punch or a result was recorded: the courses are then what was run. Entries and changes to runners do not count |
-| `map` | The event has another map than at the point, so the positions would not fit it |
+| `map` | The event has another map than at the point, or its corrections have been built into it, so the positions might not fit. A new rotation is no reason |
+
+While Claude edits printed maps of an event that is checked out, points are made as always, but going back waits for the check-in, and is then refused if cards were read at the venue.
 
 When it meets another write that it cannot wait for, or takes over a minute, it is undone as a whole and answers `TIMEOUT`: try again.
 
@@ -75,8 +77,8 @@ When it meets another write that it cannot wait for, or takes over a minute, it 
 
 Only what differs. A row that is back has its old id and number, so links, addresses and other rows' references hold.
 
-- Controls and courses made since are removed as when somebody deletes them (`removed: true`), never dropped: a journal entry or a runner may name them. Maps, objects, templates, images and routes made since are deleted.
-- A class made since stays. If its course goes, it has none.
+- Controls and courses made since are marked as removed (`removed: true`), never dropped: a journal entry or a runner may name them. Maps, objects, templates, images and routes made since are deleted.
+- A class made since stays. If its course goes, it has none. A class whose course was already deleted at the point has that course again, which `course.restore` relies on.
 - A runner's variant follows the class's course, as after an import. It is the only thing about a runner that can change, and it cannot once the race has begun (section 4.1).
 - Every row written gets one new version. An editor that has the old one open gets `CONFLICT` for its next edit; rows that did not differ keep theirs.
 - The journal gets one `reference.imported` with `replaceAll: false` ([offline-architecture.md](offline-architecture.md) "Reference data during a lease") with the controls, courses and classes that changed.
@@ -90,15 +92,16 @@ Only what differs. A row that is back has its old id and number, so links, addre
 | `preview { id }` | `courses.view` | `read` |
 | `restore { id, expect? }` | `event.manage`, `courses.edit` | `destructive`, shown by `preview` |
 
-All are the cloud's: a venue box forwards them (`cloud-ownership.ts`). A point cannot be deleted by hand.
+Points are the cloud's: a venue box forwards `create` and `restore` (`cloud-ownership.ts`), has none of its own, and does not offer them in the app. A point cannot be deleted by hand.
 
 ## Tests
 
 | What | Where |
 |---|---|
 | Format, digest, comparing, what is kept | `packages/api/src/__tests__/restore-point-format.test.ts` |
-| What a point holds; images stored once; going back with ids and numbers, versions, journal, names that changed places, routes, variants; every refusal; a failure half way | `integration/restore-point.test.ts` |
+| What a point holds; images stored once; going back with ids and numbers, versions, journal, names that changed places, routes, variants, the controllers' marks left alone; every refusal; a failure half way | `integration/restore-point.test.ts` |
 | When an automatic one is due, and before which operations | `mcp-auto-point.test.ts`, `integration/mcp-restore-point.test.ts` |
+| A new rotation of the map in between | `integration/map-rotation.test.ts` |
 | From an MCP client: shown, confirmed, and not when something has changed | `integration/mcp-danger.test.ts` |
 
 ## Pending
