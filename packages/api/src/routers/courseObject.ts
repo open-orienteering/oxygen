@@ -14,6 +14,7 @@ import { z } from "zod";
 import { course } from "@oxygen/shared";
 import { Prisma } from "../generated/prisma/client.js";
 import { mapWindowOf } from "../course-maps/sheet-window.js";
+import { inOneSnapshot } from "../page-objects.js";
 import { coursesEditProcedure, kioskOrCoursesViewProcedure, router } from "../trpc.js";
 import { baseVersionSchema, lockCourseObjectVersion, versionConflict } from "../version-conflict.js";
 import {
@@ -187,12 +188,13 @@ export const courseObjectRouter = router({
       }),
     )
     .mutation(async ({ ctx, input }): Promise<course.CourseObject> => {
+      // Before the write's transaction: it reads the whole event.
+      const { window, objectIds } = await inOneSnapshot(ctx.db, (tx) => mapWindowOf(tx, ctx.event.id, input.map));
       const w = await loadWireContext(ctx.db, ctx.event.id);
       return ctx.db.$transaction(async (tx) => {
         const o = await findObject(tx, ctx.event.id, input.id);
         await assertObjectVersion(tx, ctx.event.id, o, w, input.baseVersion);
         if (o.kind !== "image") throw new TRPCError({ code: "BAD_REQUEST", message: "Only an image can be fitted to the map frame" });
-        const { window, objectIds } = await mapWindowOf(tx, ctx.event.id, input.map);
         if (!objectIds.has(o.seq)) throw new TRPCError({ code: "BAD_REQUEST", message: `Map ${input.map} does not show object ${o.seq}` });
         // An attached image is drawn moved by as much as its control has moved since `at`: fit what is drawn, and say
         // from now on that it was placed with the control where it is.

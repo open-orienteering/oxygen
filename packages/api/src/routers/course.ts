@@ -953,11 +953,11 @@ export const courseRouter = router({
         const printed = source.parentCourseId
           ? await tx.course.findUniqueOrThrow({ where: { id: source.parentCourseId }, select: { id: true, name: true } })
           : source;
-        const maps = input.maps ? await copyCourseMaps(tx, ctx.event.id, printed, { id: created.id, name: input.name }) : [];
+        const maps = input.maps ? await copyCourseMaps(tx, ctx.event.id, printed, { id: created.id, name: input.name }, printed.id !== source.id) : [];
         const pageObjects = input.maps ? await sharePageObjects(tx, ctx.event.id, printed.id, created.id) : [];
         const objects = input.objects ? await shareCourseObjects(tx, ctx.event.id, printed.id, created.id) : [];
         return { ...created, version, maps, pageObjects, objects };
-      });
+      }, { timeout: 30_000, maxWait: 10_000 });
 
       return {
         id: cloned.seq,

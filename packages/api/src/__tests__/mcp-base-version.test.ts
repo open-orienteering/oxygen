@@ -56,6 +56,7 @@ it("finds the version fields of the operations", async () => {
     "courseMap.update": ["baseVersion"],
     "courseMap.useEventSizes": ["baseVersion"],
     "courseObject.delete": ["baseVersion"],
+    "courseObject.fitToFrame": ["baseVersion"],
     "courseObject.update": ["baseVersion"],
     "layout.recalculateSheet": ["baseVersion"],
     "layout.loadTemplate": ["target.mapBaseVersion beside map"],

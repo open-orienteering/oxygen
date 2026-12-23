@@ -1721,8 +1721,8 @@ own choice (decision log, K7a).
 in the clone's transaction (`copyCourseMaps`,
 `packages/api/src/course-maps/copy-to-course.ts`), each as *A second
 layout* copies one: a map with its own layout, objects under new ids,
-the same part, window centre and anchor. Order and names are kept, and a
-name that begins with the course's name begins with the copy's. Unlike
+the same part, window centre and anchor. Order and names are kept; a map
+named after its course (`Blue`, `Blue part 2`) is named after the copy. Unlike
 there, an older map that still reads its template is copied as it prints
 and is not itself written: nothing of the source changes. Old class rows
 are left out. A map that cannot be read, or has no template, refuses the
@@ -1731,7 +1731,8 @@ whole copy (`PRECONDITION_FAILED`, naming the map).
 A shared page object that names the course (`page_objects.scope.courses`)
 names the copy as well, with a new token, so the copied pages show what
 the pages show; one on every course does so already. A variant has no
-maps: its copy gets its root's. The answer has `maps: [{ seq, version }]`
+maps: its copy gets its root's, and one without a centre of its own
+stores the centre it has there, over all alternatives (F8). The answer has `maps: [{ seq, version }]`
 and `pageObjects` (their numbers). `maps` is off unless asked for, and
 the editor's *Clone* does not ask; a venue box refuses it, since maps are
 the cloud's (`shared/cloud-ownership.ts`). `objects: true` does the same

@@ -289,6 +289,8 @@ describe("fitToFrame (course-editor.md §7 \"Fit to the map frame\", without the
     near(fitted.geometry, [{ x: w.minX, y: w.minY }, { x: w.minX + w.width, y: w.minY + w.height }]);
     expect(fitted.attach).toEqual({ controlId: 151, at: { x: 30, y: 40 } });
     expect(await caller.courseObject.fitToFrame({ id: o.id, map })).toEqual(fitted);
+    // The other course does not visit the control, so its map does not show the image.
+    await expect(caller.courseObject.fitToFrame({ id: o.id, map: other })).rejects.toMatchObject({ code: "BAD_REQUEST", message: expect.stringContaining("does not show") });
   });
 
   it("refuses what is no image, a map that does not show it, an old version, and what is not there", async () => {

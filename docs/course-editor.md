@@ -1617,7 +1617,8 @@ any other, with `source = 'layout'` that the wire does not carry.
   Q, Q9: for Claude; the editor writes through `update` for its undo): the
   window is `resolveSheet`'s, an attached image is fitted where it is
   drawn with `at` set to its control's place now, and it is refused for
-  another kind, for a map that does not show the image (`BAD_REQUEST`)
+  another kind, for a map that does not show the image, by its scope or because the
+  control it follows is not on it (`BAD_REQUEST`)
   and for one without a template (`PRECONDITION_FAILED`). A
   size or crop edit writes geometry and props in one update. A **crop
   edit keeps the visible pixels' scale and place**: the box shrinks or

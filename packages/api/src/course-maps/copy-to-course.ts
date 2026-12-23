@@ -6,23 +6,31 @@
 
 import { randomUUID } from "node:crypto";
 import { TRPCError } from "@trpc/server";
-import { courseMapLayoutSchema } from "@oxygen/shared";
+import { type MapWindow, courseMapLayoutSchema } from "@oxygen/shared";
 import type { Prisma } from "../generated/prisma/client.js";
 import { nextObjectVersion, storedObjectOf } from "../course-objects.js";
 import { storedPageObjectOf } from "../page-objects.js";
 import { readRowLayoutOrWhy } from "./flatten.js";
+import { mapWindowOf } from "./sheet-window.js";
 
 type Tx = Prisma.TransactionClient;
 type CourseRef = { id: string; name: string };
 const json = (v: unknown) => v as Prisma.InputJsonValue;
+const centreOf = (w: MapWindow) => ({ x: w.minX + w.width / 2, y: w.minY + w.height / 2 });
+
+/** A map named after its course is named after the copy: "Blue" and "Blue part 2" of "Blue", not "Blueberry". */
+const renamed = (map: string, from: string, to: string) => (map === from || map.startsWith(`${from} `) ? `${to}${map.slice(from.length)}` : map);
 
 /**
  * Copies every map of `from`, one for each part and layout, as `courseMap.addLayout` copies one: a map with its own
  * layout, its objects under new ids, the same window centre, part, order and anchor. An older map that still reads
  * its template is copied as it prints and is not written itself. Old maps of one class are left out: they print for
- * that class. A map that cannot be read refuses the whole copy.
+ * that class. A map that cannot be read, or has no template, refuses the whole copy.
+ *
+ * `centred`: `from` is the root of the variant that is copied. A map without a centre of its own is centred on all
+ * alternatives there, which the copy does not have, so it gets that centre as its own.
  */
-export async function copyCourseMaps(tx: Tx, eventId: bigint, from: CourseRef, to: CourseRef): Promise<{ seq: number; version: string }[]> {
+export async function copyCourseMaps(tx: Tx, eventId: bigint, from: CourseRef, to: CourseRef, centred: boolean): Promise<{ seq: number; version: string }[]> {
   const rows = await tx.courseMap.findMany({
     where: { eventId, courseId: from.id, kind: "course", classId: null },
     include: { template: true },
@@ -30,20 +38,22 @@ export async function copyCourseMaps(tx: Tx, eventId: bigint, from: CourseRef, t
   });
   const made: { seq: number; version: string }[] = [];
   for (const row of rows) {
-    const read = readRowLayoutOrWhy(row);
+    // The anchor rule (K4a), as `courseMap.addLayout`: a map without a template prints nowhere.
+    const read = row.template ? readRowLayoutOrWhy(row) : "noLayout";
     if (read === "noLayout" || "unreadable" in read) {
-      const why = read === "noLayout" ? "it has no page layout" : `its layout cannot be read: ${read.unreadable}`;
+      const why = read === "noLayout" ? "it has no map template" : `its layout cannot be read: ${read.unreadable}`;
       throw new TRPCError({ code: "PRECONDITION_FAILED", message: `The map "${row.name}" cannot be copied, ${why}. Copy the course without its maps, or delete that map first` });
     }
+    const windowCenter = row.windowCenter ?? (centred ? centreOf((await mapWindowOf(tx, eventId, row.seq)).window) : null);
     const { seq, version } = await tx.courseMap.create({
       data: {
         eventId,
-        name: row.name.startsWith(from.name) ? `${to.name}${row.name.slice(from.name.length)}` : row.name,
+        name: renamed(row.name, from.name, to.name),
         kind: "course",
         courseId: to.id,
         sectionIndex: row.sectionIndex,
         templateId: row.templateId,
-        windowCenter: row.windowCenter === null ? undefined : json(row.windowCenter),
+        windowCenter: windowCenter === null ? undefined : json(windowCenter),
         layout: json(courseMapLayoutSchema.parse({ ...read.layout, objects: read.layout.objects.map((o) => ({ ...o, id: randomUUID() })) })),
         sortOrder: row.sortOrder,
         version: nextObjectVersion(),
@@ -57,7 +67,7 @@ export async function copyCourseMaps(tx: Tx, eventId: bigint, from: CourseRef, t
 
 /**
  * The event's rows whose stored scope names `course`, locked and read under the lock, so that a scope another writer
- * is changing is not written over. Ordered, so that two copies at once do not wait for each other.
+ * is changing is not written over. Ordered, so that two copies at once cannot each hold what the other waits for.
  */
 async function lockNaming(tx: Tx, table: "page_objects" | "course_objects", eventId: bigint, course: string): Promise<string[]> {
   const naming = JSON.stringify({ courses: [course] });

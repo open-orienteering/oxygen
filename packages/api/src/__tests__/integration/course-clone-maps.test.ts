@@ -75,7 +75,7 @@ describe("maps", () => {
   it("copies every part and layout: names, order, centre and anchor; the layout's objects under new ids; the course's own maps are not written", async () => {
     await map("Blue", blue.uuid, { layout: flat(10000), windowCenter: { x: 7, y: 8 } });
     await map("Blue part 2", blue.uuid, { layout: flat(7500), sectionIndex: 1, sortOrder: 1 });
-    await map("For the wall", blue.uuid, { layout: flat(5000), sortOrder: 2 });
+    await map("Blueprint for the wall", blue.uuid, { layout: flat(5000), sortOrder: 2 });
     const before = await mapsOf(blue.uuid);
     const title = name();
     const made = await api.course.clone({ id: blue.id, name: title, maps: true });
@@ -83,7 +83,7 @@ describe("maps", () => {
     expect(await mapsOf(blue.uuid)).toEqual(before);
     const copies = await mapsOf(await uuidOf(made.id));
     expect(made.maps).toEqual(copies.map((m) => ({ seq: m.seq, version: m.version.toString() })));
-    expect(copies.map((m) => m.name)).toEqual([title, `${title} part 2`, "For the wall"]);
+    expect(copies.map((m) => m.name)).toEqual([title, `${title} part 2`, "Blueprint for the wall"]);
     for (const [i, copy] of copies.entries()) {
       const { sectionIndex, sortOrder, windowCenter, templateId: anchor } = before[i];
       expect(copy).toMatchObject({ sectionIndex, sortOrder, windowCenter, templateId: anchor, kind: "course", classId: null });
@@ -127,7 +127,11 @@ describe("maps", () => {
     await map("Blue", blue.uuid, { layout: flat(10000) });
     await map("Bare", blue.uuid, { templateId: null, sortOrder: 1 });
     const title = name();
-    await expect(api.course.clone({ id: blue.id, name: title, maps: true })).rejects.toMatchObject({ code: "PRECONDITION_FAILED", message: expect.stringContaining('"Bare"') });
+    const refused = { code: "PRECONDITION_FAILED", message: expect.stringContaining('"Bare"') };
+    await expect(api.course.clone({ id: blue.id, name: title, maps: true })).rejects.toMatchObject(refused);
+    // One with a layout of its own whose template was deleted does not print either.
+    await ctx.db.courseMap.updateMany({ where: { eventId: ctx.eventId, name: "Bare" }, data: { layout: flat(7500) as never } });
+    await expect(api.course.clone({ id: blue.id, name: title, maps: true })).rejects.toMatchObject(refused);
     expect(await ctx.db.course.count({ where: { eventId: ctx.eventId, name: title } })).toBe(0);
     expect(await ctx.db.courseMap.count({ where: { eventId: ctx.eventId } })).toBe(2);
   });
@@ -155,7 +159,8 @@ it("a course with variants takes them along; a variant's copy gets what its cour
     structure: { version: 1, id: "x", orderMode: "ordered", items: [{ siteId: 31 }, { kind: "variation", id: "g", alternatives }, { siteId: 34 }] },
   });
   const root = await uuidOf(id);
-  await map("Forked", root, { layout: flat(10000) });
+  const { seq } = await map("Forked", root, { layout: flat(10000) });
+  const page = await shared({ courses: [root] });
   const o = await line({ courses: [id], classes: [] });
   const copy = await api.course.clone({ id, name: name(), maps: true, objects: true });
   expect(copy.maps).toHaveLength(1);
@@ -163,6 +168,10 @@ it("a course with variants takes them along; a variant's copy gets what its cour
   const title = name();
   const plain = await api.course.clone({ id: variant.seq, name: title, maps: true, objects: true });
   expect((await mapsOf(await uuidOf(plain.id))).map((m) => m.name)).toEqual([title]);
+  // It shows the part of the terrain that the course's map shows for all its alternatives.
+  const [was, now] = [await api.courseMap.resolveSheet({ seq }), await api.courseMap.resolveSheet({ seq: plain.maps[0].seq })].map((s) => s.window);
+  for (const key of ["minX", "minY", "width", "height"] as const) expect(now[key]).toBeCloseTo(was[key], 6);
+  expect((await ctx.db.pageObject.findUniqueOrThrow({ where: { id: page.id } })).scope).toEqual({ courses: [root, await uuidOf(copy.id), await uuidOf(plain.id)] });
   expect((await objectOf(o.id)).scope).toEqual({ courses: [id, copy.id, plain.id], classes: [] });
 });
 

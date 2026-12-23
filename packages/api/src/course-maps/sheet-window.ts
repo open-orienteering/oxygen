@@ -4,7 +4,7 @@
  */
 
 import { TRPCError } from "@trpc/server";
-import { type MapRowContext, type MapWindow, resolveMapLayout, sheetInputForMapRow } from "@oxygen/shared";
+import { type MapRowContext, type MapWindow, course, resolveSheet, sheetInputForMapRow } from "@oxygen/shared";
 import type { Prisma } from "../generated/prisma/client.js";
 import { classesByCourse, readCourseObjects, withOutlines } from "../course-objects.js";
 import { loadPageObjects } from "../page-objects.js";
@@ -44,11 +44,18 @@ export async function loadMapRowContext(tx: Tx, eventId: bigint) {
   } satisfies MapRowContext;
 }
 
-/** One map's window as `resolveSheet` answers it, and the course objects the map draws (their ids). */
+/**
+ * One map's window as `resolveSheet` answers it, and the course objects the map shows (their ids): those in its
+ * scope, an attached one only where its control is on the map, in any alternative of a course with variations.
+ */
 export async function mapWindowOf(tx: Tx, eventId: bigint, seq: number): Promise<{ window: MapWindow; objectIds: ReadonlySet<number> }> {
   const row = await tx.courseMap.findUnique({ where: { eventId_seq: { eventId, seq } }, include: SHEET_INCLUDE });
   if (!row) throw new TRPCError({ code: "NOT_FOUND", message: "Course map not found" });
   if (!row.template) throw new TRPCError({ code: "PRECONDITION_FAILED", message: "No map template is assigned" });
   const input = sheetInputForMapRow(row, await loadMapRowContext(tx, eventId));
-  return { window: resolveMapLayout(input).window, objectIds: new Set((input.courseObjects ?? []).map((o) => Number(o.id))) };
+  const { layout, sheet } = resolveSheet(input);
+  const structure = course.courseStructureSchema.safeParse(row.course?.structure);
+  const drawn = new Set([...sheet.course.sites.map((s) => s.id), ...(structure.success ? course.structureSiteIds(structure.data) : [])]);
+  const shown = (input.courseObjects ?? []).filter((o) => !o.attach || drawn.has(String(o.attach.controlId)));
+  return { window: layout.window, objectIds: new Set(shown.map((o) => Number(o.id))) };
 }
