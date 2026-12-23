@@ -32,6 +32,7 @@ import { installDemConfigSource } from "./map-store/dem-settings-store.js";
 import { startDemJobEngine } from "./map-store/dem-jobs.js";
 import { registerCourseMapRoutes } from "./course-maps/routes.js";
 import { registerStaticServe } from "./staticServe.js";
+import { registerMcp } from "./mcp/http.js";
 import { registerReadyRoute } from "./ready.js";
 import { describeSyncAuth } from "./sync/googleIdToken.js";
 import { nodeRole } from "./sync/nodeIdentity.js";
@@ -94,6 +95,8 @@ async function main() {
       createContext,
     } satisfies FastifyTRPCPluginOptions<AppRouter>["trpcOptions"],
   });
+
+  registerMcp(server);
 
   const SERVER_START = new Date().toISOString();
   // Baked in at image build time (Dockerfile ARG BUILD_ID). Gives the web

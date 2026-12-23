@@ -583,7 +583,15 @@ function backupRelative(absoluteDs: number, zeroTime: number): number {
 }
 
 export const controlRouter = router({
-  list: coursesViewProcedure.query(async ({ ctx }): Promise<ControlInfo[]> => {
+  list: coursesViewProcedure
+    .meta({
+      mcp: {
+        summary: "Lists the controls with codes, name, status, position, description and SI units",
+        description: "`id` is the punch code, or a number of its own for a start or finish. Positions are millimetres on the map's paper.",
+        risk: "read",
+      },
+    })
+    .query(async ({ ctx }): Promise<ControlInfo[]> => {
     const eventId = ctx.event.id;
     const controls = await ctx.db.control.findMany({
       where: { eventId, removed: false },
@@ -662,6 +670,7 @@ export const controlRouter = router({
   }),
 
   getById: coursesViewProcedure
+    .meta({ mcp: { hidden: "Overlaps control.list and control.detail and counts removed courses." } })
     .input(z.object({ id: z.number().int() }))
     .query(async ({ ctx, input }): Promise<ControlDetail> => {
       const c = await getControlByCode(ctx.db, ctx.event.id, input.id);
@@ -1273,7 +1282,8 @@ export const controlRouter = router({
    * the write had no signed-in user.
    */
   lastChange: coursesViewProcedure
-    .input(z.object({ id: z.number().int() }))
+    .meta({ mcp: { summary: "Who last changed a control, and when", risk: "read", data: "personal" } })
+    .input(z.object({ id: z.number().int().describe("The control's id: its punch code, or its number when it has none") }))
     .query(async ({ ctx, input }) => {
       const c = await getControlByCode(ctx.db, ctx.event.id, input.id);
       return lastWriter(ctx.db, ctx.event.id, "control.upserted", c.id);
@@ -1281,7 +1291,13 @@ export const controlRouter = router({
 
   /** Alias for getById so the web side can read `control.detail`. */
   detail: coursesViewProcedure
-    .input(z.object({ id: z.number().int() }))
+    .meta({
+      mcp: {
+        summary: "One control in full: position, description, SI units and the courses that use it",
+        risk: "read",
+      },
+    })
+    .input(z.object({ id: z.number().int().describe("The control's id: its punch code, or its number when it has none") }))
     .query(async ({ ctx, input }) => {
       const c = await getControlByCode(ctx.db, ctx.event.id, input.id);
       const units = await ctx.db.controlUnit.findMany({
@@ -1392,11 +1408,18 @@ export const controlRouter = router({
    * extra.
    */
   suggestDescription: coursesViewProcedure
+    .meta({
+      mcp: {
+        summary: "Suggests control descriptions for a point, from the map features around it",
+        description: "Up to three candidates, nearest first. Empty when the map has nothing it recognises there.",
+        risk: "read",
+      },
+    })
     .input(
       z.object({
-        x: z.number().finite(),
-        y: z.number().finite(),
-        radiusMm: z.number().positive().max(20).optional(),
+        x: z.number().finite().describe("Millimetres on the map's paper, as a control's xpos"),
+        y: z.number().finite().describe("Millimetres on the map's paper, as a control's ypos"),
+        radiusMm: z.number().positive().max(20).describe("How far around the point to look, in millimetres on the map").optional(),
       }),
     )
     .query(async ({ ctx, input }) => {
@@ -1415,7 +1438,14 @@ export const controlRouter = router({
    * stay awake after the last programming touch. Returned in the
    * legacy field names so the page renders without a follow-up patch.
    */
-  getAirPlusConfig: coursesViewProcedure.query(async ({ ctx }) => {
+  getAirPlusConfig: coursesViewProcedure
+    .meta({
+      mcp: {
+        summary: "The event's AIR+ setting and how many hours the control units stay awake",
+        risk: "read",
+      },
+    })
+    .query(async ({ ctx }) => {
     const event = await ctx.db.event.findUnique({
       where: { id: ctx.event.id },
       select: { airPlus: true, awakeHours: true },
@@ -1565,7 +1595,9 @@ export const controlRouter = router({
    *     includes the best sample's RTT so the operator can judge
    *     trust — sub-50ms RTT means the reading is accurate to a couple ms.
    */
-  serverTime: coursesViewProcedure.query(async () => {
+  serverTime: coursesViewProcedure
+    .meta({ mcp: { hidden: "Station-programming clock check that probes an NTP server on each call." } })
+    .query(async () => {
     const serverMs = Date.now();
     const { driftMs, sourceLabel } = await measureNtpDrift();
     return {
@@ -1705,7 +1737,15 @@ export const controlRouter = router({
    *   - time_mismatch   — start/finish punch but time differs >1s
    *   - unknown         — regular control (no canonical reference time)
    */
-  listAllBackupPunches: raceOperateProcedure.query(async ({ ctx }) => {
+  listAllBackupPunches: raceOperateProcedure
+    .meta({
+      mcp: {
+        summary: "Lists the punches read from the control units' memory, matched to the runners",
+        risk: "read",
+        data: "personal",
+      },
+    })
+    .query(async ({ ctx }) => {
     const eventId = ctx.event.id;
     const punches = await ctx.db.punch.findMany({
       where: { eventId, source: "backup_memory", removed: false },

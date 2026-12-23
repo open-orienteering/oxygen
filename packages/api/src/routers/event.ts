@@ -48,6 +48,9 @@ import type { Prisma } from "../generated/prisma/client.js";
 import type { OxygenMeta } from "../mcp/meta.js";
 
 /** Not offered to MCP clients (docs/system/mcp.md §1.4). */
+const WEB_POLL: OxygenMeta = {
+  mcp: { hidden: "Change poll for open web tabs; MCP reads carry version tokens instead." },
+};
 const KIOSK_KEY: OxygenMeta = { mcp: { hidden: "Answers with the kiosk key, which opens the event without sign-in." } };
 
 /** `events.zero_time` default (09:00). */
@@ -124,7 +127,16 @@ function validateEventKind(
  */
 export const eventRouter = router({
   /** List all events from the registry. */
-  list: authedProcedure.query(async ({ ctx }): Promise<EventInfo[]> => {
+  list: authedProcedure
+    .meta({
+      mcp: {
+        summary: "Lists the events: name, nameId, date and whether it is a test event",
+        description: "Newest first. nameId is what every other operation takes as `event`. oxygen_events answers with the same list without the owners.",
+        risk: "read",
+        data: "personal",
+      },
+    })
+    .query(async ({ ctx }): Promise<EventInfo[]> => {
     const rows = await prisma().event.findMany({
       where: { removed: false },
       orderBy: { date: "desc" },
@@ -370,7 +382,15 @@ export const eventRouter = router({
     }),
 
   /** Date, ZeroTime and time zone, for the event settings card. */
-  getTimeSettings: viewProcedure.query(async ({ ctx }) => {
+  getTimeSettings: viewProcedure
+    .meta({
+      mcp: {
+        summary: "The event's date, zero time and time zone, and whether they can still be moved",
+        description: "zeroTime is tenths of a second since midnight.",
+        risk: "read",
+      },
+    })
+    .query(async ({ ctx }) => {
     const row = await ctx.db.event.findUniqueOrThrow({
       where: { id: ctx.event.id },
       select: { zeroTime: true, timeZone: true, date: true },
@@ -672,10 +692,20 @@ export const eventRouter = router({
   }),
 
   /** Return the currently selected event's slug. */
-  current: viewProcedure.query(({ ctx }) => ({ nameId: ctx.event.nameId })),
+  current: viewProcedure
+    .meta({ mcp: { hidden: "Echoes the selected event back to the web client; an MCP call names its event itself." } })
+    .query(({ ctx }) => ({ nameId: ctx.event.nameId })),
 
   /** Full dashboard. */
-  dashboard: kioskOrViewProcedure.query(
+  dashboard: kioskOrViewProcedure
+    .meta({
+      mcp: {
+        summary: "The event at a glance: classes, courses, counts per status, organiser",
+        description: "Whether the event has a map, classes, courses, runners and results yet is in contentSignals.",
+        risk: "read",
+      },
+    })
+    .query(
     async ({ ctx }): Promise<EventDashboard> => {
       const event = await ctx.db.event.findUnique({
         where: { id: ctx.event.id },
@@ -874,11 +904,19 @@ export const eventRouter = router({
 
   /** Runners list, optionally filtered. */
   runners: viewProcedure
+    .meta({
+      mcp: {
+        summary: "Lists the runners with club, class, card number, start and finish time and status",
+        description: "Times are tenths of a second since midnight, 0 when there is none. id is the runner's number in the event.",
+        risk: "read",
+        data: "personal",
+      },
+    })
     .input(
       z
         .object({
-          classId: z.string().uuid().optional(),
-          search: z.string().optional(),
+          classId: z.string().uuid().describe("The class's internal UUID; to filter on its number, read the list and filter there").optional(),
+          search: z.string().describe("Part of the runner's name").optional(),
         })
         .optional(),
     )
@@ -919,7 +957,9 @@ export const eventRouter = router({
    * runner). Eventor-linked clubs are deduped by `eventor_club_id`; clubless
    * free-text names by lowercased `club_name`.
    */
-  clubs: viewProcedure.query(async ({ ctx }): Promise<ClubInfo[]> => {
+  clubs: viewProcedure
+    .meta({ mcp: { summary: "Lists the clubs that have runners in the event", risk: "read" } })
+    .query(async ({ ctx }): Promise<ClubInfo[]> => {
     const runners = await ctx.db.runner.findMany({
       where: {
         eventId: ctx.event.id,
@@ -955,7 +995,9 @@ export const eventRouter = router({
    * Change watermarks per table. Replaces `competition.counterState`
    * (which polled `oCounter`). Clients diff these to know what to invalidate.
    */
-  changeWatermarks: viewProcedure.query(async ({ ctx }) => {
+  changeWatermarks: viewProcedure
+    .meta(WEB_POLL)
+    .query(async ({ ctx }) => {
     const eventId = ctx.event.id;
     // Append-only tables (card_readouts, punches, event_log) use their
     // own timestamp columns; entity tables use updated_at.
@@ -991,7 +1033,9 @@ export const eventRouter = router({
    * (oRunner, oClass, …) so we don't have to update the hook for the
    * cutover release.
    */
-  counterState: viewProcedure.query(async ({ ctx }) => {
+  counterState: viewProcedure
+    .meta(WEB_POLL)
+    .query(async ({ ctx }) => {
     const eventId = ctx.event.id;
     // Every open tab polls this every 5 s. One statement with scalar
     // subselects instead of nine sequential round trips: on Cloud SQL
@@ -1036,10 +1080,17 @@ export const eventRouter = router({
    * event, plus event metadata. Used by the kiosk start-screen view.
    */
   startScreen: kioskOrViewProcedure
+    .meta({
+      mcp: {
+        summary: "The runners with their start times, as the start screen shows them",
+        risk: "read",
+        data: "personal",
+      },
+    })
     .input(
       z.object({
-        classId: z.number().int().optional(),
-        windowSeconds: z.number().int().optional().default(1800),
+        classId: z.number().int().describe("Only this class, by its number").optional(),
+        windowSeconds: z.number().int().optional().default(1800).describe("The start screen sends its time window here; the answer does not depend on it"),
       }).optional(),
     )
     .query(async ({ ctx, input }) => {
@@ -1094,7 +1145,9 @@ export const eventRouter = router({
    * monotonically increasing values pulled straight from
    * `pg_stat_database` and `pg_stat_activity`.
    */
-  dbStatus: authedProcedure.query(async () => {
+  dbStatus: authedProcedure
+    .meta({ mcp: { hidden: "Database load figures for the web's load indicator, not event data." } })
+    .query(async () => {
     try {
       // Polled every 3 s by every tab showing the load indicator, so the
       // stats and the active-backend count come back in one round trip.
@@ -1169,7 +1222,15 @@ export const eventRouter = router({
 
   // ─── Registration config ────────────────────────────────
 
-  getRegistrationConfig: viewProcedure.query(async ({ ctx }) => {
+  getRegistrationConfig: viewProcedure
+    .meta({
+      mcp: {
+        summary: "On-site registration: payment methods, Swish, receipt texts and the organiser's contact details",
+        risk: "read",
+        data: "personal",
+      },
+    })
+    .query(async ({ ctx }) => {
     const event = await ctx.db.event.findUnique({ where: { id: ctx.event.id } });
     if (!event) {
       throw new TRPCError({ code: "NOT_FOUND", message: "Event not found" });
@@ -1291,7 +1352,9 @@ export const eventRouter = router({
 
   // ─── Rental card fee ────────────────────────────────────
 
-  getCardFee: viewProcedure.query(async ({ ctx }) => {
+  getCardFee: viewProcedure
+    .meta({ mcp: { summary: "The fee for a rented SI card, as the registration settings show it", risk: "read" } })
+    .query(async ({ ctx }) => {
     const event = await ctx.db.event.findUnique({
       where: { id: ctx.event.id },
       select: { cardFeeCents: true },

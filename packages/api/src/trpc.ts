@@ -17,9 +17,9 @@ import { assertRaceWritable, getActiveLease } from "./sync/lease.js";
 import { VersionConflictError } from "./version-conflict.js";
 import type { OxygenMeta } from "./mcp/meta.js";
 import {
-  authDevEmail,
   authHeaderName,
   authMode,
+  devIdentity,
   parseIdentityEmail,
   resolveUser,
   runWithActor,
@@ -117,8 +117,7 @@ export async function createContext(
       if (identityEmail) user = await resolveUser(identityEmail);
     }
   } else if (mode === "dev") {
-    identityEmail = parseIdentityEmail(authDevEmail()) ?? "dev@localhost";
-    user = await resolveUser(identityEmail, { implicitAdmin: true });
+    ({ identityEmail, user } = await devIdentity());
   }
 
   return {

@@ -10,8 +10,188 @@
     "clubMap.download": {
       "hidden": "Returns a map file; vector map data never leaves through MCP."
     },
+    "control.detail": {
+      "type": "query",
+      "risk": "read",
+      "summary": "One control in full: position, description, SI units and the courses that use it",
+      "input": "5e0f1dbe9458f413"
+    },
+    "control.getAirPlusConfig": {
+      "type": "query",
+      "risk": "read",
+      "summary": "The event's AIR+ setting and how many hours the control units stay awake",
+      "input": null
+    },
+    "control.getById": {
+      "hidden": "Overlaps control.list and control.detail and counts removed courses."
+    },
+    "control.lastChange": {
+      "type": "query",
+      "risk": "read",
+      "data": "personal",
+      "summary": "Who last changed a control, and when",
+      "input": "5e0f1dbe9458f413"
+    },
+    "control.list": {
+      "type": "query",
+      "risk": "read",
+      "summary": "Lists the controls with codes, name, status, position, description and SI units",
+      "input": null
+    },
+    "control.listAllBackupPunches": {
+      "type": "query",
+      "risk": "read",
+      "data": "personal",
+      "summary": "Lists the punches read from the control units' memory, matched to the runners",
+      "input": null
+    },
+    "control.serverTime": {
+      "hidden": "Station-programming clock check that probes an NTP server on each call."
+    },
+    "control.suggestDescription": {
+      "type": "query",
+      "risk": "read",
+      "summary": "Suggests control descriptions for a point, from the map features around it",
+      "input": "63c986bc70b80904"
+    },
+    "course.checks": {
+      "type": "query",
+      "risk": "read",
+      "summary": "Checks a course for mistakes, such as controls too close or a stale description",
+      "input": "2d42025ca496fd9d"
+    },
+    "course.controlCompletionStatus": {
+      "type": "query",
+      "risk": "read",
+      "summary": "How many runners have passed each control so far",
+      "input": "70ca4a1484f4b25e"
+    },
+    "course.controlCoordinates": {
+      "type": "query",
+      "risk": "read",
+      "summary": "Lists every control with its position on the map and in the world",
+      "input": null
+    },
+    "course.detail": {
+      "type": "query",
+      "risk": "read",
+      "summary": "One course in full: its controls with codes, legs, descriptions and classes",
+      "input": "a78f36770b5dde92"
+    },
     "course.downloadMap": {
       "hidden": "Returns a map file; vector map data never leaves through MCP."
+    },
+    "course.getById": {
+      "hidden": "Same answer as course.detail, kept for older web bundles."
+    },
+    "course.getOverprint": {
+      "type": "query",
+      "risk": "read",
+      "summary": "The event's overprint sizes, as multiples of the IOF's",
+      "input": null
+    },
+    "course.getOverprintCuts": {
+      "type": "query",
+      "risk": "read",
+      "summary": "Whether the purple overprint is cut open automatically where it hides map detail",
+      "input": null
+    },
+    "course.getPrintQuality": {
+      "type": "query",
+      "risk": "read",
+      "summary": "The quality the event's maps are exported at: draft, high or original",
+      "input": null
+    },
+    "course.lastChange": {
+      "type": "query",
+      "risk": "read",
+      "data": "personal",
+      "summary": "Who last changed a course, and when",
+      "input": "2d42025ca496fd9d"
+    },
+    "course.list": {
+      "type": "query",
+      "risk": "read",
+      "summary": "Lists the courses with their controls in order, start, finish and map settings",
+      "input": null
+    },
+    "course.mapFileInfo": {
+      "type": "query",
+      "risk": "read",
+      "summary": "The uploaded map file's name, size and date",
+      "input": null
+    },
+    "course.mapMetadata": {
+      "type": "query",
+      "risk": "read",
+      "summary": "The event's map: scale, bounds, north, contour interval and heights",
+      "input": null
+    },
+    "course.summaries": {
+      "type": "query",
+      "risk": "read",
+      "summary": "Lists the courses with length, climb and number of controls, without their layout",
+      "input": null
+    },
+    "course.variantList": {
+      "type": "query",
+      "risk": "read",
+      "summary": "Lists the variants of a course with forks or loops, with length and runners each",
+      "input": "147324756c41bfc5"
+    },
+    "courseMap.get": {
+      "type": "query",
+      "risk": "read",
+      "summary": "One printed map as it is stored: paper, scale, map frame and objects",
+      "input": "37f58002b22e3099"
+    },
+    "courseMap.list": {
+      "type": "query",
+      "risk": "read",
+      "summary": "Lists the printed maps (sheets) with their course, paper, scale and layout",
+      "input": null
+    },
+    "courseMap.resolveSheet": {
+      "type": "query",
+      "risk": "read",
+      "summary": "One printed map as it prints: the layout with sizes, texts and shared objects filled in",
+      "input": "8485467202cbbec8"
+    },
+    "courseObject.list": {
+      "type": "query",
+      "risk": "read",
+      "summary": "Lists the objects on the event's maps: lines, areas, symbols, texts, images and filters",
+      "input": null
+    },
+    "event.changeWatermarks": {
+      "hidden": "Change poll for open web tabs; MCP reads carry version tokens instead."
+    },
+    "event.clubs": {
+      "type": "query",
+      "risk": "read",
+      "summary": "Lists the clubs that have runners in the event",
+      "input": null
+    },
+    "event.counterState": {
+      "hidden": "Change poll for open web tabs; MCP reads carry version tokens instead."
+    },
+    "event.current": {
+      "hidden": "Echoes the selected event back to the web client; an MCP call names its event itself."
+    },
+    "event.dashboard": {
+      "type": "query",
+      "risk": "read",
+      "summary": "The event at a glance: classes, courses, counts per status, organiser",
+      "input": null
+    },
+    "event.dbStatus": {
+      "hidden": "Database load figures for the web's load indicator, not event data."
+    },
+    "event.getCardFee": {
+      "type": "query",
+      "risk": "read",
+      "summary": "The fee for a rented SI card, as the registration settings show it",
+      "input": null
     },
     "event.getGoogleSheetsConfig": {
       "hidden": "Returns the Sheets webhook URL, which is a write credential."
@@ -19,11 +199,45 @@
     "event.getKioskKey": {
       "hidden": "Answers with the kiosk key, which opens the event without sign-in."
     },
+    "event.getRegistrationConfig": {
+      "type": "query",
+      "risk": "read",
+      "data": "personal",
+      "summary": "On-site registration: payment methods, Swish, receipt texts and the organiser's contact details",
+      "input": null
+    },
+    "event.getTimeSettings": {
+      "type": "query",
+      "risk": "read",
+      "summary": "The event's date, zero time and time zone, and whether they can still be moved",
+      "input": null
+    },
+    "event.list": {
+      "type": "query",
+      "risk": "read",
+      "data": "personal",
+      "summary": "Lists the events: name, nameId, date and whether it is a test event",
+      "input": null
+    },
     "event.regenerateKioskKey": {
       "hidden": "Answers with the kiosk key, which opens the event without sign-in."
     },
+    "event.runners": {
+      "type": "query",
+      "risk": "read",
+      "data": "personal",
+      "summary": "Lists the runners with club, class, card number, start and finish time and status",
+      "input": "3773bb4711b33eff"
+    },
     "event.select": {
       "hidden": "The web client's event picker check; an MCP call names its event itself."
+    },
+    "event.startScreen": {
+      "type": "query",
+      "risk": "read",
+      "data": "personal",
+      "summary": "The runners with their start times, as the start screen shows them",
+      "input": "a4be784b98df0ae0"
     },
     "events.ackShipped": {
       "hidden": "Node-to-node journal shipping, authenticated by the node secret."
@@ -36,6 +250,12 @@
     },
     "events.unshipped": {
       "hidden": "Node-to-node journal shipping, authenticated by the node secret."
+    },
+    "graphics.list": {
+      "type": "query",
+      "risk": "read",
+      "summary": "Lists the uploaded images, the event's own first and then the club library",
+      "input": null
     },
     "lease.acquire": {
       "hidden": "Node-to-node call of the venue checkout, authenticated by the node secret."
@@ -78,6 +298,24 @@
     },
     "mapPatch.setEnabled": {
       "hidden": "Answers with the event's map patch, which is vector map data."
+    },
+    "pageObject.list": {
+      "type": "query",
+      "risk": "read",
+      "summary": "Lists the page objects that several printed maps share, such as logos and texts",
+      "input": null
+    },
+    "permission.courseRelease": {
+      "type": "query",
+      "risk": "read",
+      "summary": "Whether the event's courses are released, when they will be, and whether you may see them",
+      "input": null
+    },
+    "permission.myCapabilities": {
+      "type": "query",
+      "risk": "read",
+      "summary": "What you may do in the event, as a list of capabilities",
+      "input": null
     },
     "testLab.cardList": {
       "hidden": "Test Lab fills a test event with synthetic data; it is not offered through MCP."

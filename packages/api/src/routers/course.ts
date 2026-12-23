@@ -583,7 +583,15 @@ export const courseRouter = router({
    * `event.view` is enough, so classes can be given courses and the course
    * names shown while the layout is embargoed (permissions.ts `coursesReleased`).
    */
-  summaries: viewProcedure.query(async ({ ctx }) => {
+  summaries: viewProcedure
+    .meta({
+      mcp: {
+        summary: "Lists the courses with length, climb and number of controls, without their layout",
+        description: "Also answers while the courses are not released. Lengths and climbs are metres.",
+        risk: "read",
+      },
+    })
+    .query(async ({ ctx }) => {
     const courses = await ctx.db.course.findMany({
       where: { eventId: ctx.event.id, removed: false },
       orderBy: { name: "asc" },
@@ -599,7 +607,15 @@ export const courseRouter = router({
     }));
   }),
 
-  list: kioskOrCoursesViewProcedure.query(async ({ ctx }): Promise<CourseSummary[]> => {
+  list: kioskOrCoursesViewProcedure
+    .meta({
+      mcp: {
+        summary: "Lists the courses with their controls in order, start, finish and map settings",
+        description: "`id` is the course's number, which other operations take. `controls` is the punch codes in order. Lengths and climbs are metres. `version` is the row's token for a later edit.",
+        risk: "read",
+      },
+    })
+    .query(async ({ ctx }): Promise<CourseSummary[]> => {
     const eventId = ctx.event.id;
     const courses = await ctx.db.course.findMany({
       where: { eventId, removed: false },
@@ -690,12 +706,19 @@ export const courseRouter = router({
   }),
 
   detail: coursesViewProcedure
-    .input(z.object({ id: z.number().int() }))
+    .meta({
+      mcp: {
+        summary: "One course in full: its controls with codes, legs, descriptions and classes",
+        risk: "read",
+      },
+    })
+    .input(z.object({ id: z.number().int().describe("The course's number") }))
     .query(async ({ ctx, input }) =>
       loadCourseDetail(ctx.db, ctx.event.id, input.id),
     ),
 
   getById: coursesViewProcedure
+    .meta({ mcp: { hidden: "Same answer as course.detail, kept for older web bundles." } })
     .input(z.object({ id: z.number().int() }))
     .query(async ({ ctx, input }) =>
       loadCourseDetail(ctx.db, ctx.event.id, input.id),
@@ -706,7 +729,14 @@ export const courseRouter = router({
    * §12): `[]` for a course without groups, and for a variant itself.
    */
   variantList: kioskOrCoursesViewProcedure
-    .input(z.object({ courseId: z.number().int() }))
+    .meta({
+      mcp: {
+        summary: "Lists the variants of a course with forks or loops, with length and runners each",
+        description: "Empty for a course without variants.",
+        risk: "read",
+      },
+    })
+    .input(z.object({ courseId: z.number().int().describe("The root course's number") }))
     .query(async ({ ctx, input }): Promise<CourseVariantSummary[]> => {
       const c = await getCourseBySeq(ctx.db, ctx.event.id, input.courseId);
       const rows = await ctx.db.course.findMany({
@@ -1186,7 +1216,14 @@ export const courseRouter = router({
    * phase-1 code but the editor's layout ones, plus `DESCRIPTION_STALE`.
    */
   checks: coursesViewProcedure
-    .input(z.object({ courseId: z.number().int() }))
+    .meta({
+      mcp: {
+        summary: "Checks a course for mistakes, such as controls too close or a stale description",
+        description: "The checks are advice; none of them stops an export.",
+        risk: "read",
+      },
+    })
+    .input(z.object({ courseId: z.number().int().describe("The course's number") }))
     .query(async ({ ctx, input }) => {
       const c = await getCourseBySeq(ctx.db, ctx.event.id, input.courseId);
       return courseChecksFor(ctx.db, ctx.event.id, c.id);
@@ -1221,7 +1258,8 @@ export const courseRouter = router({
 
   /** Who last wrote the course itself and when (D11: the notice for a structure changed elsewhere). */
   lastChange: coursesViewProcedure
-    .input(z.object({ courseId: z.number().int() }))
+    .meta({ mcp: { summary: "Who last changed a course, and when", risk: "read", data: "personal" } })
+    .input(z.object({ courseId: z.number().int().describe("The course's number") }))
     .query(async ({ ctx, input }) => {
       const c = await getCourseBySeq(ctx.db, ctx.event.id, input.courseId);
       return lastWriter(ctx.db, ctx.event.id, "course.upserted", c.id);
@@ -1402,7 +1440,15 @@ export const courseRouter = router({
    * `documentHash` means the import has not pinned a document yet
    * (docs/map-storage.md §4.6). Nothing here parses the OCAD file.
    */
-  mapMetadata: kioskOrCoursesViewProcedure.query(async ({ ctx }) => {
+  mapMetadata: kioskOrCoursesViewProcedure
+    .meta({
+      mcp: {
+        summary: "The event's map: scale, bounds, north, contour interval and heights",
+        description: "Null when the event has no map. This is about the map, not the map itself.",
+        risk: "read",
+      },
+    })
+    .query(async ({ ctx }) => {
     const row = await eventPin(ctx.db, ctx.event.id);
     if (!row) return null;
 
@@ -1474,7 +1520,9 @@ export const courseRouter = router({
     }),
 
   /** Info about the uploaded map file (if any). */
-  mapFileInfo: kioskOrCoursesViewProcedure.query(async ({ ctx }) => {
+  mapFileInfo: kioskOrCoursesViewProcedure
+    .meta({ mcp: { summary: "The uploaded map file's name, size and date", risk: "read" } })
+    .query(async ({ ctx }) => {
     // Size is the source row's `size_bytes` (docs/map-storage.md §3.1):
     // this query runs on every map view and the file is routinely
     // 5–40 MB, so it never reads the bytes. 0 for a row without a source.
@@ -1529,7 +1577,15 @@ export const courseRouter = router({
   }),
 
   /** Controls with their coordinates (for map overlay). */
-  controlCoordinates: kioskOrCoursesViewProcedure.query(async ({ ctx }) => {
+  controlCoordinates: kioskOrCoursesViewProcedure
+    .meta({
+      mcp: {
+        summary: "Lists every control with its position on the map and in the world",
+        description: "xpos and ypos are millimetres on the map's paper, lat and lng degrees.",
+        risk: "read",
+      },
+    })
+    .query(async ({ ctx }) => {
     const controls = await ctx.db.control.findMany({
       where: { eventId: ctx.event.id, removed: false },
       select: {
@@ -1614,7 +1670,14 @@ export const courseRouter = router({
    * cache row per card) and matches what the matcher consumes.
    */
   controlCompletionStatus: kioskOrCoursesViewProcedure
-    .input(z.object({ courseId: z.number().int().optional() }).optional())
+    .meta({
+      mcp: {
+        summary: "How many runners have passed each control so far",
+        description: "total is how many are expected there, passed how many have punched. For one course, or all of them.",
+        risk: "read",
+      },
+    })
+    .input(z.object({ courseId: z.number().int().describe("Only this course, by its number").optional() }).optional())
     .query(async ({ ctx, input }) => {
       const eventId = ctx.event.id;
       const courseFilter = input?.courseId
@@ -1861,7 +1924,14 @@ export const courseRouter = router({
     }),
 
   // Kiosk-readable: every MapPanel's GL course layer follows it (course-layer.md §3.4).
-  getOverprintCuts: kioskOrCoursesViewProcedure.query(async ({ ctx }) => {
+  getOverprintCuts: kioskOrCoursesViewProcedure
+    .meta({
+      mcp: {
+        summary: "Whether the purple overprint is cut open automatically where it hides map detail",
+        risk: "read",
+      },
+    })
+    .query(async ({ ctx }) => {
     const row = await ctx.db.event.findUnique({
       where: { id: ctx.event.id },
       select: { autoOverprintCuts: true },
@@ -1883,7 +1953,15 @@ export const courseRouter = router({
 
   // The event's overprint sizes (K13, docs/course-layout.md §10): multipliers of the IOF dimensions, `{}` =
   // follow IOF. Kiosk-readable, as the cuts toggle: every MapPanel's course layer draws them.
-  getOverprint: kioskOrCoursesViewProcedure.query(async ({ ctx }) => {
+  getOverprint: kioskOrCoursesViewProcedure
+    .meta({
+      mcp: {
+        summary: "The event's overprint sizes, as multiples of the IOF's",
+        description: "An empty answer means the IOF's own sizes.",
+        risk: "read",
+      },
+    })
+    .query(async ({ ctx }) => {
     const row = await ctx.db.event.findUnique({ where: { id: ctx.event.id }, select: { overprint: true } });
     return { overprint: readEventOverprint(row?.overprint, ctx.event.id) };
   }),
@@ -1900,7 +1978,9 @@ export const courseRouter = router({
 
   // The event's export quality (M2b, docs/course-print.md §6.3 "Export quality"; the user's answer 8): every
   // export point prints at it. Courses view, as the exports themselves (the kiosk renders no export).
-  getPrintQuality: coursesViewProcedure.query(async ({ ctx }) => {
+  getPrintQuality: coursesViewProcedure
+    .meta({ mcp: { summary: "The quality the event's maps are exported at: draft, high or original", risk: "read" } })
+    .query(async ({ ctx }) => {
     const row = await ctx.db.event.findUnique({ where: { id: ctx.event.id }, select: { printQuality: true } });
     return { quality: parsePrintQuality(row?.printQuality) ?? DEFAULT_PRINT_QUALITY };
   }),

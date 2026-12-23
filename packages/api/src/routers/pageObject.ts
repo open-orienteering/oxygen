@@ -197,7 +197,15 @@ export async function topZ(db: Db, eventId: bigint): Promise<number> {
 
 export const pageObjectRouter = router({
   /** The event's shared page objects in draw order (`z`, then the row id). */
-  list: coursesViewProcedure.query(async ({ ctx }): Promise<SharedPageObject[]> => {
+  list: coursesViewProcedure
+    .meta({
+      mcp: {
+        summary: "Lists the page objects that several printed maps share, such as logos and texts",
+        description: "In draw order. `scope` says which maps they are on.",
+        risk: "read",
+      },
+    })
+    .query(async ({ ctx }): Promise<SharedPageObject[]> => {
     const [objects, ids] = await Promise.all([loadPageObjects(ctx.db, ctx.event.id), loadPageScopeIds(ctx.db, ctx.event.id)]);
     return objects.map((o) => pageObjectToWire(o, ids));
   }),

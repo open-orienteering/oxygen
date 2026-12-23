@@ -66,7 +66,15 @@ function listItem(row: {
 
 export const graphicsRouter = router({
   /** Event graphics first, then the shared club library. */
-  list: coursesViewProcedure.query(async ({ ctx }): Promise<GraphicListItem[]> => {
+  list: coursesViewProcedure
+    .meta({
+      mcp: {
+        summary: "Lists the uploaded images, the event's own first and then the club library",
+        description: "About the files only: name, type and size in pixels. courseObject and courseMap objects refer to one by its id.",
+        risk: "read",
+      },
+    })
+    .query(async ({ ctx }): Promise<GraphicListItem[]> => {
     const rows = await ctx.db.graphic.findMany({
       where: { OR: [{ eventId: ctx.event.id }, { eventId: null }] },
       orderBy: [{ eventId: { sort: "desc", nulls: "last" } }, { name: "asc" }],

@@ -237,7 +237,14 @@ export const permissionRouter = router({
    * this user can see them, and whether they may grant themselves Course
    * setter (they hold `event.manage`).
    */
-  courseRelease: viewProcedure.query(async ({ ctx }) => {
+  courseRelease: viewProcedure
+    .meta({
+      mcp: {
+        summary: "Whether the event's courses are released, when they will be, and whether you may see them",
+        risk: "read",
+      },
+    })
+    .query(async ({ ctx }) => {
     const ref = await loadEventReleaseRef(ctx.event, ctx.db);
     const caps = await capabilitiesForContext(ctx);
     return {
@@ -266,7 +273,9 @@ export const permissionRouter = router({
     return { ok: true as const };
   }),
 
-  myCapabilities: eventProcedure.query(async ({ ctx }): Promise<Capability[]> => {
+  myCapabilities: eventProcedure
+    .meta({ mcp: { summary: "What you may do in the event, as a list of capabilities", risk: "read" } })
+    .query(async ({ ctx }): Promise<Capability[]> => {
     const caps = await capabilitiesForContext(ctx);
     return [...caps];
   }),

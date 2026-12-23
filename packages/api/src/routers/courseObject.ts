@@ -54,7 +54,15 @@ async function assertObjectVersion(db: Db, eventId: bigint, o: StoredCourseObjec
 
 export const courseObjectRouter = router({
   /** The event's objects in draw order (`z`, then `seq`). */
-  list: kioskOrCoursesViewProcedure.query(async ({ ctx }): Promise<course.CourseObject[]> => {
+  list: kioskOrCoursesViewProcedure
+    .meta({
+      mcp: {
+        summary: "Lists the objects on the event's maps: lines, areas, symbols, texts, images and filters",
+        description: "In draw order. `scope` says which courses or maps an object is on; `version` is its token for a later edit.",
+        risk: "read",
+      },
+    })
+    .query(async ({ ctx }): Promise<course.CourseObject[]> => {
     const [objects, w] = await Promise.all([loadCourseObjects(ctx.db, ctx.event.id), loadWireContext(ctx.db, ctx.event.id)]);
     return objects.map((o) => toWire(o, w));
   }),

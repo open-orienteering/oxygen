@@ -328,7 +328,15 @@ function notFound(): never {
 export const courseMapRouter = router({
   // The sheets and the shared page objects in one snapshot (`inOneSnapshot`): a share or an unshare committing
   // meanwhile is not read half done.
-  list: coursesViewProcedure.query(({ ctx: request }) => inOneSnapshot(request.db, async (db): Promise<CourseMapListItem[]> => {
+  list: coursesViewProcedure
+    .meta({
+      mcp: {
+        summary: "Lists the printed maps (sheets) with their course, paper, scale and layout",
+        description: "`seq` is the map's number, which other operations take. A course can have several, one per side or part.",
+        risk: "read",
+      },
+    })
+    .query(({ ctx: request }) => inOneSnapshot(request.db, async (db): Promise<CourseMapListItem[]> => {
     const ctx = { db, event: request.event };
     // One after another: a transaction has one connection.
     const rows = await ctx.db.courseMap.findMany({
@@ -517,7 +525,17 @@ export const courseMapRouter = router({
    * as something else. The answer's shape is unchanged.
    */
   resolveSheet: coursesViewProcedure
-    .input(z.strictObject({ seq: z.number().int().positive(), variantKey: z.string().min(1).max(64).optional() }))
+    .meta({
+      mcp: {
+        summary: "One printed map as it prints: the layout with sizes, texts and shared objects filled in",
+        description: "Positions and sizes on the page are millimetres.",
+        risk: "read",
+      },
+    })
+    .input(z.strictObject({
+      seq: z.number().int().positive().describe("The map's number"),
+      variantKey: z.string().min(1).max(64).describe("Show this variant of the course (course.variantList)").optional(),
+    }))
     // One snapshot for the sheet, its siblings and the shared page objects, as `list`. A knockout image's outline
     // is traced and stored before it opens (a write, and maybe a wait for the print worker); the snapshot takes
     // the stored outlines only.
@@ -612,7 +630,14 @@ export const courseMapRouter = router({
     }),
 
   get: coursesViewProcedure
-    .input(z.object({ seq: z.number().int().positive() }))
+    .meta({
+      mcp: {
+        summary: "One printed map as it is stored: paper, scale, map frame and objects",
+        description: "What it inherits from the event is not filled in; courseMap.resolveSheet does that.",
+        risk: "read",
+      },
+    })
+    .input(z.object({ seq: z.number().int().positive().describe("The map's number") }))
     .query(async ({ ctx, input }) => {
       const row = await ctx.db.courseMap.findUnique({
         where: { eventId_seq: { eventId: ctx.event.id, seq: input.seq } },

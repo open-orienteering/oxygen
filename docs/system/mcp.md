@@ -1,6 +1,6 @@
 # MCP: Claude as a client of Oxygen
 
-Oxygen has a server for the Model Context Protocol (MCP) inside the API process. An MCP client such as Claude reads and edits an event through it with the same permission checks the web app passes through. There is no hand-written tool per feature: the server reads the tRPC router, so a procedure that exists and is described is reachable.
+Oxygen has a server for the Model Context Protocol (MCP) inside the API process. An MCP client such as Claude reads an event through it (edits: see Pending) with the same permission checks the web app passes through. There is no hand-written tool per feature: the server reads the tRPC router, so a procedure that exists and is described is reachable.
 
 This page is normative. What is planned but not built is in [Pending](#pending); the plan with its alternatives and measurements is [docs/research/mcp/plan.md](../research/mcp/plan.md), the rows are in [slice-q.md](../research/vector-map-pipeline/slices/slice-q.md) and the user's decisions in the [decision log](../research/vector-map-pipeline/decisions/slice-q.md).
 
@@ -69,6 +69,9 @@ A query is `read`, `external` or `admin`.
 | `course.downloadMap`, `clubMap.download`, `mapPatch.get`, `applyChange`, `attachUnresolved`, `setEnabled` | Answer with vector map data, which never leaves through MCP |
 | `testLab.*` | Fills a test event with synthetic data |
 | `club.create`, `club.update` | Dead stubs that always refuse |
+| `event.current`, `changeWatermarks`, `counterState`, `dbStatus` | The web client's own state and change polls |
+| `course.getById`, `control.getById` | Overlap `course.detail`, `control.list` and `control.detail` |
+| `control.serverTime` | Station programming; every call asks an NTP server |
 
 `router-auth-sweep.test.ts` holds two lines of this: every procedure an anonymous caller may reach, and every one that asks for the node secret, is hidden. Procedures that also answer a kiosk key (`course.list`, `event.dashboard`) are not hidden: a kiosk is one more caller of them, and an MCP call never carries its key.
 
@@ -86,6 +89,84 @@ A query is `read`, `external` or `admin`.
 
 The hash covers what a caller may send and what it is told: types, fields, bounds, enums, record keys and descriptions. It leaves out `pattern`, `format`, `default`, the safe-integer bounds and other annotations, where a zod patch release may change its output although no input changed; one fixed schema in `mcp-schema.test.ts` catches such a release before 300 lines of the snapshot move.
 
+## 2. The endpoint
+
+`/api/mcp` speaks MCP over HTTP: the protocol of 2026-07-28 and the stateless form of 2025's, chosen per request by the SDK (`@modelcontextprotocol/server`). There are no sessions; every request gets a server of its own, and `GET` answers `405`. `packages/api/src/mcp/transport.ts` is the only file that knows the SDK's HTTP side; it hands Fastify's parsed body over, so the endpoint lives on the API's own server behind the same reverse proxy path as every `/api` route.
+
+It is on where the web app itself asks nobody to sign in:
+
+| | |
+|---|---|
+| `AUTH_MODE` `off` or `dev` | On, without a sign-in |
+| `AUTH_MODE=proxy` | Off until its own sign-in is built (Q6b), whatever the flags say |
+| `NODE_ROLE=venue` | Off (Q11), whatever the flags say |
+| `MCP_ENABLED` `0`, `off`, `false` or `no` | Off |
+
+Off is a `404` with `{ "error": "MCP is off", "reason": … }`, not a `401`, which would send a client off to look for a sign-in. The API logs which of the two it is when it starts.
+
+A body is at most 1 MiB (`413`); files never travel in a call. A request with an `Origin` header comes from a web page and gets `403` unless its hostname is in `MCP_ALLOWED_ORIGINS` (comma-separated, empty by default), so a page open in the browser cannot use an Oxygen on the same machine, by DNS rebinding either. An MCP client sends no `Origin`.
+
+## 3. The context
+
+A call runs through `createCallerFactory(appRouter)`, so every tRPC middleware applies: roles, the course embargo, lease and archive guards, input validation. The answer is what the web app would get over the wire (`JSON.stringify` with the BigInt rule).
+
+`buildMcpContext(principal, event)` makes the context from two things: who the connection is, and the event the call names. **No request header reaches it.** An identity header, kiosk key, node secret or capability list sent along changes nothing. With `AUTH_MODE=off` the user is null and nothing is gated, as in the app; with `dev` it is the dev user, resolved as for a web request.
+
+**A guard at the HTTP level needs a twin here.** The router's caller does not pass Fastify's hooks, so a check added in `index.ts` or to a route does not cover MCP. Put a new guard in a tRPC middleware; if it must be a hook, add the same check to `dispatch.ts` and test both.
+
+### 3.1 Personal data
+
+An operation marked `personal` is refused with `PERSONAL_DATA` unless the connection may read about people. On a signed-in connection that will be a box its owner ticks (Q6b). Without a sign-in it is `MCP_LOCAL_PEOPLE=1`, unset by default. `refusalFor` in `dispatch.ts` is the one gate, and the place where scopes go.
+
+The class holds for whole operations. One that is not marked must not name a person in any field of its answer; `oxygen_events` leaves out each event's owner for that reason.
+
+### 3.2 Map data
+
+No operation answers with vector map data. `course.mapMetadata` gives scale, bounds, calibration and the document's hash; the downloads behind the hash are REST routes, which MCP does not call.
+
+## 4. The tools
+
+The list is fixed: it does not grow with the router, so a client's prompt stays small and cached. Now there are four, all annotated `readOnlyHint`:
+
+| Tool | Input | Answer |
+|---|---|---|
+| `oxygen_events` | `event?` | The instance, what the connection may do, the events. With `event`, also the caller's capabilities in it and whether its courses are released |
+| `oxygen_find` | `query?`, `area?`, `limit` (20) | Operations that match, one line each with risk and data class; the areas when neither is given or nothing matched |
+| `oxygen_describe` | `ops` or `area` | Per operation what it does and the JSON Schema of its input |
+| `oxygen_read` | `event?`, `calls` (1 to 20) | One answer per call, in order |
+
+The server's `instructions` say in under 4,096 characters how to work and what the domain's words and units mean. A tool's name, input and order are part of the interface: changing one is a change to this section.
+
+### 4.1 `oxygen_read`
+
+A call is `{ op, input?, event?, fields?, limit?, offset? }`. It runs queries of risk `read` only. A call that fails has `error` in its place and the rest still run; the tool result is an error only when every call failed. `fields` are dot paths, and a list on the way is mapped through (`"controls.code"`). `limit` and `offset` page an answer that is a list, which then also carries `total`.
+
+### 4.2 `oxygen_find`
+
+Every word of the query is looked for in the operation's name (5 points), its summary (3) and its description (1), at the start of a word and without its plural ending. Best first, then by name.
+
+### 4.3 What is described
+
+The reads of `event`, `course`, `control`, `courseMap`, `courseObject`, `pageObject` and `graphics`, with `permission.myCapabilities` and `permission.courseRelease`. The snapshot (section 1.7) is the full list.
+
+### 4.4 Errors
+
+An error is `{ code, message, issues?, data? }`. Oxygen's own refusals keep tRPC's code and message; input that does not fit has `issues` with path and message; a stale `baseVersion` has the server's row in `data`. Beside tRPC's codes there are `UNKNOWN_EVENT`, `UNKNOWN_OPERATION`, `NOT_OFFERED` (hidden, with the reason, or not described yet), `NOT_A_READ` and `PERSONAL_DATA`. An unexpected error is "Internal error": SQL, paths and stack traces stay in the server's log.
+
+### 4.5 Long answers
+
+A tool result holds at most about 60,000 characters. When several calls share it, the short answers get what they need and the long ones an equal share of the rest. A list that is too long is cut after a whole item, with `truncated`, `returned` and `total`; anything else is replaced by its outline (names, types, lengths), so that the caller can ask for `fields`.
+
+## 5. Settings
+
+| Variable | Default | |
+|---|---|---|
+| `MCP_ENABLED` | on | `0` turns the endpoint off |
+| `MCP_LOCAL_PEOPLE` | off | `1` lets a connection without a sign-in read about people |
+| `MCP_ALLOWED_ORIGINS` | empty | Hostnames of web pages that may call the endpoint |
+
+How to connect a client is in the [guide](../guide/mcp.md).
+
 ## Tests
 
 | What | Where |
@@ -94,12 +175,15 @@ The hash covers what a caller may send and what it is told: types, fields, bound
 | The registry on a small router: alias, optional root, every kind of problem | `mcp-registry.test.ts` |
 | The rule on Oxygen's own router: undeclared, the list from before it, snapshot | `mcp-surface.test.ts` |
 | Peer and self-deciding procedures are hidden, admin operations say `admin` | `router-auth-sweep.test.ts` |
+| When it is on; search; errors; paging and trimming | `mcp-config.test.ts`, `mcp-find.test.ts`, `mcp-errors.test.ts`, `mcp-trim.test.ts` |
+| The endpoint with the SDK's own client in both protocol forms; body limit, `Origin`, off | `mcp-http.test.ts` |
+| Reads against a database: same answers as the router, forged headers, embargo, refusals | `integration/mcp-read.test.ts` |
+| Off behind a login proxy, on the built stack | `e2e/mcp.spec.ts` |
 
 ## Pending
 
 | Part | Row |
 |---|---|
-| The endpoint `/api/mcp`, the context and the four read tools | Q2 |
 | `oxygen_render` | Q3 |
 | Writes: `oxygen_write`, `oxygen_danger`, batches, the call log, race-day confirmation | Q4 |
 | Open tabs follow outside edits to objects, sheets, page objects and graphics | Q5 |
