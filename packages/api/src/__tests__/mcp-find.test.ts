@@ -25,6 +25,12 @@ describe("findOperations on Oxygen's own operations", () => {
     expect(names(query)).toContain(op);
   });
 
+  it("puts what reads before what changes, where both match alike", () => {
+    const op = (path: string, risk: string) => [path, { path, area: "map", meta: { summary: "The map", risk } }] as const;
+    const small = { operations: new Map([op("map.add", "destructive"), op("map.change", "write"), op("map.show", "read")]) } as unknown as Registry;
+    expect(findOperations(small, "map", undefined, 5).operations.map((found) => found.op)).toEqual(["map.show", "map.add", "map.change"]);
+  });
+
   it("lists an area whole, by name", () => {
     expect(names(undefined, "courseMap", 100)).toEqual([...registry.operations.keys()].filter((op) => op.startsWith("courseMap.")).sort());
     expect(names(undefined, "nope")).toEqual([]);

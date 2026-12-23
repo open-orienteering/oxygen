@@ -140,6 +140,7 @@ Errors carry their code as the message prefix, as `PATCH_*` do:
 | `TRACK_LIMIT` | `PRECONDITION_FAILED` | the event would hold more than 200 tracks |
 | `TRACK_ID_TAKEN` | `CONFLICT` | an `import` id belongs to another event, or a `split` part id is already used by any row |
 | `TRACK_NOT_FOUND` | `NOT_FOUND` | no such track in the event |
+| `TRACK_CHANGED` | `CONFLICT` | `update` or `split` came with a `baseVersion` the track no longer has |
 | `TRACK_TRIM_INVALID` | `BAD_REQUEST` | a trim outside §3.5's rule |
 | `TRACK_SPLIT_INVALID` | `BAD_REQUEST` | a split index without two visible points each side, or part `ids` equal to each other or to the original |
 

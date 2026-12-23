@@ -438,8 +438,9 @@ export const eventRouter = router({
       mcp: {
         summary: "Sets the event's date, time zone and zero time",
         description:
-          "Start with event.getTimeSettings and send what is to stay as it is. Moving the zero time leaves every start at the same time of day. It is refused once there are finishes, punches or read-out cards. The courses are open to everyone from the day after the date, so an earlier date can need the right to see them.",
-        risk: "write",
+          "Start with event.getTimeSettings and send what is to stay as it is. Moving the zero time leaves every start at the same time of day. It is refused once there are finishes, punches or read-out cards. Confirmed, because the courses are open to everyone from the day after the date: an earlier date can show them before the race, and takes the right to see them.",
+        risk: "destructive",
+        preview: { op: "event.getTimeSettings" },
       },
     })
     .input(
@@ -598,7 +599,7 @@ export const eventRouter = router({
     .meta({
       mcp: {
         summary: "Marks the event as a test event, which synthetic data may be put in, or takes the mark off",
-        description: "Only an empty event that is not linked to Eventor can be marked. The courses of a test event are open at once.",
+        description: "Only an empty event that is not linked to Eventor can be marked. The courses of a test event are open to instance admins at once.",
         risk: "write",
       },
     })

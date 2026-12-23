@@ -968,7 +968,7 @@
     },
     "event.setTimeSettings": {
       "type": "mutation",
-      "risk": "write",
+      "risk": "destructive",
       "summary": "Sets the event's date, time zone and zero time",
       "input": "54dce70d1b4e39ee"
     },
@@ -1048,13 +1048,13 @@
       "type": "mutation",
       "risk": "external",
       "summary": "Publishes the event's results in Eventor, over those that are there",
-      "input": "fca8dc6fb2cc2142"
+      "input": "46fc1d262c194e09"
     },
     "eventor.pushStartList": {
       "type": "mutation",
       "risk": "external",
       "summary": "Publishes the event's start list in Eventor, over the one that is there",
-      "input": "fca8dc6fb2cc2142"
+      "input": "46fc1d262c194e09"
     },
     "eventor.runnerDbDump": {
       "hidden": "Hands out the whole register of runners; eventor.searchRunnerDb looks one up."
@@ -1098,7 +1098,7 @@
       "type": "mutation",
       "risk": "external",
       "summary": "Fetches Eventor's list of clubs, with their addresses, into the instance",
-      "input": "6a296c0436073d17"
+      "input": "d93fd64b07669099"
     },
     "eventor.syncRunnerDb": {
       "type": "mutation",
@@ -1471,12 +1471,14 @@
     "onlineInput.enable": {
       "type": "mutation",
       "risk": "external",
+      "data": "personal",
       "summary": "Switches the fetching of radio punches on",
       "input": null
     },
     "onlineInput.getConfig": {
       "type": "query",
       "risk": "read",
+      "data": "personal",
       "summary": "Where punches from radio controls are fetched, and which codes mean start, finish or check",
       "input": null
     },
@@ -1489,6 +1491,7 @@
     "onlineInput.pollNow": {
       "type": "mutation",
       "risk": "external",
+      "data": "personal",
       "summary": "Fetches radio punches once, now",
       "input": null
     },
@@ -1501,6 +1504,7 @@
     "onlineInput.saveConfig": {
       "type": "mutation",
       "risk": "external",
+      "data": "personal",
       "summary": "Changes the address that radio punches are fetched from, the unit and how often",
       "input": "7a24c3f6ef364ec1"
     },

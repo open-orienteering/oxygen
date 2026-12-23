@@ -58,7 +58,7 @@ On the event's date every edit is asked about first, also the small ones. A resu
 
 "Import our autumn event from Eventor." "Bring the entries up to date, and tell me who has withdrawn before you change anything." "Send the start list." "Switch live results on, not listed publicly." "Is the radio at 45 sending?"
 
-Whatever reaches outside Oxygen is asked about first, every time. A sync shows whom it would withdraw, and withdraws nobody else; an upload says how many runners it holds. The keys to Eventor and other services are typed in under Settings: do not paste them to Claude, there is nowhere it could put them.
+Whatever sends or fetches something for good is shown to you first, and done after your yes. Looking something up in Eventor, or asking what a sync would do, is done at once when you let Claude use the tool. A sync shows whom it would withdraw, and withdraws nobody else; an upload says how many runners it holds and whether it goes to the real Eventor. The keys to Eventor and other services are typed in under Settings: do not paste them to Claude, there is nowhere it could put them.
 
 ## Maps
 
@@ -70,7 +70,7 @@ Another map under the courses is asked about first, as is every change in the cl
 
 "Make an event for the spring training on 12 April, first start 18:00." "Give Anna the course setter's role in it." "Who can see the courses before the race?" "Delete the test events from last week."
 
-Giving and taking a role asks first, and so does everything about Oxygen's users. Deleting an event shows what it holds. Oxygen does not send a mail to someone you let in: tell them yourself.
+Giving and taking a role asks first, and so does everything about Oxygen's users. So does changing the event's date, because the courses open to everyone the day after it. Deleting an event shows what it holds. Oxygen does not send a mail to someone you let in: tell them yourself.
 
 ## Settings
 

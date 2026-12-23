@@ -112,8 +112,9 @@ export const onlineInputRouter = router({
     .meta({
       mcp: {
         summary: "Where punches from radio controls are fetched, and which codes mean start, finish or check",
-        description: "mapping has raw code to 1 start, 2 finish, 3 check. lastId is the last punch that was taken in. Only the ROC protocol is built; sicenter is fetched as ROC.",
+        description: "mapping has raw code to 1 start, 2 finish, 3 check. lastId is the last punch that was taken in. Only the ROC protocol is built; sicenter is fetched as ROC. Personal, because the unit's id opens its punches, with their card numbers, to anyone.",
         risk: "read",
+        data: "personal",
       },
     }).query(async ({ ctx }) => loadConfig(ctx.event.id)),
 
@@ -162,6 +163,7 @@ export const onlineInputRouter = router({
         summary: "Changes the address that radio punches are fetched from, the unit and how often",
         description: "Fields left out keep their value. While fetching is on the server uses the new address at once, and what the address answers is stored as punches.",
         risk: "external",
+        data: "personal",
         preview: { op: "onlineInput.getConfig", fields: ["unitId", "endpointUrl", "intervalSeconds", "mapping"] },
       },
     })
@@ -209,6 +211,7 @@ export const onlineInputRouter = router({
         summary: "Switches the fetching of radio punches on",
         description: "The server asks the address in the settings for new punches at the chosen interval, until it is switched off.",
         risk: "external",
+        data: "personal",
         preview: { op: "onlineInput.getConfig", fields: ["unitId", "endpointUrl", "intervalSeconds", "mapping"] },
       },
     }).mutation(async ({ ctx }) => {
@@ -243,6 +246,7 @@ export const onlineInputRouter = router({
         summary: "Fetches radio punches once, now",
         description: "Works with the fetching switched off too, and then leaves it off. ok says that the address was asked, not that it answered: onlineInput.getStatus has the error.",
         risk: "external",
+        data: "personal",
         preview: { op: "onlineInput.getConfig", fields: ["unitId", "endpointUrl", "intervalSeconds", "mapping"] },
       },
     }).mutation(async ({ ctx }) => {

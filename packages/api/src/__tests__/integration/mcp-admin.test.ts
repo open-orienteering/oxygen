@@ -79,7 +79,12 @@ describe("an event over MCP, from the first call to the last", () => {
     await write(undefined, "event.create", { name: `Other ${suffix}`, date: "2099-05-01", nameId: OTHER });
 
     const now = await read(NAME_ID, "event.getTimeSettings");
-    await write(NAME_ID, "event.setTimeSettings", { zeroTime: now.zeroTime, timeZone: "Europe/Helsinki", date: "2099-05-08" });
+    // An earlier date opens the courses, so no change of it goes through unasked.
+    const { value } = await callTool(client, "oxygen_write", { event: NAME_ID, calls: [{ op: "event.setTimeSettings", input: { zeroTime: now.zeroTime, timeZone: "Europe/Helsinki", date: "2020-01-01" } }] });
+    expect(value).toMatchObject({ applied: 0, failed: 1 });
+    expect(await read(NAME_ID, "event.getTimeSettings")).toMatchObject({ date: "2099-05-01" });
+    const moved = await confirmed(NAME_ID, "event.setTimeSettings", { zeroTime: now.zeroTime, timeZone: "Europe/Helsinki", date: "2099-05-08" });
+    expect(moved.affected).toMatchObject({ date: "2099-05-01" });
     expect(await read(NAME_ID, "event.getTimeSettings")).toMatchObject({ zeroTime: now.zeroTime, timeZone: "Europe/Helsinki", date: "2099-05-08" });
 
     await write(NAME_ID, "event.updateType", { kind: "training" });
@@ -132,13 +137,12 @@ describe("an event over MCP, from the first call to the last", () => {
     const { id: eventId } = await db.event.findUniqueOrThrow({ where: { nameId: NAME_ID } });
     await db.eventLease.create({ data: { eventId, holderNodeId: `box-${suffix}` } });
     const input = { zeroTime: 324_000, timeZone: "Europe/Stockholm" };
-    const { value } = await callTool(client, "oxygen_write", { event: NAME_ID, calls: [{ op: "event.setTimeSettings", input }] });
-    expect(value).toHaveProperty("error");
+    expect(await danger(NAME_ID, "event.setTimeSettings", input)).not.toHaveProperty("confirm");
 
     const { affected, result } = await confirmed(NAME_ID, "lease.forceTakeover", { confirm: true });
     expect(JSON.stringify(affected)).toContain(`box-${suffix}`);
     expect(result).toMatchObject({ takenFrom: `box-${suffix}` });
-    await write(NAME_ID, "event.setTimeSettings", input);
+    await confirmed(NAME_ID, "event.setTimeSettings", input);
   });
 
   it("deletes the event its input names, shows what it holds, and erases it", async () => {

@@ -9,6 +9,7 @@ describe("sniffFile", () => {
   it.each([
     ["png", PNG],
     ["ocd", new Uint8Array([0xad, 0x0c, 0, 0])],
+    ["omap", bytes('<?xml version="1.0"?>\n<map xmlns="http://openorienteering.org/apps/mapper/xml/v2" version="9">')],
     ["svg", bytes('<svg xmlns="http://www.w3.org/2000/svg"/>')],
     ["svg", bytes('\uFEFF<?xml version="1.0"?>\n<!-- a <CourseData> --><!DOCTYPE svg [ <!ENTITY a "b>"> ]>\n<svg:svg xmlns:svg="x">')],
     ["svg", bytes('<!DOCTYPE svg PUBLIC "-//W3C//DTD SVG 1.1//EN" "x.dtd"><svg>')],
@@ -59,6 +60,12 @@ describe("a file in an input", () => {
     expect(withFiles(input, uses, ({ id }) => `content of ${id}`)).toEqual({ name: "x", data: "content of a" });
     expect(typeof (withFiles(input, uses) as { data: unknown }).data).toBe("string");
     expect(input.data).toEqual({ $file: "a" });
+  });
+
+  it("a map file's stand-in has the form of a hash", () => {
+    const map = { fileHash: { takes: ["ocd", "omap"], as: "mapSource" } } as const;
+    const input = { fileHash: { $file: "a" } };
+    expect(withFiles(input, filesIn(input, map))).toEqual({ fileHash: expect.stringMatching(/^[0-9a-f]{64}$/) });
   });
 });
 

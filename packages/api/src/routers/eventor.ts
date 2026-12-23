@@ -925,9 +925,17 @@ export async function withPushGuard<T>(key: string, fn: () => Promise<T>): Promi
 
 /** Shared by the two uploads. */
 const includeCourse = z.boolean().default(true).describe("Send each class's course length and climb along");
-const dryRun = z.boolean().describe("Only say how many runners would be sent").optional();
+const dryRun = z.boolean().describe("Only say how many runners would be sent, and to which event of which Eventor").optional();
 
-const envField = z.enum(["prod", "test"]).default("prod").describe("Which Eventor: the real one, or its test instance");
+/** What an upload to Eventor sent, or with `dryRun` would send, and where. */
+export interface Pushed {
+  runnerCount: number;
+  env: EventorEnvironment;
+  eventorEventId: number;
+}
+
+const eventorInstance = z.enum(["prod", "test"]).describe("Which Eventor: the real one, or its test instance");
+const envField = eventorInstance.default("prod");
 
 export const eventorRouter = router({
   // ───────────── Key management ─────────────
@@ -1551,7 +1559,7 @@ export const eventorRouter = router({
         risk: "external",
       },
     })
-    .input(z.object({ env: envField }).describe("Leave it out for the Eventor that the event works against").optional())
+    .input(z.object({ env: eventorInstance.optional() }).optional())
     .mutation(async ({ ctx, input }) => {
       const event = await ctx.db.event.findUnique({
         where: { id: ctx.event.id },
@@ -1759,7 +1767,7 @@ export const eventorRouter = router({
    *   5. Map the result rows into `ResultForUpload[]` and POST the
    *      zipped IOF v3 ResultList XML.
    *
-   * Returns `{ runnerCount }` for the UI status line.
+   * Returns how many runners went, and to which event of which Eventor.
    */
   pushResults: manageProcedure
     .meta({
@@ -1771,7 +1779,7 @@ export const eventorRouter = router({
       },
     })
     .input(z.object({ dryRun, includeCourse }).optional())
-    .mutation(async ({ ctx, input }): Promise<{ runnerCount: number }> => {
+    .mutation(async ({ ctx, input }): Promise<Pushed> => {
       const event = await ctx.db.event.findUnique({
         where: { id: ctx.event.id },
         select: {
@@ -2041,9 +2049,8 @@ export const eventorRouter = router({
         };
       });
 
-      if (input?.dryRun) {
-        return { runnerCount: uploadData.length };
-      }
+      const pushed: Pushed = { runnerCount: uploadData.length, env, eventorEventId: Number(event.eventorEventId) };
+      if (input?.dryRun) return pushed;
 
       const eventorEventId = event.eventorEventId.toString();
       await withPushGuard(`${ctx.event.id}:results`, async () => {
@@ -2059,7 +2066,7 @@ export const eventorRouter = router({
         );
       });
 
-      return { runnerCount: uploadData.length };
+      return pushed;
     }),
 
   /**
@@ -2077,7 +2084,7 @@ export const eventorRouter = router({
       },
     })
     .input(z.object({ dryRun, includeCourse }).optional())
-    .mutation(async ({ ctx, input }): Promise<{ runnerCount: number }> => {
+    .mutation(async ({ ctx, input }): Promise<Pushed> => {
       const event = await ctx.db.event.findUnique({
         where: { id: ctx.event.id },
         select: {
@@ -2135,9 +2142,8 @@ export const eventorRouter = router({
         };
       });
 
-      if (input?.dryRun) {
-        return { runnerCount: uploadData.length };
-      }
+      const pushed: Pushed = { runnerCount: uploadData.length, env, eventorEventId: Number(event.eventorEventId) };
+      if (input?.dryRun) return pushed;
 
       const eventorEventId = event.eventorEventId.toString();
       await withPushGuard(`${ctx.event.id}:startlist`, async () => {
@@ -2151,7 +2157,7 @@ export const eventorRouter = router({
         );
       });
 
-      return { runnerCount: uploadData.length };
+      return pushed;
     }),
 
   /**

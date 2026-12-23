@@ -1,5 +1,6 @@
 /** Files on their way into an MCP call, and addresses out of it (docs/system/mcp.md §4.7, §6.7). */
 import { randomBytes } from "node:crypto";
+import { Readable } from "node:stream";
 import type { Client } from "@modelcontextprotocol/client";
 import Fastify, { type FastifyInstance } from "fastify";
 import { afterAll, afterEach, beforeAll, beforeEach, describe, expect, it, vi } from "vitest";
@@ -30,7 +31,7 @@ let client: Client;
 const tool = async (name: string, args: Record<string, unknown>, event = ctx.event.nameId) => (await callTool(client, name, { event, ...args })).value;
 const write = (calls: unknown[], event?: string) => tool("oxygen_write", { calls }, event);
 const open = async (purpose: string, names = ["a file"], event?: string) => (await tool("oxygen_file", { upload: { purpose, names } }, event)).uploads as { file: string; put: string }[];
-const put = (address: string, payload: string | Buffer, headers: Record<string, string> = {}) =>
+const put = (address: string, payload: string | Buffer | Readable, headers: Record<string, string> = {}) =>
   server.inject({ method: "PUT", url: new URL(address).pathname, payload, headers: { "user-agent": "curl/8.5.0", ...headers } });
 const send = async (purpose: string, content: string | Buffer, event?: string) => {
   const [slot] = await open(purpose, ["a file"], event);
@@ -108,6 +109,9 @@ describe("a file sent in", () => {
     expect((await put(large.put, Buffer.alloc(16 * 1024 * 1024 + 1))).statusCode).toBe(413);
     const cut = await put(large.put, Buffer.alloc(31 * 1024 * 1024));
     expect([cut.statusCode, cut.json()]).toEqual([413, { error: "A file here is at most 16 MB." }]);
+    // Without a length in front, it ends where the place's limit does.
+    const unsaid = Readable.from(Array.from({ length: 20 }, () => Buffer.alloc(1024 * 1024)));
+    expect((await put(large.put, unsaid, { "transfer-encoding": "chunked" })).statusCode).toBe(413);
     await ctx.db.mcpUpload.update({ where: { id: late.file }, data: { expiresAt: new Date(Date.now() - 1) } });
     expect((await put(late.put, svg("#111"))).statusCode).toBe(404);
 

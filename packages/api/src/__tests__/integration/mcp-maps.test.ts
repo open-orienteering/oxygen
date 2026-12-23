@@ -98,6 +98,22 @@ describe("a map file", () => {
     expect(next.calls[0].affected).toMatchObject({ fileName: "forest.ocd" });
   }, 60_000);
 
+  it("comes as a file, never as a hash that stands in an answer", async () => {
+    const { finalisedHash: fileHash } = await ctx.db.mapUpload.findFirstOrThrow({ where: { eventId: ctx.eventId, finalisedHash: { not: null } } });
+    for (const [op, input] of [["course.applyUploadedMap", { fileHash }], ["clubMap.addFromSource", { fileHash, name: "Taken" }]] as const) {
+      const value = await danger(op, input);
+      expect(value, op).not.toHaveProperty("confirm");
+      expect(JSON.stringify(value), op).toContain("BAD_FILE");
+    }
+  });
+
+  it("goes to its place once, when it is sent there twice at the same moment", async () => {
+    const { uploads: [slot] } = await tool("oxygen_file", { upload: { purpose: "map", names: ["twice.ocd"] } });
+    const statuses = (await Promise.all([put(slot.put, OCD), put(slot.put, OCD)])).map((res) => res.statusCode).sort();
+    expect(statuses).toEqual([201, 409]);
+    expect(await ctx.db.mapUpload.count({ where: { eventId: ctx.eventId, fileName: "twice.ocd" } })).toBe(1);
+  });
+
   it("is an OCAD or Mapper file, and no other field takes it", async () => {
     const { uploads: [slot], takes } = await tool("oxygen_file", { upload: { purpose: "map", names: ["a.svg"] } });
     expect(takes).toEqual(["ocd", "omap"]);
@@ -176,7 +192,9 @@ describe("what lies on the map", () => {
     const cut = await write("mapTrack.update", { id: track.id, baseVersion: track.version, trim: { start: 1, end: 4 } });
     expect(cut.trim).toEqual({ start: 1, end: 4 });
     const stale = await tool("oxygen_write", { calls: [{ op: "mapTrack.split", input: { id: track.id, baseVersion: track.version, index: 2 } }] });
-    expect(stale.results[0].error.code).toBe("CONFLICT");
+    expect(stale.results[0].error).toMatchObject({ code: "CONFLICT", message: expect.stringContaining("TRACK_CHANGED") });
+    const renamed = await tool("oxygen_write", { calls: [{ op: "mapTrack.update", input: { id: track.id, baseVersion: track.version, name: "Late" } }] });
+    expect(renamed.results[0].error).toMatchObject({ code: "CONFLICT", message: expect.stringContaining(cut.version) });
     const { tracks } = await write("mapTrack.split", { id: track.id, baseVersion: cut.version, index: 2 });
     const { result } = await confirmed("mapTrack.remove", { ids: tracks.map((t: { id: string }) => t.id) });
     expect(result).toEqual({ removed: 2 });

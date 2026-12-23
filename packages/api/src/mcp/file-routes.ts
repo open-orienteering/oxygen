@@ -4,7 +4,9 @@
  * ten minutes. There is no way to read a file back.
  */
 import { randomUUID } from "node:crypto";
-import type { FastifyInstance, FastifyReply, FastifyRequest } from "fastify";
+import type { IncomingMessage } from "node:http";
+import type { Readable } from "node:stream";
+import { errorCodes, type FastifyInstance, type FastifyReply, type FastifyRequest } from "fastify";
 import { prisma } from "../db.js";
 import { fillSlot, slotOf, type Slot, type StoredFile } from "./file-store.js";
 import { isToken, MAX_FILE_BYTES, PURPOSES, UPLOAD_PATH } from "./files.js";
@@ -13,6 +15,20 @@ import { fromUserAgent } from "./server.js";
 import { originRefusal } from "./transport.js";
 
 type Put = { Params: { token: string } };
+
+/** The body as bytes; it stops at what the place takes, not at what the largest place would. */
+async function bodyOf(payload: Readable, declared: number, maxBytes: number): Promise<Buffer> {
+  if (declared > maxBytes) throw new errorCodes.FST_ERR_CTP_BODY_TOO_LARGE();
+  const chunks: Buffer[] = [];
+  let size = 0;
+  // Left open on the way out: destroying it would cut the line before the client has its answer.
+  for await (const chunk of payload.iterator({ destroyOnReturn: false }) as AsyncIterable<Buffer>) {
+    size += chunk.byteLength;
+    if (size > maxBytes) throw new errorCodes.FST_ERR_CTP_BODY_TOO_LARGE();
+    chunks.push(chunk);
+  }
+  return Buffer.concat(chunks);
+}
 
 const NO_PLACE = { error: "There is no place for a file here, or its ten minutes are over. Ask oxygen_file for a new one." };
 const TAKEN = { error: "A file was sent here already. Ask oxygen_file for a new address." };
@@ -38,7 +54,8 @@ export function registerFileRoutes(server: FastifyInstance, allowedOrigins: stri
   // A scope of its own: here every body is bytes, whatever the client calls it (`curl -T` calls it nothing).
   void server.register(async (scope) => {
     scope.removeAllContentTypeParsers();
-    scope.addContentTypeParser("*", { parseAs: "buffer" }, (_req, body, done) => done(null, body));
+    const limits = new WeakMap<object, number>();
+    scope.addContentTypeParser("*", (req: FastifyRequest, payload: IncomingMessage) => bodyOf(payload, Number(req.headers["content-length"] ?? 0), limits.get(req.raw) ?? 0));
     scope.put<Put>(`${UPLOAD_PATH}/:token`, {
       bodyLimit: MAX_FILE_BYTES,
       // Before the body is read.
@@ -49,6 +66,7 @@ export function registerFileRoutes(server: FastifyInstance, allowedOrigins: stri
         const slot = isToken(token) ? await slotOf(prisma(), token) : null;
         if (!slot) return reply.code(404).send(NO_PLACE);
         if (slot.uploadedAt) return answer(req, reply, slot, 409, TAKEN, "FILE_USED");
+        limits.set(req.raw, PURPOSES[slot.purpose].maxBytes);
       },
       // The body limit ends a request before the handler has it.
       errorHandler: async (err, req, reply) => {
@@ -60,8 +78,7 @@ export function registerFileRoutes(server: FastifyInstance, allowedOrigins: stri
         const slot = await slotOf(prisma(), req.params.token);
         if (!slot) return reply.code(404).send(NO_PLACE);
         const bytes = Buffer.isBuffer(req.body) ? req.body : Buffer.alloc(0);
-        const { takes, maxBytes } = PURPOSES[slot.purpose];
-        if (bytes.byteLength > maxBytes) return answer(req, reply, slot, 413, tooLarge(slot), "TOO_LARGE");
+        const { takes } = PURPOSES[slot.purpose];
         const stored = await fillSlot(prisma(), slot, bytes);
         if (stored === "wrong") return answer(req, reply, slot, 415, { error: `The file is not what goes here: ${takes.join(" or ")}. The address still works.` }, "BAD_FILE");
         if (stored === "taken") return answer(req, reply, slot, 409, TAKEN, "FILE_USED");

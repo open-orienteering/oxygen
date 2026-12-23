@@ -9,15 +9,16 @@ import type { PrismaClient } from "../db.js";
 import { storeMapSource } from "../map-store/source-possession.js";
 import type { Context } from "../trpc.js";
 import type { ToolError } from "./errors.js";
-import { encoded, filesIn, hashOfToken, mintToken, PURPOSES, sniffFile, withFiles, type FilePurpose, type FileUse } from "./files.js";
+import { encoded, filesIn, hashOfToken, isFile, mintToken, PURPOSES, sniffFile, withFiles, type FilePurpose, type FileUse } from "./files.js";
 import type { FileType } from "./meta.js";
+import { isObject } from "./refs.js";
 import type { Operation } from "./registry.js";
 
 export const SLOT_MS = 10 * 60_000;
 export const FILE_MS = 60 * 60_000;
 /** Slots and files of one event at a time. */
 export const MAX_LIVE = 100;
-/** A course file of 30 MB goes in by one statement. */
+/** A map file of 128 MB goes in by one statement. */
 const STORE_TX = { timeout: 60_000, maxWait: 10_000 } as const;
 
 /** A refusal in place of an answer. */
@@ -81,7 +82,6 @@ export async function fillSlot(db: PrismaClient, slot: Pick<Slot, "id" | "purpos
   if (!type || !(PURPOSES[slot.purpose].takes as readonly FileType[]).includes(type)) return "wrong";
   const sha256 = createHash("sha256").update(bytes).digest("hex");
   const kind = slot.purpose === "map" ? (type === "ocd" ? "ocad" : "omap") : null;
-  if (kind) await storeMapSource(db, { fileHash: sha256, kind, bytes, fileName: slot.name, uploadedBy: slot.userId });
   const filled = await db.$transaction(async (tx) => {
     const { count } = await tx.mcpUpload.updateMany({
       where: { id: slot.id, uploadedAt: null, expiresAt: { gt: now } },
@@ -89,6 +89,7 @@ export async function fillSlot(db: PrismaClient, slot: Pick<Slot, "id" | "purpos
     });
     if (count === 1 && kind) {
       const { byteLength } = bytes;
+      await storeMapSource(tx, { fileHash: sha256, kind, bytes, fileName: slot.name, uploadedBy: slot.userId });
       await tx.mapUpload.create({
         data: { eventId: slot.eventId, fileName: slot.name, kind, declaredBytes: byteLength, chunkBytes: byteLength, uploadedBy: slot.userId, finalisedHash: sha256 },
       });
@@ -102,6 +103,9 @@ const UUID = /^[0-9a-f]{8}(-[0-9a-f]{4}){3}-[0-9a-f]{12}$/i;
 
 /** Why an input's files cannot be used, or null; reads no bytes. */
 export async function fileProblem(db: PrismaClient, ctx: Context, op: Operation, input: unknown, now = new Date()): Promise<ToolError | null> {
+  // A hash alone is no file: it would take a map around the place, the hour and the event it belongs to.
+  const named = Object.entries(op.meta.files ?? {}).find(([field, { as }]) => as === "mapSource" && isObject(input) && input[field] !== undefined && !isFile(input[field]));
+  if (named) return { code: "BAD_FILE", message: `${named[0]} of ${op.path} takes a map file that was sent in, as { "$file": id }. oxygen_file opens a place for one.` };
   for (const use of filesIn(input, op.meta.files)) {
     try {
       await usable(db, ctx, op, use, now);

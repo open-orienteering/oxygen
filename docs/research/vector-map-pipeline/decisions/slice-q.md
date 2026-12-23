@@ -122,3 +122,9 @@ Part of the decision log; the index and the rules for adding rows are in [../REA
 | 2026-12-23 | Q10e: giving and taking a role is confirmed, and `permission.grantSelfCourseSetter` is hidden | Taken for the user's review: the first changes who sees the courses, the second would lift the embargo for the model itself | |
 | 2026-12-23 | Q10e: the settings of on-site registration are confirmed | They hold the number people pay to | The plan had them as ordinary |
 | 2026-12-23 | Q10e: `oxygen_find` puts reads first where two operations match alike | With 263 operations, "maps" found the edits of the library before the map | |
+| 2026-12-23 | Q10e review: `event.setTimeSettings` is confirmed | An earlier date opens the courses to every user, and setting it back does not take that back | It was `write` |
+| 2026-12-23 | Q10e: `lease.forceTakeover` is offered, confirmed | It is what a race office needs when the box has died; what it may lose is in its description | Checking out and in stay on the box |
+| 2026-12-23 | Q10d review: over MCP a map field takes only a file sent in, never a hash | Hashes stand in the answers about imports, and one would have moved a map between events with no upload | |
+| 2026-12-23 | Q10d review: a stale track version is `CONFLICT` without `data` | Tracks have no journal and no numbered id, which the shared conflict shape needs | §4.4 says so |
+| 2026-12-23 | Q10c review: the unit id of a radio service counts as personal | Whoever has it can fetch the punches, card numbers and all | |
+| 2026-12-23 | Q10c review: an upload's dry run names the Eventor and the event it goes to | An event switched from the test Eventor to the real one looked the same | |

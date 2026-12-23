@@ -174,9 +174,9 @@ describe("Eventor", () => {
   });
 
   it("publishes the start list only after the yes, and says before how many it holds", async () => {
-    expect(await atOnce("eventor.pushStartList", { dryRun: true })).toEqual({ runnerCount: 3 });
+    expect(await atOnce("eventor.pushStartList", { dryRun: true })).toEqual({ runnerCount: 3, env, eventorEventId: EVENTOR_EVENT_ID });
     const shown = await danger("eventor.pushStartList");
-    expect(shown.calls[0].affected).toEqual({ runnerCount: 3 });
+    expect(shown.calls[0].affected).toEqual({ runnerCount: 3, env, eventorEventId: EVENTOR_EVENT_ID });
     expect(uploadStartList).not.toHaveBeenCalled();
     await danger("eventor.pushStartList", undefined, shown.confirm);
     expect(uploadStartList).toHaveBeenCalledOnce();
