@@ -166,7 +166,7 @@ A `maps.pdf` a club printer can take: images capped by their resolution on paper
 
 ## Slice Q — MCP built into Oxygen (user 2026-12-21)
 
-Claude can do what the web app can, through an MCP server inside the API process that reads the tRPC router; every procedure written from Q1 on is covered from its first commit. Building the local stack's rows since 2026-12-23; prod access (Q6) waits for the user. Normative text: [docs/system/mcp.md](../../system/mcp.md). Rows, areas and order: [slices/slice-q.md](slices/slice-q.md).
+Claude can do what the web app can, through an MCP server inside the API process that reads the tRPC router; every procedure written from Q1 on is covered from its first commit. Building the local stack's rows since 2026-12-23; prod access (Q6) since 2026-12-30. Normative text: [docs/system/mcp.md](../../system/mcp.md). Rows, areas and order: [slices/slice-q.md](slices/slice-q.md).
 
 | Id | Sub-slice | Status |
 |----|-----------|--------|
@@ -178,12 +178,13 @@ Claude can do what the web app can, through an MCP server inside the API process
 | Q4b | Confirmed edits. `oxygen_danger`, preview and code, race day; deleting a course or a control | in review |
 | Q4c | Sheets and objects. The mutations of courseMap, courseObject, pageObject, graphics and layout | in review |
 | Q5 | Live refresh. Watermarks, invalidation, the editor's outside-change handling for objects, sheets, page objects | in review |
-| Q6a | Server profiles and the exposure test. `buildServer(profile)` out of `main()` | blocked: user (prod access waits for the user's word) |
-| Q6b | Connections and scopes. Tables `mcp_grants`, `mcp_tokens`, `mcp_auth_codes` | blocked: user (prod access waits for the user's word) |
-| Q6c | Authorization server endpoints. Server metadata | blocked: user (prod access waits for the user's word) |
-| Q6d | Approval page and Connected apps. Client document fetch and trust list | blocked: user (prod access waits for the user's word) |
-| Q6e | Security review. The threat list in the spec checked line by line against Q6a to Q6d | blocked: user (prod access waits for the user's word) |
-| Q6f | The MCP-only service. `provision.sh` (service account, access to one secret) | blocked: user (prod access waits for the user's word) |
+| Q6a | Server profiles and the exposure test. `buildServer(profile)` out of `main()` | in progress |
+| Q6b | Connections and scopes. Tables `mcp_grants`, `mcp_tokens`, `mcp_auth_codes` | in progress |
+| Q6c | Authorization server endpoints. Server metadata | in progress |
+| Q6d | Approval page and Connected apps. Client document fetch and trust list | in progress |
+| Q6e | Security review. The threat list in the spec checked line by line against Q6a to Q6d | in progress |
+| Q6h | Approval of risky calls on a page of Oxygen's own | in progress |
+| Q6f | The MCP-only service. `provision.sh` (service account, access to one secret) | in progress |
 | Q6g | Prod check. The manual list of section 12 | manual |
 | Q7 | Files. Upload slots, download links (`graphics.usage` came with Q4c) | in review |
 | Q8a | Restore points: tables, make, list, preview, restore | in review |

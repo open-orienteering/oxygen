@@ -128,3 +128,7 @@ Part of the decision log; the index and the rules for adding rows are in [../REA
 | 2026-12-23 | Q10d review: a stale track version is `CONFLICT` without `data` | Tracks have no journal and no numbered id, which the shared conflict shape needs | §4.4 says so |
 | 2026-12-23 | Q10c review: the unit id of a radio service counts as personal | Whoever has it can fetch the punches, card numbers and all | |
 | 2026-12-23 | Q10c review: an upload's dry run names the Eventor and the event it goes to | An event switched from the test Eventor to the real one looked the same | |
+| 2026-12-30 | Prod access is built now | **The user: the release waits for it.** Rows Q6a to Q6f, on the same feature branch | Card answer |
+| 2026-12-30 | How risky calls are approved on prod | **The user: on a page in Oxygen.** Claude gets a link, and the operation runs once its user has pressed Approve there. New row Q6h | Card answer; race-day edits keep the prompt of the client |
+| 2026-12-30 | Q6a: `MCP_ONLY` in `AUTH_MODE=off` or `dev`, or at a venue, does not start | The one service without a login in front must not be the one where everybody may do everything | |
+| 2026-12-30 | Q6a: HTTP is taken for this machine's own addresses | **Deviation** from "HTTPS only": the E2E stack and a trial of the sign-in on a laptop need it | |

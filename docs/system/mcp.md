@@ -91,6 +91,8 @@ A query is `read`, `external` or `admin`.
 
 `router-auth-sweep.test.ts` holds two lines of this: every procedure an anonymous caller may reach, and every one that asks for the node secret, is hidden. Procedures that also answer a kiosk key (`course.list`, `event.dashboard`) are not hidden: a kiosk is one more caller of them, and an MCP call never carries its key.
 
+A route beside `/trpc` has no place for a declaration, so `packages/api/src/mcp/rest-routes.ts` lists each: the tool that serves the same thing, or why none does. `rest-routes.test.ts` holds the list against the routes the server registers.
+
 ### 1.5 The registry
 
 `buildRegistry(appRouter)` (`packages/api/src/mcp/registry.ts`) walks the router once and sorts every path into described operations with their JSON Schema, hidden ones with their reason, and undeclared ones. It is the only code that reads tRPC's internals. What it cannot walk is a problem the test reports: a lazy router, a subscription, a procedure outside a router. `competition.*` is the same router as `event.*`, kept for old web bundles; it stays off the surface.
@@ -124,7 +126,7 @@ A call runs through `createCallerFactory(appRouter)`, so every tRPC middleware a
 
 `buildMcpContext(principal, event)` makes the context from two things: who the connection is, and the event the call names. **No request header reaches it.** An identity header, kiosk key, node secret or capability list sent along changes nothing. With `AUTH_MODE=off` the user is null and nothing is gated, as in the app; with `dev` it is the dev user, resolved as for a web request.
 
-**A guard at the HTTP level needs a twin here.** The router's caller does not pass Fastify's hooks, so a check added in `index.ts` or to a route does not cover MCP. Put a new guard in a tRPC middleware; if it must be a hook, add the same check to `dispatch.ts` and test both.
+**A guard at the HTTP level needs a twin here.** The router's caller does not pass Fastify's hooks, so a check added in `server.ts` or to a route does not cover MCP. Put a new guard in a tRPC middleware; if it must be a hook, add the same check to `dispatch.ts` and test both.
 
 ### 3.1 Scopes and personal data
 
@@ -300,6 +302,32 @@ Before the first edit of a session, a large batch or a destructive operation, a 
 - Rows older than `MCP_LOG_DAYS` are deleted, at most once a day, when a read is logged.
 - The event is there by its nameId, without a foreign key, so the log outlives the event. It is not in an event's backup file.
 
+## 8. The MCP-only service
+
+An instance behind a login proxy cannot be reached by Claude's hosted apps: they call from Anthropic's servers, which cannot sign in there. So a second service runs from the same image, on an address of its own without the proxy, and serves nothing but MCP. This is the one part of Oxygen that answers the internet.
+
+### 8.1 The profile
+
+`MCP_ONLY=1` makes the process that service. `buildServer(profile)` in `packages/api/src/server.ts` registers what it answers and nothing else: no tRPC, no REST routes, no web bundle (the image's `WEB_DIST_DIR` is ignored), no CORS, no venue forwarder. Nothing is filtered: a path that was never registered is a 404. No engine and no background supervisor is started; only the node clock is seeded, since an edit mints version stamps.
+
+It does not start where that would open something else: `AUTH_MODE` other than `proxy`, `NODE_ROLE=venue`, or an address that is missing or not HTTPS. HTTP is taken for this machine itself (`localhost`, `127.0.0.1`), for tests and a local trial.
+
+| Setting | |
+|---|---|
+| `MCP_PUBLIC_URL` | The MCP address exactly as typed into Claude: `https://<host>/api/mcp` |
+| `MCP_APP_URL` | The web app's own address, behind the login proxy: `https://<host>` |
+| `MCP_ALLOWED_CIDRS` | Who may call: address ranges, separated by commas; `any` for everybody. Unset: the ranges Claude's hosted apps call from |
+
+While the database is behind the image's migrations, for the minutes of a deploy, every route but `/health` answers `503`.
+
+### 8.2 What it answers
+
+`mcp-exposure.test.ts` holds the list, and that every route of the full server is a 404 here.
+
+### 8.3 The filter and the count
+
+`public-guard.ts` looks at the caller's address: the last entry of `X-Forwarded-For`, which the platform writes behind whatever the caller wrote there itself. It is a filter against noise, since the platform does not document that header for a service reached directly. The lock is the token.
+
 ## Tests
 
 | What | Where |
@@ -335,7 +363,6 @@ Before the first edit of a session, a large batch or a destructive operation, a 
 | A scope and a rate for pictures; a budget in bytes and a rate for uploads; the platform's own request log, which has the address of a place | Q6a, Q6b |
 | A map file over 32 MB on Cloud Run, whose requests end there: in pieces, or straight to storage | Q6a |
 | Claude in the editor's list of who is there (presence is per course and per page; many operations name neither) | not planned |
-| Connections, scopes, OAuth, the MCP-only service | Q6a to Q6g (waits for the user) |
-| The list of REST routes with what serves each, and its test (needs the server builder) | Q6a |
+| Connections, scopes, OAuth, the MCP-only service | Q6a to Q6g (being built) |
 | Addresses on the MCP-only service: bound to a connection, for pictures only, fetched a few times | Q6a, Q6b |
 | A venue box as an MCP server | Q11 (deferred) |
