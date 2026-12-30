@@ -5,7 +5,7 @@
  * MCP and nothing else. Nothing is filtered there; what is not registered is a 404.
  */
 import "./bigint-json.js";
-import Fastify, { type FastifyInstance, type RouteOptions } from "fastify";
+import Fastify, { type FastifyError, type FastifyInstance, type RouteOptions } from "fastify";
 import cors from "@fastify/cors";
 import {
   fastifyTRPCPlugin,
@@ -99,6 +99,12 @@ function registerMcpOnly(server: FastifyInstance): void {
   server.addHook("onRequest", async (req, reply) => {
     if (req.routeOptions.url === "/health" || (await migrated()).ok) return;
     return reply.code(503).header("Retry-After", "30").send({ error: "Oxygen is being updated. Try again in a minute." });
+  });
+  // A fault of the database or the code is not told to the internet.
+  server.setErrorHandler<FastifyError>((err, req, reply) => {
+    if (err.statusCode && err.statusCode < 500) return reply.send(err);
+    req.log.error({ err }, "[MCP] a request failed");
+    return reply.code(503).header("Retry-After", "5").send({ error: "Oxygen could not do that right now. Try again." });
   });
   registerMcp(server);
 }

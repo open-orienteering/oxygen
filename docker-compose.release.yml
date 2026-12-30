@@ -77,6 +77,8 @@ services:
       # the `mcp` service below serves, and the app's: https://…/api/mcp and https://….
       MCP_PUBLIC_URL: "${MCP_PUBLIC_URL:-}"
       MCP_APP_URL: "${MCP_APP_URL:-}"
+      MCP_REAPPROVE_DAYS: "${MCP_REAPPROVE_DAYS:-30}"
+      MCP_OAUTH_CLIENT_HOSTS: "${MCP_OAUTH_CLIENT_HOSTS:-}"
       OXYGEN_DEPLOY_REF: "${OXYGEN_DEPLOY_REF:-${OXYGEN_IMAGE:-ghcr.io/open-orienteering/oxygen:stable}}"
     healthcheck:
       test:

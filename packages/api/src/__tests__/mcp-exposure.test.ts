@@ -70,6 +70,12 @@ it("answers 503 on a database that is not migrated yet, but for the health check
   migrated = { ok: true };
 });
 
+it("does not tell what went wrong inside", async () => {
+  // There is no database behind this server.
+  const res = await server.inject({ method: "PUT", url: `/api/mcp/files/up/${"a".repeat(43)}`, payload: "x", headers: { "content-type": "image/png" } });
+  expect([res.statusCode, res.json()]).toEqual([503, { error: "Oxygen could not do that right now. Try again." }]);
+});
+
 it("never looks for the login proxy's header", async () => {
   vi.mocked(auth.parseIdentityEmail).mockClear();
   vi.mocked(auth.resolveUser).mockClear();

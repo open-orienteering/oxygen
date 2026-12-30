@@ -37,7 +37,7 @@ Some of it depends on Google and Anthropic and cannot be tested beforehand:
 - Open the approval page signed out: after Google's sign-in you come back to it, with everything filled in.
 - The connector on claude.ai, in the desktop app and on the phone. Ask it to list the events.
 - Settings → Connected apps shows the connection; "What it did" shows the call.
-- The addresses calls come from, in the table `mcp_calls`: `remote_addr` of the rows with `tool = 'auth'` lies in `160.79.104.0/21` or `153.61.208.0/20`. A `403` in the service's request log from an address of Claude's means that the ranges have changed: set `MCP_ALLOWED_CIDRS`.
+- The addresses calls come from, in the table `mcp_calls`: `remote_addr` of the rows with `op` `connected` or `refreshed` lies in `160.79.104.0/21` or `153.61.208.0/20`. A `403` in the service's request log from an address of Claude's means that the ranges have changed: set `MCP_ALLOWED_CIDRS`.
 - Something that needs approval, on a test event: delete a course. You get an address, press Approve, tell Claude to go on.
 - After an hour, ask again: the token has been renewed.
 - Pause, ask, and resume.
@@ -66,7 +66,7 @@ A Claude session in the cloud that is to send files needs `MCP_HOST` among the h
 | For a while, at once | Settings → Connected apps → Pause all connections. Everybody's connections stop within ten seconds and are there again when you resume |
 | One connection | The same page → End. Also for somebody else's, as an administrator |
 | The address | `scripts/gcp/mcp-off.sh`: nobody outside the project reaches the service. It stays so over deploys, until `mcp-off.sh --on` |
-| For good | `scripts/gcp/mcp-off.sh --delete`, and take `MCP_HOST` out of `env.sh`. Delete the domain mapping too: `gcloud beta run domain-mappings delete --domain="$MCP_HOST" --region="$REGION"` |
+| For good | `scripts/gcp/mcp-off.sh --delete`, and take `MCP_HOST` out of `env.sh`; the next deploy takes MCP out of the app. Delete the domain mapping too: `gcloud beta run domain-mappings delete --domain="$MCP_HOST" --region="$REGION"` |
 
 **When somebody leaves the club**, taking them out of IAP closes the app to them and not what they have connected. Deactivate them under Users as well: that ends both.
 

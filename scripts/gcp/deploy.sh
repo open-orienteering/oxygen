@@ -336,6 +336,15 @@ const set = new Set(process.argv.slice(1));
 const live = (d.spec?.template?.spec?.containers?.[0]?.env || []).map((e) => e.name);
 process.stdout.write(live.filter((n) => !set.has(n)).join(" "));
 ' "${names[@]}")"
+  # MCP was turned off: the app's own MCP_* settings go with MCP_HOST.
+  if [[ -z "$MCP_HOST" && " $dropped " == *" MCP_PUBLIC_URL "* ]]; then
+    local name kept=""
+    for name in $dropped; do
+      [[ "$name" == MCP_* ]] || kept+="${kept:+ }$name"
+    done
+    echo "── MCP_HOST is no longer set: MCP for Claude goes off in the app too, with its MCP_* settings."
+    dropped="$kept"
+  fi
   [[ -z "$dropped" ]] && return 0
   if [[ "$DROP_UNLISTED" -eq 1 ]]; then
     echo "!! --drop-unlisted: removing live variables not set by this deploy: ${dropped}" >&2

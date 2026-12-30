@@ -1,4 +1,5 @@
 /** A signed-in connection against a database (docs/system/mcp.md §9): who gets in, and how far. */
+import { createHash } from "node:crypto";
 import type { FastifyInstance } from "fastify";
 import { afterAll, afterEach, beforeAll, beforeEach, describe, expect, it, vi } from "vitest";
 import { SYSTEM_GROUP_IDS } from "@oxygen/shared";
@@ -7,6 +8,7 @@ import { endConnection } from "../../mcp/oauth/grants.js";
 import { saveConnectionSettings } from "../../mcp/oauth/settings.js";
 import { mintSecret } from "../../mcp/oauth/tokens.js";
 import { appRegistry } from "../../mcp/app.js";
+import { makeCaller } from "../helpers/caller.js";
 import { callTool, connectMcp } from "../helpers/mcp-client.js";
 import { CLIENT_ID, dropUsers, type GrantOptions, makeGrant, makeUser, MCP_URL, startServer, stubSignedInEnv } from "../helpers/mcp-grant.js";
 import { createTestEvent, disconnect, type TestEventContext } from "../helpers/test-db.js";
@@ -205,6 +207,40 @@ describe("a connection", () => {
     const { value } = await callTool(client, "oxygen_write", { event: a.nameId, calls: [upload("club")] });
     expect(value.results[0].error).toMatchObject({ code: "FORBIDDEN", message: expect.stringContaining("what all events share") });
     expect((await callTool(client, "oxygen_write", { event: a.nameId, calls: [upload("event")] })).value.applied).toBe(1);
+  });
+
+  it("is refused by every other procedure of an event that writes what is shared", async () => {
+    const series = await prisma().clubMap.create({ data: { name: `Shared ${a.nameId}` } });
+    const hash = createHash("sha256").update(a.nameId).digest("hex");
+    await prisma().mapSource.create({ data: { fileHash: hash, kind: "ocad", bytes: new Uint8Array([1]), sizeBytes: 1, fileName: "x.ocd" } });
+    await prisma().mapDocument.create({
+      data: { hash, bytes: new Uint8Array([1]), sizeBytes: 1, formatVersion: 1, importerVersion: "t", libraryVersion: "t", sourceHash: hash, header: {}, report: {} },
+    });
+    const version = await prisma().clubMapVersion.create({ data: { clubMapId: series.id, seq: 1, sourceHash: hash, documentHash: hash } });
+    await prisma().mapFile.create({ data: { eventId: a.eventId, fileName: "x.ocd", sourceHash: hash, documentHash: hash, clubMapVersionId: version.id, fromClubLibrary: true } });
+    const image = { mime: "image/png", data: new Uint8Array([1]), sizeBytes: 1, widthPx: 1, heightPx: 1 };
+    const [own, club] = [await prisma().graphic.create({ data: { ...image, eventId: a.eventId, name: "own" } }), await prisma().graphic.create({ data: { ...image, name: "club" } })];
+    const limited = makeCaller(a.event, { via: "mcp", mcp: { grantId: "00000000-0000-4000-8000-000000000000", events: new Set([a.eventId]) } });
+    try {
+      for (const [name, run] of Object.entries({
+        saveToClub: () => limited.graphics.saveToClub({ id: Number(own.id) }),
+        deleteClubImage: () => limited.graphics.delete({ id: Number(club.id) }),
+        saveAsTemplate: () => limited.layout.saveAsTemplate({ map: 1, name: "x" }),
+        setContourInterval: () => limited.course.setContourInterval({ intervalM: 5 }),
+        syncClubs: () => limited.eventor.syncClubs({} as never),
+        syncRunnerDb: () => limited.eventor.syncRunnerDb({} as never),
+      })) {
+        await expect(run(), name).rejects.toThrow(/what all events share/);
+      }
+      // Its own image is its own.
+      await limited.graphics.delete({ id: Number(own.id) });
+    } finally {
+      await prisma().graphic.deleteMany({ where: { id: { in: [own.id, club.id] } } });
+      await prisma().mapFile.deleteMany({ where: { eventId: a.eventId } });
+      await prisma().clubMap.delete({ where: { id: series.id } });
+      await prisma().mapDocument.delete({ where: { hash } });
+      await prisma().mapSource.delete({ where: { fileHash: hash } });
+    }
   });
 
   it("stops in the middle of a batch when it is ended there", async () => {

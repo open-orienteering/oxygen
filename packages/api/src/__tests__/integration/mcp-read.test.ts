@@ -177,6 +177,7 @@ describe("oxygen_read", () => {
 
     const inputs: Record<string, unknown> = {
       "clubMap.usage": { id: club.id },
+      "course.useClubMapPreview": { clubMapId: club.id },
       "event.deletePreview": { nameId: ctx.event.nameId },
       "course.detail": { id: course.id },
       "course.variantList": { courseId: course.id },

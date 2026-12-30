@@ -69,8 +69,7 @@ export async function exchangeCode(db: PrismaClient, ask: CodeAsk, now = new Dat
   const { grantId, grant } = found;
   if (ask.resource !== undefined && ask.resource !== grant.resource) return { error: "invalid_target" };
 
-  await connectionSettings();
-  return db.$transaction(async (tx) => {
+  return inOneGo(db, async (tx) => {
     if (!(await lock(tx, grantId))) return DEAD;
     const { usedAt, expiresAt } = await tx.mcpAuthCode.findUniqueOrThrow({ where: { codeHash } });
     // Whoever brings a code again may have stolen it, or the first one had.
@@ -99,8 +98,7 @@ export async function rotateRefresh(db: PrismaClient, ask: { token: string; clie
   if (ask.resource !== undefined && ask.resource !== found.grant.resource) return { error: "invalid_target" };
   const { id, grantId, parentId } = found;
 
-  await connectionSettings();
-  return db.$transaction(async (tx) => {
+  return inOneGo(db, async (tx) => {
     if (!(await lock(tx, grantId))) return DEAD;
     const verdict = refreshVerdict(await tx.mcpToken.findUniqueOrThrow({ where: { id } }), now);
     if (verdict === "dead") return DEAD;
@@ -121,16 +119,29 @@ async function end(tx: Tx, grantId: string, reason: string, now: Date): Promise<
   return { error: "invalid_grant", ended: { grantId, reason } };
 }
 
+class NotNow extends Error {}
+
 /**
- * The pair and the connection it is for. All in the transaction: were the pair
- * stored and the answer then lost to an error here, the client would come again
- * with a secret that counts as used, and end its own connection. The settings
- * are read before, so that this needs no second connection to the database.
- * A user who may not connect any more gets no pair, whatever the token was.
+ * All in one transaction: were a secret marked as used and the answer then lost
+ * to an error, or refused because connections are paused, the client would come
+ * again with it and end its own connection. The settings are read before, so
+ * that this needs no second connection to the database.
  */
+async function inOneGo(db: PrismaClient, exchange: (tx: Tx) => Promise<Exchange>): Promise<Exchange> {
+  await connectionSettings();
+  try {
+    return await db.$transaction(exchange);
+  } catch (err) {
+    if (err instanceof NotNow) return DEAD;
+    throw err;
+  }
+}
+
+/** The pair and the connection it is for. For a user who may not connect now, nothing of the exchange is kept. */
 async function paired(tx: Tx, grantId: string, parentId: string | null, now: Date): Promise<Exchange> {
   const connection = await connectionById(tx, grantId, now);
-  return connection ? { pair: await issue(tx, grantId, parentId, now), connection } : DEAD;
+  if (!connection) throw new NotNow();
+  return { pair: await issue(tx, grantId, parentId, now), connection };
 }
 
 /** Ends the connection a live token of either kind belongs to; its id, or null when there was none to end. One from an old log ends nothing. */

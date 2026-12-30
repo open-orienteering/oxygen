@@ -1455,10 +1455,13 @@ export const eventorRouter = router({
           results,
           clubNameByEventorId: namesOf(clubs),
         });
-        return syncResult(true, plan, await countClubChanges(db, [...clubs.values()]));
+        return syncResult(true, plan, ctx.mcp?.events ? { added: 0, updated: 0 } : await countClubChanges(db, [...clubs.values()]));
       }
 
-      const clubSync = await syncClubsFromEntries(apiKey, env, entries, results);
+      // The directory is every event's: a connection limited to some leaves it as it is (docs/system/mcp.md §9.3).
+      const clubSync = ctx.mcp?.events
+        ? { added: 0, updated: 0, clubNameByEventorId: namesOf(collectClubs(entries, results)) }
+        : await syncClubsFromEntries(apiKey, env, entries, results);
 
       // 4. One transaction: the lease is re-checked inside it, and a failure
       //    leaves the event as it was.

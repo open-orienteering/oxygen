@@ -368,7 +368,7 @@ What an edit sets off runs in this process when it is the one that was asked: th
 
 A connection also sends at most 60 files and 300 MB an hour. Over a limit the answer is `429` with `Retry-After`, or `RATE_LIMIT` and `FILE_LIMIT` in a tool's answer. The counts are held in memory, one instance serves the address, and a restart forgets them.
 
-The address is looked at after the token and not before: Claude's hosted apps share a few addresses, and a stranger there must not be able to lock the others out.
+A failed call is counted after its token was looked up and not before: Claude's hosted apps share a few addresses, and a stranger there must not be able to lock the others out.
 
 ## 9. Connections
 
@@ -390,10 +390,10 @@ All are 256 random bits with a prefix (`oxa_`, `oxr_`, `oxc_`), and the database
 |---|---|---|
 | Code | 1 minute | For one exchange, with PKCE (`S256`), the same client, redirect and resource. Brought twice it ends the connection |
 | Access token | 1 hour | |
-| Refresh token | 30 days, and never past the approval | Gives a new pair and is used up. Brought again within 30 seconds, when an answer got lost, it gives another pair, and the twin that is used first ends the others. Later than that two hold it: the connection ends |
+| Refresh token | 30 days, and never past the approval | Gives a new pair and is used up. Brought again within 30 seconds, when an answer got lost, it gives another pair, and the refresh token that is used first ends the others; their access tokens run out within the hour. Later than that two hold it: the connection ends |
 | Approval | `MCP_REAPPROVE_DAYS` | Computed from when it was given. Then its user signs in again |
 
-An exchange runs under a lock on its connection, with the answer's content read inside the same transaction: a pair is not stored that its client never hears of. Revoking takes a live token of either kind and ends the connection; it answers `200` whatever it was given. Tokens a day past their time are deleted.
+An exchange runs under a lock on its connection, with the answer's content read inside the same transaction: a pair is not stored that its client never hears of, and a refusal because connections are paused spends nothing. Revoking takes a live token of either kind and ends the connection; it answers `200` whatever it was given. Tokens a day past their time are deleted.
 
 ### 9.3 What a connection may do
 
@@ -401,7 +401,7 @@ It can never do more than its user, and is less wherever its user ticked less:
 
 - **Scopes**: `read` always, `write`, `render`, `people`, `danger`, `admin` (section 3.1).
 - **Admin**: without the `admin` scope an instance admin counts as a member, so the connection works in the events where they have a role.
-- **Events**: all of its user's, those to come too, or some. For a connection limited to some the others do not exist (`UNKNOWN_EVENT`, in the same words as for one that never was). It may read what the club shares and not change it (`EVENT_LIMIT`; `FORBIDDEN` where a procedure of one event also writes to the club's library: `assertMayChangeShared` in `trpc.ts`. **A new procedure that does so calls it.**). When its last event is deleted it has none, not all.
+- **Events**: all of its user's, those to come too, or some. For a connection limited to some the others do not exist (`UNKNOWN_EVENT`, in the same words as for one that never was). It may read what the club shares and not change it (`EVENT_LIMIT`; `FORBIDDEN` where a procedure of one event also writes to the club's library: `assertMayChangeShared` in `trpc.ts`; `eventor.sync` runs and leaves the club directory as it is. **A new procedure that does so calls it.**). When its last event is deleted it has none, not all.
 
 A map file, a confirmation code and a session's restore point belong to the connection that made them.
 
@@ -419,7 +419,7 @@ Settings → Connected apps (`routers/connectedApps.ts`): the address to give to
 
 ### 9.6 What could go wrong, and what holds it
 
-The verdict of the security review (Q6e, 30 December 2026: a reviewer with clean context, on the whole path; no critical or high finding; four medium and eight low ones, all fixed or decided here):
+The verdict of the security review (Q6e, 30 December 2026: two reviews with clean context, the second on the whole after the fixes of the first; nothing that opens Oxygen to a stranger; every finding fixed or decided):
 
 | Threat | What holds it | Where |
 |---|---|---|
@@ -456,7 +456,7 @@ What remains is known: whoever controls the user's browser session controls the 
 | Previews and codes: once, for the same calls and person, unchanged, in time; race day | `integration/mcp-danger.test.ts` |
 | Restore points: what one holds, going back, every refusal; over MCP | `integration/restore-point.test.ts`, `integration/mcp-danger.test.ts` |
 | Printed maps, map objects, page objects, setter maps, images and templates: each edit made from what a read answered | `integration/mcp-layout.test.ts` |
-| The profile and what it refuses to start with; its routes, and none of the others; the filter and the counts | `server-profile.test.ts`, `mcp-exposure.test.ts`, `mcp-public-guard.test.ts` |
+| The profile and what it refuses to start with; its routes, and none of the others; the filter and the counts | `server-profile.test.ts`, `mcp-only.test.ts`, `mcp-exposure.test.ts`, `mcp-public-guard.test.ts` |
 | Connections: tokens, forged headers, scopes, events, an ending in the middle of a batch, no other event's data in any read | `integration/mcp-connection.test.ts` |
 | Codes and refresh tokens: twice, at the same moment, late, over; revoking; pausing | `mcp-oauth.test.ts`, `integration/mcp-oauth.test.ts` |
 | The client's document and redirect; the approval page and Connected apps | `connect-client-document.test.ts`, `integration/mcp-consent.test.ts` |

@@ -26,11 +26,12 @@ vi.mock("../../liveresults.js", async (importActual) => ({
   updateCompetitionMeta: vi.fn(),
 }));
 
-import { prisma, setSetting } from "../../db.js";
+import { prisma, resolveEvent, setSetting } from "../../db.js";
 import { fetchEntries, fetchEventClasses, fetchEvents, uploadStartList, type EventorEntry } from "../../eventor.js";
 import { eventorKeyStore } from "../../eventorKeyStore.js";
 import { ensureCompetition } from "../../liveresults.js";
 import { registerMcp } from "../../mcp/http.js";
+import { makeCaller } from "../helpers/caller.js";
 import { callTool, connectMcp } from "../helpers/mcp-client.js";
 import { disconnect } from "../helpers/test-db.js";
 
@@ -159,6 +160,25 @@ describe("Eventor", () => {
     expect(affected).toEqual(plan);
     expect(result).toMatchObject({ dryRun: false, cancelIds: plan.cancelIds });
     expect(await read("eventor.syncStatus")).toMatchObject({ runnerCount: 3 });
+  });
+
+  it("leaves the club directory alone for a connection limited to the event", async () => {
+    const [{ id }] = await prisma().event.findMany({ where: { nameId }, select: { id: true } });
+    const club = 98_411;
+    const guest = { ...entry(71_419, "Dahl, Dan"), organisationId: club, organisationName: "OK Guest", organisationShortName: "Guest" };
+    vi.mocked(fetchEntries).mockResolvedValue([anna, cia, guest]);
+    const event = await resolveEvent(nameId);
+    const known = () => prisma().clubDirectory.count({ where: { eventorId: BigInt(club) } });
+    const by = (events: Set<bigint> | null) => makeCaller(event, { via: "mcp", mcp: { grantId: "00000000-0000-4000-8000-000000000000", events } });
+    try {
+      expect(await by(new Set([id])).eventor.sync({ confirmCancelIds: [] })).toMatchObject({ clubs: { added: 0 }, runners: { added: 1 } });
+      expect(await known()).toBe(0);
+      await by(null).eventor.sync({ confirmCancelIds: [] });
+      expect(await known()).toBe(1);
+    } finally {
+      await prisma().runner.deleteMany({ where: { eventId: id, eventorPersonId: 71_419n } });
+      await prisma().clubDirectory.deleteMany({ where: { eventorId: BigInt(club) } });
+    }
   });
 
   it("does not use a code for a sync that would now do something else", async () => {

@@ -367,6 +367,16 @@ describe("scripts/gcp/deploy.sh", () => {
       assert.equal(migrated(left) || migrated(drops), false);
     });
 
+    it("lets the app's MCP settings go once MCP_HOST and the service are gone, and nothing else", () => {
+      const live = (...more) => describeJson({ env: [...MANAGED_LIVE, "MCP_PUBLIC_URL", "MCP_APP_URL", "MCP_REAPPROVE_DAYS", ...more] });
+      const off = run([], { env: { STUB_SERVICE_EXISTS: "1" }, describe: live() });
+      assert.equal(off.status, 0, off.stderr);
+      assert.match(off.stdout, /goes off in the app too/);
+      const other = run([], { env: { STUB_SERVICE_EXISTS: "1" }, describe: live("PRINT_WORKERS") });
+      assert.equal(other.status, 1);
+      assert.match(other.stderr, /would REMOVE: PRINT_WORKERS$/m);
+    });
+
     it("says that the app is deployed when only the MCP service failed", () => {
       const r = run([], { env: { STUB_FAIL: "mcp-deploy" }, extraEnvFile: HOSTS });
       assert.equal(r.status, 1);

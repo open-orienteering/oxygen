@@ -101,6 +101,13 @@ describe("a code", () => {
 });
 
 describe("a refresh token", () => {
+  it("is still good after a time when its user might not connect", async () => {
+    const { refresh_token } = await connected();
+    await saveConnectionSettings({ whoMayConnect: "admins" });
+    expect((await refresh(server, refresh_token)).statusCode).toBe(400);
+    await saveConnectionSettings({ whoMayConnect: "members" });
+    expect((await refresh(server, refresh_token)).statusCode).toBe(200);
+  });
   it("is not exchanged without end", async () => {
     let pair = await connected();
     const { id } = pair;
