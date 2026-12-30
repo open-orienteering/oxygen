@@ -130,7 +130,8 @@ describe("the club's library", () => {
     const { id } = added.result;
     await vi.waitFor(async () => expect((await read("clubMap.usage", { id }))[0].version).toMatchObject({ seq: 1 }), { timeout: 30_000, interval: 500 });
     await confirmed("clubMap.rename", { id, name: `Forest ${suffix}` });
-    await confirmed("course.useClubMap", { clubMapId: id });
+    const used = await confirmed("course.useClubMap", { clubMapId: id });
+    expect(used.affected).toMatchObject({ newMap: { name: `Forest ${suffix}` }, replaces: { fileName: expect.any(String) } });
     expect(await read("clubMap.usage", { id })).toMatchObject([{ name: `Forest ${suffix}`, events: 1, versionCount: 1 }]);
 
     const interval = await confirmed("course.setContourInterval", { intervalM: 2.5 });

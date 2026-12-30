@@ -958,7 +958,7 @@ export const controlRouter = router({
         summary: "Changes a control: its position, code, status, description or notes",
         description:
           "Only the fields given are changed. Every course that uses the control changes with it. " +
-          "A changed code is also the control's new id.",
+          "A changed code is also the control's new id. In the answer, `courses` holds only courses whose own version moved, which a changed kind does; controls.detail and course.list say which use it.",
         risk: "write",
       },
     })

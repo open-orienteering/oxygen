@@ -117,6 +117,13 @@ it("holds for a quarter of an hour, and is not kept when nobody answers", async 
   await expect(stored(late.approve)).rejects.toThrow();
 });
 
+it("asks about nothing the user could not read in full", async () => {
+  const classMapping = Object.fromEntries(Array.from({ length: 600 }, (_, i) => [`A course with a name ${i}`, [i]]));
+  const calls = [{ op: "course.importCourses", input: { xmlContent: "<CourseData/>", classMapping } }];
+  const { value } = await callTool(client, "oxygen_preview", { event: ctx.nameId, calls });
+  expect(value.error.code).toBe("INPUT_TOO_LARGE");
+});
+
 describe("a yes", () => {
   it("is for what the page showed", async () => {
     const id = await course();

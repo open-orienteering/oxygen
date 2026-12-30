@@ -199,6 +199,19 @@ export const adminProcedure = authedProcedure.use(async ({ ctx, next }) => {
   return next();
 });
 
+/**
+ * For a procedure of one event that also writes what the club shares, or what
+ * other events use: an MCP connection limited to some events may not
+ * (docs/system/mcp.md §9.3). Procedures outside an event are refused to it anyway.
+ */
+export function assertMayChangeShared(ctx: Pick<Context, "mcp">): void {
+  if (!ctx.mcp?.events) return;
+  throw new TRPCError({
+    code: "FORBIDDEN",
+    message: "This connection is limited to some events, and this changes what all events share. The user can do it in the app, or allow all events under Settings → Connected apps.",
+  });
+}
+
 /** Context shape inside an eventProcedure handler. */
 export interface EventContext extends Context {
   event: EventRef;

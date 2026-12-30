@@ -99,7 +99,8 @@ export type StoredFile = { file: string; type: FileType; bytes: number; sha256: 
  * upload of whoever opened the slot; the reason when they are not what it takes, "taken"
  * when another `PUT` came first.
  */
-export async function fillSlot(db: PrismaClient, slot: Pick<Slot, "id" | "purpose" | "name" | "eventId" | "userId">, bytes: Uint8Array, now = new Date()): Promise<StoredFile | "wrong" | "taken"> {
+export async function fillSlot(db: PrismaClient, slot: Pick<Slot, "grantId" | "id" | "purpose" | "name" | "eventId" | "userId">, bytes: Uint8Array, now = new Date()): Promise<StoredFile | "wrong" | "taken"> {
+  if (slot.grantId) await withinBudget(db, slot.grantId, 0, now);
   const type = sniffFile(bytes);
   if (!type || !(PURPOSES[slot.purpose].takes as readonly FileType[]).includes(type)) return "wrong";
   const sha256 = createHash("sha256").update(bytes).digest("hex");

@@ -19,6 +19,25 @@ export function inputJsonSchema(input: unknown): JsonSchema {
   return schema;
 }
 
+/** A schema longer than this is shown with its repeated parts written once, under $defs. */
+const LONG_SCHEMA = 5_000;
+const NO_LIMIT = [["minimum", Number.MIN_SAFE_INTEGER], ["maximum", Number.MAX_SAFE_INTEGER]] as const;
+
+/** The same schema as a client reads it: without the bounds every whole number has, and short where it repeats itself. */
+export function readableSchema(schema: JsonSchema, input: unknown): JsonSchema {
+  const plain = (own: JsonSchema) =>
+    JSON.parse(JSON.stringify(own), (_key, value: unknown) => {
+      if (isSchema(value)) for (const [bound, none] of NO_LIMIT) if (value[bound] === none) delete value[bound];
+      return value;
+    }) as JsonSchema;
+  const whole = plain(schema);
+  const { length } = JSON.stringify(whole);
+  if (length <= LONG_SCHEMA) return whole;
+  const { $schema: _, ...shared } = z.toJSONSchema(input as z.ZodType, { io: "input", reused: "ref" }) as JsonSchema;
+  const short = plain(shared);
+  return JSON.stringify(short).length < length ? short : whole;
+}
+
 const UNIONS = ["anyOf", "oneOf", "allOf"] as const;
 
 interface Child {

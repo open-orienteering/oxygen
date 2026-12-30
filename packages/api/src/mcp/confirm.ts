@@ -42,8 +42,6 @@ const HOLDS_MS = 5 * 60_000;
 const HOLDS_FOR_PAGE_MS = 15 * 60_000;
 /** Room for what the calls affect. */
 const AFFECTED_ROOM = 40_000;
-/** A question nobody answered is dropped when it is this old. */
-const UNANSWERED_MS = 86_400_000;
 
 export const CONFIRM_CODE = /^oxd_[A-Za-z0-9_-]{27}$/;
 
@@ -125,6 +123,11 @@ async function preview(batch: CheckedBatch, what: string): Promise<PreviewAnswer
   if (!isEdit(first)) why.unshift(`it is ${RISK_TEXT[first!.meta.risk]}`);
   if (why.length === 0) await refuseAll(batch, refusal("NOT_DANGEROUS", "These are ordinary edits and need no confirmation: run them with oxygen_write."));
 
+  const onPage = needsPage(batch);
+  // The user says yes to what they can read, and to all of it.
+  if (onPage && batch.calls.some(({ call }) => sizeOf(call.input) > INPUT_ROOM)) {
+    await refuseAll(batch, refusal("INPUT_TOO_LARGE", "This input is too long to show the user on the page where they approve it. Do it in smaller parts, or let them do it in the app."));
+  }
   const affected = await affectedBy(batch);
   const room = shares(affected.map(sizeOf), AFFECTED_ROOM);
   const calls = batch.calls.map(({ call, op }, i) => ({
@@ -135,17 +138,16 @@ async function preview(batch: CheckedBatch, what: string): Promise<PreviewAnswer
     ...(affected[i] === null ? {} : shownIn(affected[i], room[i])),
   }));
   const code = mintCode();
-  const onPage = needsPage(batch);
   const now = Date.now();
   const expiresAt = new Date(now + (onPage ? HOLDS_FOR_PAGE_MS : HOLDS_MS));
   const db = prisma();
   const event = batch.trpc.event && (await db.event.findUnique({ where: { id: batch.trpc.event.id }, select: { name: true } }));
   const asks: Asked | undefined = onPage
-    ? { what, event: event?.name ?? null, calls: calls.map((call, i) => ({ ...call, input: fit(batch.calls[i].call.input ?? null, INPUT_ROOM).value })) }
+    ? { what, event: event?.name ?? null, calls: calls.map((call, i) => ({ ...call, input: batch.calls[i].call.input ?? null })) }
     : undefined;
   let id: string;
   try {
-    if (onPage) await db.mcpApproval.deleteMany({ where: { decision: null, call: { expiresAt: { lt: new Date(now - UNANSWERED_MS) } } } });
+    if (onPage) await db.mcpApproval.deleteMany({ where: { decision: null, call: { expiresAt: { lt: new Date(now) } } } });
     const shown = { confirmHash: hashOf(code), argsDigest: boundTo(code, asked(batch)), stateDigest: boundTo(code, affected), expiresAt };
     id = await logPreview(db, previewEntry(batch), shown, asks);
   } catch (err) {

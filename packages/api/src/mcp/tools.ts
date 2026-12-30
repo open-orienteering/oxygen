@@ -19,7 +19,7 @@ import { logCall, type McpClientInfo } from "./log.js";
 import { confirmationReasons, REASON_TEXT } from "./race-day.js";
 import { createRateLimiter } from "./public-guard.js";
 import type { Registry } from "./registry.js";
-import { inputJsonSchema } from "./schema.js";
+import { inputJsonSchema, readableSchema } from "./schema.js";
 import { fit, MAX_RESULT_CHARS, page, project, shares, sizeOf } from "./trim.js";
 
 export interface ToolContext {
@@ -159,7 +159,9 @@ const describe: ToolDefinition<{ ops?: string[]; area?: string }> = {
         data,
         summary,
         description,
-        input: op.input ?? "none",
+        input: op.input ? readableSchema(op.input, op.parser) : "none",
+        // In the schema it is optional: the app's own pages may leave it out.
+        baseVersionRequired: op.versionFields.length > 0 ? `${op.versionFields.map(({ path }) => path).join(", ")}: always give it, the row's version as you last read it` : undefined,
         inputOptional: op.input && op.inputOptional ? true : undefined,
         untyped: looseInput,
         // Each may be {"$file": id} instead of its content (oxygen_file).

@@ -33,7 +33,7 @@ import { clubTemplateItem, findClubTemplate, graphicsOfEvent, promoteGraphics, t
 import { readRowLayout, writeFlatLayout } from "../course-maps/flatten.js";
 import { nextObjectVersion } from "../course-objects.js";
 import { inOneSnapshot, loadPageObjects, loadPageScopeIds, pageObjectToWire, storedPageObjectOf, storedPageScope } from "../page-objects.js";
-import { coursesEditProcedure } from "../trpc.js";
+import { assertMayChangeShared, coursesEditProcedure } from "../trpc.js";
 import { baseVersionSchema, lockPageObjectVersion } from "../version-conflict.js";
 import { nameConflict, storedTemplateSchema, templateNameSchema } from "./clubTemplate.js";
 import { frozenRow } from "../course-maps/frozen-row.js";
@@ -127,6 +127,7 @@ export const layoutTemplateProcedures = {
       own: z.boolean().describe("Leave out the objects that the map shares with others").optional(),
     }))
     .mutation(async ({ ctx, input }): Promise<SaveAsTemplateResult> => {
+      assertMayChangeShared(ctx);
       if (input.replace !== undefined && !ctx.user && ctx.nodeForward) {
         throw new TRPCError({ code: "FORBIDDEN", message: "Do this on the cloud: a venue box may not change the club's templates" });
       }

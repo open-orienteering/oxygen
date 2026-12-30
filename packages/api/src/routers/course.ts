@@ -1,7 +1,7 @@
 import { z } from "zod";
 import { TRPCError } from "@trpc/server";
 import { assertMayConsumeSource } from "../map-store/source-possession.js";
-import { router, viewProcedure, coursesViewProcedure, kioskOrCoursesViewProcedure, coursesEditProcedure, coursesEditRaceProcedure, manageProcedure } from "../trpc.js";
+import { assertMayChangeShared, router, viewProcedure, coursesViewProcedure, kioskOrCoursesViewProcedure, coursesEditProcedure, coursesEditRaceProcedure, manageProcedure } from "../trpc.js";
 import type { PrismaClient } from "../generated/prisma/client.js";
 import { Prisma as PrismaNs } from "../generated/prisma/client.js";
 import {
@@ -621,7 +621,7 @@ export const courseRouter = router({
     .meta({
       mcp: {
         summary: "Lists the courses with their controls in order, start, finish and map settings",
-        description: "`id` is the course's number, which other operations take. `controls` is the punch codes in order. Lengths and climbs are metres. `version` is the row's token for a later edit.",
+        description: "`id` is the course's number, which other operations take. `controls` is the punch codes in order. Lengths and climbs are metres. A climb whose climbSource is computed follows the best routes between the controls, which are looked for in the background: for some minutes after a control or course changed it can still move, so read it again before printing. `version` is the row's token for a later edit.",
         risk: "read",
       },
     })
@@ -1676,6 +1676,7 @@ export const courseRouter = router({
       const current = await eventContourInterval(ctx.db, pin);
       let events: bigint[] = [ctx.event.id];
       if (current.clubMapId) {
+        assertMayChangeShared(ctx);
         // The club map's value follows every event using it: as for deleting the map, its uploader or an admin.
         const series = await ctx.db.clubMap.findUnique({ where: { id: current.clubMapId }, select: { createdBy: true } });
         requireMayChangeClubMapInterval(ctx, series?.createdBy ?? null);
@@ -1750,7 +1751,7 @@ export const courseRouter = router({
     .meta({
       mcp: {
         summary: "Lists every control with its position on the map and in the world",
-        description: "xpos and ypos are millimetres on the map's paper, lat and lng degrees.",
+        description: "mapX and mapY are millimetres on the map's paper (what other operations take as xpos and ypos), lat and lng degrees. A control at exactly 0, 0 on the paper counts as not placed yet, and is left out.",
         risk: "read",
       },
     })
@@ -2050,6 +2051,19 @@ export const courseRouter = router({
       }
     }),
 
+  /** What `useClubMap` is about to do, in names: the map it takes and the one it replaces. */
+  useClubMapPreview: coursesEditProcedure
+    .meta({ mcp: { summary: "Which map course.useClubMap would take, and which one it would replace", risk: "read" } })
+    .input(z.object({ clubMapId: z.string().uuid().describe("The club map, by id in clubMap.usage") }))
+    .query(async ({ ctx, input }) => {
+      const [series, now] = await Promise.all([
+        ctx.db.clubMap.findUnique({ where: { id: input.clubMapId }, select: { name: true, versions: { orderBy: { seq: "desc" }, take: 1, select: { label: true, uploadedAt: true } } } }),
+        ctx.db.mapFile.findFirst({ where: { eventId: ctx.event.id }, orderBy: { uploadedAt: "desc" }, select: { fileName: true, uploadedAt: true } }),
+      ]);
+      if (!series) throw new TRPCError({ code: "NOT_FOUND", message: `Club map ${input.clubMapId} not found` });
+      return { newMap: { name: series.name, version: series.versions[0]?.label ?? null, uploadedAt: series.versions[0]?.uploadedAt.toISOString() ?? null }, replaces: now && { fileName: now.fileName, uploadedAt: now.uploadedAt.toISOString() } };
+    }),
+
   /**
    * Copy a club-library map into this event: the latest version of the
    * `club_maps` series (its original file in `map_sources`) with the
@@ -2062,7 +2076,7 @@ export const courseRouter = router({
         summary: "Makes a map from the club's library the event's map, in place of the one it has",
         description: "The event gets the map's latest version as it is now; later changes in the library do not reach it. No restore point brings the old map back. mapImport.latestForEvent says how far the import is.",
         risk: "destructive",
-        preview: { op: "course.mapFileInfo" },
+        preview: { op: "course.useClubMapPreview" },
       },
     })
     .input(z.object({ clubMapId: z.string().uuid().describe("The club map, by id in clubMap.usage") }))

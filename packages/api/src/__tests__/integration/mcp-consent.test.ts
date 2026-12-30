@@ -101,7 +101,9 @@ describe("the approval page", () => {
   it("gives no more than the user has, whatever the form says", async () => {
     const page = await open(member);
     const fields = (events: string[]): [string, string][] => [["scope", "admin"], ["scope", "danger"], ["scope", "all"], ["events", "some"], ...events.map((id): [string, string] => ["event", id]), ["decision", "approve"]];
-    const none = await answer(member, page, fields([String(other.eventId)]));
+    // Without a word on events it is not all of them.
+    expect((await answer(member, page, [["decision", "approve"]])).statusCode).toBe(422);
+    const none = await answer(member, await open(member), fields([String(other.eventId)]));
     expect([none.statusCode, none.body.includes("Tick at least one event")]).toEqual([422, true]);
     expect((await answer(member, none as Page, fields([String(other.eventId), String(mine.eventId)]))).statusCode).toBe(303);
     expect(await grantsOf(member)).toMatchObject([{ scopes: ["read", "danger"], allEvents: false, events: [{ eventId: mine.eventId }] }]);

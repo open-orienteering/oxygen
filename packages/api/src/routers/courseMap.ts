@@ -333,7 +333,7 @@ export const courseMapRouter = router({
     .meta({
       mcp: {
         summary: "Lists the printed maps (sheets) with their course, paper, scale and layout",
-        description: "`seq` is the map's number, which other operations take. A course can have several, one per side or part.",
+        description: "`seq` is the map's number, which other operations take. A course can have several, one per side or part. validation is about the page: it does not see a control that lies outside the terrain map itself, which a picture (oxygen_render) shows.",
         risk: "read",
       },
     })
@@ -341,7 +341,8 @@ export const courseMapRouter = router({
     const ctx = { db, event: request.event };
     // One after another: a transaction has one connection.
     const rows = await ctx.db.courseMap.findMany({
-      where: { eventId: ctx.event.id },
+      // A deleted course keeps its maps for when it is restored; until then only an old setter map is shown (§8).
+      where: { eventId: ctx.event.id, OR: [{ courseId: null }, { kind: "setter" }, { course: { removed: false } }] },
       include: {
         template: true,
         class: { select: { seq: true, name: true } },
@@ -628,7 +629,7 @@ export const courseMapRouter = router({
       mcp: {
         summary: "Makes a printed map: of a course, or of all controls",
         description:
-          "It starts from the page that most of the event's course maps have, with your overrides and objects on it. For the maps every course needs, one for each part between map exchanges, use layout.autoSheets.",
+          "It starts from the page that most of the event's course maps have, with your overrides and objects on it. For the maps every course needs, one for each part between map exchanges, use layout.autoSheets. In the answer the map's number is `seq`; id, courseId and templateId are Oxygen's own, which no operation takes.",
         risk: "write",
       },
     })

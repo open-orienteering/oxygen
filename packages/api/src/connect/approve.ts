@@ -32,6 +32,7 @@ const TEXT = {
     cut: "Not all of it is shown.",
     yes: "Yes",
     no: "No",
+    empty: "(nothing)",
     care: "Approve only what you have asked for. The app can do this once, within a few minutes.",
     approve: "Approve",
     deny: "Do not approve",
@@ -61,6 +62,7 @@ const TEXT = {
     cut: "Allt visas inte.",
     yes: "Ja",
     no: "Nej",
+    empty: "(inget)",
     care: "Godkänn bara det du har bett om. Appen kan göra det en gång, inom några minuter.",
     approve: "Godkänn",
     deny: "Godkänn inte",
@@ -85,23 +87,25 @@ const wordsOf = (key: string) => {
 };
 const isEmpty = (value: unknown) => value === null || value === undefined || value === "" || (typeof value === "object" && Object.keys(value).length === 0);
 
-/** A value of any shape, for a person to read. What is empty is left out. */
-export function readable(value: unknown, lang: Lang, depth = 0): Html {
+/** What the page shows of a value. `whole` is for what the user says yes to: nothing is left out, joined or cut. */
+export function readable(value: unknown, lang: Lang, whole = false, depth = 0): Html {
   const t = TEXT[lang];
   if (typeof value === "boolean") return html`${value ? t.yes : t.no}`;
-  if (typeof value !== "object" || value === null) return html`${String(value ?? "")}`;
-  if (depth >= MOST_DEEP) return html`…`;
+  if (isEmpty(value)) return html`${t.empty}`;
+  if (typeof value !== "object") return html`${String(value)}`;
+  if (depth >= MOST_DEEP) return html`${whole ? JSON.stringify(value) : "…"}`;
+  const inner = (part: unknown) => readable(part, lang, whole, depth + 1);
   if (Array.isArray(value)) {
     // A list of one-field things is a list of those fields: the parent's name says what they are.
-    const items = value.filter((item) => !isEmpty(item)).map((item: unknown) => (typeof item === "object" && Object.keys(item!).length === 1 ? Object.values(item!)[0] : item));
-    const more = items.length > MOST_ITEMS ? html`<li>${t.more(items.length - MOST_ITEMS)}</li>` : null;
+    const items = whole ? value : value.filter((item) => !isEmpty(item)).map((item: unknown) => (typeof item === "object" && Object.keys(item!).length === 1 ? Object.values(item!)[0] : item));
+    const shown = whole ? items : items.slice(0, MOST_ITEMS);
+    const more = items.length - shown.length;
     // Short things in a row, others below each other.
-    if (items.every((item) => typeof item !== "object")) return html`${items.slice(0, MOST_ITEMS).join(", ")}${more ? ` … ${t.more(items.length - MOST_ITEMS)}` : null}`;
-    return html`<ul>${items.slice(0, MOST_ITEMS).map((item) => html`<li>${readable(item, lang, depth + 1)}</li>`)}${more}</ul>`;
+    if (items.every((item) => typeof item === "number" || (typeof item === "string" && !item.includes(",")))) return html`${shown.join(", ")}${more > 0 ? ` … ${t.more(more)}` : null}`;
+    return html`<ul>${shown.map((item) => html`<li>${inner(item)}</li>`)}${more > 0 ? html`<li>${t.more(more)}</li>` : null}</ul>`;
   }
-  return html`<dl>${Object.entries(value)
-    .filter(([key, inner]) => !isEmpty(inner) && !/^(baseV|v)ersion$/.test(key))
-    .map(([key, inner]) => html`<dt>${wordsOf(key)}</dt><dd>${readable(inner, lang, depth + 1)}</dd>`)}</dl>`;
+  const fields = Object.entries(value!).filter(([key, part]) => whole || (!isEmpty(part) && !/^(baseV|v)ersion$/.test(key)));
+  return html`<dl>${fields.map(([key, part]) => html`<dt>${wordsOf(key)}</dt><dd>${inner(part)}</dd>`)}</dl>`;
 }
 
 /** The question as it stands: somebody's, open, and not too old. */
@@ -148,7 +152,7 @@ export function registerApprove(scope: FastifyInstance, urls: PublicUrls, contex
 ${shown.calls.map(
   (call) => html`<div class="step"><p>${call.summary}</p>
 ${isEmpty(call.affected) ? null : html`<h2>${t.about}</h2>${readable(call.affected, lang)}${call.truncated ? html`<p class="small">${t.cut}</p>` : null}`}
-${isEmpty(call.input) ? null : html`<h2>${t.input}</h2>${readable(call.input, lang)}`}</div>`,
+${isEmpty(call.input) ? null : html`<h2>${t.input}</h2>${readable(call.input, lang, true)}`}</div>`,
 )}
 ${t.risk[risk] ? html`<p class="warn">${t.risk[risk]}</p>` : null}
 <p class="small">${t.own}</p><blockquote>${shown.what}</blockquote>

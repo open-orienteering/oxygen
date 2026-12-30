@@ -54,7 +54,7 @@ interface Row {
 }
 
 /** One statement: the pool of the MCP-only service is small, and the row is one state. */
-async function load(db: PrismaClient, from: Prisma.Sql, now: Date): Promise<Connection | null> {
+async function load(db: Pick<PrismaClient, "$queryRaw">, from: Prisma.Sql, now: Date): Promise<Connection | null> {
   const oldest = new Date(now.getTime() - approvalDays() * DAY_MS);
   const [row] = await db.$queryRaw<Row[]>`
     SELECT g.id, g.user_id, u.email, u.display_name, u.is_admin, g.client_id, g.client_name, g.resource,
@@ -95,7 +95,7 @@ export async function connectionOfToken(db: PrismaClient, token: string, now = n
 }
 
 /** A connection as it is now, or null when it has ended. */
-export async function connectionById(db: PrismaClient, grantId: string, now = new Date()): Promise<Connection | null> {
+export async function connectionById(db: Pick<PrismaClient, "$queryRaw">, grantId: string, now = new Date()): Promise<Connection | null> {
   return load(
     db,
     Prisma.sql`NULL::timestamptz AS token_expires_at

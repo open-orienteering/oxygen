@@ -169,6 +169,8 @@ let lastPruned = 0;
 export async function pruneCalls(db: PrismaClient, nowMs = Date.now()): Promise<void> {
   if (nowMs - lastPruned < DAY_MS) return;
   lastPruned = nowMs;
+  // A question nobody answered shows an input that the log itself would have shortened.
+  await db.mcpApproval.deleteMany({ where: { decision: null, call: { expiresAt: { lt: new Date(nowMs) } } } });
   await db.mcpCall.deleteMany({ where: { at: { lt: new Date(nowMs - logDays() * DAY_MS) } } });
 }
 

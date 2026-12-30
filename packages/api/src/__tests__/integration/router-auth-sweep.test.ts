@@ -61,6 +61,12 @@ const MEMBER_REACHABLE: Array<string | RegExp> = [
   "eventor.eventDetail",
   "eventor.fetchEntryHistory",
   /^registrationTrends\./,
+  // The caller's own connections; saving the settings asks for an instance admin.
+  "connectedApps.state",
+  "connectedApps.list",
+  "connectedApps.calls",
+  "connectedApps.update",
+  "connectedApps.revoke",
   // Club names only; the DB load figure; a checkout checks event.manage / admin in its handler.
   "club.searchDirectory",
   "event.dbStatus",

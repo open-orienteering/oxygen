@@ -16,6 +16,7 @@ describe("findOperations on Oxygen's own operations", () => {
     ["list the courses", "course.list"],
     ["controls of the event", "control.list"],
     ["printed maps", "courseMap.list"],
+    ["change the event's date", "event.setTimeSettings"],
     ["maps", "course.mapMetadata"],
     ["position of controls", "course.controlCoordinates"],
     ["uploaded images", "graphics.list"],

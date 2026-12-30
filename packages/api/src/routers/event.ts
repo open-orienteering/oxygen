@@ -436,7 +436,7 @@ export const eventRouter = router({
     .meta({
       race: true,
       mcp: {
-        summary: "Sets the event's date, time zone and zero time",
+        summary: "Changes the event's date, time zone and zero time",
         description:
           "Start with event.getTimeSettings and send what is to stay as it is. Moving the zero time leaves every start at the same time of day. It is refused once there are finishes, punches or read-out cards. Confirmed, because the courses are open to everyone from the day after the date: an earlier date can show them before the race, and takes the right to see them.",
         risk: "destructive",
@@ -1511,7 +1511,8 @@ async function deletableEvent(ctx: Context, nameId: string) {
   const event = await prisma().event.findUnique({
     where: { nameId },
   });
-  if (!event || event.removed) {
+  // To a connection limited to some events, the others are not there.
+  if (!event || event.removed || (ctx.mcp?.events && !ctx.mcp.events.has(event.id))) {
     throw new TRPCError({
       code: "NOT_FOUND",
       message: `Event "${nameId}" not found`,

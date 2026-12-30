@@ -115,11 +115,13 @@ export function registerOAuth(server: FastifyInstance, urls: PublicUrls, door: D
           const grant = await prisma().mcpGrant.findUnique({ where: { id: result.ended.grantId }, select: { userId: true, clientName: true } });
           if (grant) await logSignIn("reuse", { ...grant, grantId: result.ended.grantId }, from, result.ended.reason.toUpperCase());
         }
+        if (result.error === "slow_down") return reply.code(429).header("Retry-After", "60").send(invalid("slow_down", "Too many refreshes. Keep the tokens you get."));
         return refuse(req, reply, invalid(result.error, result.error === "invalid_target" ? "The resource is another address than the one approved." : "The code or token is used up, expired, or its connection has ended. Connect again."));
       }
       const { pair, connection } = result;
       await logSignIn(kind === "refresh_token" ? "refreshed" : "connected", { grantId: connection.grantId, userId: connection.user.id, clientName: connection.clientName }, from);
-      await sweepTokens(prisma());
+      // The answer does not wait for it, nor fail with it.
+      void sweepTokens(prisma()).catch((err: unknown) => req.log.error({ err }, "[MCP] old tokens were not cleared away"));
       return { access_token: pair.access, token_type: "Bearer", expires_in: ACCESS_MS / 1000, refresh_token: pair.refresh, scope: [...connection.scopes].join(" ") };
     });
 
@@ -128,6 +130,7 @@ export function registerOAuth(server: FastifyInstance, urls: PublicUrls, door: D
       const token = form?.get("token");
       if (!token) return refuse(req, reply, invalid("invalid_request", "Missing: token"));
       const ended = await revokeToken(prisma(), token, form!.get("client_id"));
+      if (!ended && door.tooMany(req, reply)) return reply;
       if (ended) {
         const grant = await prisma().mcpGrant.findUniqueOrThrow({ where: { id: ended }, select: { userId: true, clientName: true } });
         await logSignIn("revoked", { ...grant, grantId: ended }, clientAddress(req));

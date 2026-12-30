@@ -12,6 +12,7 @@ import {
   coursesEditProcedure,
   coursesViewProcedure,
   router,
+  assertMayChangeShared,
 } from "../trpc.js";
 
 export interface GraphicListItem {
@@ -165,6 +166,7 @@ export const graphicsRouter = router({
       }),
     )
     .mutation(async ({ ctx, input }) => {
+      if (input.scope === "club") assertMayChangeShared(ctx);
       let prepared: Awaited<ReturnType<typeof prepareGraphicUpload>>;
       try {
         // Decoding up to 64 MP, up to three times: through the print gate, as other image work.
@@ -201,6 +203,7 @@ export const graphicsRouter = router({
       }),
     )
     .mutation(async ({ ctx, input }) => {
+      assertMayChangeShared(ctx);
       const source = await ctx.db.graphic.findFirst({
         where: { id: BigInt(input.id), eventId: ctx.event.id },
       });
@@ -247,6 +250,8 @@ export const graphicsRouter = router({
     })
     .input(z.object({ id: z.number().int().positive().describe("The image's id (graphics.list)") }))
     .mutation(async ({ ctx, input }) => {
+      const own = await ctx.db.graphic.count({ where: { id: BigInt(input.id), eventId: ctx.event.id } });
+      if (own === 0) assertMayChangeShared(ctx);
       const result = await ctx.db.graphic.deleteMany({
         where: {
           id: BigInt(input.id),

@@ -24,15 +24,31 @@ const matches = (have: string, want: string) => {
   return have.startsWith(stem);
 };
 
-function score(op: Operation, wanted: readonly string[]): number {
+interface Wanted {
+  word: string;
+  /** From 1 for a word of nearly every operation to 2 for one that few have: "date" says more than "event". */
+  weight: number;
+}
+
+const allWords = ({ path, meta }: Operation) => words(`${path} ${meta.summary}`);
+
+function weighed(wanted: readonly string[], operations: readonly Operation[]): Wanted[] {
+  const texts = operations.map(allWords);
+  return wanted.map((word) => {
+    const share = texts.filter((text) => text.some((w) => matches(w, word))).length / texts.length;
+    return { word, weight: 1 + (1 - share) ** 8 };
+  });
+}
+
+function score(op: Operation, wanted: readonly Wanted[]): number {
   const name = words(op.path);
   const summary = words(op.meta.summary);
   const rest = words(op.meta.description ?? "");
   let total = 0;
-  for (const want of wanted) {
-    if (name.some((w) => matches(w, want))) total += 5;
-    else if (summary.some((w) => matches(w, want))) total += 3;
-    else if (rest.some((w) => matches(w, want))) total += 1;
+  for (const { word, weight } of wanted) {
+    if (name.some((w) => matches(w, word))) total += 5 * weight;
+    else if (summary.some((w) => matches(w, word))) total += 3 * weight;
+    else if (rest.some((w) => matches(w, word))) total += weight;
   }
   return total;
 }
@@ -45,7 +61,7 @@ const isRead = ({ meta }: Operation) => meta.risk === "read";
 
 /** The best matches first, reads before the rest where they are equal; every operation of the area when there is no query. A query without a word matches nothing. */
 export function findOperations(registry: Registry, query: string | undefined, area: string | undefined, limit: number) {
-  const wanted = words(query ?? "");
+  const wanted = weighed(words(query ?? ""), [...registry.operations.values()]);
   const pool = [...registry.operations.values()].filter((op) => !area || op.area === area);
   const hits = query
     ? pool

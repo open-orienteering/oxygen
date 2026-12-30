@@ -7,6 +7,7 @@ import { createHash, timingSafeEqual } from "node:crypto";
 import type { PrismaClient } from "../../db.js";
 import { Prisma } from "../../generated/prisma/client.js";
 import { connectionById, endConnection, type Connection } from "./grants.js";
+import { connectionSettings } from "./settings.js";
 import { hashOf, isSecret, mintSecret } from "./tokens.js";
 
 export const ACCESS_MS = 60 * 60_000;
@@ -23,9 +24,11 @@ export interface TokenPair {
 export type Exchange =
   | { pair: TokenPair; connection: Connection }
   /** `ended`: this request ended the connection, for this reason. */
-  | { error: "invalid_grant" | "invalid_target"; ended?: { grantId: string; reason: string } };
+  | { error: "invalid_grant" | "invalid_target" | "slow_down"; ended?: { grantId: string; reason: string } };
 
 const DEAD: Exchange = { error: "invalid_grant" };
+/** Far more than a client needs that keeps the tokens it gets. */
+const PAIRS_A_MINUTE = 10;
 type Tx = Prisma.TransactionClient;
 
 /** S256 of a verifier, against the challenge the browser brought. */
@@ -66,7 +69,8 @@ export async function exchangeCode(db: PrismaClient, ask: CodeAsk, now = new Dat
   const { grantId, grant } = found;
   if (ask.resource !== undefined && ask.resource !== grant.resource) return { error: "invalid_target" };
 
-  const done = await db.$transaction(async (tx) => {
+  await connectionSettings();
+  return db.$transaction(async (tx) => {
     if (!(await lock(tx, grantId))) return DEAD;
     const { usedAt, expiresAt } = await tx.mcpAuthCode.findUniqueOrThrow({ where: { codeHash } });
     // Whoever brings a code again may have stolen it, or the first one had.
@@ -74,9 +78,8 @@ export async function exchangeCode(db: PrismaClient, ask: CodeAsk, now = new Dat
     if (expiresAt <= now) return DEAD;
     await tx.mcpAuthCode.update({ where: { codeHash }, data: { usedAt: now } });
     await tx.mcpGrant.update({ where: { id: grantId }, data: { activatedAt: now } });
-    return { pair: await issue(tx, grantId, null, now) };
+    return paired(tx, grantId, null, now);
   });
-  return whole(db, grantId, done, now);
 }
 
 export type RefreshVerdict = "rotate" | "retry" | "reuse" | "dead";
@@ -96,19 +99,21 @@ export async function rotateRefresh(db: PrismaClient, ask: { token: string; clie
   if (ask.resource !== undefined && ask.resource !== found.grant.resource) return { error: "invalid_target" };
   const { id, grantId, parentId } = found;
 
-  const done = await db.$transaction(async (tx) => {
+  await connectionSettings();
+  return db.$transaction(async (tx) => {
     if (!(await lock(tx, grantId))) return DEAD;
     const verdict = refreshVerdict(await tx.mcpToken.findUniqueOrThrow({ where: { id } }), now);
     if (verdict === "dead") return DEAD;
     if (verdict === "reuse") return end(tx, grantId, "token_reuse", now);
+    const lately = await tx.mcpToken.count({ where: { grantId, kind: "refresh", createdAt: { gt: new Date(now.getTime() - 60_000) } } });
+    if (lately >= PAIRS_A_MINUTE) return { error: "slow_down" };
     if (verdict === "rotate") {
       await tx.mcpToken.update({ where: { id }, data: { usedAt: now } });
       // A retry gave out twins. The one that is used first is the client's.
       if (parentId) await tx.mcpToken.updateMany({ where: { parentId, kind: "refresh", usedAt: null, id: { not: id } }, data: { revokedAt: now } });
     }
-    return { pair: await issue(tx, grantId, id, now) };
+    return paired(tx, grantId, id, now);
   });
-  return whole(db, grantId, done, now);
 }
 
 async function end(tx: Tx, grantId: string, reason: string, now: Date): Promise<Exchange> {
@@ -116,18 +121,23 @@ async function end(tx: Tx, grantId: string, reason: string, now: Date): Promise<
   return { error: "invalid_grant", ended: { grantId, reason } };
 }
 
-/** With the connection the pair is for. A user who may not connect any more gets no pair, whatever the token was. */
-async function whole(db: PrismaClient, grantId: string, done: Exchange | { pair: TokenPair }, now: Date): Promise<Exchange> {
-  if ("error" in done) return done;
-  const connection = await connectionById(db, grantId, now);
-  return connection ? { pair: done.pair, connection } : DEAD;
+/**
+ * The pair and the connection it is for. All in the transaction: were the pair
+ * stored and the answer then lost to an error here, the client would come again
+ * with a secret that counts as used, and end its own connection. The settings
+ * are read before, so that this needs no second connection to the database.
+ * A user who may not connect any more gets no pair, whatever the token was.
+ */
+async function paired(tx: Tx, grantId: string, parentId: string | null, now: Date): Promise<Exchange> {
+  const connection = await connectionById(tx, grantId, now);
+  return connection ? { pair: await issue(tx, grantId, parentId, now), connection } : DEAD;
 }
 
-/** Ends the connection a token of either kind belongs to; its id, or null when there was none to end. */
+/** Ends the connection a live token of either kind belongs to; its id, or null when there was none to end. One from an old log ends nothing. */
 export async function revokeToken(db: PrismaClient, token: string, clientId: string | undefined, now = new Date()): Promise<string | null> {
   if (!isSecret("access", token) && !isSecret("refresh", token)) return null;
-  const found = await db.mcpToken.findUnique({ where: { tokenHash: hashOf(token) }, select: { grantId: true, grant: { select: { clientId: true } } } });
-  if (!found || (clientId !== undefined && found.grant.clientId !== clientId)) return null;
+  const found = await db.mcpToken.findUnique({ where: { tokenHash: hashOf(token) }, select: { grantId: true, usedAt: true, revokedAt: true, expiresAt: true, grant: { select: { clientId: true } } } });
+  if (!found || found.usedAt || found.revokedAt || found.expiresAt <= now || (clientId !== undefined && found.grant.clientId !== clientId)) return null;
   return (await endConnection(db, found.grantId, "client", null, now)) ? found.grantId : null;
 }
 

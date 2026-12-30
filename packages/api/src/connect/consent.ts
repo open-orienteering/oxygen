@@ -27,7 +27,7 @@ const TEXT = {
     title: (host: string) => `Let ${host} into Oxygen?`,
     calls: (name: string) => `The app calls itself “${name}”.`,
     here: "The approval goes to a program on this computer. Go on only if you have just started connecting it yourself: any program here can say it is this one.",
-    there: (host: string) => `The approval goes to ${host}.`,
+    there: (host: string) => `The approval goes to ${host}. Go on only if you have just started connecting it yourself.`,
     account: "Signed in as",
     address: "Address",
     until: "Until",
@@ -62,7 +62,7 @@ const TEXT = {
     title: (host: string) => `Släppa in ${host} i Oxygen?`,
     calls: (name: string) => `Appen kallar sig ”${name}”.`,
     here: "Godkännandet går till ett program på den här datorn. Fortsätt bara om du själv just har börjat ansluta det: vilket program som helst här kan säga att det är det här.",
-    there: (host: string) => `Godkännandet går till ${host}.`,
+    there: (host: string) => `Godkännandet går till ${host}. Fortsätt bara om du själv just har börjat ansluta det.`,
     account: "Inloggad som",
     address: "Adress",
     until: "Till och med",
@@ -241,7 +241,7 @@ export function registerConsent(scope: FastifyInstance, urls: PublicUrls, contex
       await logSignIn("denied", who, clientAddress(req));
       return reply.redirect(answerUrl(ask.redirect.url, urls, ask.state, { error: "access_denied" }), 303);
     }
-    const asked = { scopes: form.getAll("scope"), events: form.get("events") === "some" ? form.getAll("event") : null };
+    const asked = { scopes: form.getAll("scope"), events: form.get("events") === "all" ? null : form.getAll("event") };
     const choice = choiceOf(user, asked, await choosableEvents(ctx));
     if (!choice) return show(reply, begun, { ...asked, noEvent: true }, 422);
 

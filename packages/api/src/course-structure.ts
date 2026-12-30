@@ -454,13 +454,14 @@ export async function assertCourseVersion(
     const ids = await publicIdsOf(db, eventId, diff);
     differing = diff.map((id) => String(ids.get(id) ?? id));
   }
+  const named = await db.course.findUniqueOrThrow({ where: { id: c.id }, select: { name: true } });
   throw versionConflict({
     kind: "course",
     id: c.seq,
     version: version.toString(),
     current: current.structure,
     differing,
-  });
+  }, `. It is now called "${named.name}"${differing?.length === 0 ? " and has the controls and legs you read; its name or a setting changed" : ""}. course.detail shows all of it.`);
 }
 
 /**

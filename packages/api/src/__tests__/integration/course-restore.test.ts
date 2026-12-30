@@ -50,6 +50,17 @@ describe("course.restore", () => {
     expect(entry.payload).toMatchObject({ fields: { removed: false, name: "Long" } });
   });
 
+  it("takes its printed maps out of the list while it is deleted", async () => {
+    const { id } = await api.course.create({ name: "Mapped", controlIds: [31, 32] });
+    const { seq } = await api.courseMap.create({ courseId: id });
+    const listed = async () => (await api.courseMap.list()).some((map) => map.seq === seq);
+    expect(await listed()).toBe(true);
+    await api.course.delete({ id });
+    expect(await listed()).toBe(false);
+    await api.course.restore({ id });
+    expect(await listed()).toBe(true);
+  });
+
   it("leaves out the controls deleted since, in every alternative and at the ends", async () => {
     const lastStart = (await api.control.create({ kind: "start", name: "Far start", xpos: 5, ypos: 5 })).id;
     const { id } = await api.course.create({ name: "Pruned" });

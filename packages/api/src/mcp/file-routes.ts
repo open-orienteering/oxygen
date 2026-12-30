@@ -8,7 +8,7 @@ import type { IncomingMessage } from "node:http";
 import type { Readable } from "node:stream";
 import { errorCodes, type FastifyInstance, type FastifyReply, type FastifyRequest } from "fastify";
 import { prisma } from "../db.js";
-import { fillSlot, slotOf, type Slot, type StoredFile } from "./file-store.js";
+import { FileError, fillSlot, slotOf, type Slot, type StoredFile } from "./file-store.js";
 import { isToken, MAX_FILE_BYTES, maxBytesOf, PURPOSES, UPLOAD_PATH } from "./files.js";
 import { logCall } from "./log.js";
 import { fromUserAgent } from "./server.js";
@@ -86,7 +86,11 @@ export function registerFileRoutes(server: FastifyInstance, allowedOrigins: stri
         if (!slot) return reply.code(404).send(NO_PLACE);
         const bytes = Buffer.isBuffer(req.body) ? req.body : Buffer.alloc(0);
         const { takes } = PURPOSES[slot.purpose];
-        const stored = await fillSlot(prisma(), slot, bytes);
+        const stored = await fillSlot(prisma(), slot, bytes).catch((err: unknown) => {
+          if (err instanceof FileError) return err;
+          throw err;
+        });
+        if (stored instanceof FileError) return answer(req, reply, slot, 429, { error: stored.error.message }, stored.error.code);
         if (stored === "wrong") return answer(req, reply, slot, 415, { error: `The file is not what goes here: ${takes.join(" or ")}. The address still works.` }, "BAD_FILE");
         if (stored === "taken") return answer(req, reply, slot, 409, TAKEN, "FILE_USED");
         return answer(req, reply, slot, 201, stored);

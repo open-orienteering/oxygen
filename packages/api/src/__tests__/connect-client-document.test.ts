@@ -99,6 +99,12 @@ describe("the page", () => {
 });
 
 describe("readable", () => {
+  it("leaves out nothing of what the user says yes to", () => {
+    const deep = { a: { b: { c: { d: { e: { isAdmin: true } } } } } };
+    expect(readable(deep, "en", true).text).toContain("{&#34;isAdmin&#34;:true}");
+    expect(readable(Array.from({ length: 30 }, (_, i) => i), "en", true).text).toContain("29");
+    expect(readable({ version: "7", description: null, list: [{ id: 1 }, { id: 2 }] }, "en", true).text).toBe("<dl><dt>Version</dt><dd>7</dd><dt>Description</dt><dd>(nothing)</dd><dt>List</dt><dd><ul><li><dl><dt>Id</dt><dd>1</dd></dl></li><li><dl><dt>Id</dt><dd>2</dd></dl></li></ul></dd></dl>");
+  });
   it("shows any value to a person", () => {
     const value = { nameId: "spring", isTestEvent: false, none: null, empty: [], courses: [{ id: 1, name: "<A>" }], codes: [31, { code: 32 }], version: 7 };
     expect(readable(value, "en").text).toBe("<dl><dt>Name id</dt><dd>spring</dd><dt>Is test event</dt><dd>No</dd><dt>Courses</dt><dd><ul><li><dl><dt>Id</dt><dd>1</dd><dt>Name</dt><dd>&#60;A&#62;</dd></dl></li></ul></dd><dt>Codes</dt><dd>31, 32</dd></dl>");

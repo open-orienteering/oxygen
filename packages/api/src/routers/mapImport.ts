@@ -120,7 +120,7 @@ export const mapImportRouter = router({
     .meta({
       mcp: {
         summary: "How far the import of the event's map is, and what it reported",
-        description: "null when the event has had no map. The map can be used once state is done; error says why it failed.",
+        description: "Ask with fields [\"state\", \"error\"]: the whole report is long. null when the event has had no map. The map can be used once state is done; error says why it failed.",
         risk: "read",
       },
     }).query(async ({ ctx }) => {

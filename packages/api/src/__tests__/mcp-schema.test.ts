@@ -1,6 +1,6 @@
 import { describe, expect, it } from "vitest";
 import { z } from "zod";
-import { inputJsonSchema, looseLeaves, schemaHash, surfaceProjection, undescribedFields, unknownFields } from "../mcp/schema.js";
+import { inputJsonSchema, looseLeaves, readableSchema, schemaHash, surfaceProjection, undescribedFields, unknownFields } from "../mcp/schema.js";
 
 const missing = (input: z.ZodType) => undescribedFields(inputJsonSchema(input));
 const loose = (input: z.ZodType) => looseLeaves(inputJsonSchema(input));
@@ -254,5 +254,24 @@ describe("unknownFields", () => {
 
   it("passes over what the caller says it cannot see into", () => {
     expect(unknownFields(inputJsonSchema(site), { at: { $ref: "a.b" } }, (value) => typeof value === "object" && value !== null && "$ref" in value)).toEqual([]);
+  });
+});
+
+describe("readableSchema", () => {
+  const shown = (input: z.ZodType) => readableSchema(inputJsonSchema(input), input);
+
+  it("leaves out the bounds every whole number has, and keeps the real ones", () => {
+    expect(shown(z.object({ a: z.number().int(), b: z.number().int().min(0).max(9) })).properties).toEqual({
+      a: { type: "integer" },
+      b: { type: "integer", minimum: 0, maximum: 9 },
+    });
+  });
+
+  it("writes a part that a long schema repeats only once", () => {
+    const part = z.object(Object.fromEntries(Array.from({ length: 30 }, (_, i) => [`field${i}`, z.string().describe("A field with a description")])));
+    const long = z.object({ one: part, two: part, three: part });
+    const schema = shown(long);
+    expect(JSON.stringify(schema).length).toBeLessThan(JSON.stringify(inputJsonSchema(long)).length / 2);
+    expect(Object.keys(schema.$defs as object)).toHaveLength(1);
   });
 });

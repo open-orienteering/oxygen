@@ -176,7 +176,7 @@ export const courseObjectRouter = router({
       mcp: {
         summary: "Makes an image on the map fill the map frame of one printed map exactly",
         description:
-          "For a background or a picture over the whole map. It is stretched to the frame's shape and stands upright on the page. When that map's scale, frame or place changes, fit it again.",
+          "For a background or a picture over the whole map. It is stretched to the frame's shape and stands upright on the page. A picture that is not see-through hides the map below it: look at the result with oxygen_render. When that map's scale, frame or place changes, fit it again.",
         risk: "write",
       },
     })
@@ -221,7 +221,7 @@ export const courseObjectRouter = router({
       mcp: {
         summary: "Deletes an object from the map, on every map that shows it",
         description:
-          "It cannot be brought back. To take it off one course only, change its scope.",
+          "Only a restore point (restorePoint.list) brings it back, with all else the courses had then. To take it off one course only, change its scope.",
         risk: "write",
       },
     })

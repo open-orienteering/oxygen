@@ -23,6 +23,7 @@ import {
   manageProcedure,
   raceOperateProcedure,
   assertNotNodeForward,
+  assertMayChangeShared,
 } from "../trpc.js";
 import { getSetting, setSetting, prisma, sanitizeNameId, isReservedEventSlug } from "../db.js";
 import type { Prisma, PrismaClient } from "../generated/prisma/client.js";
@@ -1532,7 +1533,8 @@ export const eventorRouter = router({
       },
     })
     .input(z.object({ env: envField }))
-    .mutation(async ({ input }) => {
+    .mutation(async ({ ctx, input }) => {
+      assertMayChangeShared(ctx);
       if (runnerDbSyncRunning) {
         throw new TRPCError({
           code: "CONFLICT",
@@ -1561,6 +1563,7 @@ export const eventorRouter = router({
     })
     .input(z.object({ env: eventorInstance.optional() }).optional())
     .mutation(async ({ ctx, input }) => {
+      assertMayChangeShared(ctx);
       const event = await ctx.db.event.findUnique({
         where: { id: ctx.event.id },
         select: { eventorEnv: true },

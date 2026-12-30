@@ -199,6 +199,14 @@ describe("a connection", () => {
     expect((await callTool(client, "oxygen_events")).value.events).toEqual([]);
   });
 
+  it("changes nothing that other events share when it is limited to some", async () => {
+    const { client } = await connect(member.id, { events: [a.eventId], scopes: ["read", "write"] });
+    const upload = (scope: string) => ({ op: "graphics.upload", input: { scope, name: "x.svg", fileDataBase64: Buffer.from('<svg xmlns="http://www.w3.org/2000/svg" width="9" height="9"><path d="M0 0h9v9z"/></svg>').toString("base64") } });
+    const { value } = await callTool(client, "oxygen_write", { event: a.nameId, calls: [upload("club")] });
+    expect(value.results[0].error).toMatchObject({ code: "FORBIDDEN", message: expect.stringContaining("what all events share") });
+    expect((await callTool(client, "oxygen_write", { event: a.nameId, calls: [upload("event")] })).value.applied).toBe(1);
+  });
+
   it("stops in the middle of a batch when it is ended there", async () => {
     const { client, id } = await connect(member.id);
     const op = appRegistry().operations.get("control.create")!;
@@ -224,7 +232,7 @@ describe("a connection", () => {
     expect(put).toMatch(/^https:\/\/mcp\.example\.org\/api\/mcp\/files\/up\//);
     const send = () => server.inject({ method: "PUT", url: new URL(put).pathname, payload: '<svg xmlns="http://www.w3.org/2000/svg" width="5" height="5"/>' });
     expect((await send()).statusCode).toBe(201);
-    const upload = { event: a.nameId, calls: [{ op: "graphics.upload", input: { name: "dot.svg", contentBase64: { $file: file } } }] };
+    const upload = { event: a.nameId, calls: [{ op: "graphics.upload", input: { name: "dot.svg", fileDataBase64: { $file: file } } }] };
     expect((await callTool(two.client, "oxygen_write", upload)).value.results[0].error.code).toBe("BAD_FILE");
 
     const made = await callTool(one.client, "oxygen_write", { event: a.nameId, calls: [control(51)] });

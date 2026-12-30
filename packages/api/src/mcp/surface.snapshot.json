@@ -698,6 +698,12 @@
       "summary": "Makes a map from the club's library the event's map, in place of the one it has",
       "input": "dd71f382e37ec7d1"
     },
+    "course.useClubMapPreview": {
+      "type": "query",
+      "risk": "read",
+      "summary": "Which map course.useClubMap would take, and which one it would replace",
+      "input": "dd71f382e37ec7d1"
+    },
     "course.variantList": {
       "type": "query",
       "risk": "read",
@@ -987,7 +993,7 @@
     "event.setTimeSettings": {
       "type": "mutation",
       "risk": "destructive",
-      "summary": "Sets the event's date, time zone and zero time",
+      "summary": "Changes the event's date, time zone and zero time",
       "input": "54dce70d1b4e39ee"
     },
     "event.startScreen": {

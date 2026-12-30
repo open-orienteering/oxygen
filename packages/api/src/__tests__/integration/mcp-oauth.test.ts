@@ -101,6 +101,17 @@ describe("a code", () => {
 });
 
 describe("a refresh token", () => {
+  it("is not exchanged without end", async () => {
+    let pair = await connected();
+    const { id } = pair;
+    for (let i = 1; i < 10; i++) pair = { id, ...(await refresh(server, pair.refresh_token)).json() };
+    const last = await refresh(server, pair.refresh_token);
+    expect([last.statusCode, last.headers["retry-after"]]).toEqual([429, "60"]);
+    // It is still good, a minute later.
+    await prisma().mcpToken.updateMany({ where: { grantId: id }, data: { createdAt: minutes(-2) } });
+    expect((await refresh(server, pair.refresh_token)).statusCode).toBe(200);
+  });
+
   it("is replaced at every use", async () => {
     const first = await connected();
     const second = (await refresh(server, first.refresh_token)).json();
@@ -150,6 +161,12 @@ it("ends the connection at a client's word, by either token, and answers the sam
     expect(await grantOf(pair.id)).toMatchObject({ revokeReason: "client" });
   }
   expect((await revoke(server, "oxa_unknown")).statusCode).toBe(200);
+
+  // One that was used already, from an old log, ends nothing.
+  const pair = await connected();
+  const live = (await refresh(server, pair.refresh_token)).json();
+  expect((await revoke(server, pair.refresh_token)).statusCode).toBe(200);
+  expect(await worksWith(live.access_token)).toBe(true);
 });
 
 it("takes a form and nothing else, of some size, and not without end", async () => {
