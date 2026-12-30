@@ -163,6 +163,17 @@ const server = createServer((req, res) => {
     return;
   }
 
+  // An app that connects to Oxygen (mcp.spec.ts): its document about itself, and where the approval arrives.
+  if (req.method === "GET" && pathname === "/mcp-client.json") {
+    const client = { client_id: `http://127.0.0.1:${PORT}/mcp-client.json`, client_name: "Stub app", redirect_uris: ["http://127.0.0.1/mcp-callback"] };
+    send(res, 200, JSON.stringify(client), "application/json");
+    return;
+  }
+  if (req.method === "GET" && pathname === "/mcp-callback") {
+    send(res, 200, "Back in the app", "text/plain");
+    return;
+  }
+
   if (req.method === "GET" && pathname === "/__lastUpload") {
     send(res, 200, lastUpload, "text/plain");
     return;

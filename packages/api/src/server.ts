@@ -34,6 +34,7 @@ import { registerRenderRoute } from "./course-maps/render-route.js";
 import { registerCourseMapRoutes } from "./course-maps/routes.js";
 import { registerStaticServe } from "./staticServe.js";
 import { registerMcp } from "./mcp/http.js";
+import { registerConnectPages } from "./connect/routes.js";
 import { createReadyCheck, registerReadyRoute } from "./ready.js";
 import { requestForLog } from "./request-log.js";
 import { registerSecurityHeaders } from "./securityHeaders.js";
@@ -164,6 +165,7 @@ async function registerFull(server: FastifyInstance): Promise<void> {
   });
 
   registerMcp(server);
+  registerConnectPages(server);
 
   const SERVER_START = new Date().toISOString();
   // Baked in at image build time (Dockerfile ARG BUILD_ID). Gives the web

@@ -14,6 +14,7 @@ import { LibraryTemplatesTab } from "./LibraryTemplatesTab";
 import { UsersAdminPanel } from "../components/UsersAdminPanel";
 import { MaintenancePanel } from "../components/MaintenancePanel";
 import { EventorKeysPanel } from "../components/EventorKeysPanel";
+import { ConnectedAppsPanel } from "../components/ConnectedAppsPanel";
 import { HeightDataPanel } from "../components/HeightDataPanel";
 import { NorthLinesBadge } from "../components/NorthLinesBadge";
 import { ClubMapImportState } from "../components/ClubMapImportState";
@@ -21,7 +22,7 @@ import { ClubMapInterval } from "../components/ClubMapInterval";
 import { isClubMapImportPending } from "../lib/club-map-import";
 import { saveBlob } from "../lib/download-api";
 
-const CLUB_TABS = ["maps", "templates", "controls", "classes", "groups"] as const;
+const CLUB_TABS = ["maps", "templates", "controls", "classes", "groups", "apps"] as const;
 const ADMIN_TABS = ["users", "eventor", "terrain", "maintenance"] as const;
 
 type SettingsTab = (typeof CLUB_TABS)[number] | (typeof ADMIN_TABS)[number];
@@ -32,6 +33,7 @@ const TAB_LABEL_KEYS = {
   controls: "tabControls",
   classes: "tabClasses",
   groups: "tabGroups",
+  apps: "tabApps",
   users: "tabUsers",
   eventor: "tabEventor",
   terrain: "tabTerrain",
@@ -206,6 +208,8 @@ export function SettingsPage() {
           <HeightDataPanel />
         ) : tab === "maintenance" ? (
           <MaintenancePanel />
+        ) : tab === "apps" ? (
+          <ConnectedAppsPanel />
         ) : tab === "groups" ? (
           <LibraryGroupsTab />
         ) : tab === "classes" ? (

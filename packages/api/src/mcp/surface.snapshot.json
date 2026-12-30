@@ -327,6 +327,24 @@
       "summary": "Changes the name or the content of a page template of the club's library",
       "input": "408e4522a0cd721c"
     },
+    "connectedApps.calls": {
+      "hidden": "Only the user decides what a connection may do, in the web app."
+    },
+    "connectedApps.list": {
+      "hidden": "Only the user decides what a connection may do, in the web app."
+    },
+    "connectedApps.revoke": {
+      "hidden": "Only the user decides what a connection may do, in the web app."
+    },
+    "connectedApps.saveSettings": {
+      "hidden": "Only the user decides what a connection may do, in the web app."
+    },
+    "connectedApps.state": {
+      "hidden": "Only the user decides what a connection may do, in the web app."
+    },
+    "connectedApps.update": {
+      "hidden": "Only the user decides what a connection may do, in the web app."
+    },
     "control.check": {
       "type": "mutation",
       "risk": "write",

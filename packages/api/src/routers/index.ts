@@ -37,6 +37,7 @@ import { layoutRouter } from "./layout.js";
 import { graphicsRouter } from "./graphics.js";
 import { restorePointRouter } from "./restorePoint.js";
 import { demSettingsRouter } from "./demSettings.js";
+import { connectedAppsRouter } from "./connectedApps.js";
 
 export const appRouter = router({
   // The active orienteering event. Kept under the `competition` namespace
@@ -83,6 +84,7 @@ export const appRouter = router({
   graphics: graphicsRouter,
   restorePoint: restorePointRouter,
   demSettings: demSettingsRouter,
+  connectedApps: connectedAppsRouter,
 });
 
 export type AppRouter = typeof appRouter;

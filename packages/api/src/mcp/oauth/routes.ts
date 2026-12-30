@@ -32,10 +32,10 @@ export function formOf(text: string): Map<string, string> | null {
 
 const invalid = (error: string, error_description: string) => ({ error, error_description });
 
-export type SignInStep = "approved" | "denied" | "connected" | "refreshed" | "reuse" | "revoked";
+export type SignInStep = "approved" | "denied" | "connected" | "refreshed" | "reuse" | "changed" | "revoked" | "paused" | "resumed";
 
 /** A row in the call log for a step of the sign-in. No token or code is in it. */
-export async function logSignIn(op: SignInStep, who: { grantId?: string; userId: string | null; clientName: string }, remoteAddr: string, errorCode?: string): Promise<void> {
+export async function logSignIn(op: SignInStep, who: { grantId?: string; userId: string | null; clientName: string }, remoteAddr?: string, errorCode?: string): Promise<void> {
   await logCall(
     { tool: "auth", client: { name: who.clientName, version: "" }, userId: who.userId, grantId: who.grantId, batchId: randomUUID(), op, remoteAddr },
     { outcome: errorCode ? "refused" : "ok", errorCode },
