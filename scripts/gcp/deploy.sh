@@ -45,6 +45,10 @@ source "${OXYGEN_GCP_ENV:-./env.sh}"
 DEM_SECRET="${DEM_SECRET:-oxygen-geotorget-credentials}"
 # Node-to-node sync secret (SYNC_SHARED_SECRET on the cloud); provision.sh creates it.
 SYNC_SECRET="${SYNC_SECRET:-oxygen-sync-secret}"
+# The second service, with MCP for Claude alone (docs/ops/mcp.md). Only with MCP_HOST in env.sh.
+MCP_SERVICE="${SERVICE}-mcp"
+MCP_HOST="${MCP_HOST:-}"
+APP_HOST="${APP_HOST:-}"
 
 REPO_ROOT="$(git -C ../.. rev-parse --show-toplevel)"
 GHCR_IMAGE="${GHCR_IMAGE:-ghcr.io/open-orienteering/oxygen}"
@@ -109,10 +113,10 @@ gcloud_fail() {
 }
 
 service_exists() {
-  local out err
+  local service="$1" out err
   err="$(mktemp)"
   out="$(gcloud run services list --project="$PROJECT_ID" --region="$REGION" \
-    --filter="metadata.name=$SERVICE" --format='value(metadata.name)' 2>"$err")" ||
+    --filter="metadata.name=$service" --format='value(metadata.name)' 2>"$err")" ||
     gcloud_fail "gcloud run services list" "$err"
   rm -f "$err"
   [[ -n "$out" ]]
@@ -128,24 +132,30 @@ secret_exists() {
   [[ -n "$out" ]]
 }
 
+describe_service() {
+  local err out
+  err="$(mktemp)"
+  out="$(gcloud run services describe "$1" \
+    --project="$PROJECT_ID" --region="$REGION" --format=json 2>"$err")" ||
+    gcloud_fail "gcloud run services describe" "$err"
+  rm -f "$err"
+  printf '%s' "$out"
+}
+
 # Read min-instances / CPU throttling from the live service so a deploy
 # during a competition does not flip the club back to idle mode. Keeps the
 # service JSON for the dropped-variable check.
 SERVICE_JSON=""
 SERVICE_PRESENT=0
 read_scaling() {
-  local err min throttle
+  local min throttle
   MIN_INSTANCES=0
   CPU_THROTTLING=1
-  if ! service_exists; then
+  if ! service_exists "$SERVICE"; then
     return # first deploy
   fi
   SERVICE_PRESENT=1
-  err="$(mktemp)"
-  SERVICE_JSON="$(gcloud run services describe "$SERVICE" \
-    --project="$PROJECT_ID" --region="$REGION" --format=json 2>"$err")" ||
-    gcloud_fail "gcloud run services describe" "$err"
-  rm -f "$err"
+  SERVICE_JSON="$(describe_service "$SERVICE")" || exit 1
   min="$(printf '%s' "$SERVICE_JSON" | node -e '
 const d = JSON.parse(require("fs").readFileSync(0, "utf8"));
 const ann = d.spec?.template?.metadata?.annotations || {};
@@ -165,12 +175,17 @@ process.stdout.write(String(ann["run.googleapis.com/cpu-throttling"] || "true"))
 }
 
 # Variables this script sets itself; EXTRA_ENV may not override them.
-MANAGED_ENV_NAMES="NODE_OPTIONS DATABASE_POOL_MAX MAP_RENDER_CONCURRENCY AUTH_MODE AUTH_HEADER AUTH_AUTO_PROVISION OXYGEN_ADMIN_EMAILS OXYGEN_DEPLOY_REF MAP_DEM_PROVIDERS DATABASE_URL MAP_DEM_LANTMATERIET_AUTH SYNC_SHARED_SECRET"
+MANAGED_ENV_NAMES="NODE_OPTIONS DATABASE_POOL_MAX MAP_RENDER_CONCURRENCY AUTH_MODE AUTH_HEADER AUTH_AUTO_PROVISION OXYGEN_ADMIN_EMAILS OXYGEN_DEPLOY_REF MAP_DEM_PROVIDERS DATABASE_URL MAP_DEM_LANTMATERIET_AUTH SYNC_SHARED_SECRET MCP_ONLY MCP_PUBLIC_URL MCP_APP_URL"
+# What the MCP service sets for itself on top.
+MCP_MANAGED_ENV_NAMES="$MANAGED_ENV_NAMES MCP_MAX_UPLOAD_MB DATABASE_POOL_WAIT_MS"
 
 ENV_PAIRS=()      # NAME=value, everything but OXYGEN_DEPLOY_REF
 SECRET_PAIRS=()   # NAME=secret:latest
 SYNC_ON=0
 DEM_ON=0
+MCP_ENV_PAIRS=()  # NAME=value of the MCP service
+MCP_PRESENT=0
+MCP_JSON=""
 
 # Work out what this deploy will set (env + secrets), before anything is
 # changed: the DEM and sync secrets are looked up, EXTRA_ENV is validated.
@@ -183,7 +198,8 @@ prepare_config() {
   SECRET_PAIRS=("DATABASE_URL=oxygen-database-url:latest")
   ENV_PAIRS=(
     "NODE_OPTIONS=--max-old-space-size=3328"
-    "DATABASE_POOL_MAX=8"
+    # 2 instances of 7 and the MCP service's 2 are the 16 that a db-f1-micro has room for.
+    "DATABASE_POOL_MAX=$([[ -n "$MCP_HOST" ]] && echo 7 || echo 8)"
     "MAP_RENDER_CONCURRENCY=3"
     "AUTH_MODE=proxy"
     "AUTH_HEADER=x-goog-authenticated-user-email"
@@ -226,35 +242,95 @@ prepare_config() {
 
   # EXTRA_ENV="NAME=value;NAME2=value2" (env.sh): tuning variables that the
   # replace semantics of --set-env-vars would otherwise remove.
-  local entry name
-  local -a extra=()
-  if [[ -n "${EXTRA_ENV:-}" ]]; then
-    IFS=';' read -r -a extra <<<"$EXTRA_ENV"
+  read_extra EXTRA_ENV "$MANAGED_ENV_NAMES"
+  ENV_PAIRS+=("${EXTRA_PAIRS[@]+"${EXTRA_PAIRS[@]}"}")
+
+  prepare_mcp
+}
+
+# EXTRA_PAIRS = the entries of the variable named $1, none of them a name in $2.
+EXTRA_PAIRS=()
+read_extra() {
+  local from="$1" managed="$2" entry name
+  local -a entries=()
+  EXTRA_PAIRS=()
+  if [[ -n "${!from:-}" ]]; then
+    IFS=';' read -r -a entries <<<"${!from}"
   fi
-  for entry in "${extra[@]+"${extra[@]}"}"; do
+  for entry in "${entries[@]+"${entries[@]}"}"; do
     [[ -z "$entry" ]] && continue
     if [[ ! "$entry" =~ ^([A-Za-z_][A-Za-z0-9_]*)=(.*)$ ]]; then
-      echo "!! EXTRA_ENV entry '${entry}' is not NAME=value (entries are separated by ';', values may not contain ';')." >&2
+      echo "!! ${from} entry '${entry}' is not NAME=value (entries are separated by ';', values may not contain ';')." >&2
       exit 1
     fi
     name="${BASH_REMATCH[1]}"
-    if [[ " $MANAGED_ENV_NAMES " == *" $name "* ]]; then
-      echo "!! EXTRA_ENV may not set ${name}: deploy.sh manages it (see env.sh.example)." >&2
+    if [[ " $managed " == *" $name "* ]]; then
+      echo "!! ${from} may not set ${name}: deploy.sh manages it (see env.sh.example)." >&2
       exit 1
     fi
-    ENV_PAIRS+=("$entry")
+    EXTRA_PAIRS+=("$entry")
   done
+}
+
+# The MCP service (docs/ops/mcp.md): the same image and database, no login in
+# front, nothing but /api/mcp on it. Both services hold the two addresses, and
+# whatever MCP_EXTRA_ENV sets, so that they agree.
+prepare_mcp() {
+  if service_exists "$MCP_SERVICE"; then
+    MCP_PRESENT=1
+  fi
+  if [[ -z "$MCP_HOST" ]]; then
+    if [[ "$MCP_PRESENT" -eq 1 ]]; then
+      echo "!! The service ${MCP_SERVICE} exists, but MCP_HOST is not set in env.sh. It would keep running" >&2
+      echo "   an old image against the new database. Set MCP_HOST, or remove the service:" >&2
+      echo "   ./mcp-off.sh --delete" >&2
+      exit 1
+    fi
+    return 0
+  fi
+  local host
+  for host in "$MCP_HOST" "$APP_HOST"; do
+    if [[ ! "$host" =~ ^[a-z0-9-]+(\.[a-z0-9-]+)+$ ]]; then
+      echo "!! MCP_HOST and APP_HOST are host names such as oxygen-mcp.example.com, not '${host}' (see env.sh.example)." >&2
+      exit 1
+    fi
+  done
+  if [[ "$MCP_HOST" == "$APP_HOST" ]]; then
+    echo "!! MCP_HOST and APP_HOST must be two addresses: the login proxy stands in front of one of them only." >&2
+    exit 1
+  fi
+  local -a urls=("MCP_PUBLIC_URL=https://${MCP_HOST}/api/mcp" "MCP_APP_URL=https://${APP_HOST}")
+  read_extra MCP_EXTRA_ENV "$MCP_MANAGED_ENV_NAMES"
+  ENV_PAIRS+=("${urls[@]}" "${EXTRA_PAIRS[@]+"${EXTRA_PAIRS[@]}"}")
+  MCP_ENV_PAIRS=(
+    "NODE_OPTIONS=--max-old-space-size=3328"
+    "DATABASE_POOL_MAX=2"
+    "DATABASE_POOL_WAIT_MS=10000"
+    "MAP_RENDER_CONCURRENCY=1"
+    "AUTH_MODE=proxy"
+    # Cloud Run takes no request over 32 MB.
+    "MCP_MAX_UPLOAD_MB=30"
+    "${urls[@]}" "${EXTRA_PAIRS[@]+"${EXTRA_PAIRS[@]}"}"
+  )
+  if [[ "$MCP_PRESENT" -eq 1 ]]; then
+    MCP_JSON="$(describe_service "$MCP_SERVICE")" || exit 1
+  fi
+  echo "── MCP for Claude: https://${MCP_HOST}/api/mcp (service ${MCP_SERVICE})"
 }
 
 # --set-env-vars / --set-secrets replace everything: stop (before migrating)
 # when the live revision has variables this deploy would remove.
+# $1 the service, $2 its description, then the pairs this deploy sets.
 check_dropped_vars() {
-  [[ "$SERVICE_PRESENT" -eq 1 ]] || return 0
+  local service="$1" json="$2" extra_name="EXTRA_ENV"
+  shift 2
+  [[ -n "$json" ]] || return 0
+  [[ "$service" == "$MCP_SERVICE" ]] && extra_name="MCP_EXTRA_ENV"
   local names=("OXYGEN_DEPLOY_REF") pair dropped
-  for pair in "${ENV_PAIRS[@]}" "${SECRET_PAIRS[@]}"; do
+  for pair in "$@"; do
     names+=("${pair%%=*}")
   done
-  dropped="$(printf '%s' "$SERVICE_JSON" | node -e '
+  dropped="$(printf '%s' "$json" | node -e '
 const d = JSON.parse(require("fs").readFileSync(0, "utf8"));
 const set = new Set(process.argv.slice(1));
 const live = (d.spec?.template?.spec?.containers?.[0]?.env || []).map((e) => e.name);
@@ -265,7 +341,7 @@ process.stdout.write(live.filter((n) => !set.has(n)).join(" "));
     echo "!! --drop-unlisted: removing live variables not set by this deploy: ${dropped}" >&2
     return 0
   fi
-  echo "!! The live service ${SERVICE} has variables this deploy would REMOVE: ${dropped}" >&2
+  echo "!! The live service ${service} has variables this deploy would REMOVE: ${dropped}" >&2
   if [[ " $dropped " == *" SYNC_SHARED_SECRET "* ]]; then
     echo "   SYNC_SHARED_SECRET is set on the live service as a literal value, and the secret" >&2
     echo "   ${SYNC_SECRET} does not exist. Move it into Secret Manager without changing the value" >&2
@@ -277,7 +353,7 @@ process.stdout.write(live.filter((n) => !set.has(n)).join(" "));
     echo "     4. ./deploy.sh again." >&2
     echo "   (EXTRA_ENV refuses SYNC_SHARED_SECRET, and provision.sh alone would create a new random value.)" >&2
   fi
-  echo "   Add them to EXTRA_ENV in env.sh (NAME=value;NAME2=value2) or, for a secret, create it" >&2
+  echo "   Add them to ${extra_name} in env.sh (NAME=value;NAME2=value2) or, for a secret, create it" >&2
   echo "   as documented, then deploy again; or pass --drop-unlisted to remove them on purpose." >&2
   echo "   Nothing was migrated or deployed." >&2
   exit 1
@@ -302,6 +378,15 @@ run_migrate() {
   gcloud run jobs execute "$job" --project="$PROJECT_ID" --region="$REGION" --wait
 }
 
+# "^;^A=1;B=2": gcloud's own way to say that ; stands between the pairs.
+env_vars_of() {
+  local pair out="^;^"
+  for pair in "$@" "OXYGEN_DEPLOY_REF=${DEPLOY_REF}"; do
+    out+="${pair};"
+  done
+  printf '%s' "${out%;}"
+}
+
 run_cloud_run_deploy() {
   local image_ref="$1"
   local cpu_flag="--cpu-throttling"
@@ -309,13 +394,9 @@ run_cloud_run_deploy() {
     cpu_flag="--no-cpu-throttling"
   fi
 
-  local secrets env_vars pair
+  local secrets env_vars
   secrets="$(IFS=,; printf '%s' "${SECRET_PAIRS[*]}")"
-  env_vars="^;^"
-  for pair in "${ENV_PAIRS[@]}" "OXYGEN_DEPLOY_REF=${DEPLOY_REF}"; do
-    env_vars+="${pair};"
-  done
-  env_vars="${env_vars%;}"
+  env_vars="$(env_vars_of "${ENV_PAIRS[@]}")"
 
   echo "── Deploying ${image_ref} to Cloud Run (min-instances=${MIN_INSTANCES}, cpu-throttling=${CPU_THROTTLING})…"
   gcloud run deploy "$SERVICE" \
@@ -341,12 +422,50 @@ run_cloud_run_deploy() {
     --max=2
 }
 
+# After the main service: were this to fail, the app itself is up to date.
+#   - no invoker check: Claude's apps cannot pass one. The token is the lock.
+#   - its own program: an image from before MCP does not have it and does not
+#     start, so rolling back cannot put the whole app on this address.
+#   - one instance: request counts are held in memory.
+#   - its own account, which may read the database's address and nothing else.
+#   - --ingress is left alone, so that ./mcp-off.sh holds over a deploy.
+run_mcp_deploy() {
+  local image_ref="$1"
+  echo "── Deploying ${image_ref} to ${MCP_SERVICE}…"
+  gcloud run deploy "$MCP_SERVICE" \
+    --project="$PROJECT_ID" \
+    --region="$REGION" \
+    --image="$image_ref" \
+    --command=node \
+    --args=packages/api/dist/mcp-only.js \
+    --service-account="oxygen-mcp-run@${PROJECT_ID}.iam.gserviceaccount.com" \
+    --add-cloudsql-instances="$SQL_CONNECTION" \
+    --set-secrets="DATABASE_URL=oxygen-database-url:latest" \
+    --set-env-vars="$(env_vars_of "${MCP_ENV_PAIRS[@]}")" \
+    --memory=4Gi \
+    --cpu=2 \
+    --timeout=300 \
+    --concurrency=8 \
+    --max-instances=1 \
+    --max=1 \
+    --min-instances=0 \
+    --cpu-throttling \
+    --no-invoker-iam-check || {
+    echo "!! ${SERVICE} is on ${image_ref}, but ${MCP_SERVICE} is not: it keeps its last working version, if it has one." >&2
+    echo "   Versions before v0.14.0 have no MCP service. ./mcp-off.sh closes it; docs/ops/mcp.md \"Rolling back\"." >&2
+    exit 1
+  }
+}
+
 # Everything that can fail on a read (live mode, secrets, env diff) is done
 # before the first thing that changes (build, migrate, deploy).
 if [[ "$MIGRATE_ONLY" -eq 0 ]]; then
   read_scaling
   prepare_config
-  check_dropped_vars
+  check_dropped_vars "$SERVICE" "$SERVICE_JSON" "${ENV_PAIRS[@]}" "${SECRET_PAIRS[@]}"
+  if [[ -n "$MCP_HOST" ]]; then
+    check_dropped_vars "$MCP_SERVICE" "$MCP_JSON" "${MCP_ENV_PAIRS[@]}" "DATABASE_URL="
+  fi
 fi
 
 IMAGE_REF=""
@@ -381,6 +500,9 @@ fi
 # deploy with what the service has now, not what it had at the start.
 read_scaling
 run_cloud_run_deploy "$IMAGE_REF"
+if [[ -n "$MCP_HOST" ]]; then
+  run_mcp_deploy "$IMAGE_REF"
+fi
 
 echo
 echo "Deployed ${IMAGE_REF}."
@@ -394,5 +516,13 @@ if [[ "$SERVICE_PRESENT" -eq 1 ]]; then
 else
   echo "  First deploy: idle mode (min-instances=0, cpu-throttling=1)."
   echo "    1. Enable IAP + grant users access (docs/ops/deploy-gcp-cloud-run.md §IAP)."
+fi
+if [[ -n "$MCP_HOST" ]]; then
+  echo "  MCP for Claude: https://${MCP_HOST}/api/mcp"
+  if [[ "$MCP_PRESENT" -eq 0 ]]; then
+    echo "    First deploy: give it its address (docs/ops/mcp.md \"The address\")."
+  elif [[ "$MCP_JSON" == *'"run.googleapis.com/ingress": "internal"'* ]]; then
+    echo "    It is still closed (./mcp-off.sh); ./mcp-off.sh --on opens it."
+  fi
 fi
 echo "  Use ./event-mode.sh / ./idle-mode.sh to switch."

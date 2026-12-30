@@ -16,9 +16,16 @@ echo "$*" >> "$STUB_LOG"
 case "$1 $2 $3" in
   "run services list")
     [[ ",$STUB_FAIL," == *,services-list,* ]] && { echo "ERROR: (gcloud.run.services.list) 503 unavailable" >&2; exit 1; }
-    [[ "$STUB_SERVICE_EXISTS" == 1 ]] && echo oxygen
+    case "$*" in
+      *"metadata.name=oxygen-mcp "*) [[ "$STUB_MCP_EXISTS" == 1 ]] && echo oxygen-mcp ;;
+      *) [[ "$STUB_SERVICE_EXISTS" == 1 ]] && echo oxygen ;;
+    esac
+    exit 0 ;;
+  "run deploy oxygen-mcp")
+    [[ ",$STUB_FAIL," == *,mcp-deploy,* ]] && { echo "ERROR: the container failed to start" >&2; exit 1; }
     exit 0 ;;
   "run services describe")
+    [[ "$4" == oxygen-mcp ]] && { cat "$STUB_MCP_JSON"; exit 0; }
     [[ ",$STUB_FAIL," == *,describe,* ]] && { echo "ERROR: (gcloud.run.services.describe) timeout" >&2; exit 1; }
     # With STUB_DESCRIBE_JSON2 the second describe answers from that file.
     n=$(grep -c "^run services describe" "$STUB_LOG")
@@ -108,6 +115,8 @@ describe("scripts/gcp/deploy.sh", () => {
         STUB_SECRETS: "",
         STUB_FAIL: "",
         STUB_DESCRIBE_JSON2: "",
+        STUB_MCP_EXISTS: "0",
+        STUB_MCP_JSON: path.join(dir, "mcp.json"),
         ...env,
       },
     });
@@ -284,6 +293,100 @@ describe("scripts/gcp/deploy.sh", () => {
     assert.match(r.stderr, /gcloud secrets list \(oxygen-geotorget-credentials\) failed/);
     assert.equal(deployCall(r), undefined);
     assert.equal(migrated(r), false);
+  });
+
+  describe("the MCP service", () => {
+    const HOSTS = 'export MCP_HOST="mcp.example.com"\nexport APP_HOST="app.example.com"';
+    const mcpCall = (r) => r.calls.find((c) => c.startsWith("run deploy oxygen-mcp "));
+    const MCP_LIVE = [
+      "DATABASE_URL", "NODE_OPTIONS", "DATABASE_POOL_MAX", "DATABASE_POOL_WAIT_MS", "MAP_RENDER_CONCURRENCY",
+      "AUTH_MODE", "MCP_MAX_UPLOAD_MB", "MCP_PUBLIC_URL", "MCP_APP_URL", "OXYGEN_DEPLOY_REF",
+    ];
+
+    it("is not there without MCP_HOST, and the app keeps its database connections", () => {
+      const r = run();
+      assert.equal(mcpCall(r), undefined);
+      assert.match(flag(deployCall(r), "set-env-vars"), /;DATABASE_POOL_MAX=8;/);
+      assert.doesNotMatch(flag(deployCall(r), "set-env-vars"), /MCP_/);
+    });
+
+    it("goes out after the app, on the same image, as its own program and account", () => {
+      const r = run([], { extraEnvFile: HOSTS });
+      assert.equal(r.status, 0, r.stderr);
+      const [app, mcp] = r.calls.filter((c) => c.startsWith("run deploy "));
+      assert.match(app, /^run deploy oxygen /);
+      assert.match(mcp, /^run deploy oxygen-mcp /);
+      assert.equal(flag(mcp, "image"), flag(app, "image"));
+      assert.equal(flag(mcp, "args"), "packages/api/dist/mcp-only.js");
+      assert.equal(flag(mcp, "service-account"), "oxygen-mcp-run@proj.iam.gserviceaccount.com");
+      assert.equal(flag(mcp, "set-secrets"), "DATABASE_URL=oxygen-database-url:latest");
+      assert.equal(flag(mcp, "max-instances"), "1");
+      assert.match(mcp, /--no-invoker-iam-check/);
+      assert.doesNotMatch(app, /--no-invoker-iam-check/);
+      assert.doesNotMatch(mcp, /--ingress/);
+      for (const call of [app, mcp]) {
+        assert.match(flag(call, "set-env-vars"), /;MCP_PUBLIC_URL=https:\/\/mcp\.example\.com\/api\/mcp;MCP_APP_URL=https:\/\/app\.example\.com;/);
+      }
+      // 2 × 7 + 1 × 2: what the database has room for.
+      assert.match(flag(app, "set-env-vars"), /;DATABASE_POOL_MAX=7;/);
+      assert.match(flag(mcp, "set-env-vars"), /;DATABASE_POOL_MAX=2;/);
+      assert.match(flag(mcp, "set-env-vars"), /;AUTH_MODE=proxy;/);
+      // No login proxy stands in front of it, so it must not be told to trust one's header.
+      assert.doesNotMatch(flag(mcp, "set-env-vars"), /AUTH_HEADER|OXYGEN_ADMIN_EMAILS/);
+    });
+
+    it("gets MCP_EXTRA_ENV, as the app does", () => {
+      const r = run([], { extraEnvFile: `${HOSTS}\nexport MCP_EXTRA_ENV="MCP_REAPPROVE_DAYS=14"` });
+      assert.match(flag(deployCall(r), "set-env-vars"), /;MCP_REAPPROVE_DAYS=14;/);
+      assert.match(flag(mcpCall(r), "set-env-vars"), /;MCP_REAPPROVE_DAYS=14;/);
+    });
+
+    for (const [label, file, message] of [
+      ["no address of the app", 'export MCP_HOST="mcp.example.com"', /MCP_HOST and APP_HOST are host names/],
+      ["an address that is no host name", 'export MCP_HOST="https://mcp.example.com"\nexport APP_HOST="app.example.com"', /are host names/],
+      ["one address for both", 'export MCP_HOST="app.example.com"\nexport APP_HOST="app.example.com"', /must be two addresses/],
+      ["a managed name in MCP_EXTRA_ENV", `${HOSTS}\nexport MCP_EXTRA_ENV="AUTH_MODE=off"`, /MCP_EXTRA_ENV may not set AUTH_MODE/],
+    ]) {
+      it(`stops before migrating with ${label}`, () => {
+        const r = run([], { extraEnvFile: file });
+        assert.equal(r.status, 1);
+        assert.match(r.stderr, message);
+        assert.equal(migrated(r), false);
+      });
+    }
+
+    it("stops before migrating when it would lose a variable, or be left behind on an old image", () => {
+      writeFileSync(path.join(dir, "mcp.json"), describeJson({ env: [...MCP_LIVE, "MCP_WRITES"] }));
+      const left = run([], { env: { STUB_MCP_EXISTS: "1" } });
+      assert.equal(left.status, 1);
+      assert.match(left.stderr, /oxygen-mcp exists, but MCP_HOST is not set/);
+      const drops = run([], { env: { STUB_MCP_EXISTS: "1" }, extraEnvFile: HOSTS });
+      assert.equal(drops.status, 1);
+      assert.match(drops.stderr, /oxygen-mcp has variables this deploy would REMOVE: MCP_WRITES/);
+      assert.match(drops.stderr, /Add them to MCP_EXTRA_ENV/);
+      assert.equal(migrated(left) || migrated(drops), false);
+    });
+
+    it("says that the app is deployed when only the MCP service failed", () => {
+      const r = run([], { env: { STUB_FAIL: "mcp-deploy" }, extraEnvFile: HOSTS });
+      assert.equal(r.status, 1);
+      assert.match(r.stderr, /oxygen is on \S+, but oxygen-mcp is not/);
+    });
+
+    it("mcp-off.sh closes the address and opens it again, and touches no other service", () => {
+      const off = (...args) => {
+        writeFileSync(path.join(dir, "calls.log"), "");
+        const r = spawnSync("bash", [path.join(ROOT, "scripts/gcp/mcp-off.sh"), ...args], {
+          encoding: "utf8",
+          env: { ...process.env, PATH: `${dir}:${process.env.PATH}`, OXYGEN_GCP_ENV: path.join(dir, "env.sh"), STUB_LOG: path.join(dir, "calls.log"), STUB_FAIL: "" },
+        });
+        return { status: r.status, calls: readFileSync(path.join(dir, "calls.log"), "utf8").trim() };
+      };
+      assert.match(off().calls, /^run services update oxygen-mcp .*--ingress=internal$/);
+      assert.match(off("--on").calls, /^run services update oxygen-mcp .*--ingress=all$/);
+      assert.match(off("--delete").calls, /^run services delete oxygen-mcp /);
+      assert.deepEqual(off("--nope"), { status: 1, calls: "" });
+    });
   });
 
   it("--migrate-only neither reads scaling nor deploys", () => {
