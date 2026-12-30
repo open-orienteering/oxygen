@@ -42,20 +42,40 @@ const SCOPE_OF: Readonly<Record<McpRisk, McpScope>> = {
 
 export const WRITES_OFF: ToolError = { code: "WRITES_OFF", message: "This Oxygen does not take edits over MCP (MCP_WRITES=off)." };
 
+/** What the user calls a scope: the box on the approval page. */
+export const BOX: Readonly<Record<McpScope, string>> = {
+  read: "Read",
+  write: "Ordinary edits",
+  render: "Pictures of maps",
+  people: "Personal data",
+  danger: "Dangerous operations",
+  admin: "Administration of Oxygen",
+};
+
+/** How a refusal for want of a scope ends: what the user can do about it. */
+export function tickTheBox(principal: McpPrincipal, scope: McpScope): string {
+  return principal.kind === "grant" ? ` The user can tick "${BOX[scope]}" for this connection in Oxygen, under Settings → Connected apps.` : "";
+}
+
 /** Why this connection may not run the operation, or null. The one gate for scopes. */
 export function refusalFor(op: Operation, principal: McpPrincipal): ToolError | null {
-  if (!principal.scopes.has(SCOPE_OF[op.meta.risk])) {
+  const scope = SCOPE_OF[op.meta.risk];
+  if (!principal.scopes.has(scope)) {
     return op.type === "mutation" && !writesOn()
       ? WRITES_OFF
-      : { code: "SCOPE", message: `This connection may not run ${op.meta.risk} operations.` };
+      : { code: "SCOPE", message: `This connection may not run ${op.meta.risk} operations.${tickTheBox(principal, scope)}` };
   }
   if (op.meta.data === "personal" && !principal.scopes.has("people")) {
     return {
       code: "PERSONAL_DATA",
       message:
-        `${op.path} is about people, which this connection may not read or change. ` +
-        "The person running Oxygen can allow it by starting it with MCP_LOCAL_PEOPLE=1.",
+        `${op.path} is about people, which this connection may not read or change.` +
+        (principal.kind === "grant" ? tickTheBox(principal, "people") : " The person running Oxygen can allow it by starting it with MCP_LOCAL_PEOPLE=1."),
     };
+  }
+  // The club's own things have no event to go by. Reading them is what every member may.
+  if (principal.kind === "grant" && principal.events && op.type === "mutation" && op.meta.risk !== "read" && !op.inEvent) {
+    return { code: "EVENT_LIMIT", message: `This connection is limited to some events, and ${op.path} is about the whole of Oxygen. The user can do it in the app, or allow all events under Settings → Connected apps.` };
   }
   return null;
 }

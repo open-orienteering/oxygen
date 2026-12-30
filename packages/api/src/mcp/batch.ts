@@ -13,7 +13,7 @@ import type { Context } from "../trpc.js";
 import { pointBefore } from "./auto-point.js";
 import { missingVersions } from "./base-version.js";
 import { writesOn } from "./config.js";
-import { buildMcpContext } from "./context.js";
+import { buildMcpContext, ConnectionEndedError, grantIdOf } from "./context.js";
 import { isRefusal, lookUp, refusalFor, runOperation, unknownFieldsRefusal, WRITES_OFF } from "./dispatch.js";
 import { errorOf, issuesOf, type ToolError } from "./errors.js";
 import { FileError, fileProblem, loadFiles, usingFiles } from "./file-store.js";
@@ -182,6 +182,7 @@ export async function checkBatch(ctx: ToolContext, tool: BatchTool, asked: strin
       tool: tool.name,
       client: ctx.client,
       userId: trpc.user?.id ?? null,
+      grantId: grantIdOf(ctx.principal),
       batchId,
       batchIndex: index,
       op: call.op,
@@ -272,7 +273,7 @@ async function pointFor(batch: CheckedBatch): Promise<PointRef | null> {
   if (!trpc.event) return null;
   try {
     const operations = calls.flatMap(({ op }) => op ?? []);
-    return await pointBefore(prisma(), { event: trpc.event, userId: trpc.user?.id ?? null, clientName: clientNameOf(ctx.client) }, operations);
+    return await pointBefore(prisma(), { event: trpc.event, userId: trpc.user?.id ?? null, grantId: grantIdOf(ctx.principal), clientName: clientNameOf(ctx.client) }, operations);
   } catch (err) {
     console.error("[MCP RESTORE POINT]", err);
     const why = err instanceof PointTooLargeError ? err.message : "The server's log has the details.";
@@ -337,9 +338,10 @@ async function runOne(
   try {
     whole = await loadFiles(db, await buildMcpContext(ctx.principal, event), op, input);
   } catch (err) {
-    if (!(err instanceof FileError)) throw err;
-    await logCall({ ...entry, args: input }, { outcome: "refused", errorCode: err.error.code });
-    return { error: err.error };
+    if (!(err instanceof FileError) && !(err instanceof ConnectionEndedError)) throw err;
+    const error = errorOf(err);
+    await logCall({ ...entry, args: input }, { outcome: "refused", errorCode: error.code });
+    return { error };
   }
   let row: string;
   try {

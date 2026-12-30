@@ -176,8 +176,8 @@ async function redeem(batch: CheckedBatch, code: string): Promise<BatchAnswer> {
   const row = await db.mcpCall.findUnique({ where: { confirmHash: hashOf(code) } });
   const again = "Call oxygen_danger without confirm to see what it does now, and ask the user again.";
   const refuse = (code: string, message: string): Promise<never> => refuseAll(batch, refusal(code, `${message} ${again}`));
-  const theirs = batch.entryOf(0).userId;
-  if (!row || row.userId !== theirs) return refuse("CONFIRM_MISMATCH", "This is no code that Oxygen gave you.");
+  const { userId, grantId = null } = batch.entryOf(0);
+  if (!row || row.userId !== userId || row.grantId !== grantId) return refuse("CONFIRM_MISMATCH", "This is no code that Oxygen gave you.");
   if (await db.mcpCall.findUnique({ where: { confirmsId: row.id }, select: { id: true } })) return refuseAll(batch, CONFIRM_USED);
   if (!row.expiresAt || row.expiresAt.getTime() < Date.now()) return refuse("CONFIRM_EXPIRED", "The code held for five minutes.");
   if (row.argsDigest !== boundTo(code, asked(batch))) return refuse("CONFIRM_MISMATCH", "The code is for another event or other calls than these.");

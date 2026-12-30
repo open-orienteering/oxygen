@@ -247,7 +247,7 @@ export const eventRouter = router({
     }
 
     return rows
-      .filter((row) => visible.has(row.id))
+      .filter((row) => visible.has(row.id) && (!ctx.mcp?.events || ctx.mcp.events.has(row.id)))
       .map((row) => {
         const classificationId = row.eventorEventId
           ? metaByEventorId.get(Number(row.eventorEventId))
@@ -687,9 +687,9 @@ export const eventRouter = router({
   /** The soft-deleted events: what `purgeDeleted` erases. */
   deleted: adminProcedure
     .meta({ mcp: { summary: "Lists the deleted events, whose data is still there until it is erased", risk: "admin" } })
-    .query(async () => {
+    .query(async ({ ctx }) => {
       const rows = await prisma().event.findMany({
-        where: { removed: true },
+        where: { removed: true, ...(ctx.mcp?.events ? { id: { in: [...ctx.mcp.events] } } : {}) },
         select: { nameId: true, name: true, date: true, _count: { select: { runners: true, courses: true } } },
         orderBy: [{ date: "desc" }, { id: "desc" }],
       });

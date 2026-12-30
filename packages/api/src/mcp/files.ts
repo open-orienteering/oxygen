@@ -5,6 +5,7 @@
 import { createHash, randomBytes } from "node:crypto";
 import { MAX_GRAPHIC_UPLOAD_BYTES } from "../course-maps/graphics.js";
 import { MAX_UPLOAD_BYTES, sniffMapKind } from "../map-store/uploads.js";
+import { maxUploadBytes } from "./config.js";
 import type { FileField, FileType, McpDescribed } from "./meta.js";
 import { isObject } from "./refs.js";
 
@@ -18,6 +19,9 @@ export const PURPOSES = {
 } as const satisfies Record<string, { takes: readonly FileType[]; maxBytes: number }>;
 
 export type FilePurpose = keyof typeof PURPOSES;
+
+/** What a place takes on this instance: a map file may be held to less (`MCP_MAX_UPLOAD_MB`). */
+export const maxBytesOf = (purpose: FilePurpose) => Math.min(PURPOSES[purpose].maxBytes, maxUploadBytes());
 
 export const MAX_FILE_BYTES = Math.max(...Object.values(PURPOSES).map(({ maxBytes }) => maxBytes));
 

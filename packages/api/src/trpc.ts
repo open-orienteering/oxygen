@@ -53,6 +53,8 @@ export interface Context {
   kioskKey: string | null;
   /** The call came from an MCP client (docs/system/mcp.md §3); absent for the web app. */
   via?: "mcp";
+  /** The signed-in MCP connection, and the events it is limited to, if any (docs/system/mcp.md §9.3). */
+  mcp?: { grantId: string; events: ReadonlySet<bigint> | null } | null;
   /**
    * Set when a venue forwarded this call (`x-oxygen-forwarded`) with this
    * node's secret: the call runs as that node, not as a user. It passes
@@ -227,7 +229,7 @@ const requireEvent = middleware(async ({ ctx, next }) => {
  * Chains authedProcedure: when AUTH_MODE is on, a known invited user is
  * required. Peer-to-peer journal shipping uses `peerProcedure` instead.
  */
-export const eventProcedure = authedProcedure.use(requireEvent).use(async ({ ctx, type, path, next }) => {
+export const eventProcedure = authedProcedure.meta({ inEvent: true }).use(requireEvent).use(async ({ ctx, type, path, next }) => {
   if (type !== "mutation") return next();
   // docs/course-elevation.md §6 "When": the climbs of the courses this mutation's geometry rebuilds marked are
   // computed after its transaction has committed, never inside it; a failure is logged, not the mutation's.
@@ -266,7 +268,7 @@ export const raceProcedure = eventProcedure.meta({ race: true }).use(async ({ ct
  * a request authenticated only by the node secret passes on an invite-only
  * node.
  */
-export const publicEventProcedure = publicProcedure.use(requireEvent);
+export const publicEventProcedure = publicProcedure.meta({ inEvent: true }).use(requireEvent);
 
 /**
  * Whether a presented node secret equals this node's `SYNC_SHARED_SECRET`
@@ -376,11 +378,12 @@ export function assertNotNodeForward(ctx: Pick<Context, "user" | "nodeForward">)
  * `resolveEventCapabilities`, so the node rule cannot be forgotten there.
  */
 export async function capabilitiesForEventRow(
-  ctx: Pick<Context, "user" | "authEnabled" | "nodeForward"> & { forwardedCaps?: Set<Capability> | null },
+  ctx: Pick<Context, "user" | "authEnabled" | "nodeForward" | "mcp"> & { forwardedCaps?: Set<Capability> | null },
   event: { id: bigint } & EventReleaseRef,
   db: PrismaClient = prisma(),
 ): Promise<Set<Capability>> {
   if (!ctx.authEnabled) return new Set(ALL_CAPABILITIES);
+  if (ctx.mcp?.events && !ctx.mcp.events.has(event.id)) return new Set();
   if (!ctx.user && ctx.nodeForward) {
     const holder = ctx.nodeForward.nodeId;
     if (!holder) return new Set();
@@ -424,7 +427,7 @@ function requireCapability(cap: Capability) {
  * key is presented, or the invited user holds `cap`.
  */
 export function kioskOrCapProcedure(cap: Capability) {
-  return publicProcedure.use(requireEvent).use(async ({ ctx, next }) => {
+  return publicProcedure.meta({ inEvent: true }).use(requireEvent).use(async ({ ctx, next }) => {
     const ectx = ctx as EventContext;
     if (!ectx.authEnabled) {
       return next({

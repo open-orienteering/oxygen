@@ -11,7 +11,7 @@ vi.mock("../ready.js", async (original) => ({
 }));
 let migrated: { ok: boolean } = { ok: true };
 
-const ROUTES = ["GET /health", "DELETE /api/mcp", "GET /api/mcp", "POST /api/mcp", "PUT /api/mcp/files/up/:token"];
+const ROUTES = ["GET /.well-known/oauth-protected-resource", "GET /.well-known/oauth-protected-resource/api/mcp", "GET /health", "DELETE /api/mcp", "GET /api/mcp", "POST /api/mcp", "PUT /api/mcp/files/up/:token"];
 
 let server: FastifyInstance;
 const routesOf = async (profile: "full" | "mcp-only") => {
@@ -73,7 +73,9 @@ it("answers 503 on a database that is not migrated yet, but for the health check
 it("never looks for the login proxy's header", async () => {
   vi.mocked(auth.parseIdentityEmail).mockClear();
   vi.mocked(auth.resolveUser).mockClear();
+  vi.mocked(auth.authHeaderName).mockClear();
   await server.inject({ method: "POST", url: "/api/mcp", headers: { "x-forwarded-email": "admin@example.org", "x-goog-authenticated-user-email": "accounts.google.com:admin@example.org" }, payload: { jsonrpc: "2.0", id: 1, method: "tools/list" } });
   expect(auth.parseIdentityEmail).not.toHaveBeenCalled();
   expect(auth.resolveUser).not.toHaveBeenCalled();
+  expect(auth.authHeaderName).not.toHaveBeenCalled();
 });

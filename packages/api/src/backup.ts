@@ -240,6 +240,7 @@ export const BACKUP_EXCLUDED: Readonly<Record<string, string>> = {
   mcp_calls: "this instance's trail of MCP calls; it outlives the event and says nothing about another instance",
   restore_points: "earlier states of the same event; the restored copy starts its own",
   restore_point_blobs: "the images of its restore points",
+  mcp_grant_events: "which event an MCP connection of this instance is limited to; a copy of the event is another event",
   mcp_uploads: "transient upload plumbing (files on their way into an MCP call, an hour at most)",
 };
 

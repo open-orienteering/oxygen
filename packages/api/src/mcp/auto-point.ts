@@ -31,16 +31,17 @@ export function pointDue({ operations, lastEditAt, newestPointAt }: EditSession,
 interface Editor {
   event: { id: bigint; nameId: string };
   userId: string | null;
+  grantId: string | null;
   clientName: string;
 }
 
 /** The point that `operations` can be taken back to, when one is due; it is the newest when that holds the same state. */
-export async function pointBefore(db: PrismaClient, { event, userId, clientName }: Editor, operations: readonly Operation[], now = new Date()): Promise<PointRef | null> {
+export async function pointBefore(db: PrismaClient, { event, userId, grantId, clientName }: Editor, operations: readonly Operation[], now = new Date()): Promise<PointRef | null> {
   const held = operations.filter(({ path }) => HELD_AREAS.has(path.split(".")[0]));
   if (held.length === 0) return null;
   const [lastEdit, newest] = await Promise.all([
     db.mcpCall.findFirst({
-      where: { eventNameId: event.nameId, userId, clientName, risk: { in: ["write", "destructive"] }, outcome: { in: ["ok", "started"] } },
+      where: { eventNameId: event.nameId, grantId, ...(grantId ? {} : { userId, clientName }), risk: { in: ["write", "destructive"] }, outcome: { in: ["ok", "started"] } },
       orderBy: { at: "desc" },
       select: { at: true },
     }),

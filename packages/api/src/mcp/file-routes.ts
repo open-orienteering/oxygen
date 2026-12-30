@@ -9,9 +9,10 @@ import type { Readable } from "node:stream";
 import { errorCodes, type FastifyInstance, type FastifyReply, type FastifyRequest } from "fastify";
 import { prisma } from "../db.js";
 import { fillSlot, slotOf, type Slot, type StoredFile } from "./file-store.js";
-import { isToken, MAX_FILE_BYTES, PURPOSES, UPLOAD_PATH } from "./files.js";
+import { isToken, MAX_FILE_BYTES, maxBytesOf, PURPOSES, UPLOAD_PATH } from "./files.js";
 import { logCall } from "./log.js";
 import { fromUserAgent } from "./server.js";
+import type { Door } from "./signed-in.js";
 import { originRefusal } from "./transport.js";
 
 type Put = { Params: { token: string } };
@@ -32,7 +33,9 @@ async function bodyOf(payload: Readable, declared: number, maxBytes: number): Pr
 
 const NO_PLACE = { error: "There is no place for a file here, or its ten minutes are over. Ask oxygen_file for a new one." };
 const TAKEN = { error: "A file was sent here already. Ask oxygen_file for a new address." };
-const tooLarge = ({ purpose }: Slot) => ({ error: `A file here is at most ${PURPOSES[purpose].maxBytes / 1024 / 1024} MB.` });
+const tooLarge = ({ purpose }: Slot) => ({
+  error: `A file here is at most ${maxBytesOf(purpose) / 1024 / 1024} MB.${maxBytesOf(purpose) < PURPOSES[purpose].maxBytes ? " The user can upload a larger one in the app." : ""}`,
+});
 
 /** Answers a `PUT` to a place that exists; each has a row in the call log. */
 async function answer(req: FastifyRequest<Put>, reply: FastifyReply, slot: Slot, status: number, body: { error: string } | StoredFile, errorCode?: string) {
@@ -41,6 +44,7 @@ async function answer(req: FastifyRequest<Put>, reply: FastifyReply, slot: Slot,
       tool: "file.put",
       client: fromUserAgent(req.headers["user-agent"]),
       userId: slot.userId,
+      grantId: slot.grantId,
       batchId: randomUUID(),
       event: slot.event.nameId,
       args: "error" in body ? { file: slot.id, ...(Buffer.isBuffer(req.body) ? { bytes: req.body.byteLength } : {}) } : body,
@@ -50,7 +54,7 @@ async function answer(req: FastifyRequest<Put>, reply: FastifyReply, slot: Slot,
   return reply.code(status).send(body);
 }
 
-export function registerFileRoutes(server: FastifyInstance, allowedOrigins: string[]): void {
+export function registerFileRoutes(server: FastifyInstance, allowedOrigins: string[], door: Door | null = null): void {
   // A scope of its own: here every body is bytes, whatever the client calls it (`curl -T` calls it nothing).
   void server.register(async (scope) => {
     scope.removeAllContentTypeParsers();
@@ -64,9 +68,12 @@ export function registerFileRoutes(server: FastifyInstance, allowedOrigins: stri
         if (refusal) return reply.code(refusal.status).send(refusal.body);
         const { token } = req.params;
         const slot = isToken(token) ? await slotOf(prisma(), token) : null;
-        if (!slot) return reply.code(404).send(NO_PLACE);
+        if (!slot) {
+          // No filter on the address here: a client's shell is not where the client's service is.
+          return door?.tooMany(req, reply) ? reply : reply.code(404).send(NO_PLACE);
+        }
         if (slot.uploadedAt) return answer(req, reply, slot, 409, TAKEN, "FILE_USED");
-        limits.set(req.raw, PURPOSES[slot.purpose].maxBytes);
+        limits.set(req.raw, maxBytesOf(slot.purpose));
       },
       // The body limit ends a request before the handler has it.
       errorHandler: async (err, req, reply) => {

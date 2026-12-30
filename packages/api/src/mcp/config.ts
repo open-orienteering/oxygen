@@ -3,28 +3,26 @@ import { authMode } from "../auth.js";
 import { intSetting } from "../map-render-limits.js";
 import { nodeRole } from "../sync/nodeIdentity.js";
 
-export type McpState = { on: true } | { on: false; reason: "venue" | "proxy" | "disabled" };
+export type McpState =
+  /** `signIn` where a login proxy stands before the web app: MCP then has a sign-in of its own (§9). */
+  | { on: true; signIn: PublicUrls | null }
+  | { on: false; reason: string };
 
 const isOff = (value: string | undefined) => ["0", "off", "false", "no"].includes((value ?? "").trim().toLowerCase());
 export const isOn = (value: string | undefined) => ["1", "on", "true", "yes"].includes((value ?? "").trim().toLowerCase());
 
 /**
- * On where the web app itself asks nobody to sign in. Behind a login proxy it
- * waits for its own sign-in, and a venue box for its own rules, whatever
- * `MCP_ENABLED` says.
+ * On where the web app itself asks nobody to sign in, and behind a login proxy
+ * once its two addresses are set. A venue box waits for rules of its own,
+ * whatever `MCP_ENABLED` says.
  */
 export function mcpState(): McpState {
-  if (nodeRole() === "venue") return { on: false, reason: "venue" };
-  if (authMode() === "proxy") return { on: false, reason: "proxy" };
-  if (isOff(process.env.MCP_ENABLED)) return { on: false, reason: "disabled" };
-  return { on: true };
+  if (nodeRole() === "venue") return { on: false, reason: "A venue box does not serve MCP; use the cloud instance." };
+  if (isOff(process.env.MCP_ENABLED)) return { on: false, reason: "MCP_ENABLED turns it off." };
+  if (authMode() !== "proxy") return { on: true, signIn: null };
+  const urls = publicUrls();
+  return "problem" in urls ? { on: false, reason: `Behind a login proxy (AUTH_MODE=proxy) MCP needs its own sign-in: ${urls.problem}` } : { on: true, signIn: urls };
 }
-
-export const OFF_REASONS: Record<Exclude<McpState, { on: true }>["reason"], string> = {
-  venue: "A venue box does not serve MCP; use the cloud instance.",
-  proxy: "Behind a login proxy (AUTH_MODE=proxy) MCP needs its own sign-in, which is not built yet.",
-  disabled: "MCP_ENABLED turns it off.",
-};
 
 /** Hostnames of web pages that may call the endpoint, from `MCP_ALLOWED_ORIGINS`; none by default. */
 export function allowedOriginHostnames(): string[] {
@@ -32,6 +30,11 @@ export function allowedOriginHostnames(): string[] {
     .split(",")
     .map((host) => host.trim().toLowerCase())
     .filter(Boolean);
+}
+
+/** The largest map file `oxygen_file` takes (`MCP_MAX_UPLOAD_MB`): Cloud Run ends a request at 32 MB. */
+export function maxUploadBytes(): number {
+  return intSetting(process.env.MCP_MAX_UPLOAD_MB, 128, 1) * 1024 * 1024;
 }
 
 /** `MCP_WRITES=off` leaves the reads. */

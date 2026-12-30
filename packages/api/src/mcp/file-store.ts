@@ -12,6 +12,7 @@ import type { ToolError } from "./errors.js";
 import { encoded, filesIn, hashOfToken, isFile, mintToken, PURPOSES, sniffFile, withFiles, type FilePurpose, type FileUse } from "./files.js";
 import type { FileType } from "./meta.js";
 import { isObject } from "./refs.js";
+import { connectionById } from "./oauth/grants.js";
 import type { Operation } from "./registry.js";
 
 export const SLOT_MS = 10 * 60_000;
@@ -34,6 +35,7 @@ const refused = (code: string, message: string) => new FileError({ code, message
 interface Owner {
   eventId: bigint;
   userId: string | null;
+  grantId: string | null;
 }
 
 export interface OpenSlot {
@@ -49,23 +51,43 @@ export async function openSlots(db: PrismaClient, owner: Owner, purpose: FilePur
   if (live + names.length > MAX_LIVE) {
     throw refused("FILE_LIMIT", `An event has at most ${MAX_LIVE} files on their way, and ${live} are. Use those first; an empty slot goes after ten minutes, a file after an hour.`);
   }
+  if (owner.grantId) await withinBudget(db, owner.grantId, names.length, now);
   const expiresAt = new Date(now.getTime() + SLOT_MS);
   const slots = names.map((name) => ({ name, token: mintToken() }));
   const rows = await db.mcpUpload.createManyAndReturn({
-    data: slots.map(({ name, token }) => ({ eventId: owner.eventId, userId: owner.userId, purpose, name, tokenHash: hashOfToken(token), expiresAt })),
+    data: slots.map(({ name, token }) => ({ ...owner, purpose, name, tokenHash: hashOfToken(token), expiresAt })),
     select: { id: true, tokenHash: true },
   });
   const ids = new Map(rows.map((row) => [row.tokenHash, row.id]));
   return slots.map(({ name, token }) => ({ id: ids.get(hashOfToken(token))!, name, token, expiresAt }));
 }
 
+/** What one connection sends in an hour. A row stays an hour from its file, so this counts what is there. */
+const BUDGET = { files: 60, bytes: 300 * 1024 * 1024 } as const;
+
+async function withinBudget(db: PrismaClient, grantId: string, more: number, now: Date): Promise<void> {
+  const { _count, _sum } = await db.mcpUpload.aggregate({
+    where: { grantId, createdAt: { gt: new Date(now.getTime() - FILE_MS) } },
+    _count: true,
+    _sum: { sizeBytes: true },
+  });
+  if (_count + more > BUDGET.files || (_sum.sizeBytes ?? 0) >= BUDGET.bytes) {
+    throw refused("FILE_LIMIT", `A connection sends at most ${BUDGET.files} files and ${BUDGET.bytes / 1024 / 1024} MB an hour. Go on later, or let the user upload them in the app.`);
+  }
+}
+
 /** What a `PUT` finds behind its address, or null. */
 export async function slotOf(db: PrismaClient, token: string, now = new Date()) {
   const slot = await db.mcpUpload.findUnique({
     where: { tokenHash: hashOfToken(token) },
-    select: { id: true, purpose: true, name: true, eventId: true, userId: true, expiresAt: true, uploadedAt: true, event: { select: { nameId: true } } },
+    select: { id: true, purpose: true, name: true, eventId: true, userId: true, grantId: true, expiresAt: true, uploadedAt: true, event: { select: { nameId: true } } },
   });
-  return slot && slot.expiresAt > now ? { ...slot, purpose: slot.purpose as FilePurpose } : null;
+  if (!slot || slot.expiresAt <= now) return null;
+  if (slot.grantId) {
+    const connection = await connectionById(db, slot.grantId, now);
+    if (!connection?.scopes.has("write") || (connection.events && !connection.events.has(slot.eventId))) return null;
+  }
+  return { ...slot, purpose: slot.purpose as FilePurpose };
 }
 
 export type Slot = NonNullable<Awaited<ReturnType<typeof slotOf>>>;
@@ -121,10 +143,10 @@ async function usable(db: PrismaClient, ctx: Context, op: Operation, { field, id
   const says = id.slice(0, 40);
   if (!takes) throw refused("BAD_FILE", `${op.path} takes no file in ${field.slice(0, 100)}. oxygen_describe says which fields do.`);
   const row = UUID.test(id)
-    ? await db.mcpUpload.findUnique({ where: { id }, select: { eventId: true, userId: true, type: true, uploadedAt: true, usedAt: true, expiresAt: true } })
+    ? await db.mcpUpload.findUnique({ where: { id }, select: { eventId: true, userId: true, grantId: true, type: true, uploadedAt: true, usedAt: true, expiresAt: true } })
     : null;
-  // Another event's or another person's is no file of theirs.
-  if (!row || !ctx.event || row.eventId !== ctx.event.id || row.userId !== (ctx.user?.id ?? null) || (row.expiresAt <= now && !row.usedAt)) {
+  // Another event's, person's or connection's is no file of theirs.
+  if (!row || !ctx.event || row.eventId !== ctx.event.id || row.userId !== (ctx.user?.id ?? null) || row.grantId !== (ctx.mcp?.grantId ?? null) || (row.expiresAt <= now && !row.usedAt)) {
     throw refused("BAD_FILE", `There is no file ${says} in this event, or its time is over. oxygen_file opens a place for one.`);
   }
   if (row.usedAt) throw refused("FILE_USED", `The file ${says} has been used by an edit. Upload it again for another.`);

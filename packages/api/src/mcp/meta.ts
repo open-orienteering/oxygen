@@ -70,6 +70,8 @@ export interface OxygenMeta {
   mcp?: McpMeta;
   /** Refused while another node holds the event. Set by `raceProcedure`, and by a procedure that checks the lease itself. */
   race?: true;
+  /** Runs in one event, the one its caller names. Set by `eventProcedure`. */
+  inEvent?: true;
 }
 
 export type ProcedureType = "query" | "mutation";

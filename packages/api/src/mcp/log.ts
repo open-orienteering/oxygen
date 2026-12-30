@@ -20,6 +20,8 @@ export interface CallEntry {
   tool: string;
   client: McpClientInfo;
   userId: string | null;
+  /** The signed-in connection. */
+  grantId?: string | null;
   /** The operations of one tool call share it. */
   batchId: string;
   batchIndex?: number;
@@ -33,6 +35,8 @@ export interface CallEntry {
   confirmsId?: string;
   /** The restore point made before its batch. */
   restorePointId?: string;
+  /** Where a sign-in came from. */
+  remoteAddr?: string;
 }
 
 export type CallOutcome = "ok" | "error" | "refused";
@@ -102,6 +106,8 @@ function rowOf(entry: CallEntry) {
     clientName: clientNameOf(entry.client),
     clientVersion: entry.client.version.slice(0, 50),
     userId: entry.userId,
+    grantId: entry.grantId,
+    remoteAddr: entry.remoteAddr,
     batchId: entry.batchId,
     batchIndex: entry.batchIndex ?? 0,
     op: entry.op?.slice(0, 100),

@@ -9,14 +9,15 @@ import { selectPrintPages } from "../course-maps/routes.js";
 import { runBatch, BatchRefusedError, type WriteCall } from "./batch.js";
 import { CONFIRM_CODE, runDanger } from "./confirm.js";
 import { writesOn } from "./config.js";
-import { buildMcpContext, callerId, type McpPrincipal } from "./context.js";
-import { isRefusal, lookUp, refusalFor, runOperation, unknownFieldsRefusal, WRITES_OFF } from "./dispatch.js";
+import { buildMcpContext, callerId, grantIdOf, type McpPrincipal } from "./context.js";
+import { isRefusal, lookUp, refusalFor, runOperation, tickTheBox, unknownFieldsRefusal, WRITES_OFF } from "./dispatch.js";
 import { errorOf, issuesOf, type ToolError } from "./errors.js";
 import { areasOf, findOperations } from "./find.js";
 import { FileError, loadFiles, openSlots, SLOT_MS } from "./file-store.js";
-import { PURPOSES, UPLOAD_PATH, type FilePurpose } from "./files.js";
+import { maxBytesOf, PURPOSES, UPLOAD_PATH, type FilePurpose } from "./files.js";
 import { logCall, type McpClientInfo } from "./log.js";
 import { confirmationReasons, REASON_TEXT } from "./race-day.js";
+import { createRateLimiter } from "./public-guard.js";
 import type { Registry } from "./registry.js";
 import { inputJsonSchema } from "./schema.js";
 import { fit, MAX_RESULT_CHARS, page, project, shares, sizeOf } from "./trim.js";
@@ -27,8 +28,8 @@ export interface ToolContext {
   /** Oxygen's own version. */
   version: string;
   client: McpClientInfo;
-  /** `http://host:port`, as the client reached this server. */
-  origin: string;
+  /** Origins for what a client is told to open: where files are sent, and the web app. */
+  addresses: { files: string; app: string };
 }
 
 interface ToolDefinition<Input> {
@@ -85,7 +86,11 @@ const events: ToolDefinition<{ event?: string; query?: string }> = {
     const { value: shown, truncated } = fit(list.map(({ owner: _owner, ...rest }) => rest), EVENTS_ROOM);
     const value: Record<string, unknown> = {
       instance: { name: "Oxygen", version: ctx.version },
-      connection: { may: [...ctx.principal.scopes].filter((scope) => scope !== "people"), personalData: ctx.principal.scopes.has("people") },
+      connection: {
+        may: [...ctx.principal.scopes].filter((scope) => scope !== "people"),
+        personalData: ctx.principal.scopes.has("people"),
+        ...(ctx.principal.kind === "grant" ? { events: ctx.principal.events ? "only those listed here" : "all of the user's", approvedUntil: ctx.principal.approvedUntil.toISOString() } : {}),
+      },
       total: list.length,
       events: shown,
       ...(truncated ? { truncated, hint: "Too many to list. Name a part of the event's name or date in query." } : {}),
@@ -231,6 +236,7 @@ const read: ToolDefinition<{ event?: string; calls: ReadCall[] }> = {
             tool: "oxygen_read",
             client: ctx.client,
             userId,
+            grantId: grantIdOf(ctx.principal),
             batchId,
             batchIndex,
             op: call.op,
@@ -272,6 +278,9 @@ const read: ToolDefinition<{ event?: string; calls: ReadCall[] }> = {
   },
 };
 
+const PICTURES_A_MINUTE = 10;
+const pictures = createRateLimiter({ limit: PICTURES_A_MINUTE, windowMs: 60_000 });
+
 const render: ToolDefinition<{ event: string } & RenderAsk> = {
   name: "oxygen_render",
   title: "Picture of a printed map",
@@ -282,8 +291,10 @@ const render: ToolDefinition<{ event: string } & RenderAsk> = {
   input: renderAskSchema.extend({ event: eventField }).strict(),
   async run({ event, ...ask }, ctx) {
     if (!ctx.principal.scopes.has("render")) {
-      return { value: { error: { code: "SCOPE", message: "This connection may not see pictures of maps." } }, failed: true };
+      return { value: { error: { code: "SCOPE", message: `This connection may not see pictures of maps.${tickTheBox(ctx.principal, "render")}` } }, failed: true };
     }
+    const seconds = ctx.principal.kind === "grant" ? pictures.take(ctx.principal.grantId) : null;
+    if (seconds !== null) return { value: { error: { code: "RATE_LIMIT", message: `A connection gets ${PICTURES_A_MINUTE} pictures a minute. Wait ${seconds} seconds.` } }, failed: true };
     const may = (await own(ctx, "permission.myCapabilities", event)) as string[];
     if (!may.includes("courses.view")) {
       return { value: { error: { code: "FORBIDDEN", message: "You may not see the courses of this event, or not yet." } }, failed: true };
@@ -357,7 +368,7 @@ const file: ToolDefinition<{ event: string; upload?: { purpose: FilePurpose; nam
     const scopes = upload ? (["write"] as const) : link!.file === "render.png" ? (["read", "render"] as const) : (["read"] as const);
     const needs = scopes.find((scope) => !ctx.principal.scopes.has(scope));
     if (needs) {
-      const error = upload && !writesOn() ? WRITES_OFF : { code: "SCOPE", message: `This connection may not do that: it lacks ${needs}.` };
+      const error = upload && !writesOn() ? WRITES_OFF : { code: "SCOPE", message: `This connection may not do that: it lacks ${needs}.${tickTheBox(ctx.principal, needs)}` };
       return { value: { error }, failed: true };
     }
     const trpc = await buildMcpContext(ctx.principal, event);
@@ -366,16 +377,19 @@ const file: ToolDefinition<{ event: string; upload?: { purpose: FilePurpose; nam
     if (!may.includes(right)) {
       return { value: { error: { code: "FORBIDDEN", message: `You may not ${upload ? "edit" : "see"} the courses of this event, or not yet.` } }, failed: true };
     }
-    if (link) return { value: await linkTo(ctx.origin, event, trpc.event!.id, link) };
+    if (link?.file === "render.png" && ctx.principal.kind === "grant") {
+      return { value: { error: { code: "NOT_OFFERED", message: "A picture has no address here: what stands behind the login proxy, your shell cannot reach. oxygen_render shows it." } }, failed: true };
+    }
+    if (link) return { value: await linkTo(ctx.addresses.app, event, trpc.event!.id, link) };
 
     const { purpose, names } = upload!;
-    const { takes, maxBytes } = PURPOSES[purpose];
-    const slots = await openSlots(prisma(), { eventId: trpc.event!.id, userId: trpc.user?.id ?? null }, purpose, names);
+    const { takes } = PURPOSES[purpose];
+    const slots = await openSlots(prisma(), { eventId: trpc.event!.id, userId: trpc.user?.id ?? null, grantId: grantIdOf(ctx.principal) }, purpose, names);
     return {
       value: {
-        uploads: slots.map(({ id, name, token }) => ({ file: id, name, put: `${ctx.origin}${UPLOAD_PATH}/${token}` })),
+        uploads: slots.map(({ id, name, token }) => ({ file: id, name, put: `${ctx.addresses.files}${UPLOAD_PATH}/${token}` })),
         takes,
-        maxBytes,
+        maxBytes: maxBytesOf(purpose),
         expiresAt: slots[0].expiresAt.toISOString(),
         next: `Send each file to its own address: curl -sS -T '<name>' '<put>'. It works once, within ${SLOT_MS / 60_000} minutes. Then use {"$file": "<file>"} within an hour; an edit that succeeds uses the file up.`,
       },
@@ -509,7 +523,7 @@ async function logTool(tool: string, args: unknown, ctx: ToolContext, started: n
   const userId = await callerId(ctx.principal).catch(() => null);
   const event = (args as { event?: unknown } | null)?.event;
   await logCall(
-    { tool, client: ctx.client, userId, batchId: randomUUID(), event: typeof event === "string" ? event : null, args },
+    { tool, client: ctx.client, userId, grantId: grantIdOf(ctx.principal), batchId: randomUUID(), event: typeof event === "string" ? event : null, args },
     { outcome: refused ? "refused" : error ? "error" : "ok", errorCode: error, durationMs: Date.now() - started },
   );
 }

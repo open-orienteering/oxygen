@@ -18,6 +18,8 @@ export interface Operation {
   meta: McpDescribed;
   /** Refused while another node holds the event (`raceProcedure`). */
   race: boolean;
+  /** About the one event its caller names, and not the whole instance. */
+  inEvent: boolean;
   /** Null when the procedure takes no input. */
   input: JsonSchema | null;
   /** The whole input may be left out. */
@@ -128,6 +130,7 @@ export function buildRegistry(router: WalkableRouter): Registry {
       type,
       meta: mcp,
       race: meta?.race === true,
+      inEvent: meta?.inEvent === true || mcp.eventField !== undefined,
       input,
       inputOptional,
       inputHash: schemaHash(input, inputOptional),

@@ -216,6 +216,7 @@ model Event {
   mapFiles           MapFile[]
   mapUploads         MapUpload[]
   mcpUploads         McpUpload[]
+  mcpGrantEvents McpGrantEvent[]
   restorePoints      RestorePoint[]
   restorePointBlobs  RestorePointBlob[]
   mapImportJobs      MapImportJob[]
@@ -305,6 +306,7 @@ model User {
   mapImportJobs        MapImportJob[]
   symbolDecisions      ClubSymbolDecision[]
   mapColourSettings    MapColourSetting[]
+  mcpGrants            McpGrant[]
 
   @@map("users")
   @@schema("oxygen")
@@ -1863,7 +1865,7 @@ model McpCall {
   at            DateTime  @default(now()) @db.Timestamptz(6)
   /// A user id, no FK (as `journal.actor_id`).
   userId        String?   @map("user_id") @db.Uuid
-  /// The connection, once connections are rows (row Q6b).
+  /// The connection (`McpGrant`), no FK: the log outlives it.
   grantId       String?   @map("grant_id") @db.Uuid
   clientName    String    @default("") @map("client_name")
   clientVersion String    @default("") @map("client_version")
@@ -1892,10 +1894,13 @@ model McpCall {
   confirmsId    String?   @unique @map("confirms_id") @db.Uuid
   /// The restore point made before this edit's batch, when one was due; no FK, the log outlives it.
   restorePointId String?  @map("restore_point_id") @db.Uuid
+  /// Where a sign-in, a refresh or a revocation came from.
+  remoteAddr    String?   @map("remote_addr")
 
   @@index([eventNameId, at(sort: Desc)])
   @@index([at])
   @@index([eventNameId, tokenLast])
+  @@index([grantId, at(sort: Desc)])
   @@map("mcp_calls")
   @@schema("oxygen")
 }
@@ -1910,7 +1915,7 @@ model McpUpload {
   tokenHash  String    @unique @map("token_hash")
   /// A user id, no FK (as `McpCall.userId`).
   userId     String?   @map("user_id") @db.Uuid
-  /// The connection, once connections are rows (row Q6b).
+  /// The connection (`McpGrant`) that opened it, no FK.
   grantId    String?   @map("grant_id") @db.Uuid
   /// 'graphic', 'courses' or 'map'.
   purpose    String
@@ -1931,7 +1936,90 @@ model McpUpload {
 
   @@index([eventId])
   @@index([expiresAt])
+  @@index([grantId])
   @@map("mcp_uploads")
+  @@schema("oxygen")
+}
+
+/// One approval of one MCP client by one user (docs/system/mcp.md §9).
+model McpGrant {
+  id           String    @id @default(dbgenerated("uuidv7()")) @db.Uuid
+  userId       String    @map("user_id") @db.Uuid
+  /// The address of the client's own document about itself.
+  clientId     String    @map("client_id")
+  /// What that document calls it: the client's word, not a fact.
+  clientName   String    @default("") @map("client_name")
+  redirectUri  String    @map("redirect_uri")
+  /// The MCP address the tokens are good for.
+  resource     String
+  scopes       String[]
+  /// Said outright: deleting the one event of a connection must not open the others.
+  allEvents    Boolean   @map("all_events")
+  approvedAt   DateTime  @default(now()) @map("approved_at") @db.Timestamptz(6)
+  /// When the client fetched its first token.
+  activatedAt  DateTime? @map("activated_at") @db.Timestamptz(6)
+  lastUsedAt   DateTime? @map("last_used_at") @db.Timestamptz(6)
+  revokedAt    DateTime? @map("revoked_at") @db.Timestamptz(6)
+  revokedBy    String?   @map("revoked_by") @db.Uuid
+  revokeReason String?   @map("revoke_reason")
+
+  user   User            @relation(fields: [userId], references: [id], onDelete: Cascade)
+  events McpGrantEvent[]
+  tokens McpToken[]
+  codes  McpAuthCode[]
+
+  @@index([userId, revokedAt])
+  @@map("mcp_grants")
+  @@schema("oxygen")
+}
+
+model McpGrantEvent {
+  grantId String @map("grant_id") @db.Uuid
+  eventId BigInt @map("event_id")
+
+  grant McpGrant @relation(fields: [grantId], references: [id], onDelete: Cascade)
+  event Event    @relation(fields: [eventId], references: [id], onDelete: Cascade)
+
+  @@id([grantId, eventId])
+  @@index([eventId])
+  @@map("mcp_grant_events")
+  @@schema("oxygen")
+}
+
+model McpToken {
+  id        String    @id @default(dbgenerated("uuidv7()")) @db.Uuid
+  grantId   String    @map("grant_id") @db.Uuid
+  /// 'access' or 'refresh'.
+  kind      String
+  /// sha256 of the token; the token itself is kept nowhere.
+  tokenHash String    @unique @map("token_hash")
+  createdAt DateTime  @default(now()) @map("created_at") @db.Timestamptz(6)
+  expiresAt DateTime  @map("expires_at") @db.Timestamptz(6)
+  /// A refresh token: when it was exchanged, and the one it came from.
+  usedAt    DateTime? @map("used_at") @db.Timestamptz(6)
+  parentId  String?   @map("parent_id") @db.Uuid
+  revokedAt DateTime? @map("revoked_at") @db.Timestamptz(6)
+
+  grant McpGrant @relation(fields: [grantId], references: [id], onDelete: Cascade)
+
+  @@index([grantId])
+  @@index([parentId])
+  @@index([expiresAt])
+  @@map("mcp_tokens")
+  @@schema("oxygen")
+}
+
+model McpAuthCode {
+  codeHash      String    @id @map("code_hash")
+  grantId       String    @map("grant_id") @db.Uuid
+  codeChallenge String    @map("code_challenge")
+  expiresAt     DateTime  @map("expires_at") @db.Timestamptz(6)
+  usedAt        DateTime? @map("used_at") @db.Timestamptz(6)
+
+  grant McpGrant @relation(fields: [grantId], references: [id], onDelete: Cascade)
+
+  @@index([grantId])
+  @@map("mcp_auth_codes")
   @@schema("oxygen")
 }
 

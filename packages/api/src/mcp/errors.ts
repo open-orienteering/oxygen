@@ -2,7 +2,7 @@
 import { TRPCError } from "@trpc/server";
 import { ZodError } from "zod";
 import { VersionConflictError } from "../version-conflict.js";
-import { UnknownEventError } from "./context.js";
+import { ConnectionEndedError, UnknownEventError } from "./context.js";
 import { FileError } from "./file-store.js";
 
 export interface ToolError {
@@ -29,6 +29,14 @@ export function issuesOf(err: ZodError): NonNullable<ToolError["issues"]> {
 
 const INTERNAL: ToolError = { code: "INTERNAL_SERVER_ERROR", message: "Internal error. The server's log has the details." };
 
+const BUSY: ToolError = { code: "BUSY", message: "Oxygen is busy with something large, such as a restore. Look at what is there before you send it again, in a minute." };
+
+/** No connection was free in time: the transaction never began (Prisma P2028), or the pool gave none. */
+export function isBusy(err: unknown): boolean {
+  const { code, message = "" } = ((err as Error | null)?.cause instanceof Error ? (err as Error).cause : err) as { code?: string; message?: string };
+  return (code === "P2028" && message.includes("Unable to start a transaction")) || message.includes("timeout exceeded when trying to connect");
+}
+
 /**
  * The detail of an unexpected error stays in the server's log: it can hold SQL,
  * paths or somebody's data.
@@ -36,6 +44,8 @@ const INTERNAL: ToolError = { code: "INTERNAL_SERVER_ERROR", message: "Internal 
 export function toToolError(err: unknown): ToolError {
   if (err instanceof FileError) return err.error;
   if (err instanceof UnknownEventError) return { code: "UNKNOWN_EVENT", message: err.message };
+  if (err instanceof ConnectionEndedError) return { code: "CONNECTION_ENDED", message: err.message };
+  if (isBusy(err)) return BUSY;
   if (!(err instanceof TRPCError) || err.code === "INTERNAL_SERVER_ERROR") return INTERNAL;
   if (err.cause instanceof ZodError) {
     return {
@@ -55,6 +65,6 @@ export function toToolError(err: unknown): ToolError {
 /** The same for an error just caught: one that nothing has logged yet goes to the server's log. */
 export function errorOf(err: unknown): ToolError {
   // tRPC's own middleware has logged a TRPCError already.
-  if (!(err instanceof TRPCError) && !(err instanceof UnknownEventError) && !(err instanceof FileError)) console.error("[MCP ERROR]", err);
+  if (![TRPCError, UnknownEventError, ConnectionEndedError, FileError].some((known) => err instanceof known)) console.error("[MCP ERROR]", err);
   return toToolError(err);
 }

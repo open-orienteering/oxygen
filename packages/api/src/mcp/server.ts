@@ -1,6 +1,8 @@
 /** One MCP server per request: nothing is kept between calls (docs/system/mcp.md §2). */
 import { ProtocolError, ProtocolErrorCode, Server, type McpServerFactory } from "@modelcontextprotocol/server";
+import type { McpPrincipal } from "./context.js";
 import type { McpClientInfo } from "./log.js";
+import { principalOf } from "./signed-in.js";
 import { callTool, TOOL_LIST, type ToolContext } from "./tools.js";
 
 /** What a client reads before anything else; Claude Code keeps the first 4,096 characters. */
@@ -39,8 +41,17 @@ function originOf(headers: Headers | undefined): string {
   return `${first("x-forwarded-proto") === "https" ? "https" : "http"}://${host ?? "localhost"}`;
 }
 
-export function mcpServerFactory(ctx: Omit<ToolContext, "client" | "origin">): McpServerFactory {
-  return ({ requestInfo }) => {
+export interface FactoryOptions extends Pick<ToolContext, "registry" | "version"> {
+  /** Who a caller without a token is; null where each has to have one. */
+  principal: McpPrincipal | null;
+  /** The instance's own, where they are set; else where the client reached this server. */
+  addresses: ToolContext["addresses"] | null;
+}
+
+export function mcpServerFactory({ principal: anyone, addresses, ...ctx }: FactoryOptions): McpServerFactory {
+  return ({ requestInfo, authInfo }) => {
+    const principal = anyone ?? principalOf(authInfo);
+    if (!principal) throw new Error("a call without its connection");
     const server = new Server(
       { name: "oxygen", title: "Oxygen", version: ctx.version },
       { capabilities: { tools: {} }, instructions: INSTRUCTIONS },
@@ -49,8 +60,9 @@ export function mcpServerFactory(ctx: Omit<ToolContext, "client" | "origin">): M
     server.setRequestHandler("tools/call", async ({ params }) => {
       const result = await callTool(params.name, params.arguments, {
         ...ctx,
+        principal,
         client: server.getClientVersion() ?? fromUserAgent(requestInfo?.headers.get("user-agent")),
-        origin: originOf(requestInfo?.headers),
+        addresses: addresses ?? { files: originOf(requestInfo?.headers), app: originOf(requestInfo?.headers) },
       });
       if (!result) throw new ProtocolError(ProtocolErrorCode.InvalidParams, `Unknown tool: ${params.name}`);
       return result;
