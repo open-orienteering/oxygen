@@ -1897,11 +1897,30 @@ model McpCall {
   /// Where a sign-in, a refresh or a revocation came from.
   remoteAddr    String?   @map("remote_addr")
 
+  approval McpApproval?
+
   @@index([eventNameId, at(sort: Desc)])
   @@index([at])
   @@index([eventNameId, tokenLast])
   @@index([grantId, at(sort: Desc)])
   @@map("mcp_calls")
+  @@schema("oxygen")
+}
+
+/// What a user is asked on Oxygen's own page before a signed-in connection does
+/// something risky (docs/system/mcp.md §6.7).
+model McpApproval {
+  /// The preview in the call log; who, which event and how long are there.
+  callId    String    @id @map("call_id") @db.Uuid
+  /// What the page shows; taken away once the user has answered.
+  shown     Json?
+  /// 'approved' or 'denied'; null while nobody answered. Set once.
+  decision  String?
+  decidedAt DateTime? @map("decided_at") @db.Timestamptz(6)
+
+  call McpCall @relation(fields: [callId], references: [id], onDelete: Cascade)
+
+  @@map("mcp_approvals")
   @@schema("oxygen")
 }
 

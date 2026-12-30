@@ -197,6 +197,18 @@ describe("a code", () => {
   });
 });
 
+it("is shown by a tool that runs nothing, so that the user is asked once", async () => {
+  const { id } = await course();
+  const preview = async (calls: unknown[]) => (await callTool(client, "oxygen_preview", { event: ctx.event.nameId, calls })).value;
+  const { confirm, ...shown } = await preview([deleteCourse(id)]);
+  expect(shown).toMatchObject({ status: "preview", calls: [{ op: "course.delete", affected: { name: `Course ${next}` } }] });
+  // Nobody is signed in here, so there is no page to answer on.
+  expect(shown).not.toHaveProperty("approve");
+  expect((await danger([deleteCourse(id)], confirm)).value.applied).toBe(1);
+  expect((await preview([{ op: "demSettings.maps" }])).error.code).toBe("NO_PREVIEW_NEEDED");
+  expect((await preview([{ op: "control.create", input: { codes: "62" } }])).error.code).toBe("NOT_DANGEROUS");
+});
+
 it("one operation at a time, and ordinary edits only when they need it", async () => {
   const { id } = await course();
   const edit = { op: "control.create", input: { codes: "61" } };
@@ -224,7 +236,7 @@ describe("on the event's date", () => {
       { op: "course.create", input: { name: "Race day", controlIds: [{ $ref: "a.id" }] } },
     ];
     const refused = await callTool(client, "oxygen_write", { event: ctx.event.nameId, calls });
-    expect(refused.value.error).toMatchObject({ code: "NEEDS_CONFIRMATION", message: expect.stringContaining("oxygen_danger") });
+    expect(refused.value.error).toMatchObject({ code: "NEEDS_CONFIRMATION", message: expect.stringContaining("oxygen_preview") });
     const { value: shown } = await danger(calls);
     expect(shown).toMatchObject({ status: "preview", why: ["it is the event's date"], calls: [{ op: "control.create" }, { op: "course.create" }] });
     expect((await api.control.list()).some((c) => c.codes === "71")).toBe(false);

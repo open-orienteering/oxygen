@@ -45,13 +45,18 @@ describe("/api/mcp", () => {
     expect(client.getInstructions()!.length).toBeLessThan(4096);
 
     const { tools } = await client.listTools();
-    expect(tools.map((tool) => tool.name)).toEqual(["oxygen_events", "oxygen_find", "oxygen_describe", "oxygen_read", "oxygen_render", "oxygen_write", "oxygen_danger", "oxygen_file"]);
+    expect(tools.map((tool) => tool.name)).toEqual(["oxygen_events", "oxygen_find", "oxygen_describe", "oxygen_read", "oxygen_render", "oxygen_write", "oxygen_preview", "oxygen_danger", "oxygen_file"]);
     for (const tool of tools) {
       expect(tool.annotations?.readOnlyHint, tool.name).toBe(!["oxygen_write", "oxygen_danger", "oxygen_file"].includes(tool.name));
       expect(tool.inputSchema.type, tool.name).toBe("object");
     }
 
     // What makes the client ask the user, on every call.
+    // What a call does comes first, in words: it is what the user reads when asked to allow it.
+    for (const name of ["oxygen_write", "oxygen_preview", "oxygen_danger"]) {
+      const { properties = {}, required } = tools.find((tool) => tool.name === name)!.inputSchema;
+      expect([Object.keys(properties)[0], required?.includes("what")], name).toEqual(["what", true]);
+    }
     expect(tools.find((tool) => tool.name === "oxygen_danger")).toMatchObject({ annotations: { destructiveHint: true }, _meta: { "anthropic/requiresUserInteraction": true } });
 
     const { value } = await callTool(client, "oxygen_describe", { ops: ["course.detail"] });

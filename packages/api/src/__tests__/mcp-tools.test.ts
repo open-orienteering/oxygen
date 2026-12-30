@@ -16,7 +16,8 @@ beforeAll(async () => {
   const { callTool } = await import("../mcp/tools.js");
   ctx = { registry: appRegistry(), principal: { kind: "local", scopes: new Set(["read", "render", "write", "danger"]) }, version: "test", client: { name: "test", version: "0" }, origin: "http://localhost" };
   call = async (name, args) => {
-    const result = await callTool(name, args, ctx);
+    const tells = name === "oxygen_write" || name === "oxygen_danger";
+    const result = await callTool(name, tells ? { what: "Tries this operation", ...(args as object) } : args, ctx);
     const [{ text }] = result!.content as { text: string }[];
     return { text, value: JSON.parse(text), isError: result!.isError ?? false };
   };

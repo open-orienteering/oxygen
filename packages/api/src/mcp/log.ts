@@ -135,8 +135,11 @@ export interface Preview {
   expiresAt: Date;
 }
 
-export async function logPreview(db: PrismaClient, entry: CallEntry, preview: Preview): Promise<void> {
-  await db.mcpCall.create({ data: { ...rowOf(entry), ...preview, outcome: "preview" }, select: { id: true } });
+/** `asks` is what the user is asked on Oxygen's own page (`connect/approve.ts`), where that is due. */
+export async function logPreview(db: PrismaClient, entry: CallEntry, preview: Preview, asks?: object): Promise<string> {
+  const approval = asks && { create: { shown: asks as Prisma.InputJsonObject } };
+  const { id } = await db.mcpCall.create({ data: { ...rowOf(entry), ...preview, outcome: "preview", approval }, select: { id: true } });
+  return id;
 }
 
 /** After it ran. The edit is done by now, so a failure here only reaches the server's log. */

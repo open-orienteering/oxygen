@@ -7,7 +7,7 @@ import { PicturesOffError, RenderBusyError, renderSheetPicture } from "../course
 import { prisma } from "../db.js";
 import { selectPrintPages } from "../course-maps/routes.js";
 import { runBatch, BatchRefusedError, type WriteCall } from "./batch.js";
-import { CONFIRM_CODE, runDanger } from "./confirm.js";
+import { CONFIRM_CODE, runDanger, runPreview } from "./confirm.js";
 import { writesOn } from "./config.js";
 import { buildMcpContext, callerId, grantIdOf, type McpPrincipal } from "./context.js";
 import { isRefusal, lookUp, refusalFor, runOperation, tickTheBox, unknownFieldsRefusal, WRITES_OFF } from "./dispatch.js";
@@ -67,7 +67,7 @@ const EVENTS_ROOM = MAX_RESULT_CHARS - 10_000;
 
 const events: ToolDefinition<{ event?: string; query?: string }> = {
   name: "oxygen_events",
-  title: "Events",
+  title: "List the events in Oxygen",
   description:
     "Start here. Lists the events on this Oxygen instance and says what this connection may do. " +
     "With `event`, also what you may do in that event, whether its courses are released and whether edits need a confirmation.",
@@ -111,7 +111,7 @@ const events: ToolDefinition<{ event?: string; query?: string }> = {
 
 const find: ToolDefinition<{ query?: string; area?: string; limit: number }> = {
   name: "oxygen_find",
-  title: "Find an operation",
+  title: "Look up what Oxygen can do",
   description:
     "Searches the operations by English words, by area, or both. Answers with their names, one line each, and their risk. " +
     "Without either it lists the areas.",
@@ -133,7 +133,7 @@ const find: ToolDefinition<{ query?: string; area?: string; limit: number }> = {
 
 const describe: ToolDefinition<{ ops?: string[]; area?: string }> = {
   name: "oxygen_describe",
-  title: "Describe operations",
+  title: "Look up how an operation works",
   description:
     "What an operation does and the JSON Schema of its input. Name one or more operations, or an area for all of its operations. " +
     "Read this before running an operation you have not used.",
@@ -187,7 +187,7 @@ interface ReadCall {
 
 const read: ToolDefinition<{ event?: string; calls: ReadCall[] }> = {
   name: "oxygen_read",
-  title: "Read",
+  title: "Read from Oxygen",
   description:
     "Runs one or more read operations, in order. Each call names an operation from oxygen_find, with its input as oxygen_describe shows it. " +
     "Ask for the fields you need: long answers are cut.",
@@ -329,7 +329,7 @@ const seqs = (what: string) => z.array(z.number().int().positive()).min(1).max(2
 
 const file: ToolDefinition<{ event: string; upload?: { purpose: FilePurpose; names: string[] }; link?: LinkAsk }> = {
   name: "oxygen_file",
-  title: "Files in and out",
+  title: "Send a file, or get its address",
   description:
     "Files do not go through a tool call. `upload` opens a place for each file and gives an address: send the file there with your shell " +
     "(curl -sS -T title.svg '<put>'), then write {\"$file\": \"<file>\"} in the input of the operation that takes it, " +
@@ -444,9 +444,17 @@ const batchCall = z
   })
   .strict();
 
-const write: ToolDefinition<{ event?: string; calls: WriteCall[]; validateOnly: boolean }> = {
+/** First in the input, so that it is the first a user sees when their client asks whether the call may run. */
+const whatField = z
+  .string()
+  .trim()
+  .min(10)
+  .max(300)
+  .describe("One plain sentence for the user, who reads it when asked to allow this call: what it changes, by name, and in which event. No operation names, ids or JSON. Example: \"Move control 45 to the boulder north of the path in Spring Sprint\"");
+
+const write: ToolDefinition<{ what: string; event?: string; calls: WriteCall[]; validateOnly: boolean }> = {
   name: "oxygen_write",
-  title: "Edit",
+  title: "Change something in Oxygen",
   description:
     "Runs one or more edit operations of risk \"write\", in order. Every input is checked first, and nothing runs when one does not fit. " +
     "Then each edit is saved at once, and the first that fails ends the batch: what was done before it stays done. " +
@@ -456,6 +464,7 @@ const write: ToolDefinition<{ event?: string; calls: WriteCall[]; validateOnly: 
   annotations: { readOnlyHint: false, destructiveHint: false, idempotentHint: false, openWorldHint: false },
   input: z
     .object({
+      what: whatField,
       event: eventField.optional(),
       calls: z
         .array(batchCall)
@@ -475,32 +484,50 @@ const write: ToolDefinition<{ event?: string; calls: WriteCall[]; validateOnly: 
 /** What is outside Oxygen or for instance admins is read here as well, and its lists can be long. */
 const dangerCall = batchCall.extend({ limit: limitField, offset: offsetField });
 
-const danger: ToolDefinition<{ event?: string; calls: WriteCall[]; confirm?: string }> = {
-  name: "oxygen_danger",
-  title: "Edit that needs a yes",
+const riskyCalls = z.array(dangerCall).min(1).max(50).describe("One operation, or several ordinary edits in the order they are to run");
+
+const preview: ToolDefinition<{ what: string; event?: string; calls: WriteCall[] }> = {
+  name: "oxygen_preview",
+  title: "See what a risky step would do",
   description:
-    "For one operation of risk \"destructive\", \"external\" or \"admin\", and for ordinary edits while oxygen_events says that edits need a confirmation. " +
-    "A query of such a risk, and a dry run, is answered at once. For the rest the first call runs nothing: it checks the calls, shows what a deletion takes along, and gives a code that holds for five minutes. " +
-    "Tell the user what will happen, and only when they agree send the same event and calls again with the code in `confirm`. Never confirm on your own.",
+    "The step before oxygen_danger. For one operation of risk \"destructive\", \"external\" or \"admin\", and for ordinary edits while oxygen_events says that edits need a confirmation. " +
+    "It changes nothing: it checks the calls, shows what they are about and what a deletion takes along, and gives a code for oxygen_danger that holds for some minutes. " +
+    "On a signed-in connection it also gives the address of a page in Oxygen, where the user approves the step; give it to them.",
+  annotations: { readOnlyHint: true, openWorldHint: false },
+  input: z.object({ what: whatField, event: eventField.optional(), calls: riskyCalls }).strict(),
+  logsItself: true,
+  async run({ what, event, calls }, ctx) {
+    const value = await runPreview(ctx, event ?? null, calls, what);
+    return { value, failed: "failed" in value && value.failed > 0 };
+  },
+};
+
+const danger: ToolDefinition<{ what: string; event?: string; calls: WriteCall[]; confirm?: string }> = {
+  name: "oxygen_danger",
+  title: "Do something risky in Oxygen",
+  description:
+    "Runs what oxygen_preview showed, once the user has agreed: the same event and calls, with the code in `confirm`. Always preview first, tell the user what will happen, and never confirm on your own. " +
+    "A query of risk \"external\" or \"admin\", and a dry run, needs no preview and no code: it is answered at once.",
   annotations: { readOnlyHint: false, destructiveHint: true, idempotentHint: false, openWorldHint: true },
   // Claude Code asks the user on every call of the tool, also when it asks for nothing else.
   meta: { "anthropic/requiresUserInteraction": true },
   input: z
     .object({
+      what: whatField,
       event: eventField.optional(),
-      calls: z.array(dangerCall).min(1).max(50).describe("One operation, or several ordinary edits in the order they are to run"),
+      calls: riskyCalls,
       confirm: z.string().regex(CONFIRM_CODE).describe("The code of the preview, once the user has agreed").optional(),
     })
     .strict(),
   logsItself: true,
-  async run({ event, calls, confirm }, ctx) {
-    const value = await runDanger(ctx, event ?? null, calls, confirm);
+  async run({ what, event, calls, confirm }, ctx) {
+    const value = await runDanger(ctx, event ?? null, calls, confirm, what);
     return { value, failed: "failed" in value && value.failed > 0 };
   },
 };
 
 /** In the order a client lists them; the order never changes between calls. */
-const TOOLS: readonly ToolDefinition<never>[] = [events, find, describe, read, render, write, danger, file] as never;
+const TOOLS: readonly ToolDefinition<never>[] = [events, find, describe, read, render, write, preview, danger, file] as never;
 
 export const TOOL_LIST: Tool[] = TOOLS.map(({ name, title, description, annotations, meta, input }) => ({
   name,

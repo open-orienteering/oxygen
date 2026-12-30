@@ -229,7 +229,8 @@ describe("a connection", () => {
 
     const made = await callTool(one.client, "oxygen_write", { event: a.nameId, calls: [control(51)] });
     const danger = { event: a.nameId, calls: [{ op: "control.delete", input: { id: made.value.results[0].result.id } }] };
-    const { confirm } = (await callTool(one.client, "oxygen_danger", danger)).value;
+    const { confirm } = (await callTool(one.client, "oxygen_preview", danger)).value;
+    await prisma().mcpApproval.updateMany({ where: { call: { grantId: one.id } }, data: { decision: "approved" } });
     expect((await callTool(two.client, "oxygen_danger", { ...danger, confirm })).value.error.code).toBe("CONFIRM_MISMATCH");
     expect((await callTool(one.client, "oxygen_danger", { ...danger, confirm })).value.applied).toBe(1);
   });

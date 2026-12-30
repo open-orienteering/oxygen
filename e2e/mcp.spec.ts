@@ -15,11 +15,17 @@ const VERIFIER = "e2e-verifier-0123456789-0123456789-0123456789";
 const redirect_uri = `${APP}/mcp-callback`;
 const client_id = `${APP}/mcp-client.json`;
 
-const call = (request: APIRequestContext, token?: string) =>
+const call = (request: APIRequestContext, token?: string, message: object = { method: "tools/list" }) =>
   request.post(MCP, {
     headers: { accept: "application/json, text/event-stream", ...(token ? { authorization: `Bearer ${token}` } : {}) },
-    data: { jsonrpc: "2.0", id: 1, method: "tools/list" },
+    data: { jsonrpc: "2.0", id: 1, ...message },
   });
+/** What a tool answers. */
+async function tool(request: APIRequestContext, token: string, name: string, args: object) {
+  const text = await (await call(request, token, { method: "tools/call", params: { name, arguments: args } })).text();
+  const { result } = JSON.parse(text.startsWith("{") ? text : /^data: (.*)$/m.exec(text)![1]);
+  return JSON.parse(result.content[0].text);
+}
 
 /** As a client finds it: from the refusal to the address of the approval page. */
 async function approvalPage(request: APIRequestContext): Promise<string> {
@@ -47,7 +53,8 @@ test("an app connects through the approval page, and is changed and ended in Set
   await expect(page.getByRole("heading", { level: 1 })).toHaveText(`Let 127.0.0.1:${E2E_EVENTOR_PORT} into Oxygen?`);
   await expect(page.getByText("e2e-admin@oxygen.test")).toBeVisible();
   await expect(page.getByRole("button", { name: "Do not approve" })).toBeFocused();
-  await expect(page.getByLabel("Dangerous operations")).not.toBeChecked();
+  // The page starts from the last choice, which an earlier run on this database may have made.
+  for (const [box, on] of [["Ordinary edits", true], ["Pictures of maps", true], ["Personal data", false], ["Dangerous operations", false], ["Administration of Oxygen", false]] as const) await page.getByLabel(box).setChecked(on);
   const token = await approve(page, request);
   expect((await call(request, token)).status()).toBe(200);
 
@@ -82,4 +89,24 @@ test("a no goes back to the app, and only some events can be chosen", async ({ p
   await page.getByRole("button", { name: "Do not approve" }).click();
   await expect(page.getByText("Back in the app")).toBeVisible();
   expect(new URL(page.url()).searchParams.get("error")).toBe("access_denied");
+});
+
+test("a risky step waits for a yes on Oxygen's own page", async ({ page, request }) => {
+  await page.goto(await approvalPage(request));
+  await page.getByLabel("Dangerous operations").check();
+  await page.getByLabel("Administration of Oxygen").check();
+  const token = await approve(page, request);
+  const read = await tool(request, token, "oxygen_read", { event: "itest", calls: [{ op: "course.list", limit: 1, fields: ["id", "name"] }] });
+  const [{ id, name }] = read.results[0].result;
+  const ask = { what: `Delete the course ${name} in the test event`, event: "itest", calls: [{ op: "course.delete", input: { id } }] };
+  const { approve: address, confirm } = await tool(request, token, "oxygen_preview", ask);
+
+  await page.goto(address);
+  await expect(page.getByRole("heading", { level: 1 })).toContainText("asks for your approval");
+  await expect(page.locator(".step")).toContainText(name);
+  await expect(page.locator("blockquote")).toHaveText(ask.what);
+  expect((await tool(request, token, "oxygen_danger", { ...ask, confirm })).error.code).toBe("NOT_APPROVED");
+  await page.getByRole("button", { name: "Do not approve" }).click();
+  await expect(page.getByText("Nothing will be done")).toBeVisible();
+  expect((await tool(request, token, "oxygen_danger", { ...ask, confirm })).error.code).toBe("DENIED");
 });

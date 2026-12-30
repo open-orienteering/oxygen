@@ -13,8 +13,8 @@ How to work:
 2. oxygen_find finds an operation by words or area; oxygen_describe shows its input.
 3. oxygen_read runs one or several read operations in one call. Ask for the fields you need.
 4. oxygen_render shows a printed map as a picture.
-5. oxygen_write runs edits, in order, each saved at once. Look before you edit, say what you are about to do, and look again after.
-6. oxygen_danger does what the user must agree to first: it gives a code first, with what a deletion takes along, and runs when you call again with the code.
+5. oxygen_write runs edits, in order, each saved at once. Look before you edit, and look again after. Say in \`what\` what the call does: the user reads that when asked to allow it.
+6. What the user must agree to first has two steps. oxygen_preview shows what it would do and takes along, and gives a code; oxygen_danger runs it with that code. Where the preview gives an address, the user approves there.
 7. oxygen_file takes files in (images, course files) and gives the address of a map's PDF for the user. Send a file there instead of writing its contents into a call.
 
 What the words mean:

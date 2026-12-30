@@ -1,6 +1,7 @@
 /** Who may ask for a connection, and where the approval may go (docs/system/mcp.md §9.1). */
 import { afterEach, beforeEach, describe, expect, it, vi } from "vitest";
 import { clientAddressOf, fetchClientDocument, forgetClientDocuments, matchRedirect, readClientDocument } from "../connect/client-document.js";
+import { readable } from "../connect/approve.js";
 import { formHolds, html, langOf, startForm } from "../connect/page.js";
 
 const APP = "https://oxygen.example.org";
@@ -94,5 +95,13 @@ describe("the page", () => {
     expect(formHolds({ headers }, APP, ["a", "c"], seal)).toBe(false);
     expect(formHolds({ headers }, APP, ["a", "b"], "")).toBe(false);
     for (const change of [{ origin: "https://evil.example" }, { origin: "null" }, { origin: undefined }, { cookie: undefined }, { cookie: `oxygen_connect=${"x".repeat(43)}` }]) expect(formHolds({ headers: { ...headers, ...change } }, APP, ["a", "b"], seal)).toBe(false);
+  });
+});
+
+describe("readable", () => {
+  it("shows any value to a person", () => {
+    const value = { nameId: "spring", isTestEvent: false, none: null, empty: [], courses: [{ id: 1, name: "<A>" }], codes: [31, { code: 32 }], version: 7 };
+    expect(readable(value, "en").text).toBe("<dl><dt>Name id</dt><dd>spring</dd><dt>Is test event</dt><dd>No</dd><dt>Courses</dt><dd><ul><li><dl><dt>Id</dt><dd>1</dd><dt>Name</dt><dd>&#60;A&#62;</dd></dl></li></ul></dd><dt>Codes</dt><dd>31, 32</dd></dl>");
+    expect(readable(Array.from({ length: 30 }, (_, i) => i), "sv").text).toContain("och 5 till");
   });
 });

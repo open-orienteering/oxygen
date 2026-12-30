@@ -35,9 +35,13 @@ export async function connectMcp(server: FastifyInstance, era: Era = "2026-07-28
   return client;
 }
 
+/** The tools that tell the user in `what` what a call is for. */
+const TELLS = new Set(["oxygen_write", "oxygen_preview", "oxygen_danger"]);
+export const WHAT = "Tries this operation in the test event";
+
 /** A tool's answer: its JSON, and whether the tool says it failed. */
 export async function callTool(client: Client, name: string, args: Record<string, unknown> = {}) {
-  const result = await client.callTool({ name, arguments: args });
+  const result = await client.callTool({ name, arguments: TELLS.has(name) ? { what: WHAT, ...args } : args });
   const [first] = result.content as { type: string; text: string }[];
   return { isError: result.isError === true, value: JSON.parse(first.text) };
 }

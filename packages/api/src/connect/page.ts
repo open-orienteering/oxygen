@@ -64,8 +64,13 @@ button{flex:1;padding:.7rem 1rem;border-radius:.5rem;border:1px solid #cbd5e1;ba
 button.go{background:#1d4ed8;border-color:#1d4ed8;color:#fff}
 button.danger{background:#b91c1c;border-color:#b91c1c;color:#fff}
 button:focus-visible,input:focus-visible,a:focus-visible{outline:3px solid #93c5fd;outline-offset:2px}
-pre,table{font-size:.875rem}
-ul{margin:.5rem 0;padding-left:1.25rem}
+.step{margin:1.25rem 0;padding:1rem;border:1px solid #e2e8f0;border-radius:.75rem}
+.step>p:first-child{margin-top:0;font-weight:600}
+.step dl{margin:.25rem 0;font-size:.875rem}
+.step dl dl{margin:0;padding-left:.75rem;border-left:2px solid #e2e8f0}
+.step ul{margin:0;padding-left:1.1rem;font-size:.875rem}
+.step h2{font-size:.875rem;margin:.75rem 0 .25rem}
+blockquote{margin:.5rem 0;padding-left:1rem;border-left:3px solid #cbd5e1;color:#334155;overflow-wrap:anywhere}
 `);
 
 const HEADERS = {

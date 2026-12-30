@@ -294,7 +294,7 @@ const WRITE: BatchTool = {
   name: "oxygen_write",
   objection(op) {
     if (op.meta.risk === "read") return refusal("NOT_A_WRITE", `${op.path} reads; run it with oxygen_read.`);
-    return op.meta.risk === "write" ? null : refusal("NOT_A_WRITE", `${op.path} is ${RISK_TEXT[op.meta.risk]}; run it with oxygen_danger.`);
+    return op.meta.risk === "write" ? null : refusal("NOT_A_WRITE", `${op.path} is ${RISK_TEXT[op.meta.risk]}; show it with oxygen_preview, then run it with oxygen_danger.`);
   },
 };
 
@@ -305,7 +305,7 @@ export async function runBatch(ctx: ToolContext, event: string | null, calls: re
   await refuseWhileHeldElsewhere(batch);
   const why = await confirmationNeeded(batch);
   if (why.length > 0) {
-    const message = `Edits need the user's confirmation because ${why.join(" and ")}. Send the same calls to oxygen_danger, which gives a code for them, and tell the user what they do.`;
+    const message = `Edits need the user's confirmation because ${why.join(" and ")}. Send the same calls to oxygen_preview, which gives a code for them, and tell the user what they do.`;
     return refuseAll(batch, refusal("NEEDS_CONFIRMATION", message));
   }
   return runCalls(batch);

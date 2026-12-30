@@ -21,8 +21,8 @@ const notThroughMcp = middleware(({ ctx, next }) => {
   if (ctx.via === "mcp") throw new TRPCError({ code: "FORBIDDEN", message: "A connected app cannot change connections" });
   return next();
 });
-const userProcedure = authedProcedure.meta(hidden).use(notThroughMcp);
-const instanceProcedure = adminProcedure.meta(hidden).use(notThroughMcp);
+const userProcedure = authedProcedure.use(notThroughMcp);
+const instanceProcedure = adminProcedure.use(notThroughMcp);
 
 const byId = z.object({ id: z.string().uuid() });
 
@@ -37,7 +37,7 @@ const note = (op: SignInStep, user: { id: string }, grant?: { id: string; client
 
 export const connectedAppsRouter = router({
   /** How apps connect to this Oxygen, or why they cannot. */
-  state: userProcedure.query(async () => {
+  state: userProcedure.meta(hidden).query(async () => {
     const state = mcpState();
     return {
       ...(state.on ? { on: true as const, address: state.signIn?.mcp ?? null } : { on: false as const, reason: state.reason }),
@@ -47,7 +47,7 @@ export const connectedAppsRouter = router({
   }),
 
   /** The live connections: the user's own, and everybody's when an admin asks for them. */
-  list: userProcedure.input(z.object({ everybody: z.boolean() })).query(async ({ ctx, input }) => {
+  list: userProcedure.meta(hidden).input(z.object({ everybody: z.boolean() })).query(async ({ ctx, input }) => {
     const { user } = ctx;
     if (!user) return [];
     const grants = await prisma().mcpGrant.findMany({
@@ -79,7 +79,7 @@ export const connectedAppsRouter = router({
   }),
 
   /** What a connection did last, newest first. */
-  calls: userProcedure.input(byId.extend({ limit: z.number().int().min(1).max(200).default(50) })).query(async ({ ctx, input }) => {
+  calls: userProcedure.meta(hidden).input(byId.extend({ limit: z.number().int().min(1).max(200).default(50) })).query(async ({ ctx, input }) => {
     const grant = await connectionFor(ctx.user, input.id);
     const calls = await prisma().mcpCall.findMany({
       where: { grantId: grant.id },
@@ -92,7 +92,7 @@ export const connectedAppsRouter = router({
   }),
 
   /** Effective on the connection's next call. Its approval still ends when it did. */
-  update: userProcedure
+  update: userProcedure.meta(hidden)
     .input(byId.extend({ scopes: z.array(z.enum(SCOPES)), events: z.array(z.string().regex(/^\d+$/)).max(1000).nullable() }))
     .mutation(async ({ ctx, input }) => {
       const grant = await connectionFor(ctx.user, input.id);
@@ -113,13 +113,13 @@ export const connectedAppsRouter = router({
     }),
 
   /** Ends it for good; the app has to be approved anew. */
-  revoke: userProcedure.input(byId).mutation(async ({ ctx, input }) => {
+  revoke: userProcedure.meta(hidden).input(byId).mutation(async ({ ctx, input }) => {
     const grant = await connectionFor(ctx.user, input.id);
     if (await endConnection(prisma(), grant.id, "user", ctx.user!.id)) await note("revoked", ctx.user!, grant);
     return { ok: true };
   }),
 
-  saveSettings: instanceProcedure
+  saveSettings: instanceProcedure.meta(hidden)
     .input(z.object({ paused: z.boolean().optional(), whoMayConnect: z.enum(["members", "admins"]).optional() }))
     .mutation(async ({ ctx, input }) => {
       const saved = await saveConnectionSettings(input);
