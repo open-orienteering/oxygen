@@ -1,4 +1,6 @@
 import { expect, type Locator, type Page } from "@playwright/test";
+import { API_BASE } from "./api-base";
+import { EDITOR_EVENT, trpcCall } from "./editor";
 
 /**
  * Wait until the map panel has stopped remounting.
@@ -56,4 +58,20 @@ export async function uploadEventMap(
   const chooserPromise = page.waitForEvent("filechooser");
   await panel.getByRole("button", { name: "Upload map" }).click();
   await (await chooserPromise).setFiles(file);
+}
+
+/** The event's map (EDITOR_EVENT) replaced by the file `bytes` as the map panel does it: one chunk, finalise, `course.applyUploadedMap` (waits for the import). */
+export async function replaceEventMap(bytes: Buffer, fileName: string): Promise<string> {
+  const HEADERS = { "x-event-id": EDITOR_EVENT, "x-competition-id": EDITOR_EVENT, "x-forwarded-email": "e2e-admin@oxygen.test" };
+  const init = await fetch(`${API_BASE}/api/map-uploads`, {
+    method: "POST", headers: { ...HEADERS, "content-type": "application/json" }, body: JSON.stringify({ fileName, bytes: bytes.byteLength, chunkBytes: bytes.byteLength }),
+  });
+  expect(init.status).toBe(201);
+  const { uploadId } = (await init.json()) as { uploadId: string };
+  const put = await fetch(`${API_BASE}/api/map-uploads/${uploadId}/chunks/0`, { method: "PUT", headers: { ...HEADERS, "content-type": "application/octet-stream" }, body: bytes });
+  expect(put.status).toBe(204);
+  const { fileHash } = (await (await fetch(`${API_BASE}/api/map-uploads/${uploadId}/finalise`, { method: "POST", headers: HEADERS })).json()) as { fileHash: string };
+  const applied = await trpcCall<{ documentHash: string | null }>("course.applyUploadedMap", { fileHash, fileName });
+  expect(applied.documentHash).toMatch(/^[0-9a-f]{64}$/);
+  return applied.documentHash!;
 }

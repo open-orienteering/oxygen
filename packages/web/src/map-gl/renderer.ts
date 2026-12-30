@@ -585,6 +585,9 @@ export class MapGlRenderer {
     const gl = canvas.getContext("webgl2", { stencil: true, antialias: true, alpha: false, premultipliedAlpha: false, ...attrs });
     if (!gl) throw new Error("WebGL2 is not available");
     this.gl = gl as WebGL2RenderingContext;
+    // The canvas is opaque, and so black until the first frame: paper white instead (issue #376).
+    this.gl.clearColor(1, 1, 1, 1);
+    this.gl.clear(this.gl.COLOR_BUFFER_BIT);
     this.programs = {
       fan: this.link(VS_FAN, FS_SOLID, ["a_pos"], ["u_centre", "u_scale", "u_colour"]),
       fanInst: this.link(VS_FAN_INST, FS_SOLID, ["a_pos", "a_inst", "a_scale"], ["u_centre", "u_scale", "u_colour"]),

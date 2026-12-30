@@ -678,6 +678,13 @@ export function triangulateEvenOdd(rings: number[][]): { positions: number[]; in
     return { positions, indices };
   }
   const bb = rs.map(ringBounds);
+  const boxArea = bb.map((b) => (b[2] - b[0]) * (b[3] - b[1]));
+  const ringAreas = rs.map((r) => Math.abs(render.ringArea(r)));
+  // A container is the larger ring, in one strict order over all rings. Two crossing (or equal) rings can each
+  // hold the other's probe point; taken as each other's container, the walk to an even depth below never ended
+  // and the map stayed undrawn (issue #376).
+  const larger = (j: number, i: number) =>
+    boxArea[j] !== boxArea[i] ? boxArea[j] > boxArea[i] : ringAreas[j] !== ringAreas[i] ? ringAreas[j] > ringAreas[i] : j < i;
   // parent[i]: innermost ring containing ring i; depth[i]: how many contain it.
   const depth = new Int32Array(rs.length);
   const parent = new Int32Array(rs.length).fill(-1);
@@ -686,15 +693,13 @@ export function triangulateEvenOdd(rings: number[][]): { positions: number[]; in
     // cases between distinct rings are degenerate input and resolved arbitrarily. With them,
     // the pieces touch the convex ring by construction, so a boundary point on no other ring.
     const [x, y] = resolved ? freeBoundaryPoint(rs, bb, i) : [rs[i][0], rs[i][1]];
-    let bestArea = Infinity;
     for (let j = 0; j < rs.length; j++) {
-      if (j === i) continue;
+      if (j === i || !larger(j, i)) continue;
       const b = bb[j];
       if (x < b[0] || x > b[2] || y < b[1] || y > b[3]) continue;
       if (!pointInRing(rs[j], x, y)) continue;
       depth[i]++;
-      const area = (b[2] - b[0]) * (b[3] - b[1]);
-      if (area < bestArea) { bestArea = area; parent[i] = j; }
+      if (parent[i] < 0 || larger(parent[i], j)) parent[i] = j;
     }
   }
   const holesOf = new Map<number, number[]>();

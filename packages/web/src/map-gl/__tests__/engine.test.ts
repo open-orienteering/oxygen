@@ -682,6 +682,21 @@ describe("MapGlEngine patch (docs/map-rendering.md §5.2 \"Patch\")", () => {
     expect(renderer.parts.get(`d${cell(0)}`)).toBe(uploads[1]);
   });
 
+  it("an upload that throws fails the load instead of leaving it open (issue #376)", async () => {
+    const renderer = new FakeRenderer();
+    renderer.uploadPart = () => {
+      throw new RangeError("Array buffer allocation failed");
+    };
+    const transport = manualTransport();
+    const engine = new MapGlEngine(renderer as unknown as MapGlRenderer, transport, { budgetBytes: 1 << 30 });
+    const patched = engine.setPatch(null);
+    const load = engine.load(patchLoad());
+    transport.flush();
+    await expect(load).rejects.toThrow("Array buffer allocation failed");
+    await expect(patched).rejects.toThrow("Array buffer allocation failed");
+    expect(engine.summary).toBeUndefined();
+  });
+
   it("a reply grows the atlas, replaces the large part and its bytes", async () => {
     const { engine, transport, renderer } = await patchEngine();
     const atlases = renderer.atlases.length;
