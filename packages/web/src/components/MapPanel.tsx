@@ -3,7 +3,7 @@ import { useTranslation } from "react-i18next";
 import { useParams } from "react-router-dom";
 import { trpc } from "../lib/trpc";
 import { MapViewer, type ControlOverlay, type CourseOverlay, type MapViewerEditorProps } from "./MapViewer";
-import { useIsWideViewport } from "./map-pane-shared";
+import { requestMapFullscreen, useIsWideViewport } from "./map-pane-shared";
 import { courseObjectsForView, overlayTypeOf as overlayType } from "../lib/course-layer-request";
 import { courseOverlayIds } from "../lib/course-overlay-ids";
 import {
@@ -468,7 +468,7 @@ function MapPanelImpl({
   const toggleFullscreen = useCallback(() => {
     if (!fullscreenRef.current) return;
     if (!document.fullscreenElement) {
-      fullscreenRef.current.requestFullscreen().catch(() => { });
+      void requestMapFullscreen(fullscreenRef.current);
     } else {
       document.exitFullscreen().catch(() => { });
     }
