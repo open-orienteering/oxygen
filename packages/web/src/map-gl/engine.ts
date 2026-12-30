@@ -36,7 +36,7 @@ import type { DrapeRenderStats } from "./renderer.js";
 import {
   createMapGlWorker, messageChannelScheduler,
   HIGHLIGHT_COLOUR,
-  type CourseLayerRequest, type CourseReply, type DocumentHit, type EditInput, type EditState, type FilterReply, type LoadRequest, type LoadSummary, type PatchedReply, type PatchState, type TerrainReply, type WorkerReply, type WorkerRequest,
+  type CourseLayerRequest, type CourseReply, type DocumentHit, type EditInput, type EditState, type FilterReply, type LoadedReply, type LoadRequest, type LoadSummary, type PatchedReply, type PatchState, type TerrainReply, type WorkerReply, type WorkerRequest,
 } from "./worker.js";
 
 /** Message transport to the worker: a real Web Worker, or the same handler inline. */
@@ -55,6 +55,7 @@ export function workerTransport(): Transport {
   };
   w.onmessage = (e: MessageEvent<WorkerReply>) => t.onMessage?.(e.data);
   w.onerror = (e) => t.onMessage?.({ type: "error", message: e.message || "worker failed" });
+  w.onmessageerror = () => t.onMessage?.({ type: "error", message: "a worker reply could not be read" });
   return t;
 }
 
@@ -680,44 +681,56 @@ export class MapGlEngine {
       return;
     }
     if (m.type === "loaded") {
-      const s = m.summary;
-      this.summary = s;
-      this.renderer.setDocument(s.originX, s.originY, m.atlas);
-      this.base.clear();
-      this.detail.clear();
-      // What the worker queued for the first view is pending; the same view does not re-send it.
-      this.pending = new Set(s.queued);
-      this.lastRequest = s.queued.join(",");
-      this.lru = new BucketLru(this.opts.budgetBytes);
-      for (const p of m.base) this.base.set(p.bucket, this.renderer.uploadPart(BASE(p.bucket), p));
-      this.large = m.large ? this.renderer.uploadPart(LARGE, m.large) : undefined;
-      this.detailCells = new Set(s.detailCells);
-      // `setDocument` dropped every part; a course or edit request posted after the load replies after this.
-      this.course = undefined;
-      this.edit = undefined;
-      this.editHidden = new Set();
-      this.filter = engineFilter(m.filter ?? null);
-      this.patchHidden = new Set(s.patch?.hidden ?? []);
-      this.patchState = s.patch;
-      for (const w of this.loadPatchWaiters.splice(0)) {
-        if (s.patch) w.resolve(s.patch);
-        else w.reject(new Error("a patch needs a document source"));
+      // An upload that throws (memory, a GPU limit) fails the load: unanswered, the host would wait for ever.
+      try {
+        this.acceptLoaded(m);
+      } catch (e) {
+        this.summary = undefined;
+        this.receive({ type: "error", message: e instanceof Error ? e.message : String(e) });
       }
-      this.atlasBytes = s.bytes.atlas;
-      this.updateFixedBytes();
-      this.dirty = true;
-      this.drawnKey = "";
-      this.loadWaiter?.resolve(s);
-      this.loadWaiter = undefined;
-      if (this.mesh) {
-        // The mesh's model space is the arenas': a new document may bring a new origin.
-        this.mesh = this.renderer.terrain.setOrigin({ x: s.originX, y: s.originY });
-        this.drapeKey = "";
-      }
-      if (this.view) this.setView(this.view);
       return;
     }
     this.acceptPart(m.part);
+  }
+
+  /** The load's reply: the always-resident parts uploaded, then the load resolves. */
+  private acceptLoaded(m: LoadedReply): void {
+    const s = m.summary;
+    this.summary = s;
+    this.renderer.setDocument(s.originX, s.originY, m.atlas);
+    this.base.clear();
+    this.detail.clear();
+    // What the worker queued for the first view is pending; the same view does not re-send it.
+    this.pending = new Set(s.queued);
+    this.lastRequest = s.queued.join(",");
+    this.lru = new BucketLru(this.opts.budgetBytes);
+    for (const p of m.base) this.base.set(p.bucket, this.renderer.uploadPart(BASE(p.bucket), p));
+    this.large = m.large ? this.renderer.uploadPart(LARGE, m.large) : undefined;
+    this.detailCells = new Set(s.detailCells);
+    // `setDocument` dropped every part; a course or edit request posted after the load replies after this.
+    this.course = undefined;
+    this.edit = undefined;
+    this.editHidden = new Set();
+    this.filter = engineFilter(m.filter ?? null);
+    this.patchHidden = new Set(s.patch?.hidden ?? []);
+    this.patchState = s.patch;
+    for (const w of this.loadPatchWaiters.splice(0)) {
+      if (s.patch) w.resolve(s.patch);
+      else w.reject(new Error("a patch needs a document source"));
+    }
+    this.atlasBytes = s.bytes.atlas;
+    this.updateFixedBytes();
+    this.dirty = true;
+    this.drawnKey = "";
+    if (this.mesh) {
+      // The mesh's model space is the arenas': a new document may bring a new origin.
+      this.mesh = this.renderer.terrain.setOrigin({ x: s.originX, y: s.originY });
+      this.drapeKey = "";
+    }
+    if (this.view) this.setView(this.view);
+    // Last, so that anything above that throws still fails the load.
+    this.loadWaiter?.resolve(s);
+    this.loadWaiter = undefined;
   }
 
   private acceptPart(part: PreparedPart): void {

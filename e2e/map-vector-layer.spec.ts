@@ -16,9 +16,10 @@
  */
 
 import { test, expect, type Locator, type Page, type Request } from "@playwright/test";
+import { readFileSync } from "node:fs";
 import { PNG } from "pngjs";
 import { reseed } from "./helpers/reseed";
-import { uploadEventMap, waitForStableMapPanel } from "./helpers/map-upload";
+import { replaceEventMap, uploadEventMap, waitForStableMapPanel } from "./helpers/map-upload";
 import { mapObjectsAt, pinStacklessDocument, unpinEventMap } from "./helpers/event-map-pin";
 import { API_BASE as API } from "./helpers/api-base";
 import { EDITOR_EVENT, selectedCode, sites, toPage, viewSettled } from "./helpers/editor";
@@ -789,5 +790,43 @@ test.describe("vector map layer on the IOF colour layers", () => {
     expect(crossing.some((c) => c && isDark(c)), `the black path over the leg: ${JSON.stringify(crossing)}`).toBe(true);
     const below = near({ x: 65, y: -13 });
     expect(below && isPurple(below), `purple leg on the paper below the path: ${JSON.stringify(below)}`).toBe(true);
+  });
+});
+
+/** `e2e/test.xmap` with its open land as two outlines that cross, each holding the other's first point (issue #376). */
+function crossingOutlinesMap(): Buffer {
+  const xml = readFileSync("e2e/test.xmap", "utf8");
+  const plain = '<coords count="5">0 60000;100000 60000;100000 80000;0 80000;0 60000 2;</coords>';
+  if (!xml.includes(plain)) throw new Error("e2e/test.xmap has no such open land");
+  const outer = "90000 70000;100000 80000;0 80000;20000 70000;0 60000;100000 60000;90000 70000 18;";
+  const crossing = "80000 70000;70000 64000;130000 64000;115000 70000;130000 76000;70000 76000;80000 70000 18;";
+  return Buffer.from(xml.replace(plain, `<coords count="14">${outer}${crossing}</coords>`));
+}
+
+test.describe("a map the drawing worker struggles with (docs/bugfixes/map-never-drawn-crossing-outlines.md)", () => {
+  test.beforeAll(reseed);
+  test.afterAll(async () => {
+    await reseed();
+  });
+
+  test("an area with crossing outlines is drawn", async ({ page }) => {
+    test.setTimeout(120_000);
+    await replaceEventMap(crossingOutlinesMap(), "crossing.xmap");
+    await openEvent(page);
+    await expect(page.getByTestId("map-vector-layer").first()).toHaveAttribute("data-status", "complete", { timeout: 60_000 });
+  });
+
+  test("a load that takes long says so on white paper, not on black", async ({ page }) => {
+    // The worker never answers: the state issue #376 was reported in.
+    await page.route(/worker-entry/, (route) => route.fulfill({ contentType: "text/javascript", body: "" }));
+    test.setTimeout(120_000);
+    await openEvent(page);
+    const viewer = await viewerWithMap(page);
+    await expect(page.getByTestId("map-layer-loading").first()).toBeVisible({ timeout: 10_000 });
+    const canvas = page.getByTestId("map-vector-layer").first();
+    await expect(canvas).toHaveAttribute("data-status", "loading");
+    const { png } = await snapshot(viewer, canvas);
+    const mid = (Math.floor(png.height / 2) * png.width + Math.floor(png.width / 2)) * 4;
+    expect([...png.data.subarray(mid, mid + 3)]).toEqual([255, 255, 255]);
   });
 });
