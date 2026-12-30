@@ -214,3 +214,4 @@ Every release follows the shared steps in [runbook.md](runbook.md). Each vector-
 | [v0.13.0.md](v0.13.0.md) | Field mode GPS from the Oxygen Android app (PR #344), Field mode selection and setter-map fixes (PR #345), dependency patch (PR #343) | v0.13.0 |
 | [v0.13.1.md](v0.13.1.md) | Field mode names the control at hand, My location survives screen-off, the Android app's GPS notification and stop rules (PR #348) | v0.13.1 |
 | [v0.13.2.md](v0.13.2.md) | Field mode GPS fixes from the Android app review: re-pick restarts, reload takes up a running GPS only, stops when done, Back asks twice, marks survive server errors (PR #352) | v0.13.2 |
+| [v0.14.0.md](v0.14.0.md) | Claude in Oxygen over MCP, with a second service for it, and restore points (PR #373), smaller print PDFs (PRs #356–#361), map fixes (PRs #364, #378), `event:restore --replace` (PR #355) | v0.14.0 |
