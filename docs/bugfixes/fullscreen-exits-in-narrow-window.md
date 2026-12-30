@@ -25,7 +25,7 @@ blink.
 panel is fullscreen. `MapPanel` asks for fullscreen through
 `requestMapFullscreen()`, and `useIsWideViewport()` (the slot, the panel and
 the shell) keeps its answer from that moment. The hold starts at the request
-and ends 500 ms after fullscreen does, because the viewport change and
+and ends a second after fullscreen does, because the viewport change and
 `fullscreenchange` arrive in no order the page can rely on. A refused request
 releases it at once. The map is not reloaded on the way in or out.
 
@@ -36,4 +36,5 @@ releases it at once. The map is not reloaded on the way in or out.
   after leaving a window that really is wide gets the pane. (Playwright pins
   the viewport, so the test sets the width over CDP.)
 - `packages/web/src/components/__tests__/wide-layout-hold.test.ts`: the hold
-  before `fullscreenchange`, its end, a refused request and a second request.
+  before `fullscreenchange`, its end, a refused request, a double click and a
+  second request.

@@ -299,9 +299,10 @@ test("fullscreen from a narrow window stays fullscreen when the screen is wide",
   await expect.poll(isFullscreen).toBe(true);
   await setSize(WIDE);
   await expect.poll(() => page.evaluate(() => window.matchMedia("(min-width: 2200px)").matches)).toBe(true);
-  await page.waitForTimeout(500);
-  expect(await isFullscreen()).toBe(true);
+  // Two frames: the layout switch has been rendered, had there been one.
+  await page.evaluate(() => new Promise((done) => requestAnimationFrame(() => requestAnimationFrame(done))));
   expect(await canvas!.evaluate((el) => el.isConnected)).toBe(true);
+  expect(await isFullscreen()).toBe(true);
   await expect(page.getByTestId("map-pane")).toHaveCount(0);
 
   // Back to the narrow window: the same panel, still inline.

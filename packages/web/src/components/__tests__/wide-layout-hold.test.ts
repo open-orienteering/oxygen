@@ -5,9 +5,9 @@ import { createWideLayoutHold, SETTLE_MS } from "../wide-layout-hold";
 function setup() {
   const target = new EventTarget();
   const doc = Object.assign(target, { fullscreenElement: null as Element | null });
-  let settle: { resolve: () => void; reject: (e: Error) => void };
+  const requests: { resolve: () => void; reject: (e: Error) => void }[] = [];
   const element = {
-    requestFullscreen: () => new Promise<void>((resolve, reject) => { settle = { resolve, reject }; }),
+    requestFullscreen: () => new Promise<void>((resolve, reject) => { requests.push({ resolve, reject }); }),
   } as unknown as Element;
   const change = (el: Element | null) => {
     doc.fullscreenElement = el;
@@ -16,7 +16,7 @@ function setup() {
   const hold = createWideLayoutHold(doc as unknown as Document);
   const changed = vi.fn();
   hold.subscribe(changed);
-  return { hold, element, change, changed, settle: () => settle };
+  return { hold, element, change, changed, requests };
 }
 
 describe("wide layout hold (issue #375)", () => {
@@ -51,11 +51,22 @@ describe("wide layout hold (issue #375)", () => {
   });
 
   it("lets go when the browser refuses fullscreen", async () => {
-    const { hold, element, settle } = setup();
+    const { hold, element, requests } = setup();
     const done = hold.request(element, false);
-    settle().reject(new TypeError("denied"));
+    requests[0].reject(new TypeError("denied"));
     await done;
     expect(hold.resolve(true)).toBe(true);
+  });
+
+  it("keeps the hold when only the second request of a double click is refused", async () => {
+    const { hold, element, change, requests } = setup();
+    void hold.request(element, false);
+    const second = hold.request(element, false);
+    requests[1].reject(new TypeError("denied"));
+    await second;
+    expect(hold.resolve(true)).toBe(false);
+    change(element);
+    expect(hold.resolve(true)).toBe(false);
   });
 
   it("keeps the first layout when fullscreen is asked for again while it settles", () => {

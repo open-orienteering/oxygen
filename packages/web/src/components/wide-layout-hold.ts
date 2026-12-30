@@ -11,7 +11,7 @@
  * the hold starts when fullscreen is requested and outlasts its end by
  * `SETTLE_MS`.
  */
-export const SETTLE_MS = 500;
+export const SETTLE_MS = 1000;
 
 export interface WideLayoutHold {
   /** The layout to use when the media query says `matches`. */
@@ -23,6 +23,8 @@ export interface WideLayoutHold {
 
 export function createWideLayoutHold(doc: Pick<Document, "fullscreenElement" | "addEventListener" | "removeEventListener">): WideLayoutHold {
   let held: boolean | null = null;
+  /** Requests the browser has not answered: a double click makes two, and refusing one must not free the other. */
+  let pending = 0;
   let settleTimer: ReturnType<typeof setTimeout> | undefined;
   const listeners = new Set<() => void>();
 
@@ -48,11 +50,15 @@ export function createWideLayoutHold(doc: Pick<Document, "fullscreenElement" | "
       // A request during the settle time keeps the layout already held.
       held ??= isWide;
       doc.addEventListener("fullscreenchange", onFullscreenChange);
+      pending += 1;
+      let refused = false;
       try {
         await element.requestFullscreen();
       } catch {
-        if (!doc.fullscreenElement) release();
+        refused = true;
       }
+      pending -= 1;
+      if (refused && pending === 0 && !doc.fullscreenElement) release();
     },
   };
 }
