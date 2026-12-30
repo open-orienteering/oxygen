@@ -202,6 +202,21 @@ describe("triangulateEvenOdd", () => {
     expect(triangulateEvenOdd([[0, 0, 1, 1]]).indices.length).toBe(0);
   });
 
+  // Issue #376: each ring holds the other's first point; the walk to a container went round for ever.
+  it("ends on two non-convex rings that cross and on a ring given twice", () => {
+    const a = [900, 500, 1000, 1000, 0, 1000, 200, 500, 0, 0, 1000, 0];
+    const b = [800, 500, 700, 200, 1500, 200, 1300, 500, 1500, 800, 700, 800];
+    for (const rings of [[a, b], [b, a]]) {
+      const t = triangulateEvenOdd(rings);
+      // The part of `a` left of `b` is drawn; the crossing itself is best effort.
+      expect(area(t)).toBeGreaterThan(500_000);
+      expect(Math.max(...t.indices)).toBeLessThan(t.positions.length / 2);
+    }
+    expect(() => triangulateEvenOdd([a, [...a]])).not.toThrow();
+    // A third ring whose container walk passes the crossing pair.
+    expect(() => triangulateEvenOdd([a, b, [820, 480, 880, 480, 850, 490, 880, 520, 820, 520]])).not.toThrow();
+  });
+
   // P7: a white-out outside is [window ring, shape]; the shape crosses the window whenever it reaches the frame.
   describe("rings that cross a convex ring (P7)", () => {
     const covers = (t: { positions: number[]; indices: number[] }, x: number, y: number) => {

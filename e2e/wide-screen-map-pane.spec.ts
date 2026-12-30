@@ -272,3 +272,46 @@ test.describe("Wide-screen map pane (>=2200px viewport)", () => {
     ).toHaveCount(1);
   });
 });
+
+// Issue #375 (docs/bugfixes/fullscreen-exits-in-narrow-window.md): fullscreen can make a narrow window's viewport
+// wider than the breakpoint. The layout must not switch then: it would remove the very panel that is fullscreen.
+// Playwright pins the viewport size, and refuses to change it in fullscreen, so the test overrides the
+// size over CDP where a real screen would change it.
+test("fullscreen from a narrow window stays fullscreen when the screen is wide", async ({ page }) => {
+  await resetPaneStorage(page);
+  await page.setViewportSize(NARROW);
+  const cdp = await page.context().newCDPSession(page);
+  const setSize = (size: typeof WIDE) =>
+    cdp.send("Emulation.setDeviceMetricsOverride", { ...size, deviceScaleFactor: 1, mobile: false });
+  await gotoControls(page);
+  const panel = page.getByTestId("map-panel");
+  await expect(panel).toHaveCount(1);
+  if (await panel.getByRole("button", { name: "Upload map" }).isVisible()) {
+    const chooser = page.waitForEvent("filechooser");
+    await panel.getByRole("button", { name: "Upload map" }).click();
+    await (await chooser).setFiles("e2e/test.ocd");
+  }
+  await expect(page.getByTestId("map-vector-layer")).toHaveAttribute("data-status", "complete", { timeout: 60000 });
+  const isFullscreen = () => page.evaluate(() => !!document.fullscreenElement);
+  const canvas = await page.getByTestId("map-vector-layer").elementHandle();
+
+  await panel.getByRole("button", { name: /^(enter )?fullscreen$/i }).first().click();
+  await expect.poll(isFullscreen).toBe(true);
+  await setSize(WIDE);
+  await expect.poll(() => page.evaluate(() => window.matchMedia("(min-width: 2200px)").matches)).toBe(true);
+  // Two frames: the layout switch has been rendered, had there been one.
+  await page.evaluate(() => new Promise((done) => requestAnimationFrame(() => requestAnimationFrame(done))));
+  expect(await canvas!.evaluate((el) => el.isConnected)).toBe(true);
+  expect(await isFullscreen()).toBe(true);
+  await expect(page.getByTestId("map-pane")).toHaveCount(0);
+
+  // Back to the narrow window: the same panel, still inline.
+  await setSize(NARROW);
+  await panel.getByRole("button", { name: /^exit fullscreen$/i }).first().click();
+  await expect.poll(isFullscreen).toBe(false);
+  expect(await canvas!.evaluate((el) => el.isConnected)).toBe(true);
+
+  // The hold ends with fullscreen: a window that really gets wide switches layout.
+  await setSize(WIDE);
+  await expect(page.getByTestId("map-pane")).toBeVisible({ timeout: 10000 });
+});

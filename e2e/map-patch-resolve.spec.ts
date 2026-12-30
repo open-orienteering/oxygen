@@ -10,31 +10,14 @@
  */
 import { expect, test, type Page, type Request } from "@playwright/test";
 import { readFileSync } from "node:fs";
-import { API_BASE } from "./helpers/api-base";
-import { EDITOR_EVENT, editorReady, nameIdOf, openEditor, toPaper, trpcCall, viewSettled } from "./helpers/editor";
+import { editorReady, nameIdOf, openEditor, toPaper, trpcCall, viewSettled } from "./helpers/editor";
+import { replaceEventMap } from "./helpers/map-upload";
 import { reseed } from "./helpers/reseed";
 import { trpcProcedures, waitForTrpc } from "./helpers/trpc";
 
 type Unresolved = Record<string, { op: { op: string; sourceIndex?: number }; reason: string; from: string; target?: { centreMm: [number, number] } }>;
 type Delivery = { version: string; patch: { documentHash: string; enabled: boolean; ops: Record<string, unknown>; unresolved?: Unresolved } | null };
 
-const HEADERS = { "x-event-id": EDITOR_EVENT, "x-competition-id": EDITOR_EVENT, "x-forwarded-email": "e2e-admin@oxygen.test" };
-
-/** The event's map replaced by `file` as the map panel does it: one chunk, finalise, `course.applyUploadedMap` (waits for the import). */
-async function replaceEventMap(file: string, fileName: string): Promise<string> {
-  const bytes = readFileSync(file);
-  const init = await fetch(`${API_BASE}/api/map-uploads`, {
-    method: "POST", headers: { ...HEADERS, "content-type": "application/json" }, body: JSON.stringify({ fileName, bytes: bytes.byteLength, chunkBytes: bytes.byteLength }),
-  });
-  expect(init.status).toBe(201);
-  const { uploadId } = (await init.json()) as { uploadId: string };
-  const put = await fetch(`${API_BASE}/api/map-uploads/${uploadId}/chunks/0`, { method: "PUT", headers: { ...HEADERS, "content-type": "application/octet-stream" }, body: bytes });
-  expect(put.status).toBe(204);
-  const { fileHash } = (await (await fetch(`${API_BASE}/api/map-uploads/${uploadId}/finalise`, { method: "POST", headers: HEADERS })).json()) as { fileHash: string };
-  const applied = await trpcCall<{ documentHash: string | null }>("course.applyUploadedMap", { fileHash, fileName });
-  expect(applied.documentHash).toMatch(/^[0-9a-f]{64}$/);
-  return applied.documentHash!;
-}
 
 const unresolvedRows = (page: Page) => page.getByTestId("editor-correction-unresolved");
 
@@ -73,7 +56,7 @@ test.describe("Corrections not carried over (docs/course-editor.md §13 \"Unreso
     expect(before.patch).toBeNull();
     await trpcCall("mapPatch.applyChange", { documentHash: ocdHash, put: [{ op: "hide", sourceIndex: 0 }, { op: "hide", sourceIndex: 1 }] });
 
-    const xmapHash = await replaceEventMap("e2e/test.xmap", "test.xmap");
+    const xmapHash = await replaceEventMap(readFileSync("e2e/test.xmap"), "test.xmap");
     expect(xmapHash).not.toBe(ocdHash);
     const moved = await trpcCall<Delivery>("mapPatch.get", undefined, false);
     expect(moved.patch!.documentHash).toBe(xmapHash);

@@ -102,6 +102,9 @@ export interface VectorTerrainInfo {
   field: HeightField;
 }
 
+/** A load longer than this says so; most maps are drawn before it. */
+const LOADING_MESSAGE_MS = 1000;
+
 interface Props {
   doc: LoadedMapDocument;
   /** The GL view (device px, rotation folded in); null until the viewer has one. */
@@ -499,6 +502,16 @@ export function VectorMapLayer({ doc, view, width, height, budget, zIndex = 1, c
     return () => onFrameReader(null);
   }, [onFrameReader, hitReady]);
 
+  const [slow, setSlow] = useState(false);
+  useEffect(() => {
+    if (status !== "loading") return;
+    const timer = setTimeout(() => setSlow(true), LOADING_MESSAGE_MS);
+    return () => {
+      clearTimeout(timer);
+      setSlow(false);
+    };
+  }, [status, attempt, doc]);
+
   // Every view change is one redraw; detail requests and evictions follow from `setView`.
   useEffect(() => {
     if (view) requestDraw();
@@ -528,6 +541,11 @@ export function VectorMapLayer({ doc, view, width, height, budget, zIndex = 1, c
         data-terrain-lines={mode === "3d" ? drawnLines : undefined}
         style={{ position: "absolute", left: 0, top: 0, width, height, zIndex, pointerEvents: "none", opacity: hidden ? 0 : undefined }}
       />
+      {status === "loading" && slow && !hidden && (
+        <div data-testid="map-layer-loading" role="status" className="pointer-events-none absolute inset-0 z-[5] flex items-center justify-center">
+          <span className="rounded-lg bg-white/95 px-4 py-3 text-sm text-slate-600 shadow">{t("loadingMap")}</span>
+        </div>
+      )}
       {(status === "error" || status === "webgl") && (
         <MapLayerMessage
           message={t(status === "webgl" ? "mapWebglUnsupported" : "mapDocumentFailed")}
