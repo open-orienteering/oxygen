@@ -11,7 +11,7 @@ vi.mock("../ready.js", async (original) => ({
 }));
 let migrated: { ok: boolean } = { ok: true };
 
-const ROUTES = ["GET /.well-known/oauth-protected-resource", "GET /.well-known/oauth-protected-resource/api/mcp", "GET /health", "DELETE /api/mcp", "GET /api/mcp", "POST /api/mcp", "PUT /api/mcp/files/up/:token"];
+const ROUTES = ["GET /.well-known/oauth-protected-resource", "GET /.well-known/oauth-protected-resource/api/mcp", "GET /.well-known/oauth-authorization-server", "POST /api/mcp/oauth/token", "POST /api/mcp/oauth/revoke", "GET /health", "DELETE /api/mcp", "GET /api/mcp", "POST /api/mcp", "PUT /api/mcp/files/up/:token"];
 
 let server: FastifyInstance;
 const routesOf = async (profile: "full" | "mcp-only") => {

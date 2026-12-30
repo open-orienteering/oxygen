@@ -65,3 +65,35 @@ export async function makeGrant(userId: string, { scopes = ["read", "write", "re
   });
   return { id, token, headers: { authorization: `Bearer ${token}` } };
 }
+
+export const VERIFIER = "dBjftJeZ4CVP-mB92K27uhbUJU1p1r_wW1gFWFOEjXk";
+export const CHALLENGE = "E9Melhoa2OwvFrEMTJguCHaoeK1t8URWbuGJSstw-cM";
+export const REDIRECT_URI = "http://localhost:51234/callback";
+
+/** What the approval page leaves behind: a connection nobody has used, and its code. */
+export async function makeCode(userId: string, { expiresAt = new Date(Date.now() + 60_000), approvedAt = new Date() } = {}) {
+  const code = mintSecret("code");
+  const { id } = await prisma().mcpGrant.create({
+    data: {
+      userId,
+      clientId: CLIENT_ID,
+      clientName: "Claude Code",
+      redirectUri: REDIRECT_URI,
+      resource: MCP_URL,
+      scopes: ["read", "write"],
+      allEvents: true,
+      approvedAt,
+      codes: { create: { codeHash: hashOf(code), codeChallenge: CHALLENGE, expiresAt } },
+    },
+  });
+  return { id, code };
+}
+
+const form = (server: FastifyInstance, url: string, fields: Record<string, string>) =>
+  server.inject({ method: "POST", url, headers: { "content-type": "application/x-www-form-urlencoded" }, payload: new URLSearchParams(fields).toString() });
+
+export const redeem = (server: FastifyInstance, code: string, change: Record<string, string> = {}) =>
+  form(server, "/api/mcp/oauth/token", { grant_type: "authorization_code", client_id: CLIENT_ID, code, code_verifier: VERIFIER, redirect_uri: REDIRECT_URI, resource: MCP_URL, ...change });
+export const refresh = (server: FastifyInstance, token: string, change: Record<string, string> = {}) =>
+  form(server, "/api/mcp/oauth/token", { grant_type: "refresh_token", client_id: CLIENT_ID, refresh_token: token, resource: MCP_URL, ...change });
+export const revoke = (server: FastifyInstance, token: string, change: Record<string, string> = {}) => form(server, "/api/mcp/oauth/revoke", { token, client_id: CLIENT_ID, ...change });
