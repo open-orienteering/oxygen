@@ -159,7 +159,7 @@ A `maps.pdf` a club printer can take: images capped by their resolution on paper
 | M2a | Export quality and the resolution cap: the byte path | done (PR 357) |
 | M2b | The quality stored per event | done (PR 358) |
 | M3 | Encoding by content (JPEG for photographic images, no `/SMask` when opaque) | done (PR 359; the offline canvas copy, PR 360) |
-| M4 | Flatten transparency | in review (branch `claude/project-thread-wlh1qi`) |
+| M4 | Flatten transparency | done (PR 361) |
 | M5 | The setting and the size on screen | blocked: M4 |
 | M6 | An opaque backdrop drawn first in Normal | deferred (user 2026-12-12) |
 | M-gate | The club printer prints a Lusseloppet-like sheet at High without stalling | manual |
@@ -170,32 +170,32 @@ Claude can do what the web app can, through an MCP server inside the API process
 
 | Id | Sub-slice | Status |
 |----|-----------|--------|
-| Q0 | Answers to section 15 recorded | in review |
-| Q1 | The rule. `.meta<>()` in `trpc.ts`, registry, frozen list, surface sweep, snapshot, hidden set, AGENTS.md rule | in review |
-| Q2 | Local, read-only endpoint. SDK dependencies (own commit), `/api/mcp`, context builder, four read tools, Origin check | in review |
-| Q3 | Render. `oxygen_render` and its REST twin | in review |
-| Q4a | Direct edits. `oxygen_write`, `baseVersion` rule, references in batches, `mcp_calls`, `course.restore`; course and control mutations | in review |
-| Q4b | Confirmed edits. `oxygen_danger`, preview and code, race day; deleting a course or a control | in review |
-| Q4c | Sheets and objects. The mutations of courseMap, courseObject, pageObject, graphics and layout | in review |
-| Q5 | Live refresh. Watermarks, invalidation, the editor's outside-change handling for objects, sheets, page objects | in review |
-| Q6a | Server profiles and the exposure test. `buildServer(profile)` out of `main()` | in review |
-| Q6b | Connections and scopes. Tables `mcp_grants`, `mcp_tokens`, `mcp_auth_codes` | in review |
-| Q6c | Authorization server endpoints. Server metadata | in review |
-| Q6d | Approval page and Connected apps. Client document fetch and trust list | in review |
-| Q6e | Security review. The threat list in the spec checked line by line against Q6a to Q6d | in review |
-| Q6h | Approval of risky calls on a page of Oxygen's own | in review |
-| Q6f | The MCP-only service. `provision.sh` (service account, access to one secret) | in review |
+| Q0 | Answers to section 15 recorded | done (PR 373) |
+| Q1 | The rule. `.meta<>()` in `trpc.ts`, registry, frozen list, surface sweep, snapshot, hidden set, AGENTS.md rule | done (PR 373) |
+| Q2 | Local, read-only endpoint. SDK dependencies (own commit), `/api/mcp`, context builder, four read tools, Origin check | done (PR 373) |
+| Q3 | Render. `oxygen_render` and its REST twin | done (PR 373) |
+| Q4a | Direct edits. `oxygen_write`, `baseVersion` rule, references in batches, `mcp_calls`, `course.restore`; course and control mutations | done (PR 373) |
+| Q4b | Confirmed edits. `oxygen_danger`, preview and code, race day; deleting a course or a control | done (PR 373) |
+| Q4c | Sheets and objects. The mutations of courseMap, courseObject, pageObject, graphics and layout | done (PR 373) |
+| Q5 | Live refresh. Watermarks, invalidation, the editor's outside-change handling for objects, sheets, page objects | done (PR 373) |
+| Q6a | Server profiles and the exposure test. `buildServer(profile)` out of `main()` | done (PR 373) |
+| Q6b | Connections and scopes. Tables `mcp_grants`, `mcp_tokens`, `mcp_auth_codes` | done (PR 373) |
+| Q6c | Authorization server endpoints. Server metadata | done (PR 373) |
+| Q6d | Approval page and Connected apps. Client document fetch and trust list | done (PR 373) |
+| Q6e | Security review. The threat list in the spec checked line by line against Q6a to Q6d | done (PR 373) |
+| Q6h | Approval of risky calls on a page of Oxygen's own | done (PR 373) |
+| Q6f | The MCP-only service. `provision.sh` (service account, access to one secret) | done (PR 373) |
 | Q6g | Prod check. The manual list of section 12 | manual |
-| Q7 | Files. Upload slots, download links (`graphics.usage` came with Q4c) | in review |
-| Q8a | Restore points: tables, make, list, preview, restore | in review |
-| Q8b | Automatic restore points before an MCP client's edits | in review |
-| Q8c | Restore points on the Event page, and the line in other tabs | in review |
-| Q9 | Gaps. `course.clone` with sheets and objects | in review |
-| Q10a | Backfill, people: runner, class, class presets, club, draw, lists | in review |
-| Q10b | Backfill, race: card read-out, race, control units and series, tracks | in review |
-| Q10c | Backfill, outside systems: Eventor, live results, online input, entry trends | in review |
-| Q10d | Backfill, maps: map file, club map library, height data, tracks, templates, leg routes, field marks | in review |
-| Q10e | Backfill, administration: rights, users, event lifecycle, lease; the list from before the rule goes | in review |
+| Q7 | Files. Upload slots, download links (`graphics.usage` came with Q4c) | done (PR 373) |
+| Q8a | Restore points: tables, make, list, preview, restore | done (PR 373) |
+| Q8b | Automatic restore points before an MCP client's edits | done (PR 373) |
+| Q8c | Restore points on the Event page, and the line in other tabs | done (PR 373) |
+| Q9 | Gaps. `course.clone` with sheets and objects | done (PR 373) |
+| Q10a | Backfill, people: runner, class, class presets, club, draw, lists | done (PR 373) |
+| Q10b | Backfill, race: card read-out, race, control units and series, tracks | done (PR 373) |
+| Q10c | Backfill, outside systems: Eventor, live results, online input, entry trends | done (PR 373) |
+| Q10d | Backfill, maps: map file, club map library, height data, tracks, templates, leg routes, field marks | done (PR 373) |
+| Q10e | Backfill, administration: rights, users, event lifecycle, lease; the list from before the rule goes | done (PR 373) |
 | Q11 | Venue box. MCP on `NODE_ROLE=venue` in `off` or `dev` mode, cloud-owned refusal | deferred |
 | Q12 | Personal access tokens (optional). A token made in Settings for a client that cannot do OAuth | not planned: no such client is known; build it when one appears |
 | Q-gate | The Lusseloppet tasks redone on a copy of the event, local then prod | manual |
