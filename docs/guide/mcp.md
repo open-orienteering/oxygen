@@ -10,7 +10,16 @@ Or let it do the work: "add these nine controls and make a course of them", "ren
 
 ## Connect
 
-It works on an Oxygen that asks nobody to sign in: the local stack, `pnpm dev`, a server on your own network. With the Docker stack running:
+**An Oxygen you sign in to** (such as your club's, on the web) works with claude.ai, Claude's desktop and phone apps and Claude Code, when whoever runs it has turned it on ([ops/mcp.md](../ops/mcp.md)). Settings → Connected apps shows the address.
+
+1. In Claude: Settings → Connectors → Add custom connector. Paste the address.
+2. Your browser opens a page of Oxygen. It says who asks and where the approval goes. Go on only if it is you who has just begun.
+3. Tick what Claude may do: ordinary edits, pictures of maps, and, if you want, people's data and dangerous steps. Choose all your events or only some.
+4. Approve. Claude now has the connector in every app where you use the same account.
+
+An approval holds for 30 days; then Claude asks you to sign in again. Under **Settings → Connected apps** you see what each connection may do and what it did, change it, or end it.
+
+**An Oxygen that asks nobody to sign in** needs no approval: the local stack, `pnpm dev`, a server on your own network. With the Docker stack running:
 
 ```bash
 claude mcp add --transport http oxygen http://localhost:8080/api/mcp
@@ -18,7 +27,7 @@ claude mcp add --transport http oxygen http://localhost:8080/api/mcp
 
 `pnpm dev` serves the API on port 3002: `http://localhost:3002/api/mcp`. Then ask Claude Code in a new session, for example "list the events in Oxygen". Another MCP client takes the same address.
 
-The address answers "MCP is off" with the reason when it is not available: behind a login proxy (such as an instance on Google Cloud) it needs a sign-in of its own that is not built yet, and a venue box does not serve it.
+The address answers "MCP is off" with the reason when it is not available. A venue box does not serve it.
 
 ## How edits work
 
@@ -26,25 +35,26 @@ The address answers "MCP is off" with the reason when it is not available: behin
 - **Nobody's work is overwritten unseen.** Claude has to say which version of a course or control it changes. If somebody changed it in the meantime, the edit is refused and Claude has to read it again. Changing several courses at once, and settings of the whole event, have no such check.
 - **Several edits go in one step.** They run in order. If one fails the rest are not run, and Claude is told which are done.
 - **Deleting asks first.** Before Claude deletes a course or a control, Oxygen shows what goes with it (which classes, which courses) and gives a code that holds for five minutes. Claude tells you, and deletes only with the code. On the event's date every edit goes this way, though there Oxygen only checks the edits and Claude tells you what they are. While the event is checked out to a venue box, Claude cannot change its courses and controls, just as the app cannot.
+- **Where you sign in, you approve it in Oxygen.** Then Claude gives you an address instead of only asking. The page shows exactly what will be done: read it, press Approve, and tell Claude to go on. It is done once, within a quarter of an hour. This is for deletions, for what goes to Eventor and LiveResults, and for administration; ordinary edits on the event's date are still confirmed in Claude.
 - **You can go back.** Oxygen makes a restore point by itself before Claude's first edit in a while, before many edits at once and before anything is deleted. Ask Claude to go back: "undo everything you did since the restore point". You can also ask for one: "make a restore point called Before Sunday". It holds the controls, courses, printed maps, objects and images as they are then. Going back shows first what it changes, never touches entries, start times, results or the marks and notes of who checked the controls, and saves the state before it, so you can take that back too. It is not possible any more once cards have been read or the map replaced. The points are also on the Event page, where you can go back without Claude ([platform.md](platform.md#restore-points)). Oxygen keeps the 20 newest points of an event for 30 days.
 - **Everything is written down.** Oxygen keeps a log of what Claude ran, for 180 days, in the database table `mcp_calls`.
 
 - **Files go beside the conversation.** To add an image or import courses, name the file: "put the images in ~/advent on the map, one per control". Claude gets an address from Oxygen and sends the file there with `curl`, so this needs a client with a shell, such as Claude Code. A course import shows first what it would add, change and, if you asked for it, remove. A PDF is an address you open yourself: Claude is told not to fetch it, because it holds the map.
 
-Claude Code asks before it uses a tool, unless you have allowed it. `oxygen_write` changes things, and `oxygen_file` only makes room for files and gives addresses: allow it for good when you trust the task. `oxygen_danger` deletes; Claude Code asks about it every time, and that question is your real protection, so read it before you say yes. The others only read.
+Claude asks before it uses a tool, unless you have allowed it. The question begins with one sentence on what it is about to do. `oxygen_write` changes things, and `oxygen_file` only makes room for files and gives addresses: allow it for good when you trust the task. `oxygen_danger` deletes; Claude Code asks about it every time, and on an Oxygen without a sign-in that question is your real protection, so read it before you say yes. The others only read.
 
 ## What Claude sees
 
 What Claude reads is sent to the company that runs the model, like anything else you show it. So two things are held back:
 
-- **People.** Runners, clubs' members, contact details, and the names and addresses of Oxygen's own users are refused unless you start Oxygen with `MCP_LOCAL_PEOPLE=1`.
+- **People.** Runners, clubs' members, contact details, and the names and addresses of Oxygen's own users are refused unless you ticked "Personal data" for the connection, or, where nobody signs in, started Oxygen with `MCP_LOCAL_PEOPLE=1`.
 - **Map data.** The vector map never goes out, whatever the settings. Pictures of printed maps do, at screen resolution, unless you start Oxygen with `MCP_RENDER_MAX_DPI=0`.
 
 Claude has the rights you have. Courses that are hidden from you before the race are hidden from Claude.
 
 ## Entries and the draw
 
-"Make the classes of our usual setup, give them the courses with the same names, and draw the start from 10:00 with clubmates apart." For anything about runners, start Oxygen with `MCP_LOCAL_PEOPLE=1`.
+"Make the classes of our usual setup, give them the courses with the same names, and draw the start from 10:00 with clubmates apart." For anything about runners Claude needs people's data (see above).
 
 A draw is made first and shown to you, then saved exactly as shown, after your yes. If a runner is entered in between, Claude has to draw again. Late entries go after the class's last start, without moving the others. Deleting a runner or a class asks first; so does changing the club's class presets, which every event uses.
 
@@ -74,7 +84,7 @@ Giving and taking a role asks first, and so does everything about Oxygen's users
 
 ## Settings
 
-Set these where you set Oxygen's other environment variables (for Docker, in `.env` beside the compose file or in front of the command):
+An administrator chooses under Settings → Connected apps who may connect, and can pause all connections. The rest is set where you set Oxygen's other environment variables (for Docker, in `.env` beside the compose file or in front of the command):
 
 | | |
 |---|---|
@@ -85,4 +95,4 @@ Set these where you set Oxygen's other environment variables (for Docker, in `.e
 | `MCP_RENDER_MAX_DPI` | The finest picture of a map Claude can get, 300 by default; `0` for no pictures |
 | `MCP_ALLOWED_ORIGINS` | Host names of web pages that may call the address. Leave it empty unless you use a web-based MCP client |
 
-Anyone who can open the local Oxygen can also connect a client to it, as they can already open its pages.
+Anyone who can open an Oxygen without a sign-in can also connect a client to it, as they can already open its pages.

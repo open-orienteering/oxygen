@@ -91,6 +91,8 @@ export interface CourseMapListItem {
     lengthM: number;
     climbM: number;
     classes: Array<{ name: string }>;
+    /** The course is deleted; its maps are kept for `course.restore`. */
+    removed?: true;
   } | null;
   template: {
     seq: number;
@@ -333,7 +335,7 @@ export const courseMapRouter = router({
     .meta({
       mcp: {
         summary: "Lists the printed maps (sheets) with their course, paper, scale and layout",
-        description: "`seq` is the map's number, which other operations take. A course can have several, one per side or part. validation is about the page: it does not see a control that lies outside the terrain map itself, which a picture (oxygen_render) shows.",
+        description: "`seq` is the map's number, which other operations take. A course can have several, one per side or part. A map whose course has `removed` is kept for when that course is restored: leave it out of what you say and print. validation is about the page: it does not see a control that lies outside the terrain map itself, which a picture (oxygen_render) shows.",
         risk: "read",
       },
     })
@@ -341,8 +343,7 @@ export const courseMapRouter = router({
     const ctx = { db, event: request.event };
     // One after another: a transaction has one connection.
     const rows = await ctx.db.courseMap.findMany({
-      // A deleted course keeps its maps for when it is restored; until then only an old setter map is shown (§8).
-      where: { eventId: ctx.event.id, OR: [{ courseId: null }, { kind: "setter" }, { course: { removed: false } }] },
+      where: { eventId: ctx.event.id },
       include: {
         template: true,
         class: { select: { seq: true, name: true } },
@@ -505,6 +506,7 @@ export const courseMapRouter = router({
               lengthM: row.course.lengthM,
               climbM: row.course.climbM,
               classes: row.course.classes.map(({ name }) => ({ name })),
+              ...(row.course.removed ? { removed: true as const } : {}),
             }
           : null,
         template: row.template

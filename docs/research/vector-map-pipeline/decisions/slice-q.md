@@ -132,3 +132,25 @@ Part of the decision log; the index and the rules for adding rows are in [../REA
 | 2026-12-30 | How risky calls are approved on prod | **The user: on a page in Oxygen.** Claude gets a link, and the operation runs once its user has pressed Approve there. New row Q6h | Card answer; race-day edits keep the prompt of the client |
 | 2026-12-30 | Q6a: `MCP_ONLY` in `AUTH_MODE=off` or `dev`, or at a venue, does not start | The one service without a login in front must not be the one where everybody may do everything | |
 | 2026-12-30 | Q6a: HTTP is taken for this machine's own addresses | **Deviation** from "HTTPS only": the E2E stack and a trial of the sign-in on a laptop need it | |
+| 2026-12-30 | MCP's public address is `oxygen-mcp.skogsluffarna.se` on the user's instance | **The user.** Set in `env.sh`, not in the repository's code | Card answer |
+| 2026-12-30 | Q6b: a connection limited to some events reads what the club shares and changes none of it | Checked in the gate for procedures outside an event, and by `assertMayChangeShared` for those in one | The plan narrowed `capabilitiesForEventRow` alone, which about 60 procedures do not pass |
+| 2026-12-30 | Q6b: `mcp_grants.all_events` is a column | No row in `mcp_grant_events` means no event | Deleting the last event must never open the rest |
+| 2026-12-30 | Q6b: the end of an approval is computed, not stored | `approved_at` plus `MCP_REAPPROVE_DAYS` | A shorter setting then holds for connections that exist |
+| 2026-12-30 | Q6b: no route to fetch a picture on the MCP address | **Deviation**: `render.png` is not offered on a signed-in connection; the PDF's address is the app's | The picture is in the tool's answer; an open download address would be one more thing to protect |
+| 2026-12-30 | Q6c: `resource` may be left out | **Deviation** from "required": one that is sent must match, and the connection stores it either way | Some clients leave it out, and there is one address to ask for |
+| 2026-12-30 | Q6c: a refresh token that comes again within 30 seconds gives a sibling pair | The first sibling to be used ends the others | A lost answer must not end the connection |
+| 2026-12-30 | Q6d: `claude.com` beside `claude.ai` among the client hosts | **Deviation** from the plan's one host | Anthropic moves its addresses there |
+| 2026-12-30 | Q6d: a loopback client document only when listed and Oxygen itself is on loopback | Instead of a test-only switch | A switch could be set on prod |
+| 2026-12-30 | Q6d: the pages have no `form-action` in their CSP and `Referrer-Policy: same-origin` | **Deviation** from the plan | Chrome applies `form-action` to the redirect after the form; without a referrer it sends `Origin: null` |
+| 2026-12-30 | Q6h: a page's approval holds for 15 minutes | The plan had at most 10 | There is a sign-in and a walk to another device in between |
+| 2026-12-30 | Q6h: the answer hangs on the preview's own row and code | The plan had an approval with an id that the run names | One thing to bind the calls to, and local connections work alike |
+| 2026-12-30 | Q6h: every edit call begins with `what`, a sentence for the user; new tool `oxygen_preview` | **The user: "These prompts are not very descriptive."** A preview no longer asks for permission, since it runs nothing | The tools are nine |
+| 2026-12-30 | Q6e: an input over 10,000 characters cannot be approved on the page | Refused, not shortened | The review: a yes to a cut text is a yes to what was not read |
+| 2026-12-30 | Q6e: a stranger's calls are counted after the token is looked up | Not before, although it costs a query | Claude's apps share addresses, so blocking first would let one stranger lock everybody out |
+| 2026-12-30 | Q6e: the web app may not be framed by another site | `frame-ancestors 'self'`, for every instance | A click under Connected apps widens a connection. An embedded results page of one's own would need a setting |
+| 2026-12-30 | Q6f: the service runs `mcp-only.js`, not the server with a variable | An image from before MCP does not start | Rolled back with a variable alone it would have put the whole app on the open address |
+| 2026-12-30 | Q6f: no comparison of the two services' images | Both are deployed from one reference in one run, and a deploy that would leave the second behind stops | The plan had a digest comparison |
+| 2026-12-30 | Q6f: map files over 30 MB are uploaded in the app | Cloud Run ends a request at 32 MB | In pieces, or by way of a bucket, when somebody needs it |
+| 2026-12-30 | Laptop test: a control at exactly 0, 0 stays "not placed" | Documented for Claude, not changed | The whole app uses 0, 0 for that |
+| 2026-12-30 | Laptop test: `courseMap.list` marks a deleted course's printed maps with `course.removed` | They stay in the list | The editor shows them under Other maps (course-layout.md §2); Claude took them for maps to print |
+| 2026-12-30 | Laptop test: `courseMap.list` does not say that a control is off the map | Documented for Claude; a check of its own is not built | It checks the page, and the page follows the controls |

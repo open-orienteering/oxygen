@@ -178,13 +178,13 @@ Claude can do what the web app can, through an MCP server inside the API process
 | Q4b | Confirmed edits. `oxygen_danger`, preview and code, race day; deleting a course or a control | in review |
 | Q4c | Sheets and objects. The mutations of courseMap, courseObject, pageObject, graphics and layout | in review |
 | Q5 | Live refresh. Watermarks, invalidation, the editor's outside-change handling for objects, sheets, page objects | in review |
-| Q6a | Server profiles and the exposure test. `buildServer(profile)` out of `main()` | in progress |
-| Q6b | Connections and scopes. Tables `mcp_grants`, `mcp_tokens`, `mcp_auth_codes` | in progress |
-| Q6c | Authorization server endpoints. Server metadata | in progress |
-| Q6d | Approval page and Connected apps. Client document fetch and trust list | in progress |
-| Q6e | Security review. The threat list in the spec checked line by line against Q6a to Q6d | in progress |
-| Q6h | Approval of risky calls on a page of Oxygen's own | in progress |
-| Q6f | The MCP-only service. `provision.sh` (service account, access to one secret) | in progress |
+| Q6a | Server profiles and the exposure test. `buildServer(profile)` out of `main()` | in review |
+| Q6b | Connections and scopes. Tables `mcp_grants`, `mcp_tokens`, `mcp_auth_codes` | in review |
+| Q6c | Authorization server endpoints. Server metadata | in review |
+| Q6d | Approval page and Connected apps. Client document fetch and trust list | in review |
+| Q6e | Security review. The threat list in the spec checked line by line against Q6a to Q6d | in review |
+| Q6h | Approval of risky calls on a page of Oxygen's own | in review |
+| Q6f | The MCP-only service. `provision.sh` (service account, access to one secret) | in review |
 | Q6g | Prod check. The manual list of section 12 | manual |
 | Q7 | Files. Upload slots, download links (`graphics.usage` came with Q4c) | in review |
 | Q8a | Restore points: tables, make, list, preview, restore | in review |

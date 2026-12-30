@@ -244,6 +244,14 @@ templates; `--env LAYOUT_FLATTEN_EVENT=<nameId>` or
 it is given `--env LAYOUT_FLATTEN_WRITE=yes`
 (`docs/migrations/2026-layout-model.md`).
 
+With `MCP_HOST` and `APP_HOST` in `env.sh` the script then deploys a second
+service, `<SERVICE>-mcp`, from the same image: MCP for Claude's own apps, on an
+address without IAP ([mcp.md](mcp.md)). It has its own variables
+(`MCP_EXTRA_ENV`) and its own check for ones that would be lost. When it fails
+the app is already deployed, and the script says so. If the service exists and
+`MCP_HOST` is not set the script stops before migrating, because the service
+would be left on an old image.
+
 ## Competition runbook
 
 ```bash
@@ -612,7 +620,8 @@ together: the binding constraint on scale-out is Cloud SQL connections,
 not the application. A `db-f1-micro` allows 25 and reserves 3 for
 superuser use, leaving about 22. Each instance opens up to
 `DATABASE_POOL_MAX`, so two instances at 8 use 16 and leave 6 for the
-migration job and an interactive `psql`. To scale further, raise the
+migration job and an interactive `psql`. With the MCP service
+([mcp.md](mcp.md)) it is 7 each and 2 for its one instance: 16 again. To scale further, raise the
 Cloud SQL tier first (`db-g1-small` allows 50) and then raise both
 numbers together — raising `--max-instances` alone exhausts the budget.
 
@@ -693,5 +702,6 @@ the map, or import it again with `pnpm map:rematch --event <name_id>`
 [releases/README.md](../releases/README.md). The `cloud` Docker
 target and `WEB_DIST_DIR` static serving are what GHCR and Cloud Run run.
 - Spectator results still flow outbound to liveresultat.se — nothing
-public is served from the IAP-protected instance.
+public is served from the IAP-protected instance. The optional MCP service
+([mcp.md](mcp.md)) is a service of its own.
 

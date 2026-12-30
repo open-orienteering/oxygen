@@ -76,7 +76,7 @@ in production.
 
 ## MCP
 
-`/api/mcp` ([mcp.md](mcp.md)) follows these modes: in `off` and `dev` it answers without a sign-in, as the web app does, and in `proxy` it is off. It never reads `AUTH_HEADER` or any other header for an identity, and an MCP call passes tRPC middleware but not Fastify hooks: a new guard written as a hook needs its twin there (mcp.md section 3).
+`/api/mcp` ([mcp.md](mcp.md)) follows these modes: in `off` and `dev` it answers without a sign-in, as the web app does, and in `proxy` it has a sign-in of its own: a user approves an app on a page of Oxygen's behind the login proxy (`/api/connect`, whose user is resolved as for any request), and the app then calls with a token at an address without the proxy, served by a second process that has nothing but MCP on it ([mcp.md](mcp.md) sections 8 and 9). Without `MCP_PUBLIC_URL` and `MCP_APP_URL` it is off there. **Removing a person from the login proxy does not end their connected apps: deactivate them under Users as well.** `/api/mcp` never reads `AUTH_HEADER` or any other header for an identity, and an MCP call passes tRPC middleware but not Fastify hooks: a new guard written as a hook needs its twin there (mcp.md section 3).
 
 ## Proxy snippets
 
