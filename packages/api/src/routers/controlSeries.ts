@@ -8,7 +8,16 @@ const uuid = z.string().uuid();
 const clubType = z.enum(CLUB_CONTROL_TYPES);
 
 export const controlSeriesRouter = router({
-  list: authedProcedure.query(async () => {
+  list: authedProcedure
+    .meta({
+      mcp: {
+        summary: "Lists the club's sets of control units, with every unit's code, type and state",
+        description:
+          "They are shared by all events. `ownerName` is the club that owns a borrowed set. In order of priority: an event takes its codes from the first set first.",
+        risk: "read",
+      },
+    })
+    .query(async () => {
     const rows = await prisma().clubControlSeries.findMany({
       orderBy: { priority: "asc" },
       include: {
@@ -40,12 +49,20 @@ export const controlSeriesRouter = router({
   }),
 
   createSeries: authedProcedure
+    .meta({
+      mcp: {
+        summary: "Adds a set of control units to the club's",
+        description: "It comes last in the order. controlSeries.addControls fills it.",
+        risk: "destructive",
+        preview: { op: "controlSeries.list" },
+      },
+    })
     .input(
       z.object({
-        name: z.string().min(1),
-        ownerName: z.string().optional(),
-        borrowed: z.boolean().optional(),
-        notes: z.string().optional(),
+        name: z.string().min(1).describe("What the set is called"),
+        ownerName: z.string().optional().describe("The club it is borrowed from"),
+        borrowed: z.boolean().optional().describe("Borrowed from another club"),
+        notes: z.string().optional().describe("Notes"),
       }),
     )
     .mutation(async ({ input }) => {
@@ -66,13 +83,20 @@ export const controlSeriesRouter = router({
     }),
 
   updateSeries: authedProcedure
+    .meta({
+      mcp: {
+        summary: "Changes the name, owner or notes of one of the club's sets of control units",
+        risk: "destructive",
+        preview: { op: "controlSeries.list" },
+      },
+    })
     .input(
       z.object({
-        id: uuid,
-        name: z.string().min(1).optional(),
-        ownerName: z.string().optional(),
-        borrowed: z.boolean().optional(),
-        notes: z.string().optional(),
+        id: uuid.describe("The set's id, from controlSeries.list"),
+        name: z.string().min(1).optional().describe("What the set is called"),
+        ownerName: z.string().optional().describe("The club it is borrowed from"),
+        borrowed: z.boolean().optional().describe("Borrowed from another club"),
+        notes: z.string().optional().describe("Notes"),
       }),
     )
     .mutation(async ({ input }) => {
@@ -101,7 +125,14 @@ export const controlSeriesRouter = router({
     }),
 
   moveSeries: authedProcedure
-    .input(z.object({ id: uuid, direction: z.enum(["up", "down"]) }))
+    .meta({
+      mcp: {
+        summary: "Moves one of the club's sets of control units one step up or down in the order",
+        risk: "destructive",
+        preview: { op: "controlSeries.list" },
+      },
+    })
+    .input(z.object({ id: uuid.describe("The set's id, from controlSeries.list"), direction: z.enum(["up", "down"]).describe("up takes its codes earlier") }))
     .mutation(async ({ input }) => {
       const db = prisma();
       await db.$transaction(async (tx) => {
@@ -138,7 +169,14 @@ export const controlSeriesRouter = router({
     }),
 
   deleteSeries: authedProcedure
-    .input(z.object({ id: uuid }))
+    .meta({
+      mcp: {
+        summary: "Deletes one of the club's sets of control units, with all its units",
+        risk: "destructive",
+        preview: { op: "controlSeries.list" },
+      },
+    })
+    .input(z.object({ id: uuid.describe("The set's id, from controlSeries.list") }))
     .mutation(async ({ input }) => {
       try {
         await prisma().clubControlSeries.delete({ where: { id: input.id } });
@@ -152,12 +190,20 @@ export const controlSeriesRouter = router({
     }),
 
   addControls: authedProcedure
+    .meta({
+      mcp: {
+        summary: "Adds units with a range of punch codes to one of the club's sets",
+        description: "Codes the set has already are skipped. At most 500 at a time.",
+        risk: "destructive",
+        preview: { op: "controlSeries.list" },
+      },
+    })
     .input(
       z.object({
-        seriesId: uuid,
-        from: z.number().int().min(1),
-        to: z.number().int().max(1023),
-        type: clubType.optional(),
+        seriesId: uuid.describe("The set's id, from controlSeries.list"),
+        from: z.number().int().min(1).describe("The first punch code"),
+        to: z.number().int().max(1023).describe("The last punch code"),
+        type: clubType.optional().describe("srr for units with a short range radio; normal without it"),
       }),
     )
     .mutation(async ({ input }) => {
@@ -204,12 +250,19 @@ export const controlSeriesRouter = router({
     }),
 
   updateControl: authedProcedure
+    .meta({
+      mcp: {
+        summary: "Changes one control unit of the club: its type, notes, or whether it is in use",
+        risk: "destructive",
+        preview: { op: "controlSeries.list" },
+      },
+    })
     .input(
       z.object({
-        id: uuid,
-        type: clubType.optional(),
-        active: z.boolean().optional(),
-        notes: z.string().optional(),
+        id: uuid.describe("The unit's id, `id` under `controls` in controlSeries.list"),
+        type: clubType.optional().describe("srr for a unit with a short range radio"),
+        active: z.boolean().optional().describe("false for one that is lost or broken; events do not take its code"),
+        notes: z.string().optional().describe("Notes"),
       }),
     )
     .mutation(async ({ input }) => {
@@ -233,7 +286,14 @@ export const controlSeriesRouter = router({
     }),
 
   deleteControl: authedProcedure
-    .input(z.object({ id: uuid }))
+    .meta({
+      mcp: {
+        summary: "Deletes one control unit from the club's sets",
+        risk: "destructive",
+        preview: { op: "controlSeries.list" },
+      },
+    })
+    .input(z.object({ id: uuid.describe("The unit's id, `id` under `controls` in controlSeries.list") }))
     .mutation(async ({ input }) => {
       try {
         await prisma().clubSeriesControl.delete({ where: { id: input.id } });
@@ -246,7 +306,14 @@ export const controlSeriesRouter = router({
       return { ok: true };
     }),
 
-  allocation: authedProcedure.query(async () => {
+  allocation: authedProcedure
+    .meta({
+      mcp: {
+        summary: "Lists the punch codes the club's sets of control units have in use, in the order they are taken",
+        risk: "read",
+      },
+    })
+    .query(async () => {
     const rows = await prisma().clubControlSeries.findMany({
       orderBy: { priority: "asc" },
       include: {

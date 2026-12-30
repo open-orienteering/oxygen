@@ -159,6 +159,8 @@ export default defineConfig({
       "/api": {
         target: `http://127.0.0.1:${process.env.API_PROXY_PORT ?? 3002}`,
         changeOrigin: true,
+        // `X-Forwarded-Host`, for the addresses the API hands out (docs/system/mcp.md §6.7).
+        xfwd: true,
       },
     },
   },

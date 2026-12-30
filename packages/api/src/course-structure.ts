@@ -261,16 +261,17 @@ export async function rewriteStructureFromColumns(db: Db, eventId: bigint, cours
  * A course's label offsets by control UUID (first visit wins), from
  * `course_controls`. A root's own rows hold the first alternatives only, so
  * its live variants' rows fill in the controls of the other alternatives
- * (§12) — the wire form then round-trips every offset.
+ * (§12) — the wire form then round-trips every offset. `removedVariants`
+ * reads the removed ones too, for a course that is coming back.
  */
-export async function courseLabelOffsets(db: Db, courseUuid: string): Promise<Offsets> {
+export async function courseLabelOffsets(db: Db, courseUuid: string, opts: { removedVariants?: boolean } = {}): Promise<Offsets> {
   const ccs = await db.courseControl.findMany({
     where: { courseId: courseUuid },
     orderBy: { position: "asc" },
     select: { controlId: true, labelDx: true, labelDy: true },
   });
   const children = await db.courseControl.findMany({
-    where: { course: { parentCourseId: courseUuid, removed: false } },
+    where: { course: { parentCourseId: courseUuid, ...(opts.removedVariants ? {} : { removed: false }) } },
     orderBy: [{ courseId: "asc" }, { position: "asc" }],
     select: { controlId: true, labelDx: true, labelDy: true },
   });
@@ -453,13 +454,14 @@ export async function assertCourseVersion(
     const ids = await publicIdsOf(db, eventId, diff);
     differing = diff.map((id) => String(ids.get(id) ?? id));
   }
+  const named = await db.course.findUniqueOrThrow({ where: { id: c.id }, select: { name: true } });
   throw versionConflict({
     kind: "course",
     id: c.seq,
     version: version.toString(),
     current: current.structure,
     differing,
-  });
+  }, `. It is now called "${named.name}"${differing?.length === 0 ? " and has the controls and legs you read; its name or a setting changed" : ""}. course.detail shows all of it.`);
 }
 
 /**

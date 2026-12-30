@@ -36,6 +36,7 @@ const ROUTER_KEY: Record<string, string> = {
 const NON_ROUTER_WRITERS: Record<string, string> = {
   "liveresults.ts": "liveresultsTavid, reached only from the forwarded liveresults.* router",
   "course-maps/flatten-run.ts": "layout-flatten (K16a) writes `overprint` only, the cloud's column (as course.setOverprint), from a CLI that refuses to run on a venue box",
+  "restore-points/apply.ts": "restorePoint.restore writes the print settings only, the cloud's columns, and is refused while the event is checked out",
 };
 const WRITE = /\.event\.(?:update|updateMany|upsert)\(/;
 

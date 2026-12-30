@@ -7,6 +7,7 @@
   "tabEventor": "Eventor",
   "tabTerrain": "Höjddata",
   "tabMaintenance": "Underhåll",
+  "tabApps": "Anslutna appar",
   "mapsHeading": "Baskartor",
   "mapsHelp": "Ladda upp OCAD-kartor en gång för klubben. När du skapar en tävling väljer du en karta i listan — Oxygen kopierar den till tävlingen.",
   "dropMapHere": "Släpp en OCAD-kartfil (.ocd) här",

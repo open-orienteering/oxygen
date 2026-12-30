@@ -506,6 +506,25 @@ test.describe("Field mode on a phone (docs/course-editor.md §9, §10)", () => {
     }
   });
 
+  test("after offline, the tab catches up on what others changed meanwhile", async ({ page, context }) => {
+    await openEditor(page);
+    const c = await visibleControl(page);
+    let id: number | null = null;
+    try {
+      await context.setOffline(true);
+      await expect(page.getByTestId("editor-field-offline")).toBeVisible();
+      id = (await trpcCall<{ id: number }>("courseObject.create", { kind: "text", geometry: [c.mm], props: { text: "Outside", fontSizeMm: 4 }, scope: { all: true } })).id;
+      const row = page.locator(`[data-testid="editor-object-row"][data-object-id="${id}"]`);
+      await expect(row).toHaveCount(0);
+      await context.setOffline(false);
+      await expect(row).toHaveCount(1, { timeout: 15_000 });
+      await expect(page.getByTestId("editor-conflict")).toHaveCount(0);
+    } finally {
+      await context.setOffline(false);
+      if (id !== null) await cleanup("courseObject.delete", { id });
+    }
+  });
+
   test("offline: a move replays over a change elsewhere that leaves the position alone (rebase, no notice)", async ({ page, context }) => {
     await openEditor(page);
     const c = await visibleControl(page);

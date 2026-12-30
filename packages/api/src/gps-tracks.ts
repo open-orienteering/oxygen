@@ -226,6 +226,12 @@ function nextTrackVersion(): bigint {
   return encodeHlc(nextServerHlc());
 }
 
+/** Refuses an edit made from another version of the track than the row has now. */
+function refuseStale(row: { id: string; version: bigint }, baseVersion: string | undefined): void {
+  if (baseVersion === undefined || BigInt(baseVersion) === row.version) return;
+  throw new TRPCError({ code: "CONFLICT", message: `TRACK_CHANGED: track ${row.id} has changed since you read it (version ${row.version})` });
+}
+
 /** One writer per event at a time, so the 200-track count holds (§1.2). */
 async function lockEventTracks(tx: Prisma.TransactionClient, eventId: bigint): Promise<void> {
   await tx.$executeRaw`SELECT pg_advisory_xact_lock(hashtext(${`map-gps-tracks:${eventId}`}))`;
@@ -353,11 +359,12 @@ export async function importTracks(db: PrismaClient, eventId: bigint, createdBy:
 }
 
 /** `mapTrack.update` (§1.2): name and trim; a write that changes nothing keeps the version. */
-export async function updateTrack(db: PrismaClient, eventId: bigint, id: string, change: { name?: string | null; trim?: TrackRange }): Promise<TrackMeta> {
+export async function updateTrack(db: PrismaClient, eventId: bigint, id: string, change: { name?: string | null; trim?: TrackRange }, baseVersion?: string): Promise<TrackMeta> {
   return db.$transaction(async (tx) => {
     await tx.$queryRaw`SELECT 1 FROM "oxygen"."map_gps_tracks" WHERE "id" = ${id}::uuid AND "event_id" = ${eventId} FOR UPDATE`;
     const row = await tx.mapGpsTrack.findFirst({ where: { id, eventId }, select: META_SELECT });
     if (!row) throw notFound(id);
+    refuseStale(row, baseVersion);
     const data: Prisma.MapGpsTrackUpdateInput = {};
     if (change.name !== undefined && change.name !== row.name) data.name = change.name;
     if (change.trim) {
@@ -379,7 +386,7 @@ export async function updateTrack(db: PrismaClient, eventId: bigint, id: string,
  * With `ids`, a repeat after success (the original gone, both parts
  * present in the event) answers the two rows.
  */
-export async function splitTrackRow(db: PrismaClient, eventId: bigint, id: string, index: number, ids?: [string, string]): Promise<[TrackMeta, TrackMeta]> {
+export async function splitTrackRow(db: PrismaClient, eventId: bigint, id: string, index: number, ids?: [string, string], baseVersion?: string): Promise<[TrackMeta, TrackMeta]> {
   if (ids && (ids[0] === ids[1] || ids.includes(id))) {
     throw trackError("TRACK_SPLIT_INVALID", "the parts' ids must differ from each other and from the original");
   }
@@ -395,6 +402,7 @@ export async function splitTrackRow(db: PrismaClient, eventId: bigint, id: strin
       }
       throw notFound(id);
     }
+    refuseStale(row, baseVersion);
     if (ids) {
       const taken = await tx.mapGpsTrack.findFirst({ where: { id: { in: ids } }, select: { id: true } });
       if (taken) throw trackError("TRACK_ID_TAKEN", `the id ${taken.id} is taken`);

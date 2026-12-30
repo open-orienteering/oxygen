@@ -16,14 +16,29 @@
  * minted after a restart never sorts behind an entry already journaled.
  */
 
-import { type Hlc, HLC_ZERO, tickHlc, receiveHlc, decodeHlc } from "@oxygen/shared";
+import { AsyncLocalStorage } from "node:async_hooks";
+import { type Hlc, HLC_ZERO, tickHlc, receiveHlc, decodeHlc, encodeHlc } from "@oxygen/shared";
 
 let clock: Hlc = HLC_ZERO;
 
 /** Mint the stamp for a new server-originated journal entry. */
 export function nextServerHlc(now: number = Date.now()): Hlc {
   clock = tickHlc(clock, now);
+  recording.getStore()?.push(encodeHlc(clock));
   return clock;
+}
+
+const recording = new AsyncLocalStorage<bigint[]>();
+
+/**
+ * Runs `fn` and says which stamps it minted, the first and the last. The MCP
+ * call log keeps them, so a row's `version` leads back to the call that wrote
+ * it (docs/system/mcp.md §7).
+ */
+export async function recordStamps<T>(fn: () => Promise<T>): Promise<{ value: T; first: bigint | null; last: bigint | null }> {
+  const stamps: bigint[] = [];
+  const value = await recording.run(stamps, fn);
+  return { value, first: stamps[0] ?? null, last: stamps.at(-1) ?? null };
 }
 
 /** Fold a received stamp into the node clock (`local = max(local, incoming)`). */

@@ -381,7 +381,7 @@ export async function buildPrintJob(
   db: Db,
   event: { id: bigint; nameId: string; name: string; date: Date; organizerName: string | null; autoOverprintCuts: boolean; /** `events.overprint` as stored (K13); absent = the IOF sizes. */ overprint?: unknown; /** `events.print_quality` (M2b); absent = High. */ printQuality?: string },
   query: PrintQuery,
-  options: { graphicBytes?: boolean } = {},
+  options: { graphicBytes?: boolean; /** Which of the selected pages go in the job (`render.png` draws one). */ pick?: (pages: PrintPage[]) => PrintPage[] } = {},
 ): Promise<BuiltPrintJob> {
   const asked = parsePrintQuality(query.quality);
   if (asked === null) throw new Error(PRINT_QUALITY_ERROR);
@@ -392,7 +392,8 @@ export async function buildPrintJob(
   // The sheets and what they draw in one snapshot: a share or an unshare that commits while the job is built
   // leaves its object on the page once (course-print.md §5 "Shared page objects").
   const { pages, allControls, storedObjects, byCourse, pageObjects } = await inOneSnapshot(db, async (tx) => {
-    const pages = await selectPrintPages(tx, event.id, query);
+    const selected = await selectPrintPages(tx, event.id, query);
+    const pages = options.pick ? options.pick(selected) : selected;
     const allControls = await tx.control.findMany({
       where: { eventId: event.id, removed: false },
       select: {

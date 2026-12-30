@@ -15,10 +15,11 @@ import {
 } from "./sync/nodeIdentity.js";
 import { assertRaceWritable, getActiveLease } from "./sync/lease.js";
 import { VersionConflictError } from "./version-conflict.js";
+import type { OxygenMeta } from "./mcp/meta.js";
 import {
-  authDevEmail,
   authHeaderName,
   authMode,
+  devIdentity,
   parseIdentityEmail,
   resolveUser,
   runWithActor,
@@ -50,6 +51,10 @@ export interface Context {
   authMode: AuthMode;
   /** Device token from `x-kiosk-key` / `?k=`. */
   kioskKey: string | null;
+  /** The call came from an MCP client (docs/system/mcp.md §3); absent for the web app. */
+  via?: "mcp";
+  /** The signed-in MCP connection, and the events it is limited to, if any (docs/system/mcp.md §9.3). */
+  mcp?: { grantId: string; events: ReadonlySet<bigint> | null } | null;
   /**
    * Set when a venue forwarded this call (`x-oxygen-forwarded`) with this
    * node's secret: the call runs as that node, not as a user. It passes
@@ -116,8 +121,7 @@ export async function createContext(
       if (identityEmail) user = await resolveUser(identityEmail);
     }
   } else if (mode === "dev") {
-    identityEmail = parseIdentityEmail(authDevEmail()) ?? "dev@localhost";
-    user = await resolveUser(identityEmail, { implicitAdmin: true });
+    ({ identityEmail, user } = await devIdentity());
   }
 
   return {
@@ -146,7 +150,7 @@ export function withVersionConflict<S extends { data: object }>(shape: S, error:
   return shape;
 }
 
-const t = initTRPC.context<Context>().create({
+const t = initTRPC.context<Context>().meta<OxygenMeta>().create({
   errorFormatter: ({ shape, error }) => withVersionConflict(shape, error),
 });
 
@@ -195,6 +199,19 @@ export const adminProcedure = authedProcedure.use(async ({ ctx, next }) => {
   return next();
 });
 
+/**
+ * For a procedure of one event that also writes what the club shares, or what
+ * other events use: an MCP connection limited to some events may not
+ * (docs/system/mcp.md §9.3). Procedures outside an event are refused to it anyway.
+ */
+export function assertMayChangeShared(ctx: Pick<Context, "mcp">): void {
+  if (!ctx.mcp?.events) return;
+  throw new TRPCError({
+    code: "FORBIDDEN",
+    message: "This connection is limited to some events, and this changes what all events share. The user can do it in the app, or allow all events under Settings → Connected apps.",
+  });
+}
+
 /** Context shape inside an eventProcedure handler. */
 export interface EventContext extends Context {
   event: EventRef;
@@ -225,7 +242,7 @@ const requireEvent = middleware(async ({ ctx, next }) => {
  * Chains authedProcedure: when AUTH_MODE is on, a known invited user is
  * required. Peer-to-peer journal shipping uses `peerProcedure` instead.
  */
-export const eventProcedure = authedProcedure.use(requireEvent).use(async ({ ctx, type, path, next }) => {
+export const eventProcedure = authedProcedure.meta({ inEvent: true }).use(requireEvent).use(async ({ ctx, type, path, next }) => {
   if (type !== "mutation") return next();
   // docs/course-elevation.md §6 "When": the climbs of the courses this mutation's geometry rebuilds marked are
   // computed after its transaction has committed, never inside it; a failure is logged, not the mutation's.
@@ -251,7 +268,7 @@ export const eventProcedure = authedProcedure.use(requireEvent).use(async ({ ctx
  * user, then a per-entry capability check) — it is the journal ingestion
  * sink and must accept shipped/drained entries on every node.
  */
-export const raceProcedure = eventProcedure.use(async ({ ctx, next }) => {
+export const raceProcedure = eventProcedure.meta({ race: true }).use(async ({ ctx, next }) => {
   const ectx = ctx as EventContext;
   await assertRaceWritable(ectx.db, ectx.event.id);
   return next();
@@ -264,7 +281,7 @@ export const raceProcedure = eventProcedure.use(async ({ ctx, next }) => {
  * a request authenticated only by the node secret passes on an invite-only
  * node.
  */
-export const publicEventProcedure = publicProcedure.use(requireEvent);
+export const publicEventProcedure = publicProcedure.meta({ inEvent: true }).use(requireEvent);
 
 /**
  * Whether a presented node secret equals this node's `SYNC_SHARED_SECRET`
@@ -374,11 +391,12 @@ export function assertNotNodeForward(ctx: Pick<Context, "user" | "nodeForward">)
  * `resolveEventCapabilities`, so the node rule cannot be forgotten there.
  */
 export async function capabilitiesForEventRow(
-  ctx: Pick<Context, "user" | "authEnabled" | "nodeForward"> & { forwardedCaps?: Set<Capability> | null },
+  ctx: Pick<Context, "user" | "authEnabled" | "nodeForward" | "mcp"> & { forwardedCaps?: Set<Capability> | null },
   event: { id: bigint } & EventReleaseRef,
   db: PrismaClient = prisma(),
 ): Promise<Set<Capability>> {
   if (!ctx.authEnabled) return new Set(ALL_CAPABILITIES);
+  if (ctx.mcp?.events && !ctx.mcp.events.has(event.id)) return new Set();
   if (!ctx.user && ctx.nodeForward) {
     const holder = ctx.nodeForward.nodeId;
     if (!holder) return new Set();
@@ -422,7 +440,7 @@ function requireCapability(cap: Capability) {
  * key is presented, or the invited user holds `cap`.
  */
 export function kioskOrCapProcedure(cap: Capability) {
-  return publicProcedure.use(requireEvent).use(async ({ ctx, next }) => {
+  return publicProcedure.meta({ inEvent: true }).use(requireEvent).use(async ({ ctx, next }) => {
     const ectx = ctx as EventContext;
     if (!ectx.authEnabled) {
       return next({
@@ -458,6 +476,8 @@ export function kioskOrCapProcedure(cap: Capability) {
 export const viewProcedure = eventProcedure.use(requireCapability("event.view"));
 export const manageProcedure = eventProcedure.use(requireCapability("event.manage"));
 export const manageRaceProcedure = raceProcedure.use(requireCapability("event.manage"));
+/** Both rights: what puts courses and layout back also decides which course a class runs. */
+export const manageCoursesRaceProcedure = manageRaceProcedure.use(requireCapability("courses.edit"));
 export const coursesViewProcedure = eventProcedure.use(requireCapability("courses.view"));
 export const coursesEditProcedure = eventProcedure.use(
   requireCapability("courses.edit"),

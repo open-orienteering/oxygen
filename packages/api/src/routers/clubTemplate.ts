@@ -61,7 +61,15 @@ const notFound = () => new TRPCError({ code: "NOT_FOUND", message: "Template not
 
 export const clubTemplateRouter = router({
   /** The library: the club's templates by name, the old club templates not yet converted, the built-ins. */
-  list: authedProcedure.query(() => listClubTemplates(prisma())),
+  list: authedProcedure
+    .meta({
+      mcp: {
+        summary: "Lists the club's page templates for printed maps, and the built-in ones",
+        description: "layout.loadTemplate puts one on a map; `ref` says which.",
+        risk: "read",
+      },
+    })
+    .query(() => listClubTemplates(prisma())),
 
   /**
    * The club's graphics by id, for the cards of the club's page (K10a): the id and the bytes' version, which
@@ -70,13 +78,22 @@ export const clubTemplateRouter = router({
    * event's graphic, and nothing is written: `graphics.list` sizes unsized rows as it reads, and this query is
    * asked without an event.
    */
-  graphics: authedProcedure.query(async (): Promise<{ id: number; version: string }[]> => {
+  graphics: authedProcedure
+    .meta({ mcp: { hidden: "Tells the web client which images it can show on the templates' cards." } }).query(async (): Promise<{ id: number; version: string }[]> => {
     const rows = await prisma().graphic.findMany({ where: { eventId: null }, orderBy: { id: "asc" }, select: { id: true, sizeBytes: true, updatedAt: true } });
     return rows.map((row) => ({ id: Number(row.id), version: graphicVersion(row) }));
   }),
 
   create: clubWriteProcedure
-    .input(z.object({ name: templateNameSchema, template: storedTemplateSchema }))
+    .meta({
+      mcp: {
+        summary: "Adds a page template for printed maps to the club's library",
+        description: "Easier made from a map that looks right: layout.saveAsTemplate. Its images must be club images. A name can be used once.",
+        risk: "destructive",
+        preview: { op: "clubTemplate.list", fields: ["ref", "name", "paper", "updatedAt"] },
+      },
+    })
+    .input(z.object({ name: templateNameSchema.describe("Its name"), template: storedTemplateSchema.describe("The page") }))
     .mutation(async ({ ctx, input }) => {
       await requireClubGraphics(input.template);
       try {
@@ -89,7 +106,15 @@ export const clubTemplateRouter = router({
 
   /** The name, the template or both. Last writer wins: the library has no version token. */
   update: clubWriteProcedure
-    .input(z.object({ id: z.string().uuid(), name: templateNameSchema.optional(), template: storedTemplateSchema.optional() }).refine((v) => v.name !== undefined || v.template !== undefined, { message: "Nothing to change" }))
+    .meta({
+      mcp: {
+        summary: "Changes the name or the content of a page template of the club's library",
+        description: "Maps that it was put on before stay as they are. The whole template is sent, as clubTemplate.list answers it.",
+        risk: "destructive",
+        preview: { op: "clubTemplate.list", fields: ["ref", "name", "paper", "updatedAt"] },
+      },
+    })
+    .input(z.object({ id: z.string().uuid().describe("The template, by the id of a club ref"), name: templateNameSchema.describe("Its new name").optional(), template: storedTemplateSchema.describe("The whole page, in place of the old").optional() }).refine((v) => v.name !== undefined || v.template !== undefined, { message: "Nothing to change" }))
     .mutation(async ({ input }) => {
       if (input.template) await requireClubGraphics(input.template);
       try {
@@ -113,7 +138,15 @@ export const clubTemplateRouter = router({
    * id they cannot read, and nothing here may copy an event's graphic for a caller who holds no grant on it.
    */
   duplicate: clubWriteProcedure
-    .input(z.object({ from: templateRefSchema, name: templateNameSchema }))
+    .meta({
+      mcp: {
+        summary: "Makes a new page template in the club's library as a copy of another, or of a built-in one",
+        description: "skippedImages counts images of an old template that are no club images and were left out.",
+        risk: "destructive",
+        preview: { op: "clubTemplate.list", fields: ["ref", "name", "paper", "updatedAt"] },
+      },
+    })
+    .input(z.object({ from: templateRefSchema.describe("The template to copy, by its ref in clubTemplate.list"), name: templateNameSchema.describe("The copy's name") }))
     .mutation(async ({ ctx, input }) => {
       const source = await findClubTemplate(prisma(), input.from);
       if (!source) throw notFound();
@@ -133,7 +166,15 @@ export const clubTemplateRouter = router({
    * row it came from with it, so the old one does not come back into the list. A built-in cannot be named.
    */
   remove: clubWriteProcedure
-    .input(z.object({ ref: z.discriminatedUnion("source", [templateRefSchema.options[0], templateRefSchema.options[1]]) }))
+    .meta({
+      mcp: {
+        summary: "Deletes a page template from the club's library",
+        description: "Maps that it was put on stay as they are. Nothing brings it back.",
+        risk: "destructive",
+        preview: { op: "clubTemplate.list", fields: ["ref", "name", "paper", "updatedAt"] },
+      },
+    })
+    .input(z.object({ ref: z.discriminatedUnion("source", [templateRefSchema.options[0], templateRefSchema.options[1]]).describe("The template, by its ref in clubTemplate.list; a built-in one stays") }))
     .mutation(async ({ input }) => {
       const { ref } = input;
       await prisma().$transaction(async (tx) => {

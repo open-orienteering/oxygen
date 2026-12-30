@@ -8,9 +8,9 @@
 
 import { z } from "zod";
 import { TRPCError } from "@trpc/server";
-import { router, publicProcedure, authedProcedure, adminProcedure, coursesViewProcedure, loadEventReleaseRef } from "../trpc.js";
+import { router, publicProcedure, authedProcedure, adminProcedure, capabilitiesForEventRow, coursesViewProcedure, loadEventReleaseRef } from "../trpc.js";
 import { prisma } from "../db.js";
-import { NEVER_RELEASED_DATE, resolveEventCapabilities, EVENT_RELEASE_SELECT } from "../permissions.js";
+import { NEVER_RELEASED_DATE, EVENT_RELEASE_SELECT } from "../permissions.js";
 import { getImportJob, kickImportJobs, needsKick, latestImportJobForEvent, type ImportJobRow } from "../map-store/jobs.js";
 import { DecisionInputError, MAX_REVIEW_DECISIONS, reviewDecisionSchema } from "../map-store/decisions.js";
 import { exportDocumentCrt, importDocumentCrt, MAX_CRT_BYTES } from "../map-store/crt.js";
@@ -19,8 +19,12 @@ import { DEVIATION_KEY } from "../map-store/colour-settings.js";
 import { checkDocumentAccess, EDIT_ACCESS, READ_ACCESS, type DocumentAccessMode } from "../map-store/routes.js";
 import type { Context } from "../trpc.js";
 import type { PrismaClient } from "../generated/prisma/client.js";
+import type { OxygenMeta } from "../mcp/meta.js";
 
-const jobIdSchema = z.string().uuid();
+/** Not offered to MCP clients (docs/system/mcp.md §1.4). */
+const BY_DOCUMENT: OxygenMeta = { mcp: { hidden: "Decides access by map document or kiosk key, not by the caller's event role." } };
+
+const jobIdSchema = z.string().uuid().describe("The import job");
 const documentHashSchema = z.string().regex(/^[0-9a-f]{64}$/, "a 64-digit lower-case hex document hash");
 /** A review round's target, as `finalise` takes it: the current event's map, or a club map series. */
 const targetSchema = z.discriminatedUnion("kind", [z.object({ kind: z.literal("event") }), z.object({ kind: z.literal("club"), clubMapId: z.string().uuid() })]);
@@ -36,7 +40,7 @@ async function requireEventCapability(ctx: Context, cap: "courses.edit"): Promis
   if (ctx.authEnabled) {
     const db = prisma();
     const event = await loadEventReleaseRef(ctx.event, db);
-    const caps = await resolveEventCapabilities({ db, eventId: ctx.event.id, event, user: ctx.user, authEnabled: true });
+    const caps = await capabilitiesForEventRow(ctx, { id: ctx.event.id, ...event }, db);
     if (!caps.has(cap)) throw new TRPCError({ code: "FORBIDDEN", message: `Missing capability ${cap}` });
   }
   return ctx.event.id;
@@ -90,6 +94,13 @@ export const mapImportRouter = router({
    * jobs any signed-in user (the library is club-wide).
    */
   status: authedProcedure
+    .meta({
+      mcp: {
+        summary: "How far the import of one map file is, and what it reported",
+        description: "For the job that clubMap.addFromSource answered. A job that has stopped is taken up again by the question.",
+        risk: "read",
+      },
+    })
     .input(z.object({ jobId: jobIdSchema }))
     .query(async ({ ctx, input }) => {
       const db = prisma();
@@ -97,13 +108,7 @@ export const mapImportRouter = router({
       if (!row) throw new TRPCError({ code: "NOT_FOUND", message: "Import job not found" });
       if (row.eventId !== null && ctx.authEnabled) {
         const event = await db.event.findUnique({ where: { id: row.eventId }, select: EVENT_RELEASE_SELECT });
-        const caps = await resolveEventCapabilities({
-          db,
-          eventId: row.eventId,
-          event: event ?? { date: NEVER_RELEASED_DATE },
-          user: ctx.user,
-          authEnabled: true,
-        });
+        const caps = await capabilitiesForEventRow(ctx, { id: row.eventId, ...(event ?? { date: NEVER_RELEASED_DATE }) }, db);
         if (!caps.has("courses.view")) throw new TRPCError({ code: "FORBIDDEN", message: "No access to this event's map" });
       }
       kickIfClaimable(db, row);
@@ -111,7 +116,14 @@ export const mapImportRouter = router({
     }),
 
   /** The most recent job for the current event's map, or null. */
-  latestForEvent: coursesViewProcedure.query(async ({ ctx }) => {
+  latestForEvent: coursesViewProcedure
+    .meta({
+      mcp: {
+        summary: "How far the import of the event's map is, and what it reported",
+        description: "Ask with fields [\"state\", \"error\"]: the whole report is long. null when the event has had no map. The map can be used once state is done; error says why it failed.",
+        risk: "read",
+      },
+    }).query(async ({ ctx }) => {
     const row = await latestImportJobForEvent(ctx.db, ctx.event.id);
     if (!row) return null;
     kickIfClaimable(ctx.db, row);
@@ -129,6 +141,7 @@ export const mapImportRouter = router({
    * for: its colour setting is in `colour.setting` and in `current`.
    */
   review: publicProcedure
+    .meta(BY_DOCUMENT)
     .input(z.object({ documentHash: documentHashSchema, clubMapId: z.string().uuid().optional() }))
     .query(async ({ ctx, input }) => {
       await requireDocument(ctx, input.documentHash, READ_ACCESS);
@@ -144,6 +157,7 @@ export const mapImportRouter = router({
    * would, so a large map is polled like an upload.
    */
   decide: authedProcedure
+    .meta({ mcp: { hidden: "Part of the review of a map's symbols, which a person does by looking at the map." } })
     .input(z.object({ documentHash: documentHashSchema, decisions: z.array(reviewDecisionSchema).min(1).max(MAX_REVIEW_DECISIONS), clubMapId: z.string().uuid().optional() }))
     .mutation(async ({ ctx, input }) => {
       await requireDocument(ctx, input.documentHash, EDIT_ACCESS);
@@ -169,6 +183,7 @@ export const mapImportRouter = router({
    * `status` would, and nothing is pinned until `finalise`.
    */
   setColourOrder: authedProcedure
+    .meta({ mcp: { hidden: "Part of the review of a map's symbols, which a person does by looking at the map." } })
     .input(z.object({ documentHash: documentHashSchema, order: z.enum(["iof", "source"]), target: targetSchema }))
     .mutation(async ({ ctx, input }) => {
       const target = await colourChangeTarget(ctx, input.target);
@@ -189,6 +204,7 @@ export const mapImportRouter = router({
    * `status` would, and nothing is pinned until `finalise`.
    */
   setDeviation: authedProcedure
+    .meta({ mcp: { hidden: "Part of the review of a map's symbols, which a person does by looking at the map." } })
     .input(z.object({ documentHash: documentHashSchema, key: z.string().max(200).regex(DEVIATION_KEY, "a deviation key upper>lower"), choice: z.enum(["keep", "drop", "default"]), target: targetSchema }))
     .mutation(async ({ ctx, input }) => {
       const target = await colourChangeTarget(ctx, input.target);
@@ -205,6 +221,7 @@ export const mapImportRouter = router({
    * matches. Readable as `review` is: the rows are what review shows.
    */
   exportCrt: publicProcedure
+    .meta(BY_DOCUMENT)
     .input(z.object({ documentHash: documentHashSchema, includeMatches: z.boolean().optional() }))
     .query(async ({ ctx, input }) => {
       await requireDocument(ctx, input.documentHash, READ_ACCESS);
@@ -220,6 +237,7 @@ export const mapImportRouter = router({
    * applicable, or `dryRun`, writes nothing and returns `job: null`.
    */
   importCrt: authedProcedure
+    .meta({ mcp: { hidden: "Part of the review of a map's symbols, which a person does by looking at the map." } })
     .input(z.object({
       documentHash: documentHashSchema,
       crt: z.string().refine((s) => Buffer.byteLength(s, "utf8") <= MAX_CRT_BYTES, "a CRT of at most 1 MiB"),
@@ -253,6 +271,7 @@ export const mapImportRouter = router({
    * version of that source (any signed-in user, as the club library).
    */
   finalise: authedProcedure
+    .meta({ mcp: { hidden: "Part of the review of a map's symbols, which a person does by looking at the map." } })
     .input(z.object({ documentHash: documentHashSchema, target: targetSchema }))
     .mutation(async ({ ctx, input }) => {
       const target = input.target.kind === "event"

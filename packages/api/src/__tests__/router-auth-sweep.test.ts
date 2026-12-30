@@ -12,23 +12,11 @@
  */
 import { beforeAll, describe, expect, it } from "vitest";
 import type { EventRef } from "../db.js";
+import type { Registry } from "../mcp/registry.js";
+import { ANONYMOUS_OK } from "./helpers/anonymous-ok.js";
 
 process.env.SYNC_SHARED_SECRET = "test";
 process.env.DATABASE_URL = "postgresql://nobody:nobody@127.0.0.1:1/none";
-
-/** Procedures an anonymous caller may reach, each with its own check. */
-const ANONYMOUS_OK = [
-  // The signed-in user, or null (the login screen's first question).
-  "users.me",
-  // Decide inside the handler: selecting an event the caller has no grant on answers FORBIDDEN, no event answers NOT_FOUND.
-  "event.select",
-  "competition.select",
-  // Node secret or signed-in user, then a per-entry capability check (journal ingestion).
-  "events.push",
-  // Check the document through `requireDocument` (map-access rules: a kiosk key or a user).
-  "mapImport.review",
-  "mapImport.exportCrt",
-];
 
 const FAKE_EVENT: EventRef = {
   id: 1n,
@@ -46,10 +34,12 @@ const TIMEOUT = Symbol("timeout");
 describe("router authorisation sweep (anonymous, AUTH_MODE=proxy)", () => {
   let paths: string[];
   let callerFor: (ctx: unknown) => Record<string, unknown>;
+  let registry: Registry;
 
   beforeAll(async () => {
     const { appRouter } = await import("../routers/index.js");
     const { createCallerFactory } = await import("../trpc.js");
+    registry = (await import("../mcp/app.js")).appRegistry();
     paths = Object.keys(appRouter._def.procedures).sort();
     callerFor = createCallerFactory(appRouter) as unknown as (ctx: unknown) => Record<string, unknown>;
   });
@@ -101,15 +91,32 @@ describe("router authorisation sweep (anonymous, AUTH_MODE=proxy)", () => {
     for (const path of ANONYMOUS_OK) expect(paths, path).toContain(path);
   });
 
+  it("hides every procedure that decides for itself from MCP", () => {
+    for (const path of ANONYMOUS_OK) {
+      const real = registry.aliases.get(path) ?? path;
+      expect(registry.hidden.has(real), `${real} is hidden from MCP`).toBe(true);
+    }
+  });
+
   it("never lets a forwarded node call into an adminProcedure", async () => {
     // adminProcedure refuses a signed-in non-admin with this message before anything else runs.
     const nonAdmin = { ...baseCtx, user: { id: "u1", email: "a@b.c", displayName: "A", isAdmin: false } };
     const adminPaths: string[] = [];
+    const peerPaths: string[] = [];
     for (const path of paths) {
       const r = await call(nonAdmin, path);
+      if (r.message === "Invalid or missing node sync secret") peerPaths.push(path);
       if (r.code === "FORBIDDEN" && r.message === "Admin access required") adminPaths.push(path);
     }
     expect(adminPaths).toEqual(expect.arrayContaining(["eventor.setKey", "eventor.clearKey"]));
+
+    // The MCP surface (docs/system/mcp.md §1.4): no node-to-node call, and an admin's operation says so.
+    expect(peerPaths).toContain("lease.acquire");
+    for (const path of peerPaths) expect(registry.hidden.has(path), `${path} is hidden from MCP`).toBe(true);
+    for (const path of adminPaths) {
+      const op = registry.operations.get(path);
+      if (op) expect(op.meta.risk, `${path} risk`).toBe("admin");
+    }
 
     // A node-forwarded call has no user: authed-level, never admin.
     const forwarded = { ...baseCtx, nodeForward: { nodeId: "venue-1" } };

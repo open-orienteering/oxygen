@@ -34,6 +34,9 @@ export function prisma(): PrismaClient {
         // starve under interactive-transaction load (observed as hung
         // requests in the E2E suite). Keep the old headroom.
         max: parseInt(process.env.DATABASE_POOL_MAX ?? "25", 10),
+        // How long a query waits for a connection; 0 is for ever. The small pool of the MCP-only
+        // service sets it, so that a call gets an answer while a restore holds a connection.
+        connectionTimeoutMillis: parseInt(process.env.DATABASE_POOL_WAIT_MS ?? "0", 10),
       }),
     });
   }

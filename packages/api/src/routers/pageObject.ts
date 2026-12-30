@@ -37,7 +37,13 @@ import { parseMap } from "./courseMap.js";
 const seqSchema = z.number().int().positive();
 const scopeWireSchema = pageObjectScopeSchemaOf(seqSchema);
 export const Z_MAX = 1_000_000;
-const zSchema = z.number().int().min(-Z_MAX).max(Z_MAX);
+const zSchema = z.number().int().min(-Z_MAX).max(Z_MAX).describe("Its place in the drawing order: higher is on top. A new object without it goes on top");
+const mapSchema = seqSchema.describe("The printed map's number (seq)");
+const idSchema = seqSchema.describe("The shared object's number");
+const objectVersionSchema = baseVersionSchema.describe("The shared object's version as you read it");
+const mapVersionSchema = baseVersionSchema.describe("The map's version as you read it");
+const scopeText = "Which maps show it, among those on the same paper";
+const movedText = "The objects to move, all or none";
 const objectsSchema = z.array(courseMapObjectSchema);
 /** The most objects one move names: the bound of a club template's objects. */
 export const MOVE_MAX = 500;
@@ -197,7 +203,15 @@ export async function topZ(db: Db, eventId: bigint): Promise<number> {
 
 export const pageObjectRouter = router({
   /** The event's shared page objects in draw order (`z`, then the row id). */
-  list: coursesViewProcedure.query(async ({ ctx }): Promise<SharedPageObject[]> => {
+  list: coursesViewProcedure
+    .meta({
+      mcp: {
+        summary: "Lists the page objects that several printed maps share, such as logos and texts",
+        description: "In draw order. `scope` says which maps they are on.",
+        risk: "read",
+      },
+    })
+    .query(async ({ ctx }): Promise<SharedPageObject[]> => {
     const [objects, ids] = await Promise.all([loadPageObjects(ctx.db, ctx.event.id), loadPageScopeIds(ctx.db, ctx.event.id)]);
     return objects.map((o) => pageObjectToWire(o, ids));
   }),
@@ -207,7 +221,20 @@ export const pageObjectRouter = router({
    * names. Without `z` it goes on top of the event's shared objects.
    */
   create: coursesEditProcedure
-    .input(z.object({ map: seqSchema, object: courseMapObjectSchema, scope: scopeWireSchema, z: zSchema.optional() }))
+    .meta({
+      mcp: {
+        summary: "Puts an object on the page of several printed maps, such as a logo or a text",
+        description:
+          "It is one object on all of them, at the same place on the page, and only on maps with the same paper. An object of one map only goes in courseMap.saveLayout.",
+        risk: "write",
+      },
+    })
+    .input(z.object({
+      map: mapSchema.describe("The number of a printed map (seq) on the paper it is for"),
+      object: courseMapObjectSchema.describe("The object"),
+      scope: scopeWireSchema.describe(scopeText),
+      z: zSchema.optional(),
+    }))
     .mutation(async ({ ctx, input }): Promise<SharedPageObject> => {
       const ids = await loadPageScopeIds(ctx.db, ctx.event.id);
       const scope = storedPageScope(input.scope, ids);
@@ -222,7 +249,21 @@ export const pageObjectRouter = router({
 
   /** Replace the object, the scope or `z`; the paper is not changed here (`moveToPaper` moves an object no map draws, K7c). */
   update: coursesEditProcedure
-    .input(z.object({ id: seqSchema, baseVersion: baseVersionSchema.optional(), object: courseMapObjectSchema.optional(), scope: scopeWireSchema.optional(), z: zSchema.optional() }))
+    .meta({
+      mcp: {
+        summary: "Changes a shared page object, which maps show it, or its place in the order",
+        description:
+          "`object` replaces the whole object; what you leave out stays.",
+        risk: "write",
+      },
+    })
+    .input(z.object({
+      id: idSchema,
+      baseVersion: objectVersionSchema.optional(),
+      object: courseMapObjectSchema.describe("The whole object").optional(),
+      scope: scopeWireSchema.describe(scopeText).optional(),
+      z: zSchema.optional(),
+    }))
     .mutation(async ({ ctx, input }): Promise<SharedPageObject> => {
       const ids = await loadPageScopeIds(ctx.db, ctx.event.id);
       const scope = input.scope ? storedPageScope(input.scope, ids) : undefined;
@@ -242,7 +283,15 @@ export const pageObjectRouter = router({
     }),
 
   remove: coursesEditProcedure
-    .input(z.object({ id: seqSchema, baseVersion: baseVersionSchema.optional() }))
+    .meta({
+      mcp: {
+        summary: "Deletes a shared page object from every map that shows it",
+        description:
+          "It cannot be brought back. To take it off some maps only, change its scope.",
+        risk: "write",
+      },
+    })
+    .input(z.object({ id: idSchema, baseVersion: objectVersionSchema.optional() }))
     .mutation(async ({ ctx, input }): Promise<{ id: number }> => {
       const ids = await loadPageScopeIds(ctx.db, ctx.event.id);
       await ctx.db.$transaction(async (tx) => {
@@ -259,7 +308,13 @@ export const pageObjectRouter = router({
    * not the map's: refused.
    */
   share: coursesEditProcedure
-    .input(z.object({ map: seqSchema, objectId: z.string().min(1), scope: scopeWireSchema, mapBaseVersion: baseVersionSchema.optional() }))
+    .meta({ mcp: { summary: "Makes an object of one printed map a shared one, shown on several", risk: "write" } })
+    .input(z.object({
+      map: mapSchema,
+      objectId: z.string().min(1).describe("The object's id in the map's layout"),
+      scope: scopeWireSchema.describe(scopeText),
+      mapBaseVersion: mapVersionSchema.optional(),
+    }))
     .mutation(async ({ ctx, input }): Promise<{ object: SharedPageObject; map: { id: number; version: string } }> => {
       const ids = await loadPageScopeIds(ctx.db, ctx.event.id);
       const scope = storedPageScope(input.scope, ids);
@@ -288,7 +343,8 @@ export const pageObjectRouter = router({
    * objects) already use is replaced with a new one, returned as `objectId`.
    */
   unshare: coursesEditProcedure
-    .input(z.object({ id: seqSchema, baseVersion: baseVersionSchema.optional(), map: seqSchema, mapBaseVersion: baseVersionSchema.optional() }))
+    .meta({ mcp: { summary: "Makes a shared page object one printed map's own; the others lose it", risk: "write" } })
+    .input(z.object({ id: idSchema, baseVersion: objectVersionSchema.optional(), map: mapSchema, mapBaseVersion: mapVersionSchema.optional() }))
     .mutation(async ({ ctx, input }): Promise<{ id: number; objectId: string; map: { id: number; version: string } }> => {
       const ids = await loadPageScopeIds(ctx.db, ctx.event.id);
       return ctx.db.$transaction(async (tx) => {
@@ -317,7 +373,18 @@ export const pageObjectRouter = router({
    * already) refuses the call, as a stale token does.
    */
   moveToPaper: coursesEditProcedure
-    .input(z.object({ map: seqSchema, objects: z.array(z.object({ id: seqSchema, baseVersion: baseVersionSchema.optional() })).min(1).max(MOVE_MAX) }))
+    .meta({
+      mcp: {
+        summary: "Moves shared page objects to a map's paper when no map shows them any more",
+        description:
+          "For after a change of paper, which leaves the objects of the old one behind.",
+        risk: "write",
+      },
+    })
+    .input(z.object({
+      map: mapSchema,
+      objects: z.array(z.object({ id: idSchema, baseVersion: objectVersionSchema.optional() })).min(1).max(MOVE_MAX).describe(movedText),
+    }))
     .mutation(async ({ ctx, input }): Promise<{ moved: { object: SharedPageObject; from: string }[] }> => {
       if (!distinct(input.objects)) throw new TRPCError({ code: "BAD_REQUEST", message: "A page object is named twice" });
       const ids = await loadPageScopeIds(ctx.db, ctx.event.id);
@@ -351,7 +418,14 @@ export const pageObjectRouter = router({
    * not), so a caller can put an object on any paper key, as it can delete it.
    */
   moveBack: coursesEditProcedure
-    .input(z.object({ objects: z.array(z.object({ id: seqSchema, baseVersion: baseVersionSchema.optional(), paper: paperKeySchema.max(PAPER_KEY_MAX) })).min(1).max(MOVE_MAX) }))
+    .meta({ mcp: { summary: "Puts shared page objects back on the paper that pageObject.moveToPaper took them from", risk: "write" } })
+    .input(z.object({
+      objects: z
+        .array(z.object({ id: idSchema, baseVersion: objectVersionSchema.optional(), paper: paperKeySchema.max(PAPER_KEY_MAX).describe("The paper, as `from` in the answer of that move: A4-portrait") }))
+        .min(1)
+        .max(MOVE_MAX)
+        .describe(movedText),
+    }))
     .mutation(async ({ ctx, input }): Promise<{ moved: { object: SharedPageObject; from: string }[] }> => {
       if (!distinct(input.objects)) throw new TRPCError({ code: "BAD_REQUEST", message: "A page object is named twice" });
       const ids = await loadPageScopeIds(ctx.db, ctx.event.id);

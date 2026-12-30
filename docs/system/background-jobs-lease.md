@@ -200,7 +200,8 @@ it a correctness problem:
   handled the upload.
 - **There is no server push.** Clients poll `event.counterState`, which
   is a database read, so they see another instance's writes on their next
-  poll (~1–5s).
+  poll (~1–5s). The layout's tables are in it too
+  ([course-layer.md](../course-layer.md) section 7).
 - **The hybrid logical clock in `serverClock.ts` is per process.** Its
   physical component is wall-clock, so ordering across instances is as
   good as their clock sync; the logical counter only breaks ties within

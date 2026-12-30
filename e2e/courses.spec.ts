@@ -146,6 +146,34 @@ test.describe("Courses Page", () => {
     expect(removed.ok()).toBe(true);
   });
 
+  test("the overview follows a course and its map made outside (course-layer.md §7 \"Presence and live refresh\")", async ({ page }) => {
+    const headers = { "x-competition-id": "itest" };
+    const post = async (path: string, data: unknown) => {
+      const res = await page.request.post(`/trpc/${path}`, { headers, data });
+      expect(res.ok(), await res.text()).toBe(true);
+      return (await res.json()).result.data as Record<string, number>;
+    };
+    await selectCompetition(page);
+    await clickTab(page, "Courses");
+    await expect(page.getByRole("table").first()).toBeVisible({ timeout: 10000 });
+    const name = `E2E Outside ${Date.now()}`;
+    const { id } = await post("course.create", { name });
+    let seq: number | null = null;
+    try {
+      await expect(page.getByRole("cell", { name, exact: true })).toBeVisible({ timeout: 15000 });
+      const layout = page.getByTestId(`course-layout-${id}`);
+      await expect(layout).not.toHaveText(/1:\d+/);
+      seq = (await post("courseMap.create", { kind: "course", courseId: id, overrides: {}, objects: [], name: "Outside" })).seq;
+      await expect(layout).toHaveText(/^A\d · (Portrait|Landscape) · 1:\d+/, { timeout: 15000 });
+      await post("courseMap.delete", { id: seq });
+      seq = null;
+      await expect(layout).not.toHaveText(/1:\d+/, { timeout: 15000 });
+    } finally {
+      if (seq !== null) await page.request.post("/trpc/courseMap.delete", { headers, data: { id: seq } });
+      await page.request.post("/trpc/course.delete", { headers, data: { id } });
+    }
+  });
+
   test("climb: a typed climb is the course's and says so; emptying the field hands it back (course-elevation.md §6)", async ({ page }) => {
     const headers = { "x-competition-id": "itest" };
     const mine = `E2E Climb ${Date.now()}`;

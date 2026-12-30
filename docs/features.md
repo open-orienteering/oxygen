@@ -82,6 +82,12 @@ With height data configured, the map can be draped over the terrain in 3D. GPS t
 
 [Maps, terrain and GPS tracks guide →](guide/maps.md)
 
+## Claude does the work with you
+
+Connect Claude and ask for what you want: "add these nine controls and make a course of them", "why does runner 214 have a missing punch?", "draw the start from 10:00". It has your rights and never more, shows what it deletes before you approve it, and a restore point takes its edits back. The map drawing itself never leaves Oxygen.
+
+[Claude guide →](guide/mcp.md)
+
 ## Runs anywhere, even offline
 
 Oxygen is an installable PWA: stations cache the event, queue what they record while the network is down, and sync when it returns. Several competitions run side by side on one server, in English or Swedish, and a one-shot CLI moves a MeOS database into Oxygen. Test Lab simulates a whole race for training and testing.

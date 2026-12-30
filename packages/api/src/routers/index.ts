@@ -35,7 +35,9 @@ import { mapTrackRouter } from "./mapTrack.js";
 import { fieldMarkRouter } from "./fieldMark.js";
 import { layoutRouter } from "./layout.js";
 import { graphicsRouter } from "./graphics.js";
+import { restorePointRouter } from "./restorePoint.js";
 import { demSettingsRouter } from "./demSettings.js";
+import { connectedAppsRouter } from "./connectedApps.js";
 
 export const appRouter = router({
   // The active orienteering event. Kept under the `competition` namespace
@@ -80,7 +82,9 @@ export const appRouter = router({
   fieldMark: fieldMarkRouter,
   layout: layoutRouter,
   graphics: graphicsRouter,
+  restorePoint: restorePointRouter,
   demSettings: demSettingsRouter,
+  connectedApps: connectedAppsRouter,
 });
 
 export type AppRouter = typeof appRouter;

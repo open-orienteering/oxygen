@@ -31,6 +31,7 @@ See `docs/architecture.md` for the full system architecture.
 | Generate Prisma client | `pnpm db:generate` | After schema.prisma changes |
 | Apply migrations | `pnpm --filter @oxygen/api exec prisma migrate deploy` | Apply pending Prisma migrations to the configured DATABASE_URL |
 | Push schema to DB | `pnpm db:push` | Push schema changes to Postgres without creating a migration file. Scratch databases only: a pushed database can differ from the migrations while its history says they are applied, so never dump or promote one (docs/bugfixes/restore-replace-course-controls.md) |
+| MCP surface | `pnpm mcp:surface` | Rewrites `packages/api/src/mcp/surface.snapshot.json` after a procedure's `meta.mcp` or a described input changed; commit the result (§8, "MCP") |
 | Test DB up | `pnpm test:db:up` | Start the isolated Postgres test container (`:5433`) |
 | Test DB down | `pnpm test:db:down` | Stop the isolated test container |
 
@@ -129,7 +130,8 @@ shaped the original layout was retired in May 2026
   `id UUID PRIMARY KEY DEFAULT uuidv7()` plus a per-event
   `seq INT NOT NULL` populated by the `allocate_event_seq()` trigger from
   `oxygen.event_seqs`. URLs and tRPC inputs use `seq`; joins use `id`.
-- **Append-only / immutable** (`card_readouts`, `punches`, `event_log`, and
+- **Append-only / immutable** (`card_readouts`, `punches`, `event_log`,
+  `mcp_calls`, whose row is completed once (`docs/system/mcp.md` §7), and
   `control_field_marks`, whose id the device mints as the write's op id) use
   UUID PK only.
 - **Pure server-side** (`map_files`, `tracks`, `routes`) use `BIGSERIAL`.
@@ -150,7 +152,7 @@ shaped the original layout was retired in May 2026
 
 ### Coordinates
 
-- `xpos` / `ypos` are stored as `DOUBLE PRECISION` in meters (no x10 scaling).
+- `xpos` / `ypos` are stored as `DOUBLE PRECISION` in millimetres on the map's paper, y to the north (no x10 scaling).
 - `lat` / `lng` are stored as `DOUBLE PRECISION` in degrees (no x1e6 scaling).
   The exception is a GPS track's points (`map_gps_tracks.points`): columnar
   JSONB of integer 1e-7 degrees, quantised at parse
@@ -225,6 +227,9 @@ shaped the original layout was retired in May 2026
   `E2E_DB_PREFIX`), never on the shared ones other worktrees use. The
   precedent is the vector map pipeline's E5
   (`docs/migrations/2026-vector-map-pipeline.md`).
+- A migration that rewrites the data of controls, courses, printed maps,
+  their objects or templates must do the same to the stored restore
+  points, or delete them (`docs/system/restore-points.md` §2.1).
 
 ### When in Doubt
 
@@ -248,6 +253,16 @@ They define the canonical column types, defaults, and triggers.
 - Always convert times at the boundary: API inputs are absolute deciseconds, storage is `toRelative(input, ctx.event.zeroTime)`, reads multiply by `toAbsolute(row, zt)`.
 - Error handling: throw `TRPCError` with appropriate codes (`NOT_FOUND`, `BAD_REQUEST`, `CONFLICT`, `PRECONDITION_FAILED`).
 - Router files live in `packages/api/src/routers/` and are registered in `packages/api/src/routers/index.ts`.
+
+### MCP: every procedure is reachable by Claude, or says why not
+
+Oxygen's MCP server reads the tRPC router (`docs/system/mcp.md` §1), so a feature is not done until its procedures declare themselves. `mcp-surface.test.ts` fails otherwise.
+
+- Every tRPC procedure carries `.meta({ mcp: … })`: a `summary` with a `risk` class (`read`, `write`, `destructive`, `external`, `admin`) and, where it applies, a `data` class (`personal`, `secret`), or `{ hidden: "<reason>" }`. Hidden is for node-to-node calls, credentials, vector map data and web plumbing, not for "later".
+- Every input field of a described procedure has a `.describe()`: what it means, its unit, and where the value comes from. Describe a shared schema where it is defined.
+- New capability is a tRPC procedure, never an MCP-only tool, so the web app and Claude cannot drift apart.
+- A field that holds a file is named under `files` in the declaration (`docs/system/mcp.md` §6.7), so that an MCP client can send the file beside its call. A mutation that changes nothing says so in `readsOnly`.
+- Run `pnpm mcp:surface` and commit the snapshot: its diff is what the change opens to Claude.
 
 ### Web (`packages/web/`)
 
@@ -295,6 +310,7 @@ After completing a feature, perform a self-review covering these areas:
 6. **i18n** — Are all new user-facing strings in both locale files? Are translation keys semantic and descriptive?
 7. **Tests** — Do tests cover happy path and key edge cases? Are tests readable and maintainable?
 8. **Documentation** — Is the change documented? Do code comments explain "why", not "what"?
+9. **MCP** — Does every new procedure declare `meta.mcp` with the right risk and data class, and its fields a description Claude can act on (§8)? Is the snapshot committed?
 
 ## 12. E2E Test Hygiene
 

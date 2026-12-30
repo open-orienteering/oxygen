@@ -133,6 +133,19 @@ describe("mapPatch.applyChange", () => {
     expect(await caller.mapPatch.get()).toEqual({ version: "0", patch: null });
   });
 
+  it("moves the map correction's watermark, and setEnabled does", async () => {
+    await resetPatch();
+    const mark = async () => (await caller.event.counterState()).mapPatch;
+    expect(await mark()).toBe("");
+    await caller.mapPatch.applyChange({ documentHash, put: [hide(7)] });
+    const made = await mark();
+    await caller.mapPatch.applyChange({ documentHash, put: [hide(8)] });
+    const changed = await mark();
+    await caller.mapPatch.setEnabled({ enabled: false });
+    expect(new Set(["", made, changed, await mark()]).size).toBe(4);
+    await caller.mapPatch.setEnabled({ enabled: true });
+  });
+
   it("creates the row keyed to the pin and merges put / remove / putSymbols per op id", async () => {
     await resetPatch();
     const first = await caller.mapPatch.applyChange({ documentHash, put: [hide(7), modify(3, 10)] });

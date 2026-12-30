@@ -215,6 +215,10 @@ model Event {
   leases             EventLease[]
   mapFiles           MapFile[]
   mapUploads         MapUpload[]
+  mcpUploads         McpUpload[]
+  mcpGrantEvents McpGrantEvent[]
+  restorePoints      RestorePoint[]
+  restorePointBlobs  RestorePointBlob[]
   mapImportJobs      MapImportJob[]
   mapTemplates       MapTemplate[]
   courseMaps         CourseMap[]
@@ -302,6 +306,7 @@ model User {
   mapImportJobs        MapImportJob[]
   symbolDecisions      ClubSymbolDecision[]
   mapColourSettings    MapColourSetting[]
+  mcpGrants            McpGrant[]
 
   @@map("users")
   @@schema("oxygen")
@@ -1850,5 +1855,237 @@ model MapDocumentColourSetting {
 
   @@id([documentHash, colourKey])
   @@map("map_document_colour_settings")
+  @@schema("oxygen")
+}
+
+/// The MCP call log (docs/system/mcp.md §7; slice Q, row Q4a): what an MCP client ran, previewed or was
+/// refused. Keyed by the event's name id as text, so the trail outlives the event; not in the per-event dump.
+model McpCall {
+  id            String    @id @default(dbgenerated("uuidv7()")) @db.Uuid
+  at            DateTime  @default(now()) @db.Timestamptz(6)
+  /// A user id, no FK (as `journal.actor_id`).
+  userId        String?   @map("user_id") @db.Uuid
+  /// The connection (`McpGrant`), no FK: the log outlives it.
+  grantId       String?   @map("grant_id") @db.Uuid
+  clientName    String    @default("") @map("client_name")
+  clientVersion String    @default("") @map("client_version")
+  tool          String
+  op            String?
+  eventNameId   String?   @map("event_name_id")
+  risk          String?
+  /// The operations of one tool call.
+  batchId       String    @map("batch_id") @db.Uuid
+  batchIndex    Int       @default(0) @map("batch_index")
+  /// The input, shortened; an outline when it names people, nothing when it holds a credential.
+  args          Json?
+  argsDigest    String?   @map("args_digest")
+  /// 'started', 'ok', 'error', 'refused' or 'preview'.
+  outcome       String
+  errorCode     String?   @map("error_code")
+  durationMs    Int?      @map("duration_ms")
+  /// The first and last version token the operation minted.
+  tokenFirst    BigInt?   @map("token_first")
+  tokenLast     BigInt?   @map("token_last")
+  /// A preview: the hash of its confirmation code, what it showed, how long it holds.
+  confirmHash   String?   @unique @map("confirm_hash")
+  stateDigest   String?   @map("state_digest")
+  expiresAt     DateTime? @map("expires_at") @db.Timestamptz(6)
+  /// The run a preview led to names the preview; unique, so a code works once.
+  confirmsId    String?   @unique @map("confirms_id") @db.Uuid
+  /// The restore point made before this edit's batch, when one was due; no FK, the log outlives it.
+  restorePointId String?  @map("restore_point_id") @db.Uuid
+  /// Where a sign-in, a refresh or a revocation came from.
+  remoteAddr    String?   @map("remote_addr")
+
+  approval McpApproval?
+
+  @@index([eventNameId, at(sort: Desc)])
+  @@index([at])
+  @@index([eventNameId, tokenLast])
+  @@index([grantId, at(sort: Desc)])
+  @@map("mcp_calls")
+  @@schema("oxygen")
+}
+
+/// What a user is asked on Oxygen's own page before a signed-in connection does
+/// something risky (docs/system/mcp.md §6.7).
+model McpApproval {
+  /// The preview in the call log; who, which event and how long are there.
+  callId    String    @id @map("call_id") @db.Uuid
+  /// What the page shows; taken away once the user has answered.
+  shown     Json?
+  /// 'approved' or 'denied'; null while nobody answered. Set once.
+  decision  String?
+  decidedAt DateTime? @map("decided_at") @db.Timestamptz(6)
+
+  call McpCall @relation(fields: [callId], references: [id], onDelete: Cascade)
+
+  @@map("mcp_approvals")
+  @@schema("oxygen")
+}
+
+/// A file on its way into an MCP call: the slot, then the bytes until an edit
+/// has used them (docs/system/mcp.md §6.7).
+model McpUpload {
+  /// What an input names as {"$file": id}. No credential.
+  id         String    @id @default(dbgenerated("uuidv7()")) @db.Uuid
+  eventId    BigInt    @map("event_id")
+  /// sha256 of the token in the PUT address.
+  tokenHash  String    @unique @map("token_hash")
+  /// A user id, no FK (as `McpCall.userId`).
+  userId     String?   @map("user_id") @db.Uuid
+  /// The connection (`McpGrant`) that opened it, no FK.
+  grantId    String?   @map("grant_id") @db.Uuid
+  /// 'graphic', 'courses' or 'map'.
+  purpose    String
+  name       String    @default("")
+  createdAt  DateTime  @default(now()) @map("created_at") @db.Timestamptz(6)
+  /// Until when the slot takes a file; after the PUT, until when the file holds.
+  expiresAt  DateTime  @map("expires_at") @db.Timestamptz(6)
+  uploadedAt DateTime? @map("uploaded_at") @db.Timestamptz(6)
+  usedAt     DateTime? @map("used_at") @db.Timestamptz(6)
+  /// 'png', 'svg', 'xml', 'ocd' or 'omap', by content.
+  type       String?
+  sizeBytes  Int?      @map("size_bytes")
+  sha256     String?
+  /// Null for a map file: that one goes to `map_sources`, under `sha256`.
+  bytes      Bytes?
+
+  event Event @relation(fields: [eventId], references: [id], onDelete: Cascade)
+
+  @@index([eventId])
+  @@index([expiresAt])
+  @@index([grantId])
+  @@map("mcp_uploads")
+  @@schema("oxygen")
+}
+
+/// One approval of one MCP client by one user (docs/system/mcp.md §9).
+model McpGrant {
+  id           String    @id @default(dbgenerated("uuidv7()")) @db.Uuid
+  userId       String    @map("user_id") @db.Uuid
+  /// The address of the client's own document about itself.
+  clientId     String    @map("client_id")
+  /// What that document calls it: the client's word, not a fact.
+  clientName   String    @default("") @map("client_name")
+  redirectUri  String    @map("redirect_uri")
+  /// The MCP address the tokens are good for.
+  resource     String
+  scopes       String[]
+  /// Said outright: deleting the one event of a connection must not open the others.
+  allEvents    Boolean   @map("all_events")
+  approvedAt   DateTime  @default(now()) @map("approved_at") @db.Timestamptz(6)
+  /// When the client fetched its first token.
+  activatedAt  DateTime? @map("activated_at") @db.Timestamptz(6)
+  lastUsedAt   DateTime? @map("last_used_at") @db.Timestamptz(6)
+  revokedAt    DateTime? @map("revoked_at") @db.Timestamptz(6)
+  revokedBy    String?   @map("revoked_by") @db.Uuid
+  revokeReason String?   @map("revoke_reason")
+
+  user   User            @relation(fields: [userId], references: [id], onDelete: Cascade)
+  events McpGrantEvent[]
+  tokens McpToken[]
+  codes  McpAuthCode[]
+
+  @@index([userId, revokedAt])
+  @@map("mcp_grants")
+  @@schema("oxygen")
+}
+
+model McpGrantEvent {
+  grantId String @map("grant_id") @db.Uuid
+  eventId BigInt @map("event_id")
+
+  grant McpGrant @relation(fields: [grantId], references: [id], onDelete: Cascade)
+  event Event    @relation(fields: [eventId], references: [id], onDelete: Cascade)
+
+  @@id([grantId, eventId])
+  @@index([eventId])
+  @@map("mcp_grant_events")
+  @@schema("oxygen")
+}
+
+model McpToken {
+  id        String    @id @default(dbgenerated("uuidv7()")) @db.Uuid
+  grantId   String    @map("grant_id") @db.Uuid
+  /// 'access' or 'refresh'.
+  kind      String
+  /// sha256 of the token; the token itself is kept nowhere.
+  tokenHash String    @unique @map("token_hash")
+  createdAt DateTime  @default(now()) @map("created_at") @db.Timestamptz(6)
+  expiresAt DateTime  @map("expires_at") @db.Timestamptz(6)
+  /// A refresh token: when it was exchanged, and the one it came from.
+  usedAt    DateTime? @map("used_at") @db.Timestamptz(6)
+  parentId  String?   @map("parent_id") @db.Uuid
+  revokedAt DateTime? @map("revoked_at") @db.Timestamptz(6)
+
+  grant McpGrant @relation(fields: [grantId], references: [id], onDelete: Cascade)
+
+  @@index([grantId])
+  @@index([parentId])
+  @@index([expiresAt])
+  @@map("mcp_tokens")
+  @@schema("oxygen")
+}
+
+model McpAuthCode {
+  codeHash      String    @id @map("code_hash")
+  grantId       String    @map("grant_id") @db.Uuid
+  codeChallenge String    @map("code_challenge")
+  expiresAt     DateTime  @map("expires_at") @db.Timestamptz(6)
+  usedAt        DateTime? @map("used_at") @db.Timestamptz(6)
+
+  grant McpGrant @relation(fields: [grantId], references: [id], onDelete: Cascade)
+
+  @@index([grantId])
+  @@map("mcp_auth_codes")
+  @@schema("oxygen")
+}
+
+/// An event's course setting and layout as they were (docs/system/restore-points.md).
+model RestorePoint {
+  id            String   @id @default(dbgenerated("uuidv7()")) @db.Uuid
+  eventId       BigInt   @map("event_id")
+  createdAt     DateTime @default(now()) @map("created_at") @db.Timestamptz(6)
+  /// 'manual', 'auto' or 'restore' (the state before a restore).
+  kind          String
+  label         String   @default("")
+  /// A user id, no FK (as `journal.actor_id`).
+  createdBy     String?  @map("created_by") @db.Uuid
+  /// 'web' or 'mcp'.
+  via           String
+  /// The journal's head when it was made: a race entry after it blocks a restore.
+  journalSeq    BigInt   @map("journal_seq")
+  format        Int
+  /// sha256 of the content: the same state is not stored twice in a row.
+  digest        String
+  /// The map the positions belong to; no reference that keeps the document.
+  documentHash  String?  @map("document_hash")
+  counts        Json
+  graphicHashes String[] @map("graphic_hashes")
+  sizeBytes     Int      @map("size_bytes")
+  /// gzip of the content (`restore-points/format.ts`).
+  data          Bytes
+  /// When the event last went back to it.
+  restoredAt    DateTime? @map("restored_at") @db.Timestamptz(6)
+
+  event Event @relation(fields: [eventId], references: [id], onDelete: Cascade)
+
+  @@index([eventId, createdAt(sort: Desc)])
+  @@map("restore_points")
+  @@schema("oxygen")
+}
+
+/// The bytes of the images its restore points hold, once per event and content.
+model RestorePointBlob {
+  eventId   BigInt @map("event_id")
+  sha256    String
+  sizeBytes Int    @map("size_bytes")
+  data      Bytes
+
+  event Event @relation(fields: [eventId], references: [id], onDelete: Cascade)
+
+  @@id([eventId, sha256])
+  @@map("restore_point_blobs")
   @@schema("oxygen")
 }

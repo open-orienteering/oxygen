@@ -249,6 +249,11 @@ describe("concurrency (course-layer.md §7)", () => {
     await expect(
       caller.course.setStructure({ courseId: id, structure: { version: 1, id: "x", orderMode: "ordered", items: [] }, baseVersion: v0 }),
     ).rejects.toMatchObject({ code: "CONFLICT" });
+    // The name now, which `current` does not hold.
+    await caller.course.update({ id, name: "Race 2" });
+    await expect(caller.course.update({ id, name: "Mine", baseVersion: v1 })).rejects.toMatchObject({
+      message: expect.stringMatching(/now called "Race 2" and has the controls and legs you read/),
+    });
     // Without a token: last write wins, as before D0.
     await caller.course.update({ id, controlIds: [32] });
     expect((await ccOf(id)).map((cc) => cc.control.codes)).toEqual(["32"]);

@@ -37,7 +37,7 @@ import type { MapViewerEditorProps, ToolPointer } from "../../../components/MapV
 import { descriptionRect, gridSnap, pageBounds, pathFromView, pathRule, toPage, type SheetGeometry } from "../../../lib/editor/layout";
 import { readClipboard, refusal, writeClipboard, type Refusal } from "../../../lib/editor/clipboard";
 import { deleteVertex, type Vertex } from "../../../lib/editor/geometry-edit";
-import type { Gesture } from "../tools/bindings";
+import { withPress, type Gesture } from "../tools/bindings";
 import { step as polygonStep } from "../tools/polygon";
 import { constrainDescription } from "../../../lib/map-layout-editor";
 import { useMediaQuery } from "../../../hooks/useMediaQuery";
@@ -405,11 +405,14 @@ export function useLayoutMode(a: LayoutModeArgs): LayoutMode {
   }, [client, utils, writes]);
 
   const { run, record } = a;
-  /** One gesture: the whole snapshot written, one undo entry writing back the one it replaced. */
-  const commit = useCallback(async (edited: LayoutSnapshot) => {
+  /**
+   * One gesture: the whole snapshot written, one undo entry writing back the one it replaced. `pressedOn`: the map's
+   * token when a drag began, for a map somebody changed while it was dragged (§2 "Version tokens").
+   */
+  const commit = useCallback(async (edited: LayoutSnapshot, pressedOn?: string) => {
     if (!writeTarget || !stored || frozen || movingRef.current || moves !== movesRef.current) return;
     // Once written the layout is the map's own: every object of it is drawn above the shared ones.
-    const prev = stored, w = writeTarget, since = storedSince, next = written(edited);
+    const prev = stored, w = writeTarget, since = pressedOn ?? storedSince, next = written(edited);
     const seq = ++localSeq.current;
     setLocal({ key: w.key, snap: next, at: Number.POSITIVE_INFINITY, seq, since });
     // Sent only if no share or unshare went through since `next` was built (an undo of one, while this waited).
@@ -457,12 +460,12 @@ export function useLayoutMode(a: LayoutModeArgs): LayoutMode {
     sharedWritten();
     return true;
   }, [writes, sharedWritten, setOverlay]);
-  /** One gesture on a shared object: its body written, one undo entry writing back the one it replaced. */
-  const commitShared = useCallback(async (id: number, next: CourseMapObject) => {
+  /** One gesture on a shared object: its body written, one undo entry writing back the one it replaced. `pressedOn` as `commit`'s. */
+  const commitShared = useCallback(async (id: number, next: CourseMapObject, pressedOn?: string) => {
     const row = sharedStored.find((r) => r.id === id);
     if (!row || frozen || movingRef.current) return;
     // The row's token is the one its shown body was built on (a body in flight keeps the confirmed one).
-    const prev = row.object, since = row.version;
+    const prev = row.object, since = pressedOn ?? row.version;
     const seq = ++localSeq.current;
     setOverlay((o) => withPending(o, id, next, seq));
     const first = () => saveShared(id, next, seq, since);
@@ -963,10 +966,13 @@ export function useLayoutMode(a: LayoutModeArgs): LayoutMode {
     }
   }, [writeTarget, frozen, run, writes, utils]);
 
-  const change = useCallback((c: LayoutChange) => {
-    if (c.shared) { void commitShared(c.shared.id, c.shared.object); return; }
-    if (stored) void commit(apply(stored, c));
-  }, [stored, commit, apply, commitShared]);
+  /** The tokens the page showed when the pointer went down: a drag is written on them. */
+  const pressed = useRef<{ key: string | null; sheet?: string; shared: ReadonlyMap<number, string> } | null>(null);
+  const change = useCallback((c: LayoutChange, dragged = false) => {
+    const from = dragged && pressed.current?.key === key ? pressed.current : null;
+    if (c.shared) { void commitShared(c.shared.id, c.shared.object, from?.shared.get(c.shared.id)); return; }
+    if (stored) void commit(apply(stored, c), from?.sheet);
+  }, [stored, commit, apply, commitShared, key]);
   /** A field of the panel: the stored snapshot changed by `make`, one write, one undo entry; the same snapshot is no write. */
   const changeSnapshot = useCallback((make: (s: LayoutSnapshot) => LayoutSnapshot) => {
     if (!stored) return;
@@ -1115,7 +1121,7 @@ export function useLayoutMode(a: LayoutModeArgs): LayoutMode {
 
   const binding = useMemo(() => {
     if (!a.enabled || !geometry || !snap) return null;
-    return layoutBinding({
+    const layout = layoutBinding({
       geometry, editable: objects, shared: sharedDrawn, description: snap.layout.description, block, centre: snap.centre,
       selection, tool, snapping, gesture, aspectLock, cropMode, onCropMode: setCropMode, paperLine, readOnly: frozen || previewing,
       numbers: numberAt,
@@ -1124,7 +1130,7 @@ export function useLayoutMode(a: LayoutModeArgs): LayoutMode {
         setSharedDraft(c?.shared ?? null);
         setDraft(c && !c.shared && stored ? apply(stored, c) : null);
       },
-      onCommit: change,
+      onCommit: (c) => change(c, true),
       onSelect: setSelection,
       onPlace: place,
       focusedVertex, onVertexFocus,
@@ -1136,7 +1142,10 @@ export function useLayoutMode(a: LayoutModeArgs): LayoutMode {
         onCancel: () => setTool({ kind: "select" }),
       } : undefined,
     });
-  }, [a.enabled, geometry, snap, objects, sharedDrawn, block, selection, tool, snapping, aspectLock, cropMode, setCropMode, stored, apply, change, place, drawHover, finishPath, focusedVertex, onVertexFocus, paperLine, frozen, previewing, numberAt, distributeSites, canEdit, lasso]);
+    return withPress(layout, () => {
+      pressed.current = { key, sheet: storedSince, shared: new Map(sharedStored.map((r) => [r.id, r.version])) };
+    });
+  }, [a.enabled, geometry, snap, objects, sharedDrawn, block, selection, tool, snapping, aspectLock, cropMode, setCropMode, stored, storedSince, sharedStored, key, apply, change, place, drawHover, finishPath, focusedVertex, onVertexFocus, paperLine, frozen, previewing, numberAt, distributeSites, canEdit, lasso]);
 
   const sharedBodies = useMemo(() => sharedDrawn.map((r) => r.object), [sharedDrawn]);
   const layoutRequest = useMemo(() => (a.enabled && data && snap && geometry ? layoutRequestOf(data, snap, geometry, sharedBodies) : null), [a.enabled, data, snap, geometry, sharedBodies]);

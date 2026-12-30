@@ -19,7 +19,7 @@
 import { readdirSync } from "node:fs";
 import path from "node:path";
 import { fileURLToPath } from "node:url";
-import type { FastifyInstance } from "fastify";
+import type { FastifyBaseLogger, FastifyInstance } from "fastify";
 
 export interface ReadyDb {
   $queryRawUnsafe<T = unknown>(query: string): Promise<T>;
@@ -70,28 +70,36 @@ type Verdict =
   | { ok: true }
   | { ok: false; reason: "database" | "migrations"; pending: string[] };
 
-export function registerReadyRoute(server: FastifyInstance, deps: ReadyDeps): void {
+export interface ReadyCheck {
+  /** The database answers, and it is migrated. */
+  check(): Promise<Verdict>;
+  /** It is migrated; asks the database once a minute. */
+  migrated(): Promise<Verdict>;
+}
+
+export function createReadyCheck(deps: ReadyDeps, log: Pick<FastifyBaseLogger, "warn">): ReadyCheck {
   const timeoutMs = deps.timeoutMs ?? DEFAULT_TIMEOUT_MS;
   const ttlMs = deps.matchTtlMs ?? DEFAULT_MATCH_TTL_MS;
   const now = deps.now ?? Date.now;
   let expected: string[] | null = null;
   let matchedAt: number | null = null;
-  let inFlight: Promise<Verdict> | null = null;
 
   async function check(): Promise<Verdict> {
-    const db = deps.db();
     try {
-      await withTimeout(db.$queryRawUnsafe("SELECT 1"), timeoutMs);
+      await withTimeout(deps.db().$queryRawUnsafe("SELECT 1"), timeoutMs);
     } catch (err) {
-      server.log.warn({ err }, "[ready] database check failed");
+      log.warn({ err }, "[ready] database check failed");
       return { ok: false, reason: "database", pending: [] };
     }
-    if (matchedAt !== null && now() - matchedAt < ttlMs) return { ok: true };
+    return migrated();
+  }
 
+  async function migrated(): Promise<Verdict> {
+    if (matchedAt !== null && now() - matchedAt < ttlMs) return { ok: true };
     try {
       expected ??= (deps.expectedMigrations ?? readMigrationNames)();
       const rows = await withTimeout(
-        db.$queryRawUnsafe<{ migration_name: string }[]>(
+        deps.db().$queryRawUnsafe<{ migration_name: string }[]>(
           `SELECT migration_name FROM "oxygen"."_prisma_migrations" WHERE finished_at IS NOT NULL AND rolled_back_at IS NULL`,
         ),
         timeoutMs,
@@ -106,18 +114,30 @@ export function registerReadyRoute(server: FastifyInstance, deps: ReadyDeps): vo
       return { ok: true };
     } catch (err) {
       // No _prisma_migrations table (never migrated) lands here too.
-      server.log.warn({ err }, "[ready] migration check failed");
+      log.warn({ err }, "[ready] migration check failed");
       matchedAt = null;
       return { ok: false, reason: "migrations", pending: expected ?? [] };
     }
   }
 
+  return { check: singleFlight(check), migrated: singleFlight(migrated) };
+}
+
+/** Callers that come while a run is under way get that run's answer. */
+function singleFlight<T>(run: () => Promise<T>): () => Promise<T> {
+  let inFlight: Promise<T> | null = null;
+  return () =>
+    (inFlight ??= run().finally(() => {
+      inFlight = null;
+    }));
+}
+
+export function registerReadyRoute(server: FastifyInstance, deps: ReadyDeps): void {
+  const { check } = createReadyCheck(deps, server.log);
+
   server.get("/ready", async (_req, reply) => {
     reply.header("Cache-Control", "no-store");
-    inFlight ??= check().finally(() => {
-      inFlight = null;
-    });
-    const v = await inFlight;
+    const v = await check();
     if (v.ok) return { status: "ok" };
     return reply
       .code(503)

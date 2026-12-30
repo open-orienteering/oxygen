@@ -41,6 +41,7 @@ import { SyncStatusIndicator } from "../components/SyncStatusIndicator";
 import { ErrorBoundary } from "../components/ErrorBoundary";
 import { LeaseBadge } from "../components/VenueLease";
 import { ClockSkewBanner } from "../components/ClockSkewBanner";
+import { RestoredBanner } from "../components/RestoredBanner";
 import { useProjectionSync } from "../hooks/useProjectionSync";
 import { useOfflineProjectionEnabled } from "../lib/feature-flags";
 import { usePerformanceSensitive } from "../lib/performance-mode";
@@ -481,6 +482,7 @@ function CompetitionShellInner() {
     <div className="min-h-screen bg-slate-50" data-connection={entry === "cached" ? "cached" : "live"}>
       <ExternalChangesProbe enabled={entry !== "cached"} />
       <ClockSkewBanner />
+      <RestoredBanner key={nameId} />
       {/* Header. z-40 (not z-10) because the overflow menus inside it are
           z-30 within *this* stacking context — a sibling context at the
           same z-10, like the MapPanel toolbar, would otherwise paint its

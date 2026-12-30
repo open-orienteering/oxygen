@@ -498,8 +498,10 @@ GET /api/maps/:nameId/patch     → 200 application/json { version, patch }
   delivery per event for the session (`getMapPatch`, `setMapPatch`,
   `subscribeMapPatch`), and asks again when `mapMetadata.patchVersion`
   differs from it and when the page regains focus, becomes visible or
-  comes back online — there is no live channel, since the patch is not
-  journaled. One request per event at a time; a version change that
+  comes back online. The patch is not journaled; the change poll carries a
+  watermark of it (`mapPatch`, `course-layer.md` §7) and reads
+  `mapMetadata` again when it moves, so an open tab draws a correction
+  made elsewhere within one poll. One request per event at a time; a version change that
   joined a request already in flight and still got the old version asks
   once more (`refreshMapPatch`); a failure keeps the
   session's copy, else none (never an error to the viewer); a body whose

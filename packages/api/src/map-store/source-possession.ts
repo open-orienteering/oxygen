@@ -17,6 +17,18 @@ import { prisma } from "../db.js";
 import type { PrismaClient } from "../generated/prisma/client.js";
 import type { AuthUser } from "../auth.js";
 
+/** Puts a map file among the sources, by its content; one that is there already stays as it is. */
+export async function storeMapSource(
+  db: Pick<PrismaClient, "mapSource">,
+  source: { fileHash: string; kind: string; bytes: Uint8Array; fileName: string; uploadedBy: string | null },
+): Promise<{ deduplicated: boolean }> {
+  const { count } = await db.mapSource.createMany({
+    data: [{ ...source, bytes: Uint8Array.from(source.bytes), sizeBytes: source.bytes.byteLength }],
+    skipDuplicates: true,
+  });
+  return { deduplicated: count === 0 };
+}
+
 export interface SourceCaller {
   authEnabled: boolean;
   user: AuthUser | null;

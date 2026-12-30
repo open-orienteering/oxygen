@@ -18,6 +18,7 @@ import type { FastifyInstance, FastifyReply } from "fastify";
 import { prisma, resolveEvent } from "../db.js";
 import { NEVER_RELEASED_DATE, resolveEventCapabilities, EVENT_RELEASE_SELECT, type EventReleaseRef } from "../permissions.js";
 import { identity, type RequestIdentity } from "./routes.js";
+import { storeMapSource } from "./source-possession.js";
 import {
   assembleChunks,
   CHUNK_BODY_LIMIT,
@@ -168,14 +169,11 @@ export function registerMapUploadRoutes(server: FastifyInstance): void {
     const { bytes, fileHash } = assembleChunks(ordered);
     if (bytes.byteLength !== upload.declaredBytes) return fail(reply, 400, `Assembled ${bytes.byteLength} bytes, declared ${upload.declaredBytes}`);
 
-    const inserted = await prisma().mapSource.createMany({
-      data: [{ fileHash, kind: upload.kind, bytes: Uint8Array.from(bytes), sizeBytes: bytes.byteLength, fileName: upload.fileName, uploadedBy: upload.uploadedBy }],
-      skipDuplicates: true,
-    });
+    const { deduplicated } = await storeMapSource(prisma(), { fileHash, kind: upload.kind, bytes, fileName: upload.fileName, uploadedBy: upload.uploadedBy });
     await prisma().$transaction([
       prisma().mapUpload.update({ where: { id: upload.id }, data: { finalisedHash: fileHash } }),
       prisma().mapUploadChunk.deleteMany({ where: { uploadId: upload.id } }),
     ]);
-    return reply.code(200).send({ fileHash, bytes: bytes.byteLength, deduplicated: inserted.count === 0 });
+    return reply.code(200).send({ fileHash, bytes: bytes.byteLength, deduplicated });
   });
 }

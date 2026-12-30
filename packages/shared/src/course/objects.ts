@@ -11,7 +11,7 @@
  */
 
 import { z } from "zod";
-import { type CourseMapObject, type MapPoint, type PathVertex, mapFontFamilySchema, mapImageCropSchema, objectBlendSchema, objectOpacitySchema, objectRotationSchema, pathVertexSchema, pointSchema } from "../course-maps/schema.js";
+import { type CourseMapObject, type MapPoint, type PathVertex, mapFontFamilySchema, mapImageCropSchema, MAP_TEXT_HINT, objectBlendSchema, objectOpacitySchema, objectRotationSchema, pathVertexSchema, pointSchema, textAlignSchema } from "../course-maps/schema.js";
 import { expandMapText } from "../course-maps/text.js";
 import { COORD_FLAG, type RenderPath, makePath } from "../render/pass-stream.js";
 import type { GraphicOutline } from "../render/trace-outline.js";
@@ -29,7 +29,8 @@ export const COURSE_OBJECT_KINDS = [
 ] as const;
 export type CourseObjectKind = (typeof COURSE_OBJECT_KINDS)[number];
 
-const hexSchema = z.string().regex(/^#[0-9a-f]{6}$/i);
+const hexSchema = z.string().regex(/^#[0-9a-f]{6}$/i).describe("#rrggbb");
+const exceptCutoutsSchema = z.boolean().describe("Whether it leaves out where an image with `knockout` is");
 const indexList = z.array(z.number().int().min(0));
 
 /** Vertices with at least `min` (and at most `max`) points; the issue message is the rule code. */
@@ -39,6 +40,12 @@ const vertices = (min: number, max = Infinity, vertex: z.ZodType<PathVertex> = p
       ctx.addIssue({ code: "custom", message: `OBJECT_GEOMETRY: ${min === max ? min : `${min}${max === Infinity ? "+" : `–${max}`}`} vertices, got ${v.length}` });
     }
   });
+
+/** What an MCP client reads about the two parts of a body (docs/system/mcp.md §1.3). */
+const ON_MAP = "In millimetres on the map's paper, x to the east and y to the north, as a control's position.";
+const AREA = `The corners of the area, at least three. ${ON_MAP}`;
+const LINE = `The points of the line, at least two. ${ON_MAP}`;
+const LOOK = "How it looks";
 
 /**
  * One course object without its row fields: the kind, its geometry (paper
@@ -50,96 +57,112 @@ const vertices = (min: number, max = Infinity, vertex: z.ZodType<PathVertex> = p
 export const courseObjectBodySchema = z.discriminatedUnion("kind", [
   z.object({
     kind: z.literal("oob_area"),
-    geometry: vertices(3),
+    geometry: vertices(3).describe(AREA),
     /**
      * `border`: 709 alone, 709.b with a solid boundary, 709.c dashed (default `none`). `hatch`: `709` the
      * out-of-bounds stripes (default), `710` the dangerous area's cross-hatch (course-layer.md §3.1).
      */
-    props: z.strictObject({ border: z.enum(["none", "solid", "dashed"]).optional(), hatch: z.enum(["709", "710"]).optional() }),
+    props: z.strictObject({
+      border: z.enum(["none", "solid", "dashed"]).describe("The line around it; default none").optional(),
+      hatch: z.enum(["709", "710"]).describe("709: out of bounds, striped (the default); 710: dangerous, cross-hatched").optional(),
+    }).describe(LOOK),
   }),
   z.object({
     kind: z.literal("oob_line"),
-    geometry: vertices(2),
+    geometry: vertices(2).describe(LINE),
     /** 708 out-of-bounds boundary (default) or 711 out-of-bounds route. */
-    props: z.strictObject({ symbol: z.enum(["708", "711"]).optional() }),
+    props: z.strictObject({ symbol: z.enum(["708", "711"]).describe("708: a boundary not to cross (the default); 711: a route not to use").optional() }).describe(LOOK),
   }),
   /** Opacity and blend (J4); no rotation: a vertex path turns by its vertices. */
   z.object({
     kind: z.literal("whiteout"),
-    geometry: vertices(3),
+    geometry: vertices(3).describe(AREA),
     props: z.strictObject({
       opacity: objectOpacitySchema.optional(),
       blend: objectBlendSchema.optional(),
       /** Keep clear of cut-outs (J22, docs/course-layer.md §3.6): drawn with holes at the knockout images' footprints. */
-      exceptCutouts: z.boolean().optional(),
-    }),
+      exceptCutouts: exceptCutoutsSchema.optional(),
+    }).describe(LOOK),
   }),
   z.object({
     kind: z.literal("toner_saver"),
     /** The hull: white-out is drawn outside it, inside the map frame. */
-    geometry: vertices(3),
+    geometry: vertices(3).describe(`${AREA} The map is covered outside it`),
     /** How the hull was generated (D5 regenerates from them); the drawn shape is the stored one. */
-    props: z.strictObject({ marginMm: z.number().min(0).optional(), holeRadiusMm: z.number().min(0).optional() }),
+    props: z.strictObject({
+      marginMm: z.number().min(0).describe("What the shape was made with; changing it does not change the shape").optional(),
+      holeRadiusMm: z.number().min(0).describe("What the shape was made with, likewise").optional(),
+    }).describe(LOOK),
   }),
-  z.object({ kind: z.literal("marked_route"), geometry: vertices(2), props: z.strictObject({}) }),
+  z.object({ kind: z.literal("marked_route"), geometry: vertices(2).describe(LINE), props: z.strictObject({}).describe("Empty: {}") }),
   z.object({
     kind: z.literal("text"),
-    geometry: vertices(1, 1),
+    geometry: vertices(1, 1).describe(`One point on the text's baseline. ${ON_MAP}`),
     props: z.strictObject({
-      text: z.string(),
+      text: z.string().describe(MAP_TEXT_HINT),
       /** Paper mm at the map's scale, like the 7xx symbols. */
-      fontSizeMm: z.number().finite().positive().max(100),
+      fontSizeMm: z.number().finite().positive().max(100).describe("In millimetres on the map's paper, so it grows with the print scale"),
       fontFamily: mapFontFamilySchema.optional(),
       /** Default: upper purple. */
-      color: hexSchema.optional(),
-      align: z.enum(["left", "center", "right"]).optional(),
+      color: hexSchema.describe("#rrggbb; the course's purple when left out").optional(),
+      align: textAlignSchema.optional(),
       opacity: objectOpacitySchema.optional(),
       blend: objectBlendSchema.optional(),
       /** Clockwise as seen, about the anchor point (J4). */
       rotationDeg: objectRotationSchema.optional(),
-    }),
+    }).describe("The text and how it looks"),
   }),
   z.object({
     kind: z.literal("image"),
-    geometry: vertices(2, 2),
+    geometry: vertices(2, 2).describe(`Two opposite corners. ${ON_MAP}`),
     props: z.strictObject({
-      graphicId: z.number().int().positive(),
-      crop: mapImageCropSchema.optional(),
+      graphicId: z.number().int().positive().describe("The image's id (graphics.list)"),
+      crop: mapImageCropSchema.describe("The part of the image that shows; leave out for all of it").optional(),
       opacity: objectOpacitySchema.optional(),
       blend: objectBlendSchema.optional(),
       /** Clockwise as seen, about the box centre, after the flips (J4). */
       rotationDeg: objectRotationSchema.optional(),
-      flipH: z.boolean().optional(),
-      flipV: z.boolean().optional(),
+      flipH: z.boolean().describe("Mirrored left to right").optional(),
+      flipV: z.boolean().describe("Mirrored top to bottom").optional(),
       /** Cut out graphics below (J15): the box masks the images under it. */
-      knockout: z.boolean().optional(),
+      knockout: z.boolean().describe("Whether it cuts away the images below it").optional(),
       /** While attached, the control's circle is not drawn where this image is (J18, docs/course-layer.md §8.1). */
-      hideControlCircle: z.boolean().optional(),
+      hideControlCircle: z.boolean().describe("When attached: hides the control's circle under the image").optional(),
       /** While attached, the control's number (and leader) is not drawn where this image is (J18). */
-      hideControlNumber: z.boolean().optional(),
-    }),
+      hideControlNumber: z.boolean().describe("When attached: hides the control's number under the image").optional(),
+    }).describe("The image and how it looks"),
   }),
   z.object({
     kind: z.literal("filter_region"),
     /** A polygon: Bézier handles are refused. */
-    geometry: vertices(3, Infinity, pointSchema.strict()),
+    geometry: vertices(3, Infinity, pointSchema.strict()).describe(`${AREA} Straight sides only`),
     /** D3's region (`map-rendering.md` §4.11), stored as the layer takes it. */
     props: z.strictObject({
-      mode: z.enum(["clip", "hide"]),
-      symbols: z.union([z.literal("all"), indexList, z.strictObject({ colours: indexList })]),
-      invert: z.boolean().optional(),
+      mode: z.enum(["clip", "hide"]).describe("clip cuts what it removes at the edge; hide removes whole whatever touches the area"),
+      symbols: z.union([
+        z.literal("all"),
+        indexList.describe("Indices into the map's list of symbols"),
+        z.strictObject({ colours: indexList.describe("Indices into the map's list of colours") }),
+      ]).describe("What of the map it removes inside the area"),
+      invert: z.boolean().describe("Removes everything but `symbols` instead").optional(),
       /** Keep clear of cut-outs (J21, docs/course-layer.md §8.1): the knockout images' footprints are taken out of the region. */
-      exceptCutouts: z.boolean().optional(),
-    }),
+      exceptCutouts: exceptCutoutsSchema.optional(),
+    }).describe(LOOK),
   }),
   /** Reserved (micro insets, 08 §4.5): typed, refused on write, never drawn. */
-  z.object({ kind: z.literal("inset_frame"), geometry: vertices(2), props: z.strictObject({}) }),
+  z.object({ kind: z.literal("inset_frame"), geometry: vertices(2).describe("Not in use: this kind is refused"), props: z.strictObject({}).describe("Empty: {}") }),
 ]);
 export type CourseObjectBody = z.infer<typeof courseObjectBodySchema>;
 
 /** `{ all: true }`, or the courses and classes the object belongs to (a class: the courses it runs). */
 export function courseObjectScopeSchemaOf<S extends z.ZodType<string | number>>(id: S) {
-  return z.union([z.strictObject({ all: z.literal(true) }), z.strictObject({ courses: z.array(id), classes: z.array(id) })]);
+  return z.union([
+    z.strictObject({ all: z.literal(true).describe("On every map") }),
+    z.strictObject({
+      courses: z.array(id).describe("The courses it is on"),
+      classes: z.array(id).describe("Classes whose courses it is on too; [] for none"),
+    }),
+  ]);
 }
 export type CourseObjectScope<Id = number> = { all: true } | { courses: Id[]; classes: Id[] };
 
@@ -150,7 +173,10 @@ export type CourseObjectScope<Id = number> = { all: true } | { courses: Id[]; cl
  */
 export interface CourseObjectAttach<Id = string> { controlId: Id; at: MapPoint }
 export function courseObjectAttachSchemaOf<S extends z.ZodType<string | number>>(id: S) {
-  return z.strictObject({ controlId: id, at: z.strictObject({ x: z.number().finite(), y: z.number().finite() }) });
+  return z.strictObject({
+    controlId: id.describe("The control's id, as in control.list"),
+    at: z.strictObject({ x: z.number().finite().describe("Millimetres"), y: z.number().finite().describe("Millimetres") }).describe("Where the control is now (its xpos and ypos): the object keeps its distance from it"),
+  });
 }
 /** The kinds that cannot attach: the toner saver's hull is generated from the course; `inset_frame` is reserved. */
 export const UNATTACHABLE_KINDS: readonly CourseObjectKind[] = ["toner_saver", "inset_frame"];

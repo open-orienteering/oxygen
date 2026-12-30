@@ -28,14 +28,15 @@ export const baseVersionSchema = z.string().regex(/^\d+$/, "baseVersion must be 
 
 /** The `cause` of a version `CONFLICT`; `errorFormatter` lifts `data` into the error shape. */
 export class VersionConflictError extends Error {
-  constructor(readonly data: VersionConflictData) {
-    super(`${data.kind} ${data.id} changed elsewhere (version ${data.version})`);
+  constructor(readonly data: VersionConflictData, detail = "") {
+    super(`${data.kind} ${data.id} changed elsewhere (version ${data.version})${detail}`);
     this.name = "VersionConflictError";
   }
 }
 
-export function versionConflict(data: VersionConflictData): TRPCError {
-  const err = new VersionConflictError(data);
+/** `detail` is what `data` does not hold, such as the row's name now. */
+export function versionConflict(data: VersionConflictData, detail?: string): TRPCError {
+  const err = new VersionConflictError(data, detail);
   return new TRPCError({ code: "CONFLICT", message: err.message, cause: err });
 }
 

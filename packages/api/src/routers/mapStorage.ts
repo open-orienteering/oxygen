@@ -12,7 +12,15 @@ import { GC_SETTINGS, parseGraceDays, runStorageGc } from "../map-store/gc.js";
 export const mapStorageRouter = router({
   /** One GC run (§8.2) with the configured grace; `dryRun` lists the candidates and deletes nothing. */
   gcRun: adminProcedure
-    .input(z.object({ dryRun: z.boolean().optional() }).optional())
+    .meta({
+      mcp: {
+        summary: "Deletes stored map files and documents that nothing uses any more",
+        description: "Runs by itself once a day; this runs it now. What has been unused for fewer days than graceDays stays.",
+        risk: "admin",
+        dryRun: "dryRun",
+      },
+    })
+    .input(z.object({ dryRun: z.boolean().describe("Only say what would go").optional() }).optional())
     .mutation(async ({ input }) => {
       const graceDays = parseGraceDays(await getSetting(GC_SETTINGS.graceDays));
       return runStorageGc(prisma(), { graceDays, dryRun: input?.dryRun === true });

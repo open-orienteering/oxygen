@@ -12,6 +12,7 @@
  * lab uses anyway).
  */
 
+import { TRPCError } from "@trpc/server";
 import { z } from "zod";
 import { router, authedProcedure, viewProcedure } from "../trpc.js";
 import { prisma } from "../db.js";
@@ -63,7 +64,14 @@ export const registrationTrendsRouter = router({
    * Returned shape matches the legacy MeOS-era router so the existing
    * `lib/registration-trends.ts` series builder works unchanged.
    */
-  ownTimeline: viewProcedure.query(async ({ ctx }) => {
+  ownTimeline: viewProcedure
+    .meta({
+      mcp: {
+        summary: "When the event's entries were made, one time per entry with its class",
+        description: "To draw or count how the entries came in. isManual tells an entry made here from one that came from Eventor. Entries without a date are only in totalRunners.",
+        risk: "read",
+      },
+    }).query(async ({ ctx }) => {
     const event = await ctx.db.event.findUnique({
       where: { id: ctx.event.id },
       select: {
@@ -129,24 +137,34 @@ export const registrationTrendsRouter = router({
    * a "sync first" message.
    */
   lookupEventorEvent: authedProcedure
-    .input(z.object({ eventIdOrUrl: z.string().min(1) }))
+    .meta({
+      mcp: {
+        summary: "Finds another Eventor event by its number or address, among those fetched before",
+        description: "It does not ask Eventor: eventor.fetchEntryHistory fetches one that is missing.",
+        risk: "read",
+        readsOnly: "Asked with a button press in the web app; it reads the events that were fetched before.",
+      },
+    })
+    .input(z.object({ eventIdOrUrl: z.string().min(1).describe("The number, or the address of the event's page in Eventor") }))
     .mutation(async ({ input }) => {
       const raw = input.eventIdOrUrl.trim();
       const urlMatch = raw.match(/\/Events\/Show\/(\d+)/i);
       const idStr = urlMatch ? urlMatch[1] : raw.replace(/[^\d]/g, "");
       const id = parseInt(idStr, 10);
       if (!id || !Number.isFinite(id)) {
-        throw new Error(
-          `Could not parse an Eventor event id from "${input.eventIdOrUrl}"`,
-        );
+        throw new TRPCError({
+          code: "BAD_REQUEST",
+          message: `Could not parse an Eventor event id from "${input.eventIdOrUrl}"`,
+        });
       }
       const row = await prisma().eventorEventMeta.findUnique({
         where: { eventorEventId: id },
       });
       if (!row) {
-        throw new Error(
-          `Eventor event ${id} is not in the local cache yet. Sync registrations first.`,
-        );
+        throw new TRPCError({
+          code: "NOT_FOUND",
+          message: `Eventor event ${id} is not in the local cache yet. Sync registrations first.`,
+        });
       }
       return {
         id: row.eventorEventId,
@@ -172,11 +190,18 @@ export const registrationTrendsRouter = router({
    * the client.
    */
   findComparableEvents: authedProcedure
+    .meta({
+      mcp: {
+        summary: "Lists Eventor events to compare the entries with, by date and kind, among those fetched before",
+        description: "At most 50, the latest first.",
+        risk: "read",
+      },
+    })
     .input(
       z
         .object({
-          daysAround: z.number().int().min(0).max(365).optional(),
-          classificationIds: z.array(z.number().int()).optional(),
+          daysAround: z.number().int().min(0).max(365).describe("Days before and after today; any date when left out or 0").optional(),
+          classificationIds: z.array(z.number().int()).describe("Eventor's classifications: 1 championship, 2 national, 3 district, 4 local, 5 club, 6 international").optional(),
         })
         .optional(),
     )
@@ -240,20 +265,29 @@ export const registrationTrendsRouter = router({
    * doesn't disagree with itself.
    */
   fetchComparison: authedProcedure
+    .meta({
+      mcp: {
+        summary: "When the entries to other Eventor events were made, to compare with the event's own",
+        description: "Only what eventor.fetchEntryHistory has fetched; an event it has not says error missing.",
+        risk: "read",
+        readsOnly: "The web app asks for it as a step after the fetch; it reads what is stored.",
+      },
+    })
     .input(
       z.object({
-        eventIds: z.array(z.number().int().positive()),
+        eventIds: z.array(z.number().int().positive().describe("An event's id in Eventor")).describe("The events to compare with"),
         eventMeta: z
           .array(
             z.object({
-              id: z.number().int().positive(),
-              startDate: z.string().optional(),
-              name: z.string().optional(),
-              organiserName: z.string().optional(),
+              id: z.number().int().positive().describe("One of eventIds"),
+              startDate: z.string().describe("Its date, YYYY-MM-DD").optional(),
+              name: z.string().describe("Its name").optional(),
+              organiserName: z.string().describe("Its organiser").optional(),
             }),
           )
+          .describe("What the answer says of an event in place of what is stored")
           .optional(),
-        force: z.boolean().optional(),
+        force: z.boolean().describe("Has no effect").optional(),
       }),
     )
     .mutation(async ({ input }) => {
@@ -302,7 +336,13 @@ export const registrationTrendsRouter = router({
     }),
 
   /** Browse every cached Eventor event (used by trends-page picker UI). */
-  listCachedEvents: authedProcedure.query(async () => {
+  listCachedEvents: authedProcedure
+    .meta({
+      mcp: {
+        summary: "Lists every Eventor event whose entries were fetched before",
+        risk: "read",
+      },
+    }).query(async () => {
     const rows = await prisma().eventorEventMeta.findMany({
       orderBy: { startDate: "desc" },
     });
@@ -319,7 +359,13 @@ export const registrationTrendsRouter = router({
 
   /** Raw entry history for a single Eventor event (debug / inspection). */
   entryHistory: authedProcedure
-    .input(z.object({ eventorEventId: z.number().int() }))
+    .meta({
+      mcp: {
+        summary: "Every stored entry to one Eventor event: when it was made and for which class",
+        risk: "read",
+      },
+    })
+    .input(z.object({ eventorEventId: z.number().int().describe("The event's id in Eventor") }))
     .query(async ({ input }) => {
       const rows = await prisma().eventorEntryHistory.findMany({
         where: { eventorEventId: input.eventorEventId },

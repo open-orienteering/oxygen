@@ -135,6 +135,11 @@ export default defineConfig({
         // Settings → Height data (docs/map-terrain.md §7.8 "Offline stacks").
         MAP_DEM_OFFLINE: "1",
         AUTH_MODE: "proxy",
+        // Claude's connections (docs/system/mcp.md §9): the stub plays the client.
+        MCP_PUBLIC_URL: `http://127.0.0.1:${API_PORT}/api/mcp`,
+        MCP_APP_URL: `http://127.0.0.1:${WEB_PORT}`,
+        MCP_ALLOWED_CIDRS: "any",
+        MCP_OAUTH_CLIENT_HOSTS: `127.0.0.1:${EVENTOR_PORT}`,
         OXYGEN_ADMIN_EMAILS: "e2e-admin@oxygen.test",
         OXYGEN_BUILD_ID: "e81729be4f7fd564c47bb2098137403ef6dcb922",
         OXYGEN_DEPLOY_REF: "e2e",

@@ -111,6 +111,12 @@ function toAuthUser(row: {
   };
 }
 
+/** Who everybody is in `AUTH_MODE=dev`. */
+export async function devIdentity(): Promise<{ identityEmail: string; user: AuthUser | null }> {
+  const identityEmail = parseIdentityEmail(authDevEmail()) ?? "dev@localhost";
+  return { identityEmail, user: await resolveUser(identityEmail, { implicitAdmin: true }) };
+}
+
 /**
  * Look up an invited user. Bootstrap admins (OXYGEN_ADMIN_EMAILS, or
  * `implicitAdmin` for AUTH_MODE=dev) are created on first sight, and an

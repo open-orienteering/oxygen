@@ -77,6 +77,10 @@ import { foldServerHlc } from "../serverClock.js";
 import { pushToGoogleSheet } from "../sheetsBackup.js";
 import type { EventRef } from "../db.js";
 import { Prisma, type PrismaClient } from "../generated/prisma/client.js";
+import type { OxygenMeta } from "../mcp/meta.js";
+
+/** Not offered to MCP clients (docs/system/mcp.md §1.4). */
+const PEER_ONLY: OxygenMeta = { mcp: { hidden: "Node-to-node journal shipping, authenticated by the node secret." } };
 
 /** Refuse an entry whose runner status is not a `RunnerStatus` constant. */
 function assertRunnerStatus(type: string, status: unknown): void {
@@ -505,6 +509,7 @@ export const eventsRouter = router({
    * node.
    */
   push: publicEventProcedure
+    .meta({ mcp: { hidden: "Journal ingestion from stations and peer nodes." } })
     .input(z.object({ events: z.array(eventPayloadSchema) }))
     .mutation(async ({ ctx, input }) => {
       const ectx = ctx as EventContext;
@@ -601,6 +606,7 @@ export const eventsRouter = router({
    * sync secret; stations never call this.
    */
   since: peerProcedure
+    .meta(PEER_ONLY)
     .input(
       z.object({
         afterHlc: z.string().regex(/^\d+$/).default("0"),
@@ -624,6 +630,7 @@ export const eventsRouter = router({
    * knows it (`since` stays for an older box).
    */
   unshipped: peerProcedure
+    .meta(PEER_ONLY)
     .input(z.object({ limit: z.number().int().min(1).max(500).default(200) }))
     .query(async ({ ctx, input }) => {
       if (!(await peerIsDeliveryTarget(ctx.db, ctx.event, ctx.peerNodeId))) {
@@ -634,6 +641,7 @@ export const eventsRouter = router({
 
   /** The peer applied these entries: mark them delivered so `unshipped` stops offering them. */
   ackShipped: peerProcedure
+    .meta(PEER_ONLY)
     .input(z.object({ ids: z.array(z.string().uuid()).max(500) }))
     .mutation(async ({ ctx, input }) => {
       if (!(await peerIsDeliveryTarget(ctx.db, ctx.event, ctx.peerNodeId))) {

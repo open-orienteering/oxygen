@@ -25,6 +25,7 @@ import enLibrary from "./locales/en/library.json";
 import enMapReview from "./locales/en/mapReview.json";
 import enEditor from "./locales/en/editor.json";
 import enHeightData from "./locales/en/heightData.json";
+import enConnectedApps from "./locales/en/connectedApps.json";
 
 import svCommon from "./locales/sv/common.json";
 import svNav from "./locales/sv/nav.json";
@@ -50,6 +51,7 @@ import svLibrary from "./locales/sv/library.json";
 import svMapReview from "./locales/sv/mapReview.json";
 import svEditor from "./locales/sv/editor.json";
 import svHeightData from "./locales/sv/heightData.json";
+import svConnectedApps from "./locales/sv/connectedApps.json";
 
 export const defaultNS = "common" as const;
 
@@ -79,6 +81,7 @@ export const resources = {
     mapReview: enMapReview,
     editor: enEditor,
     heightData: enHeightData,
+    connectedApps: enConnectedApps,
   },
   sv: {
     common: svCommon,
@@ -105,6 +108,7 @@ export const resources = {
     mapReview: svMapReview,
     editor: svEditor,
     heightData: svHeightData,
+    connectedApps: svConnectedApps,
   },
 } as const;
 

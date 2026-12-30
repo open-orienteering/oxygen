@@ -11,7 +11,7 @@
 import { expect, test, type Page } from "@playwright/test";
 import { PNG } from "pngjs";
 import { reseed } from "./helpers/reseed";
-import { canvasColourAt, cleanup, drag, editorReady, nameIdOf, openEditor, pageToPaperOf, probeTemplate, toPage, trpcCall, viewSettled, type Frame } from "./helpers/editor";
+import { canvasColourAt, cleanup, drag, editorReady, freezeExternalPoll, nameIdOf, openEditor, pageToPaperOf, probeTemplate, toPage, trpcCall, viewSettled, type Frame } from "./helpers/editor";
 import { refuseAsOfflineBox, trpcProcedures, waitForTrpc } from "./helpers/trpc";
 import { desktopOnly, entryOfSheet, rootCourses } from "./helpers/course-editor-spec";
 import { dropTemplate, insertLegacySheet, setMapPart } from "./helpers/legacy-map";
@@ -405,6 +405,7 @@ test.describe("Course editor: the template gallery (docs/course-layout.md §9)",
       expect((await stored(sheet.seq)).layout).toBeNull();
 
       // Another setter wrote the map since the page read it: the load is refused with the refresh notice.
+      await freezeExternalPoll(page);
       await trpcCall("courseMap.update", { id: sheet.seq, name: `K9a renamed ${stamp()}` });
       await use.click();
       // The refusal makes the page read the map again; the next load goes on that read's token.
@@ -860,6 +861,7 @@ test.describe("Course editor: the template gallery (docs/course-layout.md §9)",
       const replace = page.getByTestId("editor-layout-template-all-replace");
       // Another setter wrote the shown map since the page read it: the load takes no token, so the editor reads
       // the maps just before it sends, and refuses with the refresh notice. Nothing is sent and nothing changes.
+      await freezeExternalPoll(page);
       await trpcCall("courseMap.update", { id: f.sheetA.seq, name: `K9b renamed ${stamp()}` });
       const reread = waitForTrpc(page, "courseMap.resolveSheet");
       await replace.click();
@@ -1179,6 +1181,7 @@ test.describe("K10b: a club template's edit session (docs/course-layout.md §9)"
       await page.getByTestId("editor-layout-templates-close").click();
       await saveBack(page).click();
       await expect(session(page)).toHaveAttribute("data-armed", "otherMap");
+      await freezeExternalPoll(page);
       await trpcCall("courseMap.delete", { id: sheet.seq });
       const refused = page.waitForResponse((r) => trpcProcedures(r.url()).includes("layout.saveAsTemplate"));
       await saveBack(page).click();

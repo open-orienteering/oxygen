@@ -1,7 +1,7 @@
 import { describe, expect, it, vi } from "vitest";
 import type { course } from "@oxygen/shared";
 import type { ToolPointer, ToolShape } from "../../../components/MapViewer";
-import { areaBinding, crossingGhost, gapBinding, imageBinding, knobOf, pickSymbolBinding, placeBinding, scaleAbout, selectBinding, textBinding, withCorridorGuides, type GestureRef } from "../tools/bindings";
+import { areaBinding, crossingGhost, gapBinding, imageBinding, knobOf, pickSymbolBinding, placeBinding, scaleAbout, selectBinding, textBinding, withCorridorGuides, withPress, type GestureRef } from "../tools/bindings";
 import { cropEdge, edgeHandles } from "../../../lib/editor/transform-gestures";
 import { imageBoxAt } from "../../../lib/editor/image-box";
 import { imageRing } from "../../../lib/editor/hit";
@@ -1348,3 +1348,26 @@ describe("V transform handles (J11, docs/course-editor.md §7 \"Transform handle
   });
 });
 
+
+describe("withPress", () => {
+  it("tells of each press and pinch before the binding takes it, and leaves the rest alone", () => {
+    const calls: string[] = [];
+    const binding = {
+      shapes: [], onClick: vi.fn(),
+      onPointerDown: () => { calls.push("down"); return true; },
+      onPinch: { start: () => { calls.push("pinch"); return false; }, move: vi.fn(), end: vi.fn() },
+    };
+    const b = withPress(binding, () => calls.push("press"));
+    expect(b.onPointerDown!(ptr(0, 0))).toBe(true);
+    expect(b.onPinch!.start(ptr(0, 0), ptr(1, 0))).toBe(false);
+    expect(calls).toEqual(["press", "down", "press", "pinch"]);
+    expect(b.onClick).toBe(binding.onClick);
+    expect(b.onPinch!.move).toBe(binding.onPinch.move);
+  });
+
+  it("gives a binding without either none", () => {
+    const b = withPress({ shapes: [] }, () => { throw new Error("told"); });
+    expect(b.onPointerDown).toBeUndefined();
+    expect(b.onPinch).toBeUndefined();
+  });
+});

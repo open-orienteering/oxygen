@@ -22,6 +22,7 @@
     "map:rematch": "pnpm --filter @oxygen/api map:rematch",
     "layout:flatten": "pnpm --filter @oxygen/api layout:flatten",
     "event:restore": "pnpm --filter @oxygen/api event:restore",
+    "mcp:surface": "pnpm --filter @oxygen/api mcp:surface",
     "docs:screenshots": "tsx docs/screenshots/capture.ts",
     "docs:showcase": "playwright test -c playwright.showcase.config.ts",
     "text-atlas:generate": "pnpm --filter @oxygen/web exec tsx scripts/generate-text-atlas.ts",

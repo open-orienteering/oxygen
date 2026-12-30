@@ -53,14 +53,14 @@ describe("pushResults / pushStartList guard", () => {
       expect(uploadResults).toHaveBeenCalledTimes(1);
 
       // Dry run and the other upload kind are not blocked.
-      await expect(caller.eventor.pushResults({ dryRun: true })).resolves.toEqual({ runnerCount: 0 });
-      await expect(caller.eventor.pushStartList()).resolves.toEqual({ runnerCount: 0 });
+      await expect(caller.eventor.pushResults({ dryRun: true })).resolves.toMatchObject({ runnerCount: 0 });
+      await expect(caller.eventor.pushStartList()).resolves.toMatchObject({ runnerCount: 0 });
 
       release();
-      await expect(first).resolves.toEqual({ runnerCount: 0 });
+      await expect(first).resolves.toMatchObject({ runnerCount: 0 });
 
       vi.mocked(uploadResults).mockResolvedValueOnce(undefined);
-      await expect(caller.eventor.pushResults()).resolves.toEqual({ runnerCount: 0 });
+      await expect(caller.eventor.pushResults()).resolves.toMatchObject({ runnerCount: 0 });
     } finally {
       await ctx.cleanup();
     }

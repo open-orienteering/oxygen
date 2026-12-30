@@ -674,3 +674,24 @@ describe("control.restore", () => {
     ).toBe(true);
   });
 });
+
+describe("course.restore and the length", () => {
+  it("measures again when a control moved meanwhile, and keeps a typed length when none did", async () => {
+    await caller.control.create({ codes: "681", xpos: 0, ypos: 0 });
+    await caller.control.create({ codes: "682", xpos: 50, ypos: 0 });
+    const { id } = await caller.course.create({ name: "Typed", length: 4_321, controlIds: [681, 682] });
+    await caller.course.delete({ id });
+    await caller.course.restore({ id });
+    expect((await caller.course.detail({ id })).length).toBe(4_321);
+
+    await caller.course.delete({ id });
+    const before = await ctx.db.course.findFirstOrThrow({ where: { eventId: ctx.eventId, seq: id } });
+    await caller.control.update({ id: 682, xpos: 100, ypos: 0 });
+    await caller.course.restore({ id });
+    const after = await ctx.db.course.findFirstOrThrow({ where: { eventId: ctx.eventId, seq: id } });
+    const legsM = (legs: string) => legs.split(";").filter(Boolean).reduce((sum, leg) => sum + Number(leg), 0);
+    expect(after.legs).not.toBe(before.legs);
+    expect(after.lengthM).not.toBe(4_321);
+    expect(Math.abs(after.lengthM - legsM(after.legs))).toBeLessThanOrEqual(2);
+  });
+});

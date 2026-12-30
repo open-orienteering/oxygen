@@ -66,6 +66,19 @@ services:
       HOST: "0.0.0.0"
       NODE_OPTIONS: "--max-old-space-size=4096"
       AUTH_MODE: "${AUTH_MODE:-off}"
+      # MCP for Claude (docs/guide/mcp.md); off by itself when AUTH_MODE=proxy.
+      MCP_ENABLED: "${MCP_ENABLED:-1}"
+      MCP_LOCAL_PEOPLE: "${MCP_LOCAL_PEOPLE:-0}"
+      MCP_ALLOWED_ORIGINS: "${MCP_ALLOWED_ORIGINS:-}"
+      MCP_RENDER_MAX_DPI: "${MCP_RENDER_MAX_DPI:-300}"
+      MCP_WRITES: "${MCP_WRITES:-on}"
+      MCP_LOG_DAYS: "${MCP_LOG_DAYS:-180}"
+      # With AUTH_MODE=proxy MCP is on only when it has an address of its own, which
+      # the `mcp` service below serves, and the app's: https://…/api/mcp and https://….
+      MCP_PUBLIC_URL: "${MCP_PUBLIC_URL:-}"
+      MCP_APP_URL: "${MCP_APP_URL:-}"
+      MCP_REAPPROVE_DAYS: "${MCP_REAPPROVE_DAYS:-30}"
+      MCP_OAUTH_CLIENT_HOSTS: "${MCP_OAUTH_CLIENT_HOSTS:-}"
       OXYGEN_DEPLOY_REF: "${OXYGEN_DEPLOY_REF:-${OXYGEN_IMAGE:-ghcr.io/open-orienteering/oxygen:stable}}"
     healthcheck:
       test:
@@ -77,6 +90,41 @@ services:
       timeout: 5s
       retries: 12
       start_period: 20s
+
+  # MCP for Claude's own apps (docs/ops/mcp.md): the same image with nothing but
+  # /api/mcp on it, for an address with no login in front; the app keeps its own.
+  # Off unless asked for: `docker compose --profile mcp up -d`, with AUTH_MODE=proxy,
+  # MCP_PUBLIC_URL and MCP_APP_URL. Put it behind your HTTPS proxy, which must add
+  # the caller's address last in X-Forwarded-For.
+  mcp:
+    profiles: ["mcp"]
+    image: ${OXYGEN_IMAGE:-ghcr.io/open-orienteering/oxygen:stable}
+    pull_policy: ${OXYGEN_PULL_POLICY:-missing}
+    restart: unless-stopped
+    depends_on:
+      postgres:
+        condition: service_healthy
+      migrate:
+        condition: service_completed_successfully
+    ports:
+      - "127.0.0.1:${OXYGEN_MCP_PORT:-8081}:8080"
+    # Its own program: an image from before MCP does not have it and does not start.
+    command: ["node", "packages/api/dist/mcp-only.js"]
+    environment:
+      DATABASE_URL: "postgresql://oxygen:oxygen@postgres:5432/oxygen?schema=oxygen"
+      DATABASE_POOL_WAIT_MS: "10000"
+      PORT: "8080"
+      TZ: "${TZ:-Europe/Stockholm}"
+      HOST: "0.0.0.0"
+      NODE_OPTIONS: "--max-old-space-size=4096"
+      AUTH_MODE: "${AUTH_MODE:-off}"
+      MCP_PUBLIC_URL: "${MCP_PUBLIC_URL:-}"
+      MCP_APP_URL: "${MCP_APP_URL:-}"
+      MCP_ALLOWED_CIDRS: "${MCP_ALLOWED_CIDRS:-}"
+      MCP_REAPPROVE_DAYS: "${MCP_REAPPROVE_DAYS:-30}"
+      MCP_RENDER_MAX_DPI: "${MCP_RENDER_MAX_DPI:-300}"
+      MCP_WRITES: "${MCP_WRITES:-on}"
+      MCP_LOG_DAYS: "${MCP_LOG_DAYS:-180}"
 
   # Automatic whole-database backups (docs/ops/backup-restore.md
   # "Automatic backups"): a pg_dump of the oxygen schema every 15 minutes

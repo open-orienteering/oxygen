@@ -34,6 +34,9 @@ export const CLOUD_OWNED_MUTATION_PREFIXES: readonly string[] = [
   // change the club's library). Not an event's rows: nothing on the box is refreshed after.
   // (`club.` above does not cover it: the prefix ends in the dot. `clubMap.` stays local.)
   "clubTemplate.",
+  // Restore points (docs/system/restore-points.md): kept where the event is kept. The cloud refuses a restore
+  // while the event is checked out.
+  "restorePoint.",
   // The event's GPS tracks (docs/map-gps-tracks.md §1.3; row G24): not
   // journaled, not in the checkout snapshot.
   "mapTrack.",

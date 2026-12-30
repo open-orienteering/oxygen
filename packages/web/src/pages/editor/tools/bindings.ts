@@ -165,6 +165,16 @@ export interface CorridorGuide {
   points: readonly Pt[];
 }
 
+/** `binding`, telling `onPress` before each press or pinch it gets: what the page shows then is what a drag edits. */
+export function withPress(binding: EditorToolBinding, onPress: () => void): EditorToolBinding {
+  const { onPointerDown, onPinch } = binding;
+  return {
+    ...binding,
+    ...(onPointerDown ? { onPointerDown: (p) => { onPress(); return onPointerDown(p); } } : {}),
+    ...(onPinch ? { onPinch: { ...onPinch, start: (a, b) => { onPress(); return onPinch.start(a, b); } } } : {}),
+  };
+}
+
 /**
  * `binding` with a blue dashed `editor-corridor-guide` along each corridor
  * leg, under the tool's own shapes. The guide only draws: a press on it is

@@ -106,6 +106,30 @@ else
   echo "   then re-run ./provision.sh and ./deploy.sh."
 fi
 
+# MCP for Claude's apps (docs/ops/mcp.md): the second service runs as an account
+# of its own, which reads the database's address and no other secret.
+if [[ -n "${MCP_HOST:-}" ]]; then
+  MCP_SA="oxygen-mcp-run@${PROJECT_ID}.iam.gserviceaccount.com"
+  gcloud iam service-accounts describe "$MCP_SA" >/dev/null 2>&1 ||
+    gcloud iam service-accounts create oxygen-mcp-run --display-name="Oxygen MCP service runtime"
+  gcloud projects add-iam-policy-binding "$PROJECT_ID" \
+    --member="serviceAccount:${MCP_SA}" --role="roles/cloudsql.client" --condition=None >/dev/null
+  gcloud secrets add-iam-policy-binding oxygen-database-url \
+    --member="serviceAccount:${MCP_SA}" --role="roles/secretmanager.secretAccessor" >/dev/null
+  echo "── ${MCP_SA}: the MCP service's account."
+
+  # The address a file is sent to holds its key. Cloud Run logs every address.
+  mcp_exclusions="$(gcloud logging sinks describe _Default --format='value(exclusions[].name)')" || {
+    echo "!! gcloud logging sinks describe failed; the addresses of uploads are still logged." >&2
+    exit 1
+  }
+  if [[ "$mcp_exclusions" != *oxygen-mcp-files* ]]; then
+    gcloud logging sinks update _Default \
+      --add-exclusion='name=oxygen-mcp-files,filter=resource.type="cloud_run_revision" AND httpRequest.requestUrl:"/api/mcp/files/"' >/dev/null
+    echo "── The addresses that files are sent to stay out of the request log."
+  fi
+fi
+
 echo
 echo "Provisioning done. Next: ./deploy.sh edge  (or a vX.Y.Z tag), then enable IAP"
 echo "(see docs/ops/deploy-gcp-cloud-run.md §IAP)."

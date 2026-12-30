@@ -35,9 +35,11 @@ const MEMBER_REACHABLE: Array<string | RegExp> = [
   "event.list",
   "event.create",
   "event.delete", // refuses inside the handler: no event.manage on the named event
+  "event.deletePreview", // as event.delete
   "competition.list",
   "competition.create",
   "competition.delete",
+  "competition.deletePreview",
   // The club's map library, page templates, class presets and control series: club-wide data for any member.
   /^clubMap\./,
   /^clubTemplate\./, // K8a: any signed-in user edits the club's page templates (11 §7)
@@ -59,6 +61,12 @@ const MEMBER_REACHABLE: Array<string | RegExp> = [
   "eventor.eventDetail",
   "eventor.fetchEntryHistory",
   /^registrationTrends\./,
+  // The caller's own connections; saving the settings asks for an instance admin.
+  "connectedApps.state",
+  "connectedApps.list",
+  "connectedApps.calls",
+  "connectedApps.update",
+  "connectedApps.revoke",
   // Club names only; the DB load figure; a checkout checks event.manage / admin in its handler.
   "club.searchDirectory",
   "event.dbStatus",
@@ -117,4 +125,21 @@ describe("router authorisation sweep (member without grants, AUTH_MODE=proxy)", 
       expect(hit, String(entry)).toBe(true);
     }
   }, 180_000);
+
+  it("the two that check the event they name refuse a stranger to it", async () => {
+    const caller = createCallerFactory(appRouter)({
+      event: null,
+      syncSecret: null,
+      peerNodeId: null,
+      user: member,
+      identityEmail: member.email,
+      authEnabled: true,
+      authMode: "proxy",
+      kioskKey: null,
+      nodeForward: null,
+    });
+    const { nameId } = ctx.event;
+    await expect(caller.event.deletePreview({ nameId })).rejects.toMatchObject({ code: "FORBIDDEN" });
+    await expect(caller.event.delete({ nameId })).rejects.toMatchObject({ code: "FORBIDDEN" });
+  });
 });

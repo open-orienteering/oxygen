@@ -2,6 +2,7 @@ import { describe, it, expect, beforeEach } from "vitest";
 import {
   nextServerHlc,
   foldServerHlc,
+  recordStamps,
   _resetServerClock,
   seedServerClock,
 } from "../serverClock.js";
@@ -67,5 +68,23 @@ describe("seedServerClock (review SYNC-01)", () => {
     seedServerClock(null);
     seedServerClock(0n);
     expect(nextServerHlc(1_700_000_000_000).physical).toBe(1_700_000_000_000);
+  });
+
+  it("recordStamps says what a piece of work minted, and nothing of what ran beside it", async () => {
+    nextServerHlc();
+    const minted: bigint[] = [];
+    const work = async (steps: number) => {
+      for (let i = 0; i < steps; i++) {
+        await new Promise((resolve) => setTimeout(resolve, 1));
+        minted.push(encodeHlc(nextServerHlc()));
+      }
+      return "done";
+    };
+    const [one, two, none] = await Promise.all([recordStamps(() => work(3)), recordStamps(() => work(1)), recordStamps(async () => 0)]);
+    expect(one).toMatchObject({ value: "done", first: minted[0] });
+    expect(one.last).toBe(minted.at(-1));
+    expect(two.first).toBe(two.last);
+    expect(two.first).toBe(minted[1]);
+    expect(none).toEqual({ value: 0, first: null, last: null });
   });
 });

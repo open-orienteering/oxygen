@@ -10,7 +10,7 @@
 import { inflateSync } from "node:zlib";
 import { createRequire } from "node:module";
 import { resolve } from "node:path";
-import { devices, expect, type Browser, type BrowserContext, type Locator, type Page, type TestInfo } from "@playwright/test";
+import { devices, expect, type Browser, type BrowserContext, type Locator, type Page, type Request, type TestInfo } from "@playwright/test";
 import { API_BASE as API } from "./api-base";
 import { trpcProcedures, waitForTrpc } from "./trpc";
 import { insertTemplate, dropTemplate } from "./legacy-map";
@@ -918,13 +918,24 @@ export async function pageToPaperOf(page: Page, frame: Frame): Promise<(p: Pt) =
  * 5 s and, when a counter moved, invalidates the course / control queries — which re-seeds the editor's tokens
  * (D11). A conflict test needs the stale token to stay stale until its own write, so every later answer to that
  * call (alone or in a batch) carries the first one seen. The page's own writes still invalidate and re-seed.
+ *
+ * Returns once the page has that first answer and has read what it moved: the page's own last write moves a
+ * counter too, and a read of that kind that is still on its way would bring the write the test makes next.
  */
 export async function freezeExternalPoll(page: Page): Promise<void> {
   let frozen: unknown;
   const procsOf = (url: URL) => decodeURIComponent(url.pathname.split("/trpc/")[1] ?? "").split(",");
   // The hold takes the first answer through the route; return only once there is one, so it predates whatever the
   // test writes next (D10 flake: B's write landed before A's next poll, which then froze the moved counters).
-  const held = page.waitForResponse((r) => procsOf(new URL(r.url())).includes("competition.counterState"), { timeout: 15_000 });
+  let delivered = false;
+  const open = new Set<Request>();
+  let last = Date.now();
+  const isRead = (r: Request) => r.method() === "GET" && r.url().includes("/trpc/");
+  const started = (r: Request) => { if (isRead(r)) { open.add(r); last = Date.now(); } };
+  const ended = (r: Request) => { if (open.delete(r)) last = Date.now(); };
+  page.on("request", started);
+  page.on("requestfinished", ended);
+  page.on("requestfailed", ended);
   await page.route((url) => procsOf(url).includes("competition.counterState"), async (route) => {
     const res = await route.fetch();
     const at = procsOf(new URL(route.request().url())).indexOf("competition.counterState");
@@ -932,13 +943,20 @@ export async function freezeExternalPoll(page: Page): Promise<void> {
     if (!Array.isArray(body)) {
       if (frozen === undefined) frozen = body;
       await route.fulfill({ response: res, json: frozen });
+      delivered = true;
       return;
     }
     if (frozen === undefined) frozen = body[at];
     else body[at] = frozen;
     await route.fulfill({ response: res, json: body });
+    delivered = true;
   });
-  await held;
+  await expect.poll(() => delivered, { timeout: 15_000, message: "the page polls for others' changes" }).toBe(true);
+  last = Date.now();
+  await expect.poll(() => open.size === 0 && Date.now() - last > 500, { timeout: 15_000, message: "the page has read what its last poll moved" }).toBe(true);
+  page.off("request", started);
+  page.off("requestfinished", ended);
+  page.off("requestfailed", ended);
 }
 
 /**
